@@ -2215,3 +2215,46 @@ fn yield_await_checks_failable_alternate_exit() {
     let case_unit = analyze(source);
     assert!(case_unit.success(), "{:?}", case_unit.diagnostics);
 }
+
+#[test]
+fn selective_import_type_as_generic_argument_and_function_refusal() {
+    let ok = eot_analyze_with_selective_interface(
+        r#"importa ex "norma:consolum" fixum Vector ut Alias
+functio f(lista<lista<Alias>> xs) → lista<lista<Alias>> { redde xs }
+incipit { tacet }"#,
+    );
+    assert!(ok.is_ok(), "diagnostics: {:?}", ok.diagnostics);
+    assert!(
+        !ok.diagnostics
+            .iter()
+            .any(|err| err.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::WarnUnusedImport002)),
+        "generic type use must count as an import use: {:?}",
+        ok.diagnostics
+    );
+    let bad = eot_analyze_with_selective_interface(
+        r#"importa ex "norma:consolum" fixum dic
+functio f(lista<dic> xs) { tacet }
+incipit { tacet }"#,
+    );
+    assert!(
+        bad.diagnostics
+            .iter()
+            .any(|err| err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::NameNotType)),
+        "diagnostics: {:?}",
+        bad.diagnostics
+    );
+    let constant = eot_analyze_with_selective_interface(
+        r#"importa ex "norma:consolum" fixum PI
+functio f(lista<PI> xs) { tacet }
+incipit { tacet }"#,
+    );
+    assert!(
+        constant
+            .diagnostics
+            .iter()
+            .any(|err| err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::NameNotType)),
+        "diagnostics: {:?}",
+        constant.diagnostics
+    );
+}

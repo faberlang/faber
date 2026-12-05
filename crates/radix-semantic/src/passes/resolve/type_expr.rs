@@ -420,10 +420,10 @@ fn resolve_generic_arg(
 
 /// Accept a builtin type head or a visible type/index-kind generic argument.
 ///
-/// Uses the nearest lexical binding rather than the separate type lookup. This is
+/// Uses the nearest lexical binding for type/index-kind arguments and also admits
+/// visible selective-import types, marking their import as used. This is
 /// only a kind-availability check; the enclosing application's argument sorts and
-/// arity are not bound here. Unlike `resolve_type_ident`, it does not consult the
-/// selective-import type route; a collected local-kind import is not a type-kind match.
+/// arity are not bound here.
 /// `builtin_head` is the parser-classified identity of the written spelling: the
 /// parser wall keeps the authored word (`value` under the English pack) while the
 /// static spelling tables hold canonical Latin keys, so a lexical or spelling-only
@@ -441,6 +441,10 @@ fn resolve_named_generic_arg_ident(
         return;
     }
     if is_builtin_type(interner.resolve(ident.name)) {
+        return;
+    }
+    if resolver.lookup_selective_import_type(ident.name).is_some() {
+        resolver.mark_namespace_used(ident.name);
         return;
     }
     let Some(def_id) = resolver.lookup(ident.name) else {
