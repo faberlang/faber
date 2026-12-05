@@ -1566,6 +1566,9 @@ fn trap_literal_hits(
         ranges
             .iter()
             .any(|(start, end)| start <= offset && offset < end)
+            || extracted.literals.iter().any(|(start, text)| {
+                text.contains("{fail}(") && *start <= *offset && *offset < *start + text.len()
+            })
     });
     hits
 }
@@ -1589,6 +1592,27 @@ fn trap_label_hits(
             hits.push((open + offset + inner, literal.clone(), word));
         }
     }
+    hits
+}
+
+// Python's generated unbox helper interpolates these shape-to-word labels.
+fn python_conversion_label_hits(
+    source: &str,
+    core: &HashSet<String>,
+    functions: &HashSet<String>,
+) -> Vec<(usize, String, String)> {
+    let mut hits = Vec::new();
+    let mut found = false;
+    for (offset, literal) in scan_source(source, Language::Rust).literals {
+        if !literal.trim_start().starts_with("words = {") {
+            continue;
+        }
+        found = true;
+        for (inner, word) in word_hit_offsets(&literal, core, functions) {
+            hits.push((offset + inner, literal.clone(), word));
+        }
+    }
+    assert!(found, "Python conversion label table missing");
     hits
 }
 
@@ -2754,6 +2778,11 @@ fn trap_and_runtime_literals_carry_no_la_spellings() {
             emitter_actual.push(((*file).to_owned(), literal, word));
         }
     }
+    let python_labels = "crates/radix-hir-python/src/valor.rs";
+    let source = fs::read_to_string(root.join(python_labels)).unwrap();
+    for (_, literal, word) in python_conversion_label_hits(&source, &core, &functions) {
+        emitter_actual.push((python_labels.to_owned(), literal, word));
+    }
     let emitter_mismatches = exception_count_mismatches(
         TRAP_LITERAL_EXCEPTIONS.iter().copied(),
         emitter_actual
@@ -2918,6 +2947,32 @@ fn planted_trap_label_is_detected() {
     );
     let english = r#"fn label(self) -> &'static str { match self { Self::Number => "integer" } }"#;
     assert!(trap_label_hits(english, &core, &functions).is_empty());
+}
+
+#[test]
+fn planted_interpolated_fail_call_is_detected() {
+    let (core, functions) = planted_words_and_tables();
+    let bad =
+        r#"writer.write(&format!("if bad { {fail}(\"matrix conversio length mismatch\"); }"))"#;
+    assert_eq!(
+        hit_words(trap_literal_hits(bad, Language::Rust, &core, &functions)),
+        ["conversio"]
+    );
+    let good =
+        r#"writer.write(&format!("if bad { {fail}(\"list to matrix conversion failed\"); }"))"#;
+    assert!(trap_literal_hits(good, Language::Rust, &core, &functions).is_empty());
+}
+
+#[test]
+fn planted_python_conversion_label_is_detected() {
+    let (core, functions) = planted_words_and_tables();
+    let latin = r#"writer.writeln("    words = {\"i\": \"numerus\"}");"#;
+    assert_eq!(
+        hit_words(python_conversion_label_hits(latin, &core, &functions)),
+        ["numerus"]
+    );
+    let english = r#"writer.writeln("    words = {\"i\": \"integer\"}");"#;
+    assert!(python_conversion_label_hits(english, &core, &functions).is_empty());
 }
 
 #[test]

@@ -228,12 +228,12 @@ impl Emitter<'_> {
             Ty::List(Elem::Int) => (
                 "faber_valor_lista_numerus",
                 "faber_list_i64 *",
-                "value list to integer conversion failed",
+                "value to list conversion failed",
             ),
             Ty::Map(Elem::Text, Elem::Int) => (
                 "faber_valor_tabula_numerus",
                 "faber_map_text_i64 *",
-                "value map to integer conversion failed",
+                "value to map conversion failed",
             ),
             _ => return Err(not_yet("conversion from valor to this type")),
         };

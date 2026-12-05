@@ -383,3 +383,28 @@ fn invariant_append_boolean_value_fills() {
     assert!(!code.contains("faber_list_bool_push"), "{code}");
     assert_eq!(run_c(body), "2 true true\n");
 }
+
+#[test]
+fn value_collection_conversion_failures_use_outer_type() {
+    for (source, expected) in [
+        (
+            include_str!(
+                "../../../corpus/behavior/conversio-error-sites/value-integer-list-invalid/main.fab"
+            ),
+            "value to list conversion failed",
+        ),
+        (
+            include_str!(
+                "../../../corpus/behavior/conversio-error-sites/value-integer-map-invalid/main.fab"
+            ),
+            "value to map conversion failed",
+        ),
+    ] {
+        let code = crate::test_support::program("value-collection-invalid.fab", source);
+        assert!(code.contains(expected), "{code}");
+        let output = crate::test_support::run_c_output(&code);
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{stderr}");
+    }
+}
