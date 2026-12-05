@@ -683,6 +683,9 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_unbox(
         Some(present) if present.tag == super::TAG_INT => {
             make(arena, Magnus::from_i64(present.bits))
         }
+        Some(present) if present.tag == super::TAG_U64 => {
+            make(arena, Magnus::from_u64(present.bits.cast_unsigned()))
+        }
         Some(present) if present.tag == super::TAG_INF => present.bits as *const u8,
         _ => std::ptr::null(),
     }
@@ -691,6 +694,26 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_unbox(
 #[cfg(test)]
 mod tests {
     use super::rounded_float_integer;
+
+    #[test]
+    fn unsigned_open_data_unboxes_to_exact_inf() {
+        let arena = crate::test_arena_ptr();
+        for (bits, expected) in [
+            (0_u64, "0"),
+            (i64::MAX as u64, "9223372036854775807"),
+            (1_u64 << 63, "9223372036854775808"),
+            (u64::MAX, "18446744073709551615"),
+        ] {
+            let boxed = unsafe {
+                crate::dynamic::__faber_clif_v1_dyn_box(arena, crate::TAG_U64, bits.cast_signed())
+            };
+            let value = unsafe { super::__faber_clif_v1_inf_unbox(arena, boxed) };
+            assert!(!value.is_null());
+            assert_eq!(unsafe { super::text(value) }, expected);
+        }
+        let wrong = unsafe { crate::dynamic::__faber_clif_v1_dyn_box(arena, crate::TAG_BOOL, 1) };
+        assert!(unsafe { super::__faber_clif_v1_inf_unbox(arena, wrong) }.is_null());
+    }
 
     #[test]
     fn float_to_inf_rounding_modes_match_signed_ties_and_fractions() {

@@ -86,6 +86,30 @@ fn bare_int_member_tests_distinguish_unsigned_tag_from_signed() {
 }
 
 #[test]
+fn valor_integer_member_tests_erase_width_without_retagging_other_members() {
+    let mut types = TypeTable::new();
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+    let inf = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+    let unsigned = types.primitive(Primitive::Unsigned);
+    let text = types.primitive(Primitive::String);
+    assert_eq!(
+        super::value_member_tests(&types, u64_ty),
+        Some((vec![MemberTest::Tag(abi::TAG_INT)], true, false))
+    );
+    assert_eq!(
+        super::value_member_tests(&types, unsigned),
+        Some((vec![MemberTest::Tag(abi::TAG_U64)], false, false))
+    );
+    let mixed = types.intern(Type::Union(vec![u64_ty, inf, text]));
+    let (tests, integer, unbounded) = super::value_member_tests(&types, mixed).unwrap();
+    assert!(integer && unbounded);
+    assert!(tests.contains(&MemberTest::Tag(abi::TAG_INT)));
+    assert!(tests.contains(&MemberTest::Tag(abi::TAG_INF)));
+    assert!(tests.contains(&MemberTest::Tag(abi::TAG_TEXT)));
+    assert!(!tests.contains(&MemberTest::Tag(abi::TAG_U64)));
+}
+
+#[test]
 fn bare_int_cell_tags_preserve_unsigned_display_and_signed_neighbors() {
     let mut types = TypeTable::new();
     let signed64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);

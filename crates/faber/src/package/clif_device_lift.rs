@@ -1096,9 +1096,7 @@ pub(super) unsafe extern "C" fn tensor_store(
     })
 }
 
-/// Tensor methods compute in binary64; explicit lifted
-/// operators apply the same result-width rule. Keep this separate from existing lift paths so
-/// their packing and hot loops are unchanged.
+/// Tensor methods compute in binary64; division stores at the result element width.
 ///
 /// # Safety
 /// `arena` is live and tensor-tagged operands are registered bridge handles.
@@ -1182,7 +1180,11 @@ pub(super) unsafe extern "C" fn tensor_method(
                 Value::Float(value)
             })
             .collect();
-        let tensor = lift_arithmetic_tensor(arena, data, kind_from_code(arena, kind), shape);
+        let tensor = if op == 3 {
+            lift_result_tensor(arena, data, kind_from_code(arena, kind), shape)
+        } else {
+            lift_arithmetic_tensor(arena, data, kind_from_code(arena, kind), shape)
+        };
         tensor_handle(state, &tensor)
     })
 }
@@ -1206,7 +1208,7 @@ impl DenseFloatSeries {
 /// prefix directly ([`TensorValue::float_prefix`]), apply the operator elementwise in
 /// binary64, and publish the result under the declared kind. The stored values, traps, and
 /// result carrier are exactly what the boxed path produces: binary64 keeps the computed bits,
-/// and an inexact binary32 result stays boxed rather than rounding after every operation.
+/// and an inexact binary32 result stays boxed except for division, which stores at its width.
 /// `None` declines anything else — rank broadcasts, shape mismatches, non-float, boxed,
 /// deferred, or short backings, failed synchronizations, or unrepresentable shapes — and the
 /// caller keeps its boxed path, so every such run behaves exactly as before.
@@ -1295,9 +1297,13 @@ fn dense_float_method(
         }
     }
     let data: Vec<Value> = data.into_iter().map(Value::Float).collect();
-    let tensor = match tensor_value_kind(data, Some(result_kind), shape, Span::default()) {
-        Ok(Value::Tensor(tensor)) => tensor,
-        _ => return None,
+    let tensor = if op == 3 {
+        lift_result_tensor(arena, data, result_kind, shape)
+    } else {
+        match tensor_value_kind(data, Some(result_kind), shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor,
+            _ => return None,
+        }
     };
     Some(tensor_handle(state, &tensor))
 }
@@ -1611,10 +1617,8 @@ fn dense_float_matmul(
 
 /// Apply one floating operator to all cells after selecting it once for the whole lift.
 /// Monomorphized operators keep division out of the existing add/subtract/multiply cell loops.
-/// A rounding row (`sqrt`/`cbrt`) rounds each operand before the operator and the cell at its
-/// store; plain elementwise arithmetic keeps its `f64` carriers, as the interpreter's exact
-/// element store does, so a chain of `f32` operations rounds once where the result lands in
-/// typed storage.
+/// Rounding rows (`sqrt`/`cbrt`) round operands and results. Division is rounded when
+/// its result tensor is published; other arithmetic retains its `f64` carrier.
 fn lift_float_values(
     arena: &Arena,
     kind_code: i64,
@@ -1738,7 +1742,11 @@ pub(super) unsafe extern "C" fn tensor_lift(
                 .collect()
         };
         collect_if_due(arena, state, &extra);
-        let tensor = lift_arithmetic_tensor(arena, data, kind, shape);
+        let tensor = if op == 3 {
+            lift_result_tensor(arena, data, kind, shape)
+        } else {
+            lift_arithmetic_tensor(arena, data, kind, shape)
+        };
         tensor_handle(state, &tensor)
     })
 }
@@ -1944,7 +1952,9 @@ pub(super) unsafe extern "C" fn tensor_arithmetic(
                 .collect()
         };
         collect_if_due(arena, state, &extra);
-        let tensor = if matches!(op, 9 | 10) {
+        let tensor = if (matches!(op, 9 | 10) || (matches!(op, 3 | 6) && (float_domain || op == 6)))
+            && matches!(kind, DenseKind::F32 | DenseKind::F64)
+        {
             lift_result_tensor(arena, data, kind, shape)
         } else {
             lift_arithmetic_tensor(arena, data, kind, shape)

@@ -1101,11 +1101,11 @@ fn extended_tensor_arithmetic_rounds_f32_results_before_tensor_storage() {
                 .into_iter()
                 .map(|(_, bits)| f64::from_bits(bits as u64))
                 .collect();
-            let expected = [1.0 / 3.0, 1.0];
+            let expected = [f64::from(1.0_f32 / 3.0), 1.0];
             let kind = with_bridge(arena, |state| {
                 lookup_tensor(arena, state, result).borrow().data.kind()
             });
-            i32::from(values != expected || kind.is_some())
+            i32::from(values != expected || kind != Some(DenseKind::F32))
         };
         BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
         status

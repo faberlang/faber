@@ -30,7 +30,7 @@
 
 use std::fmt::Write as _;
 
-use radix_mir::{MirPlace, MirTypeCheckOp};
+use radix_mir::MirPlace;
 use radix_runtime_contract::trap::ConversionTrap;
 use radix_types::FloatPolicy;
 
@@ -4360,6 +4360,18 @@ impl FunctionLower<'_, '_> {
                 .ok_or_else(|| Decline::new("payload result"))?;
             let mut extracted = self.element_value(bits, rep);
             let mut has = has;
+            if rep == Rep::Int {
+                let unsigned_tag = self.builder.ins().iconst(types::I32, abi::TAG_U64);
+                let is_unsigned = self
+                    .call_runtime(&abi::UNION_HAS_TAG, &[value, unsigned_tag])?
+                    .ok_or_else(|| Decline::new("tag test result"))?;
+                let fits = self
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, bits, 0);
+                let fits_unsigned = self.builder.ins().band(is_unsigned, fits);
+                has = self.builder.ins().bor(has, fits_unsigned);
+            }
             // A float also takes an integer payload, widened.
             if rep == Rep::Float {
                 let int_tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
@@ -5630,6 +5642,32 @@ fn conversion_fault(variant: &str, from: &str, to: &str) -> Lowered<ConversionTr
         .ok_or_else(|| Decline::new("unknown conversion fault identity"))
 }
 
+/// Apply valor's erased integer-width law without changing typed-union predicates.
+fn value_member_tests(table: &TypeTable, target: TypeId) -> Option<(Vec<MemberTest>, bool, bool)> {
+    if let Type::Union(members) = resolve(table, target) {
+        let mut tests = Vec::new();
+        let (mut integer, mut inf) = (false, false);
+        for member in members {
+            let (part, has_int, has_inf) = value_member_tests(table, *member)?;
+            tests.extend(part);
+            integer |= has_int;
+            inf |= has_inf;
+        }
+        return Some((tests, integer, inf));
+    }
+    let ty = resolve(table, target);
+    let inf = matches!(ty, Type::SizedNumeric(Primitive::Int, NumericWidth::Inf));
+    let integer = matches!(
+        ty,
+        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+    );
+    let mut tests = member_tests(table, target)?;
+    if matches!(ty, Type::SizedNumeric(Primitive::Int, NumericWidth::U64)) {
+        tests = vec![MemberTest::Tag(abi::TAG_INT)];
+    }
+    Some((tests, integer, inf))
+}
+
 /// Rounding choices translated to CLIF instructions or the decimal runtime's mode codes.
 #[derive(Clone, Copy)]
 enum Rounding {
@@ -5762,114 +5800,6 @@ impl FunctionLower<'_, '_> {
             }
         };
         rendered.ok_or_else(|| Decline::new("format result"))
-    }
-
-    /// Emit a positive or negated runtime type test using `op.ty` in the input type table.
-    ///
-    /// Optional/union handles are tested by null, payload tag, or carried struct name; direct
-    /// nominal records use their name and variant posture, while anonymous records use their
-    /// empty structural name so a nominal struct payload never satisfies the record test.
-    /// Other scalar reps use their statically known member tests, as can occur after
-    /// monomorphization. The result is an `i8` boolean.
-    /// Definition display names must be supplied in `StructMeta::names` when needed.
-    ///
-    /// # Errors
-    ///
-    /// Unsupported targets, unknown source categories, empty dynamic test sets, missing definition
-    /// names, and runtime import/result failures decline. This is erased membership testing, not
-    /// a check of widths, generic arguments, or every element in a collection.
-    pub(super) fn type_check(
-        &mut self,
-        op: &MirTypeCheckOp,
-        operand: &MirOperand,
-    ) -> Lowered<Value> {
-        let (handle, rep) = self.scalar(operand)?;
-        let tests = member_tests(self.state.input.types, op.ty.semantic_id())
-            .ok_or_else(|| Decline::new("type check target"))?;
-        if !matches!(rep, Rep::Opt | Rep::Record) {
-            // A monomorphized generic can leave a plain scalar operand: its
-            // one type is known, so the test is decided here.
-            let own = member_tests(
-                self.state.input.types,
-                self.operand_type(operand)?.semantic_id(),
-            )
-            .ok_or_else(|| Decline::new("type check of a non-union"))?;
-            let holds = own.iter().all(|test| tests.contains(test)) == op.positive;
-            return Ok(self.builder.ins().iconst(types::I8, i64::from(holds)));
-        }
-        let mut found: Option<Value> = None;
-        for test in tests {
-            let hit = match test {
-                // A genus or interface value is never none; a direct record carries no
-                // payload tag, so every tag test is statically false for it.
-                MemberTest::Nil | MemberTest::Tag(_) if rep == Rep::Record => {
-                    Some(self.builder.ins().iconst(types::I8, 0))
-                }
-                MemberTest::Struct(def) if rep == Rep::Record => {
-                    let name = self
-                        .state
-                        .input
-                        .structs
-                        .names
-                        .get(&def)
-                        .ok_or_else(|| Decline::new("type check of an unnamed definition"))?
-                        .clone();
-                    let name = self.text_literal(name.as_bytes())?;
-                    let is_variant = self
-                        .state
-                        .input
-                        .structs
-                        .enum_variants
-                        .values()
-                        .any(|variants| variants.contains(&def));
-                    let variant = self.builder.ins().iconst(types::I32, i64::from(is_variant));
-                    self.call_runtime(&abi::RECORD_IS_NAMED, &[handle, name, variant])?
-                }
-                // An anonymous record is the empty-named non-variant record; a nominal genus
-                // shares the structural tag, so the empty name is what separates them.
-                MemberTest::Record if rep == Rep::Record => {
-                    let name = self.text_literal(b"")?;
-                    let variant = self.builder.ins().iconst(types::I32, 0);
-                    self.call_runtime(&abi::RECORD_IS_NAMED, &[handle, name, variant])?
-                }
-                MemberTest::Record => {
-                    let name = self.text_literal(b"")?;
-                    self.call_runtime(&abi::UNION_IS_STRUCT, &[handle, name])?
-                }
-                MemberTest::Nil => {
-                    let zero = self.builder.ins().iconst(types::I64, 0);
-                    Some(self.builder.ins().icmp(IntCC::Equal, handle, zero))
-                }
-                MemberTest::Tag(tag) => {
-                    let tag = self.builder.ins().iconst(types::I32, tag);
-                    self.call_runtime(&abi::UNION_HAS_TAG, &[handle, tag])?
-                }
-                MemberTest::Struct(def) => {
-                    let name = self
-                        .state
-                        .input
-                        .structs
-                        .names
-                        .get(&def)
-                        .ok_or_else(|| Decline::new("type check of an unnamed definition"))?
-                        .clone();
-                    let name = self.text_literal(name.as_bytes())?;
-                    self.call_runtime(&abi::UNION_IS_STRUCT, &[handle, name])?
-                }
-            }
-            .ok_or_else(|| Decline::new("type check result"))?;
-            found = Some(match found {
-                Some(seen) => self.builder.ins().bor(seen, hit),
-                None => hit,
-            });
-        }
-        let found = found.ok_or_else(|| Decline::new("type check target"))?;
-        if op.positive {
-            Ok(found)
-        } else {
-            let one = self.builder.ins().iconst(types::I8, 1);
-            Ok(self.builder.ins().bxor(found, one))
-        }
     }
 }
 
@@ -6456,3 +6386,6 @@ impl FunctionLower<'_, '_> {
 #[cfg(test)]
 #[path = "convert_test.rs"]
 mod convert_test;
+
+#[path = "convert_type_check.rs"]
+mod convert_type_check;

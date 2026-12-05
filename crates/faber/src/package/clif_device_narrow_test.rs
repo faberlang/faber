@@ -213,9 +213,7 @@ fn dense_float_tensor_methods_keep_the_boxed_path_carriers_and_sums() {
             if f64::from_bits(total as u64) != 10.5 {
                 failures += 1;
             }
-            // Host elementwise arithmetic keeps the `f64` carrier: one third is not
-            // representable in binary32, so the quotient stays boxed rather than rounding
-            // after the division.
+            // Division stores at the declared binary32 width.
             let narrow_divisor = float_bits(3.0);
             let narrow = tensor_with(&[1.0, 3.0], device::DENSE_KIND_F32);
             let narrow_result = tensor_method(
@@ -229,11 +227,11 @@ fn dense_float_tensor_methods_keep_the_boxed_path_carriers_and_sums() {
             );
             let values = flattened(narrow_result);
             let kind = kind_of(narrow_result);
-            if values != [1.0 / 3.0, 1.0] || kind.is_some() {
+            if values != [f64::from(1.0_f32 / 3.0), 1.0] || kind != Some(DenseKind::F32) {
                 failures += 1;
             }
             let narrow_total = tensor_sum(arena, narrow_result, device::DENSE_KIND_F32);
-            let expected_sum = 1.0 / 3.0 + 1.0;
+            let expected_sum = f64::from(1.0_f32 / 3.0) + 1.0;
             if f64::from_bits(narrow_total as u64) != expected_sum {
                 failures += 1;
             }

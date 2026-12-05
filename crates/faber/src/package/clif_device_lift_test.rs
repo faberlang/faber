@@ -558,7 +558,7 @@ fn tensor_lift_bridge_keeps_wide_scalar_for_f32_arithmetic() {
                 (0, 0, unit),
                 (1, 1, -unit),
                 (2, 2, 1.5 * scalar),
-                (3, 3, 1.0 / scalar),
+                (3, 3, f64::from(f32::from_bits(0x3f7f_ffff))),
             ] {
                 let result = tensor_lift(
                     arena,
@@ -586,7 +586,9 @@ fn tensor_lift_bridge_keeps_wide_scalar_for_f32_arithmetic() {
                     device::DENSE_KIND_F32,
                 );
                 let (shape, values, _) = read_tensor_values_and_shape(arena, result);
-                if shape != [4] || values.get(3) != Some(&Value::Float(1.0 / scalar)) {
+                if shape != [4]
+                    || values.get(3) != Some(&Value::Float(f64::from(f32::from_bits(0x3f7f_ffff))))
+                {
                     failures += 1;
                 }
             }
