@@ -64,6 +64,10 @@ mod corpus_u64_jit_test;
 mod corpus_euler_jit_test;
 
 #[cfg(all(test, feature = "mir-clif"))]
+#[path = "wide_power_jit_test.rs"]
+mod wide_power_jit_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
 #[path = "corpus_lockstep_jit_test.rs"]
 mod corpus_lockstep_jit_test;
 

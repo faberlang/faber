@@ -642,7 +642,66 @@ impl FunctionBuilder<'_> {
             .is_some()
             .then(|| IntFamily::from_type(self.normalized_type(ty.semantic_id())))
             .flatten();
-        let Some(family) = int_family else {
+        let wide = match self.normalized_type(ty.semantic_id()) {
+            Type::SizedNumeric(Primitive::Int, width)
+            | Type::SaturatingWord(width)
+            | Type::RangedInt { width, .. }
+            | Type::WitnessRangedInt { width, .. }
+                if width.is_wide_int() && self.signature.error_ty.is_some() =>
+            {
+                Some(*width)
+            }
+            _ => None,
+        };
+        if int_family.is_none() && wide.is_none() {
+            return self.binary_temp(MirBinOp::Mul, a, b, ty, span);
+        }
+        let (signed, min_op, max_op) = if let Some(width) = wide {
+            let signed = width.is_signed_int();
+            let bits = match width.int_bit_width() {
+                Some(bits) => bits,
+                None => {
+                    self.errors
+                        .push(MirError::unsupported(span, "wide integer power requires a bounded width"));
+                    return MirOperand::Constant(MirConstant::Int(0));
+                }
+            };
+            // Build the bounds without representing a wide literal in MIR, and
+            // without ever producing an out-of-range positive signed value.
+            let one = MirOperand::Constant(MirConstant::Int(1));
+            let shift = i64::from(bits - if signed { 2 } else { 1 });
+            let top = self.binary_temp(
+                MirBinOp::Shl,
+                one.clone(),
+                MirOperand::Constant(MirConstant::Int(shift)),
+                ty,
+                span,
+            );
+            let below = self.binary_temp(MirBinOp::Sub, top, one.clone(), ty, span);
+            let twice = self.binary_temp(MirBinOp::Mul, below, MirOperand::Constant(MirConstant::Int(2)), ty, span);
+            let max = self.binary_temp(MirBinOp::Add, twice, one.clone(), ty, span);
+            let min = if signed {
+                let neg = MirOperand::Temp(self.assign_new_temp(
+                    MirValueKind::Unary { op: MirUnOp::Neg, operand: max.clone() },
+                    ty,
+                    span,
+                ));
+                self.binary_temp(MirBinOp::Sub, neg, one, ty, span)
+            } else {
+                MirOperand::Constant(MirConstant::Int(0))
+            };
+            (signed, min, max)
+        } else if let Some(family) = int_family {
+            let min = match family {
+                IntFamily::Signed { min, .. } => min,
+                _ => 0,
+            };
+            (
+                matches!(family, IntFamily::Signed { .. }),
+                MirOperand::Constant(MirConstant::Int(min)),
+                family.max_constant(),
+            )
+        } else {
             return self.binary_temp(MirBinOp::Mul, a, b, ty, span);
         };
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
@@ -671,9 +730,8 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(check_nonzero);
-        match family {
-            IntFamily::Unsigned { .. } => {
-                let max_op = family.max_constant();
+        match signed {
+            false => {
                 let limit = self.binary_temp(MirBinOp::Div, max_op, b.clone(), ty, span);
                 let too_big = self.binary_temp(MirBinOp::Gt, a.clone(), limit, bool_ty, span);
                 self.terminate_current(
@@ -681,9 +739,7 @@ impl FunctionBuilder<'_> {
                     span,
                 );
             }
-            IntFamily::Signed { min, max, .. } => {
-                let min_op = MirOperand::Constant(MirConstant::Int(min));
-                let max_op = MirOperand::Constant(MirConstant::Int(max));
+            true => {
                 let zero = MirOperand::Constant(MirConstant::Int(0));
                 let one = MirOperand::Constant(MirConstant::Int(1));
 

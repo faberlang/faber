@@ -496,3 +496,18 @@ fn signed_remainder_with_unsigned_divisor_has_no_negative_one_guard() {
             ))
     );
 }
+
+#[test]
+fn checked_wide_power_width_guard_requires_fixed_bits() {
+    for bits in 0..=u16::MAX {
+        for width in [NumericWidth::SignedBits(bits), NumericWidth::UnsignedBits(bits)] {
+            assert_eq!(width.is_wide_int(), bits > 64);
+            if width.is_wide_int() {
+                assert_eq!(width.int_bit_width(), Some(bits));
+            }
+        }
+    }
+    assert!(!NumericWidth::Inf.is_wide_int());
+    assert_eq!(NumericWidth::Inf.int_bit_width(), None);
+    assert!(!NumericWidth::U64.is_wide_int());
+}

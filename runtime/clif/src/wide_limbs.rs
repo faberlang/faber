@@ -759,8 +759,9 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_binop(
             }
         }
         10 => {
-            match core_limbs::limbs_int_pow(ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits)
-            {
+            match core_limbs::limbs_int_pow(
+                ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits, dst_signed,
+            ) {
                 Ok(limbs) => limbs,
                 Err(PowError::NegativeExponent) => exact_trap("negative exponent in integer power"),
                 Err(PowError::Overflow) => exact_trap(trap_text::NUMERUS_OVERFLOW),
@@ -1199,3 +1200,7 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_format(
 #[cfg(test)]
 #[path = "wide_index_test.rs"]
 mod wide_index_test;
+
+#[cfg(test)]
+#[path = "wide_pow_test.rs"]
+mod wide_pow_test;
