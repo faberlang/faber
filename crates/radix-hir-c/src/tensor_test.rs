@@ -2250,7 +2250,27 @@ fn tensor_reshape_view_aliases_in_both_directions() {
     let tf32[3] view ← value.view<tensor<f32, [3]>>()
     print view.flatten()
 }";
-    assert!(run_c_failure(body).contains(radix_runtime_contract::tensor::ERR_FORMA_ELEMENT_COUNT));
+    // A constant-size type-directed view whose element count differs from the
+    // receiver's is a static refusal: analysis rejects it with E1077 before any
+    // C emission, so nothing executes and no runtime fault is reachable here.
+    // Dynamic extents keep the runtime count check (see the materialized-reshape
+    // tests above).
+    let result = compile_c(
+        "tensor_reshape_view_static_count.fab",
+        &crate::test_support::inline(&body),
+    );
+    assert!(
+        result.output.is_none(),
+        "a static element-count mismatch must not emit a program"
+    );
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == Some("E1077")
+                && diagnostic.diagnostic_id == Some(DiagnosticId::TensorFormataElementCountMismatch)
+        }),
+        "expected the E1077 element-count refusal, got {:?}",
+        result.diagnostics
+    );
 }
 
 #[test]
