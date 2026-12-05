@@ -62,11 +62,11 @@ mixed_language_enums_private_public = 8
 # from the explicit `FrameTypeKind` locale-projection boundary in
 # `crates/radix-semantic/src/locale.rs`. Wire-sensitive enums (for example
 # `radix-hir-fhir/src/artifact.rs`) remain counted as remediation debt for epic
-# #6223 rather than silently exempted. Measured 2026-12-03 after the
-# radix-semantic variant renames.
-latin_only_enums = 4
+# #6223 rather than silently exempted. Measured 2026-12-05 after the retired
+# FMIR image schema removed `FmirTextCliValueType`.
+latin_only_enums = 3
 # Exact count on the exported tree, measured with the same test.
-latin_only_enums_public = 4
+latin_only_enums_public = 3
 # Previously uncounted boundary files, measured separately (2026-12-03):
 # locale.rs: locale-projection; registry.rs: intrinsic-catalog-boundary;
 # types.rs: locale-projection; faults.rs: stable-fault-identity;
