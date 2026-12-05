@@ -1059,6 +1059,12 @@ impl<'a> Lexer<'a> {
                 vec![
                     DiagnosticArg::new("operator", "|"),
                     DiagnosticArg::new("glyph", "∪"),
+                    DiagnosticArg::new(
+                        "non",
+                        self.reader_keyword_surfaces
+                            .get("non")
+                            .map_or("non", String::as_str),
+                    ),
                 ],
             );
             self.emit_token(TokenKind::Cup, start);

@@ -618,7 +618,11 @@ impl Parser {
                 self.current_span().merge(self.peek_at(1).span),
             )
             .with_arg("operator", operator)
-            .with_arg("glyph", glyph),
+            .with_arg("glyph", glyph)
+            .with_arg(
+                radix_lexer::KeywordId::Non.canonical_key(),
+                self.keyword_surface(radix_lexer::KeywordId::Non),
+            ),
         );
         self.advance();
         self.advance();
@@ -1326,7 +1330,11 @@ impl Parser {
                     start,
                 )
                 .with_arg("operator", "!")
-                .with_arg("glyph", self.keyword_surface(radix_lexer::KeywordId::Non)),
+                .with_arg("glyph", self.keyword_surface(radix_lexer::KeywordId::Non))
+                .with_arg(
+                    radix_lexer::KeywordId::Non.canonical_key(),
+                    self.keyword_surface(radix_lexer::KeywordId::Non),
+                ),
             );
             self.advance();
             let operand = Box::new(self.parse_unary_inner()?);

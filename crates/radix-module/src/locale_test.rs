@@ -5393,3 +5393,44 @@ fn ascii_operator_help_projects_negation_in_installed_packs() {
         assert!(!help.contains("{non}"), "{locale}: {help:?}");
     }
 }
+
+#[test]
+fn ascii_operator_help_uses_source_not_diagnostic_locale() {
+    for (source_locale, output_locale, spelling, sources) in [
+        (
+            "la",
+            "en",
+            "non",
+            [
+                "incipit { si !b { nulla } }",
+                "incipit { sit int x <- 5 }",
+                "incipit { sit int | none x ← 5 }",
+            ],
+        ),
+        (
+            "en",
+            "la",
+            "not",
+            [
+                "main { if !b { null } }",
+                "main { let int x <- 5 }",
+                "main { let int | none x ← 5 }",
+            ],
+        ),
+    ] {
+        let reader = installed_pack(source_locale);
+        let output = installed_pack(output_locale);
+        for source in sources {
+            let parsed = parse(lex_with_locale_pack(source, &reader));
+            let error = parsed
+                .errors
+                .iter()
+                .find(|error| error.diagnostic_id == Some(DiagnosticId::AsciiOperatorRetired))
+                .unwrap_or_else(|| panic!("{source}: {:?}", parsed.errors));
+            let diagnostic = Diagnostic::from_parse_error("test.fab", source, error);
+            let rendered = output.render_diagnostic_text(&diagnostic).unwrap().unwrap();
+            let help = rendered.help.unwrap();
+            assert!(help.contains(&format!("`{spelling}`")), "{source}: {help}");
+        }
+    }
+}
