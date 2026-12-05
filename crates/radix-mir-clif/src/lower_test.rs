@@ -2,6 +2,9 @@
 //! name their imports in the emitted object, and unsupported representations
 //! decline before an executable or in-memory image can be produced.
 
+#[path = "lower/custom_edge_jit_test.rs"]
+mod custom_edge_jit_test;
+
 #[path = "wrapping_exact_test.rs"]
 mod wrapping_exact_test;
 
