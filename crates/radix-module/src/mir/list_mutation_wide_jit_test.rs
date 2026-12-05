@@ -192,3 +192,250 @@ main {
 "#;
     run_and_assert(source, &[70, 70, 71, 8, 9, 2]);
 }
+
+#[test]
+fn list_mutation_nested_list_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn rows() → list<list<int>> {
+    print 80
+    return [[1, 2], [3]]
+}
+main {
+    mut list<list<int>> original ← rows()
+    mut list<value> xs ← []
+    xs.insert(0, original)
+    original[0][0] ← 9
+    do { xs.insert(-1, rows()) } catch err { print 81 }
+    let list<value> boxed ← xs[0] ↦ list<value>
+    let list<value> first ← boxed[0] ↦ list<value>
+    let list<value> second ← boxed[1] ↦ list<value>
+    print first[0] ↦ int
+    print first[1] ↦ int
+    print second[0] ↦ int
+    print original[0][0]
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[80, 80, 81, 1, 2, 3, 9, 1]);
+}
+
+#[test]
+fn list_mutation_deep_sized_list_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+main {
+    let list<u64> numbers ← [7, 8]
+    let list<list<u64>> rows ← [numbers, []]
+    let list<list<list<u64>>> data ← [rows, []]
+    mut list<value> xs ← []
+    xs.insert(0, data)
+    let list<value> outer ← xs[0] ↦ list<value>
+    let list<value> middle ← outer[0] ↦ list<value>
+    let list<value> inner ← middle[0] ↦ list<value>
+    print inner[0] ↦ int
+    print inner[1] ↦ int
+    let list<value> vacant ← middle[1] ↦ list<value>
+    print vacant.length()
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[7, 8, 0, 1]);
+}
+
+#[test]
+fn list_mutation_nested_map_value_remains_refused_clif() {
+    use crate::codegen::Target;
+    use crate::driver::{Config, ModuleCompileRequest, Session, compile};
+    let source = r#"+++
+locale = "en"
++++
+main {
+    mut map<string, int> item ← empty
+    item["x"] ← 7
+    let list<map<string, int>> row ← [item]
+    let list<list<map<string, int>>> rows ← [row]
+    mut list<value> xs ← []
+    xs.insert(0, rows)
+}
+"#;
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_dev_locale_root(),
+    );
+    let result = compile(&session, "nested-map.fab", source, ModuleCompileRequest::default());
+    assert!(!result.success());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("unsupported_mir_lowering_list_insert_element_conversion_not_yet")),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn list_mutation_value_map_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn make() → map<string, value> {
+    print 83
+    mut map<string, value> data ← empty
+    data["x"] ← 5 ↦ value
+    data["y"] ← "word" ↦ value
+    return data
+}
+main {
+    mut map<string, value> data ← make()
+    mut list<value> xs ← []
+    xs.insert(0, data)
+    data["x"] ← 9 ↦ value
+    do { xs.insert(-1, make()) } catch err { print 84 }
+    let map<string, value> saved ← xs[0] ↦ map<string, value>
+    print saved["x"] ↦ int
+    if (saved["y"] ↦ string) ≡ "word" { print 85 }
+    print data["x"] ↦ int
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[83, 83, 84, 5, 85, 9, 1]);
+}
+
+#[test]
+fn list_mutation_optional_value_map_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn present() → map<string, value> ∪ none {
+    print 86
+    mut map<string, value> data ← empty
+    data["x"] ← 6 ↦ value
+    return data
+}
+fn missing() → map<string, value> ∪ none { return null }
+main {
+    mut list<value ∪ none> xs ← []
+    xs.insert(0, present())
+    xs.insert(1, missing())
+    do { xs.insert(-1, present()) } catch err { print 87 }
+    let value zero ← 0 ↦ value
+    let value first ← xs.get(0) coalesce zero
+    let map<string, value> mapped ← first ↦ map<string, value>
+    print mapped["x"] ↦ int
+    let value nine ← 9 ↦ value
+    let value absent ← xs.get(1) coalesce nine
+    print absent ↦ int
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[86, 86, 87, 6, 9, 2]);
+}
+
+#[test]
+fn list_mutation_contextual_optional_nested_list_refused_clif() {
+    use crate::codegen::Target;
+    use crate::driver::{Config, ModuleCompileRequest, Session, compile};
+    for argument in ["present()", "saved", "rows.get(0)", "holder.item", "options[0]"] {
+        let source = format!(
+            r#"+++
+locale = "en"
++++
+class Holder {{ mut list<list<int>> ∪ none item }}
+fn present() → list<list<int>> ∪ none {{ return [[1, 2]] }}
+main {{
+    let list<list<int>> ∪ none saved ← present()
+    let list<list<list<int>>> rows ← [[[1, 2]]]
+    let Holder holder ← Holder {{ item = present() }}
+    let list<list<list<int>> ∪ none> options ← [present()]
+    mut list<value ∪ none> xs ← []
+    xs.insert(0, {argument})
+    let value fallback ← 0 ↦ value
+    let value first ← xs.get(0) coalesce fallback
+    let list<value> outer ← first ↦ list<value>
+    let list<value> inner ← outer[0] ↦ list<value>
+    print inner[0] ↦ int
+}}
+"#
+        );
+        let session = Session::new(
+            Config::default()
+                .with_target(Target::MirClif)
+                .with_dev_locale_root(),
+        );
+        let result = compile(&session, "optional-nested.fab", &source, ModuleCompileRequest::default());
+        assert!(!result.success(), "{argument}");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.issue() == Some("unsupported_mir_lowering_list_insert_element_conversion_not_yet")),
+            "{argument}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn list_mutation_contextual_optional_scalar_projections_clif() {
+    let source = r#"+++
+locale = "en"
++++
+class Holder { mut i32 ∪ none item }
+fn number() → i32 ∪ none { return 7 }
+main {
+    let Holder holder ← Holder { item = number() }
+    let list<i32 ∪ none> options ← [number(), null]
+    let list<i32> numbers ← [8]
+    let list<bool ∪ none> flags ← [true, null]
+    let list<string ∪ none> words ← ["word", null]
+    let list<ascii ∪ none> letters ← ['A', null]
+    mut list<value ∪ none> xs ← []
+    xs.insert(0, holder.item)
+    xs.insert(1, options[0])
+    xs.insert(2, numbers.get(0))
+    xs.insert(3, options[1])
+    xs.insert(4, flags[0])
+    xs.insert(5, flags[1])
+    xs.insert(6, words[0])
+    xs.insert(7, words[1])
+    xs.insert(8, letters[0])
+    xs.insert(9, letters[1])
+    let value fallback ← 9 ↦ value
+    let value fallback2 ← 9 ↦ value
+    let value fallback3 ← 9 ↦ value
+    let value fallback4 ← 9 ↦ value
+    let value first ← xs.get(0) coalesce fallback
+    let value second ← xs.get(1) coalesce fallback2
+    let value third ← xs.get(2) coalesce fallback3
+    let value fourth ← xs.get(3) coalesce fallback4
+    print first ↦ int
+    print second ↦ int
+    print third ↦ int
+    print fourth ↦ int
+    let value true_fallback ← false ↦ value
+    let value false_fallback ← false ↦ value
+    let value fifth ← xs.get(4) coalesce true_fallback
+    let value sixth ← xs.get(5) coalesce false_fallback
+    if (fifth ↦ bool) { print 10 }
+    if (sixth ↦ bool) ≡ false { print 11 }
+    let value word_fallback ← "missing" ↦ value
+    let value missing_fallback ← "missing" ↦ value
+    let value seventh ← xs.get(6) coalesce word_fallback
+    let value eighth ← xs.get(7) coalesce missing_fallback
+    if (seventh ↦ string) ≡ "word" { print 12 }
+    if (eighth ↦ string) ≡ "missing" { print 13 }
+    let value ninth_fallback ← "missing" ↦ value
+    let value tenth_fallback ← "missing" ↦ value
+    let value ninth ← xs.get(8) coalesce ninth_fallback
+    let value tenth ← xs.get(9) coalesce tenth_fallback
+    if (ninth ↦ string) ≡ "A" { print 14 }
+    if (tenth ↦ string) ≡ "missing" { print 15 }
+}
+"#;
+    run_and_assert(source, &[7, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+}

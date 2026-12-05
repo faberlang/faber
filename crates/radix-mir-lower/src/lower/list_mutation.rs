@@ -38,6 +38,20 @@ impl FunctionBuilder<'_> {
         let second = if insert && !self.types.equals(element, second_ty.semantic_id()) {
             let payload = self.types.nullable_inner(element).unwrap_or(element);
             let wrap = payload != element;
+            let source_payload = self
+                .types
+                .nullable_inner(second_ty.semantic_id())
+                .unwrap_or(second_ty.semantic_id());
+            // Optional nested lists need a recursive dynamic conversion that is not yet safe.
+            if wrap
+                && matches!(self.normalized_type(payload), Type::Primitive(Primitive::Value))
+                && matches!(self.normalized_type(source_payload), Type::Array(inner)
+                    if matches!(self.normalized_type(*inner), Type::Array(_)))
+            {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "list insert element conversion"));
+                return None;
+            }
             let already_optional = self.types.nullable_inner(second_ty.semantic_id()).is_some();
             let second = if wrap
                 && let Some(source) = self.types.nullable_inner(second_ty.semantic_id())
@@ -118,26 +132,51 @@ impl FunctionBuilder<'_> {
                 && self.types.is_assignable(source, target))
             || (matches!(self.normalized_type(target), Type::Primitive(Primitive::Value))
                 && matches!(self.normalized_type(source), Type::Array(element)
-                if matches!(self.normalized_type(*element), Type::Primitive(
-                    Primitive::Int | Primitive::Float | Primitive::Bool
-                        | Primitive::String | Primitive::Ascii | Primitive::Value
-                ) | Type::SizedNumeric(Primitive::Int,
-                    NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64
-                        | NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
-                        | NumericWidth::Inf
-                        | NumericWidth::SignedBits(65..=128) | NumericWidth::UnsignedBits(65..=128)
-                ) | Type::SizedNumeric(Primitive::Float, NumericWidth::F32 | NumericWidth::F64)))
+                    if self.list_mutation_open_list_element(*element))
                 && self.types.is_assignable(source, target))
             || (matches!(self.normalized_type(target), Type::Primitive(Primitive::Value))
                 && matches!(self.normalized_type(source), Type::Map(key, element)
                 if matches!(self.normalized_type(*key), Type::Primitive(Primitive::String))
                 && matches!(self.normalized_type(*element), Type::Primitive(
                     Primitive::Int | Primitive::Float | Primitive::Bool | Primitive::String | Primitive::Ascii
+                        | Primitive::Value
                 )))
                 && self.types.is_assignable(source, target))
             || (matches!(self.normalized_type(target), Type::Primitive(Primitive::String))
                 && (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))
                     || self.types.ascii_payload_widens_to_textus(source)))
+    }
+
+    /// Dynamic boxing recursively copies lists; only admit leaf carriers it can box.
+    /// Maps remain excluded: their entries are copied without recursively boxing values.
+    fn list_mutation_open_list_element(&self, ty: TypeId) -> bool {
+        match self.normalized_type(ty) {
+            Type::Array(element) => self.list_mutation_open_list_element(*element),
+            Type::Primitive(
+                Primitive::Int
+                | Primitive::Float
+                | Primitive::Bool
+                | Primitive::String
+                | Primitive::Ascii
+                | Primitive::Value,
+            )
+            | Type::SizedNumeric(
+                Primitive::Int,
+                NumericWidth::I8
+                | NumericWidth::I16
+                | NumericWidth::I32
+                | NumericWidth::I64
+                | NumericWidth::U8
+                | NumericWidth::U16
+                | NumericWidth::U32
+                | NumericWidth::U64
+                | NumericWidth::Inf
+                | NumericWidth::SignedBits(65..=128)
+                | NumericWidth::UnsignedBits(65..=128),
+            )
+            | Type::SizedNumeric(Primitive::Float, NumericWidth::F32 | NumericWidth::F64) => true,
+            _ => false,
+        }
     }
 
     /// Widen a nullable operand without evaluating it twice or unwrapping none.

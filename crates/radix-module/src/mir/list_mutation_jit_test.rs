@@ -488,6 +488,7 @@ fn list_mutation_receiver_failure_precedes_arguments_clif() {
             "multiple_assertions_none" => "present_holder!.maybe!.insert(value(), value())",
             "nested_member_none" => "missing_holder!.rows[value()].insert(value(), value())",
             "nested_member_oob" => "present_holder!.rows[bad_index()].swap(value(), value())",
+            "optional_value_oob" => "do { values.insert(-1, options[bad_index()]) } catch err { print 98765 }",
             _ => unreachable!(),
         };
         let source = format!(
@@ -531,6 +532,8 @@ fn absent() → list<int> ∪ none {{
     return null
 }}
 main {{
+    let list<i32 ∪ none> options ← [null]
+    mut list<value ∪ none> values ← []
     mut list<list<int>> rows ← [[1]]
     mut list<list<list<int>>> cube ← [[[1]]]
     mut list<int> ∪ none missing ← absent()
@@ -579,6 +582,7 @@ main {{
         "multiple_assertions_none",
         "nested_member_none",
         "nested_member_oob",
+        "optional_value_oob",
     ] {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -607,7 +611,11 @@ main {{
         };
         assert!(String::from_utf8_lossy(&output.stderr).contains(expected), "{case}: {output:?}");
         assert!(!String::from_utf8_lossy(&output.stdout).contains("98765"), "{case}: {output:?}");
-        if case == "asserted_index_oob" || case == "nested_member_oob" || case.starts_with("asserted_map_key") {
+        if case == "asserted_index_oob"
+            || case == "nested_member_oob"
+            || case == "optional_value_oob"
+            || case.starts_with("asserted_map_key")
+        {
             assert!(String::from_utf8_lossy(&output.stdout).contains("12345"), "{case}: {output:?}");
         } else if case.starts_with("asserted_map_none") {
             assert!(!String::from_utf8_lossy(&output.stdout).contains("12345"), "{case}: {output:?}");

@@ -2163,9 +2163,9 @@ fn check_registered_intrinsic(
         // or slice can omit a sink, but an explicitly written local handler must
         // still receive its error type: stronger compiler proofs must not make
         // existing recovery syntax ill-typed.
-        // The insert value is the last checked argument. Preserve its source carrier for
-        // open-data stores: repainting a path or call as `value` loses its numeric/text
-        // representation before MIR can box it. Literals retain contextual typing.
+        // The insert value is the last checked argument. Preserve the source carrier
+        // for open-data stores, including optional destinations, so MIR can box or
+        // refuse the actual representation. Literals retain contextual typing.
         let errors_before = checker.errors.len();
         let value_ty = checker.check_known_method_args(args, params, ret, span);
         if entry.receiver == IntrinsicReceiver::List
@@ -2173,23 +2173,30 @@ fn check_registered_intrinsic(
             && args.len() == 2
             && checker.errors.len() == errors_before
             && ctx.components.inner().is_some_and(|ty| {
+                let ty = checker.resolve_inferred_type(ty);
+                let payload = checker.types.nullable_inner(ty).unwrap_or(ty);
                 matches!(
-                    checker.types.get(checker.resolve_inferred_type(ty)),
+                    checker.types.get(payload),
                     Type::Primitive(Primitive::Value)
                 )
             })
             && matches!(
                 args[1].expr.kind,
-                HirExpressionKind::Path(_) | HirExpressionKind::Call(..)
+                HirExpressionKind::Path(_)
+                    | HirExpressionKind::Call(..)
+                    | HirExpressionKind::MethodCall(..)
+                    | HirExpressionKind::Field(..)
+                    | HirExpressionKind::Index(..)
             )
             && checker.expr_handoff.last_synthesized_expr == Some(args[1].expr.id)
             && let Some(source) = checker.expr_handoff.last_synthesized_type
         {
             let source = checker.resolve_inferred_type(source);
-            if checker
-                .types
-                .is_assignable(source, checker.types.primitive(Primitive::Value))
-            {
+            if ctx.components.inner().is_some_and(|target| {
+                checker
+                    .types
+                    .is_assignable(source, checker.resolve_inferred_type(target))
+            }) {
                 args[1].expr.ty = Some(source);
             }
         }
