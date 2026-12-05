@@ -366,3 +366,40 @@ fn a_non_integer_coordinate_slot_stays_refused() {
         fixture.diagnostics
     );
 }
+
+#[test]
+fn computed_loop_coordinate_slots_are_integers() {
+    let fixture = analyze_en(
+        "main {\n    let int rows ← 3\n    mut tensor<i32, [3, 3]> source ← ti32[3, 3] {}\n    for range 1 ‥ rows - 1 let r {\n        for range 1 ‥ rows - 1 let c {\n            print source[[r - 1, c]]\n        }\n    }\n}\n",
+    );
+    assert!(
+        fixture.is_ok(),
+        "computed coordinate: {:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn explicit_wide_coordinate_is_not_a_computed_range_binder() {
+    let fixture = analyze_en(
+        "fn fetch(signed[128] row, tensor<i32, [4, 4]> grid) → i32 {\n    return grid[[row, 0]]\n}\n\nmain {\n    print 0\n}\n",
+    );
+    assert!(
+        fixture.diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::TensorBracketSlotIntegerOrRange)),
+        "wide explicit coordinates stay refused: {:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn computed_range_product_coordinates_are_integers() {
+    let fixture = analyze_en(
+        "main {\n    let int end ← 4\n    mut tensor<i32, [4, 4]> grid ← ti32[4, 4] {}\n    for range 1 ‥ end - 1, range 1 ‥ end - 1 let r, c {\n        grid[[r, c]] ← 1\n    }\n}\n",
+    );
+    assert!(
+        fixture.is_ok(),
+        "computed product coordinates: {:?}",
+        fixture.diagnostics
+    );
+}

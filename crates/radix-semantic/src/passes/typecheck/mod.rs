@@ -835,6 +835,8 @@ pub(crate) struct TypeChecker<'a> {
     /// Every `apud` coordinate binder (`at [j]`), host and kernel. With `size N` value
     /// reads these are widthless dimensions: beside a typed integer peer they adopt it.
     pub(crate) dimension_binders: FxHashSet<DefId>,
+    /// Range binders whose computed endpoints can widen integer arithmetic.
+    computed_range_binders: FxHashSet<DefId>,
 
     /// Outermost loop expression IDs for comma-separated `itera` heads with an
     /// `apud` clause, mapped to clause count and shadowed-outer bindings (from lowering).
@@ -1237,6 +1239,7 @@ impl<'a> TypeChecker<'a> {
             lockstep_alias_unknown: FxHashSet::default(),
             coordinate_binder_extents: FxHashMap::default(),
             dimension_binders: FxHashSet::default(),
+            computed_range_binders: FxHashSet::default(),
             comma_head_coords: FxHashMap::default(),
             member_name_spans: FxHashMap::default(),
             comma_head_coord_stack: Vec::new(),

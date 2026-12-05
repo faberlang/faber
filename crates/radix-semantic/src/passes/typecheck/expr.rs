@@ -1969,6 +1969,9 @@ impl TypeChecker<'_> {
         match mode {
             radix_hir::HirForMode::Range => {
                 self.seed_range_loop_binder(binding, binding_name, iter);
+                if super::range::has_computed_endpoint(iter) {
+                    self.computed_range_binders.insert(binding);
+                }
             }
             radix_hir::HirForMode::From if !coordinate_bindings.is_empty() => {
                 self.seed_coordinates(dispatch_ty, Some(iter), coordinate_bindings);
@@ -2003,6 +2006,7 @@ impl TypeChecker<'_> {
             block,
         );
         self.lane_positive_size_params = previous_positive_size_params;
+        self.computed_range_binders.remove(&binding);
         *binding_ty = Some(self.resolve_inferred_type(elem_ty));
         self.release_range_binders(
             std::iter::once(binding)

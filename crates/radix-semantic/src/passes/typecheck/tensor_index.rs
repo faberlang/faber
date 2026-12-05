@@ -1480,7 +1480,9 @@ pub(super) fn reject_tensor_leading_index_oob(
 /// `j + 1` is `signed[128]`), but a bracket slot is an `i64` position. A computed
 /// wide signed result is narrowed with the same checked store a narrow assignment
 /// uses, so the slot keeps the index type the boundary admits while an overflowing
-/// value still traps at runtime. An already-admitted index scalar is unchanged.
+/// value still traps at runtime. A range binder derived from computed bounds
+/// has the same widened type and uses the same checked store; unrelated wide
+/// variables remain invalid. An already-admitted index scalar is unchanged.
 pub(super) fn check_index_scalar_expr(
     checker: &mut TypeChecker<'_>,
     expr: &mut HirExpression,
@@ -1490,13 +1492,16 @@ pub(super) fn check_index_scalar_expr(
     if checker.is_index_scalar(resolved) {
         return ty;
     }
-    if matches!(
+    let computed = matches!(
         &expr.kind,
         HirExpressionKind::Binary(..) | HirExpressionKind::Unary(..)
-    ) && matches!(
-        checker.types.get(resolved),
-        Type::SizedNumeric(Primitive::Int, width) if width.is_signed_int() && width.is_wide_int()
-    ) {
+    ) || matches!(&expr.kind, HirExpressionKind::Path(id) if checker.computed_range_binders.contains(id));
+    if computed
+        && matches!(
+            checker.types.get(resolved),
+            Type::SizedNumeric(Primitive::Int, width) if width.is_signed_int() && width.is_wide_int()
+        )
+    {
         let number = checker.number_type();
         return checker.wrap_implicit_store(
             expr,
