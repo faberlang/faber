@@ -317,6 +317,21 @@ fn list_bisect_cases_validate_and_emit_clif() {
 }
 
 #[test]
+fn window_host_array_coordinate_read_lowers_through_analysis() {
+    let source = r#"
+fn read(tensor<i32, [2, 3]> data, list<int> coords) → i32 {
+    return data[coords]
+}
+main {}
+"#;
+    with_lowered_case(source, "en", false, |program, _| {
+        assert!(program.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).any(|s| {
+            matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Collection(MirCollectionOp::TensorGet)))
+        }), "named coordinate list must lower to TensorGet");
+    });
+}
+
+#[test]
 fn window_host_range_and_slot_reads_lower_through_analysis() {
     let case = include_str!("../../../../corpus/behavior/read-region-hazards/slice-of-the-root/main.fab");
     with_lowered_case(case_body(case), "en", false, |program, _| {
