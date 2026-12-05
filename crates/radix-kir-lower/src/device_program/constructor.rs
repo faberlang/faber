@@ -494,9 +494,9 @@ pub struct DeviceTrainingFacts {
     /// name after emission rather than falling through to unification.
     pub gradients: Vec<DeviceGradientLink>,
     /// Per-step source inputs: step-function parameters the entry loop re-supplies each step
-    /// (each carried fold element). Unresolved parameter positions are skipped by the
-    /// translator, not reported. These rows do not select functions, do not join the persistent
-    /// buffers, and take no update alias.
+    /// (each carried fold element). A flattened class source marks each read-only tensor-field
+    /// input. Unresolved parameter positions are skipped by the translator, not reported. These
+    /// rows do not select functions, do not join the persistent buffers, and take no update alias.
     pub sources: Vec<DeviceStepSource>,
 }
 
@@ -511,7 +511,8 @@ pub struct DeviceStepSource {
     /// Zero-based parameter position in the original step signature.
     pub source_position: u32,
     /// The step function's local for that parameter, resolved by the translator from the
-    /// function's signature; the constructor keys buffer marking on this (function, local) pair.
+    /// function's signature. For a flattened class parameter, its live read-only tensor-field
+    /// inputs are per-step sources; no aggregate record buffer is allocated.
     pub source_local: MirLocalId,
 }
 
@@ -2350,14 +2351,15 @@ impl<'a> KernelBuilder<'a> {
                         access: format!("{:?}", resource.access),
                     }
                 })?;
-            // A trainable parameter's read slot: the buffer is persistent
-            // InOut state with HostProvided init — the program role is InOut
-            // regardless of the slot's ABI role. The selected leaf path keys the
+            // A persistent parameter may be a read-only input or a read-write class field,
+            // which the ABI presents as an output. In either case its initial value is
+            // host-provided resident InOut state. The selected leaf path keys the
             // claim: an empty path marks the ordinary whole-tensor parameter, a
             // flattened field resource matches its own leaf, and equal-shaped
             // sibling leaves stay distinct claims.
             let resource_leaf = resource_leaf_path(resource);
-            let is_param_input = resource.role == MirKernelResourceRole::Input
+            let is_param_input = (resource.role == MirKernelResourceRole::Input
+                || resource.access == MirKernelResourceAccess::ReadWrite)
                 && resource.source_local.is_some_and(|local| {
                     self.param_updates.contains_key(&(
                         kernel_source.id,
@@ -2378,11 +2380,10 @@ impl<'a> KernelBuilder<'a> {
                 self.resolved_param_leaves
                     .insert((kernel_source.id, local, resource_leaf.clone()));
             }
-            // A per-step source input: the buffer carries each step's current element, so it
-            // takes per-step lifetime. Disjoint from the persistent locals by recognition, and
-            // never a param or an update alias.
+            // A per-step source carries the current element in step-scoped storage. Recognition
+            // keeps it disjoint from persistent parameters and update aliases. Flattened
+            // tensor-field inputs are each re-supplied with the source record.
             let is_source_input = resource.role == MirKernelResourceRole::Input
-                && resource.source_field().is_none()
                 && resource
                     .source_local
                     .is_some_and(|local| self.source_locals.contains(&(kernel_source.id, local)));
