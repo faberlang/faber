@@ -8,7 +8,8 @@
 //! source element or a helper that computes on it (branches, arithmetic and
 //! calls to other helpers; no captures, no faults); an argmax or argmin is the
 //! index of its winner, so its source is rank one; and the same reduction
-//! `per [key...]` into a tensor of buckets (sum, product and float extrema), whose keys are
+//! `per [key...]` into a tensor of buckets (sum, product, and float or integer
+//! extrema), whose keys are
 //! proven to land in their bucket extent. On the CPU a whole grouped result may also be copied
 //! to a mutable output, and a proven coordinate quotient can select a bucket. An `all` or `any`
 //! is a whole-tensor quantifier over a boolean source or boolean term, folded natively as
@@ -1219,6 +1220,17 @@ fn analyze_grid_operands(
             rest.get(rank_usize)
                 .and_then(|operand| match operand {
                     MirOperand::Constant(MirConstant::Float(value)) => Some(*value),
+                    // An integer fallback folds in the integer compute type, so
+                    // it is read exactly: an `i64`/`u64` literal whose `f64`
+                    // carrier rounds is not a constant this recipe can bake.
+                    MirOperand::Constant(MirConstant::Int(value)) => {
+                        let rounded = *value as f64;
+                        ((rounded as i128) == i128::from(*value)).then_some(rounded)
+                    }
+                    MirOperand::Constant(MirConstant::UInt(value)) => {
+                        let rounded = *value as f64;
+                        ((rounded as i128) == *value as i128).then_some(rounded)
+                    }
                     _ => slot_of_operand(operand)
                         .and_then(|slot| call_constants.get(&slot))
                         .copied(),
@@ -1541,12 +1553,10 @@ pub fn grid_spec(
             "a grouped grid reduction whose key is not proven to land in its bucket",
         ));
     }
-    if operands.group.is_some()
-        && matches!(operands.op, MirReduceOp::Max | MirReduceOp::Min)
-        && !matches!(value, ScalarType::F32 | ScalarType::F64)
-    {
-        return Err(refuse("a grouped grid extremum over non-float values"));
-    }
+    // A grouped extremum folds any number family: a float follows the NaN law
+    // (a number beats a NaN) and an integer compares directly, its empty
+    // buckets answered from its `coalesce` constant. A GPU target still
+    // refuses it above: its fallback must be the identity the fold seeds.
     if operands.group.is_some()
         && output_elem
             != operands

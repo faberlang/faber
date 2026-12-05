@@ -244,9 +244,11 @@ pub struct GridReduceSpec {
     pub term: Option<TermStage>,
     /// Bucket keys: the reduction is grouped, `output` is the tensor of
     /// buckets (row-major over the key axes) and `out_index` is unused. Sum
-    /// product and float extrema; see [`build_grouped`].
+    /// product and float or integer extrema; see [`build_grouped`].
     pub group: Option<crate::scan::ScanGroup>,
     /// Constant for empty extremum buckets, or the native infinity identity.
+    /// An integer extremum's constant is exact in this `f64` carrier (the
+    /// operand analysis refuses one that rounds).
     pub group_empty: Option<f64>,
     /// The source buffer parameter's name.
     pub input: String,
@@ -2230,9 +2232,9 @@ fn build_grouped(
     if extremum && spec.term.is_some() {
         return Err(shape("a grouped grid extremum with a computed term"));
     }
-    if extremum && !compute.is_float() {
-        return Err(shape("a grouped grid extremum over non-float values"));
-    }
+    // An extremum folds any number family: a float follows the NaN law and an
+    // integer compares directly. A GPU target never reaches here with an
+    // integer extremum; `grid_spec` refuses its non-identity fallback first.
     let Some(rank) = group.axes.first().map(|axis| axis.coords.len()) else {
         return Err(shape("a grouped reduction with no key"));
     };
@@ -2265,12 +2267,19 @@ fn build_grouped(
             } else {
                 lt(b.clone(), a.clone())
             };
-            let b_nan = ne(b.clone(), b.clone());
-            let a_nan = ne(a.clone(), a.clone());
-            select(and(not(b_nan), or(a_nan, better)), b, a)
+            if compute.is_float() {
+                let b_nan = ne(b.clone(), b.clone());
+                let a_nan = ne(a.clone(), a.clone());
+                select(and(not(b_nan), or(a_nan, better)), b, a)
+            } else {
+                select(better, b, a)
+            }
         }
     };
     let initial = if extremum {
+        // A grouped extremum always carries its `coalesce` constant (the
+        // operand analysis requires one), so an integer compute seeds from
+        // that constant, exactly, in its own fold type.
         let value = spec.group_empty.unwrap_or(if matches!(op, GroupedOp::Max) {
             f64::NEG_INFINITY
         } else {
@@ -2278,8 +2287,10 @@ fn build_grouped(
         });
         if compute == ScalarType::F32 {
             lit_f32(value as f32)
-        } else {
+        } else if compute == ScalarType::F64 {
             lit_f64(value)
+        } else {
+            lit_int(compute, value as i128)
         }
     } else {
         identity(spec.op, compute).ok_or(shape("a grouped grid reduction without an identity"))?
