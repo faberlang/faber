@@ -246,11 +246,11 @@ describe "JSON serialization" {
         let string backspace ← byte_text(8)
         let string formfeed ← byte_text(12)
         let EscapedText payload ← EscapedText {
-            control = control,
-            text = «line§quote: § slash: § tab:§ back:§ form:§»(
+            control ← control,
+            text ← «line§quote: § slash: § tab:§ back:§ form:§»(
                 "\n", «"», "\\", "\t", backspace, formfeed
             ),
-            unicode = "λ𝄞"
+            unicode ← "λ𝄞"
         }
         let json document ← json_of(payload)
         let string wire ← stringify(document)

@@ -54,7 +54,7 @@ incipit {
 
     sit tf32[3] cella_a ← tf32[3] {}
     sit tf32[3] cella_b ← tf32[3] {}
-    varia Par p ← Par { a = cella_a, b = cella_b }
+    varia Par p ← Par { a ← cella_a, b ← cella_b }
 
     curere_par(rudis, varia p.a, varia p.b)
 

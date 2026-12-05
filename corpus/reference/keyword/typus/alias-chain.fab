@@ -53,7 +53,7 @@ main {
     print twice(2)
 
     # A field through the last link
-    let Holder h ← Holder { n = 3 }
+    let Holder h ← Holder { n ← 3 }
     print h.n
 }
 

@@ -61,8 +61,8 @@ class Quadratum implements Figurabile {
 }
 
 main {
-    let Circulus circulus ← Circulus { radius = 25 }
-    let Quadratum quadratum ← Quadratum { latus = 15 }
+    let Circulus circulus ← Circulus { radius ← 25 }
+    let Quadratum quadratum ← Quadratum { latus ← 15 }
     circulus.depinge()
     quadratum.depinge()
 }

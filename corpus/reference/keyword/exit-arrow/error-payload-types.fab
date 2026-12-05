@@ -54,7 +54,7 @@ fn check_bool(int n) → int ⇥ bool {
 
 fn check_class(int n) → int ⇥ Failure {
     if n ≻ 5 {
-        throw Failure { reason = "too big", code = n }
+        throw Failure { reason ← "too big", code ← n }
     }
 
     return n * 2

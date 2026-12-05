@@ -258,7 +258,7 @@ fn status_bool(value raw, string key) → bool {
 }
 
 fn status_from(value raw) → FileStatus {
-    return FileStatus { mode = status_int(raw, "mode"), link_count = status_int(raw, "link_count"), owner = status_int(raw, "owner"), group = status_int(raw, "group"), byte_length = status_int(raw, "byte_length"), modified = status_int(raw, "modified"), is_directory = status_bool(raw, "is_directory"), is_symlink = status_bool(raw, "is_symlink") }
+    return FileStatus { mode ← status_int(raw, "mode"), link_count ← status_int(raw, "link_count"), owner ← status_int(raw, "owner"), group ← status_int(raw, "group"), byte_length ← status_int(raw, "byte_length"), modified ← status_int(raw, "modified"), is_directory ← status_bool(raw, "is_directory"), is_symlink ← status_bool(raw, "is_symlink") }
 }
 
 # Get file details (sync). lstat: does not follow the last symlink.

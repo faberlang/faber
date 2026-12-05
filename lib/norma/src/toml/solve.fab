@@ -72,7 +72,7 @@ fn flag_bool(value node) → bool {
 }
 
 fn result(value payload, int index) → cursor.Scan {
-    return cursor.Scan { payload = payload, index = index }
+    return cursor.Scan { payload ← payload, index ← index }
 }
 
 fn is_space(string c) → bool {

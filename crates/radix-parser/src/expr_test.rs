@@ -2741,3 +2741,31 @@ incipit {
         "scan body block must be parsed"
     );
 }
+
+#[test]
+fn compile_time_equals_and_runtime_field_arrows_coexist() {
+    // These braced forms have distinct grammars even when they occur in one file.
+    let source = r#"
+importa { ex = "norma:solum", nomen = solum }
+@ optio { binding = verbose, brevis = "v" }
+functio f() → vacuum { }
+sit _ value ← Box { x ← 1, y ↤ "2" ⊥ 0 }
+"#;
+    let parsed = parse_ok_la(source);
+    let statements = &parsed.program.as_ref().unwrap().statements;
+    assert!(matches!(statements[0].kind, StmtKind::Import(_)));
+    let StmtKind::Var(var) = &statements[2].kind else {
+        panic!("expected constructor binding");
+    };
+    let ExprKind::Ascribe(typed) = &var.init.as_deref().unwrap().kind else {
+        panic!("expected typed construction");
+    };
+    let ExprKind::Object(object) = &typed.expr.kind else {
+        panic!("expected fields");
+    };
+    assert_eq!(object.fields[0].op, Some(radix_syntax::FieldInitOp::Assign));
+    assert_eq!(
+        object.fields[1].op,
+        Some(radix_syntax::FieldInitOp::ConversionAssign)
+    );
+}

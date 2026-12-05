@@ -63,7 +63,7 @@ main {
 
     let tf32[3] slot_a ← tf32[3] {}
     let tf32[3] slot_b ← tf32[3] {}
-    mut Pair p ← Pair { a = slot_a, b = slot_b }
+    mut Pair p ← Pair { a ← slot_a, b ← slot_b }
 
     # Sibling fields of one record are disjoint buffers for the launch: one
     # call writes both.

@@ -86,5 +86,5 @@ fn socket_local(Socket socket) → endpoint.Endpoint {
 }
 
 fn endpoint_from(value raw) → endpoint.Endpoint {
-    return endpoint.Endpoint { host = value.get(raw, "host") ↦ string ⊥ "", port = value.get(raw, "port") ↦ int ⊥ 0 }
+    return endpoint.Endpoint { host ← value.get(raw, "host") ↦ string ⊥ "", port ← value.get(raw, "port") ↦ int ⊥ 0 }
 }

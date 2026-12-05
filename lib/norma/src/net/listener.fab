@@ -40,7 +40,7 @@ class Listener {
 
 fn listener_accept(Listener listener) → connection.Socket ⇥ fault.IoFault {
     let int child ← call 'caelum:accipe' (listener.id) ↦ int
-    return connection.Socket { id = child }
+    return connection.Socket { id ← child }
 }
 
 fn listener_close(Listener listener) → void {

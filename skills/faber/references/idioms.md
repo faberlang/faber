@@ -807,7 +807,7 @@ reminders, not a second EBNF.
 - **Why:** The `variant` marker distinguishes tagged-union construction from
   genus construction, JSON, and an anonymous object; the case binder exposes
   payload fields without a second unpacking helper.
-- **Exemplar:** `corpus/reference/operator-group/cup/unio.fab` checks `variant Numerus { v = 7 } ∷ Forma`
+- **Exemplar:** `corpus/reference/operator-group/cup/unio.fab` checks `variant Numerus { v ← 7 } ∷ Forma`
   and `case Numerus let v { … }` under `match`; the shared-field form is also exercised by
   `corpus/reference/annotation/commune/commune.fab`. A `union` with several payload variants separates them
   with commas.

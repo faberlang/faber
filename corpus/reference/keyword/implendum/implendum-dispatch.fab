@@ -41,8 +41,8 @@ fn depinge_of(Figurabile figura) → void {
 }
 
 main {
-    let Circulus circulus ← Circulus { radius = 25 }
-    let Quadratum quadratum ← Quadratum { latus = 15 }
+    let Circulus circulus ← Circulus { radius ← 25 }
+    let Quadratum quadratum ← Quadratum { latus ← 15 }
     depinge_of(circulus)
     depinge_of(quadratum)
 }

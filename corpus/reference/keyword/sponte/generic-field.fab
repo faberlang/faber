@@ -41,7 +41,7 @@ class Box<T> {
 }
 
 main {
-    let Box<int> b ← Box<int> { val = 42, items = [1, 2, 3] }
+    let Box<int> b ← Box<int> { val ← 42, items ← [1, 2, 3] }
     let Box<int> empty_box ← Box<int> {}
     print b.val coalesce 0
     print b.has_items()

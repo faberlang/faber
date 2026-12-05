@@ -71,7 +71,7 @@ main {
 
     # --- Tagged discretio variants via finge ---
 
-    print describe(variant Numerus { v = 7 } ∷ Forma)
+    print describe(variant Numerus { v ← 7 } ∷ Forma)
     print describe(variant Textus { v = "faber" } ∷ Forma)
 }
 

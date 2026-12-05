@@ -409,7 +409,7 @@ union ShapeError {
 
 @ public { }
 fn numel(list<int> f) → int ⇥ ShapeError {
-    require f.length() > 0 throw variant NegativeDimension {message = "empty shape"}
+    require f.length() > 0 throw variant NegativeDimension {message ← "empty shape"}
     …
 }
 ```
@@ -828,7 +828,7 @@ non-preferred · Evidence: the channel follows the kind of failure, not the repo
 ```text
 # ✗ absence expressed as failure — not-found is not an error
 fn first(list<int> xs) → int ⇥ LookupError {
-    require xs.length() > 0 throw variant LookupError {message = "empty"}
+    require xs.length() > 0 throw variant LookupError {message ← "empty"}
     return xs[0]
 }
 
@@ -1024,7 +1024,7 @@ non-preferred · Evidence: extends `null-guard-narrowed-use` (narrowing is bindi
 ```text
 # ✗ guard a field place, then rebuild through `!`
 if self.geometry is none then return null
-let BufferGeometry geom ← BufferGeometry {topology = self.geometry!.topology, vertex_count = self.geometry!.vertex_count, …}
+let BufferGeometry geom ← BufferGeometry {topology ← self.geometry!.topology, vertex_count ← self.geometry!.vertex_count, …}
 
 # ✗ guard, then a sentinel whose default is unreachable
 if count_result is none then return 0
@@ -1074,18 +1074,18 @@ non-preferred · Evidence: `corpus/reference/keyword/elige/` (marked canonical, 
 
 ```text
 # ✗ equality ladder over a code discriminant
-if code ≡ 1 then return Color {r = 0.8, g = 0.1, b = 0.1}
-if code ≡ 2 then return Color {r = 1.0, g = 0.4, b = 0.4}
+if code ≡ 1 then return Color {r ← 0.8, g ← 0.1, b ← 0.1}
+if code ≡ 2 then return Color {r ← 1.0, g ← 0.4, b ← 0.4}
 …
 return null
 
 # ✓ value dispatch
 switch code {
     case 1 {
-        return Color {r = 0.8, g = 0.1, b = 0.1}
+        return Color {r ← 0.8, g ← 0.1, b ← 0.1}
     }
     case 2 {
-        return Color {r = 1.0, g = 0.4, b = 0.4}
+        return Color {r ← 1.0, g ← 0.4, b ← 0.4}
     }
     default {
         return null
@@ -1283,7 +1283,7 @@ scope: device-library conversion of mixed host/math functions. Not session drive
 ```text
 # ✗ one function is both host policy and math, so the math never reaches a kernel
 fn dense_block_static<size T, size D, size F>(tensor<f32, [T, D]> x, TypedDenseLayer<D, F> layer, f32 ε) → tensor<f32, [T, D]> ⇥ TransformerError {
-    require ε > 0.0 throw variant ShapeMismatch {message = "epsilon"}
+    require ε > 0.0 throw variant ShapeMismatch {message ← "epsilon"}
     let tensor<f32, [T, F]> gate ← x ⋅ layer.wg
     …
 }
@@ -1293,7 +1293,7 @@ kernel dense_mlp(…) → tensor<f32, [T, D]> { … }
 
 # ✓ wrapper keeps the policy; the math is a public kernel the wrapper calls
 fn dense_block_static<size T, size D, size F>(tensor<f32, [T, D]> x, TypedDenseLayer<D, F> layer, f32 ε) → tensor<f32, [T, D]> ⇥ TransformerError {
-    require ε > 0.0 throw variant ShapeMismatch {message = "epsilon"}
+    require ε > 0.0 throw variant ShapeMismatch {message ← "epsilon"}
     return dense_mlp(x, nn.rmsnorm(x, layer.ln2, ε), layer.wg, layer.wu, layer.wd)
 }
 
