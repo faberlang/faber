@@ -14,7 +14,9 @@
 //! come from the original body, while kind and visibility labels use fixed report spellings.
 //!
 //! File inputs borrow a discoverable manifest; directory/manifest inputs enumerate and sort package
-//! sources. Loading errors reject the entire result rather than print partial documentation;
+//! sources. A `norma:<module>` input resolves through the product library resolver, so the embedded
+//! Norma home serves modules when no checkout or override supplies them. Loading errors reject the
+//! entire result rather than print partial documentation;
 //! warnings alone do not reject it and are not printed on success. Empty packages and files without
 //! exports are valid. Output is text or schema-versioned JSON on stdout, diagnostics on stderr.
 //! Sources and manifests are read, never rewritten; no compiler backend or external tool is run.
@@ -30,6 +32,8 @@ use radix::module::syntax::{
     Annotation, AnnotationView, ClassMemberKind, MemberVisibility, Program, Stmt, StmtKind, Trivia,
     deprecation_view_strict,
 };
+use radix::program::import_graph::library_resolve_diagnostic;
+use radix::program::library::LibraryResolver;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -38,10 +42,11 @@ pub(crate) const DOC_SCHEMA_VERSION: u32 = 2;
 
 /// Select the source file or package to document and its output encoding.
 ///
-/// The command reads from paths only; `-` is not a stdin sentinel.
+/// The command reads from paths or `norma:<module>` specifiers only; `-` is not a stdin sentinel.
 #[derive(Debug, Clone)]
 pub struct DocCommand {
-    /// File, package directory, or `faber.toml` path; relative paths use the current directory.
+    /// File, package directory, `faber.toml` path, or `norma:<module>` specifier; relative paths
+    /// use the current directory.
     pub input: PathBuf,
     /// Emit the versioned compact JSON document instead of the text API listing.
     pub json: bool,
@@ -250,10 +255,12 @@ pub fn cmd_doc(command: &DocCommand) {
     }
 }
 
-/// Document one file, or the sorted source set of a package directory/manifest.
+/// Document one file, a package directory/manifest, or a `norma:<module>` library module.
 ///
 /// A lone file uses an enclosing manifest when discoverable, but discovery failure alone does not
-/// prevent documenting it. Package listings use relative display paths and omit `.proba` sources.
+/// prevent documenting it. A `norma:<module>` input (including nested `/` segments) resolves to
+/// its library source through the configured or embedded Norma home and is displayed under the
+/// supplied specifier. Package listings use relative display paths and omit `.proba` sources.
 /// The source loader selects each file's reader pack and whether bodyless declarations are allowed.
 /// Files are loaded in sorted path order, not import/dependency order. Directory enumeration
 /// delegates containment and size/count limits to `package_source_files`; a lone file bypasses
@@ -272,17 +279,54 @@ pub(crate) fn document_input(input: &Path) -> Result<Vec<DocFile>, Vec<Diagnosti
         .map(|(files, _)| files)
 }
 
+/// Resolve a `norma:<module>` input to its library source path and display spelling.
+///
+/// Only a missing path with the `norma:` prefix is treated as a module specifier; an existing
+/// filesystem path keeps path precedence. `config.library_home` supplies the preferred home when
+/// set, otherwise the product's configured or embedded home is used. The embedded Norma home is
+/// always attached as the provider fallback, so an override without `norma/` still serves modules.
+/// `None` means the input is not a Norma specifier; an error carries the library resolution
+/// diagnostic rather than an I/O miss.
+fn resolve_norma_input(
+    input: &Path,
+    config: &radix::module::driver::Config,
+) -> Option<Result<(PathBuf, String), Vec<Diagnostic>>> {
+    let specifier = input.to_str()?;
+    if !specifier.starts_with("norma:") {
+        return None;
+    }
+    faber_cli::library::configure_embedded_library_home_if_unset();
+    let home = config
+        .library_home
+        .clone()
+        .or_else(|| faber_cli::library::resolved_library_home().map(|home| home.path));
+    let resolver = LibraryResolver::with_optional_home(home)
+        .with_norma_fallback_home(radix::program::norma_fallback_library_home_setting());
+    Some(match resolver.resolve(specifier) {
+        Ok(Some(module)) => Ok((module.interface_path, specifier.to_owned())),
+        Ok(None) => Ok((input.to_path_buf(), specifier.to_owned())),
+        Err(error) => Err(vec![library_resolve_diagnostic(input, error)]),
+    })
+}
+
 pub(crate) fn document_input_with_config(
     input: &Path,
     config: &radix::module::driver::Config,
 ) -> Result<(Vec<DocFile>, Vec<Diagnostic>), Vec<Diagnostic>> {
-    let input = faber_cli::package::absolutize_path(input);
-    if !input.exists() {
+    let (input, display_override) = if input.exists() {
+        (faber_cli::package::absolutize_path(input), None)
+    } else if let Some(resolved) = resolve_norma_input(input, config) {
+        match resolved {
+            Ok((path, display)) => (path, Some(display)),
+            Err(diagnostics) => return Err(diagnostics),
+        }
+    } else {
+        let input = faber_cli::package::absolutize_path(input);
         return Err(vec![Diagnostic::io_error(
             &input,
             &std::io::Error::from(std::io::ErrorKind::NotFound),
         )]);
-    }
+    };
     let is_package = input.is_dir() || input.file_name().is_some_and(|name| name == "faber.toml");
     let spec = faber_cli::package::discover_package(&input);
     let (spec, paths) = if is_package {
@@ -334,12 +378,14 @@ pub(crate) fn document_input_with_config(
         ) else {
             continue;
         };
-        let display = display_root
-            .as_deref()
-            .and_then(|root| path.strip_prefix(root).ok())
-            .unwrap_or(path)
-            .display()
-            .to_string();
+        let display = display_override.clone().unwrap_or_else(|| {
+            display_root
+                .as_deref()
+                .and_then(|root| path.strip_prefix(root).ok())
+                .unwrap_or(path)
+                .display()
+                .to_string()
+        });
         let locale = loaded
             .locale_pack
             .as_ref()

@@ -750,7 +750,8 @@ pub struct DoctorArgs {
 /// Arguments for `faber doc`.
 #[derive(clap::Args, Debug)]
 pub struct DocArgs {
-    /// A `.fab` file, or a package directory / `faber.toml` (default: current directory)
+    /// A `.fab` file, a package directory / `faber.toml`, or a `norma:<module>` specifier
+    /// (default: current directory)
     #[arg(default_value = ".", value_name = "PATH")]
     pub input: PathBuf,
 

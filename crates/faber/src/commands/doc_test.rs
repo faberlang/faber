@@ -270,3 +270,109 @@ fn text_render_lists_signature_and_doc() {
         "{text}"
     );
 }
+
+/// Use the binary's embedded runtime `lib/` as an explicit home so these tests do
+/// not race the process-wide library-home setting used by other module tests.
+fn embedded_home_config() -> radix::module::driver::Config {
+    let home = faber_cli::package::embedded_runtime_root()
+        .expect("embedded runtime root")
+        .join("lib");
+    radix::module::driver::Config::default().with_library_home(home)
+}
+
+fn doc_files_with_config(
+    input: &std::path::Path,
+    config: &radix::module::driver::Config,
+) -> Result<Vec<DocFile>, Vec<radix::module::diagnostics::Diagnostic>> {
+    super::document_input_with_config(input, config).map(|(files, _)| files)
+}
+
+#[test]
+fn documents_embedded_norma_module_specifier() {
+    let files = doc_files_with_config(
+        std::path::Path::new("norma:process"),
+        &embedded_home_config(),
+    )
+    .expect("document norma:process");
+    assert_eq!(files.len(), 1);
+    let file = &files[0];
+    assert_eq!(file.path, "norma:process");
+    assert_eq!(file.locale.as_deref(), Some("en"));
+    let names: Vec<&str> = file.items.iter().map(|item| item.name.as_str()).collect();
+    for expected in ["spawn", "wait", "exec", "read_env"] {
+        assert!(
+            names.contains(&expected),
+            "missing `{expected}` in {names:?}"
+        );
+    }
+}
+
+#[test]
+fn documents_norma_module_json_input_with_json_output() {
+    let files = doc_files_with_config(std::path::Path::new("norma:json"), &embedded_home_config())
+        .expect("document norma:json");
+    let json = render_json(&files).expect("render norma:json JSON");
+    let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+    assert_eq!(parsed["schema_version"], 2);
+    assert_eq!(parsed["files"][0]["path"], "norma:json");
+    let names: Vec<&str> = files[0]
+        .items
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
+    for expected in ["stringify", "parse", "try_parse"] {
+        assert!(
+            names.contains(&expected),
+            "missing `{expected}` in {names:?}"
+        );
+    }
+}
+
+#[test]
+fn documents_nested_norma_module_specifier() {
+    let files = doc_files_with_config(
+        std::path::Path::new("norma:json/solve"),
+        &embedded_home_config(),
+    )
+    .expect("document norma:json/solve");
+    assert_eq!(files[0].path, "norma:json/solve");
+    assert!(files[0].items.iter().any(|item| item.name == "parse"));
+}
+
+#[test]
+fn configured_library_home_overrides_embedded_norma_module() {
+    let home = tempfile::tempdir().expect("library home");
+    let source = home.path().join("norma/src/process.fab");
+    std::fs::create_dir_all(source.parent().expect("source root")).expect("create source root");
+    std::fs::write(
+        &source,
+        "+++\nlocale = \"en\"\n+++\n\n# Override module.\n@ public\nfn from_override() → int {\n    return 7\n}\n",
+    )
+    .expect("write override module");
+    let config =
+        radix::module::driver::Config::default().with_library_home(home.path().to_path_buf());
+    let files = doc_files_with_config(std::path::Path::new("norma:process"), &config)
+        .expect("document overridden norma:process");
+    assert_eq!(files[0].path, "norma:process");
+    let names: Vec<&str> = files[0]
+        .items
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["from_override"]);
+}
+
+#[test]
+fn missing_norma_module_reports_library_diagnostic() {
+    let diagnostics = doc_files_with_config(
+        std::path::Path::new("norma:not_a_module"),
+        &embedded_home_config(),
+    )
+    .expect_err("unknown Norma module must be refused");
+    assert_eq!(
+        diagnostics[0].diagnostic_id(),
+        Some(radix::module::diagnostics::DiagnosticId::UnknownLibraryModule),
+        "{:?}",
+        diagnostics[0]
+    );
+}

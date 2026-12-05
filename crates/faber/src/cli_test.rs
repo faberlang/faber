@@ -1086,6 +1086,20 @@ fn cli_path_defaults_to_current_directory() {
 }
 
 #[test]
+fn cli_doc_help_documents_norma_module_inputs() {
+    let mut root = Cli::command();
+    let help = root
+        .find_subcommand_mut("doc")
+        .expect("doc subcommand")
+        .render_help()
+        .to_string();
+    assert!(
+        help.contains("norma:<module>"),
+        "doc help must document Norma module inputs:\n{help}"
+    );
+}
+
+#[test]
 fn cli_explicit_stdin_and_mixed_input_validation() {
     // Emit and source-reading debug phases require explicit input (never silently block on stdin).
     assert!(Cli::try_parse_from(["faber", "emit"]).is_err());
