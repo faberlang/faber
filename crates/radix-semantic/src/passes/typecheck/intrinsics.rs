@@ -3442,7 +3442,7 @@ fn check_matrix_applica(
     span: radix_lexer::Span,
 ) -> TypeId {
     let resolved = checker.value_carrier_type(receiver_ty);
-    let Type::Matrix(element_ty, shape) = checker.types.get(resolved).clone() else {
+    let &Type::Matrix(element_ty, shape) = checker.types.get(resolved) else {
         return checker.error_type;
     };
     let (peer_width, result_width) = if let Some((rows, columns)) =
@@ -3501,7 +3501,7 @@ fn check_matrix_applica(
 /// a non-matrix receiver returns `error_type`. Neither case emits a diagnostic.
 fn check_matrix_transpone(checker: &mut TypeChecker<'_>, receiver_ty: TypeId) -> TypeId {
     let resolved = checker.value_carrier_type(receiver_ty);
-    let Type::Matrix(element_ty, shape) = checker.types.get(resolved).clone() else {
+    let &Type::Matrix(element_ty, shape) = checker.types.get(resolved) else {
         return checker.error_type;
     };
     let Some((rows, columns)) = super::tensor_index::matrix_shape_dims(checker, shape) else {
@@ -3529,7 +3529,7 @@ fn check_matrix_matmul(
         return checker.error_type;
     }
     let resolved = checker.value_carrier_type(receiver_ty);
-    let Type::Matrix(element_ty, _) = checker.types.get(resolved).clone() else {
+    let &Type::Matrix(element_ty, _) = checker.types.get(resolved) else {
         return checker.error_type;
     };
     let peer_shape = checker.fresh_index_hole();

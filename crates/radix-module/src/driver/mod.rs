@@ -899,7 +899,7 @@ fn mir_errors_to_spanned(errors: &[crate::mir::MirError]) -> SpannedCodegenError
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
-        .map(|e| e.message.clone())
+        .map(|e| e.message.as_str())
         .collect::<Vec<_>>()
         .join("; ");
     let args = errors
@@ -915,7 +915,7 @@ fn air_lower_errors_to_spanned(errors: &[crate::air::AirLowerError]) -> SpannedC
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
-        .map(|e| e.message.clone())
+        .map(|e| e.message.as_str())
         .collect::<Vec<_>>()
         .join("; ");
     let args = errors
@@ -931,7 +931,7 @@ fn air_validation_errors_to_spanned(errors: &[crate::air::AirValidationError]) -
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
-        .map(|e| e.message.clone())
+        .map(|e| e.message.as_str())
         .collect::<Vec<_>>()
         .join("; ");
     let args = errors
@@ -947,7 +947,7 @@ fn air_to_mir_errors_to_spanned(errors: &[radix_air_bridge::AirToMirError]) -> S
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
-        .map(|e| e.message.clone())
+        .map(|e| e.message.as_str())
         .collect::<Vec<_>>()
         .join("; ");
     let args = errors
@@ -963,7 +963,7 @@ fn mir_validation_errors_to_spanned(errors: &[crate::mir::MirValidationError]) -
     let span = errors.first().map(|e| e.span);
     let message = errors
         .iter()
-        .map(|e| e.message.clone())
+        .map(|e| e.message.as_str())
         .collect::<Vec<_>>()
         .join("; ");
     let args = errors
