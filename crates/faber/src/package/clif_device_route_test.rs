@@ -1,14 +1,6 @@
 //! Regression coverage for explicit Cranelift device admission.
 
 use super::*;
-#[cfg(target_os = "macos")]
-use radix_device_core::backend::{DeviceBackend, DeviceClass};
-#[cfg(target_os = "macos")]
-use radix_device_core::registry::DeviceRegistry;
-// The Metal runtime is a macOS-only optional dependency; the fake-driver tests below
-// and the CPU JIT coverage stay available on every target.
-#[cfg(target_os = "macos")]
-use radix_device_metal::{FakeMetalDriver, MetalDeviceInfo, MetalRuntime};
 
 #[test]
 fn tensor_sum_axis_rows_bridge_computes_both_axes_in_f32() {
@@ -91,6 +83,9 @@ fn tensor_sum_axis_rows_bridge_computes_both_axes_in_f32() {
 #[cfg(target_os = "macos")]
 #[test]
 fn explicit_clif_jit_route_admits_a_non_cpu_device_and_names_an_unavailable_one() {
+    use radix_device_core::backend::{DeviceBackend, DeviceClass};
+    use radix_device_core::registry::DeviceRegistry;
+    use radix_device_metal::{FakeMetalDriver, MetalDeviceInfo, MetalRuntime};
     let driver = FakeMetalDriver::with_devices(vec![MetalDeviceInfo {
         name: "fake metal".into(),
         registry_id: 77,
