@@ -366,6 +366,25 @@ fn euler_runtime_corpus_analyzes_in_both_locales() {
 }
 
 #[test]
+fn inf_est_reference_analyzes_for_clif() {
+    let corpus = include_str!("../../../corpus/reference/operator-group/inf-est/inf-est.fab");
+    let source = corpus
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ text stdout")
+        .unwrap()
+        .0;
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    assert!(fixture.result.success(), "{:?}", fixture.result.diagnostics);
+}
+
+#[test]
 fn explicit_return_only_implet_bound_accepts_analyzes_in_latin() {
     let corpus = include_str!(
         "../../../corpus/behavior/generic-call/explicit-return-only-implet-bound-accepts/main.fab"

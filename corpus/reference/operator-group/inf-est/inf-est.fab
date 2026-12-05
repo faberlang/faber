@@ -109,9 +109,13 @@ main {
     print probe(true ↦ value)
 
     # Negated width tests use the same erased integer rule as positive tests.
-    print (small ↦ value) not is u64
-    print (past_int ↦ value) not is u64
-    print ("7" ↦ value) not is u64
+    # Bind first: `print (...)` is a call to the output word, not an output statement.
+    let value small_value ← small ↦ value
+    let value past_int_value ← past_int ↦ value
+    let value text_value ← "7" ↦ value
+    print small_value not is u64
+    print past_int_value not is u64
+    print text_value not is u64
 
     # 3. `is int` guards `↦ int`; `is inf` guards `↦ inf`.
     print narrow(small ↦ value)
