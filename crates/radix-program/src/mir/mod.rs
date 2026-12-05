@@ -953,5 +953,9 @@ mod const_index_link_tests;
 mod csv_link_tests;
 
 #[cfg(all(test, feature = "mir-clif"))]
+#[path = "package_json_link_test.rs"]
+mod package_json_link_tests;
+
+#[cfg(all(test, feature = "mir-clif"))]
 #[path = "deque_link_test.rs"]
 mod deque_link_tests;
