@@ -393,6 +393,29 @@ impl FunctionLower<'_, '_> {
                             let (value, overflow) = self.builder.ins().ssub_overflow(zero, a);
                             (value, Some(overflow))
                         }
+                    } else if divisor.unsigned_abs().is_power_of_two() {
+                        // floor(a / -2^k) = -(a >> k) - ((a & mask) != 0).
+                        // The remainder has the divisor's sign, including for MIN.
+                        let magnitude = divisor.unsigned_abs();
+                        let shift = magnitude.trailing_zeros();
+                        let mask = self
+                            .builder
+                            .ins()
+                            .iconst(types::I64, (magnitude - 1) as i64);
+                        let low = self.builder.ins().band(a, mask);
+                        let nonzero = self.builder.ins().icmp_imm_s(IntCC::NotEqual, low, 0);
+                        let result = if *remainder {
+                            let b = self.builder.ins().iconst(types::I64, *divisor);
+                            let corrected = self.builder.ins().iadd(low, b);
+                            self.builder.ins().select(nonzero, corrected, low)
+                        } else {
+                            let quotient = self.builder.ins().sshr_imm_u(a, i64::from(shift));
+                            let zero = self.builder.ins().iconst(types::I64, 0);
+                            let negated = self.builder.ins().isub(zero, quotient);
+                            let adjust = self.builder.ins().uextend(types::I64, nonzero);
+                            self.builder.ins().isub(negated, adjust)
+                        };
+                        (result, None)
                     } else {
                         let b = self.builder.ins().iconst(types::I64, *divisor);
                         let rest = self.builder.ins().srem(a, b);

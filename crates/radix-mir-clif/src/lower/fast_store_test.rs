@@ -774,6 +774,12 @@ fn negative_constant_division_specializes_floor_and_minus_one() {
         (MirBinOp::Mod, -15, -7, -1),
         (MirBinOp::Div, i64::MIN, i64::MIN, 1),
         (MirBinOp::Mod, 1, i64::MIN, i64::MIN + 1),
+        (MirBinOp::Div, 15, -8, -2),
+        (MirBinOp::Mod, 15, -8, -1),
+        (MirBinOp::Div, -15, -8, 1),
+        (MirBinOp::Mod, -15, -8, -7),
+        (MirBinOp::Div, i64::MIN, -8, 1152921504606846976),
+        (MirBinOp::Mod, i64::MIN, -8, 0),
         (MirBinOp::Div, 15, -1, -15),
         (MirBinOp::Mod, i64::MIN, -1, 0),
     ] {
@@ -810,12 +816,75 @@ fn negative_constant_division_specializes_floor_and_minus_one() {
         );
         assert_eq!(result, expected);
         let hot = ir[0].split("block1 cold:").next().unwrap();
-        if divisor == -1 {
+        if divisor == -1 || divisor.unsigned_abs().is_power_of_two() {
             assert!(!hot.contains("srem"), "{}", hot);
             assert!(!hot.contains("sdiv"), "{}", hot);
         } else {
             assert!(hot.contains("srem"), "{}", hot);
             assert!(!hot.contains("select") || op == MirBinOp::Mod, "{}", hot);
         }
+    }
+}
+
+#[test]
+fn negative_power_wide_chain_avoids_division_and_helpers_on_hot_path() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let wide =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    for (op, input, expected) in [(MirBinOp::Div, 14, -2), (MirBinOp::Mod, -16, -7)] {
+        let mut store = store_convert_stmt(
+            MirPlace::temp(MirTempId(2)),
+            MirOperand::Temp(MirTempId(1)),
+            int,
+            None,
+        );
+        if let MirStatementKind::RuntimeCall { call, .. } = &mut store.kind
+            && let MirIntrinsic::Convert(conversion) = &mut call.intrinsic
+        {
+            conversion.source_ty = wide;
+        }
+        let (result, ir) = run_single_i64(
+            &types,
+            &interner,
+            vec![local(0, int)],
+            vec![temp(0, wide), temp(1, wide), temp(2, int)],
+            vec![
+                assign_stmt(
+                    MirPlace::local(MirLocalId(0)),
+                    0,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(input))),
+                    int,
+                ),
+                assign_stmt(
+                    MirPlace::temp(MirTempId(0)),
+                    1,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Constant(MirConstant::Int(1)),
+                    },
+                    wide,
+                ),
+                assign_stmt(
+                    MirPlace::temp(MirTempId(1)),
+                    2,
+                    MirValueKind::Binary {
+                        op,
+                        lhs: MirOperand::Temp(MirTempId(0)),
+                        rhs: MirOperand::Constant(MirConstant::Int(-8)),
+                    },
+                    wide,
+                ),
+                store,
+            ],
+            MirOperand::Temp(MirTempId(2)),
+        );
+        assert_eq!(result, expected);
+        let hot = ir[0].split("block1 cold:").next().unwrap();
+        assert!(!hot.contains("sdiv") && !hot.contains("srem"), "{hot}");
+        let arithmetic = hot.split("sadd_overflow").nth(1).unwrap();
+        assert!(!arithmetic.contains("call "), "{hot}");
     }
 }
