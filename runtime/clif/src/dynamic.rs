@@ -63,13 +63,25 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
         }
         TAG_MAP | TAG_LEDGER => {
             let map = unsafe { &*(bits as *const Map) };
-            // Match the runner's `Value::Map`: entries carry their values
-            // directly, not as an optional/open-data box. Map projection
-            // reads these raw tags for both dynamically boxed and host-reply
-            // maps; boxing only this producer made nested values unreadable.
+            // Map projection expects raw value tags. Recursively snapshot collection
+            // payloads while keeping those tags, including boxed elements inside lists.
+            let entries: Vec<_> = map
+                .entries
+                .iter()
+                .map(|&(kt, kb, vt, vb)| {
+                    let (vt, vb) = if matches!(vt, TAG_LIST | TAG_MAP) {
+                        let (_, boxed) = box_open_element(arena, vt, vb);
+                        let present = unsafe { &*(boxed as *const Present) };
+                        (present.tag, present.bits)
+                    } else {
+                        (vt, vb)
+                    };
+                    (kt, kb, vt, vb)
+                })
+                .collect();
             (
                 tag,
-                map_new_from_entries(arena, map.set, map.ledger, map.entries.as_slice()) as i64,
+                map_new_from_entries(arena, map.set, map.ledger, &entries) as i64,
             )
         }
         _ => exact_trap(trap_text::OPEN_DATA_UNAVAILABLE),

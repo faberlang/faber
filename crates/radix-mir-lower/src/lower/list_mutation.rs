@@ -34,30 +34,23 @@ impl FunctionBuilder<'_> {
         let index = self.lower_call_arg_value(&args[0].expr)?;
         let index = self.assign_temp(MirValueKind::Operand(index), index_ty, args[0].expr.span);
         let second = self.lower_call_arg_value(&args[1].expr)?;
+        // Contextual typing can describe the destination rather than the value returned by
+        // a call or projection. Preserve the actual carrier before snapshotting and widening.
+        if insert && let Some(storage_ty) = self.operand_storage_ty(&second) {
+            second_ty = storage_ty;
+        }
         let second = self.assign_temp(MirValueKind::Operand(second), second_ty, args[1].expr.span);
         let second = if insert && !self.types.equals(element, second_ty.semantic_id()) {
             let payload = self.types.nullable_inner(element).unwrap_or(element);
             let wrap = payload != element;
-            let source_payload = self
-                .types
-                .nullable_inner(second_ty.semantic_id())
-                .unwrap_or(second_ty.semantic_id());
-            // Optional nested lists need a recursive dynamic conversion that is not yet safe.
-            if wrap
-                && matches!(self.normalized_type(payload), Type::Primitive(Primitive::Value))
-                && matches!(self.normalized_type(source_payload), Type::Array(inner)
-                    if matches!(self.normalized_type(*inner), Type::Array(_)))
-            {
-                self.errors
-                    .push(MirError::not_yet(expr.span, "list insert element conversion"));
-                return None;
-            }
             let already_optional = self.types.nullable_inner(second_ty.semantic_id()).is_some();
-            let second = if wrap
+            let optional_into_value =
+                !wrap && matches!(self.normalized_type(payload), Type::Primitive(Primitive::Value));
+            let second = if (wrap || optional_into_value)
                 && let Some(source) = self.types.nullable_inner(second_ty.semantic_id())
-                && self.list_mutation_can_widen(source, payload)
+                && (self.types.equals(source, payload) || self.list_mutation_can_widen(source, payload))
             {
-                self.widen_list_mutation_optional(second, source, payload, element, args[1].expr.span)
+                self.widen_list_mutation_optional(second, source, payload, element, wrap, args[1].expr.span)
             } else if self.types.equals(payload, second_ty.semantic_id()) {
                 second
             } else if self.list_mutation_can_widen(second_ty.semantic_id(), payload) {
@@ -137,21 +130,21 @@ impl FunctionBuilder<'_> {
             || (matches!(self.normalized_type(target), Type::Primitive(Primitive::Value))
                 && matches!(self.normalized_type(source), Type::Map(key, element)
                 if matches!(self.normalized_type(*key), Type::Primitive(Primitive::String))
-                && matches!(self.normalized_type(*element), Type::Primitive(
-                    Primitive::Int | Primitive::Float | Primitive::Bool | Primitive::String | Primitive::Ascii
-                        | Primitive::Value
-                )))
+                && self.list_mutation_open_list_element(*element))
                 && self.types.is_assignable(source, target))
             || (matches!(self.normalized_type(target), Type::Primitive(Primitive::String))
                 && (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))
                     || self.types.ascii_payload_widens_to_textus(source)))
     }
 
-    /// Dynamic boxing recursively copies lists; only admit leaf carriers it can box.
-    /// Maps remain excluded: their entries are copied without recursively boxing values.
+    /// Dynamic boxing recursively copies supported lists and text-keyed maps.
     fn list_mutation_open_list_element(&self, ty: TypeId) -> bool {
         match self.normalized_type(ty) {
             Type::Array(element) => self.list_mutation_open_list_element(*element),
+            Type::Map(key, element) => {
+                matches!(self.normalized_type(*key), Type::Primitive(Primitive::String))
+                    && self.list_mutation_open_list_element(*element)
+            }
             Type::Primitive(
                 Primitive::Int
                 | Primitive::Float
@@ -179,13 +172,14 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Widen a nullable operand without evaluating it twice or unwrapping none.
+    /// Widen a nullable operand once; open data can hold nil without an option wrapper.
     fn widen_list_mutation_optional(
         &mut self,
         value: MirOperand,
         source: TypeId,
         payload: TypeId,
         target: TypeId,
+        wrap: bool,
         span: Span,
     ) -> MirOperand {
         let target = MirType::semantic(target);
@@ -208,12 +202,24 @@ impl FunctionBuilder<'_> {
             MirType::semantic(source),
             span,
         );
-        let inner = self.convert_operand_to(inner, MirType::semantic(source), payload, span);
-        let some = self.assign_temp(MirValueKind::Option(MirOptionOp::Some(inner)), target, span);
+        let inner = if self.types.equals(source, payload) {
+            inner
+        } else {
+            self.convert_operand_to(inner, MirType::semantic(source), payload, span)
+        };
+        let some = if wrap {
+            self.assign_temp(MirValueKind::Option(MirOptionOp::Some(inner)), target, span)
+        } else {
+            inner
+        };
         self.assign(MirPlace::temp(result), some, target, span);
         self.terminate_current(MirTerminatorKind::Goto(join), span);
         self.switch_to(none_block);
-        let none = self.assign_temp(MirValueKind::Option(MirOptionOp::None), target, span);
+        let none = if wrap {
+            self.assign_temp(MirValueKind::Option(MirOptionOp::None), target, span)
+        } else {
+            MirOperand::Constant(MirConstant::Nil)
+        };
         self.assign(MirPlace::temp(result), none, target, span);
         self.terminate_current(MirTerminatorKind::Goto(join), span);
         self.switch_to(join);

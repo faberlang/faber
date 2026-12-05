@@ -246,9 +246,7 @@ main {
 }
 
 #[test]
-fn list_mutation_nested_map_value_remains_refused_clif() {
-    use crate::codegen::Target;
-    use crate::driver::{Config, ModuleCompileRequest, Session, compile};
+fn list_mutation_nested_map_value_clif() {
     let source = r#"+++
 locale = "en"
 +++
@@ -259,23 +257,15 @@ main {
     let list<list<map<string, int>>> rows ← [row]
     mut list<value> xs ← []
     xs.insert(0, rows)
+    item["x"] ← 9
+    let list<value> outer ← xs[0] ↦ list<value>
+    let list<value> saved_row ← outer[0] ↦ list<value>
+    let map<string, value> saved_item ← saved_row[0] ↦ map<string, value>
+    print saved_item["x"] ↦ int
+    print xs.length()
 }
 "#;
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirClif)
-            .with_dev_locale_root(),
-    );
-    let result = compile(&session, "nested-map.fab", source, ModuleCompileRequest::default());
-    assert!(!result.success());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("unsupported_mir_lowering_list_insert_element_conversion_not_yet")),
-        "{:?}",
-        result.diagnostics
-    );
+    run_and_assert(source, &[7, 1]);
 }
 
 #[test]
@@ -337,9 +327,7 @@ main {
 }
 
 #[test]
-fn list_mutation_contextual_optional_nested_list_refused_clif() {
-    use crate::codegen::Target;
-    use crate::driver::{Config, ModuleCompileRequest, Session, compile};
+fn list_mutation_contextual_optional_nested_list_projections_clif() {
     for argument in ["present()", "saved", "rows.get(0)", "holder.item", "options[0]"] {
         let source = format!(
             r#"+++
@@ -359,24 +347,11 @@ main {{
     let list<value> outer ← first ↦ list<value>
     let list<value> inner ← outer[0] ↦ list<value>
     print inner[0] ↦ int
+    print inner[1] ↦ int
 }}
 "#
         );
-        let session = Session::new(
-            Config::default()
-                .with_target(Target::MirClif)
-                .with_dev_locale_root(),
-        );
-        let result = compile(&session, "optional-nested.fab", &source, ModuleCompileRequest::default());
-        assert!(!result.success(), "{argument}");
-        assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|d| d.issue() == Some("unsupported_mir_lowering_list_insert_element_conversion_not_yet")),
-            "{argument}: {:?}",
-            result.diagnostics
-        );
+        run_and_assert(&source, &[1, 2]);
     }
 }
 
@@ -438,4 +413,174 @@ main {
 }
 "#;
     run_and_assert(source, &[7, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+}
+
+#[test]
+fn list_mutation_optional_nested_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn present() → list<list<int>> ∪ none {
+    print 86
+    return [[4, 5]]
+}
+fn missing() → list<list<int>> ∪ none { return null }
+main {
+    mut list<value ∪ none> xs ← []
+    xs.insert(0, present())
+    xs.insert(1, missing())
+    do { xs.insert(-1, present()) } catch err { print 87 }
+    let value zero ← 0 ↦ value
+    let value first ← xs.get(0) coalesce zero
+    let list<value> outer ← first ↦ list<value>
+    let list<value> row ← outer[0] ↦ list<value>
+    print row[0] ↦ int
+    print row[1] ↦ int
+    let value nine ← 9 ↦ value
+    let value absent ← xs.get(1) coalesce nine
+    print absent ↦ int
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[86, 86, 87, 4, 5, 9, 2]);
+}
+
+#[test]
+fn list_mutation_map_collection_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn make() → map<string, list<int>> {
+    print 90
+    mut map<string, list<int>> item ← empty
+    item["x"] ← [4, 5]
+    return item
+}
+main {
+    mut map<string, list<int>> item ← make()
+    let list<map<string, list<int>>> items ← [item]
+    mut list<value> xs ← []
+    xs.insert(0, item)
+    xs.insert(1, items)
+    item["x"][0] ← 9
+    do { xs.insert(-1, make()) } catch err { print 91 }
+    let map<string, value> saved ← xs[0] ↦ map<string, value>
+    let list<value> inner ← saved["x"] ↦ list<value>
+    let list<value> saved_items ← xs[1] ↦ list<value>
+    let map<string, value> saved_item ← saved_items[0] ↦ map<string, value>
+    let list<value> inner2 ← saved_item["x"] ↦ list<value>
+    print inner[0] ↦ int
+    print inner[1] ↦ int
+    print inner2[0] ↦ int
+    print item["x"][0]
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[90, 90, 91, 4, 5, 4, 9, 2]);
+}
+
+#[test]
+fn list_mutation_optional_into_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn present() → map<string, int> ∪ none {
+    print 1
+    mut map<string, int> data ← empty
+    data["n"] ← 9
+    return data
+}
+fn absent() → map<string, int> ∪ none { return null }
+main {
+    mut list<value> xs ← []
+    xs.insert(0, present())
+    xs.insert(1, absent())
+    do { xs.insert(-1, present()) } catch err { print 2 }
+    let map<string, value> mapped ← xs[0] ↦ map<string, value>
+    print mapped["n"] ↦ int
+    if xs[1] is none { print 3 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[1, 1, 2, 9, 3, 2]);
+}
+
+#[test]
+fn list_mutation_optional_list_and_scalar_into_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn present() → list<list<int>> ∪ none { return [[4, 5]] }
+fn absent() → list<list<int>> ∪ none { return null }
+fn number() → i32 ∪ none { return 17 }
+fn missing_number() → i32 ∪ none { return null }
+main {
+    mut list<value> xs ← []
+    xs.insert(0, present())
+    xs.insert(1, absent())
+    xs.insert(2, number())
+    xs.insert(3, missing_number())
+    let list<value> outer ← xs[0] ↦ list<value>
+    let list<value> inner ← outer[0] ↦ list<value>
+    print inner[0] ↦ int
+    print inner[1] ↦ int
+    if xs[1] is none { print 1 }
+    print xs[2] ↦ int
+    if xs[3] is none { print 2 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[4, 5, 1, 17, 2, 4]);
+}
+
+#[test]
+fn list_mutation_map_wide_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+main {
+    let u128 big ← "18446744073709551616" ↦ u128 ⊥ 0
+    mut map<string, u128> numbers ← empty
+    numbers["n"] ← big
+    mut list<value> xs ← []
+    xs.insert(0, numbers)
+    numbers["n"] ← 2
+    let map<string, value> saved ← xs[0] ↦ map<string, value>
+    let string actual ← "§{x}"(x: saved["n"])
+    if actual ≡ "18446744073709551616" { print 1 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[1, 1]);
+}
+
+#[test]
+fn list_mutation_optional_list_of_maps_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn make() → list<map<string, int>> ∪ none {
+    print 40
+    mut map<string, int> item ← empty
+    item["x"] ← 7
+    return [item]
+}
+fn absent() → list<map<string, int>> ∪ none { return null }
+main {
+    mut list<value ∪ none> xs ← []
+    xs.insert(0, make())
+    xs.insert(1, absent())
+    do { xs.insert(-1, make()) } catch err { print 41 }
+    let value fallback ← 0 ↦ value
+    let value first ← xs.get(0) coalesce fallback
+    let list<value> items ← first ↦ list<value>
+    let map<string, value> item ← items[0] ↦ map<string, value>
+    print item["x"] ↦ int
+    let value nine ← 9 ↦ value
+    let value second ← xs.get(1) coalesce nine
+    print second ↦ int
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[40, 40, 41, 7, 9, 2]);
 }
