@@ -784,15 +784,15 @@ impl FunctionLower<'_, '_> {
     /// extent.
     fn validate_sparse_coordinates(&mut self, handle: Value, coordinates: Value) -> Lowered<()> {
         use crate::lower::BlockArg;
-        let shape = self
-            .call_runtime(&abi::device::TENSOR_SHAPE, &[handle])?
-            .ok_or_else(|| Decline::new("sparse store shape"))?;
+        // WHY: read the rank and each axis extent directly instead of materializing
+        // the shape list, so repeated sparse writes do not accumulate a fresh
+        // arena list per store.
+        let axes = self
+            .call_runtime(&abi::device::TENSOR_RANK, &[handle])?
+            .ok_or_else(|| Decline::new("sparse store rank"))?;
         let rank = self
             .call_runtime(&abi::LIST_LEN, &[coordinates])?
-            .ok_or_else(|| Decline::new("sparse store rank"))?;
-        let axes = self
-            .call_runtime(&abi::LIST_LEN, &[shape])?
-            .ok_or_else(|| Decline::new("sparse store axis count"))?;
+            .ok_or_else(|| Decline::new("sparse store coordinate count"))?;
         let rank_mismatch = self.builder.ins().icmp(IntCC::NotEqual, rank, axes);
         self.trap_if(
             rank_mismatch,
@@ -817,8 +817,9 @@ impl FunctionLower<'_, '_> {
             .ins()
             .icmp_imm_s(IntCC::SignedLessThan, coordinate, 0);
         self.trap_if(negative, radix_runtime_contract::sparsa::ERR_NEGATIVE_INDEX)?;
+        let extent_axis = self.builder.ins().ireduce(types::I32, axis);
         let extent = self
-            .call_runtime(&abi::LIST_GET, &[shape, axis])?
+            .call_runtime(&abi::device::TENSOR_EXTENT, &[handle, extent_axis])?
             .ok_or_else(|| Decline::new("sparse store extent"))?;
         let outside = self
             .builder

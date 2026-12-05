@@ -426,6 +426,26 @@ fn sparse_set_checks_coordinates_with_the_sparse_contract_text() {
             "{op:?} must store through {}",
             crate::abi::device::TENSOR_SET.name
         );
+        // A sparse check reads the rank and each extent directly; materializing the
+        // shape list would allocate one fresh arena list per store.
+        assert_eq!(
+            embeds(crate::abi::device::TENSOR_RANK.name),
+            sparse,
+            "{op:?} rank"
+        );
+        assert_eq!(
+            embeds(crate::abi::device::TENSOR_EXTENT.name),
+            sparse,
+            "{op:?} extent"
+        );
+        let mut shape_sym = crate::abi::device::TENSOR_SHAPE.name.as_bytes().to_vec();
+        shape_sym.push(0);
+        assert!(
+            !bytes
+                .windows(shape_sym.len())
+                .any(|w| w == shape_sym.as_slice()),
+            "{op:?} must not materialize the shape list"
+        );
         for message in [
             radix_runtime_contract::sparsa::ERR_RANK_MISMATCH,
             radix_runtime_contract::sparsa::ERR_NEGATIVE_INDEX,
