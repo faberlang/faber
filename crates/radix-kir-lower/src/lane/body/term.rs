@@ -80,6 +80,7 @@ pub(super) struct TermCursor {
     pub(super) first_var: u32,
     pub(super) proven: ProvenIndexCapture,
     pub(super) first_private: u32,
+    pub(super) inherited_private: Vec<radix_kir::program::PrivateArray>,
     pub(super) depth: u32,
     pub(super) cpu: bool,
     pub(super) call_stack: Vec<radix_mir::MirFunctionId>,
@@ -161,6 +162,7 @@ pub(in crate::lane) fn lower_term(request: TermLowering<'_>) -> Result<Term, Low
             first_var: request.first_var,
             proven: ProvenIndexCapture::Disabled,
             first_private: 0,
+            inherited_private: Vec::new(),
             depth: 0,
             cpu: false,
             call_stack: vec![request.kernel.function.id],
@@ -462,6 +464,14 @@ impl Body<'_> {
                 first_var: self.emit.next_var(),
                 proven: self.emit.child_proven(),
                 first_private: self.private.next_id,
+                inherited_private: self
+                    .private
+                    .inherited
+                    .iter()
+                    .chain(&self.private.arrays)
+                    .filter(|array| array.init.is_some())
+                    .cloned()
+                    .collect(),
                 depth: depth + 1,
                 cpu: self.mode.is_cpu_lane(),
                 aggregate_result: true,

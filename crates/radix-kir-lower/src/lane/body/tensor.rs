@@ -1386,6 +1386,41 @@ impl<'a> Body<'a> {
             self.consts.private_values.insert(slot, (ty, fitted));
             return Ok(existing);
         }
+        if !is_mutable {
+            let elem = KirType::Scalar(cell.scalar);
+            if let Some(array) = self
+                .private
+                .inherited
+                .iter()
+                .chain(&self.private.arrays)
+                .find(|array| {
+                    array.elem == elem
+                        && array.len == Size::lit(len)
+                        && array.init.as_ref().is_some_and(|init| {
+                            init.len() == fitted.len()
+                                // Numeric equality would merge +0 with -0 and lose NaN payloads.
+                                && init.iter().zip(&fitted).all(|(a, b)| match (a, b) {
+                                    (
+                                        Constant::Float { ty: at, value: av },
+                                        Constant::Float { ty: bt, value: bv },
+                                    ) => at == bt && av.to_bits() == bv.to_bits(),
+                                    _ => a == b,
+                                })
+                        })
+                })
+            {
+                let info = PrivateTensor {
+                    name: array.name.clone(),
+                    cell,
+                    len,
+                    dims,
+                    init_readonly: true,
+                };
+                self.private.tensors.insert(slot, info.clone());
+                self.consts.private_values.insert(slot, (ty, fitted));
+                return Ok(info);
+            }
+        }
         let name = format!("p{}", self.private.next_id);
         self.private.next_id += 1;
         if !is_mutable {

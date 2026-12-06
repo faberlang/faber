@@ -642,6 +642,8 @@ pub(super) struct VectorSlots {
 pub(super) struct PrivateArrays {
     pub tensors: HashMap<Slot, PrivateTensor>,
     pub arrays: Vec<PrivateArray>,
+    /// Read-only arrays owned by enclosing inlined bodies, never emitted twice.
+    pub inherited: Vec<PrivateArray>,
     pub next_id: u32,
 }
 
@@ -650,6 +652,7 @@ impl PrivateArrays {
         Self {
             tensors: HashMap::new(),
             arrays: Vec::new(),
+            inherited: Vec::new(),
             next_id: first_private,
         }
     }

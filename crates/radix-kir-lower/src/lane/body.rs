@@ -342,7 +342,10 @@ impl<'a> Body<'a> {
             },
             records: RecordSlots::default(),
             vectors: VectorSlots::default(),
-            private: PrivateArrays::new(cursor.first_private),
+            private: PrivateArrays {
+                inherited: cursor.inherited_private,
+                ..PrivateArrays::new(cursor.first_private)
+            },
             views: HashMap::new(),
             strided_views: HashMap::new(),
             scratch: Vec::new(),
