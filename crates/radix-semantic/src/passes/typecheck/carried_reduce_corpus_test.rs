@@ -107,3 +107,41 @@ fn carried_reduce_reject_cases_emit_their_declared_diagnostics() {
         );
     }
 }
+
+#[test]
+fn carried_dynamic_range_proof_is_target_specific() {
+    let case = include_str!(
+        "../../../../../corpus/reference/concept/range-head-sugar-en/invalid-carried-aligned-length.fab"
+    );
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ text stdout\n")
+        .unwrap()
+        .0;
+    let analyze = |source: &str, target| {
+        let mut config = PassConfig::for_target(target);
+        config.locale_pack = Some(
+            LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap(),
+        );
+        analyze_source_with_config(source, config)
+    };
+    let mir = analyze(source, Target::MirClif);
+    assert!(mir.success(), "{:?}", mir.diagnostics);
+    let c = analyze(source, Target::HirC);
+    assert!(
+        c.diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthUnproven))
+    );
+    let mismatch = source
+        .replace("bound(9) step 2", "9 step 2")
+        .replace("bound(2) carry", "2 carry");
+    let mir = analyze(&mismatch, Target::MirClif);
+    assert!(
+        mir.diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch))
+    );
+}

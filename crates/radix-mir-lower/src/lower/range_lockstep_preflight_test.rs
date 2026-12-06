@@ -270,3 +270,81 @@ fn lockstep_dynamic_mismatch_latin_lowers_through_pipeline() {
         radix_mir_clif::emit_object(validated, interner).expect("CLIF emits Latin mismatch preflight");
     });
 }
+
+#[test]
+fn carried_dynamic_mismatch_preflight_dominates_fold_body() {
+    let source =
+        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/invalid-carried-aligned-length.fab");
+    with_lowered_case_mode_and_interner(body(source), "en", false, true, |validated, interner| {
+        radix_mir_clif::emit_object(validated, interner).expect("CLIF emits carried preflight");
+        let function = validated
+            .program()
+            .functions
+            .iter()
+            .find(|function| {
+                function.blocks.iter().any(|block| {
+                    block.statements.iter().any(|stmt| {
+                        matches!(&stmt.kind,
+                MirStatementKind::RuntimeCall { call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args, .. }, .. }
+                if matches!(args.as_slice(), [MirOperand::Constant(MirConstant::String(s))]
+                    if interner.resolve(*s) == "iteration sources must have equal length"))
+                    })
+                })
+            })
+            .expect("carried mismatch trap");
+        let trap = function
+            .blocks
+            .iter()
+            .position(|block| {
+                block.statements.iter().any(|stmt| {
+                    matches!(&stmt.kind,
+            MirStatementKind::RuntimeCall { call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args, .. }, .. }
+            if matches!(args.as_slice(), [MirOperand::Constant(MirConstant::String(s))]
+                if interner.resolve(*s) == "iteration sources must have equal length"))
+                })
+            })
+            .unwrap();
+        let check = function
+            .blocks
+            .iter()
+            .position(|block| {
+                matches!(block.terminator.kind,
+            MirTerminatorKind::Branch { else_block, .. } if else_block.0 as usize == trap)
+            })
+            .expect("mismatch branch");
+        let calls: Vec<_> = function
+            .blocks
+            .iter()
+            .enumerate()
+            .flat_map(|(block, data)| {
+                data.statements
+                    .iter()
+                    .filter_map(move |stmt| match &stmt.kind {
+                        MirStatementKind::Call { args, .. } => Some((block, args.as_slice())),
+                        _ => None,
+                    })
+            })
+            .collect();
+        assert_eq!(calls.len(), 2, "both bound expressions are evaluated once");
+        for ((block, args), expected) in calls.iter().zip([9, 2]) {
+            assert!(matches!(args, [MirOperand::Constant(MirConstant::Int(value))] if *value == expected));
+            if *block != check {
+                assert!(!reaches_without(function, check, *block), "bound must precede preflight");
+            }
+        }
+        if calls[0].0 != calls[1].0 {
+            assert!(!reaches_without(function, calls[1].0, calls[0].0), "bounds stay ordered");
+        }
+        let numerus = validated
+            .validation()
+            .types
+            .as_table()
+            .primitive(Primitive::Int);
+        let fold = function.blocks.iter().position(|block| block.statements.iter().any(|stmt| {
+            matches!(&stmt.kind, MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Div, .. }, ty, .. }, .. } if ty.semantic_id() != numerus)
+        })).expect("fold body division");
+        assert!(reaches_without(function, fold, usize::MAX));
+        assert!(!reaches_without(function, fold, check), "preflight must dominate fold body");
+        assert!(matches!(function.blocks[trap].terminator.kind, MirTerminatorKind::Unreachable));
+    });
+}

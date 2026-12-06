@@ -218,9 +218,10 @@ pub(super) fn check_lockstep_expr(
     // Preserve explicit-only refusal on other targets, whose range emitters may
     // still stop at the shortest cursor. The pre-existing implied-range admission
     // is unchanged; the guarded MIR and Rust paths also admit explicit ranges.
-    // Rust, TypeScript and Python guard desugared carried range heads.
+    // CLIF, Rust, TypeScript and Python guard desugared carried range heads.
     // Other carried heads retain their static proof requirement.
     let carried_range_target = checker.config.target.guards_carried_range_lockstep()
+        || checker.config.target == Target::MirClif
         || checker.config.target.supports_python_range_lockstep();
     let guarded_range_target = checker.config.target.is_mir_backed()
         || checker.config.target == Target::HirRust
