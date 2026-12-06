@@ -2268,6 +2268,8 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorSlice
                         | MirCollectionOp::TensorNorm
                         | MirCollectionOp::TensorGather
+                        | MirCollectionOp::TensorIndexedGather
+                        | MirCollectionOp::TensorIndexedScatter
                         | MirCollectionOp::TensorRope
                         | MirCollectionOp::TensorRopeHalf
                         | MirCollectionOp::TensorAdd

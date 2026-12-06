@@ -135,3 +135,68 @@ fn axis_one_corpus_cases_clear_mir_validation() {
         assert!(gathers > 0, "{name}: the case gathers on axis one");
     }
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn axis_one_corpus_cases_execute_on_clif() {
+    use faber_cli::package::{CaseDeviceSession, run_test_case};
+
+    const CHILD_CASE: &str = "FABER_AXIS_ONE_CASE";
+    const START: &str = "axis-one JIT entry\n";
+    const BOUNDS_TRAP: &str = "tensor gather id 3 is out of range for table rows 3";
+    // Keep the signed-ids VJP probe in addition to the six checked-in cases.
+    let signed_vjp = AXIS_ONE_CASES[4]
+        .1
+        .replace("tensor<u32, [3]>", "tensor<i32, [3]>");
+    let mut cases = AXIS_ONE_CASES
+        .iter()
+        .copied()
+        .chain([("axis-one-vjp-signed", signed_vjp.as_str())]);
+
+    if let Ok(child) = std::env::var(CHILD_CASE) {
+        let (name, case) = cases
+            .find(|(name, _)| *name == child)
+            .expect("known axis-one case");
+        let session = crate::driver::Session::new(
+            crate::driver::Config::default()
+                .with_target(crate::codegen::Target::MirClif)
+                .with_resolved_locale_pack(en_locale_pack()),
+        );
+        let mut analysis = analyze_source(&session, "axis_one.fab", case_body(case), AnalyzeRequest::default())
+            .unwrap_or_else(|diagnostics| panic!("{name}: analysis failed: {diagnostics:?}"));
+        super::prepare_mir_lowering_interner(&mut analysis);
+        let lowered = super::lower_mir_with_context_for_target(&mut analysis, false, DeviceMode::default())
+            .unwrap_or_else(|error| panic!("{name}: MIR lowering or validation failed: {}", error.message));
+        let names = radix_mir::names::MirNames::new(
+            lowered.validated.program(),
+            lowered.validated.validation().types.as_table(),
+            &lowered.interner,
+        );
+        let entry = names.explicit_entry_function().expect("corpus main").id;
+        print!("{START}");
+        // This production route links the host tensor bridge and exits the process, including on traps.
+        #[allow(unreachable_code)] // The empty match eliminates the Infallible return value.
+        match run_test_case(&lowered.validated, &lowered.interner, entry, &CaseDeviceSession::Absent) {}
+    }
+
+    for (name, case) in cases {
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["axis_one_corpus_cases_execute_on_clif", "--nocapture"])
+            .env(CHILD_CASE, name)
+            .output()
+            .expect("spawn axis-one case");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let (_, stdout) = stdout
+            .split_once(START)
+            .unwrap_or_else(|| panic!("{name}: did not reach JIT entry: {stderr}"));
+        if let Some((_, expected)) = case.split_once("+++ text stdout\n") {
+            assert!(output.status.success(), "{name}: {stderr}");
+            assert_eq!(stdout, expected, "{name}: stdout");
+        } else {
+            assert_eq!(output.status.code(), Some(70), "{name}: {stderr}");
+            assert!(stderr.contains(BOUNDS_TRAP), "{name}: {stderr}");
+            assert!(stdout.is_empty(), "{name}: printed before trapping: {stdout}");
+        }
+    }
+}
