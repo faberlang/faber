@@ -586,12 +586,16 @@ impl Target {
             Self::MirMetal => IntWidthAdmission::PackedAndNative,
             // Text emitters that lower host integer arithmetic in checked native
             // carriers admit inferred wide intermediates; authored wide slots refuse.
+            // The EVM emitter is one of them: its word arithmetic keeps the shared
+            // intermediate cap in the checked carrier, so an exact `i128` interval
+            // still lowers there while an authored wide slot has no carrier.
             Self::HirTypeScript
             | Self::HirGo
             | Self::HirSwift
             | Self::HirPython
             | Self::HirOdin
-            | Self::HirC => IntWidthAdmission::NativeAndInferredWide,
+            | Self::HirC
+            | Self::MirEvm => IntWidthAdmission::NativeAndInferredWide,
             Self::HirCobol | Self::HirFortran | Self::HirPascal => {
                 IntWidthAdmission::NativeAndExactInferred128
             }
@@ -602,7 +606,6 @@ impl Target {
             | Self::AirStableHlo
             | Self::MirSexp
             | Self::MirBasic
-            | Self::MirEvm
             | Self::MirScena => IntWidthAdmission::NativeOnly,
         }
     }

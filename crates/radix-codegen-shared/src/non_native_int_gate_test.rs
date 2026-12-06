@@ -311,3 +311,34 @@ fn exact_signed_inferred_admission_keeps_packed_and_unsigned_refusals() {
         IntWidthAdmission::NativeAndInferredWide
     );
 }
+
+#[test]
+fn evm_checked_carrier_admits_inferred_wide_intermediates_and_refuses_authored_slots() {
+    use radix_target::IntWidthAdmission;
+    // Every host `int` operation infers an exact wide result; the EVM word
+    // carrier lowers it, so the differential ABI fixture must not refuse.
+    assert_eq!(
+        Target::MirEvm.int_width_admission(),
+        IntWidthAdmission::NativeAndInferredWide
+    );
+    let mut types = TypeTable::new();
+    types.inferred_int(NumericWidth::SignedBits(128));
+    types.inferred_int(NumericWidth::UnsignedBits(128));
+    assert!(reject_wide_int_type(&types, Target::MirEvm).is_ok());
+    // An authored wide slot still has no EVM carrier.
+    types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128));
+    let error = reject_non_native_int_type(&types, Target::MirEvm).unwrap_err();
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue"
+                && arg.value == "wide_int_width_target_unsupported_not_yet")
+    );
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "type" && arg.value == "i128")
+    );
+}
