@@ -532,6 +532,16 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
+        let return_ty = ret_ty.map_or(return_ty, MirType::semantic);
+        let semantic_return = return_ty.semantic_id();
+        // As for named functions, a bounded ref result carries the original
+        // payload handle in MIR. The callable's semantic type still carries
+        // its access marker; the synthetic function does not return a wrapper.
+        let return_ty = if self.types.is_ref_view(semantic_return) && self.types.is_bounded_buffer(semantic_return) {
+            MirType::semantic(self.types.peel_access_marker(semantic_return).1)
+        } else {
+            return_ty
+        };
         // Publishing the outer synthetic first preserves the ID range assumed
         // by deeper builders. Transfer their environment/device facts with them.
         self.synthetics.functions.push(MirFunction {
@@ -542,7 +552,7 @@ impl FunctionBuilder<'_> {
             locals: nested.storage.locals,
             temps: nested.temps,
             blocks,
-            return_ty: ret_ty.map_or(return_ty, MirType::semantic),
+            return_ty,
             error_ty: err_ty.map(MirType::semantic),
             is_async: false,
             is_generator: false,

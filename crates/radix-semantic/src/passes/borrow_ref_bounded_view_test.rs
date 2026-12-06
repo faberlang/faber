@@ -2411,6 +2411,18 @@ fn closure_cannot_return_a_view_of_its_owned_parameter() {
 }
 
 #[test]
+fn contextual_bounded_closure_return_checks_every_source() {
+    let borrowed = "main {\n let (ref list<int, [4]>, ref list<int, [4]>, bool) → ref list<int, [4]> select ← (ref list<int, [4]> a, ref list<int, [4]> b, bool flag) ∴ flag ✓ a ✗ b\n}";
+    let found = error_diagnostics(borrowed);
+    assert!(found.is_empty(), "{found:?}");
+    let owned = "main {\n let (own list<int, [4]>) → ref list<int, [4]> leak ← (own list<int, [4]> a) ∴ a\n}";
+    assert_eq!(
+        error_diagnostics(owned),
+        [("SEM054", Some(DiagnosticId::RefViewEscapeReturn))]
+    );
+}
+
+#[test]
 fn receiver_view_freezes_every_bounded_kind_until_last_use() {
     for kind in &KINDS {
         let prefix = format!(

@@ -762,6 +762,37 @@ fn nonbyte_bounded_ref_binding_and_call_forward_the_same_handle() {
     }
 }
 
+#[test]
+fn contextual_closure_bounded_ref_call_forwards_the_same_handle() {
+    for (ty, init) in [
+        ("list<int, [4]>", "[1, 2]"),
+        ("list<int, size 1 ‥ 4>", "[1, 2]"),
+        ("list<b8, [4]>", "|01| ↦ list<b8, [4]>"),
+        ("string[8]", "\"hello\""),
+        ("ascii[8]", "'hello'"),
+        ("queue<int, [4]>", "empty"),
+        ("stack<int, [4]>", "empty"),
+    ] {
+        for body in ["∴ input".to_owned(), format!("→ ref {ty} ∴ do {{ return input }}")] {
+            let source = format!(
+                "main {{\n let (ref {ty}) → ref {ty} lend ← (ref {ty} input) {body}\n let {ty} source ← {init}\n ref {ty} borrowed ← source\n ref {ty} forwarded ← lend(borrowed)\n print forwarded.length()\n}}"
+            );
+            assert_bounded_ref_forwards_handle(&source, "en", |ty| {
+                matches!(
+                    ty,
+                    Type::BoundedArray { .. }
+                        | Type::RangedArray { max: Some(_), .. }
+                        | Type::BoundedBytes { .. }
+                        | Type::BoundedString { .. }
+                        | Type::BoundedAscii { .. }
+                        | Type::BoundedQueue { .. }
+                        | Type::BoundedStack { .. }
+                )
+            });
+        }
+    }
+}
+
 fn assert_bounded_ref_forwards_handle(source: &str, locale: &str, matches_carrier: impl Fn(&Type) -> bool) {
     with_lowered_case(source, locale, true, |program, types| {
         use radix_mir::{MirOperand, MirPlace, MirValueKind};

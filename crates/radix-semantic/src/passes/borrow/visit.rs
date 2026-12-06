@@ -157,7 +157,17 @@ impl HirVisitor for BorrowChecker<'_> {
                 ..
             } => self.visit_conversio_assign(target, source, recovery.as_deref()),
             HirExpressionKind::Closure(params, ret_ty, _, body) => {
-                self.visit_clausura(params, *ret_ty, body, expr.span);
+                // A concise closure can obtain its ref return type from the
+                // contextual callable signature, not a written annotation.
+                let ret_ty = ret_ty.or_else(|| {
+                    let Type::Func(sig) = self.types.get(self.types.peel_access_marker(expr.ty?).1)
+                    else {
+                        return None;
+                    };
+                    (self.types.is_ref_view(sig.ret) && self.types.is_bounded_buffer(sig.ret))
+                        .then_some(sig.ret)
+                });
+                self.visit_clausura(params, ret_ty, body, expr.span);
             }
             HirExpressionKind::Ref(kind, inner) => self.visit_ref(*kind, inner, expr.span),
             HirExpressionKind::MethodCall(receiver, method, _type_args, args, _) => {
