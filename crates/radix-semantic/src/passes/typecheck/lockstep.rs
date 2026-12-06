@@ -218,9 +218,10 @@ pub(super) fn check_lockstep_expr(
     // Preserve explicit-only refusal on other targets, whose range emitters may
     // still stop at the shortest cursor. The pre-existing implied-range admission
     // is unchanged; the guarded MIR and Rust paths also admit explicit ranges.
-    // Rust and TypeScript guard desugared carried range heads.
+    // Rust, TypeScript and Python guard desugared carried range heads.
     // Other carried heads retain their static proof requirement.
-    let carried_range_target = checker.config.target.guards_carried_range_lockstep();
+    let carried_range_target = checker.config.target.guards_carried_range_lockstep()
+        || checker.config.target.supports_python_range_lockstep();
     let guarded_range_target = checker.config.target.is_mir_backed()
         || checker.config.target == Target::HirRust
         || (carried_head && carried_range_target);
@@ -284,6 +285,7 @@ pub(super) fn check_lockstep_expr(
                 .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
                 && (!carried_head || carried_range_target)
                 && (guarded_range_target
+                    || (carried_head && checker.config.target.supports_python_range_lockstep())
                     || sources.iter().any(|source| {
                         matches!(
                             source.kind,
@@ -366,7 +368,12 @@ pub(super) fn check_range_lockstep_lengths(
             .with_arg("expected", expected.to_string())
             .with_arg("actual", actual.to_string()),
         );
-    } else if lengths.iter().any(Option::is_none) {
+    } else if lengths.iter().any(Option::is_none)
+        && !(checker.config.target.supports_python_range_lockstep()
+            && sources
+                .iter()
+                .all(|source| matches!(source.kind, HirExpressionKind::Range { .. })))
+    {
         checker.error_id(
             SemanticErrorKind::TypeMismatch,
             radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,

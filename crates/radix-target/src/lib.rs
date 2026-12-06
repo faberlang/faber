@@ -536,6 +536,12 @@ impl Target {
         self.is_faber_execution_target() || matches!(self, Self::HirFhir)
     }
 
+    /// Whether range locksteps use the Python preflight and fold emitter.
+    #[must_use]
+    pub const fn supports_python_range_lockstep(self) -> bool {
+        matches!(self, Self::HirPython)
+    }
+
     /// Whether inferred wide integers retain their full type in target analysis.
     #[must_use]
     pub const fn preserves_inferred_wide_int(self) -> bool {

@@ -65,6 +65,7 @@ fn gate_admits_fhir_faber_and_mir_targets() {
     assert!(reject_carried_reduce(&hir, Target::HirFaber).is_ok());
     assert!(reject_carried_reduce(&hir, Target::MirClif).is_ok());
     assert!(reject_carried_reduce(&hir, Target::MirWasm).is_ok());
+    assert!(reject_carried_reduce(&hir, Target::HirPython).is_ok());
     assert!(reject_carried_reduce(&hir, Target::HirRust).is_ok());
     assert!(reject_carried_reduce(&hir, Target::HirTypeScript).is_ok());
 }
@@ -72,12 +73,7 @@ fn gate_admits_fhir_faber_and_mir_targets() {
 #[test]
 fn gate_refuses_source_emitters() {
     let hir = module_with_carried_reduce();
-    for target in [
-        Target::HirGo,
-        Target::HirPython,
-        Target::HirSwift,
-        Target::HirC,
-    ] {
+    for target in [Target::HirGo, Target::HirSwift, Target::HirC] {
         let err = reject_carried_reduce(&hir, target)
             .expect_err("source emitter must refuse carried reduce by name");
         assert!(

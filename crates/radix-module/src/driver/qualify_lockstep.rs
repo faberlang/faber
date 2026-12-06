@@ -196,6 +196,31 @@ impl HirVisitor for LockstepScan<'_> {
                                 | radix_hir::HirReductionOp::First
                         )
                 }
+                target if target.supports_python_range_lockstep() => {
+                    binding.is_some()
+                        && body.as_ref().is_some_and(single_term)
+                        && prelude.is_empty()
+                        && raw_binding.is_none()
+                        && lockstep.iter().all(|joined| joined.raw_binding.is_none())
+                        && range_kinds
+                        && coordinates.is_empty()
+                        && walk_coordinates.is_empty()
+                        && group.is_none()
+                        && !*filum
+                        && filter.is_none()
+                        && !*mutable
+                        && matches!(
+                            op,
+                            radix_hir::HirReductionOp::Sum
+                                | radix_hir::HirReductionOp::Product
+                                | radix_hir::HirReductionOp::Max
+                                | radix_hir::HirReductionOp::Min
+                                | radix_hir::HirReductionOp::Count
+                                | radix_hir::HirReductionOp::All
+                                | radix_hir::HirReductionOp::Any
+                                | radix_hir::HirReductionOp::First
+                        )
+                }
                 Target::HirTypeScript => {
                     binding.is_some()
                         && prelude.is_empty()
