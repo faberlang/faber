@@ -29,8 +29,6 @@ locale = "en"
 # child id is always lower than its list's id. The tree is non-recursive at
 # the type level and safe to pass by value.
 
-import from "norma:text" let text_util
-
 # Maximum nesting depth accepted by the reader; deeper documents are refused.
 @ public
 fn max_depth() → int {
@@ -90,7 +88,9 @@ fn node(Tree tree, int id) → SexpNode {
 # Node kind probe: 0 list, 1 symbol, 2 string. Dispatch floor for the
 # predicates below.
 fn atom_kind(Tree tree, int id) → int {
-    match node(tree, id) {
+    let SexpNode current ← node(tree, id)
+
+    match current {
         case List let ?, ? {
             return 0
         }
@@ -106,7 +106,9 @@ fn atom_kind(Tree tree, int id) → int {
 # Item count of a List node; 0 for an atom.
 @ public
 fn count(Tree tree, int id) → int {
-    match node(tree, id) {
+    let SexpNode current ← node(tree, id)
+
+    match current {
         case List let ?, n {
             return n
         }
@@ -119,7 +121,9 @@ fn count(Tree tree, int id) → int {
 # The child ids of a List node, in order; empty for an atom.
 @ public
 fn kids_of(Tree tree, int id) → list<int> {
-    match node(tree, id) {
+    let SexpNode current ← node(tree, id)
+
+    match current {
         case List let first, n {
             return tree.kids[first ‥ first + n]
         }
@@ -132,7 +136,9 @@ fn kids_of(Tree tree, int id) → list<int> {
 # Decoded text of a Symbol or Str node; refuses a List.
 @ public
 fn text(Tree tree, int id) → string {
-    match node(tree, id) {
+    let SexpNode current ← node(tree, id)
+
+    match current {
         case Symbol let t {
             return t
         }
@@ -233,8 +239,9 @@ fn print(Tree tree) → string {
 @ public
 fn print_forms(Tree tree) → string {
     mut list<string> parts ← []
+    let SexpNode current ← node(tree, tree.root)
 
-    match node(tree, tree.root) {
+    match current {
         case List let first, n {
             for from tree.kids[first ‥ first + n] let child {
                 parts.append(render_form(tree, child, 0))
@@ -243,7 +250,7 @@ fn print_forms(Tree tree) → string {
         case _ {}
     }
 
-    return marker_safe(text_util.join(parts, "\n"))
+    return marker_safe(parts.join("\n"))
 }
 
 # Prevent constructed symbols from introducing section markers at line starts.
@@ -260,7 +267,9 @@ fn marker_safe(string rendered) → string {
 # Render one form: atoms inline, all-atom lists inline, any nested list
 # broken one item per line at the deeper indent.
 fn render_form(Tree tree, int id, int depth) → string {
-    match node(tree, id) {
+    let SexpNode current ← node(tree, id)
+
+    match current {
         case Symbol let t {
             return t
         }
@@ -275,7 +284,9 @@ fn render_form(Tree tree, int id, int depth) → string {
 
 # Render a List node: inline when empty or all-atom, else one item per line.
 fn render_list(Tree tree, int id, int depth) → string {
-    match node(tree, id) {
+    let SexpNode current ← node(tree, id)
+
+    match current {
         case List let first, n {
             if n ≡ 0 {
                 return "()"
@@ -288,7 +299,7 @@ fn render_list(Tree tree, int id, int depth) → string {
                     parts.append(render_form(tree, child, depth))
                 }
 
-                return "(" + text_util.join(parts, " ") + ")"
+                return "(" + parts.join(" ") + ")"
             }
 
             if atom_kind(tree, tree.kids[first]) ≢ 0 {
@@ -296,14 +307,14 @@ fn render_list(Tree tree, int id, int depth) → string {
                     parts.append(pad(depth + 1) + render_form(tree, child, depth + 1))
                 }
 
-                return "(" + render_form(tree, tree.kids[first], depth + 1) + "\n" + text_util.join(parts, "\n") + "\n" + pad(depth) + ")"
+                return "(" + render_form(tree, tree.kids[first], depth + 1) + "\n" + parts.join("\n") + "\n" + pad(depth) + ")"
             }
 
             for from tree.kids[first ‥ first + n] let child {
                 parts.append(pad(depth + 1) + render_form(tree, child, depth + 1))
             }
 
-            return "(\n" + text_util.join(parts, "\n") + "\n" + pad(depth) + ")"
+            return "(\n" + parts.join("\n") + "\n" + pad(depth) + ")"
         }
         case _ {
             return ""
@@ -514,7 +525,7 @@ class Parser {
         }
 
         let int id ← self.nodes.length()
-        self.nodes.append(variant Str { text = text_util.join(parts, "") })
+        self.nodes.append(variant Str { text = parts.join("") })
         return id
     }
 
@@ -616,7 +627,7 @@ class Parser {
 
 # Whether a character ends a bare symbol.
 fn is_delimiter(char c) → bool {
-    return c ∈ ['(', ')', '"', ';', ' ', '\t', '\n', '\r']
+    return c ≡ '(' or c ≡ ')' or c ≡ '"' or c ≡ ';' or c ≡ ' ' or c ≡ '\t' or c ≡ '\n' or c ≡ '\r'
 }
 
 +++ faber test
