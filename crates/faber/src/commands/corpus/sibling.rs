@@ -391,42 +391,29 @@ where
     Ok(entry_python)
 }
 
-/// The module-level `FaberError` definition a single-file Python emission
-/// carries when its unit throws or recovers a failure.
-const LOCAL_FABER_ERROR: &str = "class FaberError(Exception):\n    def __init__(self, value):\n        super().__init__(value)\n        self.value = value\n";
-
-/// The import that gives every staged module one `FaberError` identity.
-const SHARED_FABER_ERROR_IMPORT: &str = "from _faber_error import FaberError";
-
-/// Replace per-module error classes with the package-wide shared class when
-/// more than one staged module defines one.
-///
-/// A single module keeps its local class: there is no other module to share
-/// with. Returns the entry Python to write.
+/// Share the generated failure carrier across independently emitted units.
 fn share_faber_error(
     entry_python: &str,
     staged_files: &mut [(PathBuf, Vec<u8>)],
     working_dir: &Path,
 ) -> Result<String, String> {
-    let mut definitions = usize::from(entry_python.contains(LOCAL_FABER_ERROR));
-    for (_, emitted) in staged_files.iter() {
-        definitions += usize::from(String::from_utf8_lossy(emitted).contains(LOCAL_FABER_ERROR));
+    let mut entry = entry_python.to_owned();
+    let mut siblings: Vec<String> = staged_files
+        .iter()
+        .map(|(_, emitted)| String::from_utf8_lossy(emitted).into_owned())
+        .collect();
+    if radix::module::codegen::python::share_local_errors(&mut entry, &mut siblings) {
+        let shared = working_dir.join(radix::module::codegen::python::SHARED_ERROR_FILE);
+        fs::write(
+            &shared,
+            radix::module::codegen::python::shared_error_source(),
+        )
+        .map_err(|error| format!("cannot write {}: {error}", shared.display()))?;
+        for ((_, emitted), code) in staged_files.iter_mut().zip(siblings) {
+            *emitted = code.into_bytes();
+        }
     }
-    if definitions < 2 {
-        return Ok(entry_python.to_owned());
-    }
-    let shared = working_dir.join(radix::module::codegen::python::SHARED_ERROR_FILE);
-    fs::write(
-        &shared,
-        radix::module::codegen::python::shared_error_source(),
-    )
-    .map_err(|error| format!("cannot write {}: {error}", shared.display()))?;
-    for (_, emitted) in staged_files.iter_mut() {
-        let code =
-            String::from_utf8_lossy(emitted).replace(LOCAL_FABER_ERROR, SHARED_FABER_ERROR_IMPORT);
-        *emitted = code.into_bytes();
-    }
-    Ok(entry_python.replace(LOCAL_FABER_ERROR, SHARED_FABER_ERROR_IMPORT))
+    Ok(entry)
 }
 
 /// The dotted Python module path an import specifier names, or `None` for a
