@@ -149,15 +149,15 @@ impl TypeChecker<'_> {
                 return None;
             }
 
-            // A refused axis reduction returns the error sentinel after adding its
+            // A named value refusal returns the error sentinel after adding its
             // specific diagnostic. Do not assign that failed value to the return
             // slot, which would turn the original refusal into a second mismatch.
             // Other expression failures retain the existing return-check behavior;
             // concrete, mismatched values always reach the check below.
             if tc.resolve_inferred_type(value_ty) == tc.error_type
-                && tc.errors[errors_before_value..].iter().any(|error| {
-                    error.is_error() && is_axis_reduction_diagnostic(error.diagnostic_id)
-                })
+                && tc.errors[errors_before_value..]
+                    .iter()
+                    .any(|error| error.is_error() && is_store_value_refusal(error.diagnostic_id))
             {
                 return None;
             }
@@ -304,7 +304,11 @@ impl TypeChecker<'_> {
                 // the binding itself as its assignment target; the written type
                 // is the conversion destination. Make the binding visible to
                 // lvalue resolution while the initializer is checked.
-                if matches!(init.kind, HirExpressionKind::ConversionAssign { .. }) {
+                if matches!(
+                    init.kind,
+                    HirExpressionKind::ConversionAssign { .. }
+                        | HirExpressionKind::ShapedConversionAssign(_)
+                ) {
                     self.insert_binding_with_scalar(local.def_id, *ty, false, local.mutable);
                 }
                 let inferred_slot = self.is_infer(self.resolve_inferred_type(*ty));
@@ -364,11 +368,11 @@ impl TypeChecker<'_> {
                             tc.warn_nucleum_untyped_int_literal(init_span);
                         }
                     }
-                    let refused_axis_reduction = tc.resolve_inferred_type(init_ty) == tc.error_type
+                    let refused_value = tc.resolve_inferred_type(init_ty) == tc.error_type
                         && tc.errors[errors_before_init..].iter().any(|error| {
-                            error.is_error() && is_axis_reduction_diagnostic(error.diagnostic_id)
+                            error.is_error() && is_store_value_refusal(error.diagnostic_id)
                         });
-                    if !refused_axis_reduction {
+                    if !refused_value {
                         tc.unify_carrier_assign(
                             init_ty,
                             *ty,
@@ -1225,8 +1229,8 @@ impl TypeChecker<'_> {
     }
 }
 
-/// Whether `id` is one of the six axis-reduction refusal diagnostics.
-const fn is_axis_reduction_diagnostic(id: Option<radix_diagnostics::DiagnosticId>) -> bool {
+/// Whether `id` already explains why an expression cannot supply a value to a store.
+const fn is_store_value_refusal(id: Option<radix_diagnostics::DiagnosticId>) -> bool {
     use radix_diagnostics::DiagnosticId;
     matches!(
         id,
@@ -1237,6 +1241,7 @@ const fn is_axis_reduction_diagnostic(id: Option<radix_diagnostics::DiagnosticId
                 | DiagnosticId::AxisReductionOutOfRange
                 | DiagnosticId::AxisReductionRankUnsupported
                 | DiagnosticId::AxisReductionRepeated
+                | DiagnosticId::ShapedConversionExecutionUnsupported
         )
     )
 }

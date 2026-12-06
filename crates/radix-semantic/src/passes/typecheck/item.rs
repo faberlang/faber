@@ -250,6 +250,7 @@ impl TypeChecker<'_> {
             let value_ty = if matches!(
                 const_item.value.kind,
                 HirExpressionKind::ConversionAssign { .. }
+                    | HirExpressionKind::ShapedConversionAssign(_)
             ) {
                 self.push_scope();
                 self.insert_binding_with_scalar(def_id, annotated, false, const_item.mutable);
@@ -259,12 +260,20 @@ impl TypeChecker<'_> {
             } else {
                 self.check_store_expr(&mut const_item.value, annotated, site)
             };
-            self.unify_assign_issue(
-                value_ty,
-                annotated,
-                const_item.value.span,
-                radix_diagnostics::DiagnosticId::ConstantAnnotationMismatch,
-            );
+            if value_ty != self.error_type
+                || !matches!(
+                    const_item.value.kind,
+                    HirExpressionKind::ShapedConversion(_)
+                        | HirExpressionKind::ShapedConversionAssign(_)
+                )
+            {
+                self.unify_assign_issue(
+                    value_ty,
+                    annotated,
+                    const_item.value.span,
+                    radix_diagnostics::DiagnosticId::ConstantAnnotationMismatch,
+                );
+            }
             annotated
         } else {
             self.check_expr(&mut const_item.value)

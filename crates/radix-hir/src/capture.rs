@@ -232,7 +232,11 @@ impl HirVisitor for CaptureCollector {
             // Only the target is classified; the assigned value stays an
             // ordinary read.
             HirExpressionKind::Assign(target, _)
-            | HirExpressionKind::ConversionAssign { target, .. } => {
+            | HirExpressionKind::ConversionAssign { target, .. }
+            | HirExpressionKind::ShapedConversionAssign(crate::HirShapedConversionAssign {
+                target,
+                ..
+            }) => {
                 self.note_rebind(target);
             }
             // A `mut` argument is a store to its place: the callee's copy-out

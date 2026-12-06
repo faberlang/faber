@@ -3263,7 +3263,7 @@ scalar element type and preserves the container family and shape; `place ↞ val
 and typed `sit`/`varia` initializers use the declared destination shape. Both
 mirror the scalar arrows' `via` and `⊥` tails; assignment is right-associative
 and requires a concrete place. Only fixed-rank numeric tensors, vectors and
-matrices are admitted. The parser and execution gate are not implemented yet.
+matrices qualify for future execution. Both forms parse but emit `E1419`.
 
 **Runtime conversion (`↦` / conversio):**
 

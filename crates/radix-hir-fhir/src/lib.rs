@@ -90,6 +90,8 @@ mod ranged_list_test;
 #[cfg(test)]
 mod shaped_compare_test;
 #[cfg(test)]
+mod shaped_conversion_test;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod widen_node_test;

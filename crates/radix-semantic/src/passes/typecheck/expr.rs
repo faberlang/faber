@@ -1263,6 +1263,15 @@ impl TypeChecker<'_> {
             }
         }
         let ty = match (expected, store) {
+            // These refused nodes have no value to coerce into the receiving slot.
+            _ if matches!(
+                expr.kind,
+                HirExpressionKind::ShapedConversion(_)
+                    | HirExpressionKind::ShapedConversionAssign(_)
+            ) =>
+            {
+                ty
+            }
             // An integer quotient cannot land in a float slot; the help
             // points at `÷`, which divides integers into an `f64`.
             (Some(expected), _)

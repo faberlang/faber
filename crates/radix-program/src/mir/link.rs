@@ -1991,7 +1991,15 @@ pub(super) fn rewrite_expr(
             source,
             recovery,
             ..
-        } => {
+        }
+        | HirExpressionKind::ShapedConversionAssign(
+            radix_module::hir::HirShapedConversionAssign {
+                target,
+                source,
+                recovery,
+                ..
+            },
+        ) => {
             rewrite_expr(
                 unit_path,
                 target,
@@ -2883,7 +2891,12 @@ pub(super) fn rewrite_expr(
         }
         HirExpressionKind::Conversion {
             source, recovery, ..
-        } => {
+        }
+        | HirExpressionKind::ShapedConversion(radix_module::hir::HirShapedConversion {
+            source,
+            recovery,
+            ..
+        }) => {
             rewrite_expr(
                 unit_path,
                 source,

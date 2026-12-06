@@ -258,7 +258,7 @@ scalar target element and preserves the container and shape; `place ↞ value`
 and a typed declaration with `↞` use the destination type and require the same
 family and shape. Their precedence, `via` and `⊥` tails follow `↦` and `↤`,
 respectively; `↞` requires a concrete place and associates right. These forms
-are not yet parsed or executable; do not use them in programs.
+parse, but semantic analysis refuses execution with `E1419` at each glyph.
 
 ## Conversion-Directed Assignment (`↤`)
 

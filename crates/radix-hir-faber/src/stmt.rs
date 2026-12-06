@@ -1138,7 +1138,11 @@ impl super::FaberCodegen<'_> {
             // keeping it on both the type and initializer would duplicate the marker.
             // Conversion assignment owns its own value spelling and is excluded.
             if local.init.as_ref().is_some_and(|init| {
-                !matches!(init.kind, HirExpressionKind::ConversionAssign { .. })
+                !matches!(
+                    init.kind,
+                    HirExpressionKind::ConversionAssign { .. }
+                        | HirExpressionKind::ShapedConversionAssign(_)
+                )
             }) && let Some(marker) = self.exclusive_binding_marker(ty)
             {
                 let word = surface.keyword(marker);
@@ -1169,7 +1173,9 @@ impl super::FaberCodegen<'_> {
         }
         writer.write(&self.symbol_to_string(local.name));
         if let Some(init) = &local.init {
-            if let HirExpressionKind::ConversionAssign {
+            if let HirExpressionKind::ShapedConversionAssign(assignment) = &init.kind {
+                self.write_shaped_assignment_tail(assignment, names, surface, writer);
+            } else if let HirExpressionKind::ConversionAssign {
                 source,
                 recovery,
                 params,

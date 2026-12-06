@@ -189,7 +189,7 @@ fn resolve_var_decl(
     let conversion_assign_init = decl.init.as_ref().is_some_and(|init| {
         matches!(
             &init.kind,
-            ExprKind::Assign(assign) if matches!(assign.op, AssignOp::ConversionAssign)
+            ExprKind::Assign(assign) if matches!(assign.op, AssignOp::ConversionAssign | AssignOp::ShapedConversionAssign(_))
         )
     });
     let mutable = decl.mutability == radix_syntax::AstMutability::Mutable;

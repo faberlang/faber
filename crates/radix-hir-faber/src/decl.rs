@@ -213,7 +213,9 @@ impl super::FaberCodegen<'_> {
             }
         }
         writer.write(&self.symbol_to_string(constant.name));
-        if let HirExpressionKind::ConversionAssign {
+        if let HirExpressionKind::ShapedConversionAssign(assignment) = &constant.value.kind {
+            self.write_shaped_assignment_tail(assignment, names, surface, writer);
+        } else if let HirExpressionKind::ConversionAssign {
             source,
             recovery,
             params,

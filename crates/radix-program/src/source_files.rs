@@ -532,6 +532,7 @@ pub(crate) fn load_portable_standalone(
             edition,
             program: Program {
                 statements: Vec::new(),
+                shaped_operator_spans: Vec::new(),
                 end_trivia: Vec::new(),
                 span: radix_module::lexer::Span::new(0, 0),
                 region: None,

@@ -718,14 +718,20 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     );
                 }
             }
-            // `↤` stores exactly like ordinary `←`: the source (and its `⊥`
-            // recovery) are reads, then the target binding is assigned.
+            // The source and `⊥` recovery are reads; the destination is a place,
+            // including when recovering from a refused shaped assignment.
             HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
                 ..
-            } => {
+            }
+            | HirExpressionKind::ShapedConversionAssign(radix_hir::HirShapedConversionAssign {
+                target,
+                source,
+                recovery,
+                ..
+            }) => {
                 self.visit_expr(source);
                 if let Some(recovery) = recovery {
                     self.visit_expr(recovery);

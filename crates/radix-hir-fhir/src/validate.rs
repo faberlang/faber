@@ -945,7 +945,13 @@ fn collect_expr_defs(
             source,
             recovery,
             ..
-        } => {
+        }
+        | HirExpressionKind::ShapedConversionAssign(radix_hir::HirShapedConversionAssign {
+            target,
+            source,
+            recovery,
+            ..
+        }) => {
             collect_expr_defs(target, registry);
             collect_expr_defs(source, registry);
             if let Some(recovery) = recovery {
@@ -1029,7 +1035,12 @@ fn collect_expr_defs(
         }
         HirExpressionKind::Conversion {
             source, recovery, ..
-        } => {
+        }
+        | HirExpressionKind::ShapedConversion(radix_hir::HirShapedConversion {
+            source,
+            recovery,
+            ..
+        }) => {
             collect_expr_defs(source, registry);
             if let Some(r) = recovery {
                 collect_expr_defs(r, registry);
@@ -1513,7 +1524,13 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                 source,
                 recovery,
                 ..
-            } => {
+            }
+            | HirExpressionKind::ShapedConversionAssign(radix_hir::HirShapedConversionAssign {
+                target,
+                source,
+                recovery,
+                ..
+            }) => {
                 collect_expr(target, registry);
                 collect_expr(source, registry);
                 if let Some(recovery) = recovery {
@@ -1590,7 +1607,12 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
             }
             HirExpressionKind::Conversion {
                 source, recovery, ..
-            } => {
+            }
+            | HirExpressionKind::ShapedConversion(radix_hir::HirShapedConversion {
+                source,
+                recovery,
+                ..
+            }) => {
                 collect_expr(source, registry);
                 if let Some(r) = recovery {
                     collect_expr(r, registry);
@@ -2795,6 +2817,26 @@ pub(crate) fn validate_referential_integrity(
                 }
                 if let Some(body) = body {
                     validate_block(body, checks)?;
+                }
+            }
+            HirExpressionKind::ShapedConversion(conversion) => {
+                checks.check_type(conversion.target_element)?;
+                for param in &conversion.params {
+                    checks.check_symbol(*param)?;
+                }
+                validate_expr(&conversion.source, checks)?;
+                if let Some(recovery) = &conversion.recovery {
+                    validate_expr(recovery, checks)?;
+                }
+            }
+            HirExpressionKind::ShapedConversionAssign(assignment) => {
+                for param in &assignment.params {
+                    checks.check_symbol(*param)?;
+                }
+                validate_expr(&assignment.target, checks)?;
+                validate_expr(&assignment.source, checks)?;
+                if let Some(recovery) = &assignment.recovery {
+                    validate_expr(recovery, checks)?;
                 }
             }
             HirExpressionKind::ShapedCompare(compare) => {

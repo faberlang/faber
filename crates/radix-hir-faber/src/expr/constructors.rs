@@ -6,6 +6,7 @@
 use super::EmitEnv;
 use crate::state::ExprWitnessFlags;
 use crate::surface::{KeywordSurface, TypeBindingKind};
+use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
     DefId, HirArrayElement, HirConversionTarget, HirExpression, HirExpressionKind, HirId,
@@ -67,6 +68,23 @@ impl crate::FaberCodegen<'_> {
             writer.write(surface.keyword(TokenKind::Via));
             writer.write(" ");
             writer.write(&self.conversion_hint_spelling(*hint, surface));
+        }
+    }
+
+    /// Emit the shared tail of a shaped assignment expression or initializer.
+    pub(crate) fn write_shaped_assignment_tail<S: KeywordSurface>(
+        &self,
+        assignment: &radix_hir::HirShapedConversionAssign,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &S,
+        writer: &mut CodeWriter,
+    ) {
+        writer.write(" ↞ ");
+        self.write_expr_prec(&assignment.source, 1, names, surface, writer);
+        self.write_conversion_assign_via(&assignment.params, surface, writer);
+        if let Some(recovery) = &assignment.recovery {
+            writer.write(" ⊥ ");
+            self.write_expr_prec(recovery, 12, names, surface, writer);
         }
     }
 

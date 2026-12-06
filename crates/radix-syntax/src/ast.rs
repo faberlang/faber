@@ -69,6 +69,8 @@ pub type NodeId = u32;
 /// remains the parse result for one file-like source body.
 #[derive(Debug)]
 pub struct Program {
+    /// Glyph spans of authored shaped conversions committed by the parser.
+    pub shaped_operator_spans: Vec<Span>,
     /// Top-level statements in source order; empty for an empty or trivia-only source body.
     pub statements: Vec<Stmt>,
 
@@ -1716,6 +1718,8 @@ pub enum ExprKind {
     Range(RangeExpr),
     /// Runtime conversion: `↦ target`.
     Conversion(ConversionExpr),
+    /// Elementwise conversion request: `↠ ElemType`.
+    ShapedConversion(ShapedConversionExpr),
     /// `scriptum` interpolated script.
     FormatCall(FormatCallExpr),
     /// `lege` input.
@@ -2438,12 +2442,12 @@ pub struct AssignExpr {
     /// `TypeMode::Copy` is recorded here; a declaration initializer's marker
     /// lands on the declared type's mode instead.
     pub value_marker: Option<TypeMode>,
-    /// `⊥ fallback` inline recovery, legal only on `↤` (conversion-directed
-    /// assignment). The parser attaches the recovery to the nearest `↤` in a
+    /// `⊥ fallback` inline recovery, legal only on `↤` and `↞`.
+    /// The parser attaches the recovery to the nearest conversion assignment in a
     /// right-associated chain; the operator and recovery travel through the
     /// syntax tree so no erasure happens before the destination type is known.
     pub recovery: Option<Box<Expr>>,
-    /// `via HINT` rounding/codegen hint, legal only on `↤` and written before
+    /// `via HINT` rounding/codegen hint, legal only on `↤` and `↞`, and written before
     /// the `⊥` default (`a ↤ x via trunc ⊥ 0`). It is the same hint a
     /// `↦ T via HINT` conversion carries, with `T` the assigned cell's type.
     pub via: Option<PolicyClause>,
@@ -2458,6 +2462,8 @@ pub enum AssignOp {
     /// convert it to the statically known type of the left place through the
     /// `↦` route, then assign. Never normalized into [`AssignOp::Assign`].
     ConversionAssign,
+    /// Shaped conversion-directed assignment `↞`, carrying the glyph span.
+    ShapedConversionAssign(Span),
 }
 
 /// A postfix `∷` type ascription/conversion request, distinct from runtime `↦` syntax.
@@ -2797,9 +2803,11 @@ pub struct ConversionExpr {
 /// A shaped elementwise conversion, retained separately from scalar conversions.
 ///
 /// Its target is always a type, never a scalar conversion's interval target.
-/// This data carrier does not admit the syntax or imply execution support.
+/// Parsing does not imply execution support.
 #[derive(Debug)]
 pub struct ShapedConversionExpr {
+    /// Span of the `↠` glyph alone.
+    pub operator_span: Span,
     /// Aggregate operand retained for later checking.
     pub expr: Box<Expr>,
     /// Written scalar target element type.

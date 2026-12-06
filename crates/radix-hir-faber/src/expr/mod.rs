@@ -590,6 +590,22 @@ impl super::FaberCodegen<'_> {
                     radix_codegen_shared::carried_reduce_target_unsupported_named("HirFaber"),
                 );
             }
+            HirExpressionKind::ShapedConversion(conversion) => {
+                self.write_expr_prec_env(&conversion.source, 10, env, writer);
+                writer.write(" ↠ ");
+                self.write_conversion_target_tail(
+                    expr.id,
+                    &radix_hir::HirConversionTarget::Type(conversion.target_element),
+                    &conversion.params,
+                    conversion.recovery.as_deref(),
+                    env,
+                    writer,
+                );
+            }
+            HirExpressionKind::ShapedConversionAssign(assignment) => {
+                self.write_expr_prec_env(&assignment.target, 1, env, writer);
+                self.write_shaped_assignment_tail(assignment, env.names, env.surface, writer);
+            }
             HirExpressionKind::ShapedCompare(compare) => {
                 let emit_glyph = self
                     .presentation

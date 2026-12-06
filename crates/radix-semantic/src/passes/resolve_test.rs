@@ -41,6 +41,7 @@ fn stmt(kind: StmtKind) -> Stmt {
 fn program(statements: Vec<Stmt>) -> Program {
     Program {
         statements,
+        shaped_operator_spans: Vec::new(),
         end_trivia: Vec::new(),
         span: Span::default(),
         region: None,

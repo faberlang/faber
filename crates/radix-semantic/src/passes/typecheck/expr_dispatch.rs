@@ -527,6 +527,32 @@ impl TypeChecker<'_> {
                 }
                 ty
             }
+            HirExpressionKind::ShapedConversion(conversion) => {
+                self.check_expr(&mut conversion.source);
+                if let Some(recovery) = &mut conversion.recovery {
+                    self.check_expr(recovery);
+                }
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::ShapedConversionExecutionUnsupported,
+                    conversion.operator_span,
+                );
+                self.error_type
+            }
+            HirExpressionKind::ShapedConversionAssign(assignment) => {
+                self.invalidate_assignment_target(&assignment.target);
+                self.check_lvalue(&mut assignment.target);
+                self.check_expr(&mut assignment.source);
+                if let Some(recovery) = &mut assignment.recovery {
+                    self.check_expr(recovery);
+                }
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::ShapedConversionExecutionUnsupported,
+                    assignment.operator_span,
+                );
+                self.error_type
+            }
             HirExpressionKind::ConversionAssign {
                 target,
                 source,

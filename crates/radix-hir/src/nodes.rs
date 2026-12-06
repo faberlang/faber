@@ -71,12 +71,11 @@ where
     Option::<T>::deserialize(deserializer)
 }
 
-/// Unattached HIR data for an authored elementwise conversion (`↠`).
-///
-/// This carrier is not an expression variant: it does not admit syntax or
-/// permit execution before lowering and typechecking support are in place.
-#[derive(Debug, Clone)]
+/// Authored elementwise conversion (`↠`), not executable yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HirShapedConversion {
+    /// Span of the `↠` glyph alone.
+    pub operator_span: Span,
     /// Aggregate operand.
     pub source: Box<HirExpression>,
     /// Scalar target element type, not an interval.
@@ -89,11 +88,11 @@ pub struct HirShapedConversion {
     pub span: Span,
 }
 
-/// Unattached HIR data for an authored shaped assignment (`↞`).
-///
-/// This carrier is not an expression variant and cannot reach a backend.
-#[derive(Debug, Clone)]
+/// Authored shaped assignment (`↞`), not executable yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HirShapedConversionAssign {
+    /// Span of the `↞` glyph alone.
+    pub operator_span: Span,
     /// Destination place.
     pub target: Box<HirExpression>,
     /// Aggregate source.
@@ -3046,6 +3045,10 @@ pub enum HirExpressionKind {
     /// mask buffer. Appended to keep existing FHIR discriminants stable; not yet
     /// exposed as a Faber language feature.
     ShapedCompare(radix_types::shaped_compare::ShapedCompare<Box<HirExpression>>),
+    /// Authored elementwise conversion request (`↠`).
+    ShapedConversion(HirShapedConversion),
+    /// Authored shaped assignment request (`↞`).
+    ShapedConversionAssign(HirShapedConversionAssign),
 }
 
 /// Sort direction; locale packs own the words.

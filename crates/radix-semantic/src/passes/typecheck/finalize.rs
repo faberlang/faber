@@ -1238,6 +1238,9 @@ impl HirVisitorMut for TypeChecker<'_> {
             compare.ty.element = self.canonicalize_type(compare.ty.element);
             compare.ty.shape = self.canonicalize_index(compare.ty.shape);
         }
+        if let HirExpressionKind::ShapedConversion(conversion) = &mut expr.kind {
+            conversion.target_element = self.canonicalize_type(conversion.target_element);
+        }
         // Closure parameters may be inferred solely from an expected signature, including
         // builtin parameter types with no source name. Write those solutions into the HIR
         // parameter slots as well as the expression type consumed by lowering.

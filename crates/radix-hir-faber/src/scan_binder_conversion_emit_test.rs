@@ -82,3 +82,32 @@ fn conversion_tail_preserves_hint_and_recovery() {
     let reparsed = parse(lex(&emitted));
     assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
 }
+
+#[test]
+fn shaped_conversion_reemits_authored_glyphs_and_tails() {
+    let source = "functio probe(fractus src) → fractus {\n    sit fractus dest ↞ src via trunc ⊥ 0\n    redde dest ↠ fractus via trunc ⊥ 1\n}";
+    let mut parsed = parse(lex(source));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().unwrap();
+    let analysis = radix_semantic::analyze(&program, &PassConfig::base(), &mut parsed.interner);
+    assert!(!analysis.success());
+    let emitted = FaberCodegen::new(&analysis.types, &parsed.interner)
+        .generate(
+            analysis.hir.as_ref().expect("refused HIR"),
+            &analysis.presentation,
+            &LaSurface,
+        )
+        .expect("source re-emission")
+        .code;
+    assert!(
+        emitted.contains("sit fractus dest ↞ src via trunc ⊥ 0"),
+        "{emitted}"
+    );
+    assert!(
+        emitted.contains("redde dest ↠ fractus via trunc ⊥ 1"),
+        "{emitted}"
+    );
+    let reparsed = parse(lex(&emitted));
+    assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
+    assert_eq!(reparsed.program.unwrap().shaped_operator_spans.len(), 2);
+}

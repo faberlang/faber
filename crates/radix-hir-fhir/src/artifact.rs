@@ -994,7 +994,8 @@ pub struct FunctionProvenanceTableWire {
 /// settled callable discipline and authored wide-integer provenance, and carried provider lane
 /// and kernel eligibility facts, and generic conversion policy verdicts.
 /// Version 150 adds returned-borrow receiver origins.
-pub const SCHEMA_VERSION: u32 = 150;
+/// Version 151 adds distinct shaped conversion and assignment expressions with glyph spans.
+pub const SCHEMA_VERSION: u32 = 151;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

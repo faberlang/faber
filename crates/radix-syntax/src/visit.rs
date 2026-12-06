@@ -569,6 +569,7 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
         ExprKind::Yield(cede) => visitor.visit_expr(&cede.expr),
         ExprKind::Ascribe(verte) => walk_verte_expr(visitor, verte),
         ExprKind::Conversion(conversio) => walk_conversio_expr(visitor, conversio),
+        ExprKind::ShapedConversion(conversion) => walk_shaped_conversio_expr(visitor, conversion),
         ExprKind::Route(ad) => walk_ad_expr(visitor, ad),
         ExprKind::Paren(inner) => visitor.visit_expr(inner),
         ExprKind::Construct(ty) => visitor.visit_type_expr(ty),
@@ -741,9 +742,6 @@ fn walk_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &ConversionExpr) 
 }
 
 /// Walk the operand, element type, and optional recovery of a shaped conversion.
-///
-/// The carrier is not yet an expression variant; callers must explicitly invoke
-/// this helper until shaped syntax is admitted.
 pub fn walk_shaped_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &ShapedConversionExpr) {
     visitor.visit_expr(&conversio.expr);
     visitor.visit_type_expr(&conversio.target);

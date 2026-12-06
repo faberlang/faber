@@ -24,14 +24,46 @@ fn generic_arg_type(arg: &radix_syntax::GenericArgExpr) -> &radix_syntax::TypeEx
 }
 
 #[test]
-fn shaped_conversion_arrows_are_not_yet_admitted() {
-    for source in [
-        "sit _ x ← value ↠ f32",
-        "sit vector<f32, magnitudo 4> x ↞ value",
-        "x ↞ value",
-    ] {
-        let result = parse_program_la(source);
-        assert!(!result.success(), "unexpectedly admitted: {source}");
+fn shaped_conversion_folds_after_additive_and_before_comparison() {
+    let source =
+        "sit _ result ← a + b ↠ saturating<i8> via trunc ↠ fractus[4, 3] ⊥ fallback ≺ limit";
+    let result = parse_ok_la(source);
+    let program = result.program.unwrap();
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected variable declaration");
+    };
+    let ExprKind::Binary(comparison) = &var.init.as_ref().unwrap().kind else {
+        panic!("expected comparison");
+    };
+    let ExprKind::ShapedConversion(outer) = &comparison.lhs.kind else {
+        panic!("expected outer conversion");
+    };
+    let ExprKind::ShapedConversion(inner) = &outer.expr.kind else {
+        panic!("expected a left fold");
+    };
+    assert!(matches!(inner.expr.kind, ExprKind::Binary(_)));
+    assert_eq!(inner.expr.span, span_for(source, "a + b"));
+    assert_eq!(inner.target.span, span_for(source, "saturating<i8>"));
+    assert_eq!(outer.target.span, span_for(source, "fractus[4, 3]"));
+    assert_eq!(
+        inner.via.as_ref().unwrap().word.span,
+        span_for(source, "trunc")
+    );
+    assert_eq!(
+        outer.recovery.as_ref().unwrap().span,
+        span_for(source, "fallback")
+    );
+    assert!(outer.via.is_none() && inner.recovery.is_none());
+    assert_eq!(
+        program.shaped_operator_spans,
+        [inner.operator_span, outer.operator_span]
+    );
+    for (span, (start, _)) in program
+        .shaped_operator_spans
+        .iter()
+        .zip(source.match_indices('↠'))
+    {
+        assert_eq!(*span, Span::new(start as u32, start as u32 + 3));
     }
 }
 
