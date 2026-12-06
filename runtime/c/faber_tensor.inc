@@ -683,6 +683,30 @@
         return result.value;                                                          \
     }
 
+/* Exact integer extrema retain the source cell's ordering, including uint64_t. */
+#define FABER_TENSOR_INTEGER_EXTREMUM(NAME, CELL, DIRECTION, CMP, OPT)                 \
+    FABER_TENSOR_INLINE OPT faber_tensor_##NAME##_##DIRECTION##_opt(                  \
+        faber_tensor_##NAME tensor, unsigned release) {                              \
+        OPT result = {0};                                                            \
+        if (tensor.storage->length != 0) {                                           \
+            CELL best = *faber_tensor_##NAME##_cell(tensor.storage, 0);               \
+            result.has = true;                                                       \
+            for (size_t at = 1; at < tensor.storage->length; at++) {                  \
+                CELL value = *faber_tensor_##NAME##_cell(tensor.storage, at);         \
+                if (value CMP best) best = value;                                    \
+            }                                                                        \
+            result.value = best;                                                     \
+        }                                                                            \
+        if ((release & 1u) != 0) faber_tensor_##NAME##_release(&tensor);             \
+        return result;                                                               \
+    }                                                                                \
+    FABER_TENSOR_INLINE CELL faber_tensor_##NAME##_##DIRECTION(                       \
+        faber_tensor_##NAME tensor, unsigned release) {                              \
+        OPT result = faber_tensor_##NAME##_##DIRECTION##_opt(tensor, release);        \
+        if (!result.has) faber_trap("tensor " #DIRECTION " of an empty tensor");      \
+        return (CELL)result.value;                                                   \
+    }
+
 /* The Euclidean norm: squares accumulate in binary64 over the logical cells and
    the square root rounds once; the destination store casts to the element carrier. */
 #define FABER_TENSOR_NORM(NAME)                                                       \

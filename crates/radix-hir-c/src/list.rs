@@ -1740,8 +1740,7 @@ impl Emitter<'_> {
         // Only the optional reads (an end, an indexed element, a removed
         // end) need the element's optional form; a query that returns the
         // element class itself (a membership, a transform, a sum) never
-        // forms one, so an element class without an optional (a sized
-        // integer) refuses only the reads.
+        // forms one. Sized list reads remain outside the supported list subset.
         let optional_read = matches!(
             op,
             MirCollectionOp::First
@@ -1754,6 +1753,8 @@ impl Emitter<'_> {
             .then(|| {
                 if elem == Elem::OptionalInt {
                     Ok(Inner::Int)
+                } else if matches!(elem.ty(), Ty::Sized(_)) {
+                    Err(not_yet("list element without an optional form"))
                 } else {
                     Inner::from_ty(elem.ty())
                         .ok_or_else(|| unsupported("list element without an optional form"))

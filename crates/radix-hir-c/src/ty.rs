@@ -165,6 +165,8 @@ impl IntWidth {
 pub(crate) enum Inner {
     /// Signed 64-bit integer in `faber_opt_i64`.
     Int,
+    /// Checked fixed-width integer payload.
+    Sized(IntWidth),
     /// Unicode scalar value in the integer `faber_opt_i64` payload; the declared
     /// class stays `char`, so display renders the character rather than its number.
     Char,
@@ -208,6 +210,7 @@ impl Inner {
     pub(crate) fn ty(self) -> Ty {
         match self {
             Inner::Int => Ty::Int,
+            Inner::Sized(width) => Ty::Sized(width),
             Inner::Char => Ty::Char,
             Inner::Text => Ty::Text,
             Inner::Regex => Ty::Regex,
@@ -227,13 +230,14 @@ impl Inner {
 
     /// Select an optional payload representation for an already-classified cell.
     ///
-    /// `None` means no representation is implemented here: checked sized integers,
-    /// saturating words, nested optionals, bare none, decimals, sets, and functions
+    /// `None` means no representation is implemented here: saturating words,
+    /// nested optionals, bare none, decimals, sets, and functions
     /// are excluded. It does not mean that the type's only value is absent.
     pub(crate) fn from_ty(ty: Ty) -> Option<Inner> {
         match ty {
             Ty::WideInt => None,
             Ty::Int => Some(Inner::Int),
+            Ty::Sized(width) => Some(Inner::Sized(width)),
             Ty::Char => Some(Inner::Char),
             Ty::Text => Some(Inner::Text),
             Ty::Regex => Some(Inner::Regex),
@@ -248,8 +252,7 @@ impl Inner {
             Ty::Class(def_id) => Some(Inner::Class(def_id)),
             Ty::Map(k, v) => Some(Inner::Map(k, v)),
             Ty::Range => Some(Inner::Range),
-            Ty::Sized(_)
-            | Ty::Saturating(_)
+            Ty::Saturating(_)
             | Ty::Opt(_)
             | Ty::Record(_)
             | Ty::None
@@ -296,6 +299,7 @@ impl Inner {
             | Inner::Float32
             | Inner::Range
             | Inner::Modular(_)
+            | Inner::Sized(_)
             | Inner::Bits(_)
             | Inner::Text
             | Inner::Regex
@@ -308,12 +312,16 @@ impl Inner {
 
     /// Return the scalar option struct name, or `None` for nullable pointers.
     ///
-    /// Modular words and bits below 64 unsigned bits fit `faber_opt_i64`; `u64`
-    /// and `b64` use `faber_opt_u64`. Binary32 shares the binary64 slot.
+    /// Checked and modular words and bits below 64 unsigned bits fit `faber_opt_i64`;
+    /// `u64` and `b64` use `faber_opt_u64`. Binary32 shares the binary64 slot.
     pub(crate) fn scalar_struct(self) -> Option<&'static str> {
         match self {
-            Inner::Modular(IntWidth::U64) | Inner::Bits(BitsWidth::B64) => Some("faber_opt_u64"),
-            Inner::Int | Inner::Modular(_) | Inner::Bits(_) => Some("faber_opt_i64"),
+            Inner::Sized(IntWidth::U64)
+            | Inner::Modular(IntWidth::U64)
+            | Inner::Bits(BitsWidth::B64) => Some("faber_opt_u64"),
+            Inner::Int | Inner::Sized(_) | Inner::Modular(_) | Inner::Bits(_) => {
+                Some("faber_opt_i64")
+            }
             // A code point fits the signed payload, and display reads the class to
             // render a character rather than the integer.
             Inner::Char => Some("faber_opt_i64"),
@@ -1084,7 +1092,7 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
         }
         Type::Option(inner) => match Inner::from_ty(classify(types, *inner)?) {
             Some(inner) => Ok(Ty::Opt(inner)),
-            None => Err(not_yet("optional of a sized integer or an optional")),
+            None => Err(not_yet("unsupported optional payload")),
         },
         // A function value is a C function pointer. Its signature is validated
         // now (the C spelling needs the emitter), and the id lets a mismatched

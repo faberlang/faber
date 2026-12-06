@@ -70,7 +70,8 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         })
     }
 
-    /// Fold in f64; empty inputs yield the supplied identity or `Nil`.
+    /// Compare integer cells exactly and float cells in f64; empty inputs yield the
+    /// supplied identity or `Nil`.
     pub(super) fn tensor_extremum(
         &mut self,
         args: &[MirOperand],
@@ -85,7 +86,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             return Err(RunnerError::internal(span, format!("tensor {label} arity")));
         }
         let identity = if let Some(identity) = args.get(1) {
-            Some(numeric_as_f64(&self.eval_operand(identity, span)?, span)?)
+            Some(self.eval_operand(identity, span)?)
         } else {
             None
         };
@@ -94,15 +95,38 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let mut values = values.iter();
         let Some(first) = values.next() else {
             return Ok(match identity {
-                Some(identity) => Value::Float(identity),
+                Some(identity) => identity,
                 None => Value::Nil,
             });
         };
-        let mut result = numeric_as_f64(first, span)?;
-        for value in values {
-            result = op(result, numeric_as_f64(value, span)?);
+        if !matches!(first, Value::Float(_)) && crate::inf::to_magnus(first).is_none() {
+            return Err(RunnerError::internal(
+                span,
+                "tensor numeric element type mismatch",
+            ));
         }
-        Ok(Value::Float(result))
+        let mut result = first.clone();
+        for value in values {
+            result = match (&result, value) {
+                (Value::Float(a), Value::Float(b)) => Value::Float(op(*a, *b)),
+                _ => match (crate::inf::to_magnus(&result), crate::inf::to_magnus(value)) {
+                    (Some(a), Some(b)) => {
+                        if (label == "max" && b > a) || (label == "min" && b < a) {
+                            value.clone()
+                        } else {
+                            result
+                        }
+                    }
+                    _ => {
+                        return Err(RunnerError::internal(
+                            span,
+                            "tensor numeric element type mismatch",
+                        ));
+                    }
+                },
+            };
+        }
+        Ok(result)
     }
 
     /// Map logical cells into a fresh same-shape tensor; retain backing kind only if lossless.

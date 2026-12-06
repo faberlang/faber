@@ -5,9 +5,9 @@
 //! `reple`, flatten, iteration, float-family elementwise arithmetic and rank-two matmul,
 //! integer-element arithmetic under the store-time range rule, unary float math and integer
 //! absolute value, elementwise extrema, materialized rank-two transpose and materialize, and
-//! the whole-tensor reductions `summa` (exact float and checked integer), `mean`, `norm`, and float extrema
-//! use that carrier. Reshape and axis-zero slice share storage through strided views;
-//! integer extrema, axis reductions, and other tensor methods remain named refusals.
+//! the whole-tensor reductions `summa`, `mean`, `norm`, and extrema use that carrier.
+//! Reshape and axis-zero slice share storage through strided views; axis reductions and
+//! unsupported optional scalar carriers remain named refusals.
 
 use crate::Emitter;
 use crate::Local;
@@ -15,7 +15,7 @@ use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
 use crate::lane_kernel::{LaneSliceView, SliceAxis};
-use crate::ty::{Elem, IntWidth, TensorElem, Ty, classify};
+use crate::ty::{Elem, Inner, IntWidth, TensorElem, Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::{DefId, HirArrayElement, HirBinOp, HirCallArg, HirExpression, HirExpressionKind};
@@ -1094,7 +1094,9 @@ impl Emitter<'_> {
 
     /// Lower the catalogued count, shape, `accipe`, `ponde`, `reple`, flatten, and rank-two transpose methods.
     /// Elementwise float math and integer absolute value are supported; the whole-tensor
-    /// reductions `summa`, `mean`, `norm`, and float extrema lower through per-family helpers.
+    /// reductions `summa`, `mean`, `norm`, and extrema lower through per-family helpers.
+    /// Extrema compare integers exactly and return none unless a cell is present; the checker
+    /// selects a scalar result only for a statically non-empty shape.
     /// Reshape shares storage via a checked view; materialize copies logical cells.
     /// Axis-zero slice also creates a shared, strided view.
     pub(crate) fn tensor_method(
@@ -1516,31 +1518,74 @@ impl Emitter<'_> {
                 )
                 .with_effect(tensor.effect))
             }
+            // Extrema return an optional unless the checker proved the shape non-empty.
+            // Integer folds compare the native cell type exactly; floats retain fmax/fmin.
             IntrinsicMirKind::Collection(
                 op @ (MirCollectionOp::TensorMax | MirCollectionOp::TensorMin),
             ) if args.is_empty() => {
-                if !matches!(elem, TensorElem::Float | TensorElem::Float32) {
-                    return Err(not_yet(
-                        "whole-tensor extrema outside the float element families",
-                    ));
-                }
                 let direction = if matches!(op, MirCollectionOp::TensorMax) {
                     "max"
                 } else {
                     "min"
                 };
-                self.support
-                    .need(Helper::TensorExtremum(elem.family(), direction));
+                let result = result_ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?
+                    .ok_or_else(|| unsupported("tensor extremum without a result type"))?;
+                let optional = matches!(result, Ty::Opt(_));
+                let integer = matches!(
+                    elem,
+                    TensorElem::Int | TensorElem::Sized(_) | TensorElem::Modular(_)
+                );
+                if integer {
+                    self.support
+                        .need(Helper::TensorIntegerExtremum(elem.family(), direction));
+                } else if matches!(elem, TensorElem::Float | TensorElem::Float32) {
+                    self.support
+                        .need(Helper::TensorExtremum(elem.family(), direction));
+                } else {
+                    return Err(not_yet(
+                        "whole-tensor extrema outside the numeric element families",
+                    ));
+                }
                 let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+                let suffix = if optional { "_opt" } else { "" };
                 let call = format!(
-                    "faber_tensor_{}_{direction}({}, {release}u)",
+                    "faber_tensor_{}_{direction}{suffix}({}, {release}u)",
                     elem.marker(),
                     tensor.text
                 );
-                let (text, class) = if matches!(elem, TensorElem::Float32) {
-                    (format!("(float){call}"), Value::Float32)
-                } else {
-                    (call, Value::Float)
+                let (text, class) = match result {
+                    Ty::Opt(
+                        inner @ (Inner::Float
+                        | Inner::Float32
+                        | Inner::Int
+                        | Inner::Sized(_)
+                        | Inner::Modular(_)),
+                    ) => {
+                        self.need_class(Ty::Opt(inner));
+                        (call, Value::Opt(inner))
+                    }
+                    Ty::Float32 => (format!("(float){call}"), Value::Float32),
+                    Ty::Float => (call, Value::Float),
+                    // The plain helper returns the native cell type (`int8_t` … `uint64_t`);
+                    // widen it to the value carrier that arithmetic and `print` take,
+                    // as a sized element read does.
+                    Ty::Int | Ty::Sized(_) | Ty::Modular(_) => {
+                        if matches!(
+                            elem,
+                            TensorElem::Sized(IntWidth::U64) | TensorElem::Modular(IntWidth::U64)
+                        ) {
+                            (format!("((faber_i128){call})"), Value::Exact)
+                        } else {
+                            (format!("((int64_t){call})"), Value::Int)
+                        }
+                    }
+                    _ => {
+                        return Err(not_yet(
+                            "tensor extremum result outside supported scalar classes",
+                        ));
+                    }
                 };
                 Ok(Operand::new(text, class).with_effect(tensor.effect))
             }

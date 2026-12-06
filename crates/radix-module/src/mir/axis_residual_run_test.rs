@@ -111,6 +111,41 @@ fn extrema_methods_reduce_over_an_axis_with_numeric_identities() {
 }
 
 #[test]
+fn whole_tensor_integer_extrema_are_exact_and_typed() {
+    let source = r#"+++
+locale = "en"
++++
+fn pass(int value) → int {
+    return value + 1
+}
+main {
+    let tensor<int, [2]> xs ← [9007199254740992, 9007199254740993] ↦ tensor<int, [2]>
+    let int high ← xs.max()
+    let int low ← xs.min()
+    print pass(high)
+    print low
+    let tensor<u64, [2]> us ← [9007199254740992, 9007199254740993] ↦ tensor<u64, [2]>
+    let u64 uhigh ← us.max()
+    let u64 ulow ← us.min()
+    print uhigh
+    print ulow
+}
+"#;
+    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
+    let mut host = BufferHost::default();
+    run_source(&session, "integer-extrema.fab", source, &mut host).unwrap();
+    assert_eq!(
+        host.stdout_lines,
+        [
+            "9007199254740994",
+            "9007199254740992",
+            "9007199254740993",
+            "9007199254740992"
+        ]
+    );
+}
+
+#[test]
 fn integer_extrema_methods_use_width_specific_axis_identities() {
     assert_eq!(
         ok("    let ti32[2] highs ← grid.max(axis 1)\n\

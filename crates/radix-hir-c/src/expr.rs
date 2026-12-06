@@ -4821,6 +4821,10 @@ impl Emitter<'_> {
                 Ok(self.store_word(&clamped, Ty::Saturating(width), "saturating", width))
             }
             (Ty::Opt(slot), Value::Opt(inner)) if slot == inner => Ok(value),
+            (Ty::Opt(inner @ Inner::Sized(_)), Value::Int | Value::Exact) => {
+                let narrowed = self.store(value, inner.ty(), site)?;
+                Ok(self.some_value(&narrowed, inner))
+            }
             (Ty::Opt(inner), form) if form == Value::from(inner.ty()) => {
                 Ok(self.some_value(&value, inner))
             }

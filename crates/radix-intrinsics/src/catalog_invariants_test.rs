@@ -903,6 +903,7 @@ fn air_ratchet_rows_are_absent_from_the_tensor_catalog() {
         let entry = lookup_method(IntrinsicReceiver::Tensor, name, 0)
             .unwrap_or_else(|| panic!("tensor extremum method {name} must be registered"));
         assert_eq!(entry.mir_kind, IntrinsicMirKind::Collection(expected));
+        assert_eq!(entry.return_kind, IntrinsicReturnKind::OptionInner);
     }
     for name in [
         // LSR-W0: index twins own Lista rows only; Tensor arg-index methods remain absent.

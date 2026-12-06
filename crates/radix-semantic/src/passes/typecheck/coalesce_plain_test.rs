@@ -95,3 +95,16 @@ main {
         [Some(DiagnosticId::OptionalIntoPlainCell)],
     );
 }
+
+#[test]
+fn tensor_extremum_methods_follow_static_nonempty_proof() {
+    let good = "fn peak<size N>(tensor<int, [N]> xs) → int ∪ none { return xs.max() }\nfn empty(tensor<f32, [0]> xs) → f32 ∪ none { return xs.min() }\nfn full(tensor<int, [2, 3]> xs) → int { return xs.min() }";
+    assert_eq!(error_ids(good), []);
+    let bad = "fn peak<size N>(tensor<int, [N]> xs) → int { return xs.max() }";
+    assert!(!error_ids(bad).is_empty());
+    let plain = "fn peak(tensor<int, [2]> xs) → int { return xs.max() coalesce 0 }";
+    assert_eq!(
+        error_ids(plain),
+        [Some(DiagnosticId::ExpressionTypeMismatch)]
+    );
+}

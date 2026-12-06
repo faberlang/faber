@@ -483,7 +483,9 @@ impl Emitter<'_> {
         };
         let r = self.expr(right)?;
         let class = inner.ty();
-        let r = if matches!(class, Ty::Int | Ty::Char) {
+        let r = if matches!(class, Ty::Int | Ty::Char | Ty::Sized(_))
+            && !matches!(r.value, Value::Opt(_))
+        {
             self.settle(r, class)?
         } else {
             r
@@ -634,7 +636,7 @@ impl Emitter<'_> {
                 let read = format!("{t}.value");
                 let payload = if class == Ty::Bool {
                     Operand::new(format!("({read})"), Value::Truth)
-                } else if class == Ty::Modular(IntWidth::U64) {
+                } else if matches!(class, Ty::Modular(IntWidth::U64) | Ty::Sized(IntWidth::U64)) {
                     Operand::new(format!("((faber_i128){read})"), Value::Exact)
                 } else {
                     Operand::new(read, Value::from(class))

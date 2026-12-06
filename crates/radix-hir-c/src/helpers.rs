@@ -67,8 +67,10 @@ pub(crate) enum Helper {
     TensorExactSum(TensorElem),
     /// The binary64 whole-tensor mean; an empty tensor yields NaN.
     TensorMean(TensorElem),
-    /// The whole-tensor binary64 extremum fold (`max`/`min`); an empty tensor traps.
+    /// The whole-tensor binary64 extremum fold (`max`/`min`), with plain and optional forms.
     TensorExtremum(TensorElem, &'static str),
+    /// Exact integer whole-tensor extremum.
+    TensorIntegerExtremum(TensorElem, &'static str),
     /// The binary64 Euclidean norm of a whole tensor.
     TensorNorm(TensorElem),
     /// The opt-in copy-into move over a tensor family: writes into the target's existing storage.
@@ -229,6 +231,7 @@ impl Helper {
             | Helper::TensorExactSum(_)
             | Helper::TensorMean(_)
             | Helper::TensorExtremum(_, _)
+            | Helper::TensorIntegerExtremum(_, _)
             | Helper::TensorNorm(_)
             | Helper::TensorCopy(_)
             | Helper::TensorTranspose(_)
@@ -439,6 +442,19 @@ impl Support {
                     out.push_str(&format!(
                         "FABER_TENSOR_EXTREMUM({}, {direction}, {op})\n",
                         elem.marker()
+                    ));
+                }
+                Helper::TensorIntegerExtremum(elem, direction) => {
+                    let cmp = if *direction == "max" { ">" } else { "<" };
+                    let opt = if elem.c_type() == "uint64_t" {
+                        "faber_opt_u64"
+                    } else {
+                        "faber_opt_i64"
+                    };
+                    out.push_str(&format!(
+                        "FABER_TENSOR_INTEGER_EXTREMUM({}, {}, {direction}, {cmp}, {opt})\n",
+                        elem.marker(),
+                        elem.c_type()
                     ));
                 }
                 Helper::TensorNorm(elem) => {

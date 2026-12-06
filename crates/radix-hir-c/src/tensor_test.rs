@@ -1745,19 +1745,35 @@ fn whole_tensor_mean_divides_binary64_cells_and_yields_nan_when_empty() {
 }
 
 #[test]
-fn whole_tensor_integer_extrema_remain_named_refusals() {
-    for method in ["max", "min"] {
-        for size in [0, 3] {
-            let body = format!(
-                "main {{\n    let tensor<int, [{size}]> t ← empty\n    print t.{method}()\n}}"
-            );
-            let issue = rejected_construct("tensor_extrema.fab", &body);
-            assert!(
-                issue.contains("whole-tensor extrema outside the float element families"),
-                "{issue}"
-            );
-        }
-    }
+fn whole_tensor_integer_extrema_are_exact() {
+    let body = "fn add(int n) → int { return n + 1 }\nfn peak(tensor<int, [2]> t) → int { return t.max() }\nmain {\n    let tensor<int, [2]> t ← [9007199254740992, 9007199254740993] ↦ tensor<int, [2]>\n    let int hi ← peak(t)\n    let int lo ← t.min()\n    print add(hi)\n    print lo\n    let tensor<u64, [2]> u ← [9007199254740992, 9007199254740993] ↦ tensor<u64, [2]>\n    let u64 uh ← u.max()\n    let u64 ul ← u.min()\n    print uh\n    print ul\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "9007199254740994\n9007199254740992\n9007199254740993\n9007199254740992\n"
+    );
+}
+
+#[test]
+fn whole_tensor_integer_extrema_widen_sized_cells_to_the_value_carrier() {
+    // Widen the native helper return for direct printing and arithmetic under
+    // strict format checking, including the exact u64 carrier.
+    let body = "main {\n    let tensor<i8, [2]> t ← [-128, 7] ↦ tensor<i8, [2]>\n    let tensor<u8, [2]> b ← [200, 2] ↦ tensor<u8, [2]>\n    let tensor<u32, [2]> w ← [4000000000, 2] ↦ tensor<u32, [2]>\n    let list<u64> cells ← [9223372036854775808, 9223372036854775809]\n    let tensor<u64, [2]> q ← cells ↦ tensor<u64, [2]>\n    print t.max()\n    print t.min()\n    print b.max()\n    print b.min()\n    print w.max()\n    print w.min()\n    print q.max()\n    print q.min()\n    print t.max() + 1\n    print b.min() - 3\n}";
+    let code = crate::test_support::emitted(body);
+    assert!(code.contains("((int64_t)faber_tensor_i8_max("), "{code}");
+    assert!(
+        code.contains("((faber_i128)faber_tensor_u64_max("),
+        "{code}"
+    );
+    let run = crate::test_support::run_c_output_with(&code, &["-Wall", "-Wextra", "-Werror"]);
+    assert!(
+        run.status.success(),
+        "strict C build failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(run.stdout).expect("stdout is UTF-8"),
+        "7\n-128\n200\n2\n4000000000\n2\n9223372036854775809\n9223372036854775808\n8\n-1\n"
+    );
 }
 
 #[test]
@@ -1897,6 +1913,20 @@ fn whole_tensor_binderless_extrema_refuse_filters() {
 }
 
 #[test]
+fn whole_tensor_binderless_integer_extrema_remain_named_refusals() {
+    for method in ["max", "min"] {
+        let body = format!(
+            "main {{\n    let tensor<int, [2]> values ← [1, 2] ↦ tensor<int, [2]>\n    print reduce via {method} from values\n}}"
+        );
+        let issue = rejected_construct("integer_reduction.fab", &body);
+        assert!(
+            issue.contains("whole-tensor extrema outside the float element families"),
+            "{issue}"
+        );
+    }
+}
+
+#[test]
 fn whole_tensor_method_extrema_values_and_effects() {
     let body = "fn values() → tensor<f64, [3]> {\n    print 42\n    let f64 nan ← 0.0 / 0.0\n    return [nan, 3.0, -2.0] ↦ tensor<f64, [3]>\n}\nmain {\n    let tensor<f32, [2]> t ← [0.1, 0.2] ↦ tensor<f32, [2]>\n    print t.max()\n    print t.min()\n    print values().max()\n    print values().min()\n    let f64 nan ← 0.0 / 0.0\n    let tensor<f64, [2]> n ← [nan, nan] ↦ tensor<f64, [2]>\n    print n.max()\n    print n.min()\n}";
     assert_eq!(
@@ -1915,16 +1945,71 @@ fn whole_tensor_method_extrema_skip_nan_in_every_position() {
 }
 
 #[test]
-fn whole_tensor_method_extrema_empty_trap() {
-    for method in ["max", "min"] {
-        let body =
-            format!("main {{\n    let tensor<f32, [0]> t ← empty\n    print t.{method}()\n}}");
-        let stderr = run_c_failure(&body);
-        assert!(
-            stderr.contains(&format!("tensor {method} of an empty tensor")),
-            "{stderr}"
-        );
-    }
+fn whole_tensor_method_extrema_empty_are_optional() {
+    let body = "main {\n    let tensor<f32, [0]> f ← empty\n    let tensor<int, [0]> i ← empty\n    let tensor<u64, [0]> u ← empty\n    print f.max()\n    print f.min()\n    print i.max()\n    print i.min()\n    print u.max()\n    print u.min()\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "none\nnone\nnone\nnone\nnone\nnone\n"
+    );
+}
+
+#[test]
+fn whole_tensor_method_extrema_dynamic_are_optional() {
+    let body = "fn peak<size N>(tensor<int, [N]> xs) → int { return xs.max() coalesce -7 }\nfn low<size N>(tensor<int, [N]> xs) → int { return xs.min() coalesce 9 }\nmain {\n    let tensor<int, [2]> t ← [9007199254740992, 9007199254740993] ↦ tensor<int, [2]>\n    let tensor<int, [0]> e ← empty\n    print peak(t)\n    print low(t)\n    print peak(e)\n    print low(e)\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "9007199254740993\n9007199254740992\n-7\n9\n"
+    );
+}
+
+#[test]
+fn whole_tensor_sized_extrema_dynamic_keep_the_payload_type() {
+    let body = "fn high<size N>(tensor<u64, [N]> xs) → u64 { return xs.max() coalesce 1 }\nfn low<size N>(tensor<u64, [N]> xs) → u64 { return xs.min() coalesce 2 }\nmain {\n    let list<u64> values ← [9223372036854775808, 9223372036854775809]\n    let tensor<u64, [2]> t ← values ↦ tensor<u64, [2]>\n    let tensor<u64, [0]> e ← empty\n    print high(t)\n    print low(t)\n    print high(e)\n    print low(e)\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "9223372036854775809\n9223372036854775808\n1\n2\n"
+    );
+}
+
+#[test]
+fn whole_tensor_float_extrema_dynamic_preserve_optional_f32() {
+    let body = "fn peak<size N>(tensor<f32, [N]> xs) → f32 { return xs.max() coalesce -7.0 }\nfn low<size N>(tensor<f32, [N]> xs) → f32 { return xs.min() coalesce 9.0 }\nmain {\n    let tensor<f32, [2]> t ← [0.1, 0.2] ↦ tensor<f32, [2]>\n    let tensor<f32, [0]> e ← empty\n    print peak(t)\n    print low(t)\n    print peak(e)\n    print low(e)\n}";
+    assert_eq!(crate::test_support::run_c(body), "0.2\n0.1\n-7.0\n9.0\n");
+}
+
+#[test]
+fn whole_tensor_integer_extrema_preserve_temporary_effects_and_signed_cells() {
+    let body = "fn make() → tensor<i8, [2]> {\n    print 42\n    return [-128, -1] ↦ tensor<i8, [2]>\n}\nfn peak<size N>(tensor<i8, [N]> xs) → i8 ∪ none { return xs.max() }\nfn low<size N>(tensor<i8, [N]> xs) → i8 ∪ none { return xs.min() }\nmain {\n    let tensor<i8, [0]> empty_value ← empty\n    print make().max()\n    print make().min()\n    print peak(make())\n    print low(make())\n    print peak(empty_value)\n    print low(empty_value)\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "42\n-1\n42\n-128\n42\n-1\n42\n-128\nnone\nnone\n"
+    );
+}
+
+#[test]
+fn whole_tensor_sized_optional_binding_checks_its_payload() {
+    let body =
+        "fn source() → int { return 128 }\nmain {\n    let i8 ∪ none x ← source()\n    print x\n}";
+    let stderr = run_c_failure(body);
+    assert!(stderr.contains("does not fit in `i8`"), "{stderr}");
+}
+
+#[test]
+fn whole_tensor_modular_extrema_compare_stored_cells() {
+    let body = "fn high<size N>(tensor<wrapping<u8>, [N]> xs) → wrapping<u8> ∪ none { return xs.max() }\nfn low<size N>(tensor<wrapping<u8>, [N]> xs) → wrapping<u8> ∪ none { return xs.min() }\nmain {\n    let list<wrapping<u8>> values ← [255, 2]\n    let tensor<wrapping<u8>, [2]> xs ← values ↦ tensor<wrapping<u8>, [2]>\n    let tensor<wrapping<u8>, [0]> e ← empty\n    print xs.max()\n    print xs.min()\n    print high(xs)\n    print low(xs)\n    print high(e)\n    print low(e)\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "255\n2\n255\n2\nnone\nnone\n"
+    );
+}
+
+#[test]
+fn whole_tensor_integer_extrema_read_only_logical_view_cells() {
+    let body = "main {\n    let tensor<int, [4]> source ← [9007199254740992, 99, 9007199254740993, 100] ↦ tensor<int, [4]>\n    let tensor<int, [2]> view ← source.slice(0, 4, 2)\n    print view.max()\n    print view.min()\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "9007199254740993\n9007199254740992\n"
+    );
 }
 
 #[test]

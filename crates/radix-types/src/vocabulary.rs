@@ -570,11 +570,12 @@ pub enum MirCollectionOp {
     /// f64 and yields NaN for empty input.
     TensorMean,
     /// Tensor maximum over logical elements; operands `[tensor]` or `[tensor, identity]`.
-    /// The runner folds with `f64::max`; on empty input it yields the supplied identity,
-    /// or `nihil` if none was supplied. The identity is not folded into nonempty input.
+    /// Integer cells are compared exactly; float cells use `f64::max`. Empty input yields
+    /// the supplied identity, or `nihil` if none was supplied. The identity is not folded
+    /// into nonempty input.
     TensorMax,
     /// Tensor minimum, with the operand and empty-input conventions of
-    /// [`Self::TensorMax`]; the runner folds with `f64::min`.
+    /// [`Self::TensorMax`]; float cells use `f64::min`.
     TensorMin,
     /// Layer normalization: `(x - mean) / sqrt(var + epsilon)`, optionally scaled by
     /// gamma and shifted by beta. Operands `[x, axis, epsilon, gamma?, beta?]` live in

@@ -312,3 +312,14 @@ fn range_lockstep_conversion_refuses_unproven_lengths_on_c() {
     assert!(result.output.is_none());
     assert!(result.diagnostics.iter().any(|d| d.code == Some("E0925")));
 }
+
+#[test]
+fn tensor_method_extrema_rows_print_the_corpus_oracle_on_c() {
+    for case in [
+        "tensor-method-extrema-exact-and-nullable",
+        "tensor-method-extrema-unsigned-exact",
+    ] {
+        let (source, oracle) = row_source_and_oracle("reduction", case);
+        assert_eq!(run_c_code(&program(case, &source)), oracle, "{case}");
+    }
+}

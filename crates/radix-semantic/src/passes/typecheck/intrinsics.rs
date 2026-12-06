@@ -3132,10 +3132,18 @@ fn resolve_return_type(
             // A list whose length range starts at one or more is never empty:
             // `primus` / `ultimus` / `decapita` / `detrahe` return `T`, not
             // `T ∪ none` (the removals report a violated minimum on `⇥`).
-            let non_empty = entry.reads_list_end()
+            let non_empty = (entry.reads_list_end()
                 && ctx
                     .receiver_ty
-                    .is_some_and(|ty| matches!(checker.types.get(ty), Type::RangedArray { .. }));
+                    .is_some_and(|ty| matches!(checker.types.get(ty), Type::RangedArray { .. })))
+                || (matches!(entry.mir_kind, IntrinsicMirKind::Collection(radix_types::MirCollectionOp::TensorMax | radix_types::MirCollectionOp::TensorMin))
+                    && ctx.receiver_ty.is_some_and(|ty| match checker.types.get(ty) {
+                        Type::Tensor(_, shape) => match checker.types.get_index(*shape) {
+                            IndexExpr::Tuple(dims) => dims.iter().all(|dim| matches!(checker.types.get_index(*dim), IndexExpr::Literal(n) if *n > 0)),
+                            _ => false,
+                        },
+                        _ => false,
+                    }));
             if non_empty {
                 return inner;
             }

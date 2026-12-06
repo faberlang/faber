@@ -98,6 +98,7 @@ impl Emitter<'_> {
                 | Inner::Float32
                 | Inner::Range
                 | Inner::Matrix(..)
+                | Inner::Sized(_)
                 | Inner::Modular(_)
                 | Inner::Bits(_) => read.to_owned(),
                 Inner::List(elem) => {
