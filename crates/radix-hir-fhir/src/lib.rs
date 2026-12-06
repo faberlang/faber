@@ -51,7 +51,9 @@ mod pages_test;
 /// deserialization do not themselves establish the integrity checks performed by [`decode()`].
 pub mod artifact;
 mod callable_discipline;
+mod conversion_policy;
 pub use callable_discipline::{CallableDisciplineKeyWire, CallableDisciplineWire};
+pub use conversion_policy::conversion_policy_verdicts;
 mod decode;
 mod error;
 mod msgpack;

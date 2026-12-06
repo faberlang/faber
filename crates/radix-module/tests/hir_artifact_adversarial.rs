@@ -78,6 +78,7 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
         types: types.snapshot(),
         authored_wide_int: None,
         resolved_generic_calls: Vec::new(),
+        conversion_policy_verdicts: Vec::new(),
         radix_lanes: Vec::new(),
         interner: vec!["main".to_string(), "test".to_string()],
         resolver: ResolverSnapshot {

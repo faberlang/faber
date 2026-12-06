@@ -985,8 +985,8 @@ pub struct FunctionProvenanceTableWire {
 /// the `MapFields` expression kind, multiple returned-borrow parameter origins,
 /// authored over-128-bit integer provenance in type snapshots, range step facts, and
 /// settled callable discipline and authored wide-integer provenance, and carried provider lane
-/// and kernel eligibility facts.
-pub const SCHEMA_VERSION: u32 = 148;
+/// and kernel eligibility facts, and generic conversion policy verdicts.
+pub const SCHEMA_VERSION: u32 = 149;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1519,6 +1519,9 @@ pub struct ProviderUnitWire {
     /// Provider's checked generic binding vectors, restored to its reconstructed type table.
     pub resolved_generic_calls: Vec<ResolvedGenericCall>,
 
+    /// Allowed policy bits keyed by surviving conversion expressions, in HirId order.
+    pub conversion_policy_verdicts: Vec<(radix_hir::HirId, u16)>,
+
     /// Ordered provider string table; position is the provider-local symbol value.
     pub interner: Vec<String>,
 
@@ -1626,6 +1629,9 @@ pub struct HirArtifact {
     /// Complete checked generic binding vectors in call-checking order, restored without rerunning
     /// inference.
     pub resolved_generic_calls: Vec<ResolvedGenericCall>,
+
+    /// Allowed policy bits keyed by surviving conversion expressions, in HirId order.
+    pub conversion_policy_verdicts: Vec<(radix_hir::HirId, u16)>,
 
     /// Function compiler routes and optional backward companions; empty means no explicit lane
     /// metadata.

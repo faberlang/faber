@@ -169,6 +169,7 @@ fn provider(artifact: &HirArtifact) -> ProviderUnitWire {
         types: artifact.types.clone(),
         authored_wide_int: artifact.authored_wide_int,
         resolved_generic_calls: artifact.resolved_generic_calls.clone(),
+        conversion_policy_verdicts: artifact.conversion_policy_verdicts.clone(),
         interner: artifact.interner.clone(),
         resolver: artifact.resolver.clone(),
         tensor_edge_policies: artifact.tensor_edge_policies.clone(),

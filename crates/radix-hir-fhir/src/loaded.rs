@@ -132,6 +132,7 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         types,
         authored_wide_int,
         resolved_generic_calls,
+        conversion_policy_verdicts,
         interner,
         tensor_edge_policies,
         provider_units,
@@ -160,8 +161,12 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         discard_binding_exprs,
         deprecations,
     } = artifact;
-    let mut types = rebuild_types(types, authored_wide_int)?;
-    types.resolved_generic_calls = resolved_generic_calls;
+    let mut types = rebuild_types(
+        types,
+        authored_wide_int,
+        resolved_generic_calls,
+        conversion_policy_verdicts,
+    )?;
     restore_field_walk_origins(&hir, &mut types);
     types.ordering_contract = contract_roles.ordering;
     types.ordering_contract_bindings = contract_roles.ordering_bindings.into_iter().collect();
@@ -278,14 +283,24 @@ fn restore_field_walk_origins(hir: &radix_hir::HirModule, types: &mut TypeTable)
 fn rebuild_types(
     mut snapshot: radix_types::TypeTableSnapshot,
     authored_wide_int: Option<crate::AuthoredWideIntWire>,
+    resolved_generic_calls: Vec<radix_types::ResolvedGenericCall>,
+    conversion_policy_verdicts: Vec<(radix_hir::HirId, u16)>,
 ) -> Result<TypeTable, HirArtifactError> {
     if let Some(record) = authored_wide_int {
         snapshot = snapshot.with_authored_wide_int(record.first);
     }
-    TypeTable::from_snapshot(snapshot).map_err(|detail| HirArtifactError::MalformedSnapshot {
-        kind: "types",
-        detail,
-    })
+    let mut types = TypeTable::from_snapshot(snapshot).map_err(|detail| {
+        HirArtifactError::MalformedSnapshot {
+            kind: "types",
+            detail,
+        }
+    })?;
+    types.resolved_generic_calls = resolved_generic_calls;
+    types.conversion_policy_verdicts = conversion_policy_verdicts
+        .into_iter()
+        .map(|(id, mask)| (id.0, mask))
+        .collect();
+    Ok(types)
 }
 
 fn providers(
@@ -303,6 +318,7 @@ fn providers(
                         types,
                         authored_wide_int,
                         resolved_generic_calls,
+                        conversion_policy_verdicts,
                         interner,
                         tensor_edge_policies,
                         nested,
@@ -312,8 +328,12 @@ fn providers(
                         radix_lanes,
                         kernel_eligibility,
                     } = *artifact;
-                    let mut types = rebuild_types(types, authored_wide_int)?;
-                    types.resolved_generic_calls = resolved_generic_calls;
+                    let types = rebuild_types(
+                        types,
+                        authored_wide_int,
+                        resolved_generic_calls,
+                        conversion_policy_verdicts,
+                    )?;
                     let interner = Interner::from_string_table(interner);
                     let tensor_edge_policies = map_tensor_edge_policy_table(tensor_edge_policies);
                     let nested = providers(nested)?;

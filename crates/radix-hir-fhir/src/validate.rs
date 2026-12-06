@@ -4268,6 +4268,10 @@ pub(crate) fn validate_referential_integrity(
             validate_indices(&provider.types, &checks)?;
             validate_resolver(&provider.resolver, &checks)?;
             validate_generic_calls(&provider.resolved_generic_calls, &checks)?;
+            crate::conversion_policy::validate(
+                &provider.hir,
+                &provider.conversion_policy_verdicts,
+            )?;
             validate_tensor_edge_policy_ids(&provider.tensor_edge_policies, &checks)?;
             validate_shape_obligation_table(&provider.shape_obligations, &checks)?;
             for entry in &provider.radix_lanes {
@@ -4889,6 +4893,7 @@ pub(crate) fn validate_referential_integrity(
     // Generic witnesses retain their kind; a size ID must not be interpreted as a
     // type ID merely because the two dense arenas happen to have similar lengths.
     validate_generic_calls(&artifact.resolved_generic_calls, &checks)?;
+    crate::conversion_policy::validate(&artifact.hir, &artifact.conversion_policy_verdicts)?;
 
     // Backward companions are generated later, so their reserved identity
     // family, rather than an in-tree HIR declaration, is the acceptance

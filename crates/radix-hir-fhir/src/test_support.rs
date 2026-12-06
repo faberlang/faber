@@ -94,6 +94,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         types: types.snapshot(),
         authored_wide_int: None,
         resolved_generic_calls: Vec::new(),
+        conversion_policy_verdicts: Vec::new(),
         radix_lanes: Vec::new(),
         interner: vec!["main".to_string(), "test".to_string()],
         resolver: ResolverSnapshot {

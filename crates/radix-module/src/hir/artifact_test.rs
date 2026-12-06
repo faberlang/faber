@@ -135,6 +135,7 @@ fn minimal_test_artifact() -> HirArtifact {
         types: types.snapshot(),
         authored_wide_int: None,
         resolved_generic_calls: Vec::new(),
+        conversion_policy_verdicts: Vec::new(),
         radix_lanes: Vec::new(),
         interner: vec!["main".to_string(), "test".to_string()],
         resolver: ResolverSnapshot {
@@ -1894,6 +1895,7 @@ fn build_artifact_from_unit(unit: &AnalyzedModule) -> HirArtifact {
         types: unit.types.snapshot(),
         authored_wide_int: None,
         resolved_generic_calls: unit.types.resolved_generic_calls.clone(),
+        conversion_policy_verdicts: radix_hir_fhir::conversion_policy_verdicts(&unit.hir, &unit.types),
         radix_lanes: unit
             .radix_lanes
             .snapshot()

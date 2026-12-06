@@ -84,6 +84,7 @@ pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
         types: unit.types.snapshot_with_resolved_policies(),
         authored_wide_int: authored_wide_int_wire(&unit.types),
         resolved_generic_calls: unit.types.resolved_generic_calls.clone(),
+        conversion_policy_verdicts: radix_hir_fhir::conversion_policy_verdicts(&unit.hir, &unit.types),
         radix_lanes: radix_lanes_wire(&unit.radix_lanes),
         interner: unit.interner.to_string_table(),
         resolver: unit.resolver.to_snapshot(),
@@ -694,6 +695,10 @@ fn provider_units_wire(
                         types: provider.types.snapshot_with_resolved_policies(),
                         authored_wide_int: authored_wide_int_wire(&provider.types),
                         resolved_generic_calls: provider.types.resolved_generic_calls.clone(),
+                        conversion_policy_verdicts: radix_hir_fhir::conversion_policy_verdicts(
+                            &provider.hir,
+                            &provider.types,
+                        ),
                         interner: provider.interner.to_string_table(),
                         resolver: provider.resolver.to_snapshot(),
                         tensor_edge_policies: tensor_edge_policies_wire(&provider.tensor_edge_policies),

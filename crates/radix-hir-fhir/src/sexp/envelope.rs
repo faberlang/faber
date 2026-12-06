@@ -56,6 +56,8 @@ mod kernel;
 use kernel::*;
 mod carriage;
 use carriage::*;
+mod conversion_policy;
+use conversion_policy::*;
 
 fn encode_artifact(artifact: &HirArtifact, interner: &Interner) -> Result<Sexp, HirArtifactError> {
     Ok(node(
@@ -108,6 +110,7 @@ fn encode_artifact(artifact: &HirArtifact, interner: &Interner) -> Result<Sexp, 
             node("stamp", [encode_u64(artifact.analysis_stamp)]),
             node("portable-policy", [text(&artifact.portable_policy)]),
             encode_discipline(&artifact.callable_discipline, interner)?,
+            encode_conversion_policy_verdicts(&artifact.conversion_policy_verdicts),
         ],
     ))
 }
@@ -138,7 +141,7 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
             expected,
         });
     }
-    let args = children(v, "artifact", 28)?;
+    let args = children(v, "artifact", 29)?;
     let source_identity = read_source_identity(&args[1])?;
     let interner = {
         let (tag, strings) = index_tag(&args[2])?;
@@ -211,6 +214,7 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
         types: types.snapshot(),
         authored_wide_int: authored_wide_int_from_text(&types, &args[3]),
         resolved_generic_calls,
+        conversion_policy_verdicts: decode_conversion_policy_verdicts(&args[28])?,
         radix_lanes,
         interner,
         resolver,
