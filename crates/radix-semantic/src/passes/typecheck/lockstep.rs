@@ -214,8 +214,7 @@ pub(super) fn check_lockstep_expr(
         }
     }
 
-    // Known mismatches are rejected unless this target zips written ranges;
-    // unknown range lengths otherwise require a runtime guard.
+    // Known mismatches are rejected; unknown range lengths require a runtime guard.
     // Preserve explicit-only refusal on other targets, whose range emitters may
     // still stop at the shortest cursor. The pre-existing implied-range admission
     // is unchanged; the guarded MIR and Rust paths also admit explicit ranges.
@@ -224,57 +223,13 @@ pub(super) fn check_lockstep_expr(
     let carried_range_target = checker.config.target.guards_carried_range_lockstep()
         || checker.config.target == Target::MirClif
         || checker.config.target.supports_python_range_lockstep();
-    let guarded_range_target = checker.config.target.is_mir_backed()
-        || checker.config.target == Target::HirRust
-        || (carried_head && carried_range_target);
+    let guarded_range_target =
+        checker.config.target.guards_range_lockstep() || (carried_head && carried_range_target);
     // A mismatch among exact witnesses is more informative than an unrelated
     // unknown source length, so report it once and do not add `unproven` too.
     if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
         let expected_length = lengths.iter().flatten().copied().next();
-        let shortest_range_walk = checker.config.target.zips_range_lockstep()
-            && sources
-                .iter()
-                .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }));
-        // Pascal's literal walk admits an empty implied axis as a no-op, but
-        // retains its extent checks for every axis and all nonempty walks.
-        let pascal_empty_implied = checker
-            .config
-            .target
-            .admits_empty_implied_literal_lockstep()
-            && !carried_head
-            && lengths.iter().all(Option::is_some)
-            && sources.iter().all(|source| {
-                let HirExpressionKind::Range {
-                    start,
-                    end,
-                    step: None,
-                    ..
-                } = &source.kind
-                else {
-                    return false;
-                };
-                let literal = |expr: &HirExpression| match &expr.kind {
-                    HirExpressionKind::Literal(_) => true,
-                    HirExpressionKind::Unary(_, inner) => {
-                        matches!(inner.kind, HirExpressionKind::Literal(_))
-                    }
-                    _ => false,
-                };
-                literal(start) && literal(end)
-            })
-            && sources.iter().zip(&lengths).any(|(source, length)| {
-                *length == Some(0)
-                    && matches!(
-                        source.kind,
-                        HirExpressionKind::Range {
-                            implied_start: true,
-                            ..
-                        }
-                    )
-            });
-        if !pascal_empty_implied
-            && !shortest_range_walk
-            && let Some(expected) = expected_length
+        if let Some(expected) = expected_length
             && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)
         {
             checker.errors.push(
@@ -286,8 +241,7 @@ pub(super) fn check_lockstep_expr(
                 .with_arg("expected", expected.to_string())
                 .with_arg("actual", actual.to_string()),
             );
-        } else if !shortest_range_walk
-            && lengths.iter().any(Option::is_none)
+        } else if lengths.iter().any(Option::is_none)
             && !(sources
                 .iter()
                 .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
