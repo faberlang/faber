@@ -24,6 +24,7 @@ impl KeywordPack for EnLikePack {
             "const" => Some("fixum"),
             "let" => Some("sit"),
             "fn" => Some("functio"),
+            "implements" => Some("implet"),
             "genus" | "class" => Some("genus"),
             "is" => Some("est"),
             "match" => Some("discerne"),
@@ -473,4 +474,39 @@ fn function_generic_shadows_latin_type_only_in_its_scope() {
         "fn identity<numerus>(numerus x) → numerus { return x }\nfn other(numerus x) {}\n",
     );
     assert_eq!(wrong_locale_types(&result), vec!["numerus"]);
+}
+
+#[test]
+fn generic_names_scope_bounds_and_defaults() {
+    let result = parse_en("fn f<numerus implements Bound<numerus>, T = numerus>() {}\n");
+    assert!(result.success(), "{:?}", result.errors);
+
+    let result = parse_en("class Box<numerus implements Bound<numerus>, T = numerus> {}\n");
+    assert!(result.success(), "{:?}", result.errors);
+
+    let result = parse_en("fn f<numerus = numerus>() {}\nfn other(numerus x) {}\n");
+    assert_eq!(wrong_locale_types(&result), vec!["numerus"]);
+}
+
+#[test]
+fn generic_name_scope_is_restored_after_parse_error() {
+    for source in [
+        "fn broken<numerus = >() {}\nfn other(numerus x) {}\n",
+        "class Broken<numerus = > {}\nfn other(numerus x) {}\n",
+    ] {
+        let result = parse_en(source);
+        assert_eq!(
+            wrong_locale_types(&result),
+            vec!["numerus"],
+            "{:?}",
+            result.errors
+        );
+    }
+}
+
+#[test]
+fn generic_scope_preserves_preexisting_type_names() {
+    let result =
+        parse_en("class numerus {}\nfn f<numerus = numerus>() {}\nfn other(numerus x) {}\n");
+    assert!(result.success(), "{:?}", result.errors);
 }

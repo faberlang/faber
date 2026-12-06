@@ -1543,16 +1543,7 @@ impl Parser {
         added: &mut Vec<String>,
     ) -> Result<(FuncDecl, ParsedKernelMode), ParseError> {
         let name = self.parse_function_name()?;
-        let type_params = self.parse_generic_params()?;
-        // Generic names shadow foreign type spellings only within this function.
-        for param in &type_params {
-            if param.kind == GenericParamKind::Type {
-                let name = self.interner.resolve(param.name.name).to_owned();
-                if self.declared_type_names.insert(name.clone()) {
-                    added.push(name);
-                }
-            }
-        }
+        let type_params = self.parse_generic_params_scoped(added)?;
         self.expect_issue(
             &TokenKind::LParen,
             DiagnosticId::FunctionDeclarationParametersStart,
@@ -5445,6 +5436,18 @@ impl Parser {
     /// arity, and satisfaction remain semantic checks. The current parameter span ends at its name
     /// or last bound; any default retains a separate span in its own payload.
     fn parse_generic_params(&mut self) -> Result<Vec<TypeParam>, ParseError> {
+        let mut added = Vec::new();
+        let result = self.parse_generic_params_scoped(&mut added);
+        for name in added {
+            self.declared_type_names.remove(&name);
+        }
+        result
+    }
+
+    fn parse_generic_params_scoped(
+        &mut self,
+        added: &mut Vec<String>,
+    ) -> Result<Vec<TypeParam>, ParseError> {
         if !self.eat(&TokenKind::LtAscii) {
             return Ok(Vec::new());
         }
@@ -5487,6 +5490,13 @@ impl Parser {
                 }
                 (GenericParamKind::Type, self.parse_ident()?, None)
             };
+
+            if kind == GenericParamKind::Type {
+                let spelling = self.interner.resolve(name.name).to_owned();
+                if self.declared_type_names.insert(spelling.clone()) {
+                    added.push(spelling);
+                }
+            }
 
             // A type parameter may name contracts its witnesses must
             // declare. Inside `<…>` the comma separates parameters, so
