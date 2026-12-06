@@ -849,16 +849,24 @@ fn build_is_deterministic_byte_identical() {
 }
 
 #[test]
-fn load_rejects_missing_file_fail_closed() {
+fn load_missing_bundle_and_source_reports_missing_input() {
     let dir = test_temp_dir("fhir-missing");
     let result = radix::program::fhir::load_bundle(&dir.join("absent"));
     assert!(result.is_err(), "missing bundle must be rejected");
-    let result = load_package_fhir(
+    let diagnostics = match load_package_fhir(
         &Config::default(),
         &crate::package::faber_analysis_seams(),
         &dir.join("absent"),
+    ) {
+        Err(diagnostics) => diagnostics,
+        Ok(_) => panic!("missing source must produce diagnostics"),
+    };
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diag| diagnostic_has_arg(diag, "issue", "package_path_missing")),
+        "expected missing package path diagnostic, got {diagnostics:?}"
     );
-    assert!(result.is_err(), "missing source must produce diagnostics");
 }
 
 // ---------------------------------------------------------------------------
