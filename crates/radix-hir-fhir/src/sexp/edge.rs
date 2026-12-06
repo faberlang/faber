@@ -80,6 +80,44 @@ fn requirement(r: &TensorEdgePolicyRequirementWire) -> Result<Sexp, HirArtifactE
     ))
 }
 
+pub(super) fn function_requirements(
+    row: &TensorEdgePolicyFunctionRequirementsWire,
+) -> Result<Sexp, HirArtifactError> {
+    Ok(node(
+        "function",
+        [
+            encode_def_id(row.function)?,
+            node(
+                "requirements",
+                row.requirements
+                    .iter()
+                    .map(requirement)
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+        ],
+    ))
+}
+
+pub(super) fn read_function_requirements(
+    value: &Sexp,
+) -> Result<TensorEdgePolicyFunctionRequirementsWire, HirArtifactError> {
+    let a = children(value, "function", 2)?;
+    Ok(TensorEdgePolicyFunctionRequirementsWire {
+        function: decode_def_id(&a[0])?,
+        requirements: rows(&a[1], "requirements")?
+            .iter()
+            .map(|r| {
+                let a = children(r, "requirement", 3)?;
+                Ok(TensorEdgePolicyRequirementWire {
+                    policy_type: TypeId(index_number(&a[0])?),
+                    element_type: TypeId(index_number(&a[1])?),
+                    rank: decode_rank(&a[2])?,
+                })
+            })
+            .collect::<Result<_, HirArtifactError>>()?,
+    })
+}
+
 /// Encode edge facts in canonical key order, retaining declaration-order discriminants.
 ///
 /// # Errors
@@ -279,24 +317,8 @@ pub fn decode_tensor_edge_policies(
             .collect::<Result<_, HirArtifactError>>()?,
         function_requirements: rows(&a[6], "function-requirements")?
             .iter()
-            .map(|r| {
-                let a = children(r, "function", 2)?;
-                Ok(TensorEdgePolicyFunctionRequirementsWire {
-                    function: decode_def_id(&a[0])?,
-                    requirements: rows(&a[1], "requirements")?
-                        .iter()
-                        .map(|r| {
-                            let a = children(r, "requirement", 3)?;
-                            Ok(TensorEdgePolicyRequirementWire {
-                                policy_type: TypeId(index_number(&a[0])?),
-                                element_type: TypeId(index_number(&a[1])?),
-                                rank: decode_rank(&a[2])?,
-                            })
-                        })
-                        .collect::<Result<_, HirArtifactError>>()?,
-                })
-            })
-            .collect::<Result<_, HirArtifactError>>()?,
+            .map(read_function_requirements)
+            .collect::<Result<_, _>>()?,
         provider_impls: rows(&a[7], "provider-impls")?
             .iter()
             .map(|r| {

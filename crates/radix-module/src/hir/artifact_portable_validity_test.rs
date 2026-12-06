@@ -133,3 +133,44 @@ fn portable_hir_validity_rejects_untyped_returned_locals_in_each_unit() {
         );
     }
 }
+
+#[test]
+fn portable_hir_validity_checks_field_steps_not_authored_body() {
+    struct EraseStepType(bool);
+    impl HirVisitorMut for EraseStepType {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if !self.0 && matches!(expr.kind, HirExpressionKind::Binary(..)) && expr.ty.is_some() {
+                expr.ty = None;
+                self.0 = true;
+            }
+            walk_expr_mut(self, expr);
+        }
+    }
+    struct CorruptFieldStep(bool);
+    impl HirVisitorMut for CorruptFieldStep {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if let HirExpressionKind::ForFields { steps, .. } = &mut expr.kind {
+                let mut erase = EraseStepType(false);
+                erase.visit_block_mut(&mut steps[0].body);
+                self.0 = erase.0;
+                return;
+            }
+            walk_expr_mut(self, expr);
+        }
+    }
+    let source = include_str!("../../../../corpus/reference/keyword/itera/campi-record.fab");
+    let session = Session::new(Config::default().with_target(crate::codegen::Target::HirFhir));
+    let unit = analyze_source(&session, "campi-record.fab", source, AnalyzeRequest::default()).unwrap();
+    let mut artifact = crate::hir::serialize::from_analyzed(&unit, "test", "campi-record.fab");
+    let payload = radix_hir_fhir::encode_sexp(&artifact).unwrap();
+    super::super::load_fhir_sexp(&payload).expect("untyped authored bodies are not executed");
+
+    let mut corrupt = CorruptFieldStep(false);
+    corrupt.visit_program_mut(&mut artifact.hir);
+    assert!(corrupt.0, "erase a type in the checked step, not the authored copy");
+    let payload = radix_hir_fhir::encode_sexp(&artifact).unwrap();
+    assert!(matches!(
+        super::super::load_fhir_sexp(&payload),
+        Err(radix_hir_fhir::HirArtifactError::MalformedSnapshot { kind: "HIR", .. })
+    ));
+}

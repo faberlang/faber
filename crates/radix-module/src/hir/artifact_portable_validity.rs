@@ -5,7 +5,8 @@
 
 use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
 use radix_hir::{
-    HirAnnotation, HirExpression, HirExpressionKind, HirItemKind, HirModule, HirStatement, HirStatementKind,
+    HirAnnotation, HirArrayElement, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirModule,
+    HirStatement, HirStatementKind,
 };
 use radix_hir_fhir::{HirArtifact, HirArtifactError, ProviderCarriageEntryWire};
 use radix_types::{Type, TypeTable, TypeTableSnapshot};
@@ -17,14 +18,57 @@ struct ExecutableCheck<'a> {
     module_defs: handroll::FxHashSet<radix_hir::DefId>,
 }
 
-impl HirVisitor for ExecutableCheck<'_> {
-    fn visit_expr(&mut self, expr: &HirExpression) {
+impl ExecutableCheck<'_> {
+    fn check_expression_type(&mut self, expr: &HirExpression) {
         // Assignment places and function-name paths can remain untyped.
         self.incomplete |= matches!(expr.kind, HirExpressionKind::Error)
             || (expr.ty.is_none() && !matches!(expr.kind, HirExpressionKind::Path(_)))
             || expr.ty.is_some_and(|id| {
                 id.0 as usize >= self.types.types().len() || matches!(self.types.get(id), Type::Error)
             });
+    }
+
+    fn visit_index_component(&mut self, expr: &HirExpression) {
+        // An untyped bracket range is selector syntax, not a range value. Its
+        // start, end and optional step are still executable expressions.
+        if expr.ty.is_none() && matches!(expr.kind, HirExpressionKind::Range { .. }) {
+            walk_expr(self, expr);
+        } else {
+            self.visit_expr(expr);
+        }
+    }
+}
+
+impl HirVisitor for ExecutableCheck<'_> {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        self.check_expression_type(expr);
+        if let HirExpressionKind::Index(base, subscript) = &expr.kind {
+            self.visit_expr(base);
+            if let HirExpressionKind::Array(components) = &subscript.kind {
+                self.check_expression_type(subscript);
+                for component in components {
+                    match component {
+                        HirArrayElement::Expr(component) => self.visit_index_component(component),
+                        HirArrayElement::Spread(component) => self.visit_expr(component),
+                        HirArrayElement::Infer(_) => {}
+                    }
+                }
+            } else {
+                self.visit_index_component(subscript);
+            }
+            return;
+        }
+        // Concrete field walks/maps execute the checked step clones. The
+        // original body and guard spellings describe pre-specialization source.
+        if let HirExpressionKind::ForFields { source, steps, .. } | HirExpressionKind::MapFields { source, steps, .. } =
+            &expr.kind
+        {
+            self.visit_expr(source);
+            for step in steps {
+                self.visit_block(&step.body);
+            }
+            return;
+        }
         // A typed object constructor carries its operands in `entries`. The
         // empty, untyped tuple in `source` is a lowering placeholder, not an
         // executable expression. Keep checking every key and value.
@@ -37,6 +81,18 @@ impl HirVisitor for ExecutableCheck<'_> {
             }
         } else {
             walk_expr(self, expr);
+        }
+    }
+
+    fn visit_function(&mut self, function: &HirFunction) {
+        if !function.field_walk_template {
+            radix_hir::visit::walk_function(self, function);
+            return;
+        }
+        // The template's body is authored HIR. Only its concrete instances
+        // have analyzed executable bodies. Defaults are still checked.
+        for param in function.params.iter().chain(function.cli_args.iter()) {
+            self.visit_param(param);
         }
     }
 

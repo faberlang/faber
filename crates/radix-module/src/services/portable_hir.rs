@@ -291,7 +291,11 @@ fn missing_authored_source_diagnostic(name: &str) -> Diagnostic {
     .with_file(name.to_owned())
 }
 
-fn validate_analyzed_for_portable_hir(name: &str, unit: &AnalyzedModule) -> Result<(), Vec<Diagnostic>> {
+/// Check the producer's analysis admission separately from wire encoding.
+///
+/// # Errors
+/// Returns analysis diagnostics for a failed root or carried provider.
+pub fn validate_analyzed_for_portable_hir(name: &str, unit: &AnalyzedModule) -> Result<(), Vec<Diagnostic>> {
     if unit.diagnostics.iter().any(Diagnostic::is_error) {
         return Err(unit.diagnostics.clone());
     }

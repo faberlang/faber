@@ -52,6 +52,42 @@ fn block(v: &HirBlock, i: &Interner) -> Result<Sexp, HirArtifactError> {
 fn read_block(v: &Sexp, i: &mut Interner, types: &TypeTable) -> Result<HirBlock, HirArtifactError> {
     super::hir_body::decode_typed_block(v, i, &|e, i| decode_hir_expression(e, i, types), types)
 }
+fn field_steps(steps: &[HirFieldStep], i: &Interner) -> Result<Sexp, HirArtifactError> {
+    Ok(node(
+        "field-steps",
+        steps
+            .iter()
+            .map(|step| {
+                Ok(node(
+                    "field-step",
+                    [encode_symbol(step.name, i), block(&step.body, i)?],
+                ))
+            })
+            .collect::<Result<Vec<_>, HirArtifactError>>()?,
+    ))
+}
+
+fn read_field_steps(
+    v: &Sexp,
+    i: &mut Interner,
+    types: &TypeTable,
+) -> Result<Vec<HirFieldStep>, HirArtifactError> {
+    let (tag, steps) = index_tag(v)?;
+    if tag != "field-steps" {
+        return Err(invalid("expected field steps"));
+    }
+    steps
+        .iter()
+        .map(|step| {
+            let a = children(step, "field-step", 2)?;
+            Ok(HirFieldStep {
+                name: decode_symbol(&a[0], i)?,
+                body: Box::new(read_block(&a[1], i, types)?),
+            })
+        })
+        .collect()
+}
+
 fn guard(v: &Option<HirLoopGuard>, i: &Interner) -> Result<Sexp, HirArtifactError> {
     match v {
         None => Ok(Sexp::Nil),
@@ -212,6 +248,48 @@ pub(super) fn encode_loop(v: &HirExpressionKind, i: &Interner) -> Result<Sexp, H
                 Sexp::Bool(*mutable),
             ],
         )),
+        K::ForFields {
+            source,
+            name_binding,
+            name_binding_name,
+            value_binding,
+            value_binding_name,
+            guard: g,
+            filter,
+            authored_body,
+            steps,
+        } => Ok(node(
+            "for-fields",
+            [
+                encode_hir_expression(source, i)?,
+                encode_def_id(*name_binding)?,
+                encode_symbol(*name_binding_name, i),
+                encode_def_id(*value_binding)?,
+                encode_symbol(*value_binding_name, i),
+                guard(g, i)?,
+                optional_expr(filter, i)?,
+                block(authored_body, i)?,
+                field_steps(steps, i)?,
+            ],
+        )),
+        K::MapFields {
+            source,
+            binder,
+            binder_name,
+            conversion,
+            authored_body,
+            steps,
+        } => Ok(node(
+            "map-fields",
+            [
+                encode_hir_expression(source, i)?,
+                encode_def_id(*binder)?,
+                encode_symbol(*binder_name, i),
+                conversion.map_or(Sexp::Nil, |ty| encode_u64(ty.0.into())),
+                block(authored_body, i)?,
+                field_steps(steps, i)?,
+            ],
+        )),
         _ => Err(invalid("expected iteration expression")),
     }
 }
@@ -303,6 +381,46 @@ pub(super) fn decode_loop(
             bindings: read_bindings(bindings, i)?,
             body: read_block(body, i, types)?,
             mutable: boolean(mutable)?,
+        },
+        (
+            "for-fields",
+            [
+                source,
+                name,
+                name_spelling,
+                value,
+                value_spelling,
+                g,
+                filter,
+                authored,
+                steps,
+            ],
+        ) => K::ForFields {
+            source: Box::new(decode_hir_expression(source, i, types)?),
+            name_binding: decode_def_id(name)?,
+            name_binding_name: decode_symbol(name_spelling, i)?,
+            value_binding: decode_def_id(value)?,
+            value_binding_name: decode_symbol(value_spelling, i)?,
+            guard: read_guard(g, i, types)?,
+            filter: read_optional_expr(filter, i, types)?,
+            authored_body: Box::new(read_block(authored, i, types)?),
+            steps: read_field_steps(steps, i, types)?,
+        },
+        ("map-fields", [source, binder, spelling, conversion, authored, steps]) => K::MapFields {
+            source: Box::new(decode_hir_expression(source, i, types)?),
+            binder: decode_def_id(binder)?,
+            binder_name: decode_symbol(spelling, i)?,
+            conversion: if matches!(conversion, Sexp::Nil) {
+                None
+            } else {
+                let ty = TypeId(index_number(conversion)?);
+                if ty.0 as usize >= types.type_count() {
+                    return Err(invalid("field map conversion type outside table"));
+                }
+                Some(ty)
+            },
+            authored_body: Box::new(read_block(authored, i, types)?),
+            steps: read_field_steps(steps, i, types)?,
         },
         _ => return Err(invalid("unknown iteration or arity")),
     })

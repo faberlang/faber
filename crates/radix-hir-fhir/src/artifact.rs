@@ -110,6 +110,10 @@ pub struct FileInterfaceSnapshot {
     pub const_members: Vec<Symbol>,
     /// Sorted `(canonical name, consumer-visible export key)` rows for locale-projected interfaces.
     pub canonical_exports: Vec<(Symbol, Symbol)>,
+    /// Generic tensor edge-policy obligations keyed by imported function symbol.
+    /// The row's function identity is the resolver-local builtin key assigned
+    /// during import; type identities belong to this consumer's arena.
+    pub tensor_edge_policy_requirements: Vec<(Symbol, TensorEdgePolicyFunctionRequirementsWire)>,
     /// Sorted consumer-visible symbols of exported functions flagged `field_walk_template`.
     pub field_walk_templates: Vec<Symbol>,
     /// Sorted consumer-visible symbols of exported functions assigned to `RadixLane::Air`.
@@ -982,7 +986,7 @@ pub struct FunctionProvenanceTableWire {
 /// authored over-128-bit integer provenance in type snapshots, range step facts, and
 /// settled callable discipline and authored wide-integer provenance, and carried provider lane
 /// and kernel eligibility facts.
-pub const SCHEMA_VERSION: u32 = 147;
+pub const SCHEMA_VERSION: u32 = 148;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

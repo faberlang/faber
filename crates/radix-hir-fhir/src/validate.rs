@@ -3044,26 +3044,53 @@ pub(crate) fn validate_referential_integrity(
                 }
                 validate_block(body, checks)?;
             }
-            // A concrete field walk is unrolled at typecheck into step bodies;
-            // it has no artifact-carried form, so refuse it by name rather than
-            // accept one step list as the analyzed program.
-            HirExpressionKind::ForFields { .. } => {
-                return Err(HirArtifactError::MalformedSnapshot {
-                    kind: "hir",
-                    detail: "concrete field walk (`itera` over a record or class subject) \
-                             is not carried in an analyzed-HIR artifact"
-                        .to_owned(),
-                });
+            HirExpressionKind::ForFields {
+                source,
+                name_binding,
+                name_binding_name,
+                value_binding,
+                value_binding_name,
+                guard,
+                filter,
+                authored_body,
+                steps,
+            } => {
+                checks.check_def(*name_binding)?;
+                checks.check_symbol(*name_binding_name)?;
+                checks.check_def(*value_binding)?;
+                checks.check_symbol(*value_binding_name)?;
+                validate_expr(source, checks)?;
+                if let Some(guard) = guard {
+                    validate_expr(&guard.cond, checks)?;
+                }
+                if let Some(filter) = filter {
+                    validate_expr(filter, checks)?;
+                }
+                validate_block(authored_body, checks)?;
+                for step in steps {
+                    checks.check_symbol(step.name)?;
+                    validate_block(&step.body, checks)?;
+                }
             }
-            // A concrete field map is unrolled at typecheck into step bodies and
-            // has no MIR lowering yet; keep the walk's refusal stance.
-            HirExpressionKind::MapFields { .. } => {
-                return Err(HirArtifactError::MalformedSnapshot {
-                    kind: "hir",
-                    detail: "concrete field map (`mapa` over a record or class subject) \
-                             is not carried in an analyzed-HIR artifact"
-                        .to_owned(),
-                });
+            HirExpressionKind::MapFields {
+                source,
+                binder,
+                binder_name,
+                conversion,
+                authored_body,
+                steps,
+            } => {
+                checks.check_def(*binder)?;
+                checks.check_symbol(*binder_name)?;
+                if let Some(ty) = conversion {
+                    checks.check_type(*ty)?;
+                }
+                validate_expr(source, checks)?;
+                validate_block(authored_body, checks)?;
+                for step in steps {
+                    checks.check_symbol(step.name)?;
+                    validate_block(&step.body, checks)?;
+                }
             }
             // Product binders are declared by this expression rather than local
             // statements, but their names still belong to the same interner.
@@ -3966,6 +3993,47 @@ pub(crate) fn validate_referential_integrity(
                     kind: "DeviceContract",
                     detail: "canonical device body must have template bytes".to_owned(),
                 });
+            }
+        }
+        let mut policy_members = FxHashSet::default();
+        for (member, row) in &iface.tensor_edge_policy_requirements {
+            checks.check_symbol(*member)?;
+            let signature = iface
+                .exports
+                .iter()
+                .find_map(|(name, export)| match export {
+                    FileExportSnapshot::Function(sig) if name == member => Some(sig),
+                    _ => None,
+                });
+            if !policy_members.insert(*member)
+                || !row.function.is_builtin()
+                || row.requirements.is_empty()
+                || signature.is_none()
+            {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "resolver",
+                    detail: "invalid imported tensor edge-policy requirements row".to_owned(),
+                });
+            }
+            for requirement in &row.requirements {
+                checks.check_type(requirement.policy_type)?;
+                checks.check_type(requirement.element_type)?;
+                if !signature.is_some_and(|signature| {
+                    let radix_types::Type::Param(name) =
+                        &checks.types[requirement.policy_type.0 as usize]
+                    else {
+                        return false;
+                    };
+                    signature.type_params.iter().any(|param| {
+                        param.name == *name
+                            && matches!(param.sort, radix_types::GenericParamSort::Type)
+                    })
+                }) {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "resolver",
+                        detail: "imported tensor edge policy must name an exported function type parameter".to_owned(),
+                    });
+                }
             }
         }
         let mut field_walk_members = std::collections::BTreeSet::new();

@@ -206,6 +206,18 @@ pub(super) fn file_interface_snapshot(
                         )
                     }),
             ),
+            node(
+                "edge-policy-requirements",
+                v.tensor_edge_policy_requirements
+                    .iter()
+                    .map(|(symbol, row)| {
+                        Ok(pair(
+                            *symbol,
+                            super::super::edge::function_requirements(row)?,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, HirArtifactError>>()?,
+            ),
         ],
     ))
 }
@@ -229,7 +241,7 @@ pub(super) fn read_file_interface_snapshot(
     interner: &mut Interner,
     types: &radix_types::TypeTable,
 ) -> Result<FileInterfaceSnapshot, HirArtifactError> {
-    let args = children(v, "interface", 14)?;
+    let args = children(v, "interface", 15)?;
     let eligibility_contracts = symbol_rows(&args[0], interner)?
         .into_iter()
         .map(|(symbol, value)| {
@@ -355,6 +367,18 @@ pub(super) fn read_file_interface_snapshot(
             ))
         })
         .collect::<Result<_, _>>()?;
+    if index_tag(&args[14])?.0 != "edge-policy-requirements" {
+        return Err(invalid("expected edge-policy requirements"));
+    }
+    let tensor_edge_policy_requirements = symbol_rows(&args[14], interner)?
+        .into_iter()
+        .map(|(symbol, value)| {
+            Ok((
+                symbol,
+                super::super::edge::read_function_requirements(&value)?,
+            ))
+        })
+        .collect::<Result<_, HirArtifactError>>()?;
     Ok(FileInterfaceSnapshot {
         eligibility_contracts,
         device_contracts,
@@ -363,6 +387,7 @@ pub(super) fn read_file_interface_snapshot(
         const_values,
         const_members,
         canonical_exports,
+        tensor_edge_policy_requirements,
         field_walk_templates,
         air_callables,
         identity,

@@ -389,6 +389,9 @@ pub fn qualify_for_target(
         name,
         body,
     )?;
+    // Numeric specialization can synthesize named callables after the
+    // original proof pass. Their missing analysis is not a positive proof.
+    unit.kernel_eligibility.cover_synthesized(&unit.hir);
     if keeps_authored_form(config.target) {
         return Ok(());
     }
@@ -455,6 +458,7 @@ fn qualify_provider_unit_for_target(
         "",
     )?;
     provider.radix_lanes = radix_lanes;
+    provider.kernel_eligibility.cover_synthesized(&provider.hir);
     if !keeps_authored_form(config.target) {
         // Site discovery ignores installed literals, including constants retaining an authored
         // copy, so this also handles providers evaluated earlier for importers.

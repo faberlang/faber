@@ -162,6 +162,7 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
     } = artifact;
     let mut types = rebuild_types(types, authored_wide_int)?;
     types.resolved_generic_calls = resolved_generic_calls;
+    restore_field_walk_origins(&hir, &mut types);
     types.ordering_contract = contract_roles.ordering;
     types.ordering_contract_bindings = contract_roles.ordering_bindings.into_iter().collect();
     types.closing_contract = contract_roles.closing;
@@ -213,6 +214,65 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         cli_program: cli_ir,
         display_tokens: display,
     })
+}
+
+/// Concrete local field walks keep their original callee in the generic-call
+/// row while the executable call points to the checked instance. Rebuild the
+/// presentation lookup from this exact link, not from mangled names.
+fn restore_field_walk_origins(hir: &radix_hir::HirModule, types: &mut TypeTable) {
+    use handroll::{FxHashMap, FxHashSet};
+    use radix_hir::visit::{HirVisitor, walk_expr};
+    use radix_hir::{HirExpression, HirExpressionKind, HirId, HirItemKind};
+    use radix_types::DefId;
+
+    struct Origins<'a> {
+        templates_by_call: FxHashMap<HirId, DefId>,
+        instances: FxHashSet<DefId>,
+        origins: &'a mut FxHashMap<DefId, DefId>,
+    }
+    impl HirVisitor for Origins<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Call(callee, _, _, _) = &expr.kind
+                && let HirExpressionKind::Path(instance) = &callee.kind
+                && self.instances.contains(instance)
+                && let Some(template) = self.templates_by_call.get(&expr.id)
+            {
+                self.origins.insert(*instance, *template);
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut templates = FxHashSet::default();
+    let mut instances = FxHashSet::default();
+    for item in &hir.items {
+        if let HirItemKind::Function(function) = &item.kind {
+            if function.field_walk_template {
+                templates.insert(item.def_id);
+            }
+            if function.field_walk_instance {
+                instances.insert(item.def_id);
+            }
+        }
+    }
+    if instances.is_empty() || templates.is_empty() {
+        return;
+    }
+    let templates_by_call = types
+        .resolved_generic_calls
+        .iter()
+        .filter_map(|row| {
+            let template = row.callee?;
+            templates
+                .contains(&template)
+                .then_some((row.call_id?, template))
+        })
+        .collect();
+    Origins {
+        templates_by_call,
+        instances,
+        origins: &mut types.field_walk_instance_templates,
+    }
+    .visit_program(hir);
 }
 
 fn rebuild_types(

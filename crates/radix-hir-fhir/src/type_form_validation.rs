@@ -1583,6 +1583,36 @@ fn validate_policy_range(
     Ok(())
 }
 
+/// Re-resolve the retained decimal endpoints at the witness's width, just
+/// as lowering does. The high-bound bit pattern and inclusivity are separate.
+fn validate_float_policy_range(
+    args: &[radix_hir::HirTypeFormArg],
+    width: radix_types::NumericWidth,
+    bounds: (u64, u64, bool),
+    site: &radix_hir::HirTypeSite,
+) -> Result<(), HirArtifactError> {
+    let [radix_hir::HirTypeFormArg::Range(range)] = args else {
+        return Err(type_presentation_issue("policy_range_arity", site));
+    };
+    let endpoint = |bound: &radix_hir::HirRangeBound| match bound {
+        radix_hir::HirRangeBound::Literal(text) => {
+            text.parse::<f64>().ok().filter(|v| v.is_finite())
+        }
+        radix_hir::HirRangeBound::Unbounded { negative: true } => Some(f64::NEG_INFINITY),
+        radix_hir::HirRangeBound::Unbounded { negative: false } => Some(f64::INFINITY),
+        _ => None,
+    };
+    let (Some(lo), Some(hi)) = (endpoint(&range.lo), endpoint(&range.hi)) else {
+        return Err(type_presentation_issue("policy_range_not_constant", site));
+    };
+    let (lo, hi) = radix_types::numeric_width::resolve_ranged_float(width, lo, hi, range.inclusive)
+        .map_err(|_| type_presentation_issue("policy_range_witness", site))?;
+    if (lo.to_bits(), hi.to_bits(), range.inclusive) != bounds {
+        return Err(type_presentation_issue("policy_range_witness", site));
+    }
+    Ok(())
+}
+
 /// The authored `size lo‥hi` range of a list form, checked against resolved length bounds.
 ///
 /// Endpoints must be constants. An unbounded array witnesses `(0, None)`;
@@ -1746,8 +1776,22 @@ fn validate_type_form(
                         return Err(type_presentation_issue("semantic_level_or_arity", site));
                     }
                 }
-                radix_types::Type::RangedFloat { .. } => {
-                    return Err(type_presentation_issue("semantic_level_or_arity", site));
+                radix_types::Type::RangedFloat {
+                    width,
+                    lo,
+                    hi,
+                    hi_inclusive,
+                    ..
+                } => {
+                    if !matches!(level.0, 0 | 2) {
+                        return Err(type_presentation_issue("semantic_level_or_arity", site));
+                    }
+                    validate_float_policy_range(
+                        &form.args,
+                        *width,
+                        (*lo, *hi, *hi_inclusive),
+                        site,
+                    )?;
                 }
                 radix_types::Type::RangedInt { width, .. }
                 | radix_types::Type::WitnessRangedInt { width, .. } => {

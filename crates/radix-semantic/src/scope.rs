@@ -3052,7 +3052,22 @@ impl Resolver {
                     ImportedFileInterface {
                         exports,
                         deprecated_exports: FxHashMap::default(),
-                        tensor_edge_policy_requirements: FxHashMap::default(),
+                        tensor_edge_policy_requirements: iface
+                            .tensor_edge_policy_requirements
+                            .into_iter()
+                            .map(|(member, row)| {
+                                let requirements = row
+                                    .requirements
+                                    .into_iter()
+                                    .map(|wire| TensorEdgePolicyRequirement {
+                                        policy_type: wire.policy_type,
+                                        element_type: wire.element_type,
+                                        rank: wire.rank,
+                                    })
+                                    .collect();
+                                (member, (row.function, requirements))
+                            })
+                            .collect(),
                         comparable_functions: FxHashMap::default(),
                         function_param_names: FxHashMap::default(),
                         unbound_size_params: FxHashMap::default(),
@@ -3371,6 +3386,27 @@ impl Resolver {
                         module_path: identity.module_path.clone(),
                     }
                 });
+                let mut tensor_edge_policy_requirements: Vec<_> = imported
+                    .tensor_edge_policy_requirements
+                    .iter()
+                    .map(|(&member, (function, requirements))| {
+                        (
+                            member,
+                            radix_hir_fhir::TensorEdgePolicyFunctionRequirementsWire {
+                                function: *function,
+                                requirements: requirements
+                                    .iter()
+                                    .map(|req| radix_hir_fhir::TensorEdgePolicyRequirementWire {
+                                        policy_type: req.policy_type,
+                                        element_type: req.element_type,
+                                        rank: req.rank,
+                                    })
+                                    .collect(),
+                            },
+                        )
+                    })
+                    .collect();
+                tensor_edge_policy_requirements.sort_by_key(|(member, _)| member.0);
                 let mut field_walk_templates: Vec<_> =
                     imported.field_walk_templates.keys().copied().collect();
                 field_walk_templates.sort_by_key(|member| member.0);
@@ -3408,6 +3444,7 @@ impl Resolver {
                         const_values,
                         const_members,
                         canonical_exports,
+                        tensor_edge_policy_requirements,
                         field_walk_templates,
                         air_callables,
                         identity,

@@ -2323,8 +2323,7 @@ impl Resolver {
     /// consumer's arena.
     ///
     /// `None` means no obligations row was installed, the canonical member is missing, or
-    /// visibility rejects it. Live installation creates rows only for nonempty requirements;
-    /// artifact restoration does not restore this table.
+    /// visibility rejects it. Rows carry nonempty requirements.
     #[must_use]
     pub fn namespace_file_tensor_edge_policy_requirements_canonical(
         &self,

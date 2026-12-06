@@ -43,7 +43,7 @@ zone_latin_string_literals_public = 719
 # tensor index keywords (`accipe`, `ponde`); the trap prose stays English.
 # Lowered by 2 with the dead native lane chunk builder: the genus field
 # refusals it carried left with it.
-zone_latin_literal_fragments = 3214
+zone_latin_literal_fragments = 3213
 # Exact count on the exported tree, measured with the same test.
 zone_latin_literal_fragments_public = 1848
 # Seam 2: production `pub enum` definitions across English Zone crates
