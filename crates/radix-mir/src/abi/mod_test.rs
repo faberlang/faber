@@ -520,6 +520,29 @@ fn single_input_scalar_return_kernel_synthesizes_single_invocation_signature() {
 }
 
 #[test]
+fn u32_scalar_return_kernel_has_one_cell_result() {
+    let mut types = TypeTable::new();
+    let u32_type = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let scalar_ty = MirType::semantic(u32_type);
+    let shape = types.intern_index(IndexExpr::Literal(3));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(u32_type, shape));
+    let validation = validation_with_device_tensor_layouts(&types);
+    let mut function = scalar_kernel_function(scalar_ty);
+    function.params[0].ty = tensor_ty;
+    function.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::UInt(7))));
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("u32 scalar result has a device ABI");
+    assert_eq!(signature.output.element_ty, scalar_ty);
+    assert_eq!(signature.output.element_count, 1);
+    assert_eq!(signature.output.access, MirKernelResourceAccess::Write);
+    assert_eq!(signature.output.source_local, None);
+    let reflection = MirKernelReflection::from_signature("u32_result", &signature, &validation)
+        .expect("u32 result reflects");
+    assert_eq!(reflection.resources[1].buffer_byte_len, 4);
+}
+
+#[test]
 fn mutable_single_input_scalar_return_kernel_preserves_readwrite_state_access() {
     let mut types = TypeTable::new();
     let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
