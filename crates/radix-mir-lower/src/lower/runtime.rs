@@ -1050,9 +1050,31 @@ impl FunctionBuilder<'_> {
         } else {
             None
         };
+        // `gather(axis n, ids)` spells the axis first, but the indexed-gather
+        // intrinsic takes `[source, ids, axis]`: the checker-proven axis literal
+        // rides as the trailing constant, the layout the AIR bridge emits and
+        // `validate_tensor_indexed` reads.
+        let indexed_gather_axis = if op == MirCollectionOp::TensorIndexedGather {
+            match args.first().map(|arg| &arg.expr.kind) {
+                Some(HirExpressionKind::Literal(HirLiteral::Int(axis))) => i64::try_from(*axis).ok(),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if op == MirCollectionOp::TensorIndexedGather && indexed_gather_axis.is_none() {
+            self.errors.push(MirError::validation(
+                expr.span,
+                "gather axis must be a nonnegative int constant",
+            ));
+            return None;
+        }
         let mut lowered_args = Vec::with_capacity(args.len() + 1);
         lowered_args.push(lowered_receiver);
         for (index, arg) in args.iter().enumerate() {
+            if indexed_gather_axis.is_some() && index == 0 {
+                continue;
+            }
             if Some(index) == shape_arg
                 && let Some(shape) = &lowered_shape
             {
@@ -1077,6 +1099,9 @@ impl FunctionBuilder<'_> {
         }
         if op == MirCollectionOp::Find && args.len() == 1 {
             lowered_args.push(MirOperand::Constant(MirConstant::Int(0)));
+        }
+        if let Some(axis) = indexed_gather_axis {
+            lowered_args.push(MirOperand::Constant(MirConstant::Int(axis)));
         }
         // Intrinsic contracts stay strict even if contextual typing made the HIR result nullable.
         // Restore the optional carrier only after the checked read has produced its element.
@@ -2414,6 +2439,10 @@ mod lane_coordinate_test;
 #[cfg(test)]
 #[path = "byte_view_conversio_test.rs"]
 mod byte_view_conversio_test;
+
+#[cfg(test)]
+#[path = "indexed_gather_layout_test.rs"]
+mod indexed_gather_layout_test;
 
 #[cfg(test)]
 #[path = "byte_slice_view_pipeline_test.rs"]

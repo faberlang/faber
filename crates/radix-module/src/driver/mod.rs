@@ -4580,6 +4580,11 @@ mod gather_intrinsic_tests;
 
 #[cfg(test)]
 #[cfg(feature = "device")]
+#[path = "indexed_axis_corpus_test.rs"]
+mod indexed_axis_corpus_tests;
+
+#[cfg(test)]
+#[cfg(feature = "device")]
 #[path = "scaled_cross_entropy_ad_test.rs"]
 mod scaled_cross_entropy_ad_test;
 
