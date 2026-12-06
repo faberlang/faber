@@ -2,8 +2,10 @@
 //!
 //! The nightly `edge-c` corpus route builds generated C with warnings fatal. These
 //! cases were rejected there: the inf-literal parser emitted a spliced multi-line
-//! statement expression, `vector.length()` printed an `int` through `PRId64`, and a
-//! list window inside an arena-elided body referenced an undeclared `faber_a`.
+//! statement expression, statement `if` bodies went out unbraced, `vector.length()`
+//! printed an `int` through `PRId64`, a signed generic-parameter body compared its
+//! narrow instance carrier against a wider constant (`-Wtype-limits`), and a list
+//! window inside an arena-elided body referenced an undeclared `faber_a`.
 
 use crate::test_support::{inline, program, run_c_output_with};
 
@@ -65,6 +67,11 @@ fn reference_cases_build_under_strict_c() {
                 "{name}: unbraced literal check in {line}"
             );
         }
+        // Every statement `if` is braced as well, so no body looks guarded by an
+        // unbraced header (`-Wmisleading-indentation`) anywhere in the unit.
+        for line in code.lines().filter(|line| line.contains("if (")) {
+            assert!(line.contains('{'), "{name}: unbraced if header in {line}");
+        }
 
         let run = run_c_output_with(&code, STRICT_FLAGS);
         assert!(
@@ -87,6 +94,21 @@ fn vector_length_prints_an_int64_argument() {
         ),
     );
     assert!(code.contains("; (int64_t)4; }))"), "{code}");
+}
+
+/// A signed generic-parameter body compares through the widened signed carrier,
+/// never the instance's narrow C type: `small<signed I>` at `i8` spells an
+/// `int64_t` operand against the `INT64_C` constant, so gcc's `-Wtype-limits`
+/// finds no limited-range carrier to call always-true.
+#[test]
+fn a_signed_param_body_compares_through_the_wide_carrier() {
+    let code = program(
+        "signed-param-body.fab",
+        &inline(
+            "fn small<signed I>(I a) → bool {\n    return a ≼ 960\n}\nmain {\n    print small(1 ↦ i8)\n}",
+        ),
+    );
+    assert!(code.contains("(((int64_t)p_a) <= INT64_C(960))"), "{code}");
 }
 
 /// A list window allocates a fresh list, so its function is not settled static and
