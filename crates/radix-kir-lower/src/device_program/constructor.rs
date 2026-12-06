@@ -1987,7 +1987,7 @@ impl<'a> KernelBuilder<'a> {
             && !computed_resident
             && let Ok(plan) = if group_region { Ok(None) } else { kernel_plan_for_function(function, signature, validation) }
             && (options.shared_input_gemv || !matches!(plan, Some(CollectionKernelPlan::SharedInputGemv(_))))
-            && !matches!(plan, Some(CollectionKernelPlan::Permute(_) | CollectionKernelPlan::Indexed(_)))
+            && !matches!(plan, Some(CollectionKernelPlan::Permute(_) | CollectionKernelPlan::Indexed(_) | CollectionKernelPlan::IntegerCrossEntropy(_)))
             // A scalar reduction recipe only emits its result, not stores to caller buffers.
             // Let decomposition give those stores their own kernels rather than dropping them.
             && !(matches!(plan, Some(CollectionKernelPlan::TreeReduction(_) | CollectionKernelPlan::DistributedSum(_)))

@@ -297,8 +297,9 @@ pub use constants_block::{ConstantEntry, ConstantValue, ConstantsBlock, LayoutEr
 pub use fold::{Domain, Fold, FoldOp, FoldOrder, FoldScope};
 pub use fragment::{FragId, FragShape, FragmentEntry, FragmentSpec};
 pub use ir::{
-    Block, Expr, FAULT_FATAL_ARITHMETIC, FAULT_FATAL_BOUNDS, FAULT_FATAL_GATHER_BOUNDS,
-    FAULT_FATAL_GATHER_SIGNED_BOUNDS, Place, SerialLaw, Stmt, VarId, WordOp, fault_record_layout,
+    Block, Expr, FAULT_FATAL_ARITHMETIC, FAULT_FATAL_BOUNDS, FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT,
+    FAULT_FATAL_GATHER_BOUNDS, FAULT_FATAL_GATHER_SIGNED_BOUNDS, Place, SerialLaw, Stmt, VarId,
+    WordOp, fault_record_layout,
 };
 pub use legalize::{Legal, LegalizeError, check_legal, legalize};
 pub use ownership::lane_stripes;

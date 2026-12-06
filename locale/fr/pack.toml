@@ -8265,10 +8265,6 @@ help = "utilisez un entier littéral ou un paramètre de taille de la classe"
 message = "un intervalle non borné ne peut pas se terminer par `-∞`"
 help = "utilisez une borne finie ou un intervalle croissant se terminant par `∞`"
 
-[diagnostics.E1841]
-message = "la traduction de cross_entropy avec des cibles entières n'est pas encore implémentée"
-help = "utilise plutôt un tenseur dense de cibles numériques"
-
 [diagnostics.E1842]
 message = "le map de champs ne prend pas encore en charge plusieurs sources"
 help = "utilisez une seule source"

@@ -3962,15 +3962,12 @@ fn check_tensor_method_args(
                 // IDs as a rank-one `i32`/`u32` tensor. The dense peer recipe
                 // must keep refusing that spelling, so the operand is checked
                 // without the dense peer expectation first: an integer ID tensor
-                // answers with the overload's dedicated refusal issue, while a
+                // takes the fused overload (its batch relation is checked here
+                // and its operand role is resolved during AIR or MIR lowering), while a
                 // numeric peer unifies against the dense row exactly as before.
                 let arg_ty = tc.check_expr(&mut arg.expr);
                 if tensor_integer_class_ids(tc, arg_ty) {
                     check_integer_cross_entropy_batch(tc, receiver_ty, arg_ty, span, arg.span);
-                    tc.invalid_operand_types(
-                        radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
-                        arg.span,
-                    );
                 } else if weighted_cross_entropy {
                     // Dense cross-entropy has no mask operand. In particular it
                     // must never reach the dense MIR operation with three args.
@@ -4075,8 +4072,8 @@ fn check_integer_cross_entropy_weights(
     }
 }
 
-/// Check the statically known batch relation even while integer lowering is
-/// refused. An unresolved whole shape remains a later lowering obligation.
+/// Check the statically known batch relation of the integer-target
+/// overload. An unresolved whole shape remains a later lowering obligation.
 fn check_integer_cross_entropy_batch(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,

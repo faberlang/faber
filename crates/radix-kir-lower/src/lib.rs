@@ -116,6 +116,7 @@ pub mod grid_recipe;
 pub mod grid_reduce;
 pub mod host_partition;
 pub mod indexed;
+pub mod integer_cross_entropy_recipe;
 pub mod kernel_decomposition;
 pub mod kernel_plan;
 pub mod lane;

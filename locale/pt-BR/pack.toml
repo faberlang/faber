@@ -8265,10 +8265,6 @@ help = "use um literal inteiro ou um parâmetro de tamanho da classe"
 message = "um intervalo ilimitado não pode terminar em `-∞`"
 help = "use um limite finito ou um intervalo crescente que termine em `∞`"
 
-[diagnostics.E1841]
-message = "o lowering de cross_entropy com alvos inteiros ainda não foi implementado"
-help = "use um tensor denso de alvos numéricos em vez disso"
-
 [diagnostics.E1842]
 message = "o mapeamento de campos ainda não aceita várias fontes"
 help = "use uma única fonte"

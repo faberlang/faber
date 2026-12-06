@@ -537,6 +537,182 @@ impl Validator<'_, '_> {
         }
     }
 
+    /// Integer-target cross-entropy: `[logits, ids]` or `[logits, ids, weights]`.
+    ///
+    /// Logits are a rank-two floating tensor `[B, V]`; IDs are a rank-one
+    /// `i32`/`u32` tensor `[B]`; optional weights are a rank-one tensor `[B]`
+    /// whose element type matches the logits. The primal returns a scalar float;
+    /// the VJP takes a matching scalar seed and returns a logits-shaped tensor.
+    /// Known batch extents must agree: two literal extents compare by value, and
+    /// two symbolic extents compare as interned index expressions. An unknown
+    /// extent or rank skips the dependent checks rather than proving them.
+    pub(super) fn validate_tensor_cross_entropy_integer(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        if !matches!(self.type_kind(receiver_ty), Type::Tensor(_, _)) {
+            self.error(span, "tensor crux_entropia_integer receiver is not tensor");
+            return;
+        }
+        if !self.is_float_operand_type(receiver_ty) {
+            self.error(
+                span,
+                "tensor crux_entropia_integer receiver is not a floating tensor",
+            );
+        }
+        match self.static_tensor_rank(receiver_ty) {
+            Some(0 | 1 | 3..) => self.error(
+                span,
+                "tensor crux_entropia_integer receiver must be a rank-2 tensor [batch, classes]",
+            ),
+            _ => {}
+        }
+        let vjp = call.intrinsic
+            == crate::MirIntrinsic::Collection(
+                crate::MirCollectionOp::TensorCruxEntropiaIntegerVjp,
+            );
+        let logits_element = self.tensor_or_matrix_element_type(receiver_ty);
+        let scalar_matches = |this: &Self, ty: MirType| {
+            logits_element
+                .is_some_and(|element| this.context.types.equals(element, ty.semantic_id()))
+                && this.is_float_type(ty)
+        };
+        if vjp {
+            if !self
+                .context
+                .types
+                .equals(receiver_ty.semantic_id(), call.return_ty.semantic_id())
+            {
+                self.error(
+                    span,
+                    "tensor crux_entropia_integer VJP result must match logits",
+                );
+            }
+            if let Some(upstream) = call
+                .args
+                .last()
+                .and_then(|arg| self.validate_operand(scope, arg, span))
+                && !scalar_matches(self, upstream)
+            {
+                self.error(
+                    span,
+                    "tensor crux_entropia_integer VJP upstream must match the logits scalar type",
+                );
+            }
+        } else if !self.is_float_type(call.return_ty) {
+            self.error(
+                span,
+                "tensor crux_entropia_integer result is not a scalar float",
+            );
+        }
+        let batch = self.tensor_batch_extent(receiver_ty);
+        if let Some(ids_ty) = call
+            .args
+            .get(1)
+            .and_then(|arg| self.validate_operand(scope, arg, span))
+        {
+            self.validate_tensor_ids_operand(
+                ids_ty,
+                span,
+                "tensor crux_entropia_integer ids is not a tensor<i32 | u32, [n]>",
+                "tensor crux_entropia_integer ids must be a rank-1 tensor [batch]",
+            );
+            self.require_agreeing_batch(
+                batch,
+                self.tensor_batch_extent(ids_ty),
+                span,
+                "tensor crux_entropia_integer ids batch differs from the logits batch",
+            );
+        }
+        let operand_count = call.args.len().saturating_sub(usize::from(vjp));
+        if operand_count == 3
+            && let Some(weights_ty) = call
+                .args
+                .get(2)
+                .and_then(|arg| self.validate_operand(scope, arg, span))
+        {
+            if !matches!(self.type_kind(weights_ty), Type::Tensor(_, _)) {
+                self.error(span, "tensor crux_entropia_integer weights is not tensor");
+            } else {
+                if self
+                    .static_tensor_rank(weights_ty)
+                    .is_some_and(|rank| rank != 1)
+                {
+                    self.error(
+                        span,
+                        "tensor crux_entropia_integer weights must be a rank-1 tensor [batch]",
+                    );
+                }
+                match (
+                    self.tensor_or_matrix_element_type(receiver_ty),
+                    self.tensor_or_matrix_element_type(weights_ty),
+                ) {
+                    (Some(logits_element), Some(weights_element))
+                        if !self.context.types.equals(logits_element, weights_element) =>
+                    {
+                        self.error(
+                            span,
+                            "tensor crux_entropia_integer weights element differs from the logits element",
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            self.require_agreeing_batch(
+                batch,
+                self.tensor_batch_extent(weights_ty),
+                span,
+                "tensor crux_entropia_integer weights batch differs from the logits batch",
+            );
+        }
+    }
+
+    /// The leading-axis extent of a tensor with a known rank, as an interned
+    /// index expression. `None` for an unknown shape or a rank-zero tensor.
+    fn tensor_batch_extent(&self, ty: MirType) -> Option<radix_types::IndexId> {
+        let Type::Tensor(_, shape) = self.type_kind(ty) else {
+            return None;
+        };
+        match self.context.types.get_index(*shape) {
+            IndexExpr::Tuple(dims) => dims.first().copied(),
+            IndexExpr::Infer(_) | IndexExpr::Unspecified => None,
+            // A rank-one shape is its own single extent.
+            _ => Some(*shape),
+        }
+    }
+
+    /// Require two batch extents to agree when both are known. Literal extents
+    /// compare by value; symbolic extents compare as interned expressions.
+    fn require_agreeing_batch(
+        &mut self,
+        expected: Option<radix_types::IndexId>,
+        actual: Option<radix_types::IndexId>,
+        span: Span,
+        message: &'static str,
+    ) {
+        let (Some(expected), Some(actual)) = (expected, actual) else {
+            return;
+        };
+        let literal = |dim: radix_types::IndexId| {
+            radix_types::evaluate_index_dimension(dim, &self.context.types)
+                .ok()
+                .flatten()
+        };
+        let agrees = match (literal(expected), literal(actual)) {
+            (Some(expected), Some(actual)) => expected == actual,
+            _ => self.context.types.index_equals(expected, actual),
+        };
+        if !agrees {
+            self.error(span, message);
+        }
+    }
+
     fn validate_tensor_ids_operand(
         &mut self,
         ids_ty: MirType,

@@ -8300,10 +8300,6 @@ help = "請使用整數字面值或該類別的大小參數"
 message = "無界範圍不能以 `-∞` 結束"
 help = "使用有限終點或以 `∞` 結束的升序範圍"
 
-[diagnostics.E1841]
-message = "尚未實作整數目標 cross_entropy 的降階"
-help = "請改用稠密數值目標張量"
-
 [diagnostics.E1842]
 message = "欄位映射暫不支援多個來源"
 help = "使用單一來源"

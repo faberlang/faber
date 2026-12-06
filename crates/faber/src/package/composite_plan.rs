@@ -1367,6 +1367,7 @@ fn plan_spelling(plan: &CollectionKernelPlan) -> &'static str {
         CollectionKernelPlan::AxisReduction(_) => "axis-reduction",
         CollectionKernelPlan::RowSoftmax(_) => "row-softmax",
         CollectionKernelPlan::CruxEntropia(_) => "crux-entropia",
+        CollectionKernelPlan::IntegerCrossEntropy(_) => "integer-cross-entropy",
         CollectionKernelPlan::LayerNormalization(_) => "layer-normalization",
         CollectionKernelPlan::Gather(_) => "gather",
         CollectionKernelPlan::ScatterAdd(_) => "scatter-add",

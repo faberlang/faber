@@ -271,3 +271,6 @@ fn axis_one_device_corpus_builds_primal_and_vjp_recipes() {
         "missing indexed recipes: {gather} {overwrite} {product} {vjp_sum}"
     );
 }
+
+#[path = "cross_entropy_integer_device_test.rs"]
+mod cross_entropy_integer_device_test;

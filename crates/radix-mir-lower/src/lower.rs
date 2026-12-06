@@ -4207,6 +4207,10 @@ mod ref_param_arg_test;
 mod return_shape_test;
 
 #[cfg(test)]
+#[path = "lower/cross_entropy_dispatch_test.rs"]
+mod cross_entropy_dispatch_test;
+
+#[cfg(test)]
 #[path = "lower/host_lane_test.rs"]
 mod host_lane_test;
 #[cfg(test)]

@@ -106,6 +106,8 @@ pub fn is_recipe_op(op: MirCollectionOp) -> bool {
             | MirCollectionOp::TensorIndexedScatter
             | MirCollectionOp::TensorCausalMaskedSoftmax
             | MirCollectionOp::TensorCruxEntropia
+            | MirCollectionOp::TensorCruxEntropiaInteger
+            | MirCollectionOp::TensorCruxEntropiaIntegerVjp
             | MirCollectionOp::TensorQuantizedMatMul
             | MirCollectionOp::TensorGroupedMatMul
             | MirCollectionOp::TensorBatchedAttention
@@ -139,6 +141,8 @@ pub fn is_transformer_recipe_op(op: MirCollectionOp) -> bool {
             // the two tensor operands' dims directly (no `CollectionOpContract`
             // variant exists for it).
             | MirCollectionOp::TensorCruxEntropia
+            | MirCollectionOp::TensorCruxEntropiaInteger
+            | MirCollectionOp::TensorCruxEntropiaIntegerVjp
             // Scatter-add resolves through typed facts like the transformer recipes.
             | MirCollectionOp::TensorScatterAdd
     )

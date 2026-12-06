@@ -10,8 +10,9 @@ use radix_kir::build::expr::{
 use radix_kir::build::{KernelBuilder, ProgramBuilder};
 use radix_kir::ir::MathFn;
 use radix_kir::{
-    Access, Determinism, FAULT_FATAL_ARITHMETIC, FAULT_FATAL_BOUNDS, KernelTier, Launch, Program,
-    ScalarType, SerialLaw, Size, SpanReason, StageSpan, Target,
+    Access, Determinism, FAULT_FATAL_ARITHMETIC, FAULT_FATAL_BOUNDS,
+    FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT, KernelTier, Launch, Program, ScalarType, SerialLaw,
+    Size, SpanReason, StageSpan, Target,
 };
 
 /// Validate supplied row weights before any logits or IDs are accessed.
@@ -274,8 +275,9 @@ fn build_fused(
     vjp: bool,
 ) -> Result<Program, LowerError> {
     use radix_kir::build::expr::div;
-    if width == 0
-        || u64::from(rows) * u64::from(width) > i64::MAX as u64
+    // Zero classes do not refuse here: every active row's ID is then out of
+    // range, and all-zero weights report a zero total before any ID is read.
+    if u64::from(rows) * u64::from(width) > i64::MAX as u64
         || target.max_grid[0] < 1
         || target.max_workgroup < 1
         || !matches!(id_type, ScalarType::I32 | ScalarType::U32)
@@ -362,11 +364,13 @@ fn build_fused(
         );
     });
     k.if_else(
-        or(
-            ne(bad_weight.get(), lit_u32(0)),
-            eq(total.get(), lit_f32(0.0)),
-        ),
+        ne(bad_weight.get(), lit_u32(0)),
         |k| k.fault(FAULT_FATAL_ARITHMETIC, None),
+        |_| {},
+    );
+    k.if_else(
+        eq(total.get(), lit_f32(0.0)),
+        |k| k.fault(FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT, None),
         |k| {
             let loss = k.var(ScalarType::F32, lit_f32(0.0));
             k.for_range(lit_u32(0), lit_u32(rows), Size::lit(1), |k, row| {

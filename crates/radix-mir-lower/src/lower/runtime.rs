@@ -1740,6 +1740,12 @@ impl FunctionBuilder<'_> {
             other => self.lookup_method_for_payload(other, method_name, args.len())?,
         };
         let op = radix_intrinsics::mir_collection_op(entry)?;
+        if matches!(
+            op,
+            MirCollectionOp::TensorCruxEntropia | MirCollectionOp::TensorCruxEntropiaInteger
+        ) {
+            return radix_intrinsics::cross_entropy_mir_op(self.types, args.first()?.expr.ty?, args.len());
+        }
         Some(op)
     }
 

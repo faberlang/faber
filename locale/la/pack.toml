@@ -328,7 +328,7 @@ meus = "meus"
 tuus = "tuus"
 
 [intrinsics]
-# The cross-entropy stem is shared with English, including the reserved ID form.
+# The cross-entropy stem is shared with English, including the integer-target overload.
 cross_entropy = "cross_entropy"
 argsort = "argsort"
 topk = "topk"
@@ -8109,10 +8109,6 @@ help = "numero integro vel parametro magnitudinis eiusdem generis utere"
 [diagnostics.E1840]
 message = "intervallum infinitum termino `-∞` finiri non potest"
 help = "adhibe finem finitum vel intervallum ascendens quod in `∞` terminatur"
-
-[diagnostics.E1841]
-message = "demissio crux_entropiae destinatarum integrorum nondum implementata est"
-help = "amissio crux_entropiae ID integrorum nondum demittitur; pro nunc tensorem destinatum arithmeticum densum traice"
 
 [diagnostics.E1842]
 message = "mapa agrorum nondum plures fontes admittit"

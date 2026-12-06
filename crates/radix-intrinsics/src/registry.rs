@@ -2025,8 +2025,10 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         NumericInner,
         collection TensorCruxEntropia
     ),
-    // This arity is typechecked as the integer-ID overload. It remains
-    // refused until the distinct fused operation is connected end to end.
+    // Both arities typecheck the integer-ID overload (`i32`/`u32` class IDs,
+    // optional row weights) into the distinct fused primal; the one-argument
+    // entry keeps dense dispatch for a floating peer, selected by the resolved
+    // argument type during AIR or MIR lowering.
     intrinsic!(
         Tensor,
         "cross_entropy",
@@ -2036,7 +2038,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             IntrinsicParamKind::TensorPeer
         ],
         NumericInner,
-        CodegenOnly
+        collection TensorCruxEntropiaInteger
     ),
     MethodIntrinsic {
         receiver: IntrinsicReceiver::Tensor,

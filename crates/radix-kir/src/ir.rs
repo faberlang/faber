@@ -971,6 +971,9 @@ pub const FAULT_FATAL_GATHER_BOUNDS: u32 = 0x8000_0003;
 /// decoded as an `i32` so negative ids retain their signed value.
 pub const FAULT_FATAL_GATHER_SIGNED_BOUNDS: u32 = 0x8000_0004;
 
+/// Integer cross-entropy has no active row (its weight total is zero).
+pub const FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT: u32 = 0x8000_0005;
+
 /// A device fault. `Fault` is a thread exit: on a GPU a compare-exchange loop
 /// on the fault record, where the lowest faulting lane wins, and on Cranelift
 /// the CPU status record. The record's layout is [`crate::fault_record_layout`].

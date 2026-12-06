@@ -707,6 +707,15 @@ pub enum MirCollectionOp {
     /// `-sum(target * ((logit - row_max) - ln(sum(exp(logit - row_max)))))`
     /// by batch rows, without an epsilon bias.
     TensorCruxEntropia,
+    /// Integer-target cross-entropy loss: operands `[logits, ids]` or
+    /// `[logits, ids, weights]` yield a scalar loss. `ids` is a rank-one
+    /// `i32`/`u32` class-ID tensor whose length is the logits batch; the optional
+    /// rank-one `weights` hold one row weight per batch row. No dense target
+    /// is materialized: the loss is the weighted mean of
+    /// `logsumexp(logits_b) - logits[b, id_b]` over rows of positive weight.
+    TensorCruxEntropiaInteger,
+    /// Logits-only VJP of integer cross-entropy, with a trailing scalar upstream.
+    TensorCruxEntropiaIntegerVjp,
     /// Number of nonzero entries in a sparse tensor; the runner counts nonzero logical
     /// cells in its dense backing representation, not separately stored sparse metadata.
     SparseNonzeroCount,

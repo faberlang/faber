@@ -87,7 +87,7 @@ macro_rules! define_diagnostic_registry {
 /// Codes whose diagnostic was removed. Retired codes are never reused.
 pub const RETIRED_DIAGNOSTIC_CODES: &[&str] = &[
     "E0627", "E0990", "E1130", "E1131", "E1132", "E1158", "E1296", "E1309", "E1311", "E1312",
-    "E1313", "E1718",
+    "E1313", "E1718", "E1841",
 ];
 
 /// Declarative deprecation schedules anchored to active [`DiagnosticId`] entries.
@@ -2020,7 +2020,6 @@ define_diagnostic_registry! {
     (MapFieldsLoweringNotYet, "E1838", Error),
     (AssocSizeSupplyInvalid, "E1839", Error),
     (UnboundedRangeDescendingEndRetired, "E1840", Error),
-    (TensorCrossEntropyIntegerLoweringNotYet, "E1841", Error),
     (MapFieldsMultipleSources, "E1842", Error),
     (MapFieldsRequiresSingleBinder, "E1843", Error),
     (MapFieldsCoordinatesUnsupported, "E1844", Error),

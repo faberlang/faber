@@ -777,6 +777,51 @@ impl CollectionKernelPlan {
                     },
                 ))
             }
+            MirCollectionOp::TensorCruxEntropiaInteger
+            | MirCollectionOp::TensorCruxEntropiaIntegerVjp => {
+                let (dims, _) = transformer_recipe_shape(function, validation, op)?;
+                let [rows, width] = *dims.as_slice() else {
+                    return None;
+                };
+                let vjp = op == MirCollectionOp::TensorCruxEntropiaIntegerVjp;
+                let args = transformer_statement_args(function, op)?;
+                let ids_ty = radix_mir::local_ty::operand_ty(function, &args[1])?;
+                let (_, ids_ty) = validation.types.peel_access_marker(ids_ty.semantic_id());
+                let radix_types::Type::Tensor(element, _) = validation.types.get(ids_ty) else {
+                    return None;
+                };
+                let ids = match validation
+                    .types
+                    .get(validation.types.peel_access_marker(*element).1)
+                {
+                    radix_types::Type::SizedNumeric(
+                        radix_types::Primitive::Int,
+                        radix_types::NumericWidth::I32,
+                    ) => radix_kir::ScalarType::I32,
+                    radix_types::Type::SizedNumeric(
+                        radix_types::Primitive::Int,
+                        radix_types::NumericWidth::U32,
+                    ) => radix_kir::ScalarType::U32,
+                    _ => return None,
+                };
+                let count = rows.checked_mul(width)?;
+                if !signature_matches_transformer_counts(
+                    signature,
+                    count,
+                    if vjp { count } else { 1 },
+                ) {
+                    return None;
+                }
+                Some(CollectionKernelPlan::IntegerCrossEntropy(
+                    super::IntegerCrossEntropyPlan {
+                        rows: u32::try_from(rows).ok()?,
+                        width: u32::try_from(width).ok()?,
+                        ids,
+                        weighted: args.len() == 3 + usize::from(vjp),
+                        vjp,
+                    },
+                ))
+            }
             MirCollectionOp::TensorCruxEntropia => {
                 // Cross-entropy plans only over literal extents: the row-loss
                 // partials buffer is sized from the rows, and a run-time
@@ -852,7 +897,8 @@ impl CollectionKernelPlan {
             CollectionKernelPlan::RowSoftmax(plan) => validate_row_softmax_plan(plan),
             // Cross-entropy's extents, shape equality, and epsilon were all checked during
             // construction; no retained fact is rechecked here.
-            CollectionKernelPlan::CruxEntropia(_) => Ok(()),
+            CollectionKernelPlan::CruxEntropia(_)
+            | CollectionKernelPlan::IntegerCrossEntropy(_) => Ok(()),
             // These plans retain extent floors, not all source operands. Validation
             // cannot repeat the axis, epsilon, affine, or table-compatibility checks.
             CollectionKernelPlan::Gather(plan) => validate_gather_plan(plan),

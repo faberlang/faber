@@ -8300,10 +8300,6 @@ help = "dùng số nguyên literal hoặc tham số kích thước của lớp"
 message = "khoảng không giới hạn không thể kết thúc tại `-∞`"
 help = "dùng điểm cuối hữu hạn hoặc khoảng tăng kết thúc tại `∞`"
 
-[diagnostics.E1841]
-message = "chưa triển khai hạ cấp cross_entropy với đích số nguyên"
-help = "hãy dùng tensor đích số dày đặc thay thế"
-
 [diagnostics.E1842]
 message = "ánh xạ trường chưa hỗ trợ nhiều nguồn"
 help = "dùng một nguồn duy nhất"

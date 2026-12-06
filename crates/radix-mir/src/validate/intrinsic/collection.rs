@@ -168,6 +168,9 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         // Dense gather is [table, ids]; packed gather may add a GGML type-ID constant.
         // This arity allowance does not validate that constant's packing format.
         MirCollectionOp::TensorGather => CollectionArity::Or(2, 3),
+        // Integer-target cross-entropy is [logits, ids] or [logits, ids, weights].
+        MirCollectionOp::TensorCruxEntropiaInteger => CollectionArity::Or(2, 3),
+        MirCollectionOp::TensorCruxEntropiaIntegerVjp => CollectionArity::Or(3, 4),
         // A padded bounded-list snapshot adds fill after [seed, flat, shape]; the
         // unpadded form has no fill operand.
         MirCollectionOp::TensorFromFlat | MirCollectionOp::TensorSlice => CollectionArity::Or(3, 4),
@@ -460,6 +463,10 @@ impl Validator<'_, '_> {
             }
             MirCollectionOp::TensorCruxEntropia => {
                 self.validate_tensor_cross_entropy(first_arg_ty, call, span);
+            }
+            MirCollectionOp::TensorCruxEntropiaInteger
+            | MirCollectionOp::TensorCruxEntropiaIntegerVjp => {
+                self.validate_tensor_cross_entropy_integer(scope, first_arg_ty, call, span);
             }
             MirCollectionOp::TensorLayerNorm => {
                 self.validate_tensor_layernorm(scope, first_arg_ty, call, span);

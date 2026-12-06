@@ -82,6 +82,10 @@ pub enum RecipeKind {
     /// Cross-entropy recipe: stable row-loss partials reduced across rows to
     /// one scalar.
     CruxEntropia,
+    /// Fused integer-target scalar loss.
+    IntegerCrossEntropy,
+    /// Fused integer-target logits cotangent.
+    IntegerCrossEntropyVjp,
     /// Packed quantized GEMM recipe.
     QuantizedMatMul,
     /// Grouped packed GEMM recipe.
@@ -138,6 +142,10 @@ impl RecipeKind {
             CollectionKernelPlan::Rope(_) => Self::Rope,
             CollectionKernelPlan::CausalMaskedSoftmax(_) => Self::CausalMaskedSoftmax,
             CollectionKernelPlan::CruxEntropia(_) => Self::CruxEntropia,
+            CollectionKernelPlan::IntegerCrossEntropy(plan) if plan.vjp => {
+                Self::IntegerCrossEntropyVjp
+            }
+            CollectionKernelPlan::IntegerCrossEntropy(_) => Self::IntegerCrossEntropy,
             CollectionKernelPlan::QuantizedMatMul(_) => Self::QuantizedMatMul,
             CollectionKernelPlan::GroupedMatMul(_) => Self::GroupedMatMul,
             CollectionKernelPlan::BatchedAttention(_) => Self::BatchedAttention,
@@ -1709,6 +1717,9 @@ fn bind_dimensions(plan: &CollectionKernelPlan, output_extent: u64) -> (Vec<u64>
         CollectionKernelPlan::CausalMaskedSoftmax(plan) => {
             (vec![plan.rows, plan.cols], BindLayout::RowMajor)
         }
+        CollectionKernelPlan::IntegerCrossEntropy(plan) if plan.vjp => {
+            (vec![u64::from(plan.rows), u64::from(plan.width)], BindLayout::RowMajor)
+        }
         CollectionKernelPlan::TiledMatMul(plan) => (vec![plan.m, plan.n], BindLayout::RowMajor),
         CollectionKernelPlan::QuantizedMatMul(plan) => (vec![plan.m, plan.n], BindLayout::RowMajor),
         CollectionKernelPlan::GroupedMatMul(plan) => {
@@ -1745,6 +1756,7 @@ fn bind_dimensions(plan: &CollectionKernelPlan, output_extent: u64) -> (Vec<u64>
         // Cross-entropy writes the one scalar the cross-row reduction
         // produced: a flat one-element bind.
         | CollectionKernelPlan::CruxEntropia(_)
+        | CollectionKernelPlan::IntegerCrossEntropy(_)
         | CollectionKernelPlan::LaneGrid { .. }
         | CollectionKernelPlan::SingleLane
         | CollectionKernelPlan::GridReduce { .. }
@@ -2131,6 +2143,7 @@ pub(super) fn plan_shared_memory_bytes(plan: &CollectionKernelPlan) -> u64 {
         // Cross-entropy is a serial row-loss pass plus a cross-row
         // reduction, with no shared-memory layout of its own.
         | CollectionKernelPlan::CruxEntropia(_)
+        | CollectionKernelPlan::IntegerCrossEntropy(_)
         | CollectionKernelPlan::QuantizedMatMul(_)
         | CollectionKernelPlan::GroupedMatMul(_)
         | CollectionKernelPlan::BatchedAttention(_)

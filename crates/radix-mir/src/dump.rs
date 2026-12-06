@@ -978,6 +978,8 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::TensorRelu => "tensor_relu",
         MirCollectionOp::TensorSoftmax => "softmax",
         MirCollectionOp::TensorCruxEntropia => "tensor_crux_entropia",
+        MirCollectionOp::TensorCruxEntropiaInteger => "tensor_crux_entropia_integer",
+        MirCollectionOp::TensorCruxEntropiaIntegerVjp => "tensor_crux_entropia_integer_vjp",
         MirCollectionOp::TensorTranspose => "tensor_transpose",
         MirCollectionOp::SparseNonzeroCount => "sparse_nonzero_count",
         MirCollectionOp::SparseDensify => "sparse_densify",

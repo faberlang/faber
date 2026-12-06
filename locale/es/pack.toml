@@ -8265,10 +8265,6 @@ help = "usa un entero literal o un parámetro de tamaño de la clase"
 message = "un rango ilimitado no puede terminar en `-∞`"
 help = "usa un extremo finito o un rango ascendente que termine en `∞`"
 
-[diagnostics.E1841]
-message = "la reducción de cross_entropy con objetivos enteros aún no está implementada"
-help = "usa en su lugar un tensor denso de objetivos numéricos"
-
 [diagnostics.E1842]
 message = "el mapeo de campos aún no admite varias fuentes"
 help = "usa una sola fuente"

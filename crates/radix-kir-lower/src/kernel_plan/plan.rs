@@ -105,6 +105,8 @@ pub enum CollectionKernelPlan {
     /// Categorical cross-entropy: stable per-row loss partials over equal-shaped rank-1/rank-2
     /// logits and targets, reduced across rows to one scalar; see [`CruxEntropiaPlan`].
     CruxEntropia(CruxEntropiaPlan),
+    /// Fused integer-target loss or logits-only cotangent.
+    IntegerCrossEntropy(IntegerCrossEntropyPlan),
     /// Matrix contraction with block-local packed-weight dequantization and f32 accumulation. The
     /// admission path maps F32 weights to [`Self::TiledMatMul`] instead; see
     /// [`QuantizedMatMulPlan`].
@@ -395,6 +397,16 @@ pub struct CruxEntropiaPlan {
     pub dims: RowOpDims,
     /// The recipe's epsilon, a positive literal in the receiver's precision.
     pub epsilon: PlanEpsilon,
+}
+
+/// Static dimensions and operand layout for the fused integer-target recipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegerCrossEntropyPlan {
+    pub rows: u32,
+    pub width: u32,
+    pub ids: radix_kir::ScalarType,
+    pub weighted: bool,
+    pub vjp: bool,
 }
 
 /// Selection along an axis of a table flattened as `[outer, table_rows, table_cols]`.

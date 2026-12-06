@@ -1596,10 +1596,44 @@ fn cross_entropy_arity_lookup_keeps_dense_and_weighted_rows_separate() {
         Some(MirCollectionOp::TensorCruxEntropia)
     );
     let weighted = lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 2).unwrap();
-    assert_eq!(mir_collection_op(weighted), None);
+    assert_eq!(
+        mir_collection_op(weighted),
+        Some(MirCollectionOp::TensorCruxEntropiaInteger)
+    );
     assert!(lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 0).is_none());
     assert!(lookup_method(IntrinsicReceiver::Tensor, "cross_entropy", 3).is_none());
     assert!(lookup_method(IntrinsicReceiver::List, "cross_entropy", 2).is_none());
+}
+
+#[test]
+fn cross_entropy_resolves_with_checked_target_type() {
+    use super::cross_entropy_mir_op;
+    use radix_types::{AccessMarker, NumericWidth, TypeTable};
+
+    let mut types = TypeTable::new();
+    let rows = types.intern_index(IndexExpr::Literal(2));
+    let cols = types.intern_index(IndexExpr::Literal(3));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![rows, cols]));
+    let float = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let dense = types.intern(Type::Tensor(float, shape));
+    assert_eq!(
+        cross_entropy_mir_op(&types, dense, 1),
+        Some(MirCollectionOp::TensorCruxEntropia)
+    );
+    assert_eq!(cross_entropy_mir_op(&types, dense, 2), None);
+    for width in [NumericWidth::I32, NumericWidth::U32] {
+        let element = types.sized_numeric(Primitive::Int, width);
+        let ids = types.intern(Type::Tensor(element, rows));
+        let borrowed = types.access_marker(AccessMarker::Ref, ids);
+        for arity in [1, 2] {
+            assert_eq!(
+                cross_entropy_mir_op(&types, borrowed, arity),
+                Some(MirCollectionOp::TensorCruxEntropiaInteger)
+            );
+        }
+        assert_eq!(cross_entropy_mir_op(&types, borrowed, 0), None);
+        assert_eq!(cross_entropy_mir_op(&types, borrowed, 3), None);
+    }
 }
 
 #[test]

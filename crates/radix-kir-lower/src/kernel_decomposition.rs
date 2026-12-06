@@ -484,6 +484,15 @@ fn is_row_recipe(op: radix_mir::MirCollectionOp) -> bool {
     )
 }
 
+fn is_isolated_recipe(op: radix_mir::MirCollectionOp) -> bool {
+    crate::indexed::is_indexed_op(op)
+        || matches!(
+            op,
+            radix_mir::MirCollectionOp::TensorCruxEntropiaInteger
+                | radix_mir::MirCollectionOp::TensorCruxEntropiaIntegerVjp
+        )
+}
+
 /// A statement that only moves a value (an operand into a place): it carries no computation, so
 /// it stays with the group it is in.
 fn is_plain_move(statement: &MirStatement) -> bool {
@@ -1006,7 +1015,7 @@ pub fn decompose_kernel_function_split(
                     || !current_lineage.is_empty()
                     || row_stages_prefix
                     || indexed_rows_stage_prefix
-                    || (crate::indexed::is_indexed_op(op) && group_computes(&current))
+                    || (is_isolated_recipe(op) && group_computes(&current))
                     || (split_recipes
                         && group_computes(&current)
                         && matches!(
@@ -1067,7 +1076,7 @@ pub fn decompose_kernel_function_split(
             )
         });
         let isolated_group =
-            permute_group || group_recipe(&current).is_some_and(crate::indexed::is_indexed_op);
+            permute_group || group_recipe(&current).is_some_and(is_isolated_recipe);
         let forwards_current = if let MirStatementKind::Assign { place, value } = &statement.kind {
             let source = match &value.kind {
                 MirValueKind::Operand(MirOperand::Place(source))

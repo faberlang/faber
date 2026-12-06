@@ -1014,7 +1014,15 @@ pub fn transformer_shape_signature(
             "transformer recipe {op:?} operand has no local type"
         ))
     })?;
-    let input_count = if matches!(
+    let integer_cross_entropy = matches!(
+        op,
+        MirCollectionOp::TensorCruxEntropiaInteger | MirCollectionOp::TensorCruxEntropiaIntegerVjp
+    );
+    let input_count = if integer_cross_entropy {
+        dims[0].checked_mul(dims[1]).ok_or_else(|| {
+            PlanMappingError::mapping("integer cross-entropy element count overflows")
+        })?
+    } else if matches!(
         op,
         MirCollectionOp::TensorGather | MirCollectionOp::TensorIndexedGather
     ) {
@@ -1026,7 +1034,10 @@ pub fn transformer_shape_signature(
     } else {
         literal_dim_product(&dims)?
     };
-    let output_count = if op == MirCollectionOp::TensorCruxEntropia {
+    let output_count = if matches!(
+        op,
+        MirCollectionOp::TensorCruxEntropia | MirCollectionOp::TensorCruxEntropiaInteger
+    ) {
         1
     } else if op == MirCollectionOp::TensorSumAxis {
         let reduced_dims = dims
@@ -1067,6 +1078,36 @@ pub fn transformer_shape_signature(
     };
     signature.input.source_local = Some(operand_local);
     signature.output.source_local = recipe_destination_local_for(function, op);
+    if integer_cross_entropy {
+        let (call, _) = first_collection_call(function, |found| found == op)
+            .ok_or_else(|| PlanMappingError::mapping("missing integer cross-entropy call"))?;
+        let output_element = if op == MirCollectionOp::TensorCruxEntropiaIntegerVjp {
+            tensor_element_ty(call.return_ty, validation)?
+        } else {
+            call.return_ty
+        };
+        signature.output.element_ty = output_element;
+        for (index, arg) in call.args.iter().enumerate().skip(1) {
+            let local = radix_mir::read_analysis::operand_local(arg).ok_or_else(|| {
+                PlanMappingError::mapping("integer cross-entropy operand has no local")
+            })?;
+            let ty = function_local_ty(function, local)?;
+            let upstream =
+                op == MirCollectionOp::TensorCruxEntropiaIntegerVjp && index + 1 == call.args.len();
+            let (element, count) = if upstream {
+                (ty, 1)
+            } else {
+                (tensor_element_ty(ty, validation)?, dims[0])
+            };
+            signature.extra_inputs.push(storage_input_with_local(
+                index as u32,
+                element,
+                count,
+                local,
+            ));
+        }
+        signature.output.binding = call.args.len() as u32;
+    }
     // Gamma and any local epsilon are data resources, not constants embedded in a plan.
     // Their stable ordering must agree with recipe lookup before generic data flow is added.
     if op == MirCollectionOp::TensorRmsNorm {
@@ -2121,6 +2162,17 @@ pub fn transformer_subchain_signature_for_emission_with_source(
         };
         signature.input.source_local = Some(input);
         bound.push(input);
+    }
+    if matches!(
+        op,
+        MirCollectionOp::TensorCruxEntropiaInteger | MirCollectionOp::TensorCruxEntropiaIntegerVjp
+    ) {
+        bound.extend(
+            signature
+                .extra_inputs
+                .iter()
+                .filter_map(|resource| resource.source_local),
+        );
     }
     // The base recipe already owns the ID-vector slot. Record its local identity and
     // exclude it from generic data-flow discovery to avoid a second buffer for one input.

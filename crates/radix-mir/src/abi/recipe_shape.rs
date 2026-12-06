@@ -137,6 +137,28 @@ pub fn transformer_recipe_shape(
             }
             Some((dims, (rank - 1) as u64))
         }
+        MirCollectionOp::TensorCruxEntropiaInteger
+        | MirCollectionOp::TensorCruxEntropiaIntegerVjp => {
+            let args = transformer_statement_args(function, op)?;
+            let vjp = op == MirCollectionOp::TensorCruxEntropiaIntegerVjp;
+            let tensor_args = args.get(..args.len().checked_sub(usize::from(vjp))?)?;
+            if !matches!(tensor_args.len(), 2 | 3) {
+                return None;
+            }
+            let dims = transformer_operand_dims(function, &tensor_args[0], validation)?;
+            let [batch, _classes] = *dims.as_slice() else {
+                return None;
+            };
+            // Zero classes and an empty batch both reach the kernel's faults:
+            // an empty batch has a zero total weight, and with no classes every
+            // active row's ID is out of range.
+            for operand in &tensor_args[1..] {
+                if transformer_operand_dims(function, operand, validation)? != [batch] {
+                    return None;
+                }
+            }
+            Some((dims, 1))
+        }
         MirCollectionOp::TensorGather => {
             // The row-gather table is a rank-2 `[V, D]` tensor; the
             // id count resolves separately from the return-type dims (the

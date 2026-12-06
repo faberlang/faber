@@ -452,6 +452,26 @@ pub fn mir_collection_op(entry: &MethodIntrinsic) -> Option<MirCollectionOp> {
     }
 }
 
+/// Resolve a checked tensor `cross_entropy` call from its arity and target type.
+/// The semantic checker owns rank, extent and element checks. This classification
+/// peels aliases and borrow markers before distinguishing IDs from a dense peer.
+pub fn cross_entropy_mir_op(
+    types: &TypeTable,
+    target: TypeId,
+    arity: usize,
+) -> Option<MirCollectionOp> {
+    use radix_types::NumericWidth;
+    let target = types.peel_access_marker(target).1;
+    let ids = matches!(types.get(target), Type::Tensor(element, _)
+        if matches!(types.get(types.peel_access_marker(*element).1),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32)));
+    match (arity, ids) {
+        (1 | 2, true) => Some(MirCollectionOp::TensorCruxEntropiaInteger),
+        (1, false) => Some(MirCollectionOp::TensorCruxEntropia),
+        _ => None,
+    }
+}
+
 /// Extract a row's direct MIR atomic operation, or `None` for all other classifications.
 ///
 /// The operation is copied from the supplied row without checking catalog membership,

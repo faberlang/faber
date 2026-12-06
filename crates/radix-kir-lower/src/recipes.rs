@@ -31,6 +31,10 @@ pub enum Recipe {
     Indexed,
     /// Isolated cross-entropy ([`CruxRowsSpec`](crate::crux_rows::CruxRowsSpec)).
     CruxRows,
+    /// Fused integer-target cross-entropy, without a dense target.
+    IntegerCrossEntropy,
+    /// Fused logits-only cotangent of integer-target cross-entropy.
+    IntegerCrossEntropyVjp,
     /// Direct and shared-input GEMV ([`GemvSpec`](crate::gemv::GemvSpec)).
     Gemv,
     /// Matrix products ([`ProductSpec`](crate::product::ProductSpec)): the
@@ -74,6 +78,10 @@ pub fn recipe_of_plan(plan: &CollectionKernelPlan) -> Result<Recipe, LowerError>
         CollectionKernelPlan::ScatterAdd(_) => Recipe::ScatterAdd,
         CollectionKernelPlan::Indexed(_) => Recipe::Indexed,
         CollectionKernelPlan::CruxEntropia(_) => Recipe::CruxRows,
+        CollectionKernelPlan::IntegerCrossEntropy(plan) if plan.vjp => {
+            Recipe::IntegerCrossEntropyVjp
+        }
+        CollectionKernelPlan::IntegerCrossEntropy(_) => Recipe::IntegerCrossEntropy,
         CollectionKernelPlan::SharedInputGemv(_) => Recipe::Gemv,
         CollectionKernelPlan::TiledMatMul(mm) if crate::gemv_recipe::admit_plan(mm).is_ok() => {
             Recipe::Gemv
@@ -119,6 +127,8 @@ pub fn recipe_name(plan: &CollectionKernelPlan) -> &'static str {
         CollectionKernelPlan::Rope(_) => "rope",
         CollectionKernelPlan::CausalMaskedSoftmax(_) => "causal masked softmax",
         CollectionKernelPlan::CruxEntropia(_) => "crux entropia",
+        CollectionKernelPlan::IntegerCrossEntropy(plan) if plan.vjp => "integer cross-entropy VJP",
+        CollectionKernelPlan::IntegerCrossEntropy(_) => "integer cross-entropy",
         CollectionKernelPlan::QuantizedMatMul(_) => "quantized matmul",
         CollectionKernelPlan::GroupedMatMul(_) => "grouped matmul",
         CollectionKernelPlan::ScatterAdd(_) => "scatter add",

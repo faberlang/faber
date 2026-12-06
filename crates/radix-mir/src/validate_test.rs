@@ -170,6 +170,10 @@ mod validate_operand_test;
 mod validate_call_test;
 
 #[cfg(test)]
+#[path = "validate_cross_entropy_integer_test.rs"]
+mod validate_cross_entropy_integer_test;
+
+#[cfg(test)]
 #[path = "validate_intrinsic_test.rs"]
 mod validate_intrinsic_test;
 

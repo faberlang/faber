@@ -1418,6 +1418,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirCollectionOp::TensorRelu => self.tensor_relu(args, span),
             MirCollectionOp::TensorSoftmax => self.tensor_softmax(args, span),
             MirCollectionOp::TensorCruxEntropia => self.tensor_crux_entropia(args, span),
+            // The integer-target overload has no interpreter reference yet; it
+            // fails closed rather than emulating a dense target.
+            MirCollectionOp::TensorCruxEntropiaInteger
+            | MirCollectionOp::TensorCruxEntropiaIntegerVjp => Err(RunnerError::internal(
+                span,
+                "tensor crux_entropia_integer is not interpreted",
+            )),
             MirCollectionOp::TensorTranspose => self.tensor_transpose(args, span),
             MirCollectionOp::SparseGet => self.sparse_get(args, span),
             MirCollectionOp::SparseSet => self.sparse_set(args, span),

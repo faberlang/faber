@@ -294,29 +294,26 @@ fn computed_scalar_tensor_index_read_and_write() {
 }
 
 #[test]
-fn integer_target_cross_entropy_is_refused_with_its_own_issue() {
+fn integer_target_cross_entropy_typechecks_into_the_integer_overload() {
     // The ruled integer-target overload passes class IDs as a rank-one
-    // i32/u32 tensor. The dense peer row must keep rejecting it, and the
-    // recognized spelling answers with the overload's dedicated refusal
-    // instead of the generic peer mismatch.
-    rejects_with_id(
-        r"functio amittit(tf32[2, 3] logits, tensor<i32, [2]> ids) → f32 {
+    // i32/u32 tensor. The dense peer row must keep rejecting it, so the
+    // recognized spelling is checked by the overload's own rules and
+    // accepted; the dense peer mismatch must not fire for it.
+    for ids in ["tensor<i32, [2]>", "tensor<u32, [2]>"] {
+        let source = format!(
+            "functio amittit(tf32[2, 3] logits, {ids} ids) → f32 {{
     redde logits.cross_entropy(ids)
-}
-incipit {}",
-        radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
-    );
-}
-
-#[test]
-fn u32_integer_target_cross_entropy_is_refused_with_its_own_issue() {
-    rejects_with_id(
-        r"functio amittit(tf32[2, 3] logits, tensor<u32, [2]> ids) → f32 {
-    redde logits.cross_entropy(ids)
-}
-incipit {}",
-        radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
-    );
+}}
+incipit {{}}"
+        );
+        crate::test_support::assert_accepts_la(&source);
+        let result = crate::test_support::analyze_source_la(&source);
+        assert!(
+            result.diagnostics.iter().all(|d| !d.hard_error),
+            "{ids}: {:?}",
+            result.diagnostics
+        );
+    }
 }
 
 #[test]
@@ -406,26 +403,14 @@ fn integer_cross_entropy_symbolic_batch_agreement_has_no_shape_diagnostic() {
 incipit {}",
     );
     assert!(
-        result.diagnostics.iter().any(|error| error.diagnostic_id
-            == Some(radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet)),
-        "{:?}",
-        result.diagnostics
-    );
-    assert!(
-        !result.diagnostics.iter().any(|error| matches!(
-            error.diagnostic_id,
-            Some(
-                radix_diagnostics::DiagnosticId::IncompatibleTensorIndex
-                    | radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch
-            )
-        )),
+        result.diagnostics.iter().all(|error| !error.hard_error),
         "{:?}",
         result.diagnostics
     );
 }
 
 #[test]
-fn weighted_integer_cross_entropy_checks_weights_and_keeps_refusal() {
+fn weighted_integer_cross_entropy_checks_weights() {
     use radix_diagnostics::DiagnosticId;
     let valid = crate::test_support::analyze_source_la(
         r"functio amittit(tf32[2, 4] logits, tensor<u32, [2]> ids, tf32[2] weights) → f32 {
@@ -433,7 +418,11 @@ fn weighted_integer_cross_entropy_checks_weights_and_keeps_refusal() {
 }
 incipit {}",
     );
-    assert!(valid.diagnostics.iter().any(|d| d.diagnostic_id == Some(DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet)), "{:?}", valid.diagnostics);
+    assert!(
+        valid.diagnostics.iter().all(|d| !d.hard_error),
+        "{:?}",
+        valid.diagnostics
+    );
     assert!(
         !valid.diagnostics.iter().any(|d| matches!(
             d.diagnostic_id,
@@ -520,15 +509,8 @@ functio generica<magnitudo B>(tf32[B, 4] logits, tensor<i32, [B]> ids, tf32[B] w
 }
 incipit {}",
     );
-    assert_eq!(
-        result
-            .diagnostics
-            .iter()
-            .filter(
-                |d| d.diagnostic_id == Some(DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet)
-            )
-            .count(),
-        2,
+    assert!(
+        result.diagnostics.iter().all(|d| !d.hard_error),
         "{:?}",
         result.diagnostics
     );
@@ -567,12 +549,6 @@ main {}",
         "{:?}",
         result.diagnostics
     );
-    assert!(
-        result.diagnostics.iter().any(|d| d.diagnostic_id
-            == Some(radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet)),
-        "{:?}",
-        result.diagnostics
-    );
 }
 
 #[test]
@@ -589,10 +565,7 @@ fn integer_cross_entropy_borrowed_ids_check_batch_without_weights() {
 main {}",
         config,
     );
-    for id in [
-        radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
-        radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
-    ] {
+    for id in [radix_diagnostics::DiagnosticId::IncompatibleTensorIndex] {
         assert!(
             result
                 .diagnostics
@@ -620,10 +593,7 @@ fn loss(ref tf32[2, 4] logits, ref Ids<size 2> ids, ref Weights<size 3> weights)
 main {}",
         config,
     );
-    for id in [
-        radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
-        radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
-    ] {
+    for id in [radix_diagnostics::DiagnosticId::IncompatibleTensorIndex] {
         assert!(
             result
                 .diagnostics
@@ -653,10 +623,7 @@ fn integer_cross_entropy_borrowed_applied_logits_alias_dispatches() {
              return {call}\n}}\nmain {{}}"
         );
         let result = crate::test_support::analyze_source_with_config(&source, config);
-        for id in [
-            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
-            radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
-        ] {
+        for id in [radix_diagnostics::DiagnosticId::IncompatibleTensorIndex] {
             assert!(
                 result
                     .diagnostics
@@ -781,10 +748,6 @@ incipit {}";
     rejects_with_id(
         source,
         radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
-    );
-    rejects_with_id(
-        source,
-        radix_diagnostics::DiagnosticId::TensorCrossEntropyIntegerLoweringNotYet,
     );
 }
 
