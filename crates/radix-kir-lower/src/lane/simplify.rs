@@ -56,6 +56,15 @@ pub(super) fn simplify_with_rounded_reads_and_assumptions(
     rounded: &HashMap<VarId, (VarId, ScalarType)>,
     assumptions: &[Expr],
 ) -> Block {
+    let mut hoist_facts = Facts::analyze_without_checks(&body, params, launch);
+    let mut hoist_counts = HashMap::new();
+    collect_definitions(
+        &body,
+        &mut hoist_counts,
+        &mut HashMap::new(),
+        &mut HashMap::new(),
+    );
+    let body = hoist_lane_coordinates(body, &mut hoist_facts, &hoist_counts);
     let defs = definitions(&body);
     let mut counts = HashMap::new();
     let mut values = HashMap::new();
@@ -66,8 +75,16 @@ pub(super) fn simplify_with_rounded_reads_and_assumptions(
         .filter(|(var, _)| counts.get(var) == Some(&1))
         .map(|(var, shadow)| (*var, *shadow))
         .collect();
+    let mut loop_reads = HashSet::new();
+    collect_coordinate_loop_reads(&body, &mut loop_reads);
+    let keep_invariant = defs
+        .keys()
+        .filter(|var| loop_reads.contains(var))
+        .copied()
+        .collect();
     let mut subst = Subst {
         defs,
+        keep_invariant,
         memo: HashMap::new(),
         open: HashSet::new(),
         rounded,
@@ -117,6 +134,7 @@ pub(super) fn simplify_with_rounded_reads_and_assumptions(
 pub(super) fn simplify_term(body: Block, assumptions: &[Expr]) -> Block {
     let mut subst = Subst {
         defs: definitions(&body),
+        keep_invariant: HashSet::new(),
         memo: HashMap::new(),
         open: HashSet::new(),
         rounded: HashMap::new(),
@@ -227,8 +245,204 @@ fn collect_definitions(
     }
 }
 
+// Only move total, independently bounded lane expressions. In particular, do
+// not speculate loads, mutable variables, narrow arithmetic, or guarded code.
+fn total_lane_expr(expr: &Expr, facts: &mut Facts) -> bool {
+    let shape = match expr {
+        Expr::Const(Constant::Int { ty, .. }) => matches!(
+            ty,
+            ScalarType::I32 | ScalarType::U32 | ScalarType::I64 | ScalarType::U64
+        ),
+        Expr::ThreadId(_) | Expr::GroupId(_) | Expr::GroupSize(_) => true,
+        Expr::Convert {
+            value,
+            to,
+            policy: StorePolicy::Plain,
+            ..
+        } => {
+            matches!(
+                to,
+                ScalarType::I32 | ScalarType::U32 | ScalarType::I64 | ScalarType::U64
+            ) && total_lane_expr(value, facts)
+        }
+        Expr::Arith(ArithOp::Add | ArithOp::Mul, a, b) => {
+            total_lane_expr(a, facts) && total_lane_expr(b, facts)
+        }
+        Expr::Arith(ArithOp::Div | ArithOp::Rem, a, b) => {
+            matches!(b.as_ref(), Expr::Const(Constant::Int { value, .. }) if *value > 0)
+                && total_lane_expr(a, facts)
+                && total_lane_expr(b, facts)
+        }
+        _ => false,
+    };
+    shape && matches!(facts.range(expr), (Some(lo), Some(hi)) if lo >= 0 && hi <= i32::MAX as i128)
+}
+
+// Expand only dominating, immutable lane-only bindings; never speculate a load
+// or a value defined in a conditional arm.
+fn expand_lane_expr(expr: &Expr, env: &HashMap<VarId, Expr>) -> Option<Expr> {
+    // Avoid exponential expression growth through chains such as x = y + y.
+    fn consume(expr: &Expr, budget: &mut usize) -> Option<()> {
+        *budget = budget.checked_sub(1)?;
+        for child in expr.children() {
+            consume(child, budget)?;
+        }
+        Some(())
+    }
+    fn expand(expr: &Expr, env: &HashMap<VarId, Expr>, budget: &mut usize) -> Option<Expr> {
+        if let Expr::Var(var) = expr {
+            let value = env.get(var)?;
+            consume(value, budget)?;
+            return Some(value.clone());
+        }
+        *budget = budget.checked_sub(1)?;
+        match expr {
+            Expr::Const(Constant::Int { .. })
+            | Expr::ThreadId(_)
+            | Expr::GroupId(_)
+            | Expr::GroupSize(_) => Some(expr.clone()),
+            Expr::Arith(op, a, b) => Some(Expr::Arith(
+                *op,
+                Box::new(expand(a, env, budget)?),
+                Box::new(expand(b, env, budget)?),
+            )),
+            Expr::Convert {
+                value,
+                to,
+                policy,
+                rounding,
+            } => Some(Expr::Convert {
+                value: Box::new(expand(value, env, budget)?),
+                to: *to,
+                policy: policy.clone(),
+                rounding: *rounding,
+            }),
+            _ => None,
+        }
+    }
+    expand(expr, env, &mut 256)
+}
+
+fn remember_lane_binding(
+    stmt: &Stmt,
+    env: &mut HashMap<VarId, Expr>,
+    facts: &mut Facts,
+    counts: &HashMap<VarId, u32>,
+) {
+    if let Stmt::Let { var, value } = stmt {
+        if counts.get(var) == Some(&1) {
+            if let Some(expanded) = expand_lane_expr(value, env) {
+                if total_lane_expr(&expanded, facts) {
+                    env.insert(*var, expanded);
+                }
+            }
+        }
+    }
+}
+
+fn hoist_lane_coordinates(block: Block, facts: &mut Facts, counts: &HashMap<VarId, u32>) -> Block {
+    hoist_lane_block(block, facts, counts, &HashMap::new())
+}
+
+fn hoist_lane_block(
+    block: Block,
+    facts: &mut Facts,
+    counts: &HashMap<VarId, u32>,
+    inherited: &HashMap<VarId, Expr>,
+) -> Block {
+    let mut out = Vec::new();
+    let mut env = inherited.clone();
+    for stmt in block {
+        match stmt {
+            Stmt::For {
+                var,
+                from,
+                to,
+                step,
+                law,
+                body,
+            } => {
+                let mut loop_env = env.clone();
+                loop_env.remove(&var);
+                let body = hoist_lane_block(body, facts, counts, &loop_env);
+                let mut inner = Vec::new();
+                for stmt in body {
+                    if let Stmt::Let { var: v, value } = &stmt {
+                        if counts.get(v) == Some(&1) && *v != var {
+                            if let Some(expanded) = expand_lane_expr(value, &loop_env) {
+                                if matches!(&expanded, Expr::Arith(ArithOp::Div | ArithOp::Rem, a, _) if has_lane_coordinate(a))
+                                    && total_lane_expr(&expanded, facts)
+                                {
+                                    let moved = Stmt::Let {
+                                        var: *v,
+                                        value: expanded,
+                                    };
+                                    remember_lane_binding(&moved, &mut env, facts, counts);
+                                    remember_lane_binding(&moved, &mut loop_env, facts, counts);
+                                    out.push(moved);
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    remember_lane_binding(&stmt, &mut loop_env, facts, counts);
+                    inner.push(stmt);
+                }
+                out.push(Stmt::For {
+                    var,
+                    from,
+                    to,
+                    step,
+                    law,
+                    body: inner,
+                });
+            }
+            Stmt::If {
+                cond,
+                then_block,
+                else_block,
+            } => out.push(Stmt::If {
+                cond,
+                then_block: hoist_lane_block(then_block, facts, counts, &env),
+                else_block: hoist_lane_block(else_block, facts, counts, &env),
+            }),
+            Stmt::Loop { body } => out.push(Stmt::Loop {
+                body: hoist_lane_block(body, facts, counts, &env),
+            }),
+            _ => {
+                remember_lane_binding(&stmt, &mut env, facts, counts);
+                out.push(stmt);
+            }
+        }
+    }
+    out
+}
+
+fn collect_coordinate_loop_reads(block: &Block, reads: &mut HashSet<VarId>) {
+    for stmt in block {
+        match stmt {
+            Stmt::For { body, .. } | Stmt::Loop { body } => reads.extend(read_vars(body)),
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                collect_coordinate_loop_reads(then_block, reads);
+                collect_coordinate_loop_reads(else_block, reads);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn has_lane_coordinate(expr: &Expr) -> bool {
+    matches!(expr, Expr::ThreadId(_) | Expr::GroupId(_))
+        || expr.children().into_iter().any(has_lane_coordinate)
+}
+
 struct Subst {
     defs: HashMap<VarId, Expr>,
+    keep_invariant: HashSet<VarId>,
     memo: HashMap<VarId, Option<Expr>>,
     open: HashSet<VarId>,
     rounded: HashMap<VarId, (VarId, ScalarType)>,
@@ -254,7 +468,12 @@ impl Subst {
         self.open.insert(var);
         let value = rewrite_expr(value, self);
         self.open.remove(&var);
-        let usable = (integer_expr(&value) || boolean_expr(&value)) && !reads_var(&value, var);
+        let coordinate_division = matches!(&value,
+            Expr::Arith(ArithOp::Div | ArithOp::Rem, a, b)
+                if has_lane_coordinate(a) && matches!(b.as_ref(), Expr::Const(Constant::Int { value, .. }) if *value > 0));
+        let usable = (integer_expr(&value) || boolean_expr(&value))
+            && !reads_var(&value, var)
+            && !(self.keep_invariant.contains(&var) && coordinate_division);
         let value = usable.then_some(value);
         self.memo.insert(var, value.clone());
         value
@@ -1722,6 +1941,16 @@ fn narrow_place(
     }
 }
 
+// Only discard a condition whose evaluation cannot itself fault or read memory.
+fn total_range_condition(expr: &Expr) -> bool {
+    match expr {
+        Expr::Const(_) | Expr::Var(_) | Expr::ScalarOf(_) => true,
+        Expr::Arith(ArithOp::BitAnd | ArithOp::Or | ArithOp::And, a, b)
+        | Expr::Compare(_, a, b) => total_range_condition(a) && total_range_condition(b),
+        _ => false,
+    }
+}
+
 fn narrow_expr(
     expr: Expr,
     facts: &mut Facts,
@@ -1741,7 +1970,22 @@ fn narrow_expr(
                 && fits_u32(&b, facts)
                 && facts.proven_nonzero(&b)
             {
-                let narrowed = Expr::Arith(op, Box::new(to_u32(a)), Box::new(to_u32(b)));
+                let power = match &b {
+                    Expr::Const(Constant::Int { value, .. }) => {
+                        u32::try_from(*value).ok().filter(|n| n.is_power_of_two())
+                    }
+                    _ => None,
+                };
+                let narrowed = if let Some(divisor) = power {
+                    let (op, constant) = if op == ArithOp::Div {
+                        (ArithOp::Shr, divisor.trailing_zeros())
+                    } else {
+                        (ArithOp::BitAnd, divisor - 1)
+                    };
+                    Expr::Arith(op, Box::new(to_u32(a)), Box::new(Expr::u32(constant)))
+                } else {
+                    Expr::Arith(op, Box::new(to_u32(a)), Box::new(to_u32(b)))
+                };
                 // WHY: narrowing operands to `u32` changes the KIR type of `Div`/`Rem`
                 // from `orig_ty` (typically `i64`) to `u32`. Restore `orig_ty` with a
                 // plain conversion so type-exact consumers like `Expr::Select` keep
@@ -1800,11 +2044,21 @@ fn narrow_expr(
             cond,
             then,
             otherwise,
-        } => Expr::Select {
-            cond: Box::new(narrow_expr(*cond, facts, params, vars)),
-            then: Box::new(narrow_expr(*then, facts, params, vars)),
-            otherwise: Box::new(narrow_expr(*otherwise, facts, params, vars)),
-        },
+        } => {
+            let cond = narrow_expr(*cond, facts, params, vars);
+            if total_range_condition(&cond) {
+                match truth(&cond, facts, &[], &HashMap::new()) {
+                    Some(true) => return narrow_expr(*then, facts, params, vars),
+                    Some(false) => return narrow_expr(*otherwise, facts, params, vars),
+                    None => {}
+                }
+            }
+            Expr::Select {
+                cond: Box::new(cond),
+                then: Box::new(narrow_expr(*then, facts, params, vars)),
+                otherwise: Box::new(narrow_expr(*otherwise, facts, params, vars)),
+            }
+        }
         Expr::Convert {
             value,
             to,
@@ -2339,6 +2593,10 @@ mod tests;
 #[cfg(test)]
 #[path = "simplify_bitwise_test.rs"]
 mod bitwise_tests;
+
+#[cfg(test)]
+#[path = "simplify_coords_test.rs"]
+mod coords_tests;
 
 #[path = "simplify_if_convert.rs"]
 mod if_convert;

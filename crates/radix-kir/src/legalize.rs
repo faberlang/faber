@@ -439,32 +439,55 @@ impl<'a> State<'a> {
                     then_block,
                     else_block,
                 } => {
+                    // Legalization can materialize checked subexpressions into fresh
+                    // locals. Keep the source guard too, so facts about the original
+                    // expression survive that materialization. Memory reads cannot be
+                    // reused this way across stores in an arm.
+                    let source_cond = stable_predicate(&cond).then(|| cond.clone());
                     let (pre, cond) = self.expr(cond)?;
                     out.extend(pre);
                     let old = self.vars.clone();
 
                     let pre_flow = self.facts.snapshot_flow();
+                    let source_mark = source_cond
+                        .as_ref()
+                        .map(|c| self.facts.push_flow_guard(c, true));
                     let then_mark = self.facts.push_flow_guard(&cond, true);
                     let then_block = self.block(then_block)?;
                     self.facts.pop_guards(then_mark);
+                    if let Some(mark) = source_mark {
+                        self.facts.pop_guards(mark);
+                    }
                     self.facts.restore_flow(pre_flow);
 
                     self.vars = old.clone();
                     let pre_flow = self.facts.snapshot_flow();
+                    let source_mark = source_cond
+                        .as_ref()
+                        .map(|c| self.facts.push_flow_guard(c, false));
                     let else_mark = self.facts.push_flow_guard(&cond, false);
                     let else_block = self.block(else_block)?;
                     self.facts.pop_guards(else_mark);
+                    if let Some(mark) = source_mark {
+                        self.facts.pop_guards(mark);
+                    }
                     self.facts.restore_flow(pre_flow);
                     self.vars = old;
 
                     if crate::range::block_exits_arm(&then_block)
                         && !crate::range::block_exits_arm(&else_block)
                     {
+                        if let Some(source) = &source_cond {
+                            marks.push(self.facts.push_flow_guard(source, false));
+                        }
                         marks.push(self.facts.push_flow_guard(&cond, false));
                         self.facts.invalidate_assigned_in(&else_block);
                     } else if crate::range::block_exits_arm(&else_block)
                         && !crate::range::block_exits_arm(&then_block)
                     {
+                        if let Some(source) = &source_cond {
+                            marks.push(self.facts.push_flow_guard(source, true));
+                        }
                         marks.push(self.facts.push_flow_guard(&cond, true));
                         self.facts.invalidate_assigned_in(&then_block);
                     } else {
@@ -988,7 +1011,9 @@ impl<'a> State<'a> {
             // A shift count keeps its own type: only the shifted value has to
             // be a legal carrier, and a shift never mixes u64 carriers.
             ArithOp::Shr => {
-                let a = if is_narrow(ta) {
+                let u32_count_in_width = ta == S::U32
+                    && matches!(&b, Expr::Const(Constant::Int { value, .. }) if (0..32).contains(value));
+                let a = if is_narrow(ta) && !u32_count_in_width {
                     convert_carrier(a, ta, S::I64)
                 } else {
                     a
@@ -1001,6 +1026,10 @@ impl<'a> State<'a> {
                 } else {
                     convert_carrier(a, ta, S::I64)
                 };
+                Ok((pre, Expr::Arith(op, Box::new(a), Box::new(b))))
+            }
+            // A u32 mask cannot set bits outside its own carrier.
+            ArithOp::BitAnd if ta == S::U32 && tb == S::U32 => {
                 Ok((pre, Expr::Arith(op, Box::new(a), Box::new(b))))
             }
             // An exact shift is checked: a value shifted out of the carrier is
@@ -1477,6 +1506,32 @@ fn unsigned_integer(ty: S) -> bool {
 fn is_narrow(ty: S) -> bool {
     matches!(ty, S::I8 | S::I16 | S::U8 | S::U16)
 }
+fn stable_predicate(expr: &Expr) -> bool {
+    match expr {
+        Expr::Compare(_, a, b) => guard_without_loads(a) && guard_without_loads(b),
+        Expr::Arith(ArithOp::And | ArithOp::Or, a, b) => stable_predicate(a) && stable_predicate(b),
+        Expr::Unary(UnaryOp::Not, value) => stable_predicate(value),
+        _ => false,
+    }
+}
+
+fn guard_without_loads(expr: &Expr) -> bool {
+    match expr {
+        Expr::Const(_)
+        | Expr::Var(_)
+        | Expr::ScalarOf(_)
+        | Expr::ThreadId(_)
+        | Expr::GroupId(_)
+        | Expr::GroupSize(_)
+        | Expr::ExtentOf { .. } => true,
+        Expr::Arith(_, a, b) | Expr::Compare(_, a, b) => {
+            guard_without_loads(a) && guard_without_loads(b)
+        }
+        Expr::Unary(_, value) | Expr::Convert { value, .. } => guard_without_loads(value),
+        _ => false,
+    }
+}
+
 fn convert_carrier(e: Expr, from: S, to: S) -> Expr {
     if from == to {
         e

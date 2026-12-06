@@ -208,6 +208,89 @@ fn legalize_elides_guarded_loop_and_flow_checks_but_keeps_unguarded() {
         "guarded loop counter arithmetic should not emit overflow checks"
     );
 
+    // Both halves of a compound guard must reach arithmetic legalization.
+    let mut compound = KernelBuilder::new("compound_guard");
+    let input = compound.buffer("inp", S::I64, Access::Read);
+    let output = compound.buffer("out", S::I64, Access::Write);
+    let x = compound.bind(input.load(expr::lit_u32(0)));
+    let cond = Expr::arith(
+        ArithOp::And,
+        Expr::compare(CompareOp::Ge, x.clone(), expr::lit_int(S::I64, 0)),
+        Expr::compare(CompareOp::Le, x.clone(), expr::lit_int(S::I64, 255)),
+    );
+    compound.push(Stmt::If {
+        cond,
+        then_block: vec![Stmt::Store {
+            target: output.at(expr::lit_u32(0)),
+            value: Expr::arith(ArithOp::Mul, x, expr::lit_int(S::I64, 16)),
+            width: crate::types::AccessWidth::W1,
+            policy: StorePolicy::Plain,
+            align: crate::AlignFact::Element,
+        }],
+        else_block: vec![],
+    });
+    let mut program = ProgramBuilder::new("compound_guard", &target, KernelTier::Default);
+    program.stage(
+        compound.finish(),
+        Launch::linear(Size::lit(64), Size::lit(1)),
+    );
+    let legal = legalize(&program.build(), &target).expect("legalizes compound guard");
+    assert!(
+        !has_overflow_check(legal.program()),
+        "compound guard should bound multiplication"
+    );
+
+    // A checked expression in the guard is materialized to fresh temporaries;
+    // the original expression must still be bounded in the guarded arm.
+    let mut computed = KernelBuilder::new("computed_guard");
+    let x = computed.scalar("x", S::I64);
+    let output = computed.buffer("out", S::I64, Access::Write);
+    let g = Expr::arith(ArithOp::Add, x, expr::lit_int(S::I64, 1));
+    computed.push(Stmt::If {
+        cond: Expr::arith(
+            ArithOp::And,
+            Expr::compare(CompareOp::Ge, g.clone(), expr::lit_int(S::I64, 0)),
+            Expr::compare(CompareOp::Le, g.clone(), expr::lit_int(S::I64, 255)),
+        ),
+        then_block: vec![Stmt::Store {
+            target: output.at(expr::lit_u32(0)),
+            value: Expr::arith(ArithOp::Mul, g, expr::lit_int(S::I64, 16)),
+            width: crate::types::AccessWidth::W1,
+            policy: StorePolicy::Plain,
+            align: crate::AlignFact::Element,
+        }],
+        else_block: vec![],
+    });
+    let mut program = ProgramBuilder::new("computed_guard", &target, KernelTier::Default);
+    program.stage(
+        computed.finish(),
+        Launch::linear(Size::lit(64), Size::lit(1)),
+    );
+    let legal = legalize(&program.build(), &target).unwrap();
+    let body = &legal.program().stages[0].kernel().unwrap().body;
+    let guarded = body
+        .iter()
+        .rev()
+        .find_map(|s| match s {
+            Stmt::If { then_block, .. }
+                if then_block.iter().any(|s| matches!(s, Stmt::Store { .. })) =>
+            {
+                Some(then_block)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        !guarded.iter().any(|s| matches!(
+            s,
+            Stmt::If {
+                cond: Expr::Overflows { .. },
+                ..
+            }
+        )),
+        "{guarded:#?}"
+    );
+
     // A faulting range guard dominates the following i64 addition.
     let mut guarded = KernelBuilder::new("range_guard");
     let input = guarded.buffer("inp", S::I64, Access::Read);
