@@ -201,6 +201,57 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Opt(inner)).with_effect(base.effect))
     }
 
+    /// Emit `subject?.method(args)` as a guarded genus method call.
+    ///
+    /// Absence short-circuits: the held receiver is tested once and the call, with its argument
+    /// evaluation, runs only when the object is present. The result is the chain's optional
+    /// payload class, so a present call wraps its result and an absent or bare-none receiver
+    /// yields none without evaluating the arguments. Only a class (or optional class) receiver is
+    /// supported; other optional receivers keep the named refusal.
+    ///
+    /// # Errors
+    /// Rejects a missing/nonoptional chain type, a receiver outside the genus subset, and
+    /// method resolution or argument-emission failures reported by the ordinary genus call.
+    pub(crate) fn optional_method_call(
+        &mut self,
+        expr: &HirExpression,
+        subject: &HirExpression,
+        method: radix_lexer::Symbol,
+        args: &[radix_hir::HirCallArg],
+    ) -> Result<Operand, CodegenError> {
+        let Some(ty) = expr.ty else {
+            return Err(unsupported("optional call without a resolved type"));
+        };
+        let Ty::Opt(inner) = classify(self.type_view(), ty)? else {
+            return Err(unsupported("optional call that is not an optional"));
+        };
+        let base = self.optional_subject(subject)?;
+        if base.value == Value::None {
+            return self
+                .none_of(Ty::Opt(inner))
+                .map(|none| none.with_effect(base.effect));
+        }
+        let (Value::Opt(Inner::Class(def_id)) | Value::Class(def_id)) = base.value else {
+            return Err(not_yet("optional call on a receiver that is not a class"));
+        };
+        let n = self.temps;
+        self.temps += 1;
+        let held = format!("faber_c{n}");
+        let c_type = self.c_type(Ty::Class(def_id))?;
+        let object = Operand::new(held.clone(), Value::Class(def_id));
+        let call = self.genus_method(object, method, args)?;
+        let present = match call.value {
+            Value::Opt(_) => call,
+            _ => self.some_value(&call, inner),
+        };
+        let none = self.none_of(Ty::Opt(inner))?;
+        let text = format!(
+            "(__extension__ ({{ {c_type}{held} = {}; {held} == NULL ? {} : {}; }}))",
+            base.text, none.text, present.text
+        );
+        Ok(Operand::new(text, Value::Opt(inner)).with_effect(base.effect || present.effect))
+    }
+
     /// Emit nontrapping list/map indexing as an optional element or map value.
     /// Lists must be nonoptional with an integer index and a non-genus element having an
     /// optional form; either out-of-range direction yields none. Plain and optional maps

@@ -569,9 +569,12 @@ impl Emitter<'_> {
             return self.regex_conversion(source, recovery);
         }
         let value = self.store_source(source, class)?;
+        // A path through a `ref`/`mut` parameter reads the caller's cell, so the
+        // conversion sees the payload class rather than the scalar reference
+        // (`classify` refuses a scalar reference at storage boundaries).
         let source_class = source
             .ty
-            .map(|ty| classify(self.type_view(), ty))
+            .map(|ty| classify(self.type_view(), self.types.peel_access_marker(ty).1))
             .transpose()?;
         if value.value == Value::BigInt && class == Ty::List(Elem::Bits(BitsWidth::B8)) {
             return self.magnus_to_bytes(&value, params);

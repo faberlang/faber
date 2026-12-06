@@ -979,7 +979,7 @@ impl Emitter<'_> {
                     return Err(not_yet("generic or propagating call"));
                 }
                 if type_args.is_empty() {
-                    self.call(callee, args)
+                    self.call(expr, callee, args)
                 } else {
                     self.generic_call(callee, type_args, args)
                 }
@@ -1968,12 +1968,20 @@ impl Emitter<'_> {
     }
 
     /// Route a path callee to a function-pointer local, variant constructor, or direct call.
-    /// Computed callees are refused; argument stores are handled by the selected route.
+    /// An optional-chain method reference is a guarded receiver call; computed callees are
+    /// refused. Argument stores are handled by the selected route.
     fn call(
         &mut self,
+        expr: &HirExpression,
         callee: &HirExpression,
         args: &[radix_hir::HirCallArg],
     ) -> Result<Operand, CodegenError> {
+        if let HirExpressionKind::OptionalChain(subject, kind) = &callee.kind {
+            let radix_hir::HirOptionalChainKind::Member(method) = kind else {
+                return Err(not_yet("optional call chaining"));
+            };
+            return self.optional_method_call(expr, subject, *method, args);
+        }
         let HirExpressionKind::Path(def_id) = &callee.kind else {
             return Err(not_yet("call through a value"));
         };

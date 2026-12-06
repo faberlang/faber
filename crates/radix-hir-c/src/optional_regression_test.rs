@@ -234,6 +234,43 @@ fn converted_f32_extremum_rounds_each_term_before_comparing() {
     assert_eq!(crate::test_support::run_c(source), "16777218.0\n");
 }
 
+/// An optional-receiver method call (`subject?.method(…)`) is a guarded genus call: an absent
+/// receiver yields none and skips the arguments, while a present one runs the method. The row
+/// also mixes copied-argument snapshots and optional-`f32` payloads.
+#[test]
+fn optional_receiver_calls_print_their_declared_stdout_on_c() {
+    let source = include_str!(
+        "../../../corpus/reference/concept/range-head-sugar-en/optional-copy-argument-snapshot.fab"
+    );
+    let expected = source.split_once("+++ text stdout\n").unwrap().1;
+    let code = crate::test_support::program("optional-copy-argument-snapshot.fab", source);
+    let output = crate::test_support::run_c_output_with(&code, &["-Wall", "-Wextra", "-Werror"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+
+/// A `mut`/`ref` scalar parameter read through a `↦` conversion keeps the payload class: the
+/// conversion sees the caller's cell contents, not a scalar reference.
+#[test]
+fn scalar_reference_conversions_print_their_declared_stdout_on_c() {
+    let source = include_str!(
+        "../../../corpus/reference/concept/range-head-sugar-en/optional-f32-functions.fab"
+    );
+    let expected = source.split_once("+++ text stdout\n").unwrap().1;
+    let code = crate::test_support::program("optional-f32-functions.fab", source);
+    let output = crate::test_support::run_c_output_with(&code, &["-Wall", "-Wextra", "-Werror"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+
 #[test]
 fn optional_first_f32_arithmetic_fixture() {
     let source = include_str!(
@@ -259,4 +296,39 @@ fn f32_comparisons_preserve_unstored_literals_but_round_stored_values() {
         crate::test_support::run_c(source),
         "true\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\n"
     );
+}
+
+#[test]
+fn optional_call_effects_sequence_sibling_arguments() {
+    let source = "class Item { mut int value }\nclass Inspector {\n fn read(int n) → int { return n }\n}\nfn bump(mut Item item) → int {\n item.value ← 8\n return 1\n}\nfn combine(int ∪ none a, int b) → int { return b }\nfn reverse(int a, int ∪ none b) → int { return a }\nmain {\n mut Item item ← Item { value = 3 }\n let Inspector ∪ none present ← Inspector {}\n let Inspector ∪ none missing ← null\n print combine(present?.read(bump(mut item)), item.value)\n item.value ← 3\n print reverse(item.value, present?.read(bump(mut item)))\n item.value ← 3\n print combine(missing?.read(bump(mut item)), item.value)\n print item.value\n}";
+    let code =
+        crate::test_support::program("optional-effects.fab", &crate::test_support::inline(source));
+    // A C compiler may happen to evaluate arguments left to right even without
+    // sequencing. Also require explicit temporaries for both operand orders.
+    for line in code.lines().filter(|line| {
+        line.contains("printf(") && (line.contains("f_combine(") || line.contains("f_reverse("))
+    }) {
+        assert!(line.contains("faber_opt_i64 faber_t"), "{line}");
+        assert!(line.contains("int64_t faber_t"), "{line}");
+    }
+    assert_eq!(
+        code.lines()
+            .filter(|line| line.contains("printf(")
+                && (line.contains("f_combine(") || line.contains("f_reverse(")))
+            .count(),
+        3
+    );
+    for flags in [&["-O0"][..], &["-O2"][..]] {
+        let output = crate::test_support::run_c_output_with(&code, flags);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "8\n3\n3\n3\n",
+            "{flags:?}"
+        );
+    }
 }
