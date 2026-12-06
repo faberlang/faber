@@ -349,6 +349,8 @@ pub(crate) enum ErrorSink<T = TypeId, V = InferVar> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct BodyFrame<T = TypeId, V = InferVar> {
     pub(crate) posture: BodyPosture,
+    /// Keep inferred wide operands in a range product whose backend supports them.
+    pub(crate) preserve_wide_integers: bool,
     pub(crate) return_channel: ReturnChannel<T>,
     pub(crate) error_sink: Option<ErrorSink<T, V>>,
 }
@@ -361,6 +363,7 @@ impl<T: Copy, V: Copy + PartialEq> BodyFrame<T, V> {
             posture: BodyPosture::default_host(),
             return_channel: ReturnChannel::Disallowed,
             error_sink: None,
+            preserve_wide_integers: false,
         }
     }
 
@@ -371,6 +374,7 @@ impl<T: Copy, V: Copy + PartialEq> BodyFrame<T, V> {
             posture: BodyPosture::for_main_entry(is_async),
             return_channel: ReturnChannel::Disallowed,
             error_sink: None,
+            preserve_wide_integers: false,
         }
     }
 
@@ -390,6 +394,7 @@ impl<T: Copy, V: Copy + PartialEq> BodyFrame<T, V> {
                 None => ReturnChannel::Disallowed,
             },
             error_sink: err_ty.map(ErrorSink::Function),
+            preserve_wide_integers: false,
         }
     }
 
@@ -408,6 +413,7 @@ impl<T: Copy, V: Copy + PartialEq> BodyFrame<T, V> {
             posture: self.posture.nested(),
             return_channel,
             error_sink,
+            preserve_wide_integers: false,
         }
     }
 

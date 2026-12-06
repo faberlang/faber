@@ -474,6 +474,7 @@ fn rebuild_body_runtime(model: &BodyModel) -> BodyRuntime {
             posture,
             return_channel,
             error_sink,
+            preserve_wide_integers: false,
         }
     }
 

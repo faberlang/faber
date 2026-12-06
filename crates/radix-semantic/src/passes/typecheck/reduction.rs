@@ -1000,7 +1000,13 @@ pub(super) fn check_reduction_expr(
                 .collect();
             super::lockstep::check_range_lockstep_lengths(checker, &sources, span);
         }
-        return check_range_reduction_expr(
+        // A backend with a wide range product keeps the term and fold width
+        // even when its ordinary exact carrier is machine-width.
+        let preserve =
+            op == HirReductionOp::Product && checker.config.target.preserves_range_product_width();
+        let previous = checker.body.preserve_wide_integers;
+        checker.body.preserve_wide_integers |= preserve;
+        let result = check_range_reduction_expr(
             checker,
             op,
             source,
@@ -1019,6 +1025,8 @@ pub(super) fn check_reduction_expr(
             expected,
             span,
         );
+        checker.body.preserve_wide_integers = previous;
+        return result;
     }
     let dispatch = checker
         .types

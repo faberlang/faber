@@ -554,6 +554,13 @@ impl Target {
         matches!(self, Self::HirTypeScript)
     }
 
+    /// Whether a written range product retains inferred wide integer widths
+    /// even on an otherwise machine-width checked target.
+    #[must_use]
+    pub const fn preserves_range_product_width(self) -> bool {
+        matches!(self, Self::HirGo)
+    }
+
     /// Whether inferred host integer results above 128 bits must be refused.
     #[must_use]
     pub const fn limits_inferred_int_to_128(self) -> bool {

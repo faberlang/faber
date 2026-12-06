@@ -523,6 +523,8 @@ pub const INF_TO_BYTES: RuntimeItem = inf_row("to_bytes", RuntimeKind::Fn, INF_G
 /// `inf.pack`: Packing entry in the unbounded-integer family; argument layout is outside this
 /// schema.
 pub const INF_PACK: RuntimeItem = inf_row("pack", RuntimeKind::Fn, INF_RUST_GO_TS);
+/// `inf.check_width`: Check a big integer against a fixed-width exact carrier.
+pub const INF_CHECK_WIDTH: RuntimeItem = inf_row("check_width", RuntimeKind::Fn, INF_GO);
 /// `inf.fits_i`: Signed-width fit query from an unbounded integer.
 pub const INF_FITS_I: RuntimeItem = inf_row("fits_i", RuntimeKind::Fn, INF_GO);
 /// `inf.fits_u`: Unsigned-width fit query from an unbounded integer.
@@ -1659,6 +1661,7 @@ pub const TABLE: &[RuntimeItem] = &[
     INF_FROM_BYTES,
     INF_TO_BYTES,
     INF_PACK,
+    INF_CHECK_WIDTH,
     INF_FITS_I,
     INF_FITS_U,
     INF_STORE_I,

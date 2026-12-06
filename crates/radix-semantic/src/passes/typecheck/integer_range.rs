@@ -398,6 +398,7 @@ impl TypeChecker<'_> {
         if width == NumericWidth::I64 {
             self.number_type()
         } else if width.is_wide_int()
+            && !self.body.preserve_wide_integers
             && !self.config.target.preserves_inferred_wide_int()
             && self.config.target.int_width_admission() == IntWidthAdmission::NativeAndInferredWide
             && !(width.is_over_128_int() && self.config.target.limits_inferred_int_to_128())
