@@ -1680,6 +1680,17 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
         "\n    ! A store into an i64 slot: the value must fit.\n    function faber_i64(x) result(r)\n        integer(wk), intent(in) :: x\n        integer(int64) :: r\n        character(len=48) :: shown\n        if (x < -9223372036854775807_wk - 1_wk .or. x > 9223372036854775807_wk) then\n            write(shown, '(I0)') x\n            call faber_fail(trim(shown)//' does not fit in `i64`')\n        end if\n        r = int(x, int64)\n    end function faber_i64\n",
         "in",
     ),
+    // crates/radix-hir-go/src/expr/access.rs
+    (
+        "crates/radix-hir-go/src/expr/access.rs",
+        "expected non-negative integer index",
+        "non",
+    ),
+    (
+        "crates/radix-hir-go/src/expr/access.rs",
+        "expected non-negative integer index",
+        "non",
+    ),
     // crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs
     (
         "crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs",
