@@ -47,11 +47,15 @@ pub(crate) mod clif_build;
 
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_cases;
-#[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
+#[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_device;
 #[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
 /// Per-case JIT image routing for `faber test`, owned by `clif_device`.
 pub use clif_device::{CaseDeviceSession, run_test_case};
+#[cfg(all(feature = "mir-clif", feature = "run", not(feature = "test-device")))]
+mod clif_cases_public;
+#[cfg(all(feature = "mir-clif", feature = "run", not(feature = "test-device")))]
+pub use clif_cases_public::{CaseDeviceSession, run_test_case};
 #[cfg(feature = "mir-clif")]
 mod clif_host;
 #[cfg(all(feature = "mir-clif", feature = "run"))]
@@ -59,7 +63,7 @@ mod clif_jit;
 #[cfg(feature = "mir-clif")]
 /// CLIF runtime registration for build-time `praefixum` evaluation, owned by `clif_host`.
 pub use clif_host::register_clif_runtime;
-#[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
+#[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_registry;
 #[cfg(feature = "device-runtime")]
 /// Explicit cluster configuration, worker service, and package execution over opened workers.
