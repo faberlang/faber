@@ -5482,3 +5482,21 @@ fn ascii_operator_help_uses_source_not_diagnostic_locale() {
         }
     }
 }
+
+#[test]
+fn retired_sink_glyph_help_renders_replacement_in_en_and_la() {
+    for locale in ["en", "la"] {
+        let pack = owned_pack(locale);
+        let source = "output ⇜ \"item\"";
+        let parsed = parse(lex_with_locale_pack(source, &pack));
+        let error = parsed
+            .errors
+            .iter()
+            .find(|error| error.diagnostic_id == Some(DiagnosticId::SinkIntoGlyphRetired))
+            .unwrap_or_else(|| panic!("{locale}: {:?}", parsed.errors));
+        let diagnostic = Diagnostic::from_parse_error("sink.fab", source, error);
+        let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
+        let help = rendered.help.expect("migration help");
+        assert!(help.contains("⇜") && help.contains("⇇"), "{locale}: {help}");
+    }
+}
