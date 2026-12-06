@@ -676,6 +676,7 @@ fn generate_rust_from_analyzed(
     r#gen.set_returned_borrow_origins(&rust::rust_returned_borrow_origins(analysis.provenance()));
     r#gen.set_used_import_defs(&used_imports);
     r#gen.set_imported_namespace_info(namespace_info);
+    r#gen.set_console_sinks(rust_console_sinks(analysis, hir));
     if let Some(count) = host_worker_count {
         r#gen.set_host_worker_count(count);
     }
@@ -1815,6 +1816,88 @@ fn go_console_sinks(
     reads.found
 }
 
+/// `norma:console` sink constants this unit writes through by module path.
+///
+/// A whole-module `norma:console` import emits no value for its constants
+/// (the namespace member spelling `crate::console::<member>` resolves only
+/// for the module's types and functions), so `console.out ⇇ item` would fail
+/// rustc with E0425 on an unresolved value. The dispatch seam records the
+/// sink identity keyed by the import binding def and the member, and the
+/// leaf lowers the write to the raw stdout/stderr write the console body
+/// makes. Mirrors the Go seam's walk exactly.
+#[cfg(feature = "hir-rust")]
+pub fn rust_console_sinks(
+    analysis: &dyn CodegenAnalysis,
+    hir: &HirModule,
+) -> handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), rust::ConsoleSink> {
+    use crate::hir::HirExpressionKind;
+    use crate::hir::HirItemKind;
+    use crate::hir::visit::HirVisitor;
+    use rust::ConsoleSink;
+
+    /// The source import specifier that introduced `module` as a namespace.
+    fn import_path_for_module(hir: &HirModule, module: crate::hir::DefId) -> Option<crate::lexer::Symbol> {
+        hir.items.iter().find_map(|item| {
+            let HirItemKind::Import(import) = &item.kind else {
+                return None;
+            };
+            import
+                .items
+                .iter()
+                .any(|entry| entry.def_id == module)
+                .then_some(import.path)
+        })
+    }
+
+    /// Record console sink constants reached as a `SinkInto` receiver.
+    struct Reads<'u> {
+        analysis: &'u dyn CodegenAnalysis,
+        hir: &'u HirModule,
+        found: handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), ConsoleSink>,
+    }
+    impl HirVisitor for Reads<'_> {
+        fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+            if let HirExpressionKind::SinkInto { sink, .. } = &expr.kind
+                && let HirExpressionKind::Field(object, member) = &sink.kind
+                && let HirExpressionKind::Path(module) = &object.kind
+                && let Some(namespace) = self.analysis.resolver().get_symbol(*module)
+                && namespace.kind == crate::semantic::SymbolKind::Module
+                && let Some(import_path) = import_path_for_module(self.hir, *module)
+                && is_console_module(
+                    self.analysis.interner().resolve(import_path),
+                    self.analysis
+                        .resolver()
+                        .namespace_file_identity(namespace.name),
+                )
+                && self
+                    .analysis
+                    .resolver()
+                    .namespace_file_const(namespace.name, *member)
+                    .is_some()
+            {
+                // The member may be projected under a locale surface spelling;
+                // the sink identity is the canonical export name.
+                let canonical = self
+                    .analysis
+                    .resolver()
+                    .imported_export_canonical_name(namespace.name, *member);
+                let kind = match self.analysis.interner().resolve(canonical) {
+                    "out" => Some(ConsoleSink::Out),
+                    "err" => Some(ConsoleSink::Err),
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    self.found.insert((*module, *member), kind);
+                }
+            }
+            crate::hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut reads = Reads { analysis, hir, found: handroll::FxHashMap::default() };
+    crate::hir::visit::walk_program(&mut reads, hir);
+    reads.found
+}
+
 /// Go identities of selectively imported members, keyed by each item's
 /// caller-owned binding def.
 ///
@@ -1927,7 +2010,7 @@ fn go_selective_import_bindings(
 /// local sibling module never matches: its path is relative (`./…`), and a
 /// project named `norma` still imports its own `console.fab` by a relative
 /// path, never by the library spelling.
-#[cfg(feature = "hir-go")]
+#[cfg(any(feature = "hir-go", feature = "hir-rust"))]
 fn is_console_module(import_path: &str, identity: Option<&crate::file_interface::InterfaceLibraryIdentity>) -> bool {
     let Some((provider, module)) = import_path.split_once([':', '/']) else {
         return false;
@@ -2734,6 +2817,7 @@ fn emit_provider_module_code(
             field_name_policy: radix_hir_rust::RustFieldNamePolicy::default(),
             static_route_table: None,
             display_tokens: None,
+            console_sinks: rust_console_sinks(provider, provider.hir()),
         },
     )?;
     // The provider's emitted signatures (not its Faber declarations)
