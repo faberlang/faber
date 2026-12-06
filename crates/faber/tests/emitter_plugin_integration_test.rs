@@ -909,5 +909,50 @@ fn external_kir_package_emit_and_build_use_the_real_package_pipeline() {
     assert!(String::from_utf8_lossy(&denied.stderr).contains("does not support packages"));
 }
 
+#[test]
+fn targets_list_a_plugin_whose_capabilities_fail_as_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let broken = dir.path().join("faber-emit-broken");
+    // An installed emitter whose `capabilities` call fails stays visible as an unavailable
+    // row carrying its discovery path, beside the usable plugins in the same table.
+    std::fs::write(&broken, "#!/bin/sh\necho 'broken plugin' >&2\nexit 3\n").unwrap();
+    std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o755)).unwrap();
+    plugin(
+        dir.path(),
+        "working",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        r#", "description":"usable", "output_extension":"out", "supports_build":true, "supports_run":true"#,
+    );
+    let output = command(dir.path()).arg("targets").output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let table = String::from_utf8(output.stdout).unwrap();
+    let row = table
+        .lines()
+        .find(|line| line.starts_with("broken "))
+        .unwrap_or_else(|| panic!("no `broken` row:\n{table}"));
+    assert!(
+        row.starts_with(
+            "broken available=no check=no build=no run=no package=no leaves=- note=external plugin unavailable: "
+        ),
+        "{row}"
+    );
+    assert!(
+        row.contains(&format!("plugin={}", broken.display())),
+        "{row}"
+    );
+    assert!(
+        table
+            .lines()
+            .any(|line| line.starts_with("working available=yes")
+                && line.contains("build=yes run=no package=no")
+                && line.contains("declares_build=yes declares_run=yes declares_package=no")),
+        "{table}"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("broken plugin"),
+        "plugin stderr is kept on the listing route"
+    );
+}
+
 #[path = "emitter_package_integration_test.rs"]
 mod package_tests;
