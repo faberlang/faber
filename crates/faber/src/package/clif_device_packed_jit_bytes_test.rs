@@ -708,6 +708,26 @@ fn packed_bytes_program(
             bytes_list_ty,
             span,
         );
+        // A zero-extent tensor has no cells to distinguish success from recovery.
+        // Give the recovery operand a nonzero runtime shape while retaining the
+        // conversion's zero-extent static type, then assert its length below.
+        let recovery = if case.dims.iter().product::<i64>() == 0 {
+            let sentinel = builder.fresh_local(tensor_ty, span);
+            builder.runtime_call(
+                Some(sentinel),
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(0)),
+                    MirOperand::Place(MirPlace::local(short_shape)),
+                ],
+                tensor_ty,
+                span,
+            );
+            sentinel
+        } else {
+            MirLocalId(1)
+        };
         let recovered = builder.fresh_local(tensor_ty, span);
         builder.convert_call(
             recovered,
@@ -717,7 +737,7 @@ fn packed_bytes_program(
                 source_ty: bytes_list_ty,
                 target_ty: tensor_ty,
                 params: vec![endian],
-                recovery: Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+                recovery: Some(MirOperand::Place(MirPlace::local(recovery))),
                 recovery_block: None,
                 struct_defaults: Vec::new(),
             },
@@ -725,6 +745,22 @@ fn packed_bytes_program(
             tensor_ty,
             span,
         );
+        if case.dims.iter().product::<i64>() == 0 {
+            let count = builder.fresh_local(number, span);
+            builder.runtime_call(
+                Some(count),
+                MirIntrinsic::Collection(MirCollectionOp::Length),
+                vec![MirOperand::Place(MirPlace::local(recovered))],
+                number,
+                span,
+            );
+            builder.equal(
+                MirOperand::Place(MirPlace::local(count)),
+                mismatch.short_dims.iter().product::<i64>(),
+                boolean,
+                span,
+            );
+        }
         for (coordinates, expected) in &mismatch.reads {
             let index = builder.constant_list(coordinates, int_list_ty, span);
             let read = builder.fresh_local(element_ty, span);
@@ -1620,6 +1656,26 @@ fn packed_words_program(case: &PackedWordsCase, types: &mut TypeTable) -> MirPro
             words_list_ty,
             span,
         );
+        // A zero-extent tensor has no cells to distinguish success from recovery.
+        // Give the recovery operand a nonzero runtime shape while retaining the
+        // conversion's zero-extent static type, then assert its length below.
+        let recovery = if case.dims.iter().product::<i64>() == 0 {
+            let sentinel = builder.fresh_local(tensor_ty, span);
+            builder.runtime_call(
+                Some(sentinel),
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(0)),
+                    MirOperand::Place(MirPlace::local(short_shape)),
+                ],
+                tensor_ty,
+                span,
+            );
+            sentinel
+        } else {
+            MirLocalId(1)
+        };
         let recovered = builder.fresh_local(tensor_ty, span);
         builder.convert_call(
             recovered,
@@ -1629,7 +1685,7 @@ fn packed_words_program(case: &PackedWordsCase, types: &mut TypeTable) -> MirPro
                 source_ty: words_list_ty,
                 target_ty: tensor_ty,
                 params: Vec::new(),
-                recovery: Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+                recovery: Some(MirOperand::Place(MirPlace::local(recovery))),
                 recovery_block: None,
                 struct_defaults: Vec::new(),
             },
@@ -1663,7 +1719,7 @@ fn packed_words_program(case: &PackedWordsCase, types: &mut TypeTable) -> MirPro
                 source_ty: element_list_ty(types, element),
                 target_ty: tensor_ty,
                 params: Vec::new(),
-                recovery: Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+                recovery: Some(MirOperand::Place(MirPlace::local(recovery))),
                 recovery_block: None,
                 struct_defaults: Vec::new(),
             },
@@ -1671,6 +1727,24 @@ fn packed_words_program(case: &PackedWordsCase, types: &mut TypeTable) -> MirPro
             tensor_ty,
             span,
         );
+        if case.dims.iter().product::<i64>() == 0 {
+            for tensor in [recovered, recovered_flat] {
+                let count = builder.fresh_local(number, span);
+                builder.runtime_call(
+                    Some(count),
+                    MirIntrinsic::Collection(MirCollectionOp::Length),
+                    vec![MirOperand::Place(MirPlace::local(tensor))],
+                    number,
+                    span,
+                );
+                builder.equal(
+                    MirOperand::Place(MirPlace::local(count)),
+                    mismatch.short_dims.iter().product::<i64>(),
+                    boolean,
+                    span,
+                );
+            }
+        }
         for (coordinates, expected) in &mismatch.reads {
             let index = builder.constant_list(coordinates, int_list_ty, span);
             let read = builder.fresh_local(element_ty, span);
