@@ -1240,6 +1240,13 @@ fn behavior_suite_headers_load_for_clif_jit() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
     let loaded = super::load_suite(&root, "clif-jit")
         .unwrap_or_else(|error| panic!("behavior suite: {error}"));
+    let lockstep = loaded
+        .cases
+        .iter()
+        .find(|case| case.id == "lockstep/unequal-lengths-abort-before-the-first-row/main.fab")
+        .expect("lockstep case must be discovered");
+    assert!(lockstep.target.rejects);
+    assert_eq!(lockstep.target.reject_tokens, ["E0924"]);
     for id in [
         "ad-activation/backward-nonunit-gradient/main.fab",
         "ad-serve/a-prelaunch-throw-in-a-launched-kernel-is-the-handlers-error/main.fab",
