@@ -8362,3 +8362,7 @@ help = "use fontes com nomes de campo correspondentes"
 [diagnostics.E1864]
 message = "um condicional `{ubi}` dentro de um operando mais restrito deve ficar entre parênteses"
 help = "agrupe todo o condicional: `({ubi} c {ergo} a {secus} b)`"
+
+[diagnostics.E1865]
+message = "os campos da classe não são acessíveis para map"
+help = "use map onde todos os campos sejam visíveis"

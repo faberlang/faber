@@ -415,6 +415,7 @@ fn field_map_diagnostics_round_trip_through_registry() {
         (DiagnosticId::MapFieldsRequiresSingleBinder, "E1843"),
         (DiagnosticId::MapFieldsCoordinatesUnsupported, "E1844"),
         (DiagnosticId::MapFieldsConversionUnsupported, "E1845"),
+        (DiagnosticId::MapClassFieldsUnreachable, "E1865"),
     ] {
         assert_eq!(id.code(), code);
         assert_eq!(lookup_by_code(code).map(|entry| entry.id), Some(id));

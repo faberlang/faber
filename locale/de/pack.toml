@@ -8362,3 +8362,7 @@ help = "verwende Quellen mit übereinstimmenden Feldnamen"
 [diagnostics.E1864]
 message = "Ein `{ubi}`-Konditional in einem engeren Operanden muss in Klammern stehen"
 help = "das gesamte Konditional klammern: `({ubi} c {ergo} a {secus} b)`"
+
+[diagnostics.E1865]
+message = "Klassenfelder sind für map nicht erreichbar"
+help = "verwenden Sie map, wo alle Felder sichtbar sind"

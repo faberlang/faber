@@ -8206,3 +8206,7 @@ help = "utere fontibus quorum notae camporum congruunt"
 [diagnostics.E1864]
 message = "condicio `{ubi}` intra operandum arctiorem uncis includi debet"
 help = "totam conditionem uncis include: `({ubi} c {ergo} a {secus} b)`"
+
+[diagnostics.E1865]
+message = "campi generis ad mapam inaccessi sunt"
+help = "utere mapa ubi omnes campi generis visibiles sunt"

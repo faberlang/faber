@@ -46,6 +46,8 @@ fn map_fields_keeps_authored_body_on_both_format_passes() {
     for (file, head, term) in [
         ("identity-en", "map from r let x", "return x"),
         ("identity-la", "mapa ex r sit x", "redde x"),
+        ("class-en", "map from p let x", "return x"),
+        ("class-la", "mapa ex p sit x", "redde x"),
     ] {
         let path = format!(
             "{}/../../corpus/behavior/map-fields/{file}/main.fab",

@@ -49,19 +49,21 @@ fn map_fields_source_once_and_rebuilt_record_mir() {
 
 #[test]
 fn map_fields_private_class_refuses_before_mir() {
-    let path = format!(
-        "{}/../../corpus/behavior/map-fields/private-class/main.fab",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let source = std::fs::read_to_string(&path).expect("fixture");
-    let session = Session::new(Config::default().with_target(Target::MirClif));
-    let errors = crate::program::analyze_prepared_program_path(&session, std::path::Path::new(&path), &source)
-        .err()
-        .expect("private field is refused");
-    assert!(
-        errors
-            .iter()
-            .any(|d| d.diagnostic_id == Some(crate::diagnostics::DiagnosticId::MemberPrivateRead)),
-        "{errors:?}"
-    );
+    for case in ["private-class", "private-class-en"] {
+        let path = format!(
+            "{}/../../corpus/behavior/map-fields/{case}/main.fab",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let source = std::fs::read_to_string(&path).expect("fixture");
+        let session = Session::new(Config::default().with_target(Target::MirClif));
+        let errors = crate::program::analyze_prepared_program_path(&session, std::path::Path::new(&path), &source)
+            .err()
+            .expect("private field is refused");
+        let errors: Vec<_> = errors.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{case}: {errors:?}");
+        assert_eq!(
+            errors[0].diagnostic_id,
+            Some(crate::diagnostics::DiagnosticId::MapClassFieldsUnreachable)
+        );
+    }
 }

@@ -8397,3 +8397,7 @@ help = "使用字段名相同的来源"
 [diagnostics.E1864]
 message = "嵌在更紧密的操作数中的 `{ubi}` 条件表达式必须加括号"
 help = "将整个条件表达式括起来：`({ubi} c {ergo} a {secus} b)`"
+
+[diagnostics.E1865]
+message = "map 无法访问类字段"
+help = "请在所有字段均可见的位置使用 map"

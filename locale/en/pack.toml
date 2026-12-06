@@ -8523,3 +8523,7 @@ help = "use sources with matching field labels"
 [diagnostics.E1864]
 message = "a `{ubi}` conditional inside a tighter operand must be parenthesized"
 help = "group the whole conditional: `({ubi} c {ergo} a {secus} b)`"
+
+[diagnostics.E1865]
+message = "class fields are not reachable for map"
+help = "map only where every instance field is visible"

@@ -289,7 +289,7 @@ functio f(Vacua r) → Vacua {
 }
 
 #[test]
-fn map_fields_private_class_field_is_read_checked() {
+fn map_fields_private_class_field_is_refused_once() {
     use crate::Primitive;
     use crate::file_interface::{
         FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceNominalKind,
@@ -356,36 +356,53 @@ fn map_fields_private_class_field_is_read_checked() {
         }),
     });
 
-    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
-    config.namespace_exports = BTreeMap::from([(
-        "arcae".to_owned(),
-        BTreeMap::from([
-            ("Arca".to_owned(), VisibilityTier::Public),
-            ("fac".to_owned(), VisibilityTier::Public),
-        ]),
-    )]);
-    config.file_interfaces = BTreeMap::from([("arcae".to_owned(), interface)]);
-    config.namespace_seams = BTreeMap::from([("arcae".to_owned(), true)]);
+    for (expression, result_type) in [
+        ("mapa ex a sit valor { redde valor }", "arcae.Arca"),
+        (
+            "mapa ex a sit valor → textus { redde \"a\" }",
+            "ratio<secretum: textus, apertum: textus>",
+        ),
+        (
+            "mapa ex r et a sit x et valor { redde x }",
+            "ratio<secretum: numerus, apertum: numerus>",
+        ),
+        (
+            "mapa ex r et a sit x et valor → textus { redde \"a\" }",
+            "ratio<secretum: textus, apertum: textus>",
+        ),
+    ] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.namespace_exports = BTreeMap::from([(
+            "arcae".to_owned(),
+            BTreeMap::from([
+                ("Arca".to_owned(), VisibilityTier::Public),
+                ("fac".to_owned(), VisibilityTier::Public),
+            ]),
+        )]);
+        config.file_interfaces = BTreeMap::from([("arcae".to_owned(), interface.clone())]);
+        config.namespace_seams = BTreeMap::from([("arcae".to_owned(), true)]);
 
-    let outside = test_support::analyze_source_with_config_la(
-        r#"
+        let source = format!(
+            r#"
 importa ex "./arcae" arcae
-
-functio mostra(arcae.Arca a) → arcae.Arca {
-    redde mapa ex a sit valor { redde valor }
-}
-"#,
-        config,
-    );
-    assert!(
-        outside
+functio mostra(arcae.Arca a, ratio<secretum: numerus, apertum: numerus> r) → {result_type} {{
+    redde {expression}
+}}
+"#
+        );
+        let outside = test_support::analyze_source_with_config_la(&source, config);
+        let errors: Vec<_> = outside
             .result
             .diagnostics
             .iter()
-            .any(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::MemberPrivateRead)),
-        "diagnostics: {:?}",
-        outside.result.diagnostics
-    );
+            .filter(|e| e.is_error())
+            .collect();
+        assert_eq!(errors.len(), 1, "{expression}: {errors:?}");
+        assert_eq!(
+            errors[0].diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::MapClassFieldsUnreachable)
+        );
+    }
 }
 
 #[test]
@@ -525,6 +542,23 @@ functio f(ratio<a: numerus> a) → ratio<a: textus> {
         "{:?}",
         result.result.diagnostics
     );
+}
+
+#[test]
+fn map_fields_private_fields_visible_in_defining_module() {
+    let result = test_support::analyze_source_la(
+        r#"
+genus Arca {
+    @ privata
+    sit numerus secretum
+    fixum numerus constante = 3
+}
+functio f(Arca a) → Arca {
+    redde mapa ex a sit x { redde x }
+}
+"#,
+    );
+    assert!(result.is_ok(), "{:?}", result.result.diagnostics);
 }
 
 #[test]

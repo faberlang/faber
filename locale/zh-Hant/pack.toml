@@ -8397,3 +8397,7 @@ help = "使用欄位名稱相同的來源"
 [diagnostics.E1864]
 message = "嵌在更緊密的操作數中的 `{ubi}` 條件運算式必須加括號"
 help = "將整個條件運算式括起來：`({ubi} c {ergo} a {secus} b)`"
+
+[diagnostics.E1865]
+message = "map 無法存取類別欄位"
+help = "請在所有欄位皆可見的位置使用 map"

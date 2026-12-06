@@ -67,6 +67,21 @@ pub(super) fn check_map_fields_expr(
         );
         return checker.error_type;
     }
+    if !class_fields_reachable(checker, dispatch_ty, source.span) {
+        // Recover the declared result type to avoid unrelated return-type errors.
+        // Field reads are already covered by the single map refusal above.
+        if let Some(conversion) = conversion {
+            let error_count = checker.errors.len();
+            let fields = super::for_fields::field_slots(checker, dispatch_ty, source.span);
+            checker.errors.truncate(error_count);
+            if let Some(fields) = fields {
+                return checker
+                    .types
+                    .record(fields.into_iter().map(|(name, _)| (name, conversion)));
+            }
+        }
+        return source_ty;
+    }
     let fields = match super::for_fields::field_slots(checker, dispatch_ty, source.span) {
         Some(fields) => fields,
         None => {
@@ -97,6 +112,13 @@ pub(super) fn check_map_fields_expr(
                 &[("type", ty_name)],
             );
             return checker.error_type;
+        }
+        if !class_fields_reachable(checker, ty, extra.span) {
+            return conversion.map_or(source_ty, |conversion| {
+                checker
+                    .types
+                    .record(fields.iter().map(|(name, _)| (*name, conversion)))
+            });
         }
         let Some(slots) = super::for_fields::field_slots(checker, ty, extra.span) else {
             checker.error_id(
@@ -246,6 +268,25 @@ pub(super) fn check_map_fields_expr(
     *steps = checked_steps;
     // Without conversion, preserve the first source type.
     result_type.unwrap_or_else(|| checker.resolve_inferred_type(source_ty))
+}
+
+/// Refuse the whole map once if any instance field cannot be reached.
+fn class_fields_reachable(checker: &mut TypeChecker<'_>, ty: TypeId, span: Span) -> bool {
+    if let Type::Struct(owner) = checker.types.get(ty)
+        && let Some(info) = checker.nominals.structs.get(owner)
+        && info.fields.values().any(|field| {
+            field.modifier != Some(radix_syntax::FieldModifier::Const)
+                && !checker.member_reachable(*owner, field.visibility)
+        })
+    {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::MapClassFieldsUnreachable,
+            span,
+        );
+        return false;
+    }
+    true
 }
 
 /// Copy only type annotations back to the empty map's original syntax.

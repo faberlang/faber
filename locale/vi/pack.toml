@@ -8397,3 +8397,7 @@ help = "dùng các nguồn có tên trường khớp nhau"
 [diagnostics.E1864]
 message = "biểu thức điều kiện `{ubi}` bên trong một toán hạng chặt hơn phải được đặt trong ngoặc đơn"
 help = "đặt toàn bộ biểu thức điều kiện trong ngoặc đơn: `({ubi} c {ergo} a {secus} b)`"
+
+[diagnostics.E1865]
+message = "các trường lớp không thể truy cập cho map"
+help = "dùng map ở nơi tất cả các trường đều hiển thị"

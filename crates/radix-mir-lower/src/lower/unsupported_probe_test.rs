@@ -617,6 +617,42 @@ fn map_fields_new_corpus_cases_lower_through_pipeline() {
 }
 
 #[test]
+fn map_fields_class_corpus_constructs_class_and_conversion_record() {
+    for (case, locale) in [
+        (include_str!("../../../../corpus/behavior/map-fields/class-en/main.fab"), "en"),
+        (include_str!("../../../../corpus/behavior/map-fields/class-la/main.fab"), "la"),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ text stdout")
+            .unwrap()
+            .0;
+        super::range_lockstep_pipeline_test::with_lowered_case_mode_and_interner(
+            source,
+            locale,
+            false,
+            true,
+            |mir, interner| {
+                for (name, is_record) in [
+                    (if locale == "en" { "copy" } else { "copia" }, false),
+                    (if locale == "en" { "convert" } else { "converte" }, true),
+                ] {
+                    let function = mir
+                        .program()
+                        .functions
+                        .iter()
+                        .find(|f| f.name.is_some_and(|n| interner.resolve(n) == name))
+                        .unwrap();
+                    assert!(function.blocks.iter().flat_map(|b| &b.statements).any(|s| matches!(&s.kind, MirStatementKind::Construct { aggregate, .. } if matches!(aggregate.kind, MirAggregateKind::Record) == is_record)), "{name}");
+                }
+            },
+        );
+    }
+}
+
+#[test]
 fn recursive_generic_map_corpus_lowers() {
     let case = include_str!("../../../../corpus/behavior/map-fields/recursive-sgd/main.fab");
     let source = case

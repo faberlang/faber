@@ -8362,3 +8362,7 @@ help = "utilisez des sources aux noms de champs correspondants"
 [diagnostics.E1864]
 message = "une conditionnelle `{ubi}` dans un opérande plus serré doit être entre parenthèses"
 help = "grouper toute la conditionnelle : `({ubi} c {ergo} a {secus} b)`"
+
+[diagnostics.E1865]
+message = "les champs de la classe sont inaccessibles pour map"
+help = "utilisez map où tous les champs sont visibles"
