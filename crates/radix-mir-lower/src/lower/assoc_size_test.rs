@@ -350,3 +350,109 @@ fn assoc_size_owner_method_carriers() {
                 })
     }));
 }
+
+#[test]
+fn assoc_size_shadowed_axis_carrier() {
+    let case = include_str!("../../../../corpus/behavior/contract-bound/assoc-size-shadowed-axis-carrier/main.fab");
+    let (program, instances) = lower_case(case, "en");
+    let method_ids: Vec<_> = instances
+        .iter()
+        .filter_map(|(shape, id)| {
+            matches!(shape.as_slice(), [IndexExpr::Literal(5), IndexExpr::Runtime(_)]).then_some(*id)
+        })
+        .collect();
+    assert_eq!(method_ids.len(), 7);
+    let mut owner_read = false;
+    let mut method_read = false;
+    let mut calls = 0;
+    for caller in &program.functions {
+        if caller.params.len() != 3 {
+            continue;
+        }
+        for block in &caller.blocks {
+            for window in block.statements.windows(3) {
+                let [read, convert, call] = window else { unreachable!() };
+                let MirStatementKind::Call { callee: MirCallee::Function(target), args, .. } = &call.kind else {
+                    continue;
+                };
+                if !method_ids.contains(target) || matches!(args.get(1), Some(MirOperand::Constant(_))) {
+                    continue;
+                }
+                calls += 1;
+                let callee = program.functions.iter().find(|f| f.id == *target).unwrap();
+                assert_eq!(callee.params.len(), 3);
+                assert_eq!(args.len(), callee.params.len());
+                assert_eq!(args[0], MirOperand::Place(MirPlace::local(caller.params[0].local)));
+                assert_eq!(args[1], MirOperand::Place(MirPlace::local(caller.params[2].local)));
+                let MirStatementKind::RuntimeCall { destination: Some(read_place), call: read_call } = &read.kind
+                else {
+                    panic!("missing axis read")
+                };
+                assert!(matches!(
+                    read_call.intrinsic,
+                    MirIntrinsic::TensorShapeSize(MirShapeExpr::TensorAxis { argument: 0, axis: 1 })
+                ));
+                assert_eq!(read_call.args, [MirOperand::Place(MirPlace::local(caller.params[1].local))]);
+                let MirStatementKind::RuntimeCall { destination: Some(convert_place), call: conversion } =
+                    &convert.kind
+                else {
+                    panic!("missing size conversion")
+                };
+                assert!(matches!(conversion.intrinsic, MirIntrinsic::Convert(_)));
+                assert_eq!(
+                    conversion.args,
+                    [MirOperand::Temp(match read_place.base {
+                        radix_mir::MirPlaceBase::Temp(id) => id,
+                        _ => panic!("axis read is not a temporary"),
+                    })]
+                );
+                assert_eq!(
+                    args[2],
+                    MirOperand::Temp(match convert_place.base {
+                        radix_mir::MirPlaceBase::Temp(id) => id,
+                        _ => panic!("conversion is not a temporary"),
+                    })
+                );
+                owner_read |= callee.blocks.iter().any(|block| matches!(&block.terminator.kind,
+                    MirTerminatorKind::Return(Some(MirOperand::Place(place))) if *place == MirPlace::local(callee.params[2].local)));
+                method_read |= callee.blocks.iter().flat_map(|block| &block.statements).any(|statement| matches!(&statement.kind,
+                    MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::TensorShapeSize(MirShapeExpr::TensorAxis { argument: 0, axis: 0 })) && call.args == [MirOperand::Place(MirPlace::local(callee.params[1].local))]));
+            }
+        }
+    }
+    assert_eq!(calls, 3);
+    assert!(owner_read && method_read);
+
+    let relays: Vec<_> = method_ids
+        .iter()
+        .filter_map(|id| program.functions.iter().find(|f| f.id == *id))
+        .filter(|f| {
+            f.blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .any(|statement| {
+                    matches!(&statement.kind, MirStatementKind::Call { callee: MirCallee::Function(_), .. })
+                })
+        })
+        .collect();
+    assert!(relays.iter().any(|f| f.params[1].ty == f.params[2].ty), "missing scalar relay");
+    assert!(relays.iter().any(|f| f.params[1].ty != f.params[2].ty), "missing tensor relay");
+    for relay in relays {
+        let args = relay
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find_map(|statement| match &statement.kind {
+                MirStatementKind::Call { callee: MirCallee::Function(_), args, .. } => Some(args),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(args.len(), 3);
+        assert_eq!(args[2], MirOperand::Place(MirPlace::local(relay.params[2].local)));
+        assert_ne!(args[2], MirOperand::Place(MirPlace::local(relay.params[1].local)));
+    }
+    assert!(program.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).any(|statement|
+        matches!(&statement.kind, MirStatementKind::Call { callee: MirCallee::Function(target), args, .. }
+            if method_ids.contains(target) && args.len() == 3 && args[1] == MirOperand::Constant(MirConstant::Int(5))
+                && matches!(args[2], MirOperand::Temp(_)))));
+}

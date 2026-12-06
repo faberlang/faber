@@ -2853,6 +2853,11 @@ impl<'a> MirLowerer<'a> {
                     .collect();
                 carrier_params.extend(method.func.type_params.iter());
                 builder.add_missing_size_carrier_params(&carrier_params, method.span);
+                let shadowed_owners: Vec<_> = shadowed_owner_size_params(strukt, method)
+                    .into_iter()
+                    .map(|(_, owner)| owner)
+                    .collect();
+                builder.add_missing_size_carrier_params(&shadowed_owners, method.span);
                 if let Some(body) = method.func.body.as_ref() {
                     let errors_before = builder.errors.len();
                     builder.prepare_lane_region(body, lane_form::LaneFormRole::Call);
@@ -4249,3 +4254,27 @@ mod ref_view_return_pipeline_test;
 #[cfg(test)]
 #[path = "lower/optional_tensor_shape_pipeline_test.rs"]
 mod optional_tensor_shape_pipeline_test;
+
+/// Owner sizes forwarded by a class constant and shadowed by a method parameter.
+fn shadowed_owner_size_params<'a>(strukt: &'a HirStruct, method: &HirMethod) -> Vec<(usize, &'a HirTypeParam)> {
+    strukt
+        .type_params
+        .iter()
+        .enumerate()
+        .filter(|(_, owner)| {
+            owner.kind == radix_syntax::GenericParamKind::Size
+                && method
+                    .func
+                    .type_params
+                    .iter()
+                    .any(|param| param.name == owner.name)
+                && strukt.fields.iter().any(|field| {
+                    field.is_static()
+                        && field
+                            .init
+                            .as_ref()
+                            .is_some_and(|init| matches!(init.kind, HirExpressionKind::Path(id) if id == owner.def_id))
+                })
+        })
+        .collect()
+}

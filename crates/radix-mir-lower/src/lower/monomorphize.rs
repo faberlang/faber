@@ -76,7 +76,14 @@ struct Rewrite {
     /// Reused or newly minted concrete callee.
     target: MirFunctionId,
     /// Runtime size values appended after the authored arguments.
-    shape_carriers: Vec<MirOperand>,
+    shape_carriers: Vec<CarrierOperand>,
+    span: Span,
+}
+
+#[derive(Debug, Clone)]
+enum CarrierOperand {
+    Direct(MirOperand),
+    Axis { tensor: MirOperand, axis: u32 },
 }
 
 /// Positional address of a call within a block; this does not identify a CFG edge.
@@ -180,6 +187,7 @@ struct FunctionTypeScope {
 /// exit supplies no type witness; `caller_source == None` denotes a synthetic
 /// caller. Shape evidence is optional and only authorizes the checked conflicts.
 struct CallWitness<'a> {
+    caller: MirFunctionId,
     /// Source caller for the fallback explicit-size name lookup, if available.
     caller_source: Option<DefId>,
     /// Argument types are recovered through `scope`, not from the callee alone.
@@ -1617,6 +1625,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             .function(&self.lowerer.functions, function)
             .and_then(|f| f.source);
         let witness = CallWitness {
+            caller: function,
             caller_source,
             args: &args,
             results: results.as_witness(),
@@ -1626,19 +1635,23 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         };
         let parent_shape_bindings = self.instance_shape_bindings(function);
         let parent_policy_bindings = self.instance_policy_bindings(function);
-        let (key, carrier_sources) = self.key_for_call(
+        let (key, carrier_sources, axis_carriers) = self.key_for_call(
             &template,
             explicit_type_args,
             &witness,
             &parent_shape_bindings,
             &parent_policy_bindings,
         )?;
-        let shape_carriers = carrier_sources
+        let mut shape_carriers: Vec<_> = carrier_sources
             .iter()
-            .map(|source| self.runtime_carrier_operand(function, *source, span))
+            .map(|source| {
+                self.runtime_carrier_operand(function, *source, span)
+                    .map(CarrierOperand::Direct)
+            })
             .collect::<Option<Vec<_>>>()?;
+        shape_carriers.extend(axis_carriers);
         let target = self.ensure_instance(&template, &key, span)?;
-        Some(Rewrite { function, block_index, location, target, shape_carriers })
+        Some(Rewrite { function, block_index, location, target, shape_carriers, span })
     }
 
     /// Reconstruct the concrete policy environment of the instance containing a
@@ -1696,7 +1709,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         witness: &CallWitness<'_>,
         parent_shape_bindings: &MirShapeBindings,
         parent_policy_bindings: &MirPolicyBindings,
-    ) -> Option<(MirMonomorphizationKey, Vec<RuntimeCarrierSource>)> {
+    ) -> Option<(MirMonomorphizationKey, Vec<RuntimeCarrierSource>, Vec<CarrierOperand>)> {
         let (source, params, mut bindings, mut shape_bindings, mut policy_bindings) = self.prepare_call_bindings(
             template,
             explicit_type_args,
@@ -1720,11 +1733,26 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             shape_bindings: &mut shape_bindings,
             policy_bindings: &mut policy_bindings,
         };
+        let shadows = shadowed_owner_sizes(self.lowerer.unit.hir, source);
         for (index, arg) in witness.args.iter().enumerate() {
             let Some(expected) = template.params.get(index) else {
                 continue;
             };
-            self.bind_call_argument(index, expected.ty, arg, witness, &mut state)?;
+            if index == 0 && !shadows.is_empty() {
+                let saved: Vec<_> = shadows
+                    .iter()
+                    .map(|(_, name)| (*name, state.shape_bindings.remove(name)))
+                    .collect();
+                self.bind_call_argument(index, expected.ty, arg, witness, &mut state)?;
+                for (name, value) in saved {
+                    state.shape_bindings.remove(&name);
+                    if let Some(value) = value {
+                        state.shape_bindings.insert(name, value);
+                    }
+                }
+            } else {
+                self.bind_call_argument(index, expected.ty, arg, witness, &mut state)?;
+            }
         }
 
         self.bind_call_destination(
@@ -1767,10 +1795,115 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             authored_params: template.params.len(),
             span: witness.span,
         };
-        let (type_args, shape_args, policy_args, carrier_sources) = self.build_call_type_args(&input)?;
+        let (type_args, mut shape_args, policy_args, carrier_sources) = self.build_call_type_args(&input)?;
+        let owner_carriers = (|| -> Option<Vec<CarrierOperand>> {
+            let mut owner_carriers = Vec::new();
+            if !shadows.is_empty() {
+                let receiver = self.operand_ty(witness.args.first()?, witness.scope, witness.span)?;
+                let Type::Applied(_, args) = self.types().get(receiver.semantic_id()) else {
+                    return None;
+                };
+                let owner_indices: Vec<_> = shadows
+                    .iter()
+                    .map(|(position, _)| match args.get(*position) {
+                        Some(radix_types::AppliedArg::Size(index)) => Some(*index),
+                        _ => None,
+                    })
+                    .collect::<Option<_>>()?;
+                for (shadow_ordinal, owner_index) in owner_indices.into_iter().enumerate() {
+                    // A receiver of `self` refers to the caller's owner declaration, not
+                    // the same-named method generic. Its carrier is already a formal.
+                    let forwarded_owner = witness.caller_source.and_then(|caller_source| {
+                        let caller = self
+                            .function_index
+                            .function(&self.lowerer.functions, witness.caller)?;
+                        let receiver = caller.params.first()?;
+                        if witness.args.first()? != &MirOperand::Place(MirPlace::local(receiver.local)) {
+                            return None;
+                        }
+                        let caller_owners = shadowed_owner_declarations(self.lowerer.unit.hir, caller_source);
+                        let callee_owners = shadowed_owner_declarations(self.lowerer.unit.hir, source);
+                        let owner = callee_owners.get(shadow_ordinal)?;
+                        let ordinal = caller_owners
+                            .iter()
+                            .position(|candidate| candidate == owner)?;
+                        let (key, _) = self
+                            .worklist
+                            .published()
+                            .iter()
+                            .find(|(_, id)| *id == witness.caller)?;
+                        let visible = self
+                            .templates
+                            .generic_param_order
+                            .get(&caller_source)?
+                            .iter()
+                            .filter(|param| param.kind == ParamKind::Magnitudo)
+                            .count();
+                        let resolved = *key.shape_args.get(visible + ordinal)?;
+                        let template = self.templates.templates.get(&caller_source)?;
+                        let position = template.params.len().checked_sub(caller_owners.len())? + ordinal;
+                        let local = caller.params.get(position)?.local;
+                        Some((resolved, MirOperand::Place(MirPlace::local(local))))
+                    });
+                    if let Some((resolved, operand)) = forwarded_owner {
+                        shape_args.push(canonical_index(self.types(), resolved));
+                        owner_carriers.push(CarrierOperand::Direct(operand));
+                        continue;
+                    }
+                    let resolved = resolve_parent_shape_binding(self.types(), owner_index, parent_shape_bindings)?;
+                    shape_args.push(canonical_index(self.types(), resolved));
+                    let source_index = match self.types().get_index(owner_index) {
+                        _ if matches!(self.types().get_index(resolved), IndexExpr::Literal(_)) => resolved,
+                        IndexExpr::Param(name) => parent_params
+                            .iter()
+                            .find(|p| p.name == *name)
+                            .and_then(|p| p.runtime_witness)
+                            .unwrap_or(resolved),
+                        _ => resolved,
+                    };
+                    let carrier = match self.types().get_index(source_index) {
+                        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis { parameter, axis }) => {
+                            let caller = self
+                                .function_index
+                                .function(&self.lowerer.functions, witness.caller)?;
+                            let offset = usize::from(self.lowerer.unit.hir.items.iter().any(|item| matches!(&item.kind, HirItemKind::Struct(s) if s.methods.iter().any(|m| Some(m.def_id) == witness.caller_source))));
+                            let local = caller.params.get(*parameter as usize + offset)?.local;
+                            CarrierOperand::Axis { tensor: MirOperand::Place(MirPlace::local(local)), axis: *axis }
+                        }
+                        IndexExpr::Runtime(RuntimeExtentId::ScalarParameter { parameter }) => {
+                            CarrierOperand::Direct(self.runtime_carrier_operand(
+                                witness.caller,
+                                RuntimeCarrierSource::Parameter(*parameter),
+                                witness.span,
+                            )?)
+                        }
+                        IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(binding)) => {
+                            CarrierOperand::Direct(self.runtime_carrier_operand(
+                                witness.caller,
+                                RuntimeCarrierSource::Binding(*binding),
+                                witness.span,
+                            )?)
+                        }
+                        IndexExpr::Literal(value) => {
+                            CarrierOperand::Direct(MirOperand::Constant(MirConstant::Int(i64::try_from(*value).ok()?)))
+                        }
+                        _ => return None,
+                    };
+                    owner_carriers.push(carrier);
+                }
+            }
+            Some(owner_carriers)
+        })();
+        let Some(owner_carriers) = owner_carriers else {
+            self.lowerer
+                .errors
+                .push(MirError::validation(witness.span, "shadowed owner size has no runtime carrier"));
+            return None;
+        };
         Some((
             MirMonomorphizationKey { source, type_args, shape_args, policy_args },
             carrier_sources,
+            owner_carriers,
         ))
     }
 
@@ -2382,9 +2515,20 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         key: &MirMonomorphizationKey,
         span: Span,
     ) -> bool {
+        let visible_sizes = self
+            .templates
+            .generic_param_order
+            .get(&key.source)
+            .map_or(0, |params| {
+                params
+                    .iter()
+                    .filter(|param| param.kind == ParamKind::Magnitudo)
+                    .count()
+            });
         let mut positions = key
             .shape_args
             .iter()
+            .take(visible_sizes)
             .filter_map(|shape| scalar_parameter_of(self.types(), *shape))
             .filter(|parameter| (*parameter as usize) >= function.params.len())
             .collect::<Vec<_>>();
@@ -3613,33 +3757,106 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// Missing locations or changed statement kinds are silently ignored. This
     /// also leaves cursor-stream intrinsics unchanged: their generator remains
     /// definition-addressed even though discovery has created its instance.
-    fn apply_rewrites(&mut self, rewrites: Vec<Rewrite>) {
-        for rewrite in rewrites {
+    fn apply_rewrites(&mut self, mut rewrites: Vec<Rewrite>) {
+        rewrites.sort_by_key(|r| {
+            (
+                r.function.0,
+                r.block_index,
+                match r.location {
+                    CallLocation::Statement(i) => i,
+                    CallLocation::Terminator => usize::MAX,
+                },
+            )
+        });
+        for rewrite in rewrites.into_iter().rev() {
+            let float_ty = MirType::semantic(self.lowerer.types.primitive(Primitive::Float));
+            let int_ty = MirType::semantic(self.lowerer.types.primitive(Primitive::Int));
             let Some(function) = self
                 .function_index
                 .function_mut(&mut self.lowerer.functions, rewrite.function)
             else {
                 continue;
             };
+            let mut prefix = Vec::new();
+            let mut operands = Vec::new();
+            for carrier in rewrite.shape_carriers {
+                match carrier {
+                    CarrierOperand::Direct(operand) => operands.push(operand),
+                    CarrierOperand::Axis { tensor, axis } => {
+                        let next = function
+                            .temps
+                            .iter()
+                            .map(|t| t.id.0)
+                            .max()
+                            .map_or(0, |n| n + 1);
+                        let float = MirTempId(next);
+                        let integer = MirTempId(next + 1);
+                        function
+                            .temps
+                            .push(MirTemp { id: float, ty: float_ty, span: rewrite.span });
+                        function
+                            .temps
+                            .push(MirTemp { id: integer, ty: int_ty, span: rewrite.span });
+                        prefix.push(MirStatement {
+                            span: rewrite.span,
+                            kind: MirStatementKind::RuntimeCall {
+                                destination: Some(MirPlace::temp(float)),
+                                call: MirRuntimeCall {
+                                    intrinsic: MirIntrinsic::TensorShapeSize(MirShapeExpr::TensorAxis {
+                                        argument: 0,
+                                        axis,
+                                    }),
+                                    args: vec![tensor],
+                                    return_ty: float_ty,
+                                },
+                            },
+                        });
+                        prefix.push(MirStatement {
+                            span: rewrite.span,
+                            kind: MirStatementKind::RuntimeCall {
+                                destination: Some(MirPlace::temp(integer)),
+                                call: MirRuntimeCall {
+                                    intrinsic: MirIntrinsic::Convert(MirConversion {
+                                        store: None,
+                                        flavor: MirConversionFlavor::Runtime,
+                                        source_ty: float_ty,
+                                        target_ty: int_ty,
+                                        params: Vec::new(),
+                                        recovery: None,
+                                        recovery_block: None,
+                                        struct_defaults: Vec::new(),
+                                    }),
+                                    args: vec![MirOperand::Temp(float)],
+                                    return_ty: int_ty,
+                                },
+                            },
+                        });
+                        operands.push(MirOperand::Temp(integer));
+                    }
+                }
+            }
             let Some(block) = function.blocks.get_mut(rewrite.block_index) else {
                 continue;
             };
-            match rewrite.location {
-                CallLocation::Statement(statement_index) => {
+            let insertion = match rewrite.location {
+                CallLocation::Statement(index) => {
                     if let Some(MirStatement { kind: MirStatementKind::Call { callee, args, .. }, .. }) =
-                        block.statements.get_mut(statement_index)
+                        block.statements.get_mut(index)
                     {
                         *callee = MirCallee::Function(rewrite.target);
-                        args.extend(rewrite.shape_carriers);
+                        args.extend(operands);
                     }
+                    index
                 }
                 CallLocation::Terminator => {
                     if let MirTerminatorKind::TryCall { callee, args, .. } = &mut block.terminator.kind {
                         *callee = MirCallee::Function(rewrite.target);
-                        args.extend(rewrite.shape_carriers);
+                        args.extend(operands);
                     }
+                    block.statements.len()
                 }
-            }
+            };
+            block.statements.splice(insertion..insertion, prefix);
         }
     }
 
@@ -4705,6 +4922,33 @@ pub(super) fn finalize_monomorphized_shapes_with_device_metadata(
                 &index,
                 &mut errors,
             );
+            let shadows = shadowed_owner_sizes(hir, monomorphization.key.source);
+            let visible_sizes = params
+                .iter()
+                .filter(|p| p.kind == ParamKind::Magnitudo)
+                .count();
+            if !shadows.is_empty()
+                && let Some(receiver) = function.params.first()
+            {
+                let receiver_local = receiver.local;
+                if let Type::Applied(base, mut args) = types.get(receiver.ty.semantic_id()).clone() {
+                    for ((position, _), owner_index) in shadows
+                        .iter()
+                        .zip(monomorphization.key.shape_args.iter().skip(visible_sizes))
+                    {
+                        args[*position] = radix_types::AppliedArg::Size(*owner_index);
+                    }
+                    let receiver_ty = MirType::semantic(types.intern(Type::Applied(base, args)));
+                    function.params[0].ty = receiver_ty;
+                    if let Some(local) = function
+                        .locals
+                        .iter_mut()
+                        .find(|local| local.id == receiver_local)
+                    {
+                        local.ty = receiver_ty;
+                    }
+                }
+            }
         }
         if let Some(prelaunch_id) = device_function_metadata
             .and_then(|metadata| metadata.get(&monomorphization.function))
@@ -5395,3 +5639,31 @@ mod tests;
 #[cfg(test)]
 #[path = "monomorphize_proof_test.rs"]
 mod proof_tests;
+
+fn shadowed_owner_declarations(hir: &radix_hir::HirModule, source: DefId) -> Vec<DefId> {
+    for item in &hir.items {
+        if let HirItemKind::Struct(strukt) = &item.kind
+            && let Some(method) = strukt.methods.iter().find(|method| method.def_id == source)
+        {
+            return super::shadowed_owner_size_params(strukt, method)
+                .into_iter()
+                .map(|(_, owner)| owner.def_id)
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+fn shadowed_owner_sizes(hir: &radix_hir::HirModule, source: DefId) -> Vec<(usize, Symbol)> {
+    for item in &hir.items {
+        if let HirItemKind::Struct(strukt) = &item.kind
+            && let Some(method) = strukt.methods.iter().find(|method| method.def_id == source)
+        {
+            return super::shadowed_owner_size_params(strukt, method)
+                .into_iter()
+                .map(|(i, owner)| (i, owner.name))
+                .collect();
+        }
+    }
+    Vec::new()
+}

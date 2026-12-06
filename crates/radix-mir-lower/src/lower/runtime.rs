@@ -548,7 +548,18 @@ impl FunctionBuilder<'_> {
             let mut lowered_args = Vec::with_capacity(args.len() + 1);
             lowered_args.push(self.lower_expr_value(receiver)?);
             lowered_args.extend(self.lower_hir_call_args(args)?);
-            return self.lower_definition_call(target.def_id, Vec::new(), lowered_args, conversion, 1, expr);
+            // A zero-argument method has no ordinary operand from which to infer
+            // its explicit generic arguments; preserve those for specialization.
+            let explicit = if args.is_empty() {
+                generic_args
+                    .iter()
+                    .copied()
+                    .map(MirType::semantic)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            return self.lower_definition_call(target.def_id, explicit, lowered_args, conversion, 1, expr);
         }
         if let Some(result) = self.lower_union_method_call(receiver, method, args, conversion, expr) {
             return result.ok();
