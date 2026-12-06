@@ -1403,6 +1403,11 @@ pub(super) enum Failure {
 }
 
 impl Failure {
+    /// Integer-to-integer conversions share this failure identity.
+    const fn integer_out_of_range() -> Self {
+        Self::conversion("OutOfRange", "numerus", "numerus")
+    }
+
     /// A `ConversioFault` carrying only the compile-time-constant site labels.
     pub(super) const fn conversion(
         variant: &'static str,
@@ -2513,6 +2518,44 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Convert a wide integer to a full-range `u64` without narrowing through signed `i64`.
+    pub(super) fn wide_to_u64_convert(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+        variable: Variable,
+        wide: bool,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => {
+                let (default, rep) = self.scalar_wide(operand)?;
+                Some((
+                    if wide {
+                        self.widen(default)
+                    } else {
+                        self.u64_pattern(default)?
+                    },
+                    rep,
+                ))
+            }
+            _ => None,
+        };
+        let low = self.builder.ins().ireduce(types::I64, value);
+        let back = self.builder.ins().uextend(types::I128, low);
+        let failed = self.builder.ins().icmp(IntCC::NotEqual, back, value);
+        let converted = if wide { value } else { low };
+        let converted = self.finish_conversion(
+            converted,
+            Some((failed, Failure::integer_out_of_range())),
+            recovery,
+            Rep::Int,
+            region,
+        )?;
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
     /// Convert an exact `u64` to a trapping integer, failing when it leaves the target interval.
     ///
     /// The operand is `I128` and holds the full unsigned value, so the range check is exact:
@@ -2552,10 +2595,7 @@ impl FunctionLower<'_, '_> {
         }
         let converted = self.finish_conversion(
             low,
-            Some((
-                failed,
-                Failure::conversion("OutOfRange", "numerus", "numerus"),
-            )),
+            Some((failed, Failure::integer_out_of_range())),
             recovery,
             Rep::Int,
             region,

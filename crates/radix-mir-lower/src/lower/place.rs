@@ -429,7 +429,15 @@ impl FunctionBuilder<'_> {
                 return Some(value);
             }
             let integer = self.types.primitive(Primitive::Int);
-            return Some(if self.types.is_assignable(source.semantic_id(), integer) {
+            // A scalar u64 index is accepted by MIR and must retain its unsigned type so
+            // the backend can report a bounds failure instead of a conversion failure.
+            let unsigned_index = matches!(
+                self.normalized_type(source.semantic_id()),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
+                    | Type::RangedInt { width: NumericWidth::U64, .. }
+                    | Type::WitnessRangedInt { width: NumericWidth::U64, .. }
+            );
+            return Some(if self.types.is_assignable(source.semantic_id(), integer) || unsigned_index {
                 value
             } else {
                 self.convert_operand_to(value, source, integer, index.span)

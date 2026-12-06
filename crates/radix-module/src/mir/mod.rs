@@ -60,6 +60,12 @@ pub mod test_support;
 mod corpus_u64_jit_test;
 
 #[cfg(all(test, feature = "mir-clif"))]
+mod u64_regression_jit_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
+mod cpu_dispatch_corpus_jit_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
 #[path = "corpus_overflow_trap_jit_test.rs"]
 mod corpus_overflow_trap_jit_test;
 

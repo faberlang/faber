@@ -595,6 +595,25 @@ impl FunctionLower<'_, '_> {
         let (value, rep) = self.scalar_wide(argument)?;
         if rep == Rep::Int
             && self.is_wide(value)
+            && super::is_trapping_u64(resolve(
+                self.state.input.types,
+                conversion.target_ty.semantic_id(),
+            ))
+            && matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+                    | Type::SizedNumeric(Primitive::Int, _)
+                    | Type::RangedInt { .. }
+                    | Type::WitnessRangedInt { .. }
+                    | Type::SaturatingWord(_)
+            )
+        {
+            let (variable, _) = self.place_slot(destination)?;
+            let wide = self.int_carriers.is_wide_slot(Self::base_slot(destination));
+            return self.wide_to_u64_convert(conversion, value, variable, wide);
+        }
+        if rep == Rep::Int
+            && self.is_wide(value)
             && let Some(to) = u64_to_trapping_int(
                 self.state.input.types,
                 conversion.source_ty.semantic_id(),
