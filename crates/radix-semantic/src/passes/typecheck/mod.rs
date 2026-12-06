@@ -853,6 +853,7 @@ pub(crate) fn typecheck_with_config(
     *callable_coercions = checker.callables.callable_coercions;
 
     if checker.errors.is_empty() {
+        checker.types.record_policy_solutions(&checker.policy_infer);
         Ok(())
     } else {
         Err(checker.errors)

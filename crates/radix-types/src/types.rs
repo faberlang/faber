@@ -108,6 +108,8 @@ pub struct TypeTable {
     /// so inference-hole allocation needs only `&self` (identity is refused
     /// before codegen, so rollback is not required).
     next_policy_var: std::cell::Cell<u32>,
+    /// Settled policy witnesses for projecting old inference slots into HIR snapshots.
+    policy_solutions: FxHashMap<crate::policy_inference::PolicyVar, GenericPolicyArg>,
     /// Memo for [`Self::equals`] results by ordered `(TypeId, TypeId)` pair.
     /// Interior-mutable: `equals` takes `&self` and is pure over existing entries.
     equals_memo: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
@@ -438,6 +440,7 @@ impl TypeTable {
             interval_step_one: None,
             next_index_var: 0,
             next_policy_var: std::cell::Cell::new(0),
+            policy_solutions: FxHashMap::default(),
             equals_memo: RefCell::new(FxHashMap::default()),
             assignable_memo: RefCell::new(FxHashMap::default()),
             find_equal_memo: RefCell::new(FxHashMap::default()),
@@ -880,6 +883,43 @@ impl TypeTable {
         }
     }
 
+    /// Retain the witnesses from a successful typecheck of this arena.
+    pub fn record_policy_solutions(
+        &mut self,
+        inference: &crate::policy_inference::PolicyInference,
+    ) {
+        for index in 0..self.next_policy_var.get() {
+            let var = crate::policy_inference::PolicyVar::from_index(index as usize);
+            if let Some(witness @ (GenericPolicyArg::Policy(_) | GenericPolicyArg::Param(_))) =
+                inference.witness(var)
+            {
+                self.policy_solutions.insert(var, witness);
+            }
+        }
+    }
+
+    /// Snapshot the full arena, substituting proven policy witnesses in old
+    /// instantiation slots. The live arena remains append-only and the wire
+    /// keeps every existing ID. Genuinely unsolved slots are left untouched.
+    #[must_use]
+    pub fn snapshot_with_resolved_policies(&self) -> TypeTableSnapshot {
+        let mut snapshot = self.snapshot();
+        if !self.policy_solutions.is_empty() {
+            for ty in &mut snapshot.types {
+                if let Type::Applied(_, arguments) = ty {
+                    for argument in arguments {
+                        if let AppliedArg::Policy(GenericPolicyArg::Infer(var)) = argument
+                            && let Some(&witness) = self.policy_solutions.get(var)
+                        {
+                            *argument = AppliedArg::Policy(witness);
+                        }
+                    }
+                }
+            }
+        }
+        snapshot
+    }
+
     /// Rebuild a type table from a serialized MIR image snapshot.
     ///
     /// # Errors
@@ -1016,6 +1056,7 @@ impl TypeTable {
             interval_step_one,
             next_index_var: snapshot.next_index_var,
             next_policy_var: std::cell::Cell::new(0),
+            policy_solutions: FxHashMap::default(),
             equals_memo: RefCell::new(FxHashMap::default()),
             assignable_memo: RefCell::new(FxHashMap::default()),
             find_equal_memo: RefCell::new(FxHashMap::default()),

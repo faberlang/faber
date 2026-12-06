@@ -81,7 +81,7 @@ pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
         hir: unit.hir.clone(),
         presentation,
         cli_program: unit.cli_program.as_ref().map(cli_program_wire),
-        types: unit.types.snapshot(),
+        types: unit.types.snapshot_with_resolved_policies(),
         authored_wide_int: authored_wide_int_wire(&unit.types),
         resolved_generic_calls: unit.types.resolved_generic_calls.clone(),
         radix_lanes: radix_lanes_wire(&unit.radix_lanes),
@@ -182,7 +182,7 @@ fn record_named_size_args_in_form(form: &mut radix_hir::HirTypeForm, types: &rad
         && let radix_types::Type::Applied(_, applied) = types.get(form.ty)
     {
         let applied = applied.clone();
-        align_named_form_args(form, &applied);
+        align_named_form_args(form, &applied, types);
     }
     for arg in &mut form.args {
         if let radix_hir::HirTypeFormArg::Type(child) = arg {
@@ -192,32 +192,52 @@ fn record_named_size_args_in_form(form: &mut radix_hir::HirTypeForm, types: &rad
 }
 
 /// Insert the witness's size arguments into a `Named` form's authored argument
-/// list at their declaration positions, leaving the authored type children in
-/// order. A size argument the producer already recorded is kept as authored, so
-/// repeated serialization is idempotent. Excess children are retained; malformed argument lists
-/// are left to wire validation rather than silently truncated.
-fn align_named_form_args(form: &mut radix_hir::HirTypeForm, applied: &[radix_types::AppliedArg]) {
+/// list in declaration order, retaining explicit children and omitted policy defaults.
+/// Inference placeholders use the settled witness, just like shape arguments.
+/// Excess children are retained for wire validation.
+fn align_named_form_args(
+    form: &mut radix_hir::HirTypeForm,
+    applied: &[radix_types::AppliedArg],
+    types: &radix_types::TypeTable,
+) {
+    use radix_hir::HirTypeFormArg;
+    use radix_types::{AppliedArg, GenericPolicyArg, IndexExpr};
+
     let mut authored = std::mem::take(&mut form.args).into_iter().peekable();
     let mut rebuilt = Vec::with_capacity(applied.len());
     for expected in applied {
         match expected {
-            radix_types::AppliedArg::Type(_) => {
-                if matches!(authored.peek(), Some(radix_hir::HirTypeFormArg::Type(_)))
+            AppliedArg::Type(_) => {
+                if matches!(authored.peek(), Some(HirTypeFormArg::Type(_)))
                     && let Some(arg) = authored.next()
                 {
                     rebuilt.push(arg);
                 }
             }
-            radix_types::AppliedArg::Size(index) => {
-                if matches!(authored.peek(), Some(radix_hir::HirTypeFormArg::Size(_))) {
-                    if let Some(arg) = authored.next() {
-                        rebuilt.push(arg);
-                    }
+            AppliedArg::Size(index) => {
+                if let Some(HirTypeFormArg::Size(written)) = authored.peek() {
+                    let witness = if matches!(types.get_index(*written), IndexExpr::Infer(_)) {
+                        *index
+                    } else {
+                        *written
+                    };
+                    authored.next();
+                    rebuilt.push(HirTypeFormArg::Size(witness));
                 } else {
-                    rebuilt.push(radix_hir::HirTypeFormArg::Size(*index));
+                    rebuilt.push(HirTypeFormArg::Size(*index));
                 }
             }
-            radix_types::AppliedArg::Policy(_) => {}
+            AppliedArg::Policy(settled) => {
+                if let Some(HirTypeFormArg::Policy(written)) = authored.peek() {
+                    let witness = if matches!(written, GenericPolicyArg::Infer(_)) {
+                        *settled
+                    } else {
+                        *written
+                    };
+                    authored.next();
+                    rebuilt.push(HirTypeFormArg::Policy(witness));
+                }
+            }
         }
     }
     rebuilt.extend(authored);
@@ -671,7 +691,7 @@ fn provider_units_wire(
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     radix_hir_fhir::ProviderCarriageEntryWire::Unit(Box::new(radix_hir_fhir::ProviderUnitWire {
                         hir: provider.hir.clone(),
-                        types: provider.types.snapshot(),
+                        types: provider.types.snapshot_with_resolved_policies(),
                         authored_wide_int: authored_wide_int_wire(&provider.types),
                         resolved_generic_calls: provider.types.resolved_generic_calls.clone(),
                         interner: provider.interner.to_string_table(),

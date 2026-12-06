@@ -482,9 +482,7 @@ pub(super) fn collect_generic_alias_params(artifact: &HirArtifact) -> AliasParam
     params
 }
 
-/// Generic defaults declared by local named types, in the same order as their applied arguments.
-/// Imported declarations have no local HIR parameter inventory and therefore cannot authorize
-/// omission of an argument on their own.
+/// Generic defaults declared by named types, in applied-argument order.
 fn collect_named_type_defaults(
     artifact: &HirArtifact,
 ) -> FxHashMap<radix_types::DefId, Vec<Option<radix_types::SemanticGenericParamDefault>>> {
@@ -502,7 +500,101 @@ fn collect_named_type_defaults(
             params.iter().map(|param| param.default.clone()).collect(),
         );
     }
+    collect_carried_policy_defaults(artifact, &mut defaults);
     defaults
+}
+
+/// Imported struct exports carry parameter names but not defaults. Pair the
+/// namespace's export with its declaration in the carried provider, translating
+/// policy symbols out of the provider's separate interner.
+fn collect_carried_policy_defaults(
+    artifact: &HirArtifact,
+    defaults: &mut FxHashMap<
+        radix_types::DefId,
+        Vec<Option<radix_types::SemanticGenericParamDefault>>,
+    >,
+) {
+    use crate::artifact::{FileExportSnapshot, ProviderCarriageEntryWire};
+    use radix_hir::HirItemKind;
+    use radix_types::{GenericPolicyArg, SemanticGenericParamDefault};
+
+    for item in &artifact.hir.items {
+        let HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.selective || import.target.is_some() {
+            continue;
+        }
+        let Some(path) = artifact.interner.get(import.path.0 as usize) else {
+            continue;
+        };
+        let Some(ProviderCarriageEntryWire::Unit(provider)) = artifact.provider_units.get(path)
+        else {
+            continue;
+        };
+        for binding in &import.items {
+            let namespace = binding.alias.unwrap_or(binding.name);
+            let Some((_, interface)) = artifact
+                .resolver
+                .file_interfaces
+                .iter()
+                .find(|(name, _)| *name == namespace)
+            else {
+                continue;
+            };
+            for (name, export) in &interface.exports {
+                let FileExportSnapshot::Struct {
+                    def_id,
+                    type_params,
+                    ..
+                } = export
+                else {
+                    continue;
+                };
+                let Some(name) = artifact.interner.get(name.0 as usize) else {
+                    continue;
+                };
+                let Some(parameters) = provider.hir.items.iter().find_map(|item| {
+                    let HirItemKind::Struct(decl) = &item.kind else {
+                        return None;
+                    };
+                    (provider.interner.get(decl.name.0 as usize) == Some(name))
+                        .then_some(&decl.type_params)
+                }) else {
+                    continue;
+                };
+                if parameters.len() != type_params.len()
+                    || !parameters.iter().zip(type_params).all(|(param, name)| {
+                        provider
+                            .interner
+                            .get(param.name.0 as usize)
+                            .zip(artifact.interner.get(name.0 as usize))
+                            .is_some_and(|(provider, consumer)| provider == consumer)
+                    })
+                {
+                    continue;
+                }
+                let imported = parameters
+                    .iter()
+                    .map(|param| {
+                        let member = match param.default.as_ref()? {
+                            SemanticGenericParamDefault::PolicyName(member)
+                            | SemanticGenericParamDefault::Policy(GenericPolicyArg::Policy(
+                                member,
+                            )) => *member,
+                            _ => return None,
+                        };
+                        let spelling = provider.interner.get(member.0 as usize)?;
+                        let index = artifact.interner.iter().position(|text| text == spelling)?;
+                        Some(SemanticGenericParamDefault::PolicyName(
+                            radix_lexer::Symbol(u32::try_from(index).ok()?),
+                        ))
+                    })
+                    .collect();
+                defaults.entry(*def_id).or_insert(imported);
+            }
+        }
+    }
 }
 
 /// Use the semantic owner's raw ID as presentation-error context.
@@ -896,6 +988,14 @@ fn omitted_named_arguments_match(
                     types.indices().get(actual.0 as usize),
                     Some(radix_types::IndexExpr::Literal(value)) if value == expected
                 ),
+                (
+                    Some(radix_types::SemanticGenericParamDefault::PolicyName(expected)),
+                    radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(actual)),
+                ) => expected == actual,
+                (
+                    Some(radix_types::SemanticGenericParamDefault::Policy(expected)),
+                    radix_types::AppliedArg::Policy(actual),
+                ) => expected == actual,
                 _ => false,
             })
 }
