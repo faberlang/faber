@@ -418,6 +418,7 @@ pub fn geometry_for_call(
             if unit.launch.workgroup == (MirWorkgroupSize { x: 16, y: 4, z: 1 })
                 && matches!(matmul.dims, MatMulDims::Literal { .. })
                 && matmul.batch == 1
+                && matmul.right_view.is_none()
                 && matmul.m > 1
                 && matmul.k > 1
                 && matmul.n == 1
@@ -1160,6 +1161,17 @@ pub fn matmul_launch_plan(
     matmul: &crate::kernel_plan::MatMulPlan,
     shapes: &[Vec<u64>],
 ) -> Result<crate::kernel_plan::MatMulPlan, GeometryError> {
+    if let Some(view) = &matmul.right_view
+        && shapes.get(1) != Some(&view.backing_dims)
+    {
+        return Err(GeometryError::new(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            vec![(
+                "reason",
+                "strided matmul backing shape differs from the plan".to_owned(),
+            )],
+        ));
+    }
     let extents = matmul_extents(&matmul_operand_shapes(matmul, shapes))?;
     let k1_refusal = || {
         GeometryError::new(
@@ -1195,12 +1207,20 @@ pub fn matmul_launch_plan(
 
 /// The call-site shapes a matmul's operand law reads: the bound resource shapes, except that a
 /// resident transposed right operand (`MatMulPlan::right_transposed`) is bound as its physical
-/// `[N, K]` source and reads here as the logical `[K, N]` view. Other plans and ranks pass through.
+/// `[N, K]` source and reads here as the logical `[K, N]` view. A static strided
+/// operand similarly uses the logical axes carried by its validated view.
 #[must_use]
 pub fn matmul_operand_shapes<'a>(
     matmul: &crate::kernel_plan::MatMulPlan,
     shapes: &'a [Vec<u64>],
 ) -> std::borrow::Cow<'a, [Vec<u64>]> {
+    if let Some(view) = &matmul.right_view
+        && shapes.get(1) == Some(&view.backing_dims)
+    {
+        let mut logical = shapes.to_vec();
+        logical[1] = view.view.dims().to_vec();
+        return std::borrow::Cow::Owned(logical);
+    }
     match shapes.get(1) {
         Some(right) if matmul.right_transposed && right.len() == 2 => {
             let mut logical = shapes.to_vec();

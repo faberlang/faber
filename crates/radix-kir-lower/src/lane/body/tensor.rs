@@ -163,11 +163,13 @@ impl<'a> Body<'a> {
             return Err(not_yet("a permute assigned over an existing tensor"));
         }
         let place = match source {
-            MirOperand::Place(place) if place.projections.is_empty() => place.clone(),
+            MirOperand::Place(place) => place.clone(),
             MirOperand::Temp(temp) => MirPlace::temp(*temp),
             _ => return Err(not_yet("a permute of a projected or unnamed tensor")),
         };
-        let Some((buffer, _)) = self.buffer_for_place(&place) else {
+        let mut base_place = place.clone();
+        base_place.projections.clear();
+        let Some((buffer, _)) = self.buffer_for_place(&base_place) else {
             return Err(not_yet("a permute of a tensor that is not a kernel buffer"));
         };
         if buffer.record.is_some() || buffer.packed.is_some() || buffer.lanes.is_some() {
@@ -176,7 +178,13 @@ impl<'a> Body<'a> {
         let source_ty = radix_mir::local_ty::operand_ty(self.function(), source)
             .ok_or_else(|| internal("a permute source with no type"))?;
         let (source_element, source_shape) = tensor_type_parts(self.types(), source_ty)
-            .ok_or_else(|| internal("a permute with a non-tensor source"))?;
+            .ok_or_else(|| {
+                if place.projections.is_empty() {
+                    internal("a permute with a non-tensor source")
+                } else {
+                    not_yet("a permute of an unsupported projected source")
+                }
+            })?;
         let (result_element, result_shape) = tensor_type_parts(self.types(), return_ty)
             .ok_or_else(|| internal("a permute with a non-tensor result"))?;
         let dims = |shape| {
@@ -186,7 +194,7 @@ impl<'a> Body<'a> {
                     .collect::<Option<Vec<_>>>()
             })
         };
-        let source_dims =
+        let mut source_dims =
             dims(source_shape).ok_or_else(|| not_yet("a permute with dynamic shape"))?;
         let result_dims =
             dims(result_shape).ok_or_else(|| not_yet("a permute with dynamic shape"))?;
@@ -194,19 +202,54 @@ impl<'a> Body<'a> {
             MirPlaceBase::Local(local) => Slot::Local(local),
             MirPlaceBase::Temp(temp) => Slot::Temp(temp),
         };
+        let offset = if place.projections.is_empty() {
+            0
+        } else {
+            if self.strided_views.contains_key(&source_slot) {
+                return Err(not_yet("a permute of a projection over a strided view"));
+            }
+            let [projection] = place.projections.as_slice() else {
+                return Err(not_yet("a permute of a projected or unnamed tensor"));
+            };
+            let index = match projection.index_operand() {
+                Some(MirOperand::Constant(MirConstant::Int(index))) => u64::try_from(*index).ok(),
+                Some(MirOperand::Constant(MirConstant::UInt(index))) => Some(*index),
+                _ => return Err(not_yet("a permute of a projected or unnamed tensor")),
+            }
+            .ok_or_else(|| not_yet("a permute with an invalid leading index"))?;
+            if source_dims.is_empty() || index >= source_dims[0] {
+                return Err(not_yet("a permute with an invalid leading index"));
+            }
+            source_dims.remove(0);
+            let stride = source_dims
+                .iter()
+                .try_fold(1u64, |n, &d| n.checked_mul(d))
+                .ok_or_else(|| not_yet("a permute with unrepresentable strides"))?;
+            index
+                .checked_mul(stride)
+                .ok_or_else(|| not_yet("a permute with unrepresentable strides"))?
+        };
         let source_view = match self.strided_views.get(&source_slot) {
             Some(view) => view.clone(),
-            None => radix_mir::MirStridedView::contiguous(source_dims.clone(), 0)
+            None => radix_mir::MirStridedView::contiguous(source_dims.clone(), offset)
                 .ok_or_else(|| not_yet("a permute with unrepresentable strides"))?,
         };
-        let view = source_view
-            .permute(map)
-            .ok_or_else(|| internal("a permute with mismatched rank"))?;
+        let view = source_view.permute(map).ok_or_else(|| {
+            if place.projections.is_empty() {
+                internal("a permute with mismatched rank")
+            } else {
+                not_yet("a permute of an unsupported projected source")
+            }
+        })?;
         if source_element != result_element
             || source_view.dims() != source_dims
             || view.dims() != result_dims
         {
-            return Err(internal("a permute with mismatched shape or element type"));
+            return Err(if place.projections.is_empty() {
+                internal("a permute with mismatched shape or element type")
+            } else {
+                not_yet("a permute of an unsupported projected source")
+            });
         }
         // Address arithmetic in lane bodies uses signed 64-bit indices.
         let count = result_dims

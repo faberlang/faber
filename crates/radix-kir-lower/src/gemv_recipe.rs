@@ -50,6 +50,9 @@ pub(crate) fn admit_plan(mm: &MatMulPlan) -> Result<(u64, u64), LowerError> {
     if mm.batch != 1 || mm.right_batch != 1 {
         return Err(not_yet("a batched product"));
     }
+    if mm.right_view.is_some() {
+        return Err(not_yet("a product with a strided right operand"));
+    }
     if mm.right_transposed {
         return Err(not_yet("a product with a resident transposed right"));
     }

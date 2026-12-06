@@ -724,6 +724,16 @@ pub struct MatMulPlan {
     /// the call-site shape of that resource is the logical `[K, N]` reversed. Only a rank-2,
     /// unbatched product carries it; an emitter without an out-major right read must refuse it.
     pub right_transposed: bool,
+    /// Static right operand view admitted from the MIR permutation chain.
+    pub right_view: Option<MatMulRightView>,
+}
+
+/// The original dense backing and logical element layout of a strided product operand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatMulRightView {
+    pub source: radix_mir::MirLocalId,
+    pub backing_dims: Vec<u64>,
+    pub view: radix_mir::MirStridedView,
 }
 
 /// Extent source and body class of a [`MatMulPlan`].

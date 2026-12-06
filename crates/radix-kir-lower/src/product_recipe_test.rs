@@ -48,6 +48,7 @@ fn runtime_transposed_plan() -> CollectionKernelPlan {
         batch: 1,
         right_batch: 1,
         right_transposed: true,
+        right_view: None,
     })
 }
 
@@ -280,6 +281,7 @@ fn runtime_row_major_plan() -> CollectionKernelPlan {
         batch: 1,
         right_batch: 1,
         right_transposed: false,
+        right_view: None,
     })
 }
 

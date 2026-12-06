@@ -3,7 +3,8 @@
 //!
 //! A `TiledMatMul` plan lowers when its body is exactly one matrix product and
 //! the moves around it, with an optional resident transpose of the right
-//! operand (the physical `[N, K]` buffer, read out-major). Literal and
+//! operand (the physical `[N, K]` buffer, read out-major) or an admitted static
+//! permutation (read with the backing buffer's element strides). Literal and
 //! run-time shaped plans both lower; a run-time plan states its operands'
 //! ranks ([`OperandRanks`]) because the extents it reads are axes of the
 //! operand buffers. Rank-one outer updates also lower here. Every other form is refused by name
@@ -43,8 +44,7 @@ pub struct ProductOperands {
     pub left: u32,
     pub right: u32,
     pub output: u32,
-    /// [`RightLayout::OutIn`] when the right operand is a resident transposed
-    /// view of the bound buffer.
+    /// Physical addressing of the bound right buffer, including any resident view.
     pub layout: RightLayout,
 }
 
@@ -101,7 +101,13 @@ fn operand_local(operand: &MirOperand) -> Option<radix_mir::MirLocalId> {
 /// Whether the plan is a form this recipe takes; otherwise the form's name.
 fn admit_plan(mm: &MatMulPlan) -> Result<(), LowerError> {
     if let MatMulDims::Literal { m, k, n } = mm.dims {
-        if n == 1 && m > 1 && k > 1 && mm.batch == 1 && !mm.right_transposed {
+        if n == 1
+            && m > 1
+            && k > 1
+            && mm.batch == 1
+            && !mm.right_transposed
+            && mm.right_view.is_none()
+        {
             return Err(not_yet("a matrix times vector (the GEMV recipe's)"));
         }
     }
@@ -113,9 +119,9 @@ fn admit_plan(mm: &MatMulPlan) -> Result<(), LowerError> {
 ///
 /// The body must be exactly one matrix product and the moves around it: the
 /// call into a temp over two operands, each a kernel resource bound through
-/// its source local, the right one optionally a resident transpose of such a
-/// resource, and the temp moved unchanged into the output's source local or
-/// returned. A literal plan's operands must be whole buffers of its extents.
+/// its source local, the right one optionally a view of such a resource, and
+/// the temp moved unchanged into the output's source local or returned. A
+/// literal plan binds whole buffers, including the full backing of a view.
 ///
 /// # Errors
 ///
@@ -141,10 +147,31 @@ pub fn product_operands(
     let [block] = emission.function.blocks.as_slice() else {
         return Err(fused());
     };
+    let view_statements = if let Some(view) = &mm.right_view {
+        let chain = block
+            .statements
+            .iter()
+            .enumerate()
+            .find_map(|(index, _)| {
+                crate::product_view::product_view_chain(&emission.function, index)
+            })
+            .ok_or_else(|| not_yet("a strided product without its MIR permutation chain"))?;
+        if chain.source.base != MirPlaceBase::Local(view.source) {
+            return Err(shape(
+                "the strided right source of the body disagrees with the plan",
+            ));
+        }
+        chain.statements
+    } else {
+        0..0
+    };
     let mut product = None;
     let mut transposes: BTreeMap<Slot, &MirOperand> = BTreeMap::new();
     let mut moves = Vec::new();
-    for statement in &block.statements {
+    for (index, statement) in block.statements.iter().enumerate() {
+        if view_statements.contains(&index) {
+            continue;
+        }
         match &statement.kind {
             MirStatementKind::Assign { place, value } => match &value.kind {
                 radix_mir::MirValueKind::Operand(operand) => moves.push((place, operand)),
@@ -236,8 +263,7 @@ pub fn product_operands(
     let resources: Vec<&MirKernelResource> = std::iter::once(&signature.input)
         .chain(&signature.extra_inputs)
         .collect();
-    let resource_of = |operand: &MirOperand| -> Result<&MirKernelResource, LowerError> {
-        let local = operand_local(operand).ok_or_else(fused)?;
+    let local_resource = |local| {
         resources
             .iter()
             .copied()
@@ -246,14 +272,23 @@ pub fn product_operands(
             })
             .ok_or_else(fused)
     };
+    let resource_of =
+        |operand: &MirOperand| local_resource(operand_local(operand).ok_or_else(fused)?);
     let left = resource_of(left)?;
     // The right operand is a resource, or the resident transpose of one.
     let transposed = slot_of_operand(right)
         .and_then(|slot| transposes.get(&slot))
         .or_else(|| operand_local(right).and_then(|local| transposed_locals.get(&local)));
-    let (right, layout) = match transposed {
-        Some(source) => (resource_of(source)?, RightLayout::OutIn),
-        None => (resource_of(right)?, RightLayout::RowMajor),
+    let (right, layout) = if let Some(view) = &mm.right_view {
+        let layout = view
+            .layout()
+            .ok_or_else(|| not_yet("a strided right operand with non-uniform batch strides"))?;
+        (local_resource(view.source)?, layout)
+    } else {
+        match transposed {
+            Some(source) => (resource_of(source)?, RightLayout::OutIn),
+            None => (resource_of(right)?, RightLayout::RowMajor),
+        }
     };
     if (layout == RightLayout::OutIn) != mm.right_transposed {
         return Err(shape("the transpose of the body disagrees with the plan"));
@@ -265,8 +300,34 @@ pub fn product_operands(
     }
     let output = &signature.output;
     if let MatMulDims::Literal { m, k, n } = mm.dims {
+        let right_count = if let Some(view) = &mm.right_view {
+            let dims = view.view.dims();
+            let (batches, matrix) = dims.split_at(dims.len() - 2);
+            let batch = batches
+                .iter()
+                .try_fold(1u64, |count, &dim| count.checked_mul(dim));
+            let count = view.backing_count().ok_or_else(|| {
+                shape("a strided right operand with an unrepresentable backing size")
+            })?;
+            let last = dims
+                .iter()
+                .try_fold(1u64, |count, &dim| count.checked_mul(dim))
+                .and_then(|count| count.checked_sub(1))
+                .and_then(|last| view.view.linear_element_offset(last));
+            if matrix != [k, n]
+                || batch != Some(mm.right_batch)
+                || !last.is_some_and(|last| last < count)
+            {
+                return Err(shape(
+                    "the strided right layout disagrees with the product shape or backing",
+                ));
+            }
+            count
+        } else {
+            mm.right_batch.saturating_mul(k).saturating_mul(n)
+        };
         let whole = left.element_count == mm.batch.saturating_mul(m).saturating_mul(k)
-            && right.element_count == mm.right_batch.saturating_mul(k).saturating_mul(n)
+            && right.element_count == right_count
             && output.element_count == mm.batch.saturating_mul(m).saturating_mul(n);
         if !whole {
             return Err(not_yet("a matrix product over a window of a larger buffer"));
@@ -318,6 +379,11 @@ pub fn product_spec(
         return Err(not_yet(crate::recipes::recipe_name(plan)));
     };
     admit_plan(mm)?;
+    if matches!(operands.layout, RightLayout::Strided { .. })
+        && matches!(mm.dims, MatMulDims::Runtime { .. })
+    {
+        return Err(not_yet(crate::product::STRIDED_ADDRESS_REFUSAL));
+    }
     let (left, right) = (buffer_name(operands.left), buffer_name(operands.right));
     let (m, k, n, batch, right_batch) = match mm.dims {
         MatMulDims::Literal { m, k, n } => (
@@ -357,6 +423,9 @@ pub fn product_spec(
                             ));
                         }
                         (Size::extent(&right, 0), Size::lit(1))
+                    }
+                    RightLayout::Strided { .. } => {
+                        return Err(not_yet(crate::product::STRIDED_ADDRESS_REFUSAL));
                     }
                 };
                 (

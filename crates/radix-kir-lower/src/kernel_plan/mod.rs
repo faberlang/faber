@@ -46,7 +46,8 @@ pub use packed::*;
 /// Additional packed block decoders and arithmetic probes from `packed_dequant.rs`.
 pub use packed_dequant::*;
 pub(crate) use permute::{
-    permute_chain_link, permute_input_origin, permute_result_reaches_local, permute_slot_read_count,
+    permute_chain_link, permute_forward_value_is_read, permute_input_origin,
+    permute_result_reaches_local, permute_slot_read_count,
 };
 /// Backend-neutral recipe types, constants, and shape classes from `plan.rs`.
 pub use plan::*;

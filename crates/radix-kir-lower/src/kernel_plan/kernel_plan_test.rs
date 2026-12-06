@@ -292,6 +292,7 @@ fn matmul_plan() -> MatMulPlan {
         batch: 1,
         right_batch: 1,
         right_transposed: false,
+        right_view: None,
     }
 }
 

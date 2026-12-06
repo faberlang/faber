@@ -1267,3 +1267,38 @@ fn static_nonresident_permute_is_admitted_and_element_mismatch_is_refused() {
     assert!(found.contains(&crate::TENSOR_PERMUTE_MISMATCH.to_owned()));
     assert!(found.contains(&UNCONSUMED_PERMUTE_STAGING.to_owned()));
 }
+
+#[test]
+fn permute_checks_the_projected_tensor_shape_without_retyping_index_reads() {
+    let mut types = TypeTable::new();
+    let element = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let dims = [2, 3, 4].map(|dim| types.intern_index(radix_types::IndexExpr::Literal(dim)));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(dims.to_vec()));
+    let source = MirType::semantic(types.tensor_with_shape(element, shape));
+    let result = literal_rank2_ty(&mut types, element, [4, 3]);
+    let permute =
+        MirIntrinsic::TensorPermute(crate::MirTensorPermute::from_usizes(&[1, 0]).unwrap());
+    let make = |index, result| {
+        let mut source_place = MirPlace::local(MirLocalId(0));
+        source_place
+            .projections
+            .push(crate::MirProjection::Index(MirOperand::Constant(
+                crate::MirConstant::Int(index),
+            )));
+        program(
+            &types,
+            vec![local(0, source), local(1, result)],
+            vec![runtime(
+                permute.clone(),
+                vec![MirOperand::Place(source_place)],
+                result,
+                Some(1),
+            )],
+        )
+    };
+    assert!(issues(&make(0, result), &types).is_empty());
+    assert!(issues(&make(1, result), &types).is_empty());
+    let invalid = issues(&make(2, result), &types);
+    assert!(invalid.contains(&crate::TENSOR_PERMUTE_MISMATCH.to_owned()));
+    assert!(invalid.contains(&UNCONSUMED_PERMUTE_STAGING.to_owned()));
+}

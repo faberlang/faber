@@ -34,8 +34,7 @@ use crate::device_plan_compiler::LibraryOperation;
 use crate::device_program_plans::{
     elementwise_only_subchain_signature, explicit_output_subchain_signature,
     explicit_transpose_subchain_signature, is_transformer_recipe_op, kernel_plan_for_function,
-    scan_plan, subchain_signature_for_emission_with_source,
-    transformer_subchain_signature_for_emission_with_source,
+    scan_plan, transformer_subchain_signature_for_emission_with_source,
 };
 use crate::device_semantics::{
     DependencyEdge, DeviceSemantics, InitializationFact, InitializationPolicy,
@@ -2051,12 +2050,16 @@ impl<'a> KernelBuilder<'a> {
             })?;
         let signature = match (explicit_signature, &contract) {
             (Some(signature), _) => signature,
-            (None, Some(contract)) => subchain_signature_for_emission_with_source(
+            (None, Some(contract)) => crate::device_program_plans::recipe_subchain_signature(
                 synthetic,
                 contract,
                 subchain_validation,
                 &subchain.outputs,
                 Some(function),
+                match &subchain.plan {
+                    CollectionKernelPlan::TiledMatMul(plan) => plan.right_view.as_ref(),
+                    _ => None,
+                },
             )
             .map_err(|error| DeviceProgramBuildError::KernelAbi {
                 function: function.id,
