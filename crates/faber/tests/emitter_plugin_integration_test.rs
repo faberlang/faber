@@ -50,6 +50,14 @@ fn command(dir: &Path) -> Command {
     command
 }
 
+// Listing executes every discovered emitter. Restrict PATH to fixtures; their capability
+// handlers need only shell builtins, unlike their emit handlers.
+fn targets_command(dir: &Path) -> Command {
+    let mut command = command(dir);
+    command.env("PATH", dir).arg("targets");
+    command
+}
+
 #[test]
 fn real_pipeline_prepares_single_and_hybrid_tiers() {
     let dir = tempfile::tempdir().unwrap();
@@ -117,7 +125,7 @@ fn real_pipeline_prepares_single_and_hybrid_tiers() {
             assert!(!programs.is_empty());
         }
     }
-    let output = command(dir.path()).arg("targets").output().unwrap();
+    let output = targets_command(dir.path()).output().unwrap();
     assert!(output.status.success());
     let rows = String::from_utf8(output.stdout).unwrap();
     for name in ["mockhir", "mockmir", "mockkir", "mockhybrid"] {
@@ -317,11 +325,7 @@ fn targets_use_dispatch_precedence_and_do_not_advertise_unwired_routes() {
         r#", "description":"path-loses""#,
     );
     plugin(&path, "pathonly", tiers, "");
-    let output = command(&path)
-        .env("HOME", home)
-        .arg("targets")
-        .output()
-        .unwrap();
+    let output = targets_command(&path).env("HOME", home).output().unwrap();
     assert!(output.status.success());
     let table = String::from_utf8(output.stdout).unwrap();
     let rows: Vec<_> = table
@@ -849,7 +853,7 @@ fn external_kir_package_emit_and_build_use_the_real_package_pipeline() {
         &schema_fixture(r#"{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#),
         r#", "kir_target":"metal", "supports_package":true, "supports_build":true, "output_extension":"out""#,
     );
-    let targets = command(dir.path()).arg("targets").output().unwrap();
+    let targets = targets_command(dir.path()).output().unwrap();
     assert!(targets.status.success());
     assert!(
         String::from_utf8_lossy(&targets.stdout)
@@ -923,7 +927,7 @@ fn targets_list_a_plugin_whose_capabilities_fail_as_unavailable() {
         &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
         r#", "description":"usable", "output_extension":"out", "supports_build":true, "supports_run":true"#,
     );
-    let output = command(dir.path()).arg("targets").output().unwrap();
+    let output = targets_command(dir.path()).output().unwrap();
     assert_eq!(output.status.code(), Some(0));
     let table = String::from_utf8(output.stdout).unwrap();
     let row = table

@@ -59,7 +59,7 @@ fn external_per_module_packages_emit_and_build_real_ir() {
         let package = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus/product")
             .join(package_name);
-        let targets = command(dir.path()).arg("targets").output().unwrap();
+        let targets = targets_command(dir.path()).output().unwrap();
         assert!(
             String::from_utf8_lossy(&targets.stdout)
                 .lines()
@@ -168,7 +168,7 @@ fn package_and_single_mir_schemas_are_admitted_separately() {
         r#", "supports_package":true, "supports_build":true, "output_extension":"../out""#,
     );
 
-    let targets = command(dir.path()).arg("targets").output().unwrap();
+    let targets = targets_command(dir.path()).output().unwrap();
     assert_eq!(targets.status.code(), Some(0));
     let table = String::from_utf8(targets.stdout).unwrap();
     for (name, available, build, package) in [

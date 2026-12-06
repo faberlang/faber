@@ -668,6 +668,7 @@ fn build_checks_capabilities_extension_and_input_collision() {
                 Some(dir.path()),
                 false,
                 None,
+                |_| true,
                 &canned_prepare,
             )
             .unwrap_err()
@@ -701,6 +702,7 @@ fn build_replaces_hardlinked_output_without_truncating_source() {
             Some(dir.path()),
             false,
             None,
+            |_| true,
             &canned_prepare,
         )
         .unwrap();
@@ -721,6 +723,7 @@ fn build_replaces_hardlinked_output_without_truncating_source() {
             Some(dir.path()),
             false,
             None,
+            |_| true,
             &canned_prepare,
         )
         .unwrap();
@@ -752,6 +755,7 @@ fn package_dispatch_requires_advertised_package_and_supported_tiers() {
                 None,
                 true,
                 None,
+                Tier::preparation_available,
                 &canned_prepare,
             )
             .unwrap_err()
@@ -761,12 +765,69 @@ fn package_dispatch_requires_advertised_package_and_supported_tiers() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn unavailable_later_tier_refuses_before_preparation_or_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let received = dir.path().join("received.fab");
+    let artifact = dir.path().join("previous.out");
+    std::fs::write(&artifact, "previous artifact").unwrap();
+    let descriptor = caps_json(
+        "unavailable-tier",
+        &schema_fixture(
+            r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE},{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#,
+        ),
+        "",
+    );
+    install_mock_plugin(dir.path(), "unavailable-tier", &descriptor);
+    let error = with_mock_env(dir.path(), &received, None, |_| {
+        emit_with_mode(
+            "unavailable-tier",
+            "input.fab",
+            None,
+            Some(&artifact),
+            None,
+            false,
+            None,
+            |tier| tier == Tier::Hir,
+            &|_, _| panic!("no tier should be prepared when the route is unavailable"),
+        )
+        .unwrap_err()
+    });
+    assert_eq!(error.status, faber_cli::exit_status::UNAVAILABLE);
+    assert!(error.contains("external mir tier preparation is unavailable"));
+    assert!(!received.exists());
+    assert_eq!(std::fs::read(&artifact).unwrap(), b"previous artifact");
+}
+
 #[test]
 fn route_advertising_observes_tier_preparation_features() {
-    for (tier, schema, single, package, negotiated) in [
-        ("kir", KIR_SCHEMA, true, true, r#", "kir_target":"metal""#),
-        ("mir", MIR_SCHEMA, true, false, ""),
-        ("mir", PACKAGE_MIR_SCHEMA, false, true, ""),
+    for (tier, schema, compiled, single, package, negotiated) in [
+        (
+            "hir",
+            HIR_SCHEMA,
+            cfg!(feature = "hir-fhir"),
+            true,
+            true,
+            "",
+        ),
+        (
+            "kir",
+            KIR_SCHEMA,
+            cfg!(all(feature = "run", feature = "kir")),
+            true,
+            true,
+            r#", "kir_target":"metal""#,
+        ),
+        ("mir", MIR_SCHEMA, cfg!(feature = "run"), true, false, ""),
+        (
+            "mir",
+            PACKAGE_MIR_SCHEMA,
+            cfg!(feature = "run"),
+            false,
+            true,
+            "",
+        ),
     ] {
         for advertised in ["", r#", "supports_package":true"#] {
             let caps: Capabilities = serde_json::from_str(&caps_json(
@@ -776,19 +837,12 @@ fn route_advertising_observes_tier_preparation_features() {
             ))
             .unwrap();
             caps.validate().unwrap();
-            assert_eq!(caps.preparation_available(), cfg!(feature = "run"));
-            assert_eq!(
-                caps.supports_single_dispatch(),
-                cfg!(feature = "run") && single
-            );
+            assert_eq!(caps.supports_single_dispatch(), compiled && single);
             let actual_package = package && !advertised.is_empty();
-            assert_eq!(
-                caps.supports_package_dispatch(),
-                cfg!(feature = "run") && actual_package
-            );
+            assert_eq!(caps.supports_package_dispatch(), compiled && actual_package);
             assert_eq!(
                 caps.supports_build_dispatch(),
-                cfg!(feature = "run") && (single || actual_package)
+                compiled && (single || actual_package)
             );
         }
     }

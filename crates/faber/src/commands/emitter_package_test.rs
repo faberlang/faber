@@ -30,6 +30,7 @@ fn hir_package_transport_preserves_modules_and_import_edges() {
             None,
             true,
             None,
+            Tier::preparation_available,
             &canned_prepare,
         )
         .unwrap();
@@ -239,6 +240,7 @@ fn package_dispatch_emits_and_builds_all_requested_routes() {
                     if build { Some(dir.path()) } else { None },
                     true,
                     None,
+                    Tier::preparation_available,
                     &prepare,
                 )
                 .unwrap();
@@ -281,6 +283,7 @@ fn package_preparation_failure_preserves_existing_output() {
             None,
             true,
             None,
+            Tier::preparation_available,
             &canned_prepare,
         )
         .unwrap_err()
@@ -310,6 +313,7 @@ fn package_preparation_failure_preserves_existing_output() {
             None,
             true,
             None,
+            Tier::preparation_available,
             &canned_prepare,
         )
         .unwrap_err()
@@ -352,6 +356,7 @@ fn mir_package_dispatch_transports_validated_units() {
             None,
             true,
             None,
+            Tier::preparation_available,
             &|_, _| panic!("MIR packages must not use single-tier preparation"),
         )
         .unwrap();
@@ -426,6 +431,7 @@ fn mir_package_build_cannot_replace_a_sibling_source() {
             Some(&package),
             true,
             None,
+            Tier::preparation_available,
             &canned_prepare,
         )
         .unwrap_err()

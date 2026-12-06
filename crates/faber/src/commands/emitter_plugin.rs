@@ -61,7 +61,8 @@ impl Tier {
     fn preparation_available(self) -> bool {
         match self {
             Self::Hir => cfg!(feature = "hir-fhir"),
-            Self::Mir | Self::Kir => cfg!(feature = "run"),
+            Self::Mir => cfg!(feature = "run"),
+            Self::Kir => cfg!(all(feature = "run", feature = "kir")),
         }
     }
 
@@ -267,27 +268,66 @@ impl Capabilities {
         .then_some(extension)
     }
 
-    /// Whether this build includes the preparation routes for every requested tier.
-    pub(crate) fn preparation_available(&self) -> bool {
-        self.input_tiers
-            .iter()
-            .all(|request| request.tier.preparation_available())
-    }
-
     pub(crate) fn supports_single_dispatch(&self) -> bool {
-        self.preparation_available() && self.check_route_schema(false).is_ok()
+        self.check_dispatch(false, false, Tier::preparation_available)
+            .is_ok()
     }
 
     pub(crate) fn supports_package_dispatch(&self) -> bool {
-        self.supports_package
-            && self.preparation_available()
-            && self.check_route_schema(true).is_ok()
+        self.check_dispatch(true, false, Tier::preparation_available)
+            .is_ok()
     }
 
     pub(crate) fn supports_build_dispatch(&self) -> bool {
-        self.supports_build
-            && self.build_extension().is_some()
-            && (self.supports_single_dispatch() || self.supports_package_dispatch())
+        [false, true].into_iter().any(|package| {
+            self.check_dispatch(package, true, Tier::preparation_available)
+                .is_ok()
+        })
+    }
+
+    /// Admit the exact route before preparing any tier or deriving a build output path.
+    /// Return the negotiated extension for a build, including the empty extension if requested.
+    fn check_dispatch(
+        &self,
+        package: bool,
+        build: bool,
+        tier_available: fn(Tier) -> bool,
+    ) -> Result<Option<&str>, Failure> {
+        use faber_cli::exit_status::{CONFIG, UNAVAILABLE};
+        if package && !self.supports_package {
+            return Err(Failure::new(
+                UNAVAILABLE,
+                format!("plugin `{}` does not support packages", self.target),
+            ));
+        }
+        if let Some(request) = self
+            .input_tiers
+            .iter()
+            .find(|request| !tier_available(request.tier))
+        {
+            let message = if package {
+                "external package tier preparation is unavailable".to_owned()
+            } else {
+                format!(
+                    "external {} tier preparation is unavailable",
+                    request.tier.spelling()
+                )
+            };
+            return Err(Failure::new(UNAVAILABLE, message));
+        }
+        self.check_route_schema(package)?;
+        if !build {
+            return Ok(None);
+        }
+        if !self.supports_build {
+            return Err(Failure::new(
+                UNAVAILABLE,
+                format!("plugin `{}` does not support build", self.target),
+            ));
+        }
+        self.build_extension()
+            .map(Some)
+            .ok_or_else(|| Failure::new(CONFIG, "plugin build requires a safe output_extension"))
     }
 
     /// Validate the descriptor independently of an invocation. MIR may advertise either exact
@@ -749,15 +789,6 @@ fn spawn_prepare(
     request: &TierInput<'_>,
     library_home: Option<&Path>,
 ) -> Result<String, Failure> {
-    if !tier.preparation_available() {
-        return Err(Failure::new(
-            faber_cli::exit_status::UNAVAILABLE,
-            format!(
-                "external {} tier preparation is unavailable",
-                tier.spelling()
-            ),
-        ));
-    }
     let exe = std::env::current_exe()
         .map_err(|error| format!("cannot locate the faber executable: {error}"))?;
     let mut command = Command::new(exe);
@@ -913,12 +944,13 @@ pub(crate) fn emit(
         None,
         package,
         library_home,
+        Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home),
     )
 }
 
-/// [`emit`] with an injected tier-preparation hook, so tests can drive the full discovery,
-/// handshake, bundling, and invocation path without re-execing the compiler.
+/// [`emit`] with injected tier preparation, so tests can drive the full discovery, handshake,
+/// bundling, and invocation path independently of which builtin preparations are compiled.
 #[cfg(test)]
 pub(crate) fn emit_with(
     target: &str,
@@ -927,7 +959,17 @@ pub(crate) fn emit_with(
     output: Option<&Path>,
     prepare: &PrepareTier<'_>,
 ) -> Result<(), Failure> {
-    emit_with_mode(target, input, stdin, output, None, false, None, prepare)
+    emit_with_mode(
+        target,
+        input,
+        stdin,
+        output,
+        None,
+        false,
+        None,
+        |_| true,
+        prepare,
+    )
 }
 
 fn emit_with_mode(
@@ -938,39 +980,14 @@ fn emit_with_mode(
     build_dir: Option<&Path>,
     package: bool,
     library_home: Option<&Path>,
+    tier_available: fn(Tier) -> bool,
     prepare: &PrepareTier<'_>,
 ) -> Result<(), Failure> {
     let path = discover(target)
         .map_err(|message| Failure::new(faber_cli::exit_status::UNAVAILABLE, message))?;
     let caps = capabilities(&path, target)?;
-    if package {
-        if !caps.supports_package {
-            return Err(Failure::new(
-                faber_cli::exit_status::UNAVAILABLE,
-                format!("plugin `{target}` does not support packages"),
-            ));
-        }
-        if !caps.preparation_available() {
-            return Err(Failure::new(
-                faber_cli::exit_status::UNAVAILABLE,
-                "external package tier preparation is unavailable",
-            ));
-        }
-    }
-    caps.check_route_schema(package)?;
-    let build_output = if let Some(dir) = build_dir {
-        if !caps.supports_build {
-            return Err(Failure::new(
-                faber_cli::exit_status::UNAVAILABLE,
-                format!("plugin `{target}` does not support build"),
-            ));
-        }
-        let extension = caps.build_extension().ok_or_else(|| {
-            Failure::new(
-                faber_cli::exit_status::CONFIG,
-                "plugin build requires a safe output_extension",
-            )
-        })?;
+    let extension = caps.check_dispatch(package, build_dir.is_some(), tier_available)?;
+    let build_output = if let Some((dir, extension)) = build_dir.zip(extension) {
         let input_path = Path::new(input);
         let package_spec = if package {
             Some(
@@ -1402,6 +1419,7 @@ pub(crate) fn dispatch_build(args: &crate::cli::BuildArgs) -> ! {
         Some(dir),
         package,
         args.library.library_home.as_deref(),
+        Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, args.library.library_home.as_deref()),
     );
     if let Err(failure) = result {
