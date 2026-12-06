@@ -264,17 +264,10 @@ impl Capabilities {
     /// Refuse negotiated lowering profiles this host cannot prepare.
     ///
     /// MIR's `range_guard_i64_edges` defaults to enabled; an explicit setting selects either
-    /// policy. Unknown MIR options and HIR widening fail closed.
+    /// policy. Unknown MIR options fail closed.
     /// `kir_target` is honored for the KIR tier and required with it.
     fn check_profiles(&self) -> Result<(), String> {
         let requests = |tier: Tier| self.input_tiers.iter().any(|r| r.tier == tier);
-        if requests(Tier::Hir) && self.host_float_widen {
-            return Err(
-                "plugin negotiates `host_float_widen` for the hir tier; this faber cannot widen \
-                 host floats for an external emitter"
-                    .to_owned(),
-            );
-        }
         if requests(Tier::Mir)
             && let Some(options) = &self.mir_options
         {
@@ -652,6 +645,8 @@ pub(crate) struct TierInput<'a> {
     pub stdin: Option<&'a [u8]>,
     /// KIR target profile spelling; only ever set for the KIR tier.
     pub kir_profile: Option<&'a str>,
+    /// Whether host float arithmetic should be widened for HIR.
+    pub host_float_widen: bool,
     /// Whether MIR's i64 edge guard is explicitly disabled by the plugin.
     pub omit_mir_edge_guard: bool,
 }
@@ -686,6 +681,9 @@ fn spawn_prepare(
         .map_err(|error| format!("cannot locate the faber executable: {error}"))?;
     let mut command = Command::new(exe);
     command.args(["emit", "--target", tier.document_target()]);
+    if tier == Tier::Hir && request.host_float_widen {
+        command.arg("--internal-hir-host-float-widen");
+    }
     if tier == Tier::Mir && request.omit_mir_edge_guard {
         command.arg("--internal-mir-omit-i64-edge-guard");
     }
@@ -848,6 +846,7 @@ pub(crate) fn emit_with(
         let tier_input = TierInput {
             input,
             stdin,
+            host_float_widen: request.tier == Tier::Hir && caps.host_float_widen,
             omit_mir_edge_guard: request.tier == Tier::Mir && caps.omit_mir_edge_guard(),
             kir_profile: if request.tier == Tier::Kir {
                 kir_profile
@@ -962,8 +961,8 @@ fn refuse(message: &str) -> ! {
 /// asked for.
 pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
     let target = &args.target;
-    if args.internal_mir_omit_i64_edge_guard {
-        refuse("MIR lowering options are negotiated by the plugin descriptor");
+    if args.internal_mir_omit_i64_edge_guard || args.internal_hir_host_float_widen {
+        refuse("HIR and MIR lowering options are negotiated by the plugin descriptor");
     }
     if args.cache {
         refuse("`--cache` is only supported with `emit --target hir`, not an external target");

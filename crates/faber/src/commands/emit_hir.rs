@@ -175,7 +175,12 @@ fn cmd_emit_portable_hir_document(
         no_package: args.routing.no_package,
         library_home: args.library.library_home.as_deref(),
     });
-    match radix::services::emit_portable_hir_document(&config, &name, &source) {
+    match radix::services::emit_portable_hir_document_with_host_float_widen(
+        &config,
+        &name,
+        &source,
+        args.internal_hir_host_float_widen,
+    ) {
         Ok(output) => {
             if !output.diagnostics.is_empty() {
                 faber_cli::postprocess::print_diagnostics(

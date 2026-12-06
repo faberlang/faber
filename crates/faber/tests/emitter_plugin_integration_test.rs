@@ -651,3 +651,47 @@ fn external_preparation_forwards_library_home() {
     radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content)
         .expect("provider-bearing HIR");
 }
+
+#[test]
+fn negotiated_host_float_widen_reaches_hir_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("float.fab");
+    std::fs::write(&source, "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain {}\n").unwrap();
+    for (name, widen) in [("neutralfloat", false), ("widefloat", true)] {
+        plugin(
+            dir.path(),
+            name,
+            r#"{"tier":"hir","schema_version":146},{"tier":"mir","schema_version":2}"#,
+            &format!(r#", "host_float_widen":{widen}"#),
+        );
+    }
+    let emit = |name| {
+        let output = command(dir.path())
+            .args(["emit", "--target", name])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let neutral = emit("neutralfloat");
+    let wide = emit("widefloat");
+    let decode = |text: &str| {
+        let doc = radix::module::driver::split_frontmatter(text).unwrap();
+        let unit = radix_hir_fhir::decode_sexp(doc.hir_section().unwrap().content).unwrap();
+        let mir = doc.mir_section().unwrap().content.to_owned();
+        (format!("{:?}", unit.hir), mir)
+    };
+    let (neutral_hir, neutral_mir) = decode(&neutral);
+    let (wide_hir, wide_mir) = decode(&wide);
+    assert!(!neutral_hir.contains("Conversion"));
+    assert!(wide_hir.contains("Conversion"));
+    assert_eq!(
+        neutral_mir, wide_mir,
+        "HIR profile must not alter MIR preparation"
+    );
+}

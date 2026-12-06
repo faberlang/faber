@@ -367,6 +367,159 @@ fn qualify_unit_pipeline(
     Ok(())
 }
 
+#[cfg(feature = "hir-fhir")]
+/// Apply only the host-float adaptation to portable HIR and its carried providers.
+/// Device callables retain their original arithmetic policy.
+pub(crate) fn widen_portable_host_floats(unit: &mut AnalyzedModule, config: &Config) {
+    use crate::hir::{DefId, HirItemKind};
+    use handroll::{FxHashMap, FxHashSet};
+    type Shared = std::sync::Arc<std::sync::Mutex<ProviderUnit>>;
+
+    fn collect(view: &ProviderUnitView, units: &mut FxHashMap<usize, Shared>) {
+        for carried in view.units.values() {
+            let super::CarriedProviderUnit::Unit(shared) = carried else {
+                continue;
+            };
+            let key = std::sync::Arc::as_ptr(shared) as usize;
+            if units.insert(key, shared.clone()).is_none() {
+                let nested = shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .nested
+                    .clone();
+                collect(&nested, units);
+            }
+        }
+    }
+    fn roots(lanes: &super::RadixLaneMetadata, graphics: &FxHashSet<DefId>) -> FxHashSet<DefId> {
+        let mut roots: FxHashSet<_> = lanes
+            .iter()
+            .filter(|(_, lane)| *lane == super::RadixLane::Air)
+            .map(|(id, _)| id)
+            .collect();
+        roots.extend(graphics.iter().copied());
+        roots
+    }
+    fn edges(
+        hir: &crate::hir::HirModule,
+        interner: &crate::lexer::Interner,
+        view: &ProviderUnitView,
+        roots: &FxHashSet<DefId>,
+    ) -> Vec<(Shared, String)> {
+        let (_, calls) = helper_demand::demanded_with_imports(hir, roots);
+        let mut edges = Vec::new();
+        for item in &hir.items {
+            let HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            let Some(super::CarriedProviderUnit::Unit(shared)) = view.get(interner.resolve(import.path)) else {
+                continue;
+            };
+            for binding in &import.items {
+                for (id, member) in &calls {
+                    if *id != binding.def_id {
+                        continue;
+                    }
+                    let name = if import.selective && member.is_none() {
+                        Some(interner.resolve(binding.name))
+                    } else if !import.selective {
+                        member.map(|name| interner.resolve(name))
+                    } else {
+                        None
+                    };
+                    if let Some(name) = name {
+                        edges.push((shared.clone(), name.to_owned()));
+                    }
+                }
+            }
+        }
+        edges
+    }
+    fn propagate(edges: Vec<(Shared, String)>, demands: &mut FxHashMap<usize, FxHashSet<DefId>>) -> bool {
+        let mut changed = false;
+        for (shared, name) in edges {
+            let key = std::sync::Arc::as_ptr(&shared) as usize;
+            let provider = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for item in &provider.hir.items {
+                if let HirItemKind::Function(function) = &item.kind
+                    && provider.interner.resolve(function.name) == name
+                {
+                    changed |= demands.entry(key).or_default().insert(item.def_id);
+                }
+            }
+        }
+        changed
+    }
+    fn widen_unit(
+        hir: &mut crate::hir::HirModule,
+        types: &mut crate::semantic::TypeTable,
+        interner: &crate::lexer::Interner,
+        eligibility: &crate::semantic::passes::kernel_eligibility::KernelEligibilityReport,
+        roots: &FxHashSet<DefId>,
+        config: &Config,
+    ) {
+        let helpers = if config.device_mode.infers_local_kernel_helpers() {
+            eligibility.eligible_helpers()
+        } else {
+            FxHashSet::default()
+        };
+        let demanded = helper_demand::demanded(hir, roots);
+        let mut device: FxHashSet<_> = helpers.intersection(&demanded).copied().collect();
+        device.extend(roots.iter().copied());
+        float_widen::widen(hir, types, interner, &device);
+    }
+
+    let mut units = FxHashMap::default();
+    collect(&unit.provider_units, &mut units);
+    let mut demands: FxHashMap<usize, FxHashSet<DefId>> = FxHashMap::default();
+    let mut root_set = roots(&unit.radix_lanes, &unit.graphics_stage_roots);
+    // An entry-less top-level artifact can be consumed by an unknown device caller.
+    if unit.hir.entry.is_none() && config.device_mode.infers_local_kernel_helpers() {
+        root_set.extend(unit.kernel_eligibility.eligible_helpers());
+    }
+    propagate(edges(&unit.hir, &unit.interner, &unit.provider_units, &root_set), &mut demands);
+    loop {
+        let mut all_edges = Vec::new();
+        for (key, shared) in &units {
+            let provider = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut device_roots = roots(&provider.radix_lanes, &FxHashSet::default());
+            device_roots.extend(demands.get(key).into_iter().flatten().copied());
+            all_edges.extend(edges(&provider.hir, &provider.interner, &provider.nested, &device_roots));
+        }
+        if !propagate(all_edges, &mut demands) {
+            break;
+        }
+    }
+    widen_unit(
+        &mut unit.hir,
+        &mut unit.types,
+        &unit.interner,
+        &unit.kernel_eligibility,
+        &root_set,
+        config,
+    );
+    for (key, shared) in units {
+        let mut provider = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let provider = &mut *provider;
+        let mut device_roots = roots(&provider.radix_lanes, &FxHashSet::default());
+        device_roots.extend(demands.get(&key).into_iter().flatten().copied());
+        widen_unit(
+            &mut provider.hir,
+            &mut provider.types,
+            &provider.interner,
+            &provider.kernel_eligibility,
+            &device_roots,
+            config,
+        );
+    }
+}
+
 pub fn qualify_for_target(
     unit: &mut AnalyzedModule,
     config: &Config,

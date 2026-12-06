@@ -72,10 +72,26 @@ pub fn emit_portable_hir_document(
     name: &str,
     source: &str,
 ) -> Result<PortableHirOutput, Vec<Diagnostic>> {
+    emit_portable_hir_document_with_host_float_widen(config, name, source, false)
+}
+
+/// Emit portable HIR with an optional host-float adaptation for an external emitter.
+///
+/// # Errors
+/// Returns the same analysis and encoding diagnostics as portable HIR emission.
+pub fn emit_portable_hir_document_with_host_float_widen(
+    config: &Config,
+    name: &str,
+    source: &str,
+    host_float_widen: bool,
+) -> Result<PortableHirOutput, Vec<Diagnostic>> {
     let peeled = peel_raw_source(name, source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
     let session = Session::new(config.clone().with_target(Target::HirFhir));
-    let (unit, contract) = analyze_prepared_program_with_contract(&session, name, source, false)?;
+    let (mut unit, contract) = analyze_prepared_program_with_contract(&session, name, source, false)?;
     validate_analyzed_for_portable_hir(name, &unit)?;
+    if host_float_widen {
+        crate::driver::widen_portable_host_floats(&mut unit, config);
+    }
     let content_hash = if peeled.has_program {
         portable_hir_imported_interface_digests(&unit.hir, &unit.interner, &contract).map_or_else(
             || portable_hir_freshness_stamp(peeled.body, &[]),
@@ -387,3 +403,7 @@ fn format_ir_only_document(edition: Option<&str>, payload: &str) -> String {
     out.push_str(payload);
     out
 }
+
+#[cfg(test)]
+#[path = "portable_hir_widen_test.rs"]
+mod widen_tests;

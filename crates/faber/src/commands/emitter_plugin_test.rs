@@ -199,7 +199,8 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
         mir_options: None,
         kir_target: None,
     };
-    assert!(caps.check_profiles().is_err());
+    caps.check_profiles()
+        .expect("host float widening is supported");
     caps.host_float_widen = false;
     caps.input_tiers = vec![TierRequest {
         tier: Tier::Mir,

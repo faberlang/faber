@@ -92,6 +92,10 @@ pub struct EmitArgs {
     #[arg(long, hide = true)]
     pub internal_mir_omit_i64_edge_guard: bool,
 
+    /// Internal transport for a negotiated external HIR lowering profile.
+    #[arg(long, hide = true)]
+    pub internal_hir_host_float_widen: bool,
+
     /// Explicit opt-in in-place portable HIR cache refresh (`--target hir` only).
     /// Forces fresh source analysis and appends or replaces the file's
     /// freshness-stamped `+++ sexp hir sha256:<digest>` section without modifying
