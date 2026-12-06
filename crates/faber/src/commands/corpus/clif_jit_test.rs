@@ -179,6 +179,7 @@ fn the_compile_refusal_is_detected_by_its_closing_line() {
         "error: numerus index outside the list\n"
     )));
     // A program that prints the sentinel or an ENGINE-looking line is not a refusal.
+    assert!(!refused_at_compile(&exited(0, "", "compilation failed\n")));
     assert!(!refused_at_compile(&exited(
         0,
         "",
@@ -316,6 +317,12 @@ fn fake_faber(dir: &Path, behavior: &str) -> PathBuf {
         "run-and-test" => {
             "#!/bin/sh\nif [ \"$1\" = test ]; then printf '%s\\n' \"$*\" > \"$PWD/test-argv\"; echo '{\"passed\":1,\"failed\":0,\"skipped\":0,\"blocked\":1,\"cases\":[{\"name\":\"draws\",\"status\":\"blocked\",\"reason\":\"refused by name\"}]}'; exit 1; fi\necho hello\nexit 0\n"
         }
+        "runtime-exit-with-code" => {
+            "#!/bin/sh\necho E0555\necho 'error: numerus index outside the list' >&2\nexit 70\n"
+        }
+        "builtin-shadow" => {
+            "#!/bin/sh\necho 'error[E0555]: builtin conversion row shadowed' >&2\necho 'compilation failed' >&2\nexit 65\n"
+        }
         "entryless" => {
             "#!/bin/sh\ncase \"$1\" in\n  run) echo 'error: no entry function in MIR program' >&2; exit 70 ;;\n  check) exit 0 ;;\n  *) exit 64 ;;\nesac\n"
         }
@@ -437,6 +444,41 @@ fn entryless_jit_reject_oracle_reports_accepted_compilation() {
         );
         assert!(failed_compile_report(&row).is_none());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn clif_jit_diagnostic_oracle_requires_compile_refusal() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/union-conversio/user-row-cannot-shadow-a-seeded-builtin-row/main.fab");
+    let case = super::super::single_case(&input, "clif-jit")
+        .ok()
+        .expect("fixture loads");
+    assert_eq!(case.target.reject_tokens, ["E0555"]);
+
+    let row = run_case(&case, &fake_faber(dir.path(), "builtin-shadow"));
+    assert_eq!(row["status"], "refused", "{row}");
+    assert_eq!(row["reason"], "E0555");
+    assert_eq!(row["refusal"], "designed");
+    assert!(row["diagnostics"].as_str().is_some());
+
+    let row = run_case(&case, &fake_faber(dir.path(), "refuse"));
+    assert_eq!(row["status"], "fail", "{row}");
+    assert!(row.get("refusal").is_none());
+    assert_eq!(row["reason"], "reject diagnostic token(s) missing: E0555");
+    assert!(failed_compile_report(&row).is_some());
+
+    let row = run_case(&case, &fake_faber(dir.path(), "runtime-exit-with-code"));
+    assert_eq!(row["status"], "fail", "{row}");
+    assert_eq!(row["exit"], faber_cli::exit_status::SOFTWARE);
+    assert!(row.get("refusal").is_none());
+    assert!(row.get("diagnostics").is_none());
+    assert_eq!(
+        row["reason"],
+        "diagnostics oracle expected a compilation refusal, but none was reported"
+    );
+    assert!(row["stderr"].as_str().is_some());
 }
 
 #[cfg(unix)]

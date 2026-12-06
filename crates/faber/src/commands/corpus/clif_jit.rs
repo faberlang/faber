@@ -184,6 +184,9 @@ fn clif_jit_run_args_on(case: &Case, output_dir: Option<&Path>, device: &str) ->
 /// refusal, or a device's named capability refusal. The engine diagnostic must be an error line and carry the unavailable exit status;
 /// this avoids mistaking program output that happens to contain the same text for a refusal.
 fn refused_at_compile(output: &Output) -> bool {
+    if output.status.success() {
+        return false;
+    }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let mut engine_refusal = false;
     let mut last_line = None;
@@ -334,17 +337,26 @@ fn run_case_on(case: &Case, faber: &Path, device: &str, library_home: Option<&Pa
     let run_ms = ms(running);
     let comparing = Instant::now();
     let compile_refusal = refused_at_compile(&output);
-    let entryless_reject =
-        if !case.target.reject_tokens.is_empty() && accepted_without_entry(&output) {
-            super::judge_reject_diagnostics(case, true, "", "")
-        } else {
-            None
-        };
-    let keep_launch_stderr = entryless_reject.is_some();
+    let unconfirmed_reject = !compile_refusal && !case.target.reject_tokens.is_empty();
     let (status, reason, refusal) = if compile_refusal {
         judge_refusal(case, outcome, &output)
-    } else if let Some(judged) = entryless_reject {
-        judged
+    } else if unconfirmed_reject {
+        if (output.status.success() || accepted_without_entry(&output))
+            && let Some(judged) = super::judge_reject_diagnostics(case, true, "", "")
+        {
+            judged
+        } else {
+            // A runtime trap can exit nonzero and print the same tokens as a compiler error.
+            // Neither circumstance establishes that the compiler refused the input.
+            (
+                "fail",
+                Some(
+                    "diagnostics oracle expected a compilation refusal, but none was reported"
+                        .to_owned(),
+                ),
+                None,
+            )
+        }
     } else {
         match outcome {
             Judged::Pass => {
@@ -399,8 +411,8 @@ fn run_case_on(case: &Case, faber: &Path, device: &str, library_home: Option<&Pa
     // Defer this until after the library detour and test step have their final verdict.
     if matches!(row["status"].as_str(), Some("fail" | "refused")) && compile_refusal {
         row["diagnostics"] = json!(refusal_diagnostics(&output));
-    } else if keep_launch_stderr {
-        // Keep the evidence separate from compiler-refusal diagnostics: nothing ran.
+    } else if unconfirmed_reject && !output.status.success() {
+        // Keep the child's stderr as evidence, not as compiler-refusal diagnostics.
         row["stderr"] = json!(String::from_utf8_lossy(&output.stderr));
     }
     row["timing_ms"]["total"] = json!(ms(started));
