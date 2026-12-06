@@ -126,6 +126,10 @@ pub struct Stage {
     pub launch: Launch,
     /// How the launch may span the partitions of a logical device.
     pub span: StageSpan,
+    /// Buffers whose flattened element addresses are computed at full width.
+    /// The builder still keeps every individual extent in the 32-bit domain.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wide_buffers: Vec<String>,
 }
 
 /// The work one stage does: a KIR kernel body the printer lowers, or one
@@ -539,8 +543,13 @@ impl Launch {
     ///
     /// The launch is literal and has too many lanes.
     pub fn check_literal_fault_lanes(&self) -> Result<(), FaultLaneError> {
+        self.check_literal_fault_lanes_with_limit(FAULT_LANE_LIMIT)
+    }
+
+    /// Check literal launch sizes against a backend's narrower record limit.
+    pub fn check_literal_fault_lanes_with_limit(&self, limit: u64) -> Result<(), FaultLaneError> {
         match self.eval(&NamedExtents::new()) {
-            Ok((workgroup, grid)) => check_fault_lanes(workgroup, grid),
+            Ok((workgroup, grid)) => check_fault_lanes_with_limit(workgroup, grid, limit),
             Err(_) => Ok(()),
         }
     }
@@ -548,7 +557,7 @@ impl Launch {
 
 /// The largest element count a bound tensor may have: `2^32 - 2^16`.
 ///
-/// Every printer indexes in 32 bits, and a builder rounds counts up by a
+/// Unless the builder states otherwise, a kernel indexes in 32 bits and rounds counts up by a
 /// block, tile or lane count (`(n + b - 1) / b`) in the same width. A tensor
 /// of at most this many elements keeps every such round-up, every row
 /// offset below the tensor's own size and every block count under `2^32`
@@ -565,10 +574,19 @@ pub struct IndexDomainError {
     pub buffer: String,
     /// The tensor's element count, or `None` when it does not fit 64 bits.
     pub elements: Option<u64>,
+    /// Limit for the flattened address computation.
+    pub limit: u64,
 }
 
 impl fmt::Display for IndexDomainError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.limit != INDEX_LIMIT {
+            return write!(
+                f,
+                "buffer `{}` exceeds the addressable extent for its wide slab (axis limit {INDEX_LIMIT}, element limit {})",
+                self.buffer, self.limit
+            );
+        }
         match self.elements {
             Some(elements) => write!(
                 f,
@@ -598,32 +616,14 @@ pub fn check_index_domain<'a>(
     buffers: impl IntoIterator<Item = &'a str>,
     extents: &NamedExtents,
 ) -> Result<(), IndexDomainError> {
-    for buffer in buffers {
-        let Some(first) = extents.get(buffer, 0) else {
-            continue;
-        };
-        let mut elements = Some(first);
-        let mut axis = 1u8;
-        while let Some(extent) = extents.get(buffer, axis) {
-            elements = elements.and_then(|count| count.checked_mul(extent));
-            let Some(next) = axis.checked_add(1) else {
-                break;
-            };
-            axis = next;
-        }
-        if elements.is_none_or(|count| count > INDEX_LIMIT) {
-            return Err(IndexDomainError {
-                buffer: buffer.to_owned(),
-                elements,
-            });
-        }
-    }
-    Ok(())
+    check_buffer_index_domains(
+        buffers.into_iter().map(|buffer| (buffer, (), INDEX_LIMIT)),
+        |buffer, (), axis| extents.get(buffer, axis),
+    )
 }
 
 /// [`check_index_domain`] with extents keyed by the binding slot of each
-/// buffer instead of its name. `(name, None)` is a buffer with no slot, which
-/// is skipped exactly as a buffer with no bound axis-0 extent is.
+/// buffer instead of its name. A buffer with no slot or no axis-0 extent is skipped.
 ///
 /// # Errors
 ///
@@ -632,45 +632,68 @@ pub fn check_slot_index_domain<'a>(
     buffers: impl IntoIterator<Item = (&'a str, Option<u32>)>,
     extents: &ExtentBindings,
 ) -> Result<(), IndexDomainError> {
-    for (buffer, slot) in buffers {
-        let Some(slot) = slot else {
-            continue;
-        };
-        let Some(first) = extents.get(slot, 0) else {
+    check_buffer_index_domains(
+        buffers
+            .into_iter()
+            .map(|(buffer, slot)| (buffer, slot, INDEX_LIMIT)),
+        |_, slot, axis| extents.get(slot?, axis),
+    )
+}
+
+pub(crate) fn check_buffer_index_domains<'a, Key: Copy>(
+    buffers: impl IntoIterator<Item = (&'a str, Key, u64)>,
+    extent: impl Fn(&str, Key, u8) -> Option<u64>,
+) -> Result<(), IndexDomainError> {
+    for (buffer, key, limit) in buffers {
+        let Some(first) = extent(buffer, key, 0) else {
             continue;
         };
         let mut elements = Some(first);
-        let mut axis = 1u8;
-        while let Some(extent) = extents.get(slot, axis) {
-            elements = elements.and_then(|count| count.checked_mul(extent));
-            let Some(next) = axis.checked_add(1) else {
+        let mut axes_fit = first <= INDEX_LIMIT;
+        for axis in 1..=u8::MAX {
+            let Some(axis_extent) = extent(buffer, key, axis) else {
                 break;
             };
-            axis = next;
+            axes_fit &= axis_extent <= INDEX_LIMIT;
+            elements = elements.and_then(|count| count.checked_mul(axis_extent));
         }
-        if elements.is_none_or(|count| count > INDEX_LIMIT) {
+        if (limit != INDEX_LIMIT && !axes_fit) || elements.is_none_or(|count| count > limit) {
             return Err(IndexDomainError {
                 buffer: buffer.to_owned(),
                 elements,
+                limit,
             });
         }
     }
     Ok(())
 }
 
-/// The most lanes a launch that writes a fault record may have: `2^31 - 1`.
+/// Cap the byte extent as well as the element index on a wide buffer. The
+/// signed offset domain works for CPU addressing and every wide emitter.
+pub(crate) fn wide_index_limit(elem: &ElemType) -> u64 {
+    match elem {
+        ElemType::Value(ty) if ty.size_bytes() != 0 => {
+            (i64::MAX as u64) / u64::from(ty.size_bytes())
+        }
+        _ => INDEX_LIMIT,
+    }
+}
+
+/// The most lanes a launch that writes a fault record may have: `2^63 - 1`.
 ///
 /// The record's lane word holds the winning lane plus one, and its top bit is
 /// the lock on the code and detail words, so `lane + 1` must stay below
-/// `2^31`. A larger launch would let a lane's word reach the lock bit, or wrap
+/// `2^63`. A larger launch would let a lane's word reach the lock bit, or wrap
 /// to the "no fault" zero, and is refused by name instead.
-pub const FAULT_LANE_LIMIT: u64 = 0x7fff_ffff;
+pub const FAULT_LANE_LIMIT: u64 = i64::MAX as u64;
 
 /// A launch with more lanes than a fault record can number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FaultLaneError {
     /// The launch's lane count, or `None` when it does not fit 64 bits.
     pub lanes: Option<u64>,
+    /// The maximum lane count for the backend.
+    pub limit: u64,
 }
 
 impl fmt::Display for FaultLaneError {
@@ -678,11 +701,13 @@ impl fmt::Display for FaultLaneError {
         match self.lanes {
             Some(lanes) => write!(
                 f,
-                "a launch of {lanes} lanes writes a fault record, which numbers at most {FAULT_LANE_LIMIT} lanes"
+                "a launch of {lanes} lanes writes a fault record, which numbers at most {} lanes",
+                self.limit
             ),
             None => write!(
                 f,
-                "a launch of more than 2^64 lanes writes a fault record, which numbers at most {FAULT_LANE_LIMIT} lanes"
+                "a launch of more than 2^64 lanes writes a fault record, which numbers at most {} lanes",
+                self.limit
             ),
         }
     }
@@ -698,13 +723,22 @@ impl std::error::Error for FaultLaneError {}
 ///
 /// The launch has too many lanes.
 pub fn check_fault_lanes(workgroup: [u64; 3], grid: [u64; 3]) -> Result<(), FaultLaneError> {
+    check_fault_lanes_with_limit(workgroup, grid, FAULT_LANE_LIMIT)
+}
+
+/// Check evaluated launch sizes against a backend's narrower record limit.
+pub fn check_fault_lanes_with_limit(
+    workgroup: [u64; 3],
+    grid: [u64; 3],
+    limit: u64,
+) -> Result<(), FaultLaneError> {
     let lanes = workgroup
         .into_iter()
         .chain(grid)
         .try_fold(1u64, u64::checked_mul);
     match lanes {
-        Some(lanes) if lanes <= FAULT_LANE_LIMIT => Ok(()),
-        lanes => Err(FaultLaneError { lanes }),
+        Some(lanes) if lanes <= limit => Ok(()),
+        lanes => Err(FaultLaneError { lanes, limit }),
     }
 }
 
@@ -844,7 +878,7 @@ impl ClassPredicate {
 
 impl Kernel {
     /// Byte offset of `slot` in this kernel's constants block. Slots are
-    /// eight bytes wide and eight-byte aligned.
+    /// eight-byte aligned.
     pub fn constant_offset(&self, slot: &crate::param::ConstantSlot) -> Option<u32> {
         use crate::param::constant_slot_offset;
         self.params.iter().find_map(|param| {
@@ -854,7 +888,7 @@ impl Kernel {
             slots
                 .iter()
                 .position(|candidate| candidate == slot)
-                .and_then(constant_slot_offset)
+                .and_then(|index| constant_slot_offset(slots, index))
         })
     }
 
@@ -976,15 +1010,22 @@ impl Program {
     ///
     /// The first tensor outside the domain.
     pub fn check_index_domain(&self, extents: &NamedExtents) -> Result<(), IndexDomainError> {
-        check_index_domain(
-            self.stages
-                .iter()
-                .flat_map(|stage| stage.params().iter())
-                .filter_map(|param| match param {
-                    Param::Buffer { name, .. } => Some(name.as_str()),
+        check_buffer_index_domains(
+            self.stages.iter().flat_map(|stage| {
+                stage.params().iter().filter_map(|param| match param {
+                    Param::Buffer { name, elem, .. } => Some((
+                        name.as_str(),
+                        (),
+                        if stage.wide_buffers.contains(name) {
+                            wide_index_limit(elem)
+                        } else {
+                            INDEX_LIMIT
+                        },
+                    )),
                     _ => None,
-                }),
-            extents,
+                })
+            }),
+            |name, (), axis| extents.get(name, axis),
         )
     }
 
@@ -1008,15 +1049,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_fault_record_numbers_fewer_than_two_to_the_thirty_first_lanes() {
+    fn a_fault_record_numbers_fewer_than_two_to_the_sixty_third_lanes() {
+        assert_eq!(check_fault_lanes([1024, 1, 1], [1 << 22, 1, 1]), Ok(()));
         assert_eq!(
-            check_fault_lanes([1024, 1, 1], [1 << 21, 1, 1]).map_err(|e| e.lanes),
-            Err(Some(1 << 31))
+            check_fault_lanes([1, 1, 1], [FAULT_LANE_LIMIT, 1, 1]),
+            Ok(())
+        );
+        assert_eq!(
+            check_fault_lanes([1, 1, 1], [FAULT_LANE_LIMIT + 1, 1, 1]).map_err(|e| e.lanes),
+            Err(Some(FAULT_LANE_LIMIT + 1))
         );
         assert_eq!(check_fault_lanes([2047, 1, 1], [1 << 20, 1, 1]), Ok(()));
         assert_eq!(check_fault_lanes([1, 1, 1], [0x7fff_ffff, 1, 1]), Ok(()));
         assert!(check_fault_lanes([1 << 40, 1, 1], [1 << 40, 1, 1]).is_err());
-        let launch = Launch::linear(Size::lit(1024), Size::lit(1 << 21));
+        let launch = Launch::linear(Size::lit(1024), Size::lit(1 << 53));
         assert!(launch.check_literal_fault_lanes().is_err());
         // A launch that needs extents is checked where they are bound.
         let launch = Launch::linear(Size::lit(1024), Size::extent("x", 0));

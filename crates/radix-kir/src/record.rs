@@ -49,6 +49,9 @@ pub struct StageRecord {
     /// Every argument and its slot, in slot order.
     pub bindings: Vec<Binding>,
     pub span: StageSpan,
+    /// Buffers whose flat element indices do not narrow to 32 bits.
+    #[serde(default)]
+    pub wide_buffers: Vec<String>,
 }
 
 /// A [`DispatchRecord`] with every extent resolved to a binding slot: the
@@ -79,6 +82,8 @@ pub struct ResolvedStage {
     pub tile_stride: Option<SlotSize>,
     /// Every buffer the stage binds, with the slot its extents are keyed by.
     pub buffers: Vec<(String, Option<u32>)>,
+    /// Wide buffer limits, resolved from the element widths.
+    pub wide_limits: std::collections::BTreeMap<String, u64>,
 }
 
 /// A [`crate::program::OwnedWrite`] with its byte counts resolved.
@@ -159,6 +164,7 @@ impl DispatchRecord {
                     launch: printed.launch.clone(),
                     bindings: printed.bindings.clone(),
                     span: stage.span.clone(),
+                    wide_buffers: stage.wide_buffers.clone(),
                 })
             })
             .collect::<Result<_, _>>()?;
@@ -250,6 +256,18 @@ impl StageRecord {
                 }
                 _ => None,
             },
+            wide_limits: self
+                .bindings
+                .iter()
+                .filter_map(|binding| match &binding.source {
+                    BindingSource::Param(crate::param::BoundParam::Buffer {
+                        name, elem, ..
+                    }) if self.wide_buffers.contains(name) => {
+                        Some((name.clone(), crate::program::wide_index_limit(elem)))
+                    }
+                    _ => None,
+                })
+                .collect(),
             buffers: self
                 .bindings
                 .iter()
@@ -284,12 +302,21 @@ impl ResolvedRecord {
         &self,
         extents: &ExtentBindings,
     ) -> Result<(), crate::program::IndexDomainError> {
-        crate::program::check_slot_index_domain(
-            self.stages
-                .iter()
-                .flat_map(|stage| &stage.buffers)
-                .map(|(name, slot)| (name.as_str(), *slot)),
-            extents,
+        crate::program::check_buffer_index_domains(
+            self.stages.iter().flat_map(|stage| {
+                stage.buffers.iter().map(|(name, slot)| {
+                    (
+                        name.as_str(),
+                        *slot,
+                        stage
+                            .wide_limits
+                            .get(name)
+                            .copied()
+                            .unwrap_or(crate::program::INDEX_LIMIT),
+                    )
+                })
+            }),
+            |_, slot, axis| extents.get(slot?, axis),
         )
     }
 }

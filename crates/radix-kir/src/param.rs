@@ -51,7 +51,7 @@ pub enum AlignFact {
     Bytes(u32),
 }
 
-/// A logical entry in the shared 8-byte constants block.
+/// A logical entry in the shared, eight-aligned constants block.
 #[derive(
     Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
@@ -62,10 +62,22 @@ pub enum ConstantSlot {
     SlabOrigin { buffer: String },
 }
 
-/// Byte offset of a constants slot. The block layout has one owner: each
-/// slot occupies exactly eight bytes and is aligned to eight bytes.
-pub fn constant_slot_offset(index: usize) -> Option<u32> {
-    u32::try_from(index).ok()?.checked_mul(8)
+impl ConstantSlot {
+    /// Number of bytes occupied by this eight-aligned slot.
+    pub fn size(&self) -> u32 {
+        match self {
+            Self::Window(_) => 8,
+            Self::SlabOrigin { .. } => 16,
+        }
+    }
+}
+
+/// Byte offset of an existing slot in the constants block.
+pub fn constant_slot_offset(slots: &[ConstantSlot], index: usize) -> Option<u32> {
+    slots.get(index)?;
+    slots[..index]
+        .iter()
+        .try_fold(0u32, |offset, slot| offset.checked_add(slot.size()))
 }
 
 /// A kernel parameter.
@@ -92,14 +104,14 @@ pub enum Param {
     Range {
         name: String,
     },
-    /// Partition-local slab addressing for `buffer`: two little-endian `u32`
-    /// words `[origin, stride]`, bound as 8 inline bytes (see
+    /// Partition-local slab addressing for `buffer`: two little-endian `u64`
+    /// words `[origin, stride]`, bound as 16 inline bytes (see
     /// [`crate::ir::Expr::SlabOriginOf`]). `[0, 0]` leaves the buffer
     /// globally addressed as a replica.
     SlabOrigin {
         buffer: String,
     },
-    /// One aligned constants buffer containing the listed 8-byte slots.
+    /// One aligned constants buffer containing the listed eight-aligned slots.
     Constants {
         name: String,
         slots: Vec<ConstantSlot>,

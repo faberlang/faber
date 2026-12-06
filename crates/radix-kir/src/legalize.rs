@@ -374,7 +374,11 @@ impl<'a> State<'a> {
             | Expr::SubgroupLane
             | Expr::SubgroupWidth
             | Expr::ExtentOf { .. } => scalar(S::U32),
-            Expr::RangeOf(_) | Expr::SlabOriginOf(_) => Some(Type::Vector {
+            Expr::SlabOriginOf(_) => Some(Type::Vector {
+                elem: S::U64,
+                width: crate::types::VectorWidth::W2,
+            }),
+            Expr::RangeOf(_) => Some(Type::Vector {
                 elem: S::U32,
                 width: crate::types::VectorWidth::W2,
             }),

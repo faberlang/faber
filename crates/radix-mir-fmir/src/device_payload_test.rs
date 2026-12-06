@@ -3274,7 +3274,7 @@ fn gi3_inference_recipe_plans_round_trip_on_the_wire() {
 /// semantic facts, no version bump.
 #[test]
 fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 23);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 24);
     let plans = [
         WireCollectionKernelPlan::QuantizedMatMul(WireQuantizedMatMulPlan {
             m: 8,
@@ -3331,7 +3331,7 @@ fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
 /// wire-10 un-ratcheted; the S2 clean break records it at wire 11.
 #[test]
 fn batched_matmul_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 23);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 24);
     let shared = || WireMatMulSharedMemory {
         shared_a: WireSharedMemoryLayout {
             element_byte_width: 4,
@@ -3445,7 +3445,7 @@ fn batched_matmul_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_softmax_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 23);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 24);
     // Decode attention: scores [5,3,1,76] + declared-length mask [1,76].
     let decode = WireCollectionKernelPlan::BatchedRowSoftmax(WireBatchedRowSoftmaxPlan {
         axis: 3,
@@ -3518,7 +3518,7 @@ fn batched_softmax_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_transpose_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 23);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 24);
     // Decode attention: K [5,76,64] → Kᵀ [5,64,76] over the row-major
     // [76,320] arena.
     let decode = WireCollectionKernelPlan::BatchedTranspose(WireBatchedTransposePlan {
@@ -3583,7 +3583,7 @@ fn batched_transpose_wire_plan_batch_law_fails_closed() {
 /// through the text codec on the accepted wire version.
 #[test]
 fn lane_grid_plan_round_trips_on_the_wire() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 23);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 24);
     let plan = WireCollectionKernelPlan::LaneGrid(crate::schema::WireLaneGridPlan {
         source_resource: 0,
         rank: 2,
@@ -3696,6 +3696,7 @@ fn kir_class(
         target: TargetId::new(target),
         selection,
         stages: vec![StageRecord {
+            wide_buffers: Vec::new(),
             entry: format!("{name}_main"),
             launch: Launch::linear(Size::lit(128), rows.clone()),
             bindings: vec![
@@ -3830,14 +3831,14 @@ fn kir_class_records_admit_when_well_formed() {
 
 #[test]
 #[cfg(feature = "kir")]
-fn wire_22_kir_records_admit_but_wire_23_is_refused() {
+fn current_kir_records_admit_but_the_old_device_abi_is_refused() {
     let mut section = section_with_kir(vec![kir_kernel()]);
-    section.device_program.v = 22;
+    section.device_program.v = WIRE_DEVICE_PROGRAM_VERSION;
     crate::schema::admit_device_section_with_compat(
         &section,
         &crate::schema::default_compatibility_table(),
     )
-    .expect("compatible wire-22 KIR records admit");
+    .expect("current KIR records admit");
     section.device_program.v = 23;
     assert!(matches!(
         crate::schema::admit_device_section_with_compat(

@@ -41,6 +41,7 @@ fn kernel_with(params: Vec<Param>, body: Vec<Stmt>) -> (Program, Kernel) {
         extent_map: ExtentMap::default(),
         scratch: Vec::new(),
         stages: vec![Stage {
+            wide_buffers: Vec::new(),
             work: StageWork::Kernel(kernel.clone()),
             launch: Launch::linear(Size::lit(1), Size::lit(1)),
             span: StageSpan::default(),
@@ -258,6 +259,7 @@ fn private_array_initializer_allows_f16_and_bf16_storage_literals_and_rejects_mi
         }]),
     });
     program.stages[0] = Stage {
+        wide_buffers: Vec::new(),
         work: StageWork::Kernel(kernel.clone()),
         launch: Launch::linear(Size::lit(1), Size::lit(1)),
         span: StageSpan::default(),

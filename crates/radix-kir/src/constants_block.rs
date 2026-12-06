@@ -17,8 +17,8 @@
 //!    parameter order, each at the next offset aligned to its [`align`].
 //!
 //! A buffer is bound as a pointer and a record scalar as its own bytes, so
-//! neither is in the block. An extent is one `u32` (four bytes); a window or a
-//! slab origin is two `u32` words (eight bytes, aligned to eight); a scalar is
+//! neither is in the block. An extent is one `u32` (four bytes); a window is two `u32` words
+//! and a slab origin is two `u64` words (both aligned to eight); a scalar is
 //! its [`ScalarType::size_bytes`], used as its alignment too. The block's size
 //! is rounded up to eight.
 //!
@@ -37,7 +37,7 @@ pub enum ConstantValue {
     Scalar { name: String, ty: ScalarType },
     /// The lane window, two little-endian `u32` words `[first, end)`.
     Window(String),
-    /// Partition-local slab addressing, two little-endian `u32` words
+    /// Partition-local slab addressing, two little-endian `u64` words
     /// `[origin, stride]`.
     SlabOrigin { buffer: String },
 }
@@ -48,7 +48,8 @@ impl ConstantValue {
         match self {
             Self::Extent { .. } => 4,
             Self::Scalar { ty, .. } => ty.size_bytes(),
-            Self::Window(_) | Self::SlabOrigin { .. } => 8,
+            Self::Window(_) => 8,
+            Self::SlabOrigin { .. } => 16,
         }
     }
 
@@ -137,9 +138,10 @@ impl ConstantsBlock {
                 continue;
             };
             for (index, slot) in slots.iter().enumerate() {
-                let offset = constant_slot_offset(index).ok_or_else(|| LayoutError::Overflow {
-                    name: name.to_owned(),
-                })?;
+                let offset =
+                    constant_slot_offset(slots, index).ok_or_else(|| LayoutError::Overflow {
+                        name: name.to_owned(),
+                    })?;
                 let value = match slot {
                     crate::param::ConstantSlot::Window(window) => {
                         ConstantValue::Window(window.clone())

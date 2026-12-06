@@ -647,6 +647,7 @@ mod tests {
 
     fn two_stage_program(first: Block, second: Block) -> Program {
         let stage = |body| Stage {
+            wide_buffers: Vec::new(),
             span: crate::program::StageSpan::default(),
             work: StageWork::Kernel(Kernel {
                 signature: vec![],

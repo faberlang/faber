@@ -771,8 +771,8 @@ pub enum Expr {
     /// whole value, and does nothing at or past `end`.
     RangeOf(String),
     /// The value bound to a `SlabOrigin` parameter for a buffer: a two-lane
-    /// `u32` vector `[origin, stride]` (lane 0 is `origin`, lane 1 is local
-    /// row `stride`), bound as 8 little-endian inline bytes. `[0, 0]` means
+    /// `u64` vector `[origin, stride]` (lane 0 is `origin`, lane 1 is local
+    /// row `stride`), bound as 16 little-endian inline bytes. `[0, 0]` means
     /// a replica (global addressing unchanged).
     SlabOriginOf(String),
 }
@@ -1130,12 +1130,12 @@ pub fn fault_record_layout() -> Record {
     };
     Record {
         name: "fault".to_owned(),
-        size: 16,
+        size: 32,
         align: 8,
         fields: vec![
             field("code", 0, ScalarType::U32),
-            field("lane", 4, ScalarType::U32),
-            field("detail", 8, ScalarType::U64),
+            field("lane", 8, ScalarType::U64),
+            field("detail", 16, ScalarType::U64),
         ],
     }
 }

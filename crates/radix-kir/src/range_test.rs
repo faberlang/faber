@@ -1248,6 +1248,7 @@ fn top_of_kernel_assumptions_seed_product_equality_and_coordinate_bounds() {
     // Without assumptions, `(var(13) * dh) * 1e12` inside the bounded loop requires
     // a wide integer carrier; with `assumptions`, `4095 * 960 * 1e12 < i64::MAX`.
     let make_stage = |stage_assumptions: Vec<Expr>| Stage {
+        wide_buffers: Vec::new(),
         work: StageWork::Kernel(Kernel {
             signature: params.clone(),
             domain: KernelDomain::Lane,
@@ -1922,6 +1923,7 @@ fn reassigned_surviving_arm_requires_wide_carrier() {
             },
         ];
         let stage = Stage {
+            wide_buffers: Vec::new(),
             work: StageWork::Kernel(Kernel {
                 signature: vec![],
                 domain: KernelDomain::Lane,
@@ -1963,6 +1965,7 @@ fn carrier_joins_assigned_branch_intervals() {
             },
         ];
         let stage = Stage {
+            wide_buffers: Vec::new(),
             work: StageWork::Kernel(Kernel {
                 signature: vec![],
                 domain: KernelDomain::Lane,
@@ -2003,6 +2006,7 @@ fn carrier_join_preserves_subtraction_underflow_checks() {
 
     let sites = |other: Expr| {
         let stage = Stage {
+            wide_buffers: Vec::new(),
             work: StageWork::Kernel(Kernel {
                 signature: vec![],
                 domain: KernelDomain::Lane,
@@ -2077,6 +2081,7 @@ fn carrier_does_not_use_later_branch_assignments_at_entry() {
         },
     ];
     let stage = Stage {
+        wide_buffers: Vec::new(),
         work: StageWork::Kernel(Kernel {
             signature: vec![],
             domain: KernelDomain::Lane,
@@ -2123,6 +2128,7 @@ fn a_narrow_counter_increment_needs_no_wide_carrier() {
             },
         ];
         let stage = Stage {
+            wide_buffers: Vec::new(),
             work: StageWork::Kernel(Kernel {
                 signature: vec![],
                 domain: KernelDomain::Lane,
@@ -2597,6 +2603,7 @@ fn literal_arithmetic_preserves_overflow_faults_and_carriers() {
         };
         assert_eq!(kernel.faults(), wide);
         let stage = Stage {
+            wide_buffers: Vec::new(),
             work: StageWork::Kernel(kernel),
             launch: Launch::linear(Size::lit(64), Size::lit(1)),
             span: StageSpan::default(),

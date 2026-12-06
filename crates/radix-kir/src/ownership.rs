@@ -117,8 +117,19 @@ impl Ownership<'_> {
         if depth == 0 {
             return None;
         }
-        if let Expr::Arith(ArithOp::Sub | ArithOp::WrapSub, logical, origin) =
-            lane_expr::resolve(e, &self.aliases)
+        // A spanned stage widens its local index to `u64` before it subtracts
+        // the slab origin: the plain widening keeps the stripe it wraps.
+        let e = match lane_expr::resolve(e, &self.aliases) {
+            Expr::Convert {
+                value,
+                to: crate::types::ScalarType::U64,
+                policy: crate::ir::StorePolicy::Plain,
+                ..
+            } => value,
+            e => e,
+        };
+        let e = lane_expr::resolve(e, &self.aliases);
+        if let Expr::Arith(ArithOp::Sub | ArithOp::WrapSub, logical, origin) = e
             && let Some(name) = buffer
             && lane_expr::slab_origin(origin, name, &self.aliases)
         {
@@ -127,9 +138,7 @@ impl Ownership<'_> {
         if lane_expr::lane(e, shared, self.stage, self.window, &self.aliases) {
             return Some((1, 0));
         }
-        if let Expr::Arith(ArithOp::Mul | ArithOp::WrapMul, a, b) =
-            lane_expr::resolve(e, &self.aliases)
-        {
+        if let Expr::Arith(ArithOp::Mul | ArithOp::WrapMul, a, b) = e {
             if lane_expr::lane(a, shared, self.stage, self.window, &self.aliases) {
                 return Some((lane_expr::literal(b, &self.aliases)?, 0));
             }
@@ -137,9 +146,7 @@ impl Ownership<'_> {
                 return Some((lane_expr::literal(a, &self.aliases)?, 0));
             }
         }
-        if let Expr::Arith(ArithOp::Add | ArithOp::WrapAdd, a, b) =
-            lane_expr::resolve(e, &self.aliases)
-        {
+        if let Expr::Arith(ArithOp::Add | ArithOp::WrapAdd, a, b) = e {
             if let Some(offset) = lane_expr::literal(b, &self.aliases) {
                 let (stride, base) = self.stripe(a, shared, buffer, depth - 1)?;
                 return Some((stride, base.checked_add(offset)?));

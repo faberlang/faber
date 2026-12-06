@@ -72,7 +72,7 @@ fn shifted_tensor_splits_eight_local_output_slabs() {
                     .with_buffer("b0", Buffer::from_f32(&input))
                     .with_buffer("b1", Buffer::zeroed(ScalarType::F32, end_cell - start_cell))
                     .with_range(super::super::super::LANE_WINDOW, first, end)
-                    .with_slab_origin("b1", first * 4, 0);
+                    .with_slab_origin("b1", u64::from(first) * 4, 0);
                 if matches!(shape, ShiftFixtureShape::Runtime(_)) {
                     for buffer in ["b0", "b1"] {
                         memory = memory.with_extent(buffer, 0, rows as u64).with_extent(

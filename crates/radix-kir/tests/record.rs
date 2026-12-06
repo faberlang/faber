@@ -187,6 +187,7 @@ fn a_record_names_a_tensor_outside_the_index_domain() {
     use radix_kir::printer::{Binding, BindingSource};
     let mut class = record("wide", None, 32);
     class.stages.push(radix_kir::StageRecord {
+        wide_buffers: Vec::new(),
         entry: "k".into(),
         launch: radix_kir::Launch::linear(Size::lit(1), Size::lit(1)),
         bindings: vec![Binding {
@@ -229,6 +230,7 @@ fn a_stage_record_holding_a_constants_block_round_trips() {
     )
     .unwrap();
     class.stages.push(radix_kir::StageRecord {
+        wide_buffers: Vec::new(),
         entry: "k".into(),
         launch: radix_kir::Launch::linear(Size::lit(1), Size::lit(1)),
         bindings: vec![Binding {

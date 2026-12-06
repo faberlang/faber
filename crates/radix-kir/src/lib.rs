@@ -303,7 +303,7 @@ pub use program::{
     ClassPredicate, Determinism, FAULT_LANE_LIMIT, FaultLaneError, Kernel, KernelDomain, Launch,
     OwnedWrite, Program, RoutineCall, RoutineOp, RoutineOpKind, Scratch, ScratchInit, SlotLaunch,
     SlotPredicate, SpanReason, Stage, StageSpan, StageWork, UnitOrder, WriteTarget, WriteTile,
-    check_fault_lanes, check_slot_index_domain,
+    check_fault_lanes, check_fault_lanes_with_limit, check_slot_index_domain,
 };
 pub use radix_syntax::KernelTier;
 pub use read_window::lane_read_windows;

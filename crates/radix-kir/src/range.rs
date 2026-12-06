@@ -725,13 +725,14 @@ impl Facts {
             Expr::SubgroupLane => (Some(0), Some(WORKGROUP - 1)),
             Expr::SubgroupWidth => (Some(1), Some(WORKGROUP)),
             Expr::ExtentOf { .. } => (Some(1), Some(i128::from(INDEX_LIMIT))),
-            Expr::RangeOf(_) | Expr::SlabOriginOf(_) => (Some(0), Some(GRID)),
-            Expr::Extract { vector, .. }
-                if matches!(vector.as_ref(), Expr::RangeOf(_) | Expr::SlabOriginOf(_)) =>
-            {
-                // The window or slab origin is a two-lane `u32` vector; a lane
-                // past the end is not a value, so the union is the word range.
+            Expr::RangeOf(_) => (Some(0), Some(GRID)),
+            Expr::SlabOriginOf(_) => (Some(0), Some(i128::from(u64::MAX))),
+            Expr::Extract { vector, .. } if matches!(vector.as_ref(), Expr::RangeOf(_)) => {
+                // The window is a two-lane `u32` vector.
                 (Some(0), Some(GRID))
+            }
+            Expr::Extract { vector, .. } if matches!(**vector, Expr::SlabOriginOf(_)) => {
+                (Some(0), Some(i128::from(u64::MAX)))
             }
             Expr::Extract { .. }
             | Expr::Fma(_, _, _)
@@ -774,11 +775,11 @@ impl Facts {
             Expr::ThreadId(axis) => (self.workgroup(*axis) - 1).unsigned_abs(),
             Expr::GroupSize(axis) => self.workgroup(*axis).unsigned_abs(),
             Expr::ExtentOf { .. } => u128::from(INDEX_LIMIT),
-            // A word of the lane window or slab origin: a two-lane `u32` vector.
-            Expr::Extract { vector, .. }
-                if matches!(**vector, Expr::RangeOf(_) | Expr::SlabOriginOf(_)) =>
-            {
+            Expr::Extract { vector, .. } if matches!(**vector, Expr::RangeOf(_)) => {
                 u128::from(u32::MAX)
+            }
+            Expr::Extract { vector, .. } if matches!(**vector, Expr::SlabOriginOf(_)) => {
+                u128::from(u64::MAX)
             }
             Expr::Extract { .. } => return None,
             Expr::ScalarOf(name) => self.scalar_bound(name)?,
@@ -789,9 +790,8 @@ impl Facts {
                 ..
             } if width.lanes() == 1 => self.load_bound(param)?,
             Expr::Load { .. } => return None,
-            Expr::RangeOf(_) | Expr::SlabOriginOf(_) | Expr::PackedLoad { .. } => {
-                u128::from(u32::MAX)
-            }
+            Expr::RangeOf(_) | Expr::PackedLoad { .. } => u128::from(u32::MAX),
+            Expr::SlabOriginOf(_) => u128::from(u64::MAX),
             Expr::FloatToBits { .. } => u128::from(u16::MAX),
             Expr::IntDot { acc, .. } => {
                 self.bound(acc)?.checked_add(INT_DOT_HIGH.unsigned_abs())?

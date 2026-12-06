@@ -45,7 +45,7 @@ fn layout_places_inline_values_at_their_aligned_offsets() {
 }
 
 #[test]
-fn constants_slots_come_first_at_eight_byte_strides() {
+fn constants_slots_come_first_at_aligned_offsets() {
     let params = vec![
         extent("x", 0),
         Param::Constants {
@@ -72,8 +72,8 @@ fn constants_slots_come_first_at_eight_byte_strides() {
         }
     );
     // The extent follows the slots.
-    assert_eq!(block.entries[2].offset, 16);
-    assert_eq!(block.size, 24);
+    assert_eq!(block.entries[2].offset, 24);
+    assert_eq!(block.size, 32);
 }
 
 #[test]

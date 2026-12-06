@@ -440,6 +440,9 @@ fn lower_tensor_kernel_impl(
         let mut builder = radix_kir::build::ProgramBuilder::new(kernel.name, target, tier);
         builder.determinism(determinism);
         builder.stage(stage, launch.clone());
+        for name in wide_buffers(&lowering) {
+            builder.wide_buffer(&name);
+        }
         builder.build()
     };
     // A reduction is cooperative: its lanes share a fold.
@@ -519,6 +522,9 @@ fn split_shift_elementwise(
     let mut builder = radix_kir::build::ProgramBuilder::new(lowering.kernel.name, target, tier);
     builder.determinism(determinism);
     builder.stage(stage, launch.clone());
+    for name in wide_buffers(lowering) {
+        builder.wide_buffer(&name);
+    }
     builder.span(StageSpan::SplitLanes {
         range: super::LANE_WINDOW.to_owned(),
         lanes,
@@ -533,6 +539,24 @@ fn split_shift_elementwise(
     let program = builder.build();
     radix_kir::validate(&program, target).ok()?;
     Some(program)
+}
+
+/// The buffers an elementwise stage addresses at full width: its flat
+/// position and every index derived from it are `u64`, so the dispatcher
+/// admits a tensor past `INDEX_LIMIT` for it (see `elementwise_grouped`).
+fn wide_buffers(lowering: &Lowering<'_>) -> Vec<String> {
+    if !lowering.lane_wide {
+        return Vec::new();
+    }
+    lowering
+        .projection
+        .params
+        .iter()
+        .filter_map(|param| match param {
+            Param::Buffer { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A lane program the validator cannot prove store ownership for runs
@@ -884,6 +908,9 @@ impl<E> ElementwiseGroup<E> {
 struct Lowering<'a> {
     kernel: &'a LaneKernel<'a>,
     spanned: bool,
+    /// Whether the stage's lane position is a `u64`: the elementwise stage's
+    /// flat index and every read it derives are computed at full width.
+    lane_wide: bool,
     class_copy: Option<(MirLocalId, Symbol)>,
     /// Whether the target is the CPU: a workgroup is one lane, so a reduction's folds are
     /// serial (in the same defined order) and its partials are lanes of their own.
@@ -1197,6 +1224,7 @@ impl<'a> Lowering<'a> {
         let mut this = Self {
             kernel,
             spanned: false,
+            lane_wide: false,
             class_copy: matches!(plan, CollectionKernelPlan::Elementwise)
                 .then(|| pointwise_class_copy(kernel.function))
                 .flatten(),
@@ -1633,19 +1661,27 @@ impl<'a> Lowering<'a> {
             body.extend(prologue);
             return Ok((body, launch, false));
         }
+        // The flat position, the element count and every index derived from
+        // them are `u64`: a result of more than `INDEX_LIMIT` elements (a
+        // 65,536 x 65,536 stencil) is addressed without a 32-bit intermediate,
+        // and the stage's buffers are declared wide below.
+        self.lane_wide = true;
+        // Widen each operand before arithmetic: the number of grouped
+        // positions can exceed the range of a u32 even on an unspanned launch.
+        let local_position = expr::add(
+            expr::mul(
+                expr::convert(expr::group_x(), ScalarType::U64),
+                expr::convert(expr::group_size_x(), ScalarType::U64),
+            ),
+            expr::convert(expr::thread_x(), ScalarType::U64),
+        );
         let position = if self.spanned {
-            // A group holds four cells, so even the padded invocation after
-            // the largest u32-sized result is below u32::MAX.
+            // The partition's window `[first, end)` is two `u32` words; the
+            // window's start joins the group's own lanes in a `u64` carrier.
             let window = expr::range_of(super::LANE_WINDOW);
-            let first = expr::extract(window.clone(), 0);
-            let end = expr::extract(window, 1);
-            let position = self.bind(expr::add(
-                expr::add(
-                    expr::mul(expr::group_x(), expr::group_size_x()),
-                    expr::thread_x(),
-                ),
-                first,
-            ));
+            let first = expr::convert(expr::extract(window.clone(), 0), ScalarType::U64);
+            let end = expr::convert(expr::extract(window, 1), ScalarType::U64);
+            let position = self.bind(expr::add(local_position, first));
             self.state.stmts.push(Stmt::If {
                 cond: expr::ge(position.clone(), end),
                 then_block: vec![Stmt::Return],
@@ -1653,33 +1689,27 @@ impl<'a> Lowering<'a> {
             });
             position
         } else {
-            self.bind(Self::lane_position())
+            self.bind(local_position)
         };
         let past = match &self.domain {
-            ResultDomain::Literal { count, .. } => expr::lit_u32(
-                // target: a launch grid is indexed by 32-bit lanes
-                u32::try_from(*count)
-                    .map_err(|_| impossible("a result of more than 2^32 - 1 elements"))?,
-            ),
-            ResultDomain::Runtime { buffer, rank, .. } => expr::index(
-                (0..*rank)
-                    .map(|axis| expr::extent_of(buffer, axis))
-                    .reduce(expr::mul)
-                    .ok_or_else(|| internal("a run-time result of rank zero"))?,
-            ),
+            ResultDomain::Literal { count, .. } => expr::lit_u64(*count),
+            ResultDomain::Runtime { buffer, rank, .. } => (0..*rank)
+                .map(|axis| expr::convert(expr::extent_of(buffer, axis), ScalarType::U64))
+                .reduce(expr::mul)
+                .ok_or_else(|| internal("a run-time result of rank zero"))?,
         };
         // The group count, rounded up so the scalar remainder has a lane:
-        // `past / 4 + (past % 4 != 0)`. The sum `past + 3` would leave `u32`
-        // for a count above `u32::MAX - 3`, and a target that computes 32-bit
+        // `past / 4 + (past % 4 != 0)`. The sum `past + 3` would overflow
+        // for a count above `u64::MAX - 3`, and a target that computes
         // integers at their declared width wraps it instead of faulting.
-        let quotient = expr::div(past.clone(), expr::lit_u32(GROUP));
-        let remainder = expr::rem(past.clone(), expr::lit_u32(GROUP));
+        let quotient = expr::div(past.clone(), expr::lit_u64(u64::from(GROUP)));
+        let remainder = expr::rem(past.clone(), expr::lit_u64(u64::from(GROUP)));
         let lanes = expr::add(
             quotient,
             expr::select(
-                expr::ne(remainder, expr::lit_u32(0)),
-                expr::lit_u32(1),
-                expr::lit_u32(0),
+                expr::ne(remainder, expr::lit_u64(0)),
+                expr::lit_u64(1),
+                expr::lit_u64(0),
             ),
         );
         prologue.push(Stmt::If {
@@ -1687,7 +1717,7 @@ impl<'a> Lowering<'a> {
             then_block: vec![Stmt::Return],
             else_block: Vec::new(),
         });
-        let base_form = expr::mul(position.clone(), expr::lit_u32(GROUP));
+        let base_form = expr::mul(position.clone(), expr::lit_u64(u64::from(GROUP)));
         let base = self.bind(base_form.clone());
         // A multiple-of-four element index alone is not a byte-alignment proof.
         // The runtime binds buffer bases at 16-byte aligned offsets (the
@@ -1712,10 +1742,10 @@ impl<'a> Lowering<'a> {
             self.state.slots.clear();
             self.state.values.clear();
             self.shift_coords.clear();
-            self.state.lane = expr::add(base.clone(), expr::lit_u32(lane));
+            self.state.lane = expr::add(base.clone(), expr::lit_u64(u64::from(lane)));
             let returned = self.statements()?;
             self.store_results(&returned)?;
-            let at = expr::add(base.clone(), expr::lit_u32(lane));
+            let at = expr::add(base.clone(), expr::lit_u64(u64::from(lane)));
             // A whole literal group needs no tail guard; any other group may
             // hold fewer than four elements in the result.
             if wide {
@@ -1983,7 +2013,11 @@ impl<'a> Lowering<'a> {
             let mut position = self.axis_store_index(cells)?;
             if self.spanned {
                 let origin = expr::extract(expr::slab_origin_of(&name), 0);
-                position = Expr::arith(ArithOp::WrapSub, position, origin);
+                position = Expr::arith(
+                    ArithOp::WrapSub,
+                    expr::convert(position, ScalarType::U64),
+                    origin,
+                );
             }
             let store = Stmt::Store {
                 target: Place::Buffer {
@@ -2365,7 +2399,7 @@ impl<'a> Lowering<'a> {
                         // target: KIR tensor axes are a u8
                         let axis = u8::try_from(axis)
                             .map_err(|_| impossible("a tensor axis above 255"))?;
-                        let extent = expr::index(expr::extent_of(name, axis));
+                        let extent = self.lane_cast(expr::extent_of(name, axis));
                         divisor = Some(match divisor {
                             Some(product) => expr::mul(product, extent),
                             None => extent,
@@ -2400,9 +2434,16 @@ impl<'a> Lowering<'a> {
                 "an operand of {count} elements against a result of {domain}"
             )));
         }
-        let narrow =
-            // target: device tensor counts are 32-bit
-            |count: u64| u32::try_from(count).map_err(|_| impossible("a count above 2^32"));
+        let lane_lit = |count: u64| -> Result<Expr, LowerError> {
+            if self.lane_wide {
+                Ok(expr::lit_u64(count))
+            } else {
+                // target: device tensor counts are 32-bit
+                u32::try_from(count)
+                    .map(expr::lit_u32)
+                    .map_err(|_| impossible("a count above 2^32"))
+            }
+        };
         let dims = shape.and_then(literal_dims);
         let (prefix, suffix) = match (dims.as_deref(), domain_dims.as_deref()) {
             (Some(dims), Some(domain)) => (domain.starts_with(dims), domain.ends_with(dims)),
@@ -2414,12 +2455,9 @@ impl<'a> Lowering<'a> {
             ))),
             (true, false) => Ok(expr::div(
                 self.state.lane.clone(),
-                expr::lit_u32(narrow(*domain / count)?),
+                lane_lit(*domain / count)?,
             )),
-            (false, _) => Ok(expr::rem(
-                self.state.lane.clone(),
-                expr::lit_u32(narrow(count)?),
-            )),
+            (false, _) => Ok(expr::rem(self.state.lane.clone(), lane_lit(count)?)),
         }
     }
 
@@ -2445,6 +2483,31 @@ impl<'a> Lowering<'a> {
             self.finite_vars.insert(var);
         }
         v
+    }
+
+    /// The element type of the stage's lane position: `u64` for the
+    /// elementwise stage, the 32-bit index type for a reduction stage's.
+    fn lane_scalar(&self) -> ScalarType {
+        if self.lane_wide {
+            ScalarType::U64
+        } else {
+            ScalarType::U32
+        }
+    }
+
+    /// `expr` in the lane position's type.
+    fn lane_cast(&self, expr: Expr) -> Expr {
+        expr::convert(expr, self.lane_scalar())
+    }
+
+    /// A lane-typed word.
+    fn lane_word(&self, value: u64) -> Expr {
+        if self.lane_wide {
+            expr::lit_u64(value)
+        } else {
+            // target: device tensor extents are 32-bit
+            expr::lit_u32(u32::try_from(value).unwrap_or(u32::MAX))
+        }
     }
 
     /// Load one lane's element of a validated whole-tensor shift view by
@@ -2500,22 +2563,27 @@ impl<'a> Lowering<'a> {
             for (axis, dim) in shape.iter().enumerate() {
                 let extent = match dim {
                     Axis::Literal(size) => {
-                        let size = u32::try_from(*size)
+                        let size = if self.lane_wide {
+                            *size
+                        } else {
                             // target: device tensor extents are 32-bit
-                            .map_err(|_| impossible("a shift view extent above 2^32"))?;
-                        expr::lit_u32(size)
+                            u32::try_from(*size)
+                                .map_err(|_| impossible("a shift view extent above 2^32"))?
+                                .into()
+                        };
+                        self.lane_word(size)
                     }
                     Axis::Symbol(_) => {
                         // target: KIR tensor axes are a u8
                         let axis = u8::try_from(axis)
                             .map_err(|_| impossible("a tensor axis above 255"))?;
-                        self.bind(expr::index(expr::extent_of(&name, axis)))
+                        self.bind(self.lane_cast(expr::extent_of(&name, axis)))
                     }
                 };
                 extents.push(extent);
             }
-            let mut coords = vec![expr::lit_u32(0); rank];
-            let mut rest = self.bind(expr::index(flat_in));
+            let mut coords = vec![self.lane_word(0); rank];
+            let mut rest = self.bind(self.lane_cast(flat_in));
             for axis in (1..rank).rev() {
                 coords[axis] = self.bind(expr::rem(rest.clone(), extents[axis].clone()));
                 rest = self.bind(expr::div(rest, extents[axis].clone()));
@@ -2536,8 +2604,8 @@ impl<'a> Lowering<'a> {
             flat = Some(match flat {
                 None => moved,
                 Some(prefix) => {
-                    let scaled = expr::index(expr::mul(prefix, extents[axis].clone()));
-                    self.bind(expr::index(expr::add(scaled, moved)))
+                    let scaled = expr::mul(prefix, extents[axis].clone());
+                    self.bind(expr::add(scaled, moved))
                 }
             });
         }
@@ -2565,15 +2633,15 @@ impl<'a> Lowering<'a> {
         // the shapes below saturate against the extent (`min` with the room,
         // `max(c, mag) - mag`), so a magnitude clamped at `u32::MAX` still
         // lands on the same element when the true offset is larger.
-        let mag = u32::try_from(offset.unsigned_abs()).unwrap_or(u32::MAX);
-        let mag = expr::lit_u32(mag);
+        let mag = u64::try_from(offset.unsigned_abs()).unwrap_or(u64::MAX);
+        let mag = self.lane_word(mag);
         match edge {
             ShiftViewEdge::Clamp if offset > 0 => {
                 // `min(c + mag, extent - 1)` = `c + min(mag, (extent - 1) - c)`.
-                let last = self.bind(expr::index(expr::sub(extent.clone(), expr::lit_u32(1))));
-                let room = self.bind(expr::index(expr::sub(last, coordinate.clone())));
+                let last = self.bind(self.lane_cast(expr::sub(extent.clone(), self.lane_word(1))));
+                let room = self.bind(self.lane_cast(expr::sub(last, coordinate.clone())));
                 let step = self.bind(expr::select(expr::lt(mag.clone(), room.clone()), mag, room));
-                self.bind(expr::index(expr::add(coordinate, step)))
+                self.bind(self.lane_cast(expr::add(coordinate, step)))
             }
             ShiftViewEdge::Clamp => {
                 // `max(c, mag) - mag`: `floor >= mag` unconditionally.
@@ -2582,19 +2650,19 @@ impl<'a> Lowering<'a> {
                     coordinate,
                     mag.clone(),
                 ));
-                self.bind(expr::index(expr::sub(floor, mag)))
+                self.bind(self.lane_cast(expr::sub(floor, mag)))
             }
             ShiftViewEdge::Wrap if offset > 0 => {
                 // `(c + (mag % extent)) % extent` without overflow, underflow,
                 // or a second modulo.
                 let step = self.bind(expr::rem(mag, extent.clone()));
-                let room = self.bind(expr::index(expr::sub(extent.clone(), coordinate.clone())));
+                let room = self.bind(self.lane_cast(expr::sub(extent.clone(), coordinate.clone())));
                 let fits = self.bind(expr::lt(step.clone(), room.clone()));
                 let safe_step =
-                    self.bind(expr::select(fits.clone(), step.clone(), expr::lit_u32(0)));
-                let plus = self.bind(expr::index(expr::add(coordinate, safe_step)));
+                    self.bind(expr::select(fits.clone(), step.clone(), self.lane_word(0)));
+                let plus = self.bind(self.lane_cast(expr::add(coordinate, safe_step)));
                 let high_step = self.bind(expr::select(fits.clone(), room.clone(), step));
-                let wrapped = self.bind(expr::index(expr::sub(high_step, room)));
+                let wrapped = self.bind(self.lane_cast(expr::sub(high_step, room)));
                 self.bind(expr::select(fits, plus, wrapped))
             }
             ShiftViewEdge::Wrap => {
@@ -2607,10 +2675,11 @@ impl<'a> Lowering<'a> {
                     coordinate.clone(),
                     step.clone(),
                 ));
-                let minus = self.bind(expr::index(expr::sub(floor, step.clone())));
-                let tail = self.bind(expr::index(expr::sub(extent.clone(), step)));
-                let safe_c = self.bind(expr::select(ge_step.clone(), expr::lit_u32(0), coordinate));
-                let wrapped = self.bind(expr::index(expr::add(safe_c, tail)));
+                let minus = self.bind(self.lane_cast(expr::sub(floor, step.clone())));
+                let tail = self.bind(self.lane_cast(expr::sub(extent.clone(), step)));
+                let safe_c =
+                    self.bind(expr::select(ge_step.clone(), self.lane_word(0), coordinate));
+                let wrapped = self.bind(self.lane_cast(expr::add(safe_c, tail)));
                 self.bind(expr::select(ge_step, minus, wrapped))
             }
         }

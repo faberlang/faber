@@ -428,7 +428,7 @@ fn a_u8_fill_over_two_billion_lanes_needs_no_fault_record() {
     let body = simplify(body, &params, Some(&launch));
     assert!(!has_div(&body), "{body:#?}");
     assert!(!has_fault(&body), "{body:#?}");
-    assert!(launch.check_literal_fault_lanes().is_err());
+    assert!(launch.check_literal_fault_lanes().is_ok());
 }
 
 #[test]

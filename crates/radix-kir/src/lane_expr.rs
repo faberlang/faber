@@ -67,6 +67,17 @@ fn group_offset(e: &Expr, stage: &Stage, aliases: &HashMap<crate::ir::VarId, Exp
     }
 }
 fn position(e: &Expr, stage: &Stage, aliases: &HashMap<crate::ir::VarId, Expr>) -> bool {
+    // A wide stage carries the same `group * group_size + thread` form in a
+    // `u64` carrier: each word widened first, so no product wraps.
+    let e = match resolve(e, aliases) {
+        Expr::Convert {
+            value,
+            to: ScalarType::U64,
+            policy: StorePolicy::Plain,
+            ..
+        } => value,
+        e => e,
+    };
     if thread(e, aliases) && stage.launch.grid[0].literal() == Ok(Some(1)) {
         return true;
     }

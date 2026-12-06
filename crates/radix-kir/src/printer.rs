@@ -76,7 +76,7 @@ pub enum BindingSource {
     /// allocates it from the declaration and binds the same buffer at every
     /// stage that names it.
     Scratch(String),
-    /// The device fault record ([`crate::fault_record_layout`]): sixteen
+    /// The device fault record ([`crate::fault_record_layout`]): thirty-two
     /// bytes the dispatcher zeroes before the launch and reads after it. A
     /// printer binds it last, and only for a stage whose body has a `Fault`.
     /// The record's lane word holds the faulting lane plus one (zero means no
@@ -84,7 +84,7 @@ pub enum BindingSource {
     /// also the lock on the code and detail words: its top bit is set while a
     /// lane writes them and cleared by the store that publishes its lane, so
     /// the record always shows the code and detail of the lane it names, never
-    /// a mix of two lanes. Lanes are therefore below 2^31.
+    /// a mix of two lanes. The lane word is 64-bit; Metal uses only its low 32 bits.
     /// A fault is one-dimensional: its lane is `group * group_size + thread`
     /// on X, so a printer refuses a `Fault` in a launch with a Y or Z extent.
     FaultRecord,

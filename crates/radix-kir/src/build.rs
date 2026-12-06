@@ -805,6 +805,7 @@ impl ProgramBuilder {
             work: StageWork::Kernel(kernel),
             launch,
             span: StageSpan::default(),
+            wide_buffers: Vec::new(),
         });
         self
     }
@@ -824,7 +825,17 @@ impl ProgramBuilder {
             work: StageWork::Routine(call),
             launch,
             span: StageSpan::default(),
+            wide_buffers: Vec::new(),
         });
+        self
+    }
+
+    /// Declare a buffer whose flattened indexing (including the replica case)
+    /// has no 32-bit intermediate. Its individual axes still fit `INDEX_LIMIT`.
+    pub fn wide_buffer(&mut self, buffer: &str) -> &mut Self {
+        let last = self.stages.len() - 1;
+        let stage = &mut self.stages[last];
+        stage.wide_buffers.push(buffer.to_owned());
         self
     }
 

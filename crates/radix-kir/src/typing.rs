@@ -852,9 +852,13 @@ impl<'a> Types<'a> {
             | Expr::SubgroupWidth
             | Expr::ExtentOf { .. } => Some(index_type()),
             // The runtime's lane or workgroup window (`[first, end)`) and
-            // per-buffer slab origin (`[origin, stride]`): two u32 words,
+            // per-buffer slab origin (`[origin, stride]`): pairs of u32 and u64, respectively,
             // read with `Extract` lanes 0 and 1.
-            Expr::RangeOf(_) | Expr::SlabOriginOf(_) => Some(Type::Vector {
+            Expr::SlabOriginOf(_) => Some(Type::Vector {
+                elem: ScalarType::U64,
+                width: VectorWidth::W2,
+            }),
+            Expr::RangeOf(_) => Some(Type::Vector {
                 elem: ScalarType::U32,
                 width: VectorWidth::W2,
             }),

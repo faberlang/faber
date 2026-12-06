@@ -368,7 +368,7 @@ fn build_with_alignment(
             // can precede the partition's origin.
             let base = match &slab_origins {
                 Some((weight_origin, _)) => {
-                    let origin = convert(origin_of(weight_origin), ScalarType::U64);
+                    let origin = origin_of(weight_origin);
                     sub(select(live.clone(), base, origin.clone()), origin)
                 }
                 None => base,
@@ -441,10 +441,9 @@ fn build_with_alignment(
                 // The output's type applies at the store; its index is the
                 // partition-local row.
                 let at = match &slab_origins {
-                    Some((_, output_origin)) => sub(
-                        convert(row, ScalarType::U64),
-                        convert(origin_of(output_origin), ScalarType::U64),
-                    ),
+                    Some((_, output_origin)) => {
+                        sub(convert(row, ScalarType::U64), origin_of(output_origin))
+                    }
                     None => convert(row, ScalarType::U64),
                 };
                 k.store(output.at(at), total);
@@ -458,6 +457,11 @@ fn build_with_alignment(
         kernel.finish(),
         Launch::linear(Size::lit(u64::from(GROUP_LANES)), total_size),
     );
+    if let [product] = spec.products.as_slice() {
+        // The weight address is row*K + column in a 64-bit carrier. Rows,
+        // columns and workgroup windows themselves still fit in u32.
+        program.wide_buffer(&product.weight.0);
+    }
     program.span(span_of(spec, rows_per_group));
     Ok(program.build())
 }

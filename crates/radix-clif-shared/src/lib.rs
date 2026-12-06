@@ -70,7 +70,7 @@ pub struct GatherSite {
 /// The image is frozen at construction (definitions are finalized before the
 /// value is returned), so sharing the handle across threads is sound; the
 /// owner must still outlive every call of [`LaneKernelJit::entry`].
-pub struct LaneKernelJit {
+pub struct LaneKernelJit<Entry = ChunkEntry> {
     /// Finalized executable image owning the entry's code.
     #[expect(
         dead_code,
@@ -78,7 +78,7 @@ pub struct LaneKernelJit {
     )]
     image: SyncFrozenImage,
     /// The finalized chunk entry inside `image`.
-    entry: ChunkEntry,
+    entry: Entry,
     /// The body's gather sites, in lowering order, so a gather-bounds fault can
     /// name the id and row extent.
     gather: Vec<GatherSite>,
@@ -101,16 +101,16 @@ struct SyncFrozenImage(
 unsafe impl Send for SyncFrozenImage {}
 unsafe impl Sync for SyncFrozenImage {}
 
-impl LaneKernelJit {
+impl<Entry: Copy> LaneKernelJit<Entry> {
     /// Wrap a finalized module and the chunk entry inside it.
     ///
     /// # Safety
     ///
     /// `entry` must point into `module`'s finalized code and have the
-    /// [`ChunkEntry`] signature.
+    /// signature represented by `Entry`.
     pub unsafe fn from_finalized(
         module: cranelift_jit::JITModule,
-        entry: ChunkEntry,
+        entry: Entry,
         gather: Vec<GatherSite>,
     ) -> Self {
         Self {
@@ -130,7 +130,7 @@ impl LaneKernelJit {
     /// contract in `radix-device-cpu/src/native.rs`: live descriptor views for
     /// the whole call, writes only through scratch pointers.
     #[must_use]
-    pub fn entry(&self) -> ChunkEntry {
+    pub fn entry(&self) -> Entry {
         self.entry
     }
 }

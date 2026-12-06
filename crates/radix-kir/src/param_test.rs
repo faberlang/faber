@@ -40,11 +40,16 @@ fn constant_offset_uses_slot_order_in_the_kernel_block() {
 }
 
 #[test]
-fn constant_slots_use_eight_byte_offsets() {
-    assert_eq!(constant_slot_offset(0), Some(0));
-    assert_eq!(constant_slot_offset(1), Some(8));
-    assert_eq!(constant_slot_offset(3), Some(24));
-    assert_eq!(constant_slot_offset(usize::MAX), None);
+fn constant_slots_use_aligned_offsets() {
+    let slots = [
+        ConstantSlot::Window("lanes".into()),
+        ConstantSlot::SlabOrigin { buffer: "a".into() },
+        ConstantSlot::SlabOrigin { buffer: "b".into() },
+    ];
+    assert_eq!(constant_slot_offset(&slots, 0), Some(0));
+    assert_eq!(constant_slot_offset(&slots, 1), Some(8));
+    assert_eq!(constant_slot_offset(&slots, 2), Some(24));
+    assert_eq!(constant_slot_offset(&slots, usize::MAX), None);
 }
 
 #[test]
