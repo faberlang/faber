@@ -85,6 +85,7 @@ pub(super) struct TermCursor {
     pub(super) cpu: bool,
     pub(super) call_stack: Vec<radix_mir::MirFunctionId>,
     pub(super) aggregate_result: bool,
+    pub(super) assumptions: Vec<Expr>,
     pub(super) record_args:
         HashMap<MirLocalId, (radix_mir::MirType, Vec<super::record::InlineRecordValue>)>,
 }
@@ -97,6 +98,7 @@ struct InlineArgs {
     records: HashMap<MirLocalId, RecordParam>,
     record_values: HashMap<MirLocalId, (radix_mir::MirType, Vec<super::record::InlineRecordValue>)>,
     vectors: HashMap<MirLocalId, Vec<(Expr, ScalarType)>>,
+    assumptions: Vec<Expr>,
 }
 
 /// Lower the term helper `request.kernel.function`, called with `request.args`
@@ -167,6 +169,7 @@ pub(in crate::lane) fn lower_term(request: TermLowering<'_>) -> Result<Term, Low
             cpu: false,
             call_stack: vec![request.kernel.function.id],
             aggregate_result: false,
+            assumptions: Vec::new(),
             record_args: HashMap::new(),
         },
     )?;
@@ -233,6 +236,7 @@ fn run_term(
         .into_iter()
         .map(|(local, value)| (*local, value.clone()))
         .collect();
+    let assumptions = cursor.assumptions.clone();
     let mut body = Body::new_term(
         kernel, types, interner, bindings, functions, presets, cursor,
     );
@@ -277,6 +281,11 @@ fn run_term(
         .take()
         .map(|(_, leaves)| leaves.into_iter().map(|leaf| leaf.value()).collect());
     let (out, proven, next_var) = body.emit.finish()?;
+    let out = if !bindings.policy.faults_ok {
+        crate::lane::simplify::simplify_term(out, &assumptions)
+    } else {
+        out
+    };
     if !bindings.policy.faults_ok && faults(&out) {
         return Err(not_yet("a term that can fault"));
     }
@@ -488,6 +497,7 @@ impl Body<'_> {
                 depth: depth + 1,
                 cpu: self.mode.is_cpu_lane(),
                 aggregate_result: true,
+                assumptions: inline_args.assumptions,
                 record_args: inline_args.record_values,
                 call_stack: {
                     let mut stack = self.call_stack.clone();
@@ -569,11 +579,44 @@ impl Body<'_> {
                 return Err(not_yet("a decimal argument of a helper call"));
             }
             let value = self.operand(arg, Some(carrier))?;
+            // A parameter is a typed slot. Check an exact intermediate before
+            // changing carriers; a same-typed local has already landed in a slot.
+            let range = crate::lane::types::plain_int_range(self.types(), param.ty)
+                .filter(|(low, high)| *low == 0 && *high < i128::from(u64::MAX))
+                .filter(|_| carrier.is_int() && value.carrier.is_int());
+            let value = if range.is_some() {
+                let already_fits = matches!(arg, MirOperand::Place(place)
+                    if place.projections.is_empty()
+                    && matches!(place.base, radix_mir::MirPlaceBase::Local(_))
+                    && self.place_type(place).is_ok_and(|ty| ty == param.ty));
+                let check = if already_fits {
+                    super::RangeCheck::AlreadyInRange
+                } else {
+                    super::RangeCheck::Required
+                };
+                self.fit_or_fault(value, param.ty, check)
+            } else {
+                value
+            };
             let value = self.coerce(value, carrier)?;
             let value = self.bind(Val {
                 expr: value,
                 carrier,
             });
+            if let Some((_, high)) = range {
+                let (zero, max) = if carrier == Carrier::UInt {
+                    (super::uint_const(0), super::uint_const(high as u64))
+                } else {
+                    (
+                        super::int_const(0),
+                        super::int_const(high.min(i128::from(i64::MAX)) as i64),
+                    )
+                };
+                out.assumptions
+                    .push(radix_kir::build::expr::ge(value.expr.clone(), zero));
+                out.assumptions
+                    .push(radix_kir::build::expr::le(value.expr.clone(), max));
+            }
             out.presets.insert(param.local, value);
         }
         Ok(out)

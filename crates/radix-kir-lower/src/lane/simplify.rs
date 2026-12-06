@@ -71,6 +71,7 @@ pub(super) fn simplify_with_rounded_reads_and_assumptions(
         memo: HashMap::new(),
         open: HashSet::new(),
         rounded,
+        fold_const_converts: true,
     };
     // Keep a computed entry-evaluated bound in its original binding when a
     // loop header reads it. Substituting it would repeat the computation and
@@ -107,6 +108,26 @@ pub(super) fn simplify_with_rounded_reads_and_assumptions(
         }
     }
     body
+}
+
+/// Simplify a term before enforcing its fault policy, keeping all definitions
+/// because the result and inline metadata are consumed outside this block.
+/// Conversions of constants are left in place: the term result and inline
+/// metadata keep the conversion nodes the callers and printers observe.
+pub(super) fn simplify_term(body: Block, assumptions: &[Expr]) -> Block {
+    let mut subst = Subst {
+        defs: definitions(&body),
+        memo: HashMap::new(),
+        open: HashSet::new(),
+        rounded: HashMap::new(),
+        fold_const_converts: false,
+    };
+    let body = rewrite_block(body, &mut subst);
+    let mut facts = Facts::analyze_without_checks(&body, &[], None);
+    for assumption in assumptions {
+        facts.push_flow_guard(assumption, true);
+    }
+    prune_block(body, &mut facts, &[], &mut HashMap::new())
 }
 
 fn has_arithmetic(expr: &Expr) -> bool {
@@ -211,6 +232,9 @@ struct Subst {
     memo: HashMap<VarId, Option<Expr>>,
     open: HashSet<VarId>,
     rounded: HashMap<VarId, (VarId, ScalarType)>,
+    /// Fold conversions of constants into retyped constants. The term fault
+    /// simplification turns this off so a term's conversions keep their nodes.
+    fold_const_converts: bool,
 }
 
 impl Subst {
@@ -452,8 +476,9 @@ fn rewrite_expr(expr: Expr, subst: &mut Subst) -> Expr {
             {
                 return value;
             }
-            if let (Expr::Const(Constant::Int { value: literal, .. }), StorePolicy::Plain) =
-                (&value, policy)
+            if subst.fold_const_converts
+                && let (Expr::Const(Constant::Int { value: literal, .. }), StorePolicy::Plain) =
+                    (&value, policy)
                 && integer_scalar(to)
                 && radix_kir::semantics::integer_range(to)
                     .is_some_and(|(low, high)| (low..=high).contains(literal))
@@ -463,7 +488,9 @@ fn rewrite_expr(expr: Expr, subst: &mut Subst) -> Expr {
                     value: *literal,
                 });
             }
-            if let Some(folded) = fold_float_convert(&value, to, policy, rounding) {
+            if subst.fold_const_converts
+                && let Some(folded) = fold_float_convert(&value, to, policy, rounding)
+            {
                 return folded;
             }
             Expr::Convert {
