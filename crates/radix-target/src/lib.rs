@@ -548,6 +548,12 @@ impl Target {
         matches!(self, Self::HirPython)
     }
 
+    /// Whether written-range product terms retain their reconstructed exact range for emission.
+    #[must_use]
+    pub const fn preserves_product_term_range(self) -> bool {
+        matches!(self, Self::HirTypeScript)
+    }
+
     /// Whether inferred host integer results above 128 bits must be refused.
     #[must_use]
     pub const fn limits_inferred_int_to_128(self) -> bool {

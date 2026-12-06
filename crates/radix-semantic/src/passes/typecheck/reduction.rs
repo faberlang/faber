@@ -1798,7 +1798,65 @@ fn check_range_reduction_expr(
             });
             let term = inferred.unwrap_or(checker.error_type);
             check_reducta_body_laws(checker, &[], binding, body);
-            let term_ty = checker.resolve_inferred_type(term);
+            let mut term_ty = checker.resolve_inferred_type(term);
+            // Checked text targets normally erase inferred wide widths. Preserve the
+            // actual range of a TS product term until its fold has been emitted.
+            if op == HirReductionOp::Product && checker.config.target.preserves_product_term_range()
+            {
+                use radix_hir::visit::HirVisitorMut;
+                struct WideReturns<'a, 'b> {
+                    checker: &'a mut TypeChecker<'b>,
+                    width: Option<radix_types::NumericWidth>,
+                }
+                impl HirVisitorMut for WideReturns<'_, '_> {
+                    fn visit_stmt_mut(&mut self, stmt: &mut HirStatement) {
+                        if let HirStatementKind::Return(Some(value)) = &mut stmt.kind
+                            && matches!(
+                                value.kind,
+                                HirExpressionKind::Binary(HirBinOp::Mul | HirBinOp::Shl, _, _)
+                            )
+                            && value.ty.is_some_and(|ty| {
+                                matches!(
+                                    self.checker.types.get(ty),
+                                    Type::Primitive(Primitive::Int)
+                                        | Type::SizedNumeric(Primitive::Int, _)
+                                )
+                            })
+                            && let Some(range) = self.checker.value_range(value, None)
+                        {
+                            let width = range.smallest_width();
+                            if width.is_wide_int() {
+                                value.ty = Some(self.checker.types.inferred_int(width));
+                                if self
+                                    .width
+                                    .is_none_or(|old| width.int_bit_width() > old.int_bit_width())
+                                {
+                                    self.width = Some(width);
+                                }
+                            }
+                        }
+                        radix_hir::visit::walk_stmt_mut(self, stmt);
+                    }
+                    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+                        if !matches!(
+                            expr.kind,
+                            HirExpressionKind::Closure(..)
+                                | HirExpressionKind::Reduction { .. }
+                                | HirExpressionKind::CarriedReduction { .. }
+                        ) {
+                            radix_hir::visit::walk_expr_mut(self, expr);
+                        }
+                    }
+                }
+                let mut returns = WideReturns {
+                    checker,
+                    width: None,
+                };
+                returns.visit_block_mut(body);
+                if let Some(width) = returns.width {
+                    term_ty = returns.checker.types.inferred_int(width);
+                }
+            }
             let released = match raw_binding {
                 Some((raw_id, _)) if !prelude.is_empty() => raw_id,
                 _ => binding.0,
@@ -1845,6 +1903,12 @@ fn check_range_reduction_expr(
             checker.width_type(radix_types::NumericWidth::I32)
         }
         HirReductionOp::Count => checker.number_type(),
+        HirReductionOp::Product
+            if checker.config.target.preserves_product_term_range()
+                && matches!(checker.types.get(term_ty), Type::SizedNumeric(Primitive::Int, width) if width.is_wide_int()) =>
+        {
+            term_ty
+        }
         HirReductionOp::Sum | HirReductionOp::Product => checker.sum_result_type(term_ty),
         // First selects an integer range member, not its boolean predicate term.
         HirReductionOp::First => bound,
