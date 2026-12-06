@@ -63,24 +63,6 @@ mod serialize_test;
 /// Panics if a type ID followed during witness or named-size reconciliation is outside the
 /// module's arena.
 pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &str) -> HirArtifact {
-    snapshot_analyzed(unit, content_hash, relative_path, false)
-}
-
-/// Snapshot for the text codec without changing legacy binary snapshot fields.
-pub(crate) fn from_analyzed_for_sexp(unit: &AnalyzedModule, content_hash: &str, relative_path: &str) -> HirArtifact {
-    snapshot_analyzed(unit, content_hash, relative_path, true)
-}
-
-fn snapshot_types(types: &radix_types::TypeTable, text: bool) -> radix_types::TypeTableSnapshot {
-    let snapshot = types.snapshot();
-    if text && types.first_wide_int().is_some() {
-        snapshot.with_authored_wide_int(types.first_authored_wide_int())
-    } else {
-        snapshot
-    }
-}
-
-fn snapshot_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &str, text: bool) -> HirArtifact {
     // HIR finalization can change type witnesses without rewriting presentation. Reconcile first,
     // then restore named size arguments against those final witnesses, so the validator and the
     // source re-emitter see the same types without losing the authored child forms.
@@ -99,7 +81,8 @@ fn snapshot_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
         hir: unit.hir.clone(),
         presentation,
         cli_program: unit.cli_program.as_ref().map(cli_program_wire),
-        types: snapshot_types(&unit.types, text),
+        types: unit.types.snapshot(),
+        authored_wide_int: authored_wide_int_wire(&unit.types),
         resolved_generic_calls: unit.types.resolved_generic_calls.clone(),
         radix_lanes: unit
             .radix_lanes
@@ -123,6 +106,7 @@ fn snapshot_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
         resolver: unit.resolver.to_snapshot(),
         libraries: unit.libraries.clone(),
         function_facts: function_fact_table_to_wire(&unit.function_facts),
+        callable_discipline: callable_discipline_wire(unit),
         resolved_uses: unit
             .resolved_uses
             .to_snapshot()
@@ -136,7 +120,7 @@ fn snapshot_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
             .map(|(def_id, builtin)| (*def_id, gpu_builtin_to_wire(*builtin)))
             .collect(),
         capability_provenance: provenance_table_to_wire(&unit.provenance),
-        provider_units: provider_units_wire(&unit.provider_units, text),
+        provider_units: provider_units_wire(&unit.provider_units),
         shape_obligations: shape_obligations_wire(&unit.shape_obligations),
         contract_roles: contract_roles_wire(&unit.types),
         kernel_requirements: kernel_requirements_wire(&unit.kernel_requirements),
@@ -155,6 +139,39 @@ fn snapshot_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
         discard_binding_exprs: unit.discard_binding_exprs.clone(),
         deprecations: unit.deprecations.clone(),
     }
+}
+
+/// The arena alone cannot distinguish inferred wide widths from widths written in source.
+fn authored_wide_int_wire(types: &radix_types::TypeTable) -> Option<radix_hir_fhir::AuthoredWideIntWire> {
+    types
+        .first_wide_int()
+        .map(|_| radix_hir_fhir::AuthoredWideIntWire { first: types.first_authored_wide_int() })
+}
+
+/// Use original analysis results for the callable identities that survive into the snapshot.
+fn callable_discipline_wire(unit: &AnalyzedModule) -> Vec<radix_hir_fhir::CallableDisciplineWire> {
+    use crate::semantic::passes::callable_discipline::CallableKey;
+    use radix_hir_fhir::{CallableDisciplineKeyWire as Key, CallableDisciplineWire};
+
+    Key::in_module(&unit.hir)
+        .into_iter()
+        .filter_map(|key| {
+            let live_key = match key {
+                Key::Function(id) => CallableKey::Function(id),
+                Key::Method(owner, name) => CallableKey::Method(owner, name),
+                Key::InterfaceMethod(owner, name) => CallableKey::InterfaceMethod(owner, name),
+                Key::Closure(id) => CallableKey::Closure(id),
+            };
+            let fact = unit.callable_discipline.get(&live_key)?;
+            Some(CallableDisciplineWire {
+                key,
+                authored_pure: fact.authored.is_pure,
+                authored_static: fact.authored.is_static,
+                settled_pure: fact.settled.is_pure,
+                settled_static: fact.settled.is_static,
+            })
+        })
+        .collect()
 }
 
 /// Record the size arguments a size-generic genus application binds
@@ -636,7 +653,6 @@ fn shape_obligations_wire(
 /// and existing guards. A poisoned lock yields its contents rather than a serialization error.
 fn provider_units_wire(
     view: &crate::driver::ProviderUnitView,
-    text: bool,
 ) -> BTreeMap<String, radix_hir_fhir::ProviderCarriageEntryWire> {
     view.units
         .iter()
@@ -651,13 +667,14 @@ fn provider_units_wire(
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     radix_hir_fhir::ProviderCarriageEntryWire::Unit(Box::new(radix_hir_fhir::ProviderUnitWire {
                         hir: provider.hir.clone(),
-                        types: snapshot_types(&provider.types, text),
+                        types: provider.types.snapshot(),
+                        authored_wide_int: authored_wide_int_wire(&provider.types),
                         resolved_generic_calls: provider.types.resolved_generic_calls.clone(),
                         interner: provider.interner.to_string_table(),
                         resolver: provider.resolver.to_snapshot(),
                         tensor_edge_policies: tensor_edge_policies_wire(&provider.tensor_edge_policies),
                         shape_obligations: shape_obligations_wire(&provider.shape_obligations),
-                        nested: provider_units_wire(&provider.nested, text),
+                        nested: provider_units_wire(&provider.nested),
                     }))
                 }
             };

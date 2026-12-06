@@ -14,9 +14,13 @@ fn loaded_provider_arenas_and_failures_survive_both_codecs() {
             message: "unavailable".to_owned(),
         },
     );
+    let mut provider_types = radix_types::TypeTable::new();
+    let width = radix_types::NumericWidth::SignedBits(128);
+    provider_types.inferred_int(width);
     let provider = ProviderUnitWire {
         hir: artifact.hir.clone(),
-        types: artifact.types.clone(),
+        types: provider_types.snapshot(),
+        authored_wide_int: Some(crate::AuthoredWideIntWire { first: None }),
         resolved_generic_calls: artifact.resolved_generic_calls.clone(),
         interner: artifact.interner.clone(),
         resolver: artifact.resolver.clone(),
@@ -39,7 +43,9 @@ fn loaded_provider_arenas_and_failures_survive_both_codecs() {
             panic!("provider")
         };
         assert_eq!(provider.interner.resolve(radix_lexer::Symbol(0)), "main");
-        assert_eq!(provider.types.snapshot(), artifact.types);
+        assert_eq!(provider.types.snapshot(), provider_types.snapshot());
+        assert_eq!(provider.types.first_wide_int(), Some(width));
+        assert_eq!(provider.types.first_authored_wide_int(), None);
         assert!(
             matches!(&provider.nested["missing"], LoadedProviderEntry::Failed { message } if message == "unavailable")
         );
@@ -52,6 +58,7 @@ fn loaded_rejects_duplicate_provider_symbols() {
     let provider = ProviderUnitWire {
         hir: artifact.hir.clone(),
         types: artifact.types.clone(),
+        authored_wide_int: artifact.authored_wide_int,
         resolved_generic_calls: vec![],
         interner: vec!["same".into(), "same".into()],
         resolver: artifact.resolver.clone(),

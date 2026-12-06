@@ -345,7 +345,7 @@ fn encode_canonical_payload(
     relative_path: &str,
     carriage: ProviderCarriageMode,
 ) -> Result<String, Vec<Diagnostic>> {
-    let mut artifact = crate::hir::serialize::from_analyzed_for_sexp(unit, content_hash, relative_path);
+    let mut artifact = crate::hir::serialize::from_analyzed(unit, content_hash, relative_path);
     // Live-process atomic counters are not content identity; zeroing keeps
     // canonical payloads byte-identical across processes and repeated refreshes.
     artifact.analysis_stamp = 0;

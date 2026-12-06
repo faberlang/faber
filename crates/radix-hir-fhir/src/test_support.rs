@@ -92,6 +92,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         presentation,
         cli_program: None,
         types: types.snapshot(),
+        authored_wide_int: None,
         resolved_generic_calls: Vec::new(),
         radix_lanes: Vec::new(),
         interner: vec!["main".to_string(), "test".to_string()],
@@ -139,6 +140,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         },
         conversation_constructor: None,
         discard_binding_exprs: Vec::new(),
+        callable_discipline: Vec::new(),
         deprecations: Default::default(),
     }
 }

@@ -4449,6 +4449,7 @@ pub(crate) fn validate_referential_integrity(
         }
     }
 
+    crate::callable_discipline::validate(artifact)?;
     validate_kernel_eligibility(artifact, &checks)?;
 
     // Only local identities have numeric membership here; qualified names remain

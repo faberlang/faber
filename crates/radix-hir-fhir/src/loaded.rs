@@ -49,6 +49,8 @@ pub struct UnitMetadata {
     pub libraries: radix_hir::LibraryRegistry,
     /// Carried function facts.
     pub function_facts: crate::FunctionFactTableWire,
+    /// Carried callable discipline.
+    pub callable_discipline: Vec<crate::CallableDisciplineWire>,
     /// Carried resolved uses.
     pub resolved_uses: Vec<crate::ResolvedUseWire>,
     /// Carried analysis stamp.
@@ -124,6 +126,7 @@ pub fn load_sexp(text: &str) -> Result<LoadedUnit, HirArtifactError> {
 pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError> {
     let HirArtifact {
         types,
+        authored_wide_int,
         resolved_generic_calls,
         interner,
         tensor_edge_policies,
@@ -141,6 +144,7 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         resolver,
         libraries,
         function_facts,
+        callable_discipline,
         resolved_uses,
         analysis_stamp,
         gpu_builtins,
@@ -152,11 +156,7 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         discard_binding_exprs,
         deprecations,
     } = artifact;
-    let mut types =
-        TypeTable::from_snapshot(types).map_err(|detail| HirArtifactError::MalformedSnapshot {
-            kind: "types",
-            detail,
-        })?;
+    let mut types = rebuild_types(types, authored_wide_int)?;
     types.resolved_generic_calls = resolved_generic_calls;
     types.ordering_contract = contract_roles.ordering;
     types.ordering_contract_bindings = contract_roles.ordering_bindings.into_iter().collect();
@@ -186,6 +186,7 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         resolver,
         libraries,
         function_facts,
+        callable_discipline,
         resolved_uses,
         analysis_stamp,
         gpu_builtins,
@@ -210,6 +211,19 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
     })
 }
 
+fn rebuild_types(
+    mut snapshot: radix_types::TypeTableSnapshot,
+    authored_wide_int: Option<crate::AuthoredWideIntWire>,
+) -> Result<TypeTable, HirArtifactError> {
+    if let Some(record) = authored_wide_int {
+        snapshot = snapshot.with_authored_wide_int(record.first);
+    }
+    TypeTable::from_snapshot(snapshot).map_err(|detail| HirArtifactError::MalformedSnapshot {
+        kind: "types",
+        detail,
+    })
+}
+
 fn providers(
     entries: BTreeMap<String, ProviderCarriageEntryWire>,
 ) -> Result<BTreeMap<String, LoadedProviderEntry>, HirArtifactError> {
@@ -223,6 +237,7 @@ fn providers(
                 ProviderCarriageEntryWire::Unit(artifact) => {
                     let ProviderUnitWire {
                         types,
+                        authored_wide_int,
                         resolved_generic_calls,
                         interner,
                         tensor_edge_policies,
@@ -231,12 +246,7 @@ fn providers(
                         resolver,
                         shape_obligations,
                     } = *artifact;
-                    let mut types = TypeTable::from_snapshot(types).map_err(|detail| {
-                        HirArtifactError::MalformedSnapshot {
-                            kind: "types",
-                            detail,
-                        }
-                    })?;
+                    let mut types = rebuild_types(types, authored_wide_int)?;
                     types.resolved_generic_calls = resolved_generic_calls;
                     let interner = Interner::from_string_table(interner);
                     let tensor_edge_policies = map_tensor_edge_policy_table(tensor_edge_policies);

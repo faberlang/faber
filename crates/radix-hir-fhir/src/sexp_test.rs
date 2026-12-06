@@ -1241,7 +1241,7 @@ fn sexp_type_table_preserves_wide_integer_provenance() {
 
 #[test]
 fn sexp_type_table_distinguishes_inferred_and_authored_i128() {
-    use super::snapshot_text_types;
+    use super::authored_wide_int_from_text;
     use radix_types::{NumericWidth, TypeTable};
     let mut table = TypeTable::new();
     let width = NumericWidth::SignedBits(128);
@@ -1255,7 +1255,11 @@ fn sexp_type_table_distinguishes_inferred_and_authored_i128() {
         let decoded = decode_type_table(&parsed, &mut Interner::new()).unwrap();
         assert_eq!(decoded.first_wide_int(), Some(width));
         assert_eq!(decoded.first_authored_wide_int(), authored);
-        assert_eq!(snapshot_text_types(&decoded, &parsed), snapshot);
+        assert_eq!(decoded.snapshot(), table.snapshot());
+        assert_eq!(
+            authored_wide_int_from_text(&decoded, &parsed).map(|record| record.first),
+            Some(authored)
+        );
     }
     let absent = table
         .snapshot()

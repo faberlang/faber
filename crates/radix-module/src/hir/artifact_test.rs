@@ -133,6 +133,7 @@ fn minimal_test_artifact() -> HirArtifact {
         presentation: empty_presentation(),
         cli_program: None,
         types: types.snapshot(),
+        authored_wide_int: None,
         resolved_generic_calls: Vec::new(),
         radix_lanes: Vec::new(),
         interner: vec!["main".to_string(), "test".to_string()],
@@ -175,6 +176,7 @@ fn minimal_test_artifact() -> HirArtifact {
         },
         conversation_constructor: None,
         discard_binding_exprs: Vec::new(),
+        callable_discipline: Vec::new(),
         deprecations: Default::default(),
     }
 }
@@ -1890,6 +1892,7 @@ fn build_artifact_from_unit(unit: &AnalyzedModule) -> HirArtifact {
         presentation: unit.presentation.clone(),
         cli_program: None,
         types: unit.types.snapshot(),
+        authored_wide_int: None,
         resolved_generic_calls: unit.types.resolved_generic_calls.clone(),
         radix_lanes: unit
             .radix_lanes
@@ -1935,6 +1938,7 @@ fn build_artifact_from_unit(unit: &AnalyzedModule) -> HirArtifact {
         display_tokens: crate::hir::serialize::from_analyzed(unit, "x", "x").display_tokens,
         conversation_constructor: crate::hir::serialize::from_analyzed(unit, "x", "x").conversation_constructor,
         discard_binding_exprs: unit.discard_binding_exprs.clone(),
+        callable_discipline: Vec::new(),
         deprecations: Default::default(),
     }
 }

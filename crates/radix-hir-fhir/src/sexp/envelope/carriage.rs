@@ -191,7 +191,11 @@ pub(super) fn provider_carriage(v: &ProviderCarriageEntryWire) -> Result<Sexp, H
                 "unit",
                 [
                     encode_hir_module(&unit.hir, &unit_interner)?,
-                    encode_type_table_snapshot(&unit.types, &unit_interner)?,
+                    encode_type_table_with_provenance(
+                        &unit.types,
+                        &unit_interner,
+                        unit.authored_wide_int.map(|record| record.first),
+                    )?,
                     encode_resolved_generic_calls(&unit.resolved_generic_calls, &unit_interner)?,
                     node("interner", unit.interner.iter().map(|s| text(s))),
                     resolver_snapshot(&unit.resolver, &unit_interner)?,
@@ -251,7 +255,8 @@ pub(super) fn read_provider_carriage(
             let nested = read_providers(&args[7])?;
             ProviderCarriageEntryWire::Unit(Box::new(ProviderUnitWire {
                 hir,
-                types: snapshot_text_types(&types, &args[1]),
+                types: types.snapshot(),
+                authored_wide_int: authored_wide_int_from_text(&types, &args[1]),
                 resolved_generic_calls,
                 interner,
                 resolver,

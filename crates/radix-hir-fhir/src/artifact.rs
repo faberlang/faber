@@ -979,8 +979,9 @@ pub struct FunctionProvenanceTableWire {
 /// beside `call_span`, presentation-independent discard initializer identities,
 /// the pure-static eligibility proof, yield-await and arrow-await presentation marks,
 /// the `MapFields` expression kind, multiple returned-borrow parameter origins,
-/// authored over-128-bit integer provenance in type snapshots, and range step facts.
-pub const SCHEMA_VERSION: u32 = 145;
+/// authored over-128-bit integer provenance in type snapshots, range step facts, and
+/// settled callable discipline and authored wide-integer provenance.
+pub const SCHEMA_VERSION: u32 = 146;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1483,6 +1484,14 @@ pub struct WordRouteWire {
     pub route: radix_hir::WordRouteFact,
 }
 
+/// First authored wide integer, or `None` inside the record when all wide widths are inferred.
+/// Absence of the entire record leaves provenance unknown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthoredWideIntWire {
+    /// First authored wide width, if any, in this unit's type arena.
+    pub first: Option<NumericWidth>,
+}
+
 /// Analyzed provider module carried with an importing artifact for source emission.
 ///
 /// Each provider owns a separate HIR, interner, type snapshot, and resolver namespace. Never
@@ -1498,6 +1507,9 @@ pub struct ProviderUnitWire {
 
     /// Provider's matching type/index arena snapshot.
     pub types: TypeTableSnapshot,
+
+    /// Wide-integer provenance owned by this type arena.
+    pub authored_wide_int: Option<AuthoredWideIntWire>,
 
     /// Provider's checked generic binding vectors, restored to its reconstructed type table.
     pub resolved_generic_calls: Vec<ResolvedGenericCall>,
@@ -1597,6 +1609,9 @@ pub struct HirArtifact {
     /// Matching type/index arena snapshot; type IDs elsewhere refer into this snapshot.
     pub types: TypeTableSnapshot,
 
+    /// Wide-integer provenance owned by this type arena.
+    pub authored_wide_int: Option<AuthoredWideIntWire>,
+
     /// Complete checked generic binding vectors in call-checking order, restored without rerunning
     /// inference.
     pub resolved_generic_calls: Vec<ResolvedGenericCall>,
@@ -1617,6 +1632,9 @@ pub struct HirArtifact {
 
     /// Function/method effects, call edges, captures, and optional entry facts.
     pub function_facts: FunctionFactTableWire,
+
+    /// Authored and settled callable discipline, independent of source presentation.
+    pub callable_discipline: Vec<crate::CallableDisciplineWire>,
 
     /// Resolved-use rows from which the loader rebuilds local and portable lookup indexes.
     pub resolved_uses: Vec<ResolvedUseWire>,

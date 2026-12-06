@@ -58,6 +58,61 @@ fn selective_import_artifact_round_trips_the_envelope() {
 }
 
 #[test]
+fn callable_discipline_survives_all_unit_codecs() {
+    let mut artifact = banded(stub_artifact());
+    artifact
+        .callable_discipline
+        .push(crate::CallableDisciplineWire {
+            key: crate::CallableDisciplineKeyWire::Function(artifact.hir.items[0].def_id),
+            authored_pure: false,
+            authored_static: false,
+            settled_pure: true,
+            settled_static: true,
+        });
+    assert_eq!(round_trip(&artifact), artifact);
+    assert_eq!(
+        crate::decode(&crate::encode(&artifact).unwrap()).unwrap(),
+        artifact
+    );
+    assert_eq!(
+        crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&artifact).unwrap())
+            .unwrap(),
+        artifact
+    );
+}
+
+#[test]
+fn callable_discipline_rejects_unknown_and_duplicate_keys() {
+    use crate::{CallableDisciplineKeyWire as Key, CallableDisciplineWire, HirArtifactError};
+
+    let mut artifact = banded(stub_artifact());
+    let fact = CallableDisciplineWire {
+        key: Key::Function(artifact.hir.items[0].def_id),
+        authored_pure: false,
+        authored_static: false,
+        settled_pure: true,
+        settled_static: true,
+    };
+    for invalid_key in [Key::Closure(radix_types::HirId(0)), fact.key] {
+        artifact.callable_discipline = vec![
+            fact,
+            CallableDisciplineWire {
+                key: invalid_key,
+                ..fact
+            },
+        ];
+        let text = encode_sexp(&artifact).unwrap();
+        assert!(matches!(
+            decode_sexp(&text),
+            Err(HirArtifactError::MalformedSnapshot {
+                kind: "callable discipline",
+                ..
+            })
+        ));
+    }
+}
+
+#[test]
 fn envelope_rejects_a_foreign_schema_version() {
     let mut artifact = banded(stub_artifact());
     artifact.schema_version -= 1;

@@ -557,6 +557,14 @@ pub fn encode_type_table_snapshot(
     snapshot: &radix_types::TypeTableSnapshot,
     interner: &Interner,
 ) -> Result<Sexp, HirArtifactError> {
+    encode_type_table_with_provenance(snapshot, interner, snapshot.authored_wide_int())
+}
+
+fn encode_type_table_with_provenance(
+    snapshot: &radix_types::TypeTableSnapshot,
+    interner: &Interner,
+    authored_wide_int: Option<Option<radix_types::NumericWidth>>,
+) -> Result<Sexp, HirArtifactError> {
     let indices = snapshot
         .indices()
         .iter()
@@ -594,7 +602,7 @@ pub fn encode_type_table_snapshot(
             [first.map_or(Sexp::Nil, encode_numeric_width)],
         ));
     }
-    if let Some(first) = snapshot.authored_wide_int() {
+    if let Some(first) = authored_wide_int {
         fields.push(node(
             "authored-wide-int",
             [first.map_or(Sexp::Nil, encode_numeric_width)],
@@ -676,21 +684,18 @@ fn read_optional_width(value: &Sexp) -> Result<Option<NumericWidth>, HirArtifact
     }
 }
 
-fn snapshot_text_types(
+fn authored_wide_int_from_text(
     types: &radix_types::TypeTable,
     wire: &Sexp,
-) -> radix_types::TypeTableSnapshot {
-    let snapshot = types.snapshot();
-    // Preserve absence on round trips of older text snapshots.
-    if index_tag(wire)
+) -> Option<crate::AuthoredWideIntWire> {
+    // A missing wire tag must not become a positive assertion about source provenance.
+    index_tag(wire)
         .ok()
         .and_then(|(_, args)| args.last())
         .is_some_and(|last| children(last, "authored-wide-int", 1).is_ok())
-    {
-        snapshot.with_authored_wide_int(types.first_authored_wide_int())
-    } else {
-        snapshot
-    }
+        .then(|| crate::AuthoredWideIntWire {
+            first: types.first_authored_wide_int(),
+        })
 }
 
 mod hir_leaf;

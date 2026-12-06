@@ -138,6 +138,28 @@ fn map_function_fact_table(wire: FunctionFactTableWire) -> FunctionFactTable {
     )
 }
 
+/// Rebuild discipline facts instead of inferring them on post-analysis HIR.
+fn map_callable_discipline(
+    rows: Vec<radix_hir_fhir::CallableDisciplineWire>,
+) -> crate::semantic::passes::callable_discipline::CallableDisciplineReport {
+    use crate::semantic::passes::callable_discipline::{CallableDiscipline, CallableKey, Discipline};
+    use radix_hir_fhir::CallableDisciplineKeyWire as Key;
+
+    rows.into_iter()
+        .map(|row| {
+            let key = match row.key {
+                Key::Function(id) => CallableKey::Function(id),
+                Key::Method(owner, name) => CallableKey::Method(owner, name),
+                Key::InterfaceMethod(owner, name) => CallableKey::InterfaceMethod(owner, name),
+                Key::Closure(id) => CallableKey::Closure(id),
+            };
+            let authored = Discipline { is_pure: row.authored_pure, is_static: row.authored_static };
+            let settled = Discipline { is_pure: row.settled_pure, is_static: row.settled_static };
+            (key, CallableDiscipline { authored, settled })
+        })
+        .collect()
+}
+
 /// Restore returned-borrow origins, required region relations, and last-use sites as carried facts.
 fn map_provenance_table(wire: radix_hir_fhir::FunctionProvenanceTableWire) -> FunctionProvenanceTable {
     use radix_hir_fhir::{FunctionProvenanceWire, LastUseWire, RegionRelationshipWire, ReturnedBorrowWire};
@@ -451,6 +473,7 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
     // Provider imports must use the carried analyses, not fresh disk reads that could silently
     // bind a different provider version than the one checked for this unit.
     unit.provider_units = provider_units;
+    unit.callable_discipline = map_callable_discipline(artifact.callable_discipline);
     unit.discard_binding_exprs = artifact.discard_binding_exprs;
     unit.deprecations = artifact.deprecations;
     unit.shape_obligations = shape_obligations;

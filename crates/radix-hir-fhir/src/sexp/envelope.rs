@@ -38,6 +38,8 @@ use radix_hir::{
 use radix_syntax::{FieldModifier, MemberVisibility, TypeFormLevel};
 use radix_types::{IndexId, TypeId};
 
+mod callable_discipline;
+use callable_discipline::*;
 mod common;
 use common::*;
 mod presentation_nodes;
@@ -68,7 +70,11 @@ fn encode_artifact(artifact: &HirArtifact, interner: &Interner) -> Result<Sexp, 
             ),
             source_identity(&artifact.source_identity),
             node("interner", artifact.interner.iter().map(|s| text(s))),
-            encode_type_table_snapshot(&artifact.types, interner)?,
+            encode_type_table_with_provenance(
+                &artifact.types,
+                interner,
+                artifact.authored_wide_int.map(|record| record.first),
+            )?,
             encode_resolved_generic_calls(&artifact.resolved_generic_calls, interner)?,
             encode_tensor_edge_policies(&artifact.tensor_edge_policies)?,
             encode_shape_obligations(&artifact.shape_obligations)?,
@@ -101,13 +107,17 @@ fn encode_artifact(artifact: &HirArtifact, interner: &Interner) -> Result<Sexp, 
             encode_deprecations(&artifact.deprecations, interner)?,
             node("stamp", [encode_u64(artifact.analysis_stamp)]),
             node("portable-policy", [text(&artifact.portable_policy)]),
+            encode_discipline(&artifact.callable_discipline, interner)?,
         ],
     ))
 }
 
 fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
-    let args = children(v, "artifact", 27)?;
-    let header = children(&args[0], "header", 2)?;
+    let (tag, args) = index_tag(v)?;
+    let ("artifact", Some(first)) = (tag, args.first()) else {
+        return Err(invalid("expected artifact header"));
+    };
+    let header = children(first, "header", 2)?;
     let schema_version = u32::try_from(decode_u64(&header[0])?).map_err(|_| {
         HirArtifactError::MalformedSnapshot {
             kind: "sexp",
@@ -128,6 +138,7 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
             expected,
         });
     }
+    let args = children(v, "artifact", 28)?;
     let source_identity = read_source_identity(&args[1])?;
     let interner = {
         let (tag, strings) = index_tag(&args[2])?;
@@ -188,6 +199,7 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
     let deprecations = decode_deprecations(&args[24], &mut live_interner)?;
     let analysis_stamp = decode_u64(&children(&args[25], "stamp", 1)?[0])?;
     let portable_policy = read_text(&children(&args[26], "portable-policy", 1)?[0])?;
+    let callable_discipline = decode_discipline(&args[27], &mut live_interner)?;
     let mut artifact = HirArtifact {
         schema_version,
         shape_hash,
@@ -196,13 +208,15 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
         hir,
         presentation,
         cli_program,
-        types: snapshot_text_types(&types, &args[3]),
+        types: types.snapshot(),
+        authored_wide_int: authored_wide_int_from_text(&types, &args[3]),
         resolved_generic_calls,
         radix_lanes,
         interner,
         resolver,
         libraries,
         function_facts,
+        callable_discipline,
         resolved_uses,
         analysis_stamp,
         gpu_builtins,

@@ -50,6 +50,8 @@ mod pages_test;
 /// Construct records from one coherent analyzed module and its arenas; public fields and serde
 /// deserialization do not themselves establish the integrity checks performed by [`decode()`].
 pub mod artifact;
+mod callable_discipline;
+pub use callable_discipline::{CallableDisciplineKeyWire, CallableDisciplineWire};
 mod decode;
 mod error;
 mod msgpack;
