@@ -167,6 +167,8 @@ pub(crate) enum Inner {
     Int,
     /// Checked fixed-width integer payload.
     Sized(IntWidth),
+    /// Saturating fixed-width integer payload.
+    Saturating(IntWidth),
     /// Unicode scalar value in the integer `faber_opt_i64` payload; the declared
     /// class stays `char`, so display renders the character rather than its number.
     Char,
@@ -211,6 +213,7 @@ impl Inner {
         match self {
             Inner::Int => Ty::Int,
             Inner::Sized(width) => Ty::Sized(width),
+            Inner::Saturating(width) => Ty::Saturating(width),
             Inner::Char => Ty::Char,
             Inner::Text => Ty::Text,
             Inner::Regex => Ty::Regex,
@@ -230,14 +233,15 @@ impl Inner {
 
     /// Select an optional payload representation for an already-classified cell.
     ///
-    /// `None` means no representation is implemented here: saturating words,
-    /// nested optionals, bare none, decimals, sets, and functions
-    /// are excluded. It does not mean that the type's only value is absent.
+    /// `None` means no representation is implemented here: nested optionals, bare none,
+    /// decimals, sets, and functions are excluded. It does not mean that the type's only
+    /// value is absent.
     pub(crate) fn from_ty(ty: Ty) -> Option<Inner> {
         match ty {
             Ty::WideInt => None,
             Ty::Int => Some(Inner::Int),
             Ty::Sized(width) => Some(Inner::Sized(width)),
+            Ty::Saturating(width) => Some(Inner::Saturating(width)),
             Ty::Char => Some(Inner::Char),
             Ty::Text => Some(Inner::Text),
             Ty::Regex => Some(Inner::Regex),
@@ -252,8 +256,7 @@ impl Inner {
             Ty::Class(def_id) => Some(Inner::Class(def_id)),
             Ty::Map(k, v) => Some(Inner::Map(k, v)),
             Ty::Range => Some(Inner::Range),
-            Ty::Saturating(_)
-            | Ty::Opt(_)
+            Ty::Opt(_)
             | Ty::Record(_)
             | Ty::None
             | Ty::Decimal
@@ -300,6 +303,7 @@ impl Inner {
             | Inner::Range
             | Inner::Modular(_)
             | Inner::Sized(_)
+            | Inner::Saturating(_)
             | Inner::Bits(_)
             | Inner::Text
             | Inner::Regex
@@ -317,11 +321,14 @@ impl Inner {
     pub(crate) fn scalar_struct(self) -> Option<&'static str> {
         match self {
             Inner::Sized(IntWidth::U64)
+            | Inner::Saturating(IntWidth::U64)
             | Inner::Modular(IntWidth::U64)
             | Inner::Bits(BitsWidth::B64) => Some("faber_opt_u64"),
-            Inner::Int | Inner::Sized(_) | Inner::Modular(_) | Inner::Bits(_) => {
-                Some("faber_opt_i64")
-            }
+            Inner::Int
+            | Inner::Sized(_)
+            | Inner::Saturating(_)
+            | Inner::Modular(_)
+            | Inner::Bits(_) => Some("faber_opt_i64"),
             // A code point fits the signed payload, and display reads the class to
             // render a character rather than the integer.
             Inner::Char => Some("faber_opt_i64"),

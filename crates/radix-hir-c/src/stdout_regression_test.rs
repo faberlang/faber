@@ -1,6 +1,12 @@
 use crate::test_support::run_c;
 
 #[test]
+fn boolean_sort_key_empty_and_singleton() {
+    let source = "main {\n    let list<int> empty_values ← []\n    let list<int> one ← [1]\n    print sort via asc from empty_values let x { return x ≡ 0 }\n    print sort via desc from one let x { return x ≡ 0 }\n}";
+    assert_eq!(run_c(source), "[]\n[1]\n");
+}
+
+#[test]
 fn reference_chain_self_stdout() {
     let corpus = include_str!("../../../corpus/reference/keyword/genus/chain-self.fab");
     let (_, rest) = corpus.split_once("+++ faber\n").unwrap();
@@ -81,4 +87,16 @@ fn static_borrow_snapshot_deduplicates_shared_dag() {
         String::from_utf8_lossy(&result.stderr)
     );
     assert_eq!(String::from_utf8(result.stdout).unwrap(), expected);
+}
+
+#[test]
+fn saturating_optional_policy_stores() {
+    let source = "fn forward(u8 ∪ none x) → u8 ∪ none { return x }\nfn get() → saturating<u8> ∪ none { return 300 }\nmain {\n    let saturating<u8> ∪ none present ← 300\n    let saturating<u8> ∪ none low ← -10\n    let saturating<u8> ∪ none absent ← null\n    let u8 ∪ none a ← present\n    let u8 ∪ none b ← absent\n    let u8 ∪ none c ← forward(present)\n    let u8 ∪ none d ← get()\n    let u8 ∪ none e ← low\n    print a\n    print b\n    print c\n    print d\n    print e\n}";
+    assert_eq!(run_c(source), "255\nnone\n255\n255\n0\n");
+}
+
+#[test]
+fn saturating_optional_u64_keeps_full_width_and_absence() {
+    let source = "main {\n    let saturating<u64> high ← 18446744073709551615\n    let saturating<u64> ∪ none x ← high\n    let saturating<u64> ∪ none absent ← null\n    let u64 ∪ none y ← x\n    let u64 ∪ none z ← absent\n    print y\n    print z\n}";
+    assert_eq!(run_c(source), "18446744073709551615\nnone\n");
 }

@@ -1981,6 +1981,20 @@ impl Emitter<'_> {
         if self.variant(*def_id).is_some() {
             return self.construct_variant_call(*def_id, args);
         }
+        // An inferred identity call on a named, already-typed value has a concrete
+        // witness in the argument. Literal-only calls can still lack that witness.
+        if let Some(function) = self.generic_functions.get(def_id)
+            && Self::is_identity_generic(function, self.types)
+            && args.len() == 1
+            && matches!(args[0].expr.kind, HirExpressionKind::Path(_))
+            && let Some(ty) = args[0].expr.ty
+            && !matches!(
+                self.types.get(ty),
+                radix_types::Type::Param(_) | radix_types::Type::Infer(_)
+            )
+        {
+            return self.generic_call(callee, &[ty], args);
+        }
         self.invoke(*def_id, None, args)
     }
 
@@ -4821,7 +4835,16 @@ impl Emitter<'_> {
                 Ok(self.store_word(&clamped, Ty::Saturating(width), "saturating", width))
             }
             (Ty::Opt(slot), Value::Opt(inner)) if slot == inner => Ok(value),
-            (Ty::Opt(inner @ Inner::Sized(_)), Value::Int | Value::Exact) => {
+            (Ty::Opt(Inner::Sized(dst)), Value::Opt(Inner::Saturating(src))) if dst == src => {
+                let mut value = value;
+                value.value = Value::Opt(Inner::Sized(dst));
+                value.stored = Some(Ty::Opt(Inner::Sized(dst)));
+                Ok(value)
+            }
+            (
+                Ty::Opt(inner @ (Inner::Sized(_) | Inner::Saturating(_))),
+                Value::Int | Value::Exact,
+            ) => {
                 let narrowed = self.store(value, inner.ty(), site)?;
                 Ok(self.some_value(&narrowed, inner))
             }
@@ -5257,6 +5280,12 @@ impl Emitter<'_> {
                 operand.effect = value.effect;
                 operand.stored = Some(class);
                 Ok(operand)
+            }
+            Ty::Opt(Inner::Sized(dst)) if value.value == Value::Opt(Inner::Saturating(dst)) => {
+                let mut value = value;
+                value.value = Value::Opt(Inner::Sized(dst));
+                value.stored = Some(class);
+                Ok(value)
             }
             Ty::Opt(inner) if value.value != Value::Opt(inner) => {
                 let value = self.settle(value, inner.ty())?;

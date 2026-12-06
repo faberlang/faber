@@ -1035,6 +1035,7 @@ impl Emitter<'_> {
                 IntrinsicMirKind::Collection(
                     MirCollectionOp::Length | MirCollectionOp::IsEmpty | MirCollectionOp::Append
                 ) | IntrinsicMirKind::HigherOrderSortBy
+                    | IntrinsicMirKind::HigherOrderReduce
             )
             && !(matches!(
                 entry.mir_kind,
@@ -1501,10 +1502,10 @@ impl Emitter<'_> {
     /// Emit a stable keyed sort for an admitted scalar-key list body.
     ///
     /// The selector is queued as a regular non-capturing C helper, so its authored block is
-    /// evaluated once per element. An insertion sort moves source cells and cached keys together;
+    /// evaluated once per element. A stable merge orders cached keys with source indices;
     /// strict comparison leaves equal keys in their original order in either direction. This
-    /// implementation admits signed integer and text keys with list/set sources, while rejecting
-    /// unsupported source or key storage explicitly.
+    /// implementation admits signed integer, boolean and text keys with list/set sources,
+    /// while rejecting unsupported source or key storage explicitly.
     ///
     /// # Errors
     /// Rejects missing selector facts, non-list sources, unsupported element/key classes, and
@@ -1534,7 +1535,7 @@ impl Emitter<'_> {
         // narrow a key such as `x % 20011` to `u16`, so a sized key is as admissible as `int`.
         // `u64` does not fit that cell and stays refused.
         let key_is_text = match key_class {
-            Ty::Int => false,
+            Ty::Int | Ty::Bool => false,
             Ty::Sized(width) | Ty::Modular(width) | Ty::Saturating(width)
                 if width != crate::ty::IntWidth::U64 =>
             {
@@ -1543,7 +1544,7 @@ impl Emitter<'_> {
             Ty::Text => true,
             _ => {
                 return Err(not_yet(
-                    "keyed sort key outside the integer and text subset",
+                    "keyed sort body key outside the integer, boolean and text subset",
                 ));
             }
         };

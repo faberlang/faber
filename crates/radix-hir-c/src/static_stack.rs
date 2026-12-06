@@ -188,6 +188,7 @@ impl Emitter<'_> {
                 | Inner::Float
                 | Inner::Float32
                 | Inner::Sized(_)
+                | Inner::Saturating(_)
                 | Inner::Modular(_)
                 | Inner::Bits(_)
                 | Inner::Matrix(..)
@@ -574,6 +575,7 @@ static inline __attribute__((unused)) int faber_sret_is_borrowed(const void *val
                 | Inner::Float
                 | Inner::Float32
                 | Inner::Sized(_)
+                | Inner::Saturating(_)
                 | Inner::Modular(_)
                 | Inner::Bits(_)
                 | Inner::Matrix(..)

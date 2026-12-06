@@ -173,3 +173,40 @@ fn range_predicate_terms_run_after_the_result_is_known() {
         assert!(String::from_utf8_lossy(&run.stderr).contains("integer division failed"));
     }
 }
+
+#[test]
+fn reference_policy_and_keyed_sort_build_under_strict_c() {
+    for (name, source) in [
+        (
+            "bool-key.fab",
+            include_str!("../../../corpus/reference/concept/sort-bool-key-en/bool-key.fab"),
+        ),
+        (
+            "body-stable.fab",
+            include_str!("../../../corpus/reference/concept/sort-body-stable/body-stable.fab"),
+        ),
+        (
+            "optional-policy-store.fab",
+            include_str!(
+                "../../../corpus/reference/concept/store-policy/optional-policy-store.fab"
+            ),
+        ),
+        (
+            "inferred-slot-drops-policy.fab",
+            include_str!(
+                "../../../corpus/reference/concept/store-policy/inferred-slot-drops-policy.fab"
+            ),
+        ),
+    ] {
+        let (_, rest) = source.split_once("+++ faber\n").unwrap();
+        let (_, expected) = rest.split_once("\n+++ text stdout\n").unwrap();
+        let code = program(name, source);
+        let run = run_c_output_with(&code, STRICT_FLAGS);
+        assert!(
+            run.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout), expected, "{name}");
+    }
+}
