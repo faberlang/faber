@@ -184,6 +184,10 @@ pub const EXACT_CMP_FLOAT_INT: RuntimeItem =
 pub const EXACT_CMP_SCALED_FLOAT: RuntimeItem = exact_row("cmp_scaled_float", RuntimeKind::Fn);
 /// `exact.div`: Exact integer intermediate division entry, not a destination-width store.
 pub const EXACT_DIV: RuntimeItem = exact_row_for("div", RuntimeKind::Fn, EXACT_RUST_GO_TS);
+/// Floor remainder for proven i128 intermediates without an overflowing product.
+pub const EXACT_REM_WIDE: RuntimeItem = exact_row("rem_wide", RuntimeKind::Fn);
+/// Left shift for proven i128 intermediates.
+pub const EXACT_SHL_WIDE: RuntimeItem = exact_row("shl_wide", RuntimeKind::Fn);
 /// `exact.floor_div_native`: native-width floor division over a proven `/`
 /// carrier; `None` only for signed `MIN / -1`, whose exact quotient falls
 /// back to [`EXACT_DIV`]. Rust-only: the other targets keep the exact carrier.
@@ -1550,6 +1554,8 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_CMP_FLOAT_INT,
     EXACT_CMP_SCALED_FLOAT,
     EXACT_DIV,
+    EXACT_REM_WIDE,
+    EXACT_SHL_WIDE,
     EXACT_DIV_M,
     EXACT_DIV_WORD,
     EXACT_FLOOR_DIV_NATIVE,

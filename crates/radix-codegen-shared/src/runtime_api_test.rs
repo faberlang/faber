@@ -336,8 +336,14 @@ fn the_exact_rows_spell_as_faber_exact_functions_in_rust() {
         .iter()
         .filter(|row| row.ns == Namespace::Exact && row.targets.contains(&Target::HirRust))
         .collect();
-    assert_eq!(rows.len(), 24);
-    for item in [&EXACT_ADD_WIDE, &EXACT_SUB_WIDE, &EXACT_MUL_WIDE] {
+    assert_eq!(rows.len(), 26);
+    for item in [
+        &EXACT_ADD_WIDE,
+        &EXACT_SUB_WIDE,
+        &EXACT_MUL_WIDE,
+        &EXACT_REM_WIDE,
+        &EXACT_SHL_WIDE,
+    ] {
         assert!(rows.contains(&item));
     }
     for row in rows {
