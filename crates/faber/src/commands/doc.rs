@@ -15,7 +15,8 @@
 //!
 //! File inputs borrow a discoverable manifest; directory/manifest inputs enumerate and sort package
 //! sources. A `norma:<module>` input resolves through the product library resolver, so the embedded
-//! Norma home serves modules when no checkout or override supplies them. Loading errors reject the
+//! Norma home serves modules when no checkout or override supplies them. Bare `norma` and
+//! `norma:` list the resolved modules with their region doc or leading header summary. Loading errors reject the
 //! entire result rather than print partial documentation;
 //! warnings alone do not reject it and are not printed on success. Empty packages and files without
 //! exports are valid. Output is text or schema-versioned JSON on stdout, diagnostics on stderr.
@@ -33,7 +34,7 @@ use radix::module::syntax::{
     deprecation_view_strict,
 };
 use radix::program::import_graph::library_resolve_diagnostic;
-use radix::program::library::LibraryResolver;
+use radix::program::library::{LibraryResolveError, LibraryResolver};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -42,7 +43,7 @@ pub(crate) const DOC_SCHEMA_VERSION: u32 = 2;
 
 /// Select the source file or package to document and its output encoding.
 ///
-/// The command reads from paths or `norma:<module>` specifiers only; `-` is not a stdin sentinel.
+/// The command reads paths, the Norma index, or `norma:<module>` specifiers; `-` is not stdin.
 #[derive(Debug, Clone)]
 pub struct DocCommand {
     /// File, package directory, `faber.toml` path, or `norma:<module>` specifier; relative paths
@@ -224,6 +225,32 @@ pub fn cmd_doc(command: &DocCommand) {
         }
         None => default_diagnostics_locale_pack,
     };
+    if is_norma_index(&command.input) {
+        match norma_index(&config) {
+            Ok(modules) => {
+                if command.json {
+                    match render_norma_index_json(&modules) {
+                        Ok(json) => print!("{json}"),
+                        Err(err) => {
+                            eprintln!("error: failed to serialize doc JSON: {err}");
+                            faber_cli::exit_status::exit_software();
+                        }
+                    }
+                } else {
+                    print!("{}", render_norma_index(&modules));
+                }
+            }
+            Err(diagnostics) => {
+                faber_cli::postprocess::print_diagnostics(
+                    &diagnostics,
+                    command.diagnostic_mode,
+                    diagnostics_locale_pack.as_ref(),
+                );
+                faber_cli::exit_status::exit_for_diagnostics(&diagnostics);
+            }
+        }
+        return;
+    }
     let (files, diagnostics) = match document_input_with_config(&command.input, &config) {
         Ok(result) => result,
         Err(diagnostics) => {
@@ -232,6 +259,19 @@ pub fn cmd_doc(command: &DocCommand) {
                 command.diagnostic_mode,
                 diagnostics_locale_pack.as_ref(),
             );
+            // Coded diagnostics in compact mode suppress attached help; show the dynamic
+            // module list independently of the selected diagnostic locale and mode.
+            for diagnostic in &diagnostics {
+                if diagnostic.diagnostic_id()
+                    == Some(radix::module::diagnostics::DiagnosticId::UnknownLibraryModule)
+                    && let Some(hint) = diagnostic
+                        .args
+                        .iter()
+                        .find(|arg| arg.name == "available_modules")
+                {
+                    eprintln!("hint: Available modules: {}", hint.value);
+                }
+            }
             faber_cli::exit_status::exit_for_diagnostics(&diagnostics);
         }
     };
@@ -295,18 +335,144 @@ fn resolve_norma_input(
     if !specifier.starts_with("norma:") {
         return None;
     }
+    let resolver = norma_resolver(config);
+    Some(match resolver.resolve(specifier) {
+        Ok(Some(module)) => Ok((module.interface_path, specifier.to_owned())),
+        Ok(None) => Ok((input.to_path_buf(), specifier.to_owned())),
+        Err(error) => {
+            let hint = if let LibraryResolveError::ModuleUnknown { known_modules, .. } = &error {
+                Some(
+                    known_modules
+                        .iter()
+                        .filter(|name| valid_norma_module(name))
+                        .map(|name| format!("norma:{name}"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )
+            } else {
+                None
+            };
+            let mut diagnostic = library_resolve_diagnostic(input, error);
+            if let Some(hint) = hint {
+                diagnostic = diagnostic.with_arg("available_modules", hint);
+            }
+            Err(vec![diagnostic])
+        }
+    })
+}
+
+fn norma_resolver(config: &radix::module::driver::Config) -> LibraryResolver {
     faber_cli::library::configure_embedded_library_home_if_unset();
     let home = config
         .library_home
         .clone()
         .or_else(|| faber_cli::library::resolved_library_home().map(|home| home.path));
-    let resolver = LibraryResolver::with_optional_home(home)
-        .with_norma_fallback_home(radix::program::norma_fallback_library_home_setting());
-    Some(match resolver.resolve(specifier) {
-        Ok(Some(module)) => Ok((module.interface_path, specifier.to_owned())),
-        Ok(None) => Ok((input.to_path_buf(), specifier.to_owned())),
-        Err(error) => Err(vec![library_resolve_diagnostic(input, error)]),
+    LibraryResolver::with_optional_home(home)
+        .with_norma_fallback_home(radix::program::norma_fallback_library_home_setting())
+}
+
+fn valid_norma_module(name: &str) -> bool {
+    name.split('/').all(|segment| {
+        !segment.is_empty()
+            && segment
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'-')
     })
+}
+
+fn is_norma_index(input: &Path) -> bool {
+    matches!(input.to_str(), Some("norma" | "norma:"))
+}
+
+#[derive(Debug, Serialize)]
+struct NormaIndexEntry {
+    name: String,
+    summary: Option<String>,
+}
+
+fn norma_index(
+    config: &radix::module::driver::Config,
+) -> Result<Vec<NormaIndexEntry>, Vec<Diagnostic>> {
+    let resolver = norma_resolver(config);
+    // The resolver's missing-module result supplies the same complete module list it uses for
+    // import diagnostics, honoring the selected provider and its manifest source root.
+    let mut probe = "__faber_doc_index_probe__".to_owned();
+    let names = loop {
+        let specifier = format!("norma:{probe}");
+        match resolver.resolve(&specifier) {
+            Err(LibraryResolveError::ModuleUnknown { known_modules, .. }) => break known_modules,
+            Ok(Some(_)) => probe.push('_'),
+            Err(error) => return Err(vec![library_resolve_diagnostic(Path::new("norma"), error)]),
+            Ok(None) => {
+                return Err(vec![Diagnostic::io_error(
+                    Path::new("norma"),
+                    &std::io::Error::from(std::io::ErrorKind::NotFound),
+                )]);
+            }
+        }
+    };
+    let mut entries = Vec::new();
+    for name in names.into_iter().filter(|name| valid_norma_module(name)) {
+        let specifier = format!("norma:{name}");
+        let module = match resolver.resolve(&specifier) {
+            Ok(Some(module)) => module,
+            Err(error) => {
+                return Err(vec![library_resolve_diagnostic(
+                    Path::new(&specifier),
+                    error,
+                )]);
+            }
+            Ok(None) => continue,
+        };
+        let source = std::fs::read_to_string(&module.interface_path)
+            .map_err(|err| vec![Diagnostic::io_error(&module.interface_path, &err)])?;
+        // The leading program comment is the module header when there is no region doc.
+        let body = radix::module::driver::split_frontmatter(&source)
+            .map(|split| split.body)
+            .unwrap_or(&source);
+        let header = body
+            .lines()
+            .map(str::trim)
+            .skip_while(|line| line.is_empty())
+            .next()
+            .and_then(|line| line.strip_prefix('#'))
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned);
+        let summary = document_input_with_config(Path::new(&specifier), config)
+            .ok()
+            .and_then(|(files, _)| files.into_iter().next())
+            .and_then(|file| file.module)
+            .and_then(|module| module.doc)
+            .map(|doc| first_sentence(&doc))
+            .or(header);
+        entries.push(NormaIndexEntry {
+            name: specifier,
+            summary,
+        });
+    }
+    Ok(entries)
+}
+
+fn render_norma_index_json(entries: &[NormaIndexEntry]) -> Result<String, serde_json::Error> {
+    let mut json = serde_json::to_string(
+        &serde_json::json!({"schema_version": DOC_SCHEMA_VERSION, "modules": entries}),
+    )?;
+    json.push('\n');
+    Ok(json)
+}
+
+fn render_norma_index(entries: &[NormaIndexEntry]) -> String {
+    let mut output = String::new();
+    for entry in entries {
+        output.push_str(&entry.name);
+        if let Some(summary) = &entry.summary {
+            output.push_str(" — ");
+            output.push_str(summary);
+        }
+        output.push('\n');
+    }
+    output
 }
 
 pub(crate) fn document_input_with_config(

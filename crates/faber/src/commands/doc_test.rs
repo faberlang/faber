@@ -395,10 +395,97 @@ fn missing_norma_module_reports_library_diagnostic() {
         &embedded_home_config(),
     )
     .expect_err("unknown Norma module must be refused");
+    assert!(
+        diagnostics[0]
+            .args
+            .iter()
+            .any(|arg| arg.name == "available_modules" && arg.value.contains("norma:fs"))
+    );
     assert_eq!(
         diagnostics[0].diagnostic_id(),
         Some(radix::module::diagnostics::DiagnosticId::UnknownLibraryModule),
         "{:?}",
         diagnostics[0]
+    );
+}
+
+#[test]
+fn norma_index_lists_resolved_modules_and_json_summaries() {
+    let config = embedded_home_config();
+    assert!(super::is_norma_index(std::path::Path::new("norma")));
+    assert!(super::is_norma_index(std::path::Path::new("norma:")));
+    let entries = super::norma_index(&config).expect("Norma index");
+    let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
+    for name in [
+        "norma:console",
+        "norma:csv",
+        "norma:fs",
+        "norma:json",
+        "norma:process",
+        "norma:json/solve",
+    ] {
+        assert!(names.contains(&name), "missing {name}");
+    }
+    let fs = entries
+        .iter()
+        .find(|entry| entry.name == "norma:fs")
+        .unwrap();
+    assert!(fs.summary.as_deref().unwrap().contains("File System"));
+    let text = super::render_norma_index(&entries);
+    assert!(text.contains("norma:fs — fs.fab - File System"));
+    let json: serde_json::Value =
+        serde_json::from_str(&super::render_norma_index_json(&entries).unwrap()).unwrap();
+    assert!(
+        json["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == "norma:fs"
+                && entry["summary"].as_str().unwrap().contains("File System"))
+    );
+    let files = doc_files_with_config(std::path::Path::new("norma:fs"), &config).unwrap();
+    assert_eq!(files[0].path, "norma:fs");
+    assert!(!files[0].items.is_empty());
+}
+
+#[test]
+fn norma_index_respects_provider_override() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("norma/src");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("custom.fab"), "# Custom module.\n").unwrap();
+    let config =
+        radix::module::driver::Config::default().with_library_home(home.path().to_path_buf());
+    let entries = super::norma_index(&config).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "norma:custom");
+    assert_eq!(entries[0].summary.as_deref(), Some("Custom module."));
+    let diagnostic =
+        doc_files_with_config(std::path::Path::new("norma:missing"), &config).unwrap_err();
+    let modules = diagnostic[0]
+        .args
+        .iter()
+        .find(|arg| arg.name == "available_modules")
+        .unwrap();
+    assert_eq!(modules.value, "norma:custom");
+}
+
+#[test]
+fn norma_index_prefers_region_documentation_over_file_header() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("norma/src");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("custom.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n# File header.\n\n# Actual module documentation. More detail.\nmodule custom\n",
+    )
+    .unwrap();
+    let config =
+        radix::module::driver::Config::default().with_library_home(home.path().to_path_buf());
+    let entries = super::norma_index(&config).unwrap();
+    assert_eq!(
+        entries[0].summary.as_deref(),
+        Some("Actual module documentation.")
     );
 }

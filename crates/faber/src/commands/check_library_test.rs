@@ -184,3 +184,11 @@ fn check_library_cli_unknown_name_exits_nonzero() {
         "missing library must name the provider:\n{stderr}"
     );
 }
+
+#[test]
+fn norma_module_invalid_provider_suggests_doc() {
+    let error = resolve_dev_library_from("norma:fs", configured_home(Path::new("/missing")))
+        .expect_err("module is not a provider");
+    let message = error.into_message();
+    assert!(message.contains("faber doc norma:fs"), "{message}");
+}

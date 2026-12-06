@@ -756,12 +756,14 @@ pub struct DoctorArgs {
 /// Arguments for `faber doc`.
 #[derive(clap::Args, Debug)]
 pub struct DocArgs {
-    /// A `.fab` file, a package directory / `faber.toml`, or a `norma:<module>` specifier
+    /// A `.fab` file, package directory / `faber.toml`, `norma` (module index),
+    /// or `norma:<module>` (module API). Use `faber doc norma` for the index
+    /// and `faber doc norma:<module>` for an API, e.g. `faber doc norma:fs`
     /// (default: current directory)
     #[arg(default_value = ".", value_name = "PATH")]
     pub input: PathBuf,
 
-    /// Emit one JSON document (`schema_version` 1) instead of plain text
+    /// Emit one versioned JSON document instead of plain text
     #[arg(long)]
     pub json: bool,
 

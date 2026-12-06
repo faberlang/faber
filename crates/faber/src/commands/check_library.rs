@@ -107,12 +107,16 @@ impl CheckLibraryError {
         }
     }
 
-    /// The one-line stderr message for this failure. Companion of
+    /// The stderr message for this failure. Companion of
     /// `exit_status`; the command prints and exits with both.
-    fn into_message(self) -> String {
+    pub(super) fn into_message(self) -> String {
         match self {
             Self::InvalidName { name } => {
-                format!("error: '{name}' is not a valid library provider name")
+                if name.strip_prefix("norma:").is_some_and(|module| !module.is_empty()) {
+                    format!("error: '{name}' is not a valid library provider name\nhint: use `faber doc {name}` to view the module API")
+                } else {
+                    format!("error: '{name}' is not a valid library provider name")
+                }
             }
             Self::MissingLibraryHome => {
                 "error: no library home; pass --library-home or set [paths] library_home in faber.toml to a directory containing provider checkouts".to_owned()
