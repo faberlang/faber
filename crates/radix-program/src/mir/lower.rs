@@ -79,8 +79,11 @@ use library_prune::{
     collect_tensor_edge_policy_callback_references, prune_unreachable_library_functions,
     scan_mir_function_body_references,
 };
-pub(super) use package::lower_package_units;
 use package::remap_symbol;
+pub use package::{
+    ExternalMirLink, ExternalMirNominal, ExternalMirPackage, ExternalMirProvider, ExternalMirUnit,
+};
+pub(super) use package::{PackageUnitOutput, lower_package_units, lower_package_units_with_mode};
 
 /// Validation facts imported into the entry's definition, type, and symbol namespaces.
 ///
@@ -2644,6 +2647,7 @@ pub(super) fn lower_unit<'a>(
         infer_kernel_helpers,
         imported_function_params,
         &[],
+        Default::default(),
     )
 }
 
@@ -2657,6 +2661,7 @@ pub(super) fn lower_unit_with_air_imports<'a>(
         HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>,
     >,
     imported_air: &[super::air_backward::ImportedAirFunction],
+    range_guard_i64_edges: radix_mir_lower::lower::RangeGuardI64Edges,
 ) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
     let bundle = super::air_backward::prepare_with_imports(&mut unit.analysis, imported_air)
         .map_err(|message| vec![mir_lowering_diag(&unit.path, message)])?;
@@ -2664,6 +2669,7 @@ pub(super) fn lower_unit_with_air_imports<'a>(
     let mut options = radix_mir_lower::lower::MirLoweringOptions {
         kernel_lowering,
         infer_kernel_helpers,
+        range_guard_i64_edges,
         air_forward_bodies: super::air_backward::forward_bodies(bundle.as_ref()),
         imported_function_params: std::sync::Arc::new(
             imported_function_params

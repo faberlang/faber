@@ -123,6 +123,49 @@ pub(crate) fn lower_package_units<'a>(
     kernel_lowering: KernelLowering,
     infer_kernel_helpers: bool,
 ) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
+    let PackageUnitOutput::Merged(unit) = lower_package_units_with_mode(
+        package,
+        entry_id,
+        links,
+        library_resolver,
+        library_cache,
+        cli_plan,
+        no_fuse,
+        kernel_lowering,
+        infer_kernel_helpers,
+        None,
+    )?
+    else {
+        return Err(vec![crate::package_diagnostic_error(
+            "internal invariant: expected merged package MIR",
+        )]);
+    };
+    Ok(unit)
+}
+
+#[path = "external_package.rs"]
+mod external;
+pub use external::{
+    ExternalMirLink, ExternalMirNominal, ExternalMirPackage, ExternalMirProvider, ExternalMirUnit,
+};
+
+pub(in crate::mir) enum PackageUnitOutput<'a> {
+    Merged(LoweredMirUnit<'a>),
+    Portable(ExternalMirPackage),
+}
+
+pub(in crate::mir) fn lower_package_units_with_mode<'a>(
+    package: &'a mut AnalyzedProgram,
+    entry_id: &ModuleId,
+    links: &PackageMirLinks,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+    cli_plan: &CliPackagePlan,
+    no_fuse: bool,
+    kernel_lowering: KernelLowering,
+    infer_kernel_helpers: bool,
+    portable: Option<radix_mir_lower::lower::RangeGuardI64Edges>,
+) -> Result<PackageUnitOutput<'a>, Vec<Diagnostic>> {
     /// Sibling MIR staged until the entry has finished allocating its merged arenas.
     struct PendingUnit<'a> {
         /// Rehomed semantic identities with still-unit-local MIR function IDs.
@@ -396,6 +439,26 @@ pub(crate) fn lower_package_units<'a>(
         super::air_backward::AirImportPlan::default()
     };
 
+    if let Some(range_guard) = portable {
+        return external::capture_units(
+            entry,
+            &mut others,
+            links,
+            library_resolver,
+            library_cache,
+            cli_plan,
+            no_fuse,
+            range_guard,
+            &air_import_plan,
+            &source_rewrites,
+            &entry_imported_function_params,
+            &sibling_imported_function_params,
+            &library_imported_function_params,
+            &library_referenced_synthetics,
+        )
+        .map(PackageUnitOutput::Portable);
+    }
+
     for unit in others.values_mut() {
         let unit_path = unit.path.clone();
         let imported_function_params = sibling_imported_function_params
@@ -491,6 +554,7 @@ pub(crate) fn lower_package_units<'a>(
             infer_kernel_helpers,
             &imported_function_params,
             &sibling_imported_air,
+            Default::default(),
         )?;
         // Use the post-lowering interner: synthesized runtime/diagnostic text, such as format
         // templates and length-mismatch messages, need not exist in the analyzed interner.
@@ -796,30 +860,18 @@ pub(crate) fn lower_package_units<'a>(
                         &library_referenced_synthetics,
                     );
                 let lower_step = || {
-                    let mut lowered = match lower_analyzed_unit(
-                        analysis.application_view(),
-                        radix_mir_lower::lower::MirLoweringOptions {
-                            kernel_lowering,
-                            infer_kernel_helpers,
-                            air_forward_bodies: super::air_backward::forward_bodies(
-                                bundle.as_ref(),
-                            ),
-                            imported_function_params: std::sync::Arc::new(
-                                imported_function_params
-                                    .iter()
-                                    .map(|(def, params)| (*def, params.clone()))
-                                    .collect(),
-                            ),
-                            ..Default::default()
-                        },
+                    let mut lowered = match lower_library_unit(
+                        analysis,
+                        &library.path,
+                        kernel_lowering,
+                        infer_kernel_helpers,
+                        Default::default(),
+                        &imported_function_params,
+                        bundle.as_ref(),
                     ) {
                         Ok(lowered) => lowered,
                         Err(errors) => {
-                            diagnostics.extend(
-                                errors
-                                    .into_iter()
-                                    .map(|error| mir_error_diag(&library.path, error)),
-                            );
+                            diagnostics.extend(errors);
                             return;
                         }
                     };
@@ -1090,6 +1142,7 @@ pub(crate) fn lower_package_units<'a>(
         infer_kernel_helpers,
         &entry_imported_function_params,
         &entry_imported_air,
+        Default::default(),
     )?;
     if !entry_method_rewrites.is_empty() {
         merged = rewrite_lowered_program_sources(
@@ -1298,8 +1351,44 @@ pub(crate) fn lower_package_units<'a>(
         merged = install_cli_dispatch_entry(merged, function, &entry_path)?;
     }
 
-    Ok(merged)
+    Ok(PackageUnitOutput::Merged(merged))
 }
+
+fn lower_library_unit<'a>(
+    analysis: &'a AnalyzedModule,
+    path: &Path,
+    kernel_lowering: KernelLowering,
+    infer_kernel_helpers: bool,
+    range_guard_i64_edges: radix_mir_lower::lower::RangeGuardI64Edges,
+    imported_function_params: &ImportedParams,
+    bundle: Option<&super::air_backward::AirBundle>,
+) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
+    lower_analyzed_unit(
+        analysis.application_view(),
+        radix_mir_lower::lower::MirLoweringOptions {
+            kernel_lowering,
+            infer_kernel_helpers,
+            range_guard_i64_edges,
+            air_forward_bodies: super::air_backward::forward_bodies(bundle),
+            imported_function_params: std::sync::Arc::new(
+                imported_function_params
+                    .iter()
+                    .map(|(def, params)| (*def, params.clone()))
+                    .collect(),
+            ),
+            ..Default::default()
+        },
+    )
+    .map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| mir_error_diag(path, error))
+            .collect()
+    })
+}
+
+type ImportedParams =
+    std::sync::Arc<HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>>;
 
 // Restrict source rewrites to linked constants: initializers and defaults must not
 // acquire references to linked functions through the shared source map.

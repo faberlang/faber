@@ -527,7 +527,10 @@ fn apply_import_base_override(config: &Config, spec: &mut PackageSpec) {
 /// boundary. The cache is tied to the run's stable library inputs, not a cache
 /// that validates freshness on disk. Errors and filesystem effects are those of
 /// the public analysis entry point.
-pub(crate) fn analyze_package_retaining_library_cache(
+///
+/// # Errors
+/// Returns package discovery, source analysis, or qualification diagnostics.
+pub fn analyze_package_retaining_library_cache(
     config: &Config,
     input: &Path,
     seams: &AnalysisSeams,

@@ -7,6 +7,7 @@
 //! count mismatch.
 
 use super::*;
+#[cfg(feature = "interpreter")]
 use radix_mir_interpreter::BufferHost;
 
 const TOKEN: &str = r#"+++ toml
@@ -168,8 +169,18 @@ fn package_test_imported_size_class_field_projection_links() {
         &config,
         &crate::test_support::test_mir_seams(),
         |validated, function_ids| {
+            assert!(!function_ids.is_empty());
+            #[cfg(feature = "interpreter")]
             let mut host = BufferHost::default();
             for function_id in function_ids.values() {
+                assert!(
+                    validated
+                        .program()
+                        .functions
+                        .iter()
+                        .any(|f| f.id == *function_id)
+                );
+                #[cfg(feature = "interpreter")]
                 radix_mir_interpreter::run_function(validated, *function_id, &mut host)
                     .expect("applied-size test-case must execute on the test-link lane");
             }
@@ -337,8 +348,18 @@ fn library_self_import_size_class_field_projection_links() {
         &config,
         &crate::test_support::test_mir_seams(),
         |validated, function_ids| {
+            assert!(!function_ids.is_empty());
+            #[cfg(feature = "interpreter")]
             let mut host = BufferHost::default();
             for function_id in function_ids.values() {
+                assert!(
+                    validated
+                        .program()
+                        .functions
+                        .iter()
+                        .any(|f| f.id == *function_id)
+                );
+                #[cfg(feature = "interpreter")]
                 radix_mir_interpreter::run_function(validated, *function_id, &mut host)
                     .expect("library self-import test-case must execute on the test-link lane");
             }

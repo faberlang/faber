@@ -72,7 +72,9 @@ fn hybrid_package_transport_carries_real_device_document() {
         None,
         true,
         true,
+        None,
         Some(kir),
+        None,
     )
     .unwrap();
     let metadata: serde_json::Value =
@@ -130,6 +132,8 @@ fn hir_package_retains_external_provider_coordinates_and_payload() {
         Some(&home),
         true,
         false,
+        None,
+        None,
         None,
     )
     .unwrap();
@@ -315,36 +319,122 @@ fn package_preparation_failure_preserves_existing_output() {
     assert!(!received.exists());
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "run"))]
 #[test]
-fn mir_package_is_refused_before_preparation_or_publication() {
+fn mir_package_dispatch_transports_validated_units() {
     let dir = tempfile::tempdir().unwrap();
     let caps = caps_json(
         "mirpkg",
-        &schema_fixture(r#"{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#),
+        &schema_fixture(r#"{"tier":"mir","schema_version":PACKAGE_MIR_SCHEMA_FIXTURE}"#),
         r#", "supports_package":true"#,
     );
     let parsed: Capabilities = serde_json::from_str(&caps).unwrap();
-    assert!(!parsed.supports_package_dispatch());
-    install_mock_plugin(dir.path(), "mirpkg", &caps);
+    assert!(parsed.supports_package_dispatch());
+    assert!(parsed.supports_build_dispatch());
+    assert!(!parsed.supports_single_dispatch());
+    std::fs::write(dir.path().join("caps.json"), caps).unwrap();
+    write_executable(
+        dir.path(),
+        "faber-emit-mirpkg",
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then cat \"$MOCK_CAPS\"; else test -z \"$(cat)\" && cp -R \"$2\" \"$MOCK_RECEIVED\" && printf artifact; fi\n",
+    );
+    let package =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/module-literal-text");
     let received = dir.path().join("received");
     let output = dir.path().join("artifact");
     std::fs::write(&output, "previous").unwrap();
-    let failure = with_mock_env(dir.path(), &received, None, |_| {
+    with_mock_env(dir.path(), &received, None, |_| {
         emit_with_mode(
             "mirpkg",
-            "missing",
+            package.to_str().unwrap(),
             None,
             Some(&output),
             None,
+            true,
+            None,
+            &|_, _| panic!("MIR packages must not use single-tier preparation"),
+        )
+        .unwrap();
+    });
+    assert_eq!(std::fs::read_to_string(output).unwrap(), "artifact");
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(received.join("package.json")).unwrap()).unwrap();
+    let modules = metadata["modules"].as_array().unwrap();
+    assert_eq!(modules.len(), 2);
+    assert_eq!(metadata["entry"], "main.fab");
+    assert!(metadata["device"].is_null());
+    let mut decoded = std::collections::BTreeMap::new();
+    for module in modules {
+        let name = module["document"].as_str().unwrap();
+        let text = std::fs::read_to_string(received.join(name)).unwrap();
+        let split = radix::module::driver::split_frontmatter(&text).unwrap();
+        assert!(split.hir_section().is_none());
+        assert!(split.kir_section().is_none());
+        decoded.insert(
+            name,
+            radix_mir::sexp::serde_codec::decode_self_contained(
+                split.mir_section().unwrap().content,
+            )
+            .unwrap(),
+        );
+    }
+    let main = modules
+        .iter()
+        .find(|module| module["source"] == "main.fab")
+        .unwrap();
+    let sibling = modules
+        .iter()
+        .find(|module| module["source"] == "words.fab")
+        .unwrap();
+    let links = main["mir_links"].as_object().unwrap();
+    assert_eq!(links.len(), 2);
+    for link in links.values() {
+        assert_eq!(link["document"], sibling["document"]);
+        let id = radix_mir::MirFunctionId(link["function"].as_u64().unwrap().try_into().unwrap());
+        let body = decoded[link["document"].as_str().unwrap()]
+            .function_by_id(id)
+            .unwrap();
+        assert_eq!(
+            u64::from(body.source.unwrap().0),
+            link["definition"].as_u64().unwrap()
+        );
+    }
+}
+
+#[cfg(all(unix, feature = "run"))]
+#[test]
+fn mir_package_build_cannot_replace_a_sibling_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/module-literal-text");
+    let package = dir.path().join("words");
+    std::fs::create_dir(&package).unwrap();
+    for file in ["main.fab", "words.fab", "faber.toml"] {
+        std::fs::copy(fixtures.join(file), package.join(file)).unwrap();
+    }
+    let descriptor = schema_fixture(
+        r#"{"target":"siblingcollision","protocol_version":1,"input_tiers":[{"tier":"mir","schema_version":PACKAGE_MIR_SCHEMA_FIXTURE}],"supports_package":true,"supports_build":true,"output_extension":"fab"}"#,
+    );
+    install_mock_plugin(dir.path(), "siblingcollision", &descriptor);
+    let received = dir.path().join("received");
+    let failure = with_mock_env(dir.path(), &received, None, |_| {
+        emit_with_mode(
+            "siblingcollision",
+            package.to_str().unwrap(),
+            None,
+            None,
+            Some(&package),
             true,
             None,
             &canned_prepare,
         )
         .unwrap_err()
     });
-    assert_eq!(failure.status, faber_cli::exit_status::UNAVAILABLE);
-    assert!(failure.contains("module arenas"));
+    assert_eq!(failure.status, faber_cli::exit_status::CANT_CREATE);
+    assert!(failure.contains("overwrite the input"));
     assert!(!received.exists());
-    assert_eq!(std::fs::read_to_string(output).unwrap(), "previous");
+    assert_eq!(
+        std::fs::read(package.join("words.fab")).unwrap(),
+        std::fs::read(fixtures.join("words.fab")).unwrap()
+    );
 }

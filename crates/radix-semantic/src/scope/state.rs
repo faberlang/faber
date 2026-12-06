@@ -735,6 +735,21 @@ impl ImportedNominalIndex {
         }
     }
 
+    pub(super) fn identity_entries(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            DefId,
+            InterfaceNominalKind,
+            &InterfaceLibraryIdentity,
+            LexSymbol,
+        ),
+    > {
+        self.canonical.iter().filter_map(|(key, entry)| {
+            Some((entry.def_id, key.kind, key.identity.as_ref()?, key.name))
+        })
+    }
+
     pub(super) fn canonical_entry(
         &self,
         kind: InterfaceNominalKind,

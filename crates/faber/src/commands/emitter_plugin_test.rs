@@ -5,6 +5,10 @@ use std::sync::Mutex;
 
 fn schema_fixture(text: &str) -> String {
     text.replace("HIR_SCHEMA_FIXTURE", &HIR_SCHEMA.to_string())
+        .replace(
+            "PACKAGE_MIR_SCHEMA_FIXTURE",
+            &PACKAGE_MIR_SCHEMA.to_string(),
+        )
         .replace("MIR_SCHEMA_FIXTURE", &MIR_SCHEMA.to_string())
         .replace("KIR_SCHEMA_FIXTURE", &KIR_SCHEMA.to_string())
 }
@@ -74,11 +78,10 @@ fn with_mock_env<R>(
 ) -> R {
     let guard = ENV_LOCK.lock().unwrap();
     let previous = std::env::var_os("PATH");
-    // The mutex makes the process-global environment mutations single-threaded.
-    let mut dirs = vec![dir.to_path_buf()];
-    if let Some(value) = &previous {
-        dirs.extend(std::env::split_paths(value));
-    }
+    let previous_home = std::env::var_os("HOME");
+    // Isolate discovery but keep the mock scripts' POSIX utilities available.
+    let dirs = [dir, Path::new("/usr/bin"), Path::new("/bin")];
+    unsafe { std::env::set_var("HOME", dir) };
     unsafe { std::env::set_var("PATH", std::env::join_paths(dirs).unwrap()) };
     unsafe { std::env::set_var("MOCK_CAPS", dir.join("caps.json")) };
     unsafe { std::env::set_var("MOCK_RECEIVED", received) };
@@ -90,6 +93,10 @@ fn with_mock_env<R>(
     match previous {
         Some(value) => unsafe { std::env::set_var("PATH", value) },
         None => unsafe { std::env::remove_var("PATH") },
+    }
+    match previous_home {
+        Some(value) => unsafe { std::env::set_var("HOME", value) },
+        None => unsafe { std::env::remove_var("HOME") },
     }
     unsafe { std::env::remove_var("MOCK_CAPS") };
     unsafe { std::env::remove_var("MOCK_RECEIVED") };
@@ -207,6 +214,9 @@ fn tier_requests_require_an_explicit_schema_version() {
         &schema_fixture(r#"{"protocol_version":1,"target":"web","input_tiers":["hir",{"tier":"kir"}],"schema_versions":{"hir":HIR_SCHEMA_FIXTURE,"kir":KIR_SCHEMA_FIXTURE}}"#),
     ).expect("explicit schema mapping");
     mapped.validate().expect("valid mapped schemas");
+    assert!(serde_json::from_str::<Capabilities>(
+        &schema_fixture(r#"{"protocol_version":1,"target":"web","input_tiers":["hir"],"schema_versions":{"hir":HIR_SCHEMA_FIXTURE,"mir":99}}"#),
+    ).unwrap_err().to_string().contains("undeclared input tier `mir`"));
     assert!(serde_json::from_str::<Capabilities>(
         &schema_fixture(r#"{"protocol_version":1,"target":"web","input_tiers":["hir","kir"],"schema_versions":{"hir":HIR_SCHEMA_FIXTURE}}"#),
     ).is_err());
@@ -753,12 +763,35 @@ fn package_dispatch_requires_advertised_package_and_supported_tiers() {
 
 #[test]
 fn route_advertising_observes_tier_preparation_features() {
-    let caps: Capabilities = serde_json::from_str(
-        &schema_fixture(r#"{"protocol_version":1,"target":"featuretest","supports_package":true,"input_tiers":[{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}],"kir_target":"metal"}"#),
-    ).unwrap();
-    caps.validate().unwrap();
-    assert_eq!(caps.preparation_available(), cfg!(feature = "run"));
-    assert_eq!(caps.supports_package_dispatch(), cfg!(feature = "run"));
+    for (tier, schema, single, package, negotiated) in [
+        ("kir", KIR_SCHEMA, true, true, r#", "kir_target":"metal""#),
+        ("mir", MIR_SCHEMA, true, false, ""),
+        ("mir", PACKAGE_MIR_SCHEMA, false, true, ""),
+    ] {
+        for advertised in ["", r#", "supports_package":true"#] {
+            let caps: Capabilities = serde_json::from_str(&caps_json(
+                "featuretest",
+                &format!(r#"{{"tier":"{tier}","schema_version":{schema}}}"#),
+                &format!("{advertised}{negotiated}"),
+            ))
+            .unwrap();
+            caps.validate().unwrap();
+            assert_eq!(caps.preparation_available(), cfg!(feature = "run"));
+            assert_eq!(
+                caps.supports_single_dispatch(),
+                cfg!(feature = "run") && single
+            );
+            let actual_package = package && !advertised.is_empty();
+            assert_eq!(
+                caps.supports_package_dispatch(),
+                cfg!(feature = "run") && actual_package
+            );
+            assert_eq!(
+                caps.supports_build_dispatch(),
+                cfg!(feature = "run") && (single || actual_package)
+            );
+        }
+    }
 }
 
 #[path = "emitter_package_test.rs"]

@@ -24,6 +24,7 @@ pub(crate) const PROTOCOL_MAJOR: u32 = 1;
 /// Expected schema version for each prepared tier.
 const HIR_SCHEMA: u32 = radix_hir_fhir::SCHEMA_VERSION;
 const MIR_SCHEMA: u32 = radix_mir::sexp::SCHEMA_VERSION as u32;
+const PACKAGE_MIR_SCHEMA: u32 = radix_mir::sexp::serde_codec::ARENA_SCHEMA_VERSION as u32;
 #[cfg(feature = "kir")]
 const KIR_SCHEMA: u32 = radix_kir::program_codec::SCHEMA_VERSION as u32;
 // Without KIR support the builtin preparation route refuses the request; this value only
@@ -48,11 +49,19 @@ impl Tier {
         }
     }
 
-    fn expected_schema(self) -> u32 {
+    fn expected_schema(self, package: bool) -> u32 {
         match self {
             Self::Hir => HIR_SCHEMA,
+            Self::Mir if package => PACKAGE_MIR_SCHEMA,
             Self::Mir => MIR_SCHEMA,
             Self::Kir => KIR_SCHEMA,
+        }
+    }
+
+    fn preparation_available(self) -> bool {
+        match self {
+            Self::Hir => cfg!(feature = "hir-fhir"),
+            Self::Mir | Self::Kir => cfg!(feature = "run"),
         }
     }
 
@@ -220,6 +229,14 @@ impl TryFrom<RawCapabilities> for Capabilities {
                 schema_version,
             });
         }
+        for word in raw.schema_versions.keys() {
+            if !input_tiers
+                .iter()
+                .any(|request| request.tier.spelling() == word)
+            {
+                return Err(format!("schema version for undeclared input tier `{word}`"));
+            }
+        }
         Ok(Self {
             protocol_version: raw.protocol_version,
             target: raw.target,
@@ -252,25 +269,29 @@ impl Capabilities {
 
     /// Whether this build includes the preparation routes for every requested tier.
     pub(crate) fn preparation_available(&self) -> bool {
-        let features = faber_cli::target_catalog::compiled_features();
-        self.input_tiers.iter().all(|request| match request.tier {
-            Tier::Hir => features.contains("hir-fhir"),
-            // The `run` feature also enables `device` and `device-runtime`.
-            Tier::Mir | Tier::Kir => cfg!(feature = "run"),
-        })
+        self.input_tiers
+            .iter()
+            .all(|request| request.tier.preparation_available())
     }
 
-    /// Whether the compiled CLI can dispatch the advertised package tiers.
+    pub(crate) fn supports_single_dispatch(&self) -> bool {
+        self.preparation_available() && self.check_route_schema(false).is_ok()
+    }
+
     pub(crate) fn supports_package_dispatch(&self) -> bool {
         self.supports_package
             && self.preparation_available()
-            && self
-                .input_tiers
-                .iter()
-                .all(|request| request.tier != Tier::Mir)
+            && self.check_route_schema(true).is_ok()
     }
 
-    /// Refuse protocol majors, empty tier lists, and tier schema mismatches.
+    pub(crate) fn supports_build_dispatch(&self) -> bool {
+        self.supports_build
+            && self.build_extension().is_some()
+            && (self.supports_single_dispatch() || self.supports_package_dispatch())
+    }
+
+    /// Validate the descriptor independently of an invocation. MIR may advertise either exact
+    /// wire schema, but the selected route must then explicitly admit that version.
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.protocol_version != PROTOCOL_MAJOR {
             return Err(format!(
@@ -281,11 +302,17 @@ impl Capabilities {
         if self.input_tiers.is_empty() {
             return Err("plugin advertises no input_tiers".to_owned());
         }
+        self.check_route_schema(false)
+            .or_else(|single_error| self.check_route_schema(true).map_err(|_| single_error))
+    }
+
+    fn check_route_schema(&self, package: bool) -> Result<(), String> {
         for request in &self.input_tiers {
-            let expected = request.tier.expected_schema();
+            let expected = request.tier.expected_schema(package);
             if request.schema_version != expected {
+                let route = if package { "package" } else { "single-input" };
                 return Err(format!(
-                    "plugin expects {} schema version {}, this faber emits {expected}",
+                    "plugin expects {} schema version {}, this faber emits {expected} on the {route} route",
                     request.tier.spelling(),
                     request.schema_version
                 ));
@@ -722,6 +749,15 @@ fn spawn_prepare(
     request: &TierInput<'_>,
     library_home: Option<&Path>,
 ) -> Result<String, Failure> {
+    if !tier.preparation_available() {
+        return Err(Failure::new(
+            faber_cli::exit_status::UNAVAILABLE,
+            format!(
+                "external {} tier preparation is unavailable",
+                tier.spelling()
+            ),
+        ));
+    }
     let exe = std::env::current_exe()
         .map_err(|error| format!("cannot locate the faber executable: {error}"))?;
     let mut command = Command::new(exe);
@@ -914,16 +950,6 @@ fn emit_with_mode(
                 format!("plugin `{target}` does not support packages"),
             ));
         }
-        if caps
-            .input_tiers
-            .iter()
-            .any(|request| request.tier == Tier::Mir)
-        {
-            return Err(Failure::new(
-                faber_cli::exit_status::UNAVAILABLE,
-                "MIR package transport is unavailable: module arenas are not yet transported",
-            ));
-        }
         if !caps.preparation_available() {
             return Err(Failure::new(
                 faber_cli::exit_status::UNAVAILABLE,
@@ -931,6 +957,7 @@ fn emit_with_mode(
             ));
         }
     }
+    caps.check_route_schema(package)?;
     let build_output = if let Some(dir) = build_dir {
         if !caps.supports_build {
             return Err(Failure::new(
@@ -945,48 +972,46 @@ fn emit_with_mode(
             )
         })?;
         let input_path = Path::new(input);
-        let package_path = if package {
-            let spec = faber_cli::package::discover_package(input_path).map_err(|diagnostic| {
-                let status = if diagnostic.issue() == Some("package_path_missing") {
-                    faber_cli::exit_status::NO_INPUT
-                } else {
-                    faber_cli::exit_status::DATA_ERROR
-                };
-                Failure::new(
-                    status,
-                    radix::module::diagnostics::render_plain(&diagnostic),
-                )
-            })?;
-            Some(spec.package_root)
+        let package_spec = if package {
+            Some(
+                faber_cli::package::discover_package(input_path).map_err(|diagnostic| {
+                    let status = if diagnostic.issue() == Some("package_path_missing") {
+                        faber_cli::exit_status::NO_INPUT
+                    } else {
+                        faber_cli::exit_status::DATA_ERROR
+                    };
+                    Failure::new(
+                        status,
+                        radix::module::diagnostics::render_plain(&diagnostic),
+                    )
+                })?,
+            )
         } else {
             None
         };
-        let stem_path = package_path.as_deref().unwrap_or(input_path);
-        let stem = stem_path
-            .file_stem()
-            .filter(|stem| !stem.is_empty())
-            .ok_or_else(|| {
-                Failure::new(
-                    faber_cli::exit_status::USAGE,
-                    "build requires a named input file",
-                )
-            })?;
+        let stem = match &package_spec {
+            Some(spec) => spec.package_root.file_name(),
+            None => input_path.file_stem(),
+        }
+        .filter(|stem| !stem.is_empty())
+        .ok_or_else(|| {
+            Failure::new(
+                faber_cli::exit_status::USAGE,
+                "build requires a named input file",
+            )
+        })?;
         let mut output_name = stem.to_os_string();
         if !extension.is_empty() {
             output_name.push(".");
             output_name.push(extension);
         }
         let path = dir.join(output_name);
-        if path == Path::new(input)
-            || std::fs::canonicalize(&path)
-                .ok()
-                .zip(std::fs::canonicalize(input).ok())
-                .is_some_and(|(output, source)| output == source)
-        {
-            return Err(Failure::new(
-                faber_cli::exit_status::CANT_CREATE,
-                "plugin output would overwrite the input",
-            ));
+        check_build_collision(&path, input_path)?;
+        if let Some(spec) = package_spec {
+            check_build_collision(&path, &spec.entry)?;
+            if spec.manifest_backed {
+                check_build_collision(&path, &spec.package_root.join("faber.toml"))?;
+            }
         }
         Some(path)
     } else {
@@ -1016,7 +1041,9 @@ fn emit_with_mode(
             library_home,
             requests(Tier::Hir),
             caps.host_float_widen,
+            requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
             kir,
+            build_output.as_deref(),
         )?)
     } else {
         None
@@ -1189,6 +1216,22 @@ fn emit_with_mode(
     Ok(())
 }
 
+/// Reject a destination that refers to a source file. Hard links can safely be replaced
+/// (the original source inode is not truncated), but an exact path or symlink alias cannot.
+pub(super) fn check_build_collision(output: &Path, source: &Path) -> Result<(), Failure> {
+    if output == source
+        || std::fs::canonicalize(output).ok().is_some_and(|output| {
+            std::fs::canonicalize(source).is_ok_and(|source| output == source)
+        })
+    {
+        return Err(Failure::new(
+            faber_cli::exit_status::CANT_CREATE,
+            "plugin output would overwrite the input",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "emitter_plugin_test.rs"]
 mod tests;
@@ -1305,7 +1348,7 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
     std::process::exit(0);
 }
 
-/// Build a source file or KIR package with an external emitter that advertises support.
+/// Build a source file or package with an external emitter that advertises support.
 pub(crate) fn dispatch_build(args: &crate::cli::BuildArgs) -> ! {
     if args.routing.no_package {
         refuse("`--no-package` is not supported for an external build target");

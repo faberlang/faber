@@ -60,8 +60,8 @@ use radix_module::hir::visit::{
 use radix_module::hir::{HirExpression, HirExpressionKind, HirItem, HirItemKind, HirTypeParam};
 use radix_module::semantic::RadixLane;
 use radix_module::semantic::passes::air_specialize::{
-    AirInstanceKey, AirSpecializationRequest, SpecializationSelector, instance_key,
-    specialize_requested_with_selector,
+    AirInstanceKey, AirSpecializationRequest, SpecializationSelector, has_only_size_params,
+    instance_key, specialize_requested_with_selector,
 };
 
 /// Which template family a discovered cross-module generic call targets.
@@ -72,6 +72,8 @@ enum TemplateKind {
     /// Non-AIR, non-kernel numeric-generic host function (`float F`, `signed I`, `unsigned U`,
     /// `bits B`, `word W`, `page P`).
     NumericHost,
+    /// Portable MIR materializes size-only templates in the defining module.
+    SizeOnly,
 }
 
 impl TemplateKind {
@@ -79,11 +81,12 @@ impl TemplateKind {
         match self {
             Self::Air => SpecializationSelector::AirLane,
             Self::NumericHost => SpecializationSelector::NumericHost,
+            Self::SizeOnly => SpecializationSelector::SizeOnly,
         }
     }
 
     fn require_concrete_sizes(self) -> bool {
-        self == Self::Air
+        matches!(self, Self::Air | Self::SizeOnly)
     }
 }
 
@@ -174,6 +177,41 @@ pub(super) fn plan_package_instances(
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
 ) -> Result<(), Vec<Diagnostic>> {
+    plan_instances(
+        package,
+        links,
+        config,
+        library_resolver,
+        library_cache,
+        false,
+    )
+}
+
+pub(super) fn plan_portable_package_instances(
+    package: &mut AnalyzedProgram,
+    links: &mut PackageMirLinks,
+    config: &Config,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+) -> Result<(), Vec<Diagnostic>> {
+    plan_instances(
+        package,
+        links,
+        config,
+        library_resolver,
+        library_cache,
+        true,
+    )
+}
+
+fn plan_instances(
+    package: &mut AnalyzedProgram,
+    links: &mut PackageMirLinks,
+    config: &Config,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+    portable: bool,
+) -> Result<(), Vec<Diagnostic>> {
     let max_rounds = package
         .nodes
         .len()
@@ -187,6 +225,7 @@ pub(super) fn plan_package_instances(
         library_resolver,
         library_cache,
         max_rounds,
+        portable,
     )
 }
 
@@ -197,11 +236,12 @@ fn plan_package_instances_with_limit(
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
     max_rounds: usize,
+    portable: bool,
 ) -> Result<(), Vec<Diagnostic>> {
     let mut errors = Vec::new();
     let mut converged = false;
     for _ in 0..max_rounds {
-        let calls = discover_calls(package, links, library_resolver, library_cache);
+        let calls = discover_calls(package, links, library_resolver, library_cache, portable);
         if calls.is_empty() {
             converged = true;
             break;
@@ -221,7 +261,7 @@ fn plan_package_instances_with_limit(
                             "generic_air_instance_missing_concrete_binding"
                         },
                     )),
-                    TemplateKind::NumericHost => {
+                    TemplateKind::NumericHost | TemplateKind::SizeOnly => {
                         errors.push(cross_module_unspecialized_diagnostic(
                             &call.caller_path,
                             call.call_span,
@@ -277,18 +317,20 @@ fn plan_package_instances_with_limit(
     }
 
     if !converged {
-        let remaining = discover_calls(package, links, library_resolver, library_cache);
+        let remaining = discover_calls(package, links, library_resolver, library_cache, portable);
         for call in remaining {
             match call.kind {
                 TemplateKind::Air => errors.push(missing_instance_diagnostic(
                     &call.target_path,
                     "generic_air_instance_specialization_limit_exceeded",
                 )),
-                TemplateKind::NumericHost => errors.push(cross_module_unspecialized_diagnostic(
-                    &call.caller_path,
-                    call.call_span,
-                    call.callee_name,
-                )),
+                TemplateKind::NumericHost | TemplateKind::SizeOnly => {
+                    errors.push(cross_module_unspecialized_diagnostic(
+                        &call.caller_path,
+                        call.call_span,
+                        call.callee_name,
+                    ))
+                }
             }
         }
     }
@@ -346,11 +388,13 @@ fn plan_sibling_target_instances(
                     &call.target_path,
                     "generic_air_instance_type_rehome_failed",
                 )),
-                TemplateKind::NumericHost => errors.push(cross_module_unspecialized_diagnostic(
-                    &call.caller_path,
-                    call.call_span,
-                    call.callee_name.clone(),
-                )),
+                TemplateKind::NumericHost | TemplateKind::SizeOnly => {
+                    errors.push(cross_module_unspecialized_diagnostic(
+                        &call.caller_path,
+                        call.call_span,
+                        call.callee_name.clone(),
+                    ))
+                }
             }
             continue;
         };
@@ -396,11 +440,13 @@ fn plan_sibling_target_instances(
                     target_path,
                     "generic_air_instance_materialization_failed",
                 )),
-                TemplateKind::NumericHost => errors.push(cross_module_unspecialized_diagnostic(
-                    &call.caller_path,
-                    call.call_span,
-                    call.callee_name.clone(),
-                )),
+                TemplateKind::NumericHost | TemplateKind::SizeOnly => {
+                    errors.push(cross_module_unspecialized_diagnostic(
+                        &call.caller_path,
+                        call.call_span,
+                        call.callee_name.clone(),
+                    ))
+                }
             }
         }
     }
@@ -419,7 +465,7 @@ fn plan_sibling_target_instances(
                 errors,
             );
         }
-        TemplateKind::NumericHost => run_numeric_concrete_gates(
+        TemplateKind::NumericHost | TemplateKind::SizeOnly => run_numeric_concrete_gates(
             target_path,
             &mut target.analysis,
             &report,
@@ -816,11 +862,13 @@ fn plan_linked_library_instances(
                     target_path,
                     "generic_air_library_instance_materialization_failed",
                 )),
-                TemplateKind::NumericHost => errors.push(cross_module_unspecialized_diagnostic(
-                    &call.caller_path,
-                    call.call_span,
-                    call.callee_name.clone(),
-                )),
+                TemplateKind::NumericHost | TemplateKind::SizeOnly => {
+                    errors.push(cross_module_unspecialized_diagnostic(
+                        &call.caller_path,
+                        call.call_span,
+                        call.callee_name.clone(),
+                    ))
+                }
             }
             materialization_missing = true;
         }
@@ -930,7 +978,7 @@ fn plan_instances_in_library_analysis(
                     target_path,
                     "generic_air_library_instance_type_rehome_failed",
                 )),
-                TemplateKind::NumericHost => {
+                TemplateKind::NumericHost | TemplateKind::SizeOnly => {
                     semantic_errors.push(cross_module_unspecialized_diagnostic(
                         &call.caller_path,
                         call.call_span,
@@ -974,7 +1022,7 @@ fn plan_instances_in_library_analysis(
         TemplateKind::Air => {
             run_concrete_gates(target_path, analysis, &report, locale_pack, semantic_errors)
         }
-        TemplateKind::NumericHost => run_numeric_concrete_gates(
+        TemplateKind::NumericHost | TemplateKind::SizeOnly => run_numeric_concrete_gates(
             target_path,
             analysis,
             &report,
@@ -1022,6 +1070,7 @@ fn discover_calls(
     links: &PackageMirLinks,
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
+    portable: bool,
 ) -> Vec<NamespaceGenericCall> {
     let mut calls = Vec::new();
     for unit in package.nodes.values() {
@@ -1032,6 +1081,7 @@ fn discover_calls(
             links,
             library_resolver,
             library_cache,
+            portable,
             &mut calls,
         );
     }
@@ -1053,6 +1103,7 @@ fn discover_calls(
             links,
             library_resolver,
             library_cache,
+            portable,
             &mut calls,
         );
     }
@@ -1067,6 +1118,7 @@ fn discover_unit_calls(
     links: &PackageMirLinks,
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
+    portable: bool,
     calls: &mut Vec<NamespaceGenericCall>,
 ) {
     let selective_targets = collect_selective_call_targets(unit_path, analysis, links);
@@ -1099,7 +1151,8 @@ fn discover_unit_calls(
         if let HirItemKind::Function(function) = &item.kind
             && ((analysis.radix_lanes.lane_for(item.def_id) == Some(RadixLane::Air)
                 && !function.type_params.is_empty())
-                || is_uninstantiated_numeric_template(item, &analysis.radix_lanes))
+                || is_uninstantiated_numeric_template(item, &analysis.radix_lanes)
+                || (portable && has_only_size_params(function)))
         {
             // Uninstantiated generic AIR and numeric-generic templates are not concrete
             // callers; only materialized concrete clones contribute cross-module requests.
@@ -1162,6 +1215,10 @@ fn discover_unit_calls(
                     false,
                 ) {
                     (TemplateKind::NumericHost, params)
+                } else if let Some(params) =
+                    size_only_params(&target_node.analysis.hir, target_def, portable)
+                {
+                    (TemplateKind::SizeOnly, params)
                 } else {
                     continue;
                 };
@@ -1200,6 +1257,10 @@ fn discover_unit_calls(
                     false,
                 ) {
                     (TemplateKind::NumericHost, params)
+                } else if let Some(params) =
+                    size_only_params(&target_analysis.hir, target_def, portable)
+                {
+                    (TemplateKind::SizeOnly, params)
                 } else {
                     let Some(primal) =
                         declared_companion_primal(&target_analysis.radix_lanes, target_def)
@@ -1294,6 +1355,18 @@ fn discover_unit_calls(
             companion_primal,
         });
     }
+}
+
+fn size_only_params(
+    hir: &radix_module::hir::HirModule,
+    def: DefId,
+    portable: bool,
+) -> Option<Vec<HirTypeParam>> {
+    if !portable {
+        return None;
+    }
+    let function = find_hir_function(hir, def)?;
+    has_only_size_params(function).then(|| function.type_params.clone())
 }
 
 fn collect_selective_call_targets(

@@ -3,6 +3,9 @@
 use super::{CodecError, DocumentError, ValidatedDocumentError, from_sexp, to_sexp};
 use handroll::sexp::Sexp;
 
+/// Schema of MIR documents that embed the validation arenas.
+pub const ARENA_SCHEMA_VERSION: u64 = 4;
+
 /// Encode a program with its arenas and validation metadata.
 ///
 /// # Errors
@@ -13,7 +16,10 @@ pub fn encode_arena_document(
 ) -> Result<String, CodecError> {
     Ok(Sexp::List(vec![
         Sexp::Symbol("mir".into()),
-        Sexp::List(vec![Sexp::Symbol("schema".into()), Sexp::Uint(4)]),
+        Sexp::List(vec![
+            Sexp::Symbol("schema".into()),
+            Sexp::Uint(ARENA_SCHEMA_VERSION),
+        ]),
         Sexp::List(vec![Sexp::Symbol("program".into()), to_sexp(program)?]),
         Sexp::List(vec![
             Sexp::Symbol("types".into()),
@@ -81,7 +87,7 @@ fn decode_document<'a>(
     match &fields[1] {
         Sexp::List(header) if header.len() == 2 && header[0] == Sexp::Symbol("schema".into()) => {
             match header[1] {
-                Sexp::Uint(4) => {}
+                Sexp::Uint(ARENA_SCHEMA_VERSION) => {}
                 Sexp::Uint(version) => {
                     return Err(DocumentError::Envelope(
                         super::super::EnvelopeError::UnsupportedSchema(version),

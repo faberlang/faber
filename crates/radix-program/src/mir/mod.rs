@@ -690,6 +690,8 @@ pub use manifest::{escape_toml_basic_string, relative_or_display};
 
 /// The help text a command line asks of the entry's `@ cli` program, implemented in `driver`.
 pub use driver::cli_help_request;
+/// External-emitter package MIR preparation without arena merging.
+pub use driver::prepare_external_mir_package;
 /// CLI-checking interpreted probe used by `faber check --lower`.
 pub use driver::with_check_lowered_package_mir;
 pub use driver::with_check_lowered_package_mir_from_graph;
@@ -712,6 +714,9 @@ pub use driver::with_linked_test_package_mir;
 pub use driver::with_lowered_package_mir;
 /// Direct statement-call normalization and revalidation, forwarded to `mir_canonicalize`.
 pub use lower::canonicalize_direct_definition_callees;
+pub use lower::{
+    ExternalMirLink, ExternalMirNominal, ExternalMirPackage, ExternalMirProvider, ExternalMirUnit,
+};
 
 /// Translate concrete imported-device registrations from a lowered package to admission facts.
 ///
@@ -956,7 +961,7 @@ mod csv_link_tests;
 #[path = "package_json_link_test.rs"]
 mod package_json_link_tests;
 
-#[cfg(all(test, feature = "mir-clif"))]
+#[cfg(all(test, feature = "mir-clif", feature = "interpreter"))]
 #[path = "release_smoke_consumer_test.rs"]
 mod release_smoke_consumer_test;
 

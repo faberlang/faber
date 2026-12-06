@@ -2783,6 +2783,22 @@ impl Resolver {
             .map(|entry| entry.ty)
     }
 
+    /// Iterate imported nominal definitions with their canonical home identity and name.
+    /// Names belong to this resolver's interner. Order is unspecified; imports without
+    /// provenance have no row, and are never matched by short name alone.
+    pub fn imported_nominal_identities(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            DefId,
+            InterfaceNominalKind,
+            &InterfaceLibraryIdentity,
+            LexSymbol,
+        ),
+    > {
+        self.imported_nominals.identity_entries()
+    }
+
     /// Consumer `DefId` for a canonical nominal key (the unified import), so
     /// the merge-time remap can rewrite source nominal/variant definitions to
     /// the entry's identities.

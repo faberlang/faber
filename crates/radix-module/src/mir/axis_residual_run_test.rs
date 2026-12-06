@@ -5,6 +5,7 @@
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session, compile};
+#[cfg(feature = "interpreter")]
 use crate::mir::{BufferHost, run_source};
 
 /// `grid = [[1, 2, 3], [4, 5, 6]]` (shape [2, 3]); the caller appends the
@@ -17,6 +18,7 @@ main {
     let ti32[2, 3] grid ← flat ↦ ti32[2, 3]
 "#;
 
+#[cfg(feature = "interpreter")]
 fn ok(body: &str) -> Vec<String> {
     let session = Session::new(Config::default().with_target(Target::HirTypeScript));
     let source = format!("{GRID}{body}\n}}\n");
@@ -29,12 +31,14 @@ fn ok(body: &str) -> Vec<String> {
 
 /// The `tf32` grid of `corpus/reference/method/tensor/axis-builtins.fab`, without the
 /// enclosing `main`.
+#[cfg(feature = "interpreter")]
 const TF32_GRID: &str = r#"    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[2, 3] grid ← flat ↦ tf32[2, 3]
 "#;
 
 /// Run the exemplar `tf32` grid with `module` before `main` and `body` inside
 /// it.
+#[cfg(feature = "interpreter")]
 fn ok_tf32(module: &str, body: &str) -> Vec<String> {
     let session = Session::new(Config::default().with_target(Target::HirTypeScript));
     let source = format!("+++\nlocale = \"en\"\n+++\n{module}main {{\n{TF32_GRID}{body}\n}}\n");
@@ -60,6 +64,7 @@ fn diagnostic_ids(body: &str) -> Vec<crate::diagnostics::DiagnosticId> {
 fn integer_axis_mean_accepts_the_tf64_result_and_refuses_ti32() {
     use crate::diagnostics::DiagnosticId;
 
+    #[cfg(feature = "interpreter")]
     assert_eq!(ok("    let tf64[2] means ← grid.mean(axis 1)\n    print means[0]"), ["2.0"]);
     let rejected = diagnostic_ids("    let ti32[2] means ← grid.mean(axis 1)");
     assert!(
@@ -76,6 +81,7 @@ fn integer_axis_mean_accepts_the_tf64_result_and_refuses_ti32() {
 // constant (`let int K ← 1`), a literal, or a compile-time parameter; a
 // run-time variable stays the named refusal.
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn named_const_axis_matches_the_literal_axis() {
     let named = ok_tf32(
@@ -90,6 +96,7 @@ fn named_const_axis_matches_the_literal_axis() {
     assert_eq!(named, literal);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn extrema_methods_reduce_over_an_axis_with_numeric_identities() {
     assert_eq!(
@@ -110,6 +117,7 @@ fn extrema_methods_reduce_over_an_axis_with_numeric_identities() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn whole_tensor_integer_extrema_are_exact_and_typed() {
     let source = r#"+++
@@ -145,6 +153,7 @@ main {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn integer_extrema_methods_use_width_specific_axis_identities() {
     assert_eq!(
@@ -162,6 +171,7 @@ fn integer_extrema_methods_use_width_specific_axis_identities() {
 fn parenthesized_and_negative_axes_are_handled_at_the_call_site() {
     use crate::diagnostics::DiagnosticId;
 
+    #[cfg(feature = "interpreter")]
     assert_eq!(
         ok_tf32("", "    let tf32[2] rows ← grid.sum(axis (0 + 1))\n    print rows[0]",),
         ["6.0"]
@@ -177,6 +187,7 @@ fn parenthesized_and_negative_axes_are_handled_at_the_call_site() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn module_level_const_axis_is_admitted() {
     assert_eq!(
@@ -188,6 +199,7 @@ fn module_level_const_axis_is_admitted() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn runtime_shaped_sum_uses_each_callers_extents() {
     assert_eq!(

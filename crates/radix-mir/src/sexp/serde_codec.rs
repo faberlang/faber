@@ -12,7 +12,9 @@ use serde::de::{self, DeserializeOwned};
 use serde::ser;
 
 mod arena_document;
-pub use arena_document::{decode_arena_validated, decode_self_contained, encode_arena_document};
+pub use arena_document::{
+    ARENA_SCHEMA_VERSION, decode_arena_validated, decode_self_contained, encode_arena_document,
+};
 mod context;
 mod deserialize;
 mod metadata;

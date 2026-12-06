@@ -1,6 +1,7 @@
 //! Exercise Norma JSON package linking for its internal lexer submodule calls.
 
 use super::*;
+#[cfg(feature = "interpreter")]
 use radix_mir_interpreter::BufferHost;
 
 const ENTRY: &str = r#"+++ toml
@@ -62,7 +63,7 @@ fn library_home() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib")
 }
 
-#[cfg(feature = "mir-clif")]
+#[cfg(all(feature = "mir-clif", feature = "interpreter"))]
 #[test]
 fn package_mir_norma_json_links_and_runs_on_clif() {
     let (_dir, entry) = write_json_package("norma-json-link");

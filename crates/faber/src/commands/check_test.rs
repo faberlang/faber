@@ -698,23 +698,39 @@ locale = "en"
     let stderr = String::from_utf8_lossy(&plain.stderr);
     assert!(
         plain.status.success(),
-        "plain check on a library declaring target = \"fmir\" must keep working:\n{stderr}"
+        "plain check on a library declaring target = \"clif\" must keep working:\n{stderr}"
     );
     assert!(
         stderr.contains(&format!("ok: {}", package.display())),
         "a green library checks ok under its declared target:\n{stderr}"
     );
 
-    for command in ["check", "build"] {
-        for target in ["fmir", "fmir-text"] {
-            let output = Command::new(&binary)
-                .args([command, "--target", target])
-                .arg(&package)
-                .output()
-                .expect("run with retired target");
-            assert_eq!(output.status.code(), Some(2));
-            assert!(String::from_utf8_lossy(&output.stderr).contains("invalid value"));
-        }
+    let isolated = tempfile::tempdir().expect("isolate external emitter discovery");
+    for target in ["fmir", "fmir-text"] {
+        let check = Command::new(&binary)
+            .args(["check", "--target", target])
+            .arg(&package)
+            .output()
+            .expect("run check with retired target");
+        assert_eq!(check.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&check.stderr).contains("invalid value"));
+
+        let build = Command::new(&binary)
+            .env("HOME", isolated.path())
+            .env("USERPROFILE", isolated.path())
+            .env("PATH", isolated.path())
+            .args(["build", "--target", target])
+            .arg(&package)
+            .output()
+            .expect("run build with retired target");
+        assert_eq!(
+            build.status.code(),
+            Some(faber_cli::exit_status::UNAVAILABLE)
+        );
+        assert!(
+            String::from_utf8_lossy(&build.stderr)
+                .contains(&format!("no executable `faber-emit-{target}`"))
+        );
     }
 }
 

@@ -17,6 +17,10 @@ fn schema_fixture(text: &str) -> String {
         &radix_hir_fhir::SCHEMA_VERSION.to_string(),
     )
     .replace(
+        "PACKAGE_MIR_SCHEMA_FIXTURE",
+        &radix_mir::sexp::serde_codec::ARENA_SCHEMA_VERSION.to_string(),
+    )
+    .replace(
         "MIR_SCHEMA_FIXTURE",
         &radix_mir::sexp::SCHEMA_VERSION.to_string(),
     )

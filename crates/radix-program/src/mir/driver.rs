@@ -700,26 +700,14 @@ fn prepare_package_mir<R>(
     let cli_plan = plan_cli_package(&mut package, argumenta, cli_mode)?;
     let library_resolver = package.library_resolver.clone();
     let mut library_cache = library_cache_for_preparation(config, seams, analysis_library_cache);
-    let effective_links = loaded_links.or(package.carried_links.as_ref());
-    let mut links = local_namespace_call_targets(
-        &package,
-        consumer,
-        &library_resolver,
-        &mut library_cache,
-        effective_links,
-    )?;
-    kernel_import_calls::check_kernel_import_calls(
-        &package,
-        &links,
-        &library_resolver,
-        &mut library_cache,
-    )?;
-    air_specialize::plan_package_instances(
+    let links = prepare_unit_links(
         &mut package,
-        &mut links,
         &qualify_config,
+        consumer,
+        loaded_links,
         &library_resolver,
         &mut library_cache,
+        false,
     )?;
     let entry_id = select_entry_node(&package)?;
     let entry_path = package
@@ -738,18 +726,6 @@ fn prepare_package_mir<R>(
         .values()
         .map(|unit| unit.path.clone())
         .collect();
-    for unit in package.nodes.values_mut() {
-        rewrite_unit_namespace_calls(
-            unit,
-            &links.calls,
-            &links.data_member_targets,
-            &links.namespaces,
-            &links.method_targets,
-        )?;
-    }
-    air_specialize::rewrite_package_instance_calls(&mut package, &links.air_calls);
-    air_specialize::prune_unused_numeric_host_templates(&mut package, &links);
-
     let mut lowered = lower_package_units(
         &mut package,
         &entry_id,
@@ -792,6 +768,133 @@ fn prepare_package_mir<R>(
         _marker: std::marker::PhantomData,
     };
     run(&prepared, &lowered)
+}
+
+/// Prepare an analyzed package for an external MIR emitter without merging its arenas.
+/// Use the neutral analysis graph (and its retained library cache) so other requested tiers
+/// can be encoded independently before this function consumes the graph.
+///
+/// # Errors
+/// Returns source, link, lowering, or encoding diagnostics; no partial package is returned.
+pub fn prepare_external_mir_package(
+    mut package: AnalyzedProgram,
+    config: &Config,
+    mut library_cache: LibraryInterfaceCache,
+    omit_i64_edge_guard: bool,
+) -> Result<super::ExternalMirPackage, Vec<Diagnostic>> {
+    use super::lower::{PackageUnitOutput, lower_package_units_with_mode};
+    use radix_mir_lower::lower::RangeGuardI64Edges;
+    if package.diagnostics.iter().any(Diagnostic::is_error) {
+        return Err(package.diagnostics);
+    }
+    let diagnostics_start = package.diagnostics.len();
+    let config = config
+        .clone()
+        .with_target(radix_module::codegen::Target::MirStepper);
+    crate::qualify::qualify_program(&mut package, &config)?;
+    let mut diagnostics = package.diagnostics.split_off(diagnostics_start);
+    let result = (|| -> Result<_, Vec<Diagnostic>> {
+        let entry = select_entry_node(&package)?;
+        let cli_plan = plan_cli_package(&mut package, &[], CliPlanningMode::Check)?;
+        let resolver = package.library_resolver.clone();
+        let links = prepare_unit_links(
+            &mut package,
+            &config,
+            PackageMirConsumer::Interpreted,
+            None,
+            &resolver,
+            &mut library_cache,
+            true,
+        )?;
+        let guard = if omit_i64_edge_guard {
+            RangeGuardI64Edges::Omit
+        } else {
+            RangeGuardI64Edges::Guard
+        };
+        let PackageUnitOutput::Portable(portable) = lower_package_units_with_mode(
+            &mut package,
+            &entry,
+            &links,
+            &resolver,
+            &mut library_cache,
+            &cli_plan,
+            config.no_fuse,
+            radix_types::KernelLowering::Host,
+            false,
+            Some(guard),
+        )?
+        else {
+            return Err(vec![crate::package_diagnostic_error(
+                "internal invariant: expected portable package MIR",
+            )]);
+        };
+        Ok(portable)
+    })();
+    match result {
+        Ok(mut portable) => {
+            portable.diagnostics = diagnostics;
+            Ok(portable)
+        }
+        Err(errors) => {
+            diagnostics.extend(errors);
+            Err(diagnostics)
+        }
+    }
+}
+
+fn prepare_unit_links(
+    package: &mut AnalyzedProgram,
+    config: &Config,
+    consumer: PackageMirConsumer,
+    loaded_links: Option<&BTreeMap<PathBuf, BTreeMap<String, PathBuf>>>,
+    library_resolver: &crate::library::LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+    portable: bool,
+) -> Result<PackageMirLinks, Vec<Diagnostic>> {
+    let effective_links = loaded_links.or(package.carried_links.as_ref());
+    let mut links = local_namespace_call_targets(
+        package,
+        consumer,
+        library_resolver,
+        library_cache,
+        effective_links,
+    )?;
+    kernel_import_calls::check_kernel_import_calls(
+        package,
+        &links,
+        library_resolver,
+        library_cache,
+    )?;
+    if portable {
+        air_specialize::plan_portable_package_instances(
+            package,
+            &mut links,
+            config,
+            library_resolver,
+            library_cache,
+        )?;
+    } else {
+        air_specialize::plan_package_instances(
+            package,
+            &mut links,
+            config,
+            library_resolver,
+            library_cache,
+        )?;
+    }
+    for unit in package.nodes.values_mut() {
+        rewrite_unit_namespace_calls(
+            unit,
+            &links.calls,
+            &links.data_member_targets,
+            &links.namespaces,
+            &links.method_targets,
+        )?;
+    }
+    air_specialize::rewrite_package_instance_calls(package, &links.air_calls);
+    air_specialize::prune_unused_numeric_host_templates(package, &links);
+
+    Ok(links)
 }
 
 /// Prepare reconstructed FHIR analysis using envelope-local import links and parsed CLI arguments.

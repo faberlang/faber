@@ -168,6 +168,15 @@ pub enum SpecializationSelector {
     /// All non-AIR functions and kernels with at least one numeric-family type parameter
     /// (specialized in `qualify_for_target` for source-language HIR targets).
     NumericAll,
+    /// Functions and kernels whose only generic parameters are sizes. Portable package MIR
+    /// needs concrete bodies in the owning module without importing a caller's type arena.
+    SizeOnly,
+}
+
+impl SpecializationSelector {
+    fn requires_concrete_sizes(self) -> bool {
+        matches!(self, Self::AirLane | Self::SizeOnly)
+    }
 }
 
 /// Materialize concrete generic AIR instances discovered from direct calls in `hir`.
@@ -265,7 +274,7 @@ pub fn instance_key(
     types: &TypeTable,
     selector: SpecializationSelector,
 ) -> AirInstanceKey {
-    let require_concrete_sizes = selector == SpecializationSelector::AirLane;
+    let require_concrete_sizes = selector.requires_concrete_sizes();
     AirInstanceKey {
         template,
         witnesses: bindings
@@ -286,7 +295,9 @@ pub fn instance_key(
 fn is_numeric_selector(selector: SpecializationSelector) -> bool {
     matches!(
         selector,
-        SpecializationSelector::NumericHost | SpecializationSelector::NumericAll
+        SpecializationSelector::NumericHost
+            | SpecializationSelector::NumericAll
+            | SpecializationSelector::SizeOnly
     )
 }
 
@@ -408,7 +419,7 @@ fn specialize_with_requests(
     let mut planned = FxHashMap::<AirInstanceKey, DefId>::default();
     let mut report = AirSpecializationReport::default();
 
-    let require_concrete_sizes = selector == SpecializationSelector::AirLane;
+    let require_concrete_sizes = selector.requires_concrete_sizes();
     while let Some(item) = work.pop_front() {
         let (template, template_id, bindings, site) = match item {
             SpecializationWork::Call(site) => {
@@ -585,6 +596,15 @@ enum SpecializationWork {
     Request(AirSpecializationRequest),
 }
 
+/// Whether all generic binders of this function are sizes, with at least one binder.
+pub fn has_only_size_params(function: &radix_hir::HirFunction) -> bool {
+    !function.type_params.is_empty()
+        && function
+            .type_params
+            .iter()
+            .all(|param| param.kind == radix_syntax::GenericParamKind::Size)
+}
+
 /// Copy generic top-level functions matching `selector`, preserving authored annotations.
 fn collect_templates(
     hir: &HirModule,
@@ -613,6 +633,10 @@ fn collect_templates(
                             param.constraint.numeric_family().is_some()
                                 || param.kind == radix_syntax::GenericParamKind::Policy
                         })
+                }
+                SpecializationSelector::SizeOnly => {
+                    lanes.lane_for(item.def_id) != Some(RadixLane::Air)
+                        && has_only_size_params(function)
                 }
                 SpecializationSelector::NumericAll => {
                     lanes.lane_for(item.def_id) != Some(RadixLane::Air)
