@@ -4,7 +4,7 @@ use super::*;
 
 impl Emitter<'_> {
     /// Emit range folds, optional first matches, and boolean count/all/any.
-    /// Converted lockstep sums and products also support floating terms.
+    /// Converted range extrema and lockstep sums and products also support floating terms.
     /// Other reduction shapes keep a named refusal.
     pub(crate) fn range_sum_reduction(
         &mut self,
@@ -34,14 +34,14 @@ impl Emitter<'_> {
             || lockstep
                 .iter()
                 .any(|extra| matches!(extra.source.kind, HirExpressionKind::Range { .. }));
-        if lockstep.is_empty() || !range_led {
+        if !range_led {
             if let Some(error) =
                 crate::error::reduction_binder_conversion_refusal_if_carried(expression)
             {
                 return Err(error);
             }
         }
-        if !lockstep.is_empty() && range_led {
+        if range_led {
             let conversions = raw_binding.iter().map(|raw| (*raw, *binding)).chain(
                 lockstep
                     .iter()
@@ -80,17 +80,54 @@ impl Emitter<'_> {
         {
             return Err(not_yet("reduction outside the C range-sum subset"));
         }
-        let term = match body.as_ref() {
-            None => None,
-            Some(body) => Some(match (body.statements.as_slice(), body.expr.as_deref()) {
-                ([], Some(term)) => term,
-                ([statement], None) => match &statement.kind {
-                    radix_hir::HirStatementKind::Return(Some(term)) => term,
+        let (prefix, term) = match body.as_ref() {
+            None => (&[][..], None),
+            Some(body) if body.expr.is_some() => (body.statements.as_slice(), body.expr.as_deref()),
+            Some(body) => match body.statements.split_last() {
+                Some((statement, prefix)) => match &statement.kind {
+                    radix_hir::HirStatementKind::Return(Some(term)) => (prefix, Some(term)),
                     _ => return Err(not_yet("range-sum term outside a single return")),
                 },
-                _ => return Err(not_yet("range-sum term outside a single return")),
-            }),
+                None => return Err(not_yet("range-sum term outside a single return")),
+            },
         };
+        // A nested return or loop jump cannot be emitted as an enclosing-function exit.
+        use radix_hir::visit::HirVisitor;
+        struct Exits(bool);
+        impl HirVisitor for Exits {
+            fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
+                if matches!(
+                    stmt.kind,
+                    radix_hir::HirStatementKind::Return(_)
+                        | radix_hir::HirStatementKind::ReturnThread(_)
+                        | radix_hir::HirStatementKind::Break
+                        | radix_hir::HirStatementKind::Continue
+                        | radix_hir::HirStatementKind::ReduceNext(_)
+                        | radix_hir::HirStatementKind::ReduceStop
+                        | radix_hir::HirStatementKind::UnsupportedReduceStop
+                ) {
+                    self.0 = true;
+                }
+                radix_hir::visit::walk_stmt(self, stmt);
+            }
+        }
+        let mut exits = Exits(false);
+        for statement in prefix {
+            exits.visit_stmt(statement);
+        }
+        if exits.0 {
+            return Err(not_yet("range-sum term outside a single return"));
+        }
+        if !prefix.is_empty()
+            && !matches!(
+                op,
+                radix_hir::HirReductionOp::First
+                    | radix_hir::HirReductionOp::Max
+                    | radix_hir::HirReductionOp::Min
+            )
+        {
+            return Err(not_yet("range-sum term outside a single return"));
+        }
 
         if term.is_none() && (filter.is_some() || !prelude.is_empty()) {
             return Err(not_yet(
@@ -98,9 +135,17 @@ impl Emitter<'_> {
             ));
         }
 
-        // Filtered ordinary folds remain refused, except for the proven-wide
+        // Other filtered ordinary folds remain refused except for the proven-wide
         // product path below, which already emits the filter inside its loop.
-        if filter.is_some() && (lockstep.is_empty() || !range_led) {
+        if filter.is_some()
+            && (lockstep.is_empty() || !range_led)
+            && !matches!(
+                op,
+                radix_hir::HirReductionOp::First
+                    | radix_hir::HirReductionOp::Max
+                    | radix_hir::HirReductionOp::Min
+            )
+        {
             let wide = if *op == radix_hir::HirReductionOp::Product
                 && self.modular_mode == ModularMode::Plain
                 && lockstep.is_empty()
@@ -191,12 +236,13 @@ impl Emitter<'_> {
                 |emitter, out| {
                     let local = emitter
                         .locals
-                        .get(&binding.0)
+                        .get(&raw_binding.unwrap_or(binding).0)
                         .ok_or_else(|| not_yet("range reduction without an element binding"))?;
                     if local.ty != Ty::Int {
                         return Err(not_yet("range first outside integer elements"));
                     }
                     emitter.line(out, &format!("int64_t {candidate} = {};", local.name));
+                    for statement in prefix { emitter.statement(out, statement)?; }
                     let value = emitter.expr(term)?;
                     if value.value != Value::Truth {
                         return Err(unsupported(
@@ -222,6 +268,56 @@ impl Emitter<'_> {
                 .ty
                 .map(|ty| classify(self.type_view(), ty))
                 .transpose()?;
+            if !prelude.is_empty()
+                && let Some(
+                    class @ (Ty::Float
+                    | Ty::Float32
+                    | Ty::Opt(Inner::Float)
+                    | Ty::Opt(Inner::Float32)),
+                ) = result
+            {
+                let Some(term) = term else {
+                    return Err(not_yet("floating range extremum without a body"));
+                };
+                let Some(binding) = *binding else {
+                    return Err(not_yet("range reduction without an element binding"));
+                };
+                let (inner, optional) = match class {
+                    Ty::Float => (Inner::Float, false),
+                    Ty::Float32 => (Inner::Float32, false),
+                    Ty::Opt(inner) => (inner, true),
+                    _ => return Err(unsupported("floating range extremum result class")),
+                };
+                let c_type = if inner == Inner::Float32 {
+                    "float"
+                } else {
+                    "double"
+                };
+                let n = self.temps;
+                self.temps += 1;
+                let best = format!("faber_best{n}");
+                let seen = format!("faber_seen{n}");
+                let candidate = format!("faber_candidate{n}");
+                let cmp = if *op == HirReductionOp::Max { ">" } else { "<" };
+                self.support.need(Helper::Float);
+                let mut text =
+                    format!("(__extension__ ({{ bool {seen} = false; {c_type} {best} = 0; ");
+                self.range_reduction_with_body(&mut text, binding, source, lockstep, *raw_binding, prelude, filter.as_deref(), walk_coordinates, *mutable, |emitter, out| {
+                    for statement in prefix { emitter.statement(out, statement)?; }
+                    let value = emitter.expr(term)?;
+                    if value.value != Value::from(inner.ty()) { return Err(unsupported("floating range extremum term that is not float")); }
+                    emitter.line(out, &format!("{c_type} {candidate} = {};", value.text));
+                    emitter.line(out, &format!("if (!{seen} || (!isnan({candidate}) && (isnan({best}) || {candidate} {cmp} {best}))) {{ {best} = {candidate}; {seen} = true; }}"));
+                    Ok(())
+                })?;
+                if optional {
+                    self.need_class(Ty::Opt(inner));
+                    text.push_str(&format!("((faber_opt_f64){{{seen}, {best}}}); }}))"));
+                    return Ok(Operand::new(text, Value::Opt(inner)).with_effect(true));
+                }
+                text.push_str(&format!("{best}; }}))"));
+                return Ok(Operand::new(text, Value::from(inner.ty())).with_effect(true));
+            }
             let optional = match result {
                 Some(Ty::Int) => false,
                 Some(Ty::Opt(Inner::Int)) => true,
@@ -257,6 +353,9 @@ impl Emitter<'_> {
                     walk_coordinates,
                     *mutable,
                     |emitter, out| {
+                        for statement in prefix {
+                            emitter.statement(out, statement)?;
+                        }
                         let value = emitter.expr(term)?;
                         if !matches!(value.value, Value::Int | Value::Exact) {
                             return Err(unsupported(

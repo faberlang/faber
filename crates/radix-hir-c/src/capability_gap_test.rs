@@ -66,24 +66,6 @@ fn a_reduction_expression_over_a_tensor_is_a_gap() {
 }
 
 #[test]
-fn comparing_optional_records_is_a_gap() {
-    let construct = gap_of_body(
-        "optional-record-compare.fab",
-        "class Pair {\n    let int x\n}\n\nmain {\n    let Pair ∪ none a ← Pair { x = 1 }\n    let Pair ∪ none b ← Pair { x = 1 }\n    print a ≡ b\n}",
-    );
-    assert_eq!(construct, "comparison of values of different classes");
-}
-
-#[test]
-fn a_folded_module_constant_outside_the_literal_subset_is_a_gap() {
-    let construct = gap_of_body(
-        "optional-body-locals.fab",
-        "const bool ∪ none FLAG = false\n\nmain {\n    print FLAG\n}",
-    );
-    assert_eq!(construct, "module constant without a folded value");
-}
-
-#[test]
 fn a_wide_integer_tensor_coordinate_is_a_gap() {
     let construct = gap_of_body(
         "index-width.fab",

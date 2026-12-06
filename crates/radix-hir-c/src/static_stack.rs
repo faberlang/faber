@@ -598,7 +598,7 @@ static inline __attribute__((unused)) int faber_sret_is_borrowed(const void *val
         }))
     }
 
-    fn sret_inline_store_stmt(
+    pub(crate) fn sret_inline_store_stmt(
         &self,
         sret: &StaticSret,
         lhs: &str,

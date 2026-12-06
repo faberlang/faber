@@ -47,7 +47,7 @@ impl Emitter<'_> {
             prototypes.push_str(";\n");
             writeln!(
                 prototypes,
-                "static inline {c_name} *{c_name}_copy(faber_arena *, const {c_name} *);"
+                "static inline __attribute__((unused)) {c_name} *{c_name}_copy(faber_arena *, const {c_name} *);"
             )
             .ok();
             self.support.need(Helper::Arena);
@@ -73,7 +73,7 @@ impl Emitter<'_> {
     }
 
     /// Build a field-copy expression for already addressable source text.
-    fn copy_field(&mut self, read: &str, ty: Ty) -> Result<String, CodegenError> {
+    pub(crate) fn copy_field(&mut self, read: &str, ty: Ty) -> Result<String, CodegenError> {
         Ok(match ty {
             Ty::List(elem) => {
                 if matches!(elem, Elem::Class(_)) {

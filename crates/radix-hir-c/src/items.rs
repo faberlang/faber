@@ -1095,10 +1095,10 @@ impl Emitter<'_> {
     /// Emit a module constant as `(storage_declaration, optional_entry_assignment)`.
     ///
     /// Requires a static, immutable, non-awaited declaration and a resolved declared or expression
-    /// type. The value must match that storage class; integer constants additionally require a
-    /// recorded fold. File-scope initializers use immutable storage; other values use mutable
-    /// statics assigned before entry execution. Registers storage under the item's `DefId` so
-    /// later reads, including integer folding, can find it. `items` supplies dependency order;
+    /// type. A present value is settled to its declared storage class before checking it;
+    /// integer constants additionally require a recorded fold. File-scope initializers use immutable
+    /// storage; other values use mutable statics assigned before entry execution. Registers storage
+    /// under the item's `DefId` so later reads, including integer folding, can find it. `items` supplies dependency order;
     /// this method neither discovers dependencies nor supports reads of unregistered module cells.
     ///
     /// # Errors
@@ -1120,6 +1120,7 @@ impl Emitter<'_> {
         };
         let class = classify(self.type_view(), ty)?;
         let value = self.expr(&constant.value)?;
+        let value = self.settle(value, class)?;
         if value.value != Value::from(class) || (class == Ty::Int && value.constant.is_none()) {
             return Err(not_yet("module constant without a folded value"));
         }

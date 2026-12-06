@@ -684,11 +684,10 @@ impl Emitter<'_> {
                 group,
                 filum,
                 ..
-            } if !lockstep.is_empty()
-                && (!prelude.is_empty()
-                    || raw_binding.is_some()
-                    || lockstep.iter().any(|extra| extra.raw_binding.is_some())
-                    || filter.is_some())
+            } if (!prelude.is_empty()
+                || raw_binding.is_some()
+                || lockstep.iter().any(|extra| extra.raw_binding.is_some())
+                || filter.is_some())
                 && matches!(
                     op,
                     radix_hir::HirReductionOp::Sum
@@ -721,7 +720,11 @@ impl Emitter<'_> {
                 Err(crate::error::reduction_binder_conversion_refusal())
             }
             HirExpressionKind::Reduction {
-                op: radix_hir::HirReductionOp::Product,
+                op:
+                    radix_hir::HirReductionOp::Product
+                    | radix_hir::HirReductionOp::Max
+                    | radix_hir::HirReductionOp::Min
+                    | radix_hir::HirReductionOp::First,
                 source,
                 filter: Some(_),
                 ..
@@ -3783,14 +3786,19 @@ impl Emitter<'_> {
         let float_operand = matches!(l.value, Value::Float | Value::Float32)
             || matches!(r.value, Value::Float | Value::Float32);
         if float_operand || op == HirBinOp::TrueDiv {
-            // Narrow integer true division requires a binary32 result. This route
-            // still uses the binary64 integer helper, so reject those inputs even
-            // though ordinary binary32 float operations are supported elsewhere.
             if op == HirBinOp::TrueDiv
-                && (Self::narrow_width(self.types, left.ty)
-                    || Self::narrow_width(self.types, right.ty))
+                && matches!(
+                    ty.and_then(|id| classify(self.type_view(), id).ok()),
+                    Some(Ty::Float32)
+                )
+                && l.is_integer()
+                && r.is_integer()
             {
-                return Err(not_yet("true division of 8- or 16-bit operands (f32)"));
+                let result = self.float_binary(op, l, r)?;
+                return Ok(
+                    Operand::new(format!("((float)({}))", result.text), Value::Float32)
+                        .with_effect(result.effect),
+                );
             }
             return self.float_binary(op, l, r);
         }
@@ -4093,18 +4101,6 @@ impl Emitter<'_> {
             }
             _ => None,
         }
-    }
-
-    /// Probe the 8- and 16-bit sized integer classes refused by true-division dispatch.
-    /// Missing types and classification errors give `false`, not a diagnostic; this
-    /// probe is not a general validation of either operand's numeric class.
-    fn narrow_width(types: &radix_types::TypeTable, ty: Option<radix_types::TypeId>) -> bool {
-        matches!(
-            ty.and_then(|ty| classify(types, ty).ok()),
-            Some(Ty::Sized(
-                IntWidth::I8 | IntWidth::I16 | IntWidth::U8 | IntWidth::U16
-            ))
-        )
     }
 
     /// Fold integer arithmetic when both values are known, otherwise select runtime helpers.
@@ -4527,6 +4523,15 @@ impl Emitter<'_> {
         l: Operand,
         r: Operand,
     ) -> Result<Operand, CodegenError> {
+        if let (Value::Opt(a), Value::Opt(b)) = (l.value, r.value)
+            && a == b
+            && matches!(
+                op,
+                HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::NotEq | HirBinOp::StrictNotEq
+            )
+        {
+            return self.optional_comparison(op, a, l, r);
+        }
         if let (Value::Class(left), Value::Class(right)) = (l.value, r.value)
             && left == right
             && matches!(
