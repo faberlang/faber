@@ -1751,6 +1751,11 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
         "raise FaberTrap(f\"{{value}} does not fit in `{{ty}}` ({{at}}){{inferred}}{{note}}\", {})",
         "in",
     ),
+    (
+        "crates/radix-hir-python/src/store.rs",
+        "raise FaberTrap(f\"NaN does not fit in `saturating<{{ty}}>`{{' (' + at + ')' if at else ''}}{{inferred}}\", {})",
+        "in",
+    ),
     // crates/radix-hir-python/src/tensor_runtime.py: lookup keys of the
     // generated error table, not trap text.
     (
