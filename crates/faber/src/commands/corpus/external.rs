@@ -1102,7 +1102,7 @@ fn stage_and_build(
         ctx.source,
         &emitted.artifact,
     );
-    let emitted_code = if target == "go" && !emitted.code.contains("func main()") {
+    let mut emitted_code = if target == "go" && !emitted.code.contains("func main()") {
         // Go links no runnable artifact from a package without `main`, and
         // corpus sources are frequently library-shaped; give Go an empty one
         // so the recipe build still produces something to run.
@@ -1130,7 +1130,7 @@ fn stage_and_build(
                 return true;
             }
         };
-        if let Err(error) = super::sibling::stage_python_modules(
+        match super::sibling::stage_python_modules(
             library_home,
             faber,
             &case.input,
@@ -1140,8 +1140,11 @@ fn stage_and_build(
             case.setup_timeout(),
             false,
         ) {
-            *row = result(case, target, "fail", "setup", Some(error), None, started);
-            return true;
+            Ok(code) => emitted_code = code,
+            Err(error) => {
+                *row = result(case, target, "fail", "setup", Some(error), None, started);
+                return true;
+            }
         }
     }
     let emitted_bytes = match &emitted.object_bytes {

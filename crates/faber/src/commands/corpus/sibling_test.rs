@@ -344,12 +344,15 @@ fn python_sibling_staging_rejects_one_module_name_from_two_files() {
 }
 
 #[cfg(feature = "hir-python")]
-#[test]
-fn python_corpus_importa_cases_run_with_staged_modules() {
+fn run_python_corpus_case_with_staged_modules(corpus: &Path, name: &str) {
     use radix::module::codegen::{OutputMode, Target};
 
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let corpus = workspace.join("corpus/reference/keyword/importa");
+    let entry = corpus.join(name);
+    let source = std::fs::read_to_string(&entry).expect("read corpus case");
+    let oracle = crate::commands::corpus::fixture::read_input_sections(&entry)
+        .expect("read case sections")
+        .stdout
+        .expect("every case pins stdout");
     let locale_base = crate::commands::emit::emit_locale_base();
     let emit = |path: &Path| -> Result<Vec<u8>, String> {
         let result = radix::services::compile_cli_input_with_locale_pack(
@@ -375,36 +378,51 @@ fn python_corpus_importa_cases_run_with_staged_modules() {
             })
     };
 
-    for name in ["public.fab", "braced-wildcard-la.fab"] {
-        let entry = corpus.join(name);
-        let source = std::fs::read_to_string(&entry).expect("read importa case");
-        let oracle = crate::commands::corpus::fixture::read_input_sections(&entry)
-            .expect("read case sections")
-            .stdout
-            .expect("every importa case pins stdout");
-        let work = tempfile::tempdir().expect("case working directory");
-        let entry_python =
-            String::from_utf8(emit(&entry).expect("emit entry")).expect("UTF-8 entry emission");
+    let work = tempfile::tempdir().expect("case working directory");
+    let entry_python =
+        String::from_utf8(emit(&entry).expect("emit entry")).expect("UTF-8 entry emission");
+    let entry_python =
         super::stage_python_modules_with(None, &entry, &source, &entry_python, work.path(), &emit)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
-        std::fs::write(work.path().join("main.py"), entry_python).expect("write entry");
-        let output = std::process::Command::new("python3")
-            .arg(work.path().join("main.py"))
-            .current_dir(work.path())
-            .output()
-            .expect("run emitted Python");
-        assert!(
-            output.status.success(),
-            "{name}: Python exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let mismatch = oracle.read().stdout_mismatch(&output.stdout);
-        assert!(
-            mismatch.is_none(),
-            "{name}: {} (stdout: {:?})",
-            mismatch.unwrap_or_default(),
-            String::from_utf8_lossy(&output.stdout)
-        );
+    std::fs::write(work.path().join("main.py"), entry_python).expect("write entry");
+    let output = std::process::Command::new("python3")
+        .arg(work.path().join("main.py"))
+        .current_dir(work.path())
+        .output()
+        .expect("run emitted Python");
+    assert!(
+        output.status.success(),
+        "{name}: Python exited with {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mismatch = oracle.read().stdout_mismatch(&output.stdout);
+    assert!(
+        mismatch.is_none(),
+        "{name}: {} (stdout: {:?})",
+        mismatch.unwrap_or_default(),
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[cfg(feature = "hir-python")]
+#[test]
+fn python_corpus_importa_cases_run_with_staged_modules() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let corpus = workspace.join("corpus/reference/keyword/importa");
+    for name in [
+        "public.fab",
+        "braced-wildcard-la.fab",
+        "imported-failable-record-call.fab",
+    ] {
+        run_python_corpus_case_with_staged_modules(&corpus, name);
     }
+}
+
+#[cfg(feature = "hir-python")]
+#[test]
+fn python_corpus_sibling_named_after_a_standard_library_module_runs() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let corpus = workspace.join("corpus/reference/concept/imported-function-value");
+    run_python_corpus_case_with_staged_modules(&corpus, "imported-function-value.fab");
 }
