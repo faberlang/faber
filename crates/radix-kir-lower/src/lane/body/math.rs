@@ -501,6 +501,22 @@ impl Body<'_> {
             return Err(internal("fma with other than three arguments"));
         };
         let destination_ty = self.place_type(destination)?;
+        if half_float_format(self.types(), destination_ty) == Some(radix_kir::ir::FloatBits::Half) {
+            let a = self.operand(a_op, Some(Carrier::F32))?;
+            let b = self.operand(b_op, Some(Carrier::F32))?;
+            let c = self.operand(c_op, Some(Carrier::F32))?;
+            if [a.carrier, b.carrier, c.carrier] != [Carrier::F32; 3] {
+                return Err(not_yet("fma with mixed float widths"));
+            }
+            let (a, b, c) = (self.bind(a), self.bind(b), self.bind(c));
+            let narrow = |v: Val| Box::new(convert(v.expr, ScalarType::F16));
+            let result = Val {
+                expr: convert(Expr::Fma(narrow(a), narrow(b), narrow(c)), ScalarType::F32),
+                carrier: Carrier::F32,
+            };
+            let result = self.bind(result);
+            return self.store_place(destination, result, RangeCheck::Required);
+        }
         let Some(fma_carrier) = native_fma_carrier(self.types(), destination_ty) else {
             return Err(not_yet("fma in a narrow float format"));
         };

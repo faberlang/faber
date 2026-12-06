@@ -3071,7 +3071,11 @@ impl<'a> Lowering<'a> {
                     let types = self.kernel.context.types.as_table();
                     let element_ty = tensor_element(self.kernel.context, call.return_ty)
                         .unwrap_or(call.return_ty);
-                    let Some(fma_carrier) = native_fma_carrier(types, element_ty) else {
+                    let half = super::types::half_float_format(types, element_ty)
+                        == Some(radix_kir::ir::FloatBits::Half);
+                    let Some(fma_carrier) =
+                        native_fma_carrier(types, element_ty).or(half.then_some(Carrier::F32))
+                    else {
                         return Err(not_yet("tensor fma in a narrow float format"));
                     };
                     let a = one(self, a_arg)?;
@@ -3104,8 +3108,17 @@ impl<'a> Lowering<'a> {
                         }
                         _ => return Err(not_yet("tensor fma in a narrow float format")),
                     };
+                    let fma = if half {
+                        let narrow = |x| Box::new(convert(x, ScalarType::F16));
+                        convert(
+                            Expr::Fma(narrow(a_expr), narrow(b_expr), narrow(c_expr)),
+                            ScalarType::F32,
+                        )
+                    } else {
+                        Expr::Fma(Box::new(a_expr), Box::new(b_expr), Box::new(c_expr))
+                    };
                     V {
-                        expr: Expr::Fma(Box::new(a_expr), Box::new(b_expr), Box::new(c_expr)),
+                        expr: fma,
                         carrier: fma_carrier,
                     }
                 }

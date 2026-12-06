@@ -1063,7 +1063,8 @@ impl<'a> Types<'a> {
             && b == c
             && matches!(&b, Type::Vector { elem, .. } if Type::Scalar(*elem) == a);
         self.require(
-            (float_number(&a) && a == b && a == c) || broadcast,
+            ((float_number(&a) || a == Type::Scalar(ScalarType::F16)) && a == b && a == c)
+                || broadcast,
             "fma",
             "expected three floats of the same precision",
         );
