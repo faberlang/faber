@@ -2934,6 +2934,10 @@ mod tests;
 mod e0478_test;
 
 #[cfg(all(test, feature = "test-device"))]
+#[path = "clif_device_gemv_jit_test.rs"]
+mod gemv_jit_test;
+
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_softmax_jit_test.rs"]
 mod softmax_jit_test;
 
