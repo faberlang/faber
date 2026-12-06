@@ -173,7 +173,13 @@ fn bounded_ref_carrier_variants_forward_the_original_storage() {
             Some("[UInt8]"),
             Some("faber_list_b8 *"),
         ),
-        ("string[8]", "\"hello\"", "string", Some("String"), Some("const char *")),
+        (
+            "string[8]",
+            "\"hello\"",
+            "string",
+            Some("FaberBoundedString"),
+            Some("const char *"),
+        ),
         ("ascii[8]", "'hello'", "string", Some("[UInt8]"), Some("const char *")),
         ("queue<int, size 4>", "empty", "Array<number | bigint>", Some("[Int]"), None),
         ("stack<int, size 4>", "empty", "Array<number | bigint>", Some("[Int]"), None),
@@ -199,10 +205,15 @@ fn bounded_ref_carrier_variants_forward_the_original_storage() {
                     .to_vec(),
                 Target::HirSwift => {
                     let Some(ty) = swift_ty else { continue };
+                    let result = if ty == "FaberBoundedString" {
+                        "FaberBoundedString.store(borrow(a: l_b))"
+                    } else {
+                        "borrow(a: l_b)"
+                    };
                     vec![
                         "return p_a".to_owned(),
                         format!("var l_b: {ty} = l_a"),
-                        format!("var l_c: {ty} = borrow(a: l_b)"),
+                        format!("var l_c: {ty} = {result}"),
                     ]
                 }
                 Target::HirC => {

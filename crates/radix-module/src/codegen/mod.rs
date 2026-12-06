@@ -2289,6 +2289,7 @@ pub struct SwiftPackageMemberNeeds {
     pub try_bang: bool,
     pub faber_runtime: bool,
     pub ref_box: bool,
+    pub bounded_string: bool,
     pub runtime_error: bool,
     pub primitive_throws: bool,
 }
@@ -2418,6 +2419,7 @@ fn package_member_seed(seed: &SwiftPackageMemberNeeds) -> (swift::SwiftNeeds, sw
     needs.helpers.decimal = seed.decimal;
     needs.helpers.exact_int = seed.exact_int;
     needs.helpers.sync_generator = seed.sync_generator;
+    needs.helpers.bounded_string = seed.bounded_string;
     let helpers = swift::RuntimeHelpers {
         formatting: swift::RuntimeFormattingHelpers {
             uses_float_display: seed.float_display,
@@ -2455,6 +2457,7 @@ fn package_member_requirements(needs: &swift::SwiftNeeds, helpers: &swift::Runti
         try_bang: helpers.uses_try_bang,
         faber_runtime: helpers.uses_faber_runtime,
         ref_box: helpers.uses_ref_box,
+        bounded_string: needs.helpers.bounded_string,
         runtime_error: helpers.uses_runtime_error,
         primitive_throws: helpers.has_primitive_throws,
     }
