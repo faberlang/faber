@@ -800,7 +800,7 @@ help = "ersetze `{char}` durch die kanonische Schreibweise `{suggestion}`"
 
 [diagnostics.E0080]
 message = "unerwartetes Zeichen: {char}"
-help = "falls es Text ist, setze es in ein String-Literal; andernfalls entferne es oder verwende die beabsichtigte Faber-Schreibweise"
+help = "{?keyword|schreibe `|` für den ASCII-Operator; |}falls es Text ist, setze es in ein String-Literal; andernfalls entferne es oder verwende die beabsichtigte Faber-Schreibweise"
 
 [diagnostics.E0081]
 message = "Blockkommentare im C-Stil `/* */` sind in Faber ungültig"
@@ -8316,3 +8316,7 @@ help = "use a source and destination from the same family"
 [diagnostics.E1857]
 message = "shaped conversion shapes differ or cannot be proven equal"
 help = "use a source and destination with the same shape"
+
+[diagnostics.E1858]
+message = "`{keyword}` kann in einer Deklaration nicht kombiniert werden"
+help = "kombiniere `{keyword}` nicht; schreibe `{writable} T x` für eine veränderliche Deklaration"

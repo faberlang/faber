@@ -618,7 +618,7 @@ help = "请将 `{char}` 替换为规范拼写 `{suggestion}`"
 
 [diagnostics.E0080]
 message = "意外字符：{char}"
-help = "若为文本，请放入字符串字面量中；否则请将其移除或使用正确的 Faber 拼写"
+help = "{?keyword|ASCII 运算符请使用 `|`；|}若为文本，请放入字符串字面量中；否则请将其移除或使用正确的 Faber 拼写"
 
 [diagnostics.E0081]
 message = "Faber 中不支持 C 风格的 `/* */` 块注释"
@@ -8351,3 +8351,7 @@ help = "use a source and destination from the same family"
 [diagnostics.E1857]
 message = "shaped conversion shapes differ or cannot be proven equal"
 help = "use a source and destination with the same shape"
+
+[diagnostics.E1858]
+message = "声明中不能组合 `{keyword}`"
+help = "不要组合 `{keyword}`；可写声明请使用 `{writable} T x`"

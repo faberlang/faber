@@ -1197,6 +1197,25 @@ impl Parser {
         let keyword = self.current_word();
         self.expect_keyword_ident(TokenKind::Sit)?;
 
+        // `let mut T name ← v` pairs two binding introducers. Name the pair at
+        // the second word and keep the writable reading, so the rest of the
+        // declaration still parses instead of the marker landing on the type.
+        if self.check_keyword_ident(TokenKind::Varia) {
+            let span = self.current_span();
+            let pair = format!("{keyword} {}", self.current_word());
+            self.errors.push(
+                ParseError::from_id(
+                    DiagnosticId::CombinedBindingIntroducers,
+                    ParseErrorKind::DeclarationInvalid,
+                    span,
+                )
+                .with_arg("keyword", pair)
+                .with_arg("writable", self.current_word()),
+            );
+            self.advance();
+            return self.parse_var_decl_rest(AstMutability::Mutable, keyword, false);
+        }
+
         // Destructuring head: `sit [a, b] ← e` / `sit { a, b } ← e`.
         if self.check(&TokenKind::LBracket) || self.check(&TokenKind::LBrace) {
             return self.parse_var_decl_rest(AstMutability::Immutable, keyword, false);
@@ -5560,7 +5579,7 @@ impl Parser {
         let mut seen_default = false;
         loop {
             let start = self.current_span();
-            let (kind, name, numeric_marker) = if self.starts_via_generic_param() {
+            let (kind, name, numeric_marker) = if self.starts_policy_generic_param() {
                 self.advance();
                 seen_via = true;
                 (GenericParamKind::Policy, self.parse_ident()?, None)
@@ -5864,23 +5883,6 @@ impl Parser {
             Some(radix_types::BuiltinTypeHead::Decimal) => Some(NumericParamKind::Decimal),
             _ => None,
         }
-    }
-
-    /// Whether the current word opens a contextual `via V` policy generic parameter.
-    ///
-    /// A lone `<via>` or `<via = T>` / `<via implet C>` keeps `via` as an ordinary type
-    /// parameter name; any other token after `via` enters policy-parameter parsing so
-    /// `<via V>` succeeds and malformed `<via 123>` diagnoses cleanly.
-    fn starts_via_generic_param(&self) -> bool {
-        self.check_keyword_ident(TokenKind::Via)
-            && !matches!(
-                self.peek_at(1).kind,
-                TokenKind::Comma | TokenKind::GtAscii | TokenKind::Eq
-            )
-            && !matches!(
-                self.keyword_ident_at(1),
-                Some(TokenKind::Implet | TokenKind::Vel)
-            )
     }
 
     /// Diagnose a type parameter after the list has entered its size-parameter suffix.

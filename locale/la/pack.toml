@@ -641,7 +641,7 @@ help = "substitue `{char}` scriptura canonica `{suggestion}`"
 
 [diagnostics.E0080]
 message = "character improvisus: `{char}`"
-help = "si textus est, in chordam litteralem pone; aliter eum tolle aut scriptura Faber intenta utere"
+help = "{?keyword|scribe `|` pro operatore ASCII; |}si textus est, in chordam litteralem pone; aliter eum tolle aut scriptura Faber intenta utere"
 
 [diagnostics.E0081]
 message = "commentaria partis `/* */` styli C in Faber non valent"
@@ -8160,3 +8160,7 @@ help = "utere fonte et destinatione eiusdem familiae"
 [diagnostics.E1857]
 message = "figurae conversionis figuratae differunt aut non probantur pares"
 help = "utere fonte et destinatione eiusdem figurae"
+
+[diagnostics.E1858]
+message = "`{keyword}` coniungi non potest"
+help = "noli `{keyword}` coniungere; scribe `{writable} T x` pro declaratione scriptibili"

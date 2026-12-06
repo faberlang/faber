@@ -34,8 +34,8 @@ impl KeywordPack for EnPack {
         }
     }
 
-    fn keyword_spelling(&self, _latin_key: &str) -> Option<&str> {
-        None
+    fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
+        (latin_key == "nulla").then_some("null")
     }
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
@@ -43,7 +43,11 @@ impl KeywordPack for EnPack {
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "int").then_some("numerus")
+        match text {
+            "int" => Some("numerus"),
+            "none" => Some("nihil"),
+            _ => None,
+        }
     }
 }
 
@@ -80,4 +84,42 @@ fn en_bare_nihil_without_binding_stays_retired_null_spelling() {
         "bare `nihil` must report retired_null_value_spelling: {:?}",
         result.errors
     );
+}
+
+#[test]
+fn en_bare_none_in_value_position_reports_the_null_value_hint() {
+    let result = parse_en("functio f() {\n    redde none\n}\n");
+    let error = result
+        .errors
+        .iter()
+        .find(|error| {
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::RetiredNullValueSpelling)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "expected retired_null_value_spelling, got: {:?}",
+                result.errors
+            )
+        });
+    assert_eq!(
+        error
+            .args
+            .iter()
+            .find(|arg| arg.name == "replacement")
+            .map(|arg| arg.value.as_str()),
+        Some("null"),
+        "the hint must name the reader's null value word"
+    );
+}
+
+#[test]
+fn en_declared_none_variable_reads_as_the_binding() {
+    let result = parse_en("fn f() {\n    mut int none ← 1\n    print none\n}\n");
+    assert!(result.success(), "{:?}", result.errors);
+}
+
+#[test]
+fn en_bound_localized_name_does_not_bind_canonical_name() {
+    let result = parse_en("fn f() {\n    mut int none ← 1\n    print nihil\n}\n");
+    assert!(retired_issue_reported(&result), "{:?}", result.errors);
 }

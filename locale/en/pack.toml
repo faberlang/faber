@@ -929,7 +929,7 @@ help = "replace `{char}` with the canonical spelling `{suggestion}`"
 
 [diagnostics.E0080]
 message = "unexpected character: {char}"
-help = "if it is text, put it in a string literal; otherwise remove it or use the intended Faber spelling"
+help = "{?keyword|write `|` for the ASCII operator; |}if it is text, put it in a string literal; otherwise remove it or use the intended Faber spelling"
 
 [diagnostics.E0081]
 message = "C-style `/* */` block comments are not valid in Faber"
@@ -8477,3 +8477,7 @@ help = "use a source and destination from the same family"
 [diagnostics.E1857]
 message = "shaped conversion shapes differ or cannot be proven equal"
 help = "use a source and destination with the same shape"
+
+[diagnostics.E1858]
+message = "`{keyword}` cannot be combined in a declaration"
+help = "do not combine `{keyword}`; write `{writable} T x` for a writable declaration"

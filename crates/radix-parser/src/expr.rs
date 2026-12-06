@@ -4640,17 +4640,16 @@ impl Parser {
     /// Recognize bare Latin `nihil` as a retired null value, unless a value
     /// binding or parameter with that name has already been seen.
     ///
-    /// The binding flag is file-wide, not lexical scope resolution. A following
+    /// Binding tracking is file-wide, not lexical scope resolution. A following
     /// call, member, brace, or angle opener also keeps the word usable as a name.
     fn is_retired_null_value_spelling(&self) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
         };
-        radix_types::BuiltinTypeHead::from_canonical_name(self.interner.resolve(sym))
-            == Some(radix_types::BuiltinTypeHead::Primitive(
-                radix_types::Primitive::None,
-            ))
-            && !self.nihil_value_bound
+        self.is_null_type_surface(self.interner.resolve(sym))
+            && !self
+                .null_type_value_bindings
+                .contains(self.interner.resolve(sym))
             && !matches!(
                 self.peek_at(1).kind,
                 TokenKind::LParen | TokenKind::Dot | TokenKind::LBrace | TokenKind::LtAscii

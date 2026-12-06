@@ -618,7 +618,7 @@ help = "แทนที่ `{char}` ด้วยการสะกดมาต�
 
 [diagnostics.E0080]
 message = "พบอักขระที่ไม่คาดคิด: `{char}`"
-help = "หากเป็นข้อความ ให้ใส่ไว้ในลิเทอรัลสตริง; มิฉะนั้นให้ลบออกหรือใช้การสะกดแบบ Faber ที่ต้องการ"
+help = "{?keyword|เขียน `|` แทนตัวดำเนินการ ASCII; |}หากเป็นข้อความ ให้ใส่ไว้ในลิเทอรัลสตริง; มิฉะนั้นให้ลบออกหรือใช้การสะกดแบบ Faber ที่ต้องการ"
 
 [diagnostics.E0081]
 message = "คอมเมนต์บล็อก `/* */` แบบ C ไม่ถูกต้องใน Faber"
@@ -8351,3 +8351,7 @@ help = "use a source and destination from the same family"
 [diagnostics.E1857]
 message = "shaped conversion shapes differ or cannot be proven equal"
 help = "use a source and destination with the same shape"
+
+[diagnostics.E1858]
+message = "ไม่สามารถรวม `{keyword}` ในการประกาศ"
+help = "อย่ารวม `{keyword}`; เขียน `{writable} T x` สำหรับการประกาศที่แก้ไขได้"

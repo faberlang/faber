@@ -2037,6 +2037,7 @@ define_diagnostic_registry! {
     (ShapedConversionOperandInvalid, "E1855", Error),
     (ShapedConversionFamilyMismatch, "E1856", Error),
     (ShapedConversionShapeMismatch, "E1857", Error),
+    (CombinedBindingIntroducers, "E1858", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

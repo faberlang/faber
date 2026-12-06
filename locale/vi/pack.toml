@@ -618,7 +618,7 @@ help = "hãy thay `{char}` bằng cách viết chuẩn `{suggestion}`"
 
 [diagnostics.E0080]
 message = "ký tự không mong đợi: {char}"
-help = "nếu đây là văn bản, hãy đặt nó vào trong một literal chuỗi; nếu không hãy xóa bỏ hoặc dùng cách viết đúng của Faber"
+help = "{?keyword|viết `|` thay cho toán tử ASCII; |}nếu đây là văn bản, hãy đặt nó vào trong một literal chuỗi; nếu không hãy xóa bỏ hoặc dùng cách viết đúng của Faber"
 
 [diagnostics.E0081]
 message = "chú thích khối kiểu C `/* */` không hợp lệ trong Faber"
@@ -8351,3 +8351,7 @@ help = "use a source and destination from the same family"
 [diagnostics.E1857]
 message = "shaped conversion shapes differ or cannot be proven equal"
 help = "use a source and destination with the same shape"
+
+[diagnostics.E1858]
+message = "không thể kết hợp `{keyword}` trong khai báo"
+help = "không kết hợp `{keyword}`; viết `{writable} T x` cho khai báo có thể thay đổi"

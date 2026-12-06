@@ -284,7 +284,7 @@ pub struct Parser {
     /// that binding: keywords are contextual and a binding may shadow them.
     /// Monotone over the file; `nihil` in an earlier, unrelated scope is not
     /// distinguished from the declared name.
-    nihil_value_bound: bool,
+    null_type_value_bindings: HashSet<String>,
     #[cfg(test)]
     test_deprecation_override: Option<radix_diagnostics::DeprecationSpec>,
 }
@@ -545,7 +545,7 @@ impl Parser {
             budget_exhausted: false,
             budget_diagnostic: None,
             conditionals: Vec::new(),
-            nihil_value_bound: false,
+            null_type_value_bindings: HashSet::new(),
             #[cfg(test)]
             test_deprecation_override: None,
         };
@@ -2529,15 +2529,48 @@ impl Parser {
         }
     }
 
-    /// Record a value binding or parameter name so a later bare `nihil` read
-    /// resolves to it instead of the retired null spelling.
+    /// Whether the current word opens a contextual `via V` policy generic parameter.
+    ///
+    /// A lone `<via>` or `<via = T>` / `<via implet C>` keeps `via` as an ordinary type
+    /// parameter name; any other token after `via` enters policy-parameter parsing so
+    /// `<via V>` succeeds and malformed `<via 123>` diagnoses cleanly.
+    fn starts_policy_generic_param(&self) -> bool {
+        self.check_keyword_ident(TokenKind::Via)
+            && !matches!(
+                self.peek_at(1).kind,
+                TokenKind::Comma | TokenKind::GtAscii | TokenKind::Eq
+            )
+            && !matches!(
+                self.keyword_ident_at(1),
+                Some(TokenKind::Implet | TokenKind::Vel)
+            )
+    }
+
+    /// Whether `spelling` names the null *type* on the active surface.
+    ///
+    /// Both the canonical Latin `nihil` and the active reader's own type row
+    /// (`none` under `en`) count, so a bare `none` in value position reaches
+    /// the null-value hint instead of a type-in-value-position error.
+    fn is_null_type_surface(&self, spelling: &str) -> bool {
+        let is_null_type = |word: &str| {
+            radix_types::BuiltinTypeHead::from_canonical_name(word)
+                == Some(radix_types::BuiltinTypeHead::Primitive(
+                    radix_types::Primitive::None,
+                ))
+        };
+        is_null_type(spelling)
+            || self
+                .reader_type_latin_keys
+                .get(spelling)
+                .is_some_and(|key| is_null_type(key))
+    }
+
+    /// Record null-type surface names so later reads resolve to the binding
+    /// instead of the retired null spelling.
     fn note_value_binding(&mut self, ident: &Ident) {
-        if radix_types::BuiltinTypeHead::from_canonical_name(self.interner.resolve(ident.name))
-            == Some(radix_types::BuiltinTypeHead::Primitive(
-                radix_types::Primitive::None,
-            ))
-        {
-            self.nihil_value_bound = true;
+        let spelling = self.interner.resolve(ident.name);
+        if self.is_null_type_surface(spelling) {
+            self.null_type_value_bindings.insert(spelling.to_owned());
         }
     }
 

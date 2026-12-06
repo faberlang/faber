@@ -618,7 +618,7 @@ help = "استبدل `{char}` بالكتابة القياسية `{suggestion}`"
 
 [diagnostics.E0080]
 message = "محرف غير متوقع: `{char}`"
-help = "إن كان نصًا فضعه في حرفية سلسلة نصية؛ وإلا فأزله أو استخدم تهجئة Faber المقصودة"
+help = "{?keyword|اكتب `|` للمؤثر ASCII؛ |}إن كان نصًا فضعه في حرفية سلسلة نصية؛ وإلا فأزله أو استخدم تهجئة Faber المقصودة"
 
 [diagnostics.E0081]
 message = "التعليقات الكتلية `/* */` بنمط C غير صالحة في Faber"
@@ -8351,3 +8351,7 @@ help = "use a source and destination from the same family"
 [diagnostics.E1857]
 message = "shaped conversion shapes differ or cannot be proven equal"
 help = "use a source and destination with the same shape"
+
+[diagnostics.E1858]
+message = "لا يمكن الجمع بين `{keyword}` في تصريح"
+help = "لا تجمع بين `{keyword}`؛ اكتب `{writable} T x` لتصريح قابل للكتابة"

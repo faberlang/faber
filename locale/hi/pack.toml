@@ -618,7 +618,7 @@ help = "`{char}` को मानक वर्तनी `{suggestion}` से �
 
 [diagnostics.E0080]
 message = "अनपेक्षित वर्ण: `{char}`"
-help = "यदि यह text है तो इसे string literal में रखें; अन्यथा इसे हटाएं या अपेक्षित Faber वर्तनी का उपयोग करें"
+help = "{?keyword|ASCII ऑपरेटर के लिए `|` लिखें; |}यदि यह text है तो इसे string literal में रखें; अन्यथा इसे हटाएं या अपेक्षित Faber वर्तनी का उपयोग करें"
 
 [diagnostics.E0081]
 message = "C-style `/* */` block comments Faber में मान्य नहीं हैं"
@@ -8351,3 +8351,7 @@ help = "use a source and destination from the same family"
 [diagnostics.E1857]
 message = "shaped conversion shapes differ or cannot be proven equal"
 help = "use a source and destination with the same shape"
+
+[diagnostics.E1858]
+message = "घोषणा में `{keyword}` को जोड़ा नहीं जा सकता"
+help = "`{keyword}` को न जोड़ें; परिवर्तनीय घोषणा के लिए `{writable} T x` लिखें"

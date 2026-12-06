@@ -1394,3 +1394,25 @@ fn snippet_isolation_depends_on_output_destination() {
         assert_eq!(expanded.matches('\u{2069}').count(), usize::from(interactive));
     }
 }
+
+#[test]
+fn en_combined_binding_introducers_render_declaration_guidance() {
+    let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).expect("English pack");
+    let source = "fn f() { let mut bool loud ← false }";
+    let parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    let error = parsed
+        .errors
+        .iter()
+        .find(|err| err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::CombinedBindingIntroducers))
+        .expect("combined declaration diagnostic");
+    let diagnostic = crate::diagnostics::from_parse_error("input.fab", source, error);
+    let help = pack
+        .render_diagnostic_text(&diagnostic)
+        .expect("render")
+        .expect("template")
+        .help
+        .expect("help");
+    assert!(help.contains("do not combine `let mut`"), "{help}");
+    assert!(help.contains("`mut T x`"), "{help}");
+    assert!(!help.contains("iteration"), "{help}");
+}

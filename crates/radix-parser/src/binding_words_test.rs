@@ -535,3 +535,29 @@ fn a_retired_field_word_followed_by_a_modifier_is_a_repeat() {
         );
     }
 }
+
+#[test]
+fn en_let_mut_names_the_paired_introducers_and_keeps_the_writable_reading() {
+    let result = parse_en(&body("let mut bool loud ← false"));
+    assert_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::CombinedBindingIntroducers,
+        "let mut",
+        None,
+    );
+    let error = result
+        .errors
+        .iter()
+        .find(|error| {
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::CombinedBindingIntroducers)
+        })
+        .unwrap();
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "writable" && arg.value == "mut")
+    );
+    let local = first_local(&result);
+    assert_eq!(local.mutability, Mutability::Mutable);
+}

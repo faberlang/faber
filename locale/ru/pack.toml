@@ -800,7 +800,7 @@ help = "замените `{char}` на каноническое написани
 
 [diagnostics.E0080]
 message = "неожиданный символ: {char}"
-help = "если это текст, заключите его в строковый литерал; иначе удалите символ или используйте корректное написание Faber"
+help = "{?keyword|для оператора ASCII пишите `|`; |}если это текст, заключите его в строковый литерал; иначе удалите символ или используйте корректное написание Faber"
 
 [diagnostics.E0081]
 message = "блочные комментарии `/* */` в стиле C недопустимы в Faber"
@@ -8316,3 +8316,7 @@ help = "use a source and destination from the same family"
 [diagnostics.E1857]
 message = "shaped conversion shapes differ or cannot be proven equal"
 help = "use a source and destination with the same shape"
+
+[diagnostics.E1858]
+message = "в объявлении нельзя сочетать `{keyword}`"
+help = "не сочетайте `{keyword}`; пишите `{writable} T x` для изменяемого объявления"

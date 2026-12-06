@@ -3187,3 +3187,75 @@ fn square_comparison_glyphs_lex_without_error() {
         ]
     );
 }
+
+/// English-style surface: declares the `and` spelling for the `et` identity.
+struct EnLogicalSurfacePack;
+
+impl KeywordPack for EnLogicalSurfacePack {
+    fn pack_id(&self) -> &'static str {
+        "en-logical-test"
+    }
+
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        (text == "and").then_some("et")
+    }
+
+    fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
+        (latin_key == "et").then_some("and")
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn ascii_logical_and_reports_once_and_recovers_as_the_conjunction_word() {
+    let result = lex_with_locale_pack("a && b", &EnLogicalSurfacePack);
+    let errors: Vec<_> = result
+        .errors
+        .iter()
+        .filter(|err| {
+            err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnexpectedCharacter)
+        })
+        .collect();
+    assert_eq!(
+        errors.len(),
+        1,
+        "one diagnostic for `&&`: {:?}",
+        result.errors
+    );
+    let error = errors[0];
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "char" && arg.value == "&&"),
+        "the diagnostic must name the operator: {:?}",
+        error.args
+    );
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "keyword" && arg.value == "et"),
+        "the diagnostic must name the `et` identity: {:?}",
+        error.args
+    );
+    assert_eq!(
+        result.reader_keyword_latin_keys.get("and"),
+        Some(&"et".to_owned()),
+        "recovery reads the reader's conjunction word"
+    );
+    let kinds: Vec<_> = result
+        .tokens
+        .iter()
+        .map(|token| token.kind.clone())
+        .collect();
+    assert_eq!(kinds.len(), 4, "{kinds:?}");
+    assert!(matches!(kinds[1], TokenKind::Ident(_)), "{kinds:?}");
+}

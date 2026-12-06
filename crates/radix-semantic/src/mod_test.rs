@@ -1108,3 +1108,22 @@ fn empty_explicit_range_reduction_refuses_plain_cell() {
         fixture.result.diagnostics
     );
 }
+
+#[test]
+fn en_print_call_hints_the_console_namespace_or_a_bound_value() {
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let fixture = crate::test_support::analyze_source_with_config("incipit { print(1) }", config);
+    assert!(
+        fixture
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WriteCallee)),
+        "`print(1)` under `en` must report E0508: {:?}",
+        fixture.result.diagnostics
+    );
+}

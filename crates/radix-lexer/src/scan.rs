@@ -783,6 +783,29 @@ impl<'a> Lexer<'a> {
             'π' => return self.emit_token(TokenKind::MathAtom(crate::MathAtom::Pi), start),
             c if is_ident_start(c) => return self.scan_identifier(start),
             c => {
+                // `&&` is the mainstream logical AND. Report it once at the
+                // operator, pointing at the locale's `et` word, and recover as
+                // that word so the operand and body still parse.
+                if c == '&' && self.cursor.peek() == Some('&') {
+                    self.cursor.advance();
+                    let span = Span::new(start, self.cursor.pos());
+                    let word = self
+                        .reader_keyword_surfaces
+                        .get("et")
+                        .cloned()
+                        .unwrap_or_else(|| "et".to_owned());
+                    self.emit_error_with_args(
+                        DiagnosticId::UnexpectedCharacter,
+                        LexErrorKind::CharacterUnexpected,
+                        start,
+                        vec![
+                            DiagnosticArg::new("char", "&&"),
+                            DiagnosticArg::new("keyword", "et"),
+                        ],
+                    );
+                    let kind = self.keyword_or_ident(&word, span);
+                    return self.emit_token(kind, start);
+                }
                 if let Some(kind) = self.scan_operator(c) {
                     kind
                 } else if let Some(suggestion) = homoglyph_suggestion(c) {

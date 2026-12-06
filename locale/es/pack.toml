@@ -800,7 +800,7 @@ help = "reemplaza `{char}` por la grafía canónica `{suggestion}`"
 
 [diagnostics.E0080]
 message = "carácter inesperado: {char}"
-help = "si es texto, ponlo en un literal de cadena; de lo contrario elimínalo o usa la grafía prevista de Faber"
+help = "{?keyword|escribe `|` para el operador ASCII; |}si es texto, ponlo en un literal de cadena; de lo contrario elimínalo o usa la grafía prevista de Faber"
 
 [diagnostics.E0081]
 message = "los comentarios de bloque estilo C `/* */` no son válidos en Faber"
@@ -8316,3 +8316,7 @@ help = "use a source and destination from the same family"
 [diagnostics.E1857]
 message = "shaped conversion shapes differ or cannot be proven equal"
 help = "use a source and destination with the same shape"
+
+[diagnostics.E1858]
+message = "no se puede combinar `{keyword}` en una declaración"
+help = "no combines `{keyword}`; escribe `{writable} T x` para una declaración modificable"

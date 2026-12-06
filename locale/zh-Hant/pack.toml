@@ -618,7 +618,7 @@ help = "請將 `{char}` 替換為標準拼法 `{suggestion}`"
 
 [diagnostics.E0080]
 message = "未預期的字元：{char}"
-help = "若為文字內容，請放入字串字面值中；否則請移除它或使用預期的 Faber 拼法"
+help = "{?keyword|ASCII 運算子請使用 `|`；|}若為文字內容，請放入字串字面值中；否則請移除它或使用預期的 Faber 拼法"
 
 [diagnostics.E0081]
 message = "Faber 不支援 C 風格的 `/* */` 區塊註解"
@@ -8351,3 +8351,7 @@ help = "use a source and destination from the same family"
 [diagnostics.E1857]
 message = "shaped conversion shapes differ or cannot be proven equal"
 help = "use a source and destination with the same shape"
+
+[diagnostics.E1858]
+message = "宣告中不能組合 `{keyword}`"
+help = "不要組合 `{keyword}`；可寫宣告請使用 `{writable} T x`"
