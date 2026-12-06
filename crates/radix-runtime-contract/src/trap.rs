@@ -499,6 +499,9 @@ pub mod text {
         format!("channel route {route} before runner provider runtime")
     }
 
+    /// A send tried to append an item after its outbound view was finished.
+    pub const SERMO_SEND_HALF_CLOSED: &str = "send half-stream is closed";
+
     /// A flush of a conversation's outbound view after that view's finish closed it.
     /// The same words the MIR runner's flush failure carries, so both routes read alike.
     pub const SERMO_FLUSH_AFTER_CLOSED_SEND_HALF: &str = "channel flush after closed send half";

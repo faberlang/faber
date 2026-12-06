@@ -130,6 +130,7 @@ fn remaining_runtime_traps_use_english_words() {
         "value variant is outside kernel value bridge"
     );
     assert_eq!(text::MAP_KEY_NOT_TEXTUS_VALOR, "map key is not text value");
+    assert_eq!(text::SERMO_SEND_HALF_CLOSED, "send half-stream is closed");
     assert_eq!(
         text::SERMO_FLUSH_AFTER_CLOSED_SEND_HALF,
         "channel flush after closed send half"

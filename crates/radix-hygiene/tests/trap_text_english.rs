@@ -1125,6 +1125,7 @@ const PAREN_TRAP_CALLEES: &[&str] = &[
     "trap_form::fail(",
     "trap_form::fail_raw(",
     "trap_form::conversion_fail(",
+    "TrapKind::Other(",
     "raise_conversion(",
     "trap_form::abort(",
     "trap_form::abort_raw(",
@@ -1656,6 +1657,14 @@ fn python_decimal_template_hits(
 }
 
 const TRAP_LABEL_FILES: &[(&str, &str)] = &[
+    (
+        "crates/radix-hir-ts/src/expr/collection.rs",
+        "fn list_lift_operation(",
+    ),
+    (
+        "crates/radix-mir-clif/src/lower/lift.rs",
+        "fn mismatch_operation(",
+    ),
     ("crates/radix-mir-sexp/src/value.rs", "fn label("),
     ("crates/radix-mir-sexp/src/value_carrier.rs", "fn label("),
     (
@@ -1719,6 +1728,11 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
         "non",
     ),
     // crates/radix-hir-fortran/src/helpers.rs
+    (
+        "crates/radix-hir-fortran/src/helpers.rs",
+        "if (i < 0_wk) call faber_fail('expected non-negative integer index')\n        if (i >= int(size(a), wk)) call faber_fail('array index out of bounds')",
+        "non",
+    ),
     (
         "crates/radix-hir-fortran/src/helpers.rs",
         "\n    ! A store into a sized integer slot: the value must lie in [lo, hi].\n    function faber_fit(x, lo, hi, name) result(r)\n        integer(wk), intent(in) :: x\n        integer(int64), intent(in) :: lo, hi\n        character(len=*), intent(in) :: name\n        integer(int64) :: r\n        character(len=48) :: shown\n        if (x < int(lo, wk) .or. x > int(hi, wk)) then\n            write(shown, '(I0)') x\n            call faber_fail(trim(shown)//' does not fit in `'//name//'`')\n        end if\n        r = int(x, int64)\n    end function faber_fit\n",
@@ -2925,6 +2939,10 @@ fn planted_single_word_and_multiline_trap_arguments_are_detected() {
             Language::Rust,
         ),
         (r#"ctx.write_failure("numerus");"#, Language::Rust),
+        (
+            r#"trap_form::kind(TrapKind::Other("numerus"))"#,
+            Language::Rust,
+        ),
         (r#"fail_with(Fault::Broken, "numerus")"#, Language::Rust),
         (r#"(error "numerus" 1)"#, Language::Rust),
     ] {
@@ -3164,6 +3182,24 @@ fn planted_trap_label_is_detected() {
     );
     let english = r#"fn label(self) -> &'static str { match self { Self::Number => "integer" } }"#;
     assert!(trap_label_hits(english, "fn label(", &core, &functions).is_empty());
+
+    for name in ["list_lift_operation", "mismatch_operation"] {
+        let operation = format!("fn {name}() -> &'static str {{ \"itera\" }}");
+        let declaration = format!("fn {name}(");
+        assert_eq!(
+            hit_words(trap_label_hits(&operation, &declaration, &core, &functions)),
+            ["itera"],
+        );
+        assert!(
+            trap_label_hits(
+                &operation.replace("itera", "add"),
+                &declaration,
+                &core,
+                &functions
+            )
+            .is_empty()
+        );
+    }
 
     let flat_tensor = "fn flat_tensor_conversion(";
     let wasm = r#"fn flat_tensor_conversion() { let source_label = "itera"; }"#;

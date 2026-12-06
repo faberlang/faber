@@ -34,6 +34,8 @@ mod bounded_trap_text_test;
 mod byte_vector_trap_test;
 mod c_binder_conversion_test;
 mod c_discard_binding_test;
+#[cfg(feature = "hir-rust")]
+mod channel_half_stream_test;
 #[cfg(feature = "hir-ts")]
 mod channel_integer_test;
 mod conversio_assign_backend_test;

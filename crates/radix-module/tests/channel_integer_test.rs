@@ -48,8 +48,14 @@ main {
     assert!(output.code.contains("128, dup.duplicate, true"), "{}", output.code);
     assert!(output.code.contains("l_source, dup.duplicate, true"), "{}", output.code);
     assert!(output.code.contains("\"256\", dup.duplicate)"), "{}", output.code);
-    assert!(output.code.contains(".materializeInteger(-128n, 127n, 42)"), "{}", output.code);
-    assert!(output.code.contains(".materializeInteger(0n, 255n, 7)"), "{}", output.code);
+    assert!(
+        output
+            .code
+            .contains(".materializeInteger(-128n, 127n, 42))"),
+        "{}",
+        output.code
+    );
+    assert!(output.code.contains(".materializeInteger(0n, 255n, 7))"), "{}", output.code);
     assert!(
         output
             .code
@@ -74,6 +80,8 @@ fn channel_integer_corpus_narrowing_emits_checked_materialization() {
 }
 
 const FLOAT_REPLY_TRAP: &str = include_str!("../../../corpus/behavior/ad-serve/integral-float-reply-trap/main.fab");
+const OPTIONAL_FLOAT_REPLY_TRAP: &str =
+    include_str!("../../../corpus/behavior/ad-serve/optional-float-reply-trap/main.fab");
 const FLOAT_REPLY_RECOVERY: &str =
     include_str!("../../../corpus/behavior/ad-serve/integral-float-reply-recovery/main.fab");
 
@@ -87,7 +95,11 @@ fn channel_integer_cursor_reply_source(source: &str) -> String {
 #[test]
 fn channel_integer_typescript_marks_typed_float_replies() {
     let cursor = channel_integer_cursor_reply_source(FLOAT_REPLY_RECOVERY);
-    for (source, kind) in [(FLOAT_REPLY_TRAP, "sync"), (cursor.as_str(), "cursor")] {
+    for (source, kind) in [
+        (FLOAT_REPLY_TRAP, "sync"),
+        (OPTIONAL_FLOAT_REPLY_TRAP, "sync"),
+        (cursor.as_str(), "cursor"),
+    ] {
         let result = radix_module::program::compile_cli_source(
             "channel-float-reply.fab",
             source,
@@ -96,6 +108,13 @@ fn channel_integer_typescript_marks_typed_float_replies() {
         let Some(radix_module::Output::TypeScript(output)) = result.output else {
             panic!("TypeScript compilation failed: {:?}", result.diagnostics);
         };
+        assert!(
+            output
+                .code
+                .contains("return Number(p_source.materializeInteger(-128n, 127n"),
+            "{}",
+            output.code
+        );
         assert!(
             output
                 .code
@@ -191,11 +210,17 @@ fn channel_integer_float_opener_compiles_to_clif() {
 #[ignore = "toolchain test: spawns node; run with scripta/toolchain-tests"]
 fn channel_integer_typescript_traps_and_recovers() {
     let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../runtime/typescript/index.ts")
+        .join("../../runtime/typescript")
         .canonicalize()
         .expect("TypeScript runtime");
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/channel-integer-test");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = tempfile::tempdir().expect("TypeScript project");
+    // Resolve the same package and subpath imports as a normal emitted program.
+    let modules = dir.path().join("node_modules/@faber");
+    std::fs::create_dir_all(&modules).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&runtime, modules.join("runtime")).expect("link TypeScript runtime");
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&runtime, modules.join("runtime")).expect("link TypeScript runtime");
     let cases = [
         (
             "i8",
@@ -282,6 +307,14 @@ fn channel_integer_typescript_traps_and_recovers() {
     let trap = "error: float to integer conversion out of range\n";
     let route_cases = [
         (FLOAT_REPLY_TRAP.to_owned(), 65, "", trap),
+        (OPTIONAL_FLOAT_REPLY_TRAP.to_owned(), 65, "", trap),
+        (
+            OPTIONAL_FLOAT_REPLY_TRAP.replace("source ↦ i8", "source ↦ i8 ⊥ 42"),
+            0,
+            "42\n",
+            "",
+        ),
+        (OPTIONAL_FLOAT_REPLY_TRAP.replace("(128)", "(127)"), 0, "127\n", ""),
         (channel_integer_dynamic_reply_trap_source(), 65, "", trap),
         (FLOAT_REPLY_RECOVERY.to_owned(), 0, "42\n127\n300\n", ""),
         (channel_integer_cursor_reply_source(FLOAT_REPLY_TRAP), 65, "", trap),
@@ -301,11 +334,8 @@ fn channel_integer_typescript_traps_and_recovers() {
         let Some(radix_module::Output::TypeScript(output)) = result.output else {
             panic!("TypeScript compilation failed: {:?}", result.diagnostics);
         };
-        let code = output
-            .code
-            .replace("\"@faber/runtime\"", &format!("\"file://{}\"", runtime.display()));
-        let file = dir.join(format!("{}-{index}.ts", std::process::id()));
-        std::fs::write(&file, code).unwrap();
+        let file = dir.path().join(format!("case-{index}.ts"));
+        std::fs::write(&file, output.code).unwrap();
         let output = std::process::Command::new("node")
             .arg(&file)
             .output()
@@ -314,11 +344,11 @@ fn channel_integer_typescript_traps_and_recovers() {
         assert_eq!(
             output.status.code(),
             Some(status),
-            "{}",
+            "case {index}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(String::from_utf8_lossy(&output.stdout), stdout);
-        assert_eq!(String::from_utf8_lossy(&output.stderr), stderr);
+        assert_eq!(String::from_utf8_lossy(&output.stdout), stdout, "case {index}");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), stderr, "case {index}");
     }
 }
 

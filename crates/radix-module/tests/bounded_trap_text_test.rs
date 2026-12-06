@@ -88,6 +88,31 @@ fn bounded_trap_text_typescript_ascii() {
     assert!(code.contains("ascii to bounded ascii conversion failed"), "{code}");
 }
 
+#[cfg(feature = "hir-ts")]
+#[test]
+fn bounded_trap_text_typescript_ascii_pack() {
+    let code = emit(
+        include_str!("../../../corpus/behavior/conversio-error-sites/ascii-pack-width-trap/main.fab"),
+        Target::HirTypeScript,
+    );
+    for (guard, message) in [
+        ("if (n < 0)", "ascii packing cannot use a negative source"),
+        ("if (s.length > 2)", "ascii packing exceeds the available width"),
+    ] {
+        assert!(
+            code.contains(&format!("{guard} {{ throw __faberRaise(\"{message}\",70,false);")),
+            "{code}"
+        );
+    }
+    let code = emit(
+        include_str!("../../../corpus/behavior/conversio-error-sites/ascii-pack-recovery/main.fab"),
+        Target::HirTypeScript,
+    );
+    for guard in ["if (n < 0)", "if (s.length > 2)"] {
+        assert!(code.contains(&format!("{guard} {{ return l_fallback;")), "{code}");
+    }
+}
+
 #[cfg(feature = "hir-swift")]
 #[test]
 fn bounded_trap_text_swift_bytes() {
@@ -95,6 +120,22 @@ fn bounded_trap_text_swift_bytes() {
     assert!(code.contains("list<b8> to bounded list<b8> conversion failed"), "{code}");
     let code = emit(LIST, Target::HirSwift);
     assert!(code.contains("list to bounded list conversion failed"), "{code}");
+}
+
+#[cfg(feature = "hir-swift")]
+#[test]
+fn bounded_trap_text_swift_text_index() {
+    for fixture in [
+        include_str!("../../../corpus/behavior/exit-status/a-text-index-past-the-end-exits-seventy/main.fab"),
+        include_str!("../../../corpus/reference/type/textus/index-death-negative.fab"),
+    ] {
+        let code = emit(fixture, Target::HirSwift);
+        assert!(
+            code.contains(r#"faberFail("expected non-negative integer index", 70)"#),
+            "{code}"
+        );
+        assert!(code.contains(r#"faberFail("text index out of bounds", 70)"#), "{code}");
+    }
 }
 
 #[cfg(feature = "mir-clif")]
