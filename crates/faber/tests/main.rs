@@ -95,3 +95,4 @@ mod verify_library_cli_test;
 
 #[cfg(feature = "mir-clif")]
 mod wide_index_pipeline;
+mod wide_shift_corpus_test;
