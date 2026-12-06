@@ -1569,6 +1569,7 @@ fn generate_go_from_analyzed(
     r#gen.set_library_registry(analysis.libraries());
     r#gen.set_imported_constants(go_imported_constants(analysis, hir));
     r#gen.set_console_sinks(go_console_sinks(analysis, hir));
+    r#gen.set_console_writes(go_console_writes(analysis, hir));
     r#gen.set_imported_selective_bindings(go_selective_import_bindings(analysis, hir));
     r#gen.set_imported_generators(go_imported_generators(analysis, hir));
     if hir.entry.is_some() {
@@ -1731,6 +1732,74 @@ fn go_imported_constants(
         }
     }
     let mut reads = Reads { analysis, found: handroll::FxHashMap::default() };
+    crate::hir::visit::walk_program(&mut reads, hir);
+    reads.found
+}
+
+/// Resolve console writes by library identity and signature, not their spelling alone.
+#[cfg(feature = "hir-go")]
+fn go_console_writes(
+    analysis: &dyn CodegenAnalysis,
+    hir: &HirModule,
+) -> handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), go::StdioWriteShim> {
+    use crate::hir::{HirExpressionKind, HirItemKind, visit::HirVisitor};
+    struct Reads<'a> {
+        analysis: &'a dyn CodegenAnalysis,
+        hir: &'a HirModule,
+        found: handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), go::StdioWriteShim>,
+    }
+    impl Reads<'_> {
+        fn note(&mut self, receiver: &crate::hir::HirExpression, member: crate::lexer::Symbol) {
+            let HirExpressionKind::Path(module) = receiver.kind else {
+                return;
+            };
+            let resolver = self.analysis.resolver();
+            let Some(namespace) = resolver.get_symbol(module) else {
+                return;
+            };
+            if namespace.kind != crate::semantic::SymbolKind::Module {
+                return;
+            }
+            let Some(path) = self.hir.items.iter().find_map(|item| {
+                let HirItemKind::Import(import) = &item.kind else {
+                    return None;
+                };
+                (!import.selective && import.items.iter().any(|entry| entry.def_id == module)).then_some(import.path)
+            }) else {
+                return;
+            };
+            if !is_console_module(
+                self.analysis.interner().resolve(path),
+                resolver.namespace_file_identity(namespace.name),
+            ) {
+                return;
+            }
+            let canonical = resolver.imported_export_canonical_name(namespace.name, member);
+            let shim = match self.analysis.interner().resolve(canonical) {
+                "print" | "write_line" => go::StdioWriteShim::Line,
+                "write_partial" => go::StdioWriteShim::Partial,
+                "write_bytes" => go::StdioWriteShim::Bytes,
+                _ => return,
+            };
+            if resolver
+                .namespace_file_function_canonical(namespace.name, member)
+                .is_some_and(|sig| stdio_write_sig_matches(self.analysis.types(), sig, shim))
+            {
+                self.found.insert((module, member), shim);
+            }
+        }
+    }
+    impl HirVisitor for Reads<'_> {
+        fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Field(receiver, member) => self.note(receiver, *member),
+                HirExpressionKind::MethodCall(receiver, member, ..) => self.note(receiver, *member),
+                _ => {}
+            }
+            crate::hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut reads = Reads { analysis, hir, found: handroll::FxHashMap::default() };
     crate::hir::visit::walk_program(&mut reads, hir);
     reads.found
 }
