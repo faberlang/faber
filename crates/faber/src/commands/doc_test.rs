@@ -489,3 +489,40 @@ fn norma_index_prefers_region_documentation_over_file_header() {
         Some("Actual module documentation.")
     );
 }
+
+#[cfg(unix)] // Colons cannot occur in Windows file names.
+#[test]
+fn norma_index_uses_resolved_module_when_specifier_is_a_local_file() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("norma/src");
+    std::fs::create_dir_all(&root).unwrap();
+    let local = tempfile::Builder::new()
+        .prefix("norma:collision_")
+        .tempfile_in(".")
+        .unwrap();
+    let name = local
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .strip_prefix("norma:")
+        .unwrap();
+    std::fs::write(
+        root.join(format!("{name}.fab")),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n# Resolved documentation.\nmodule custom\n",
+    )
+    .unwrap();
+    std::fs::write(
+        local.path(),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n# Unrelated documentation.\nmodule custom\n",
+    )
+    .unwrap();
+    let config =
+        radix::module::driver::Config::default().with_library_home(home.path().to_path_buf());
+    let entries = super::norma_index(&config).unwrap();
+    assert_eq!(
+        entries[0].summary.as_deref(),
+        Some("Resolved documentation.")
+    );
+}

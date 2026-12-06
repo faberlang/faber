@@ -439,7 +439,7 @@ fn norma_index(
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .map(str::to_owned);
-        let summary = document_input_with_config(Path::new(&specifier), config)
+        let summary = document_input_with_config(&module.interface_path, config)
             .ok()
             .and_then(|(files, _)| files.into_iter().next())
             .and_then(|file| file.module)
