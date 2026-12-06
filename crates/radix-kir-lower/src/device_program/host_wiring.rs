@@ -25,9 +25,10 @@
 //! analysis state, and performs no I/O. Unknown facts withhold strict joins rather than guessing.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use super::error::CycleHostCall;
-use super::loop_carry::{CallOrder, CallSite, call_order};
+use super::loop_carry::{CallOrder, CallSite, LinearLoop, analyze_calls};
 use radix_hir::DefId;
 use radix_lexer::Span;
 use radix_mir::visit::{MirVisitor, walk_callee, walk_operand, walk_stmt, walk_value};
@@ -137,6 +138,43 @@ pub(super) struct HostWiring {
     /// The first host call of each directly called kernel in function/block/statement vector order,
     /// including unreachable statements. Used only as context for dependency-cycle diagnostics.
     first_calls: BTreeMap<MirFunctionId, FirstHostCall>,
+    pub(super) loops: Vec<HostLoop>,
+    reachable_calls: BTreeMap<MirFunctionId, Vec<LoopCall>>,
+    temp_homes: BTreeMap<MirFunctionId, BTreeMap<MirTempId, MirLocalId>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct HostLoop {
+    pub(super) caller: MirFunctionId,
+    pub(super) header: radix_mir::MirBlockId,
+    pub(super) calls: Vec<LoopCall>,
+    /// Positions of the repeating calls; other calls are entry and exit occurrences.
+    pub(super) iteration: Range<usize>,
+    /// Storage touched by an operation that is not one of the modeled calls.
+    pub(super) unmodeled: BTreeSet<HostValue>,
+    /// Outside the iteration, a host access before the first device use or after the
+    /// last one does not intervene in the traced generations.
+    pub(super) boundary_uses: Vec<(usize, HostValue)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LoopCall {
+    pub(super) kernel: MirFunctionId,
+    pub(super) block: radix_mir::MirBlockId,
+    pub(super) statement: usize,
+    pub(super) single_visit: bool,
+    args: Vec<Option<HostValue>>,
+    result: Option<HostValue>,
+    moved_from: Option<HostValue>,
+}
+
+impl LoopCall {
+    pub(super) fn value(&self, key: SlotKey) -> Option<HostValue> {
+        match key {
+            SlotKey::Param(position) => self.args.get(position as usize).copied().flatten(),
+            SlotKey::Result => self.result,
+        }
+    }
 }
 
 /// One recorded host call before entry-file provenance has been supplied.
@@ -152,6 +190,58 @@ pub(super) struct FirstHostCall {
 }
 
 impl HostWiring {
+    /// Other direct uses of the declarations shared by this trace. An opaque use has no
+    /// call-site binding to preserve, so the declarations must stay in the legacy graph.
+    pub(super) fn other_calls<'a>(
+        &'a self,
+        loop_: &HostLoop,
+    ) -> Option<impl Iterator<Item = (MirFunctionId, &'a LoopCall)>> {
+        let kernels: BTreeSet<_> = loop_.calls.iter().map(|call| call.kernel).collect();
+        if !kernels.is_disjoint(&self.opaque) {
+            return None;
+        }
+        let caller = loop_.caller;
+        let sites: BTreeSet<_> = loop_
+            .calls
+            .iter()
+            .map(|call| (call.block, call.statement))
+            .collect();
+        Some(
+            self.reachable_calls
+                .iter()
+                .flat_map(|(&owner, calls)| calls.iter().map(move |call| (owner, call)))
+                .filter(move |(owner, call)| {
+                    kernels.contains(&call.kernel)
+                        && (*owner != caller || !sites.contains(&(call.block, call.statement)))
+                }),
+        )
+    }
+
+    /// Use legacy temp homes only to detect potential sharing with an unmodeled trace,
+    /// never to pick which generation a read sees within the trace.
+    pub(super) fn canonical_storage(&self, value: HostValue) -> HostValue {
+        if let HostBase::Temp(temp) = value.base
+            && let Some(&local) = self
+                .temp_homes
+                .get(&value.function)
+                .and_then(|homes| homes.get(&temp))
+        {
+            return HostValue {
+                base: HostBase::Local(local),
+                ..value
+            };
+        }
+        value
+    }
+
+    pub(super) fn used_by_other_kernels(&self, loop_: &HostLoop, value: HostValue) -> bool {
+        let value = self.canonical_storage(value);
+        self.slots.iter().any(|(slot, sites)| {
+            sites.values.contains(&value)
+                && !loop_.calls.iter().any(|call| call.kernel == slot.kernel)
+        })
+    }
+
     /// The recorded sites of `slot`, including known values and any unknown marker.
     /// `None` means no direct call recorded the slot, not that an opaque reference is absent.
     #[cfg(test)]
@@ -429,9 +519,32 @@ pub(super) fn collect_host_wiring(
         collector.temp_homes = temp_homes(function);
         collector.visit_function(function);
         let sites = collector.call_sites(function);
-        let order = call_order(function, &sites);
-        if !order.before.is_empty() || !order.reaches.is_empty() {
-            collector.wiring.orders.insert(function.id, order);
+        let analysis = analyze_calls(function, &sites);
+        if !analysis.order.before.is_empty() || !analysis.order.reaches.is_empty() {
+            collector.wiring.orders.insert(function.id, analysis.order);
+        }
+        let calls: Vec<_> = analysis
+            .reachable
+            .iter()
+            .filter_map(|site| {
+                loop_call_at(
+                    function,
+                    site,
+                    !analysis.cyclic_blocks.contains(&site.block),
+                )
+            })
+            .collect();
+        for blocks in analysis.linear_loops {
+            if let Some(loop_) = collector.loop_calls(function, blocks, &calls) {
+                collector.wiring.loops.push(loop_);
+            }
+        }
+        if !calls.is_empty() {
+            collector.wiring.reachable_calls.insert(function.id, calls);
+            collector
+                .wiring
+                .temp_homes
+                .insert(function.id, std::mem::take(&mut collector.temp_homes));
         }
     }
     collector.wiring
@@ -579,12 +692,185 @@ impl Collector<'_> {
         sites
     }
 
+    fn loop_calls(
+        &self,
+        function: &MirFunction,
+        blocks: LinearLoop,
+        sites: &[LoopCall],
+    ) -> Option<HostLoop> {
+        let iteration_blocks: BTreeSet<_> = blocks
+            .iteration
+            .iter()
+            .map(|&block| function.blocks[block].id)
+            .collect();
+        let kernels: BTreeSet<_> = sites
+            .iter()
+            .filter(|site| iteration_blocks.contains(&site.block))
+            .map(|site| site.kernel)
+            .collect();
+        let mut calls = Vec::new();
+        let mut iteration = 0..0;
+        let mut unmodeled = BTreeSet::new();
+        let mut boundary_uses = Vec::new();
+        let raw_value = |base: &MirPlaceBase| raw_host_value(function.id, base);
+        let header = function.blocks[blocks.iteration[0]].id;
+        for (block, repeating) in blocks
+            .before
+            .into_iter()
+            .map(|block| (block, false))
+            .chain(blocks.iteration.into_iter().map(|block| (block, true)))
+            .chain(blocks.after.into_iter().map(|block| (block, false)))
+        {
+            let body = &function.blocks[block];
+            if body.id == header {
+                iteration.start = calls.len();
+            }
+            if repeating
+                && matches!(
+                    body.terminator.kind,
+                    radix_mir::MirTerminatorKind::TryCall { .. }
+                )
+            {
+                return None;
+            }
+            let mut sites = sites
+                .iter()
+                .filter(|site| site.block == body.id && kernels.contains(&site.kernel))
+                .peekable();
+            let mut coalesced_move = None;
+            for (statement, stmt) in body.statements.iter().enumerate() {
+                if let Some(call) = sites.next_if(|site| site.statement == statement) {
+                    if let Some(from) = call.moved_from {
+                        coalesced_move = Some(statement + 1);
+                        unmodeled.insert(from);
+                    }
+                    calls.push(call.clone());
+                    continue;
+                }
+                if coalesced_move == Some(statement) {
+                    continue;
+                }
+                // Host clobbers are not represented in the device-only generation trace.
+                let mut touch = |value| {
+                    if repeating {
+                        unmodeled.insert(value);
+                    } else {
+                        boundary_uses.push((calls.len(), value));
+                    }
+                };
+                if let Some(place) = radix_mir::read_analysis::statement_destination_place(stmt) {
+                    touch(raw_value(&place.base));
+                }
+                if matches!(
+                    stmt.kind,
+                    MirStatementKind::Call { .. } | MirStatementKind::RuntimeCall { .. }
+                ) {
+                    radix_mir::read_analysis::statement_read_slots(stmt)
+                        .iter()
+                        .map(raw_value)
+                        .for_each(touch);
+                }
+            }
+            if repeating {
+                iteration.end = calls.len();
+            } else if let radix_mir::MirTerminatorKind::TryCall {
+                destination,
+                error_place,
+                ..
+            } = &body.terminator.kind
+            {
+                boundary_uses.extend(
+                    radix_mir::read_analysis::terminator_read_slots(&body.terminator.kind)
+                        .iter()
+                        .map(raw_value)
+                        .chain(
+                            destination
+                                .iter()
+                                .chain([error_place])
+                                .map(|place| raw_value(&place.base)),
+                        )
+                        .map(|value| (calls.len(), value)),
+                );
+            }
+        }
+        Some(HostLoop {
+            caller: function.id,
+            header,
+            calls,
+            iteration,
+            unmodeled,
+            boundary_uses,
+        })
+    }
+
     /// Disable strict joins/order for a selected kernel with an indirect reference; ignore others.
     fn mark_opaque(&mut self, id: MirFunctionId) {
         if self.selected.contains(&id) {
             self.wiring.opaque.insert(id);
         }
     }
+}
+
+fn raw_host_value(function: MirFunctionId, base: &MirPlaceBase) -> HostValue {
+    HostValue {
+        function,
+        base: match base {
+            MirPlaceBase::Local(local) => HostBase::Local(*local),
+            MirPlaceBase::Temp(temp) => HostBase::Temp(*temp),
+        },
+    }
+}
+
+fn loop_call_at(function: &MirFunction, site: &CallSite, single_visit: bool) -> Option<LoopCall> {
+    let block = &function.blocks[site.block];
+    let MirStatementKind::Call {
+        destination, args, ..
+    } = &block.statements[site.statement].kind
+    else {
+        return None;
+    };
+    let raw_value = |base: &MirPlaceBase| raw_host_value(function.id, base);
+    let place_value =
+        |place: &MirPlace| place.projections.is_empty().then(|| raw_value(&place.base));
+    let operand_value = |operand: &MirOperand| match operand {
+        MirOperand::Place(place) => place_value(place),
+        MirOperand::Temp(temp) => Some(raw_value(&MirPlaceBase::Temp(*temp))),
+        _ => None,
+    };
+    let mut result = destination.as_ref().and_then(place_value);
+    let mut moved_from = None;
+    // Coalesce only the immediate call-temp-to-local move, not a delayed assignment
+    // that could follow a read of the old local. The original temp is not a modeled binding.
+    if let Some(
+        from @ HostValue {
+            base: HostBase::Temp(_),
+            ..
+        },
+    ) = result
+        && let Some(MirStatementKind::Assign { place, value }) = block
+            .statements
+            .get(site.statement + 1)
+            .map(|next| &next.kind)
+        && let Some(
+            to @ HostValue {
+                base: HostBase::Local(_),
+                ..
+            },
+        ) = place_value(place)
+        && matches!(&value.kind, MirValueKind::Operand(operand) if operand_value(operand) == Some(from))
+    {
+        result = Some(to);
+        moved_from = Some(from);
+    }
+    Some(LoopCall {
+        kernel: site.kernel,
+        block: block.id,
+        statement: site.statement,
+        single_visit,
+        args: args.iter().map(operand_value).collect(),
+        result,
+        moved_from,
+    })
 }
 
 impl MirVisitor for Collector<'_> {

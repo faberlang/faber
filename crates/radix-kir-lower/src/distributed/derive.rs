@@ -468,11 +468,10 @@ fn launch_resources(
     program: &DeviceProgram,
     launch: &LaunchUnit,
 ) -> Vec<(BufferId, u32, MirType, MirKernelResourceAccess)> {
-    let Some(kernel) = program.kernels.get(launch.kernel_index) else {
+    let Some(resources) = program.launch_resources(launch) else {
         return Vec::new();
     };
-    kernel
-        .resources
+    resources
         .iter()
         .map(|resource| {
             (

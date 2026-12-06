@@ -1121,6 +1121,7 @@ pub(crate) fn wire_program_to_program(
     wire: &WireDeviceProgram,
 ) -> Result<DeviceProgram, FmirImageError> {
     Ok(DeviceProgram {
+        loop_launches: Default::default(),
         kernels: wire
             .kernels
             .iter()

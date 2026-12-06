@@ -1505,6 +1505,7 @@ fn elementwise_device_program() -> DeviceProgram {
         },
     };
     DeviceProgram {
+        loop_launches: Default::default(),
         kernels: vec![kernel],
         launches: vec![LaunchUnit {
             id: LaunchId(1),
@@ -4786,6 +4787,7 @@ fn dual_output_kernel_program() -> DeviceProgram {
         },
     };
     DeviceProgram {
+        loop_launches: Default::default(),
         kernels: vec![kernel],
         launches: vec![LaunchUnit {
             id: LaunchId(1),
@@ -5031,6 +5033,7 @@ fn executor_plan_exposes_packed_region_and_decode_gemv_facts() {
         },
     };
     let program = DeviceProgram {
+        loop_launches: Default::default(),
         kernels: vec![kernel],
         launches: vec![LaunchUnit {
             id: LaunchId(1),

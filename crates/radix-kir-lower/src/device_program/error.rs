@@ -142,6 +142,11 @@ pub enum DeviceProgramError {
     ///
     /// - `launch`: Program-local launch ID that occurs more than once.
     RepeatedLaunchId { launch: LaunchId },
+    /// A loop occurrence is absent, repeated, or does not match its kernel's storage ABI.
+    InvalidLoopLaunch {
+        /// The launch carrying the invalid occurrence.
+        launch: LaunchId,
+    },
     /// A result names a producing launch absent from the execution sequence.
     AbsentProducingLaunch {
         /// Zero-based index into the program's result vector.
@@ -528,6 +533,9 @@ impl fmt::Display for DeviceProgramError {
                     f,
                     "launch id {launch} appears more than once in the launch sequence"
                 )
+            }
+            Self::InvalidLoopLaunch { launch } => {
+                write!(f, "launch {launch} has invalid loop call-site bindings")
             }
             Self::AbsentProducingLaunch {
                 result,

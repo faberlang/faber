@@ -10,8 +10,8 @@
 //! metadata, companion relations, and optional caller-analyzed training facts. Separate metadata
 //! is assumed coherent, not certified by the MIR token. Output is a `DeviceProgram` and its
 //! matching `DeviceSemantics`. Only storage-buffer ABI resources become program
-//! resources; builtins and extent resources remain ABI concerns. Each constructed kernel gets one
-//! launch row, not one row per host call or runtime loop iteration.
+//! resources; builtins and extent resources remain ABI concerns. Repeated calls in a modeled host
+//! loop get one launch per call site, not per runtime iteration. Other kernels get one launch.
 //!
 //! Buffer and launch IDs belong to the returned program; MIR function/local IDs retain their input
 //! scope, including when several decomposed kernels share one function ID. All buffers use content
@@ -27,8 +27,8 @@ use super::host_wiring::{HostWiring, Slot, SlotKey, collect_host_wiring};
 use super::{
     Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, CycleCallSite,
     DependencyCycleWitness, DeviceProgram, DeviceProgramError, DeviceProgramLifetime,
-    DeviceResource, KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit, ObservationCadence,
-    ResultBuffer,
+    DeviceResource, KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit, LoopLaunchPhase,
+    ObservationCadence, ResultBuffer,
 };
 use crate::device_plan_compiler::LibraryOperation;
 use crate::device_program_plans::{
@@ -61,6 +61,9 @@ use radix_mir::{
 use radix_types::{IndexExpr, Type, TypeTable};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
+
+#[path = "loop_occurrences.rs"]
+mod loop_occurrences;
 
 /// The first failed derivation or consistency check in [`build_device_program`].
 ///
@@ -288,6 +291,8 @@ struct ResourceBuild {
     access: MirKernelResourceAccess,
     /// Registered program buffer; every slot must resolve before materialization.
     buffer_id: BufferId,
+    /// Host argument/result key, when this resource can be rebound at a call site.
+    host_slot: Option<Slot>,
     /// Element type in the matching MIR type/layout context, not the tensor's container type.
     element_ty: MirType,
     /// Flat ABI extent; `radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT` means launch-time sizing.
@@ -360,6 +365,8 @@ struct ProgramBuffer {
     returned_view: bool,
     /// A merged read-write slot requires persistent storage and, unless host-provided, zero-fill.
     readwrite: bool,
+    /// A first read takes the prior iteration's final write after the initial iteration.
+    loop_carried: bool,
     /// A trainable parameter or explicitly persistent input origin from the training facts.
     /// Forces per-program storage and host-provided initialization independently of access.
     /// Only trainable parameters also have an update-output alias.
@@ -1215,91 +1222,85 @@ pub fn build_device_program_with_emissions(
         })
         .unwrap_or_default();
 
+    let loop_launches = if training.is_none() && companion_ids.is_empty() {
+        builder.bind_loop_launches()
+    } else {
+        Vec::new()
+    };
+    let resource_builds = || {
+        builder
+            .builds
+            .iter()
+            .flat_map(|build| &build.resources)
+            .chain(loop_launches.iter().flat_map(|launch| &launch.resources))
+    };
+
     // Every slot of a buffer will carry content version 1. Reconcile all present projections
     // before emitting any resource, so a consumer missing its own projection inherits the
     // shared fact rather than disagreeing with its producer. Conflicting present facts fail.
     let mut projection_by_buffer: BTreeMap<BufferId, radix_mir::abi::ReducedProjection> =
         BTreeMap::new();
-    for build in &builder.builds {
-        for resource in &build.resources {
-            let Some(projection) = resource.reduced_projection else {
-                continue;
-            };
-            if let Some(previous) = projection_by_buffer.get(&resource.buffer_id) {
-                if *previous != projection {
-                    return Err(DeviceProgramBuildError::ReducedProjection {
-                        buffer: resource.buffer_id,
-                        // The prior diagnostic rendered the first fact as an
-                        // `Option`; keep that rendering byte-for-byte.
-                        first: format!("Some({previous:?})"),
-                        second: format!("{projection:?}"),
-                    });
-                }
-            } else {
-                projection_by_buffer.insert(resource.buffer_id, projection);
-            }
+    for resource in resource_builds() {
+        let Some(projection) = resource.reduced_projection else {
+            continue;
+        };
+        if let Some(previous) = projection_by_buffer.insert(resource.buffer_id, projection)
+            && previous != projection
+        {
+            return Err(DeviceProgramBuildError::ReducedProjection {
+                buffer: resource.buffer_id,
+                first: format!("Some({previous:?})"),
+                second: format!("Some({projection:?})"),
+            });
         }
     }
 
     // Literal dimensions likewise describe the shared version, not a particular binding.
     // Missing vectors add no assertion; every present vector must agree before propagation.
-    let shape_by_buffer = reconcile_resource_shapes(builder.builds.iter().flat_map(|build| {
-        build
-            .resources
-            .iter()
-            .map(|resource| (resource.buffer_id, resource.shape.as_deref()))
-    }))?;
+    let shape_by_buffer = reconcile_resource_shapes(
+        resource_builds().map(|resource| (resource.buffer_id, resource.shape.as_deref())),
+    )?;
 
-    // Pass 2: materialize the program with the merged identity facts. Launch
-    // ids are assigned in declaration order; the launch SEQUENCE is
-    // re-ordered afterwards to follow the carried dependency graph.
+    // Pass 2: materialize declarations with the merged identity facts, then append any
+    // additional call sites. The ordering pass preserves launch IDs.
     let training_program = training.is_some();
+    let materialize = |resource: &ResourceBuild| {
+        let buffer = builder
+            .buffers
+            .iter()
+            .find(|buffer| buffer.id == resource.buffer_id)
+            .expect("every resource buffer was registered");
+        DeviceResource {
+            buffer: BufferIdentity {
+                id: buffer.id,
+                name: buffer.name.as_str().to_owned(),
+                role: buffer.role,
+                storage: MirTensorStorageLayout::DeviceHandle,
+                lifetime: unified_lifetime(buffer, training_program, per_step_observation),
+            },
+            version: BufferVersion {
+                version: 1,
+                element_ty: resource.element_ty,
+                element_count: resource.element_count,
+                reduced_projection: projection_by_buffer.get(&resource.buffer_id).copied(),
+                shape: shape_by_buffer.get(&resource.buffer_id).cloned(),
+            },
+            binding: Binding {
+                group: resource.group,
+                binding: resource.binding,
+            },
+            access: resource.access,
+        }
+    };
     let mut device_program = DeviceProgram::new(lifetime);
     for build in &builder.builds {
         let kernel_index = device_program.kernels.len();
-        let device_resources = build
-            .resources
-            .iter()
-            .map(|resource| {
-                let buffer = builder
-                    .buffers
-                    .iter()
-                    .find(|buffer| buffer.id == resource.buffer_id)
-                    .expect("every resource buffer was registered");
-                let identity = BufferIdentity {
-                    id: buffer.id,
-                    name: buffer.name.as_str().to_owned(),
-                    role: buffer.role,
-                    storage: MirTensorStorageLayout::DeviceHandle,
-                    lifetime: unified_lifetime(buffer, training_program, per_step_observation),
-                };
-                let version = BufferVersion {
-                    version: 1,
-                    element_ty: resource.element_ty,
-                    element_count: resource.element_count,
-                    // Every slot carrying a projection/shape registered its
-                    // buffer in the reconciliation passes above, so the
-                    // reconciled maps are the sole authority here.
-                    reduced_projection: projection_by_buffer.get(&resource.buffer_id).copied(),
-                    shape: shape_by_buffer.get(&resource.buffer_id).cloned(),
-                };
-                DeviceResource {
-                    buffer: identity,
-                    version,
-                    binding: Binding {
-                        group: resource.group,
-                        binding: resource.binding,
-                    },
-                    access: resource.access,
-                }
-            })
-            .collect::<Vec<_>>();
         device_program.kernels.push(KernelUnit {
             function: build.function,
             entry: build.entry.clone(),
             library_operation: build.library_operation,
             plan: build.plan.clone(),
-            resources: device_resources,
+            resources: build.resources.iter().map(&materialize).collect(),
             launch: build.launch,
         });
         device_program.launches.push(LaunchUnit {
@@ -1307,6 +1308,7 @@ pub fn build_device_program_with_emissions(
             kernel_index,
         });
     }
+    loop_occurrences::attach_launches(&mut device_program, loop_launches, &materialize);
 
     // Persistent inputs carry state between iterations. Their write-to-read edges must not
     // constrain this iteration; the ordering pass also accounts for host call order and
@@ -2639,6 +2641,7 @@ impl<'a> KernelBuilder<'a> {
                     consumed: resource.access == MirKernelResourceAccess::Read,
                     returned_view: false,
                     readwrite: resource.access == MirKernelResourceAccess::ReadWrite,
+                    loop_carried: false,
                     param: is_param_input,
                     source: is_source_input,
                     gradient: false,
@@ -2728,6 +2731,7 @@ impl<'a> KernelBuilder<'a> {
                 binding: resource.binding,
                 access: resource.access,
                 buffer_id,
+                host_slot,
                 element_ty: resource.element_ty,
                 element_count: resource.element_count,
                 reduced_projection: resource.reduced_projection,
@@ -3063,17 +3067,8 @@ pub(super) fn dependency_ordered_launches(
     excluded_buffers: &[BufferId],
     wiring: &HostWiring,
 ) -> Result<Vec<LaunchUnit>, OrderCycle> {
-    let edges = program
-        .buffer_registry()
-        .data_flow_pairs()
-        .into_iter()
-        .filter(|edge| !excluded_buffers.contains(&edge.buffer))
-        .filter(|edge| !is_loop_carried_edge(program, wiring, edge))
-        .filter(|edge| !write_follows_initial_read(program, wiring, edge))
-        .collect::<Vec<_>>();
-    // The data-flow source of each ordering edge (first pair in registry
-    // order when several buffers flow between the same launches), so the
-    // extracted cycle can name the buffer that closes it.
+    let edges = retained_value_flows(program, excluded_buffers, wiring);
+    // Keep the first flow per pair so an extracted cycle can name the buffer that closes it.
     let mut edge_source: BTreeMap<(LaunchId, LaunchId), super::DataFlowPair> = BTreeMap::new();
     let mut ordering_edges: BTreeSet<(LaunchId, LaunchId)> = BTreeSet::new();
     for edge in &edges {
@@ -3086,12 +3081,19 @@ pub(super) fn dependency_ordered_launches(
     // facts belong to at most one caller; a union cycle across callers is not a contradiction and
     // must not erase or partially linearize the caller-scoped facts used by scoped consumers.
     let host_order_dependencies = retained_host_order_dependencies(program, wiring);
-    let caller_scopes: BTreeSet<MirFunctionId> = host_order_dependencies
+    // Loop traces have their own launch IDs and closed storage, so their local hazards
+    // remain valid even when unrelated declaration-based caller orders cannot be unioned.
+    let trace_order = |dependency: &LaunchOrderDependency| {
+        program.loop_launches.contains_key(&dependency.before)
+            && program.loop_launches.contains_key(&dependency.after)
+    };
+    let caller_scopes: BTreeSet<_> = host_order_dependencies
         .iter()
+        .filter(|dependency| !trace_order(dependency))
         .map(|dependency| dependency.caller)
         .collect();
-    if caller_scopes.len() <= 1 {
-        for dependency in &host_order_dependencies {
+    for dependency in &host_order_dependencies {
+        if caller_scopes.len() <= 1 || trace_order(dependency) {
             ordering_edges.insert((dependency.before, dependency.after));
         }
     }
@@ -3146,6 +3148,38 @@ pub(super) fn dependency_ordered_launches(
     Ok(sorted)
 }
 
+/// Use generation-aware flows where there is an exact iteration trace. The remaining
+/// registry pairs still need the legacy exclusions and cycle checks; a trace in one loop
+/// cannot discharge an uncertain edge in some other part of the program.
+fn retained_value_flows(
+    program: &DeviceProgram,
+    excluded_buffers: &[BufferId],
+    wiring: &HostWiring,
+) -> Vec<super::DataFlowPair> {
+    let (mut flows, _) = program.loop_value_flows();
+    flows.extend(
+        program
+            .buffer_registry()
+            .data_flow_pairs()
+            .into_iter()
+            .filter(|edge| !excluded_buffers.contains(&edge.buffer))
+            .filter(|edge| {
+                match (
+                    program.loop_launches.get(&edge.producer),
+                    program.loop_launches.get(&edge.consumer),
+                ) {
+                    (Some(first), Some(second)) => {
+                        loop_occurrences::trace_positions(first, second).is_none()
+                    }
+                    _ => true,
+                }
+            })
+            .filter(|edge| !is_loop_carried_edge(program, wiring, edge))
+            .filter(|edge| !write_follows_initial_read(program, wiring, edge)),
+    );
+    flows
+}
+
 /// Retain caller-scoped order only for launch pairs sharing a buffer with at least one writer.
 /// The host-order candidate helper performs the storage filter; this function adds call-order
 /// evidence and translates selected functions to launch IDs without creating value-flow facts.
@@ -3166,6 +3200,22 @@ pub(super) fn retained_host_order_dependencies(
     host_order_candidate_pairs(program)
         .into_iter()
         .flat_map(|(before, after)| {
+            if let (Some(first), Some(second)) = (
+                program.loop_launches.get(&before),
+                program.loop_launches.get(&after),
+            ) && let Some((first_position, second_position)) =
+                loop_occurrences::trace_positions(first, second)
+            {
+                return if first_position < second_position {
+                    vec![LaunchOrderDependency {
+                        caller: first.caller,
+                        before,
+                        after,
+                    }]
+                } else {
+                    Vec::new()
+                };
+            }
             let (Some(&before_function), Some(&after_function)) =
                 (launch_functions.get(&before), launch_functions.get(&after))
             else {
@@ -3197,10 +3247,10 @@ pub(super) fn host_order_candidate_pairs(
 ) -> BTreeSet<(LaunchId, LaunchId)> {
     let mut accesses: BTreeMap<BufferId, BTreeMap<LaunchId, bool>> = BTreeMap::new();
     for launch in &program.launches {
-        let Some(kernel) = program.kernels.get(launch.kernel_index) else {
+        let Some(resources) = program.launch_resources(launch) else {
             continue;
         };
-        for resource in &kernel.resources {
+        for resource in resources {
             let writes = matches!(
                 resource.access,
                 MirKernelResourceAccess::Write | MirKernelResourceAccess::ReadWrite
@@ -3397,7 +3447,22 @@ fn cycle_witness(
             function_name: function
                 .name
                 .map(|symbol| interner.resolve(symbol).to_owned()),
-            host_call: wiring.first_call(function.id, entry),
+            host_call: program
+                .loop_launches
+                .get(&launch)
+                .and_then(|site| {
+                    let caller = mir
+                        .functions
+                        .iter()
+                        .find(|function| function.id == site.caller)?;
+                    let block = caller.blocks.iter().find(|block| block.id == site.block)?;
+                    Some(super::CycleHostCall {
+                        host: site.caller,
+                        span: block.statements.get(site.statement)?.span,
+                        in_entry_function: entry == Some(site.caller),
+                    })
+                })
+                .or_else(|| wiring.first_call(function.id, entry)),
         }
     };
     let (writer_launch, reader_launch) = match cycle.flow_edge.as_ref() {
@@ -3469,21 +3534,41 @@ fn write_follows_initial_read(
     wiring.is_before_unopposed(reader, writer)
 }
 
-/// Whether the first matching resource in launch/resource order is strictly read-only.
-/// No matching resource yields `false`. Read-write access is deliberately not a first-read
-/// witness: absent persistent-parameter facts, it falls through to zero-fill initialization.
+/// Whether a call reads the initial contents before any device write. Include the
+/// zero-iteration path to a traced exit. Reads of an occurrence see its incoming
+/// state even when another slot writes the same buffer.
 fn first_access_reads_buffer(program: &DeviceProgram, buffer: BufferId) -> bool {
+    let mut saw_iteration_access = false;
     for launch in &program.launches {
-        let Some(kernel) = program.kernels.get(launch.kernel_index) else {
+        let site = program.loop_launches.get(&launch.id);
+        let repeating = site
+            .and_then(|site| site.trace)
+            .is_some_and(|trace| trace.phase == LoopLaunchPhase::Iteration);
+        if repeating && saw_iteration_access {
+            continue;
+        }
+        let Some(resources) = program.launch_resources(launch) else {
             continue;
         };
-        if let Some(resource) = kernel
-            .resources
+        let mut resources = resources
             .iter()
-            .find(|resource| resource.buffer.id == buffer)
-        {
-            return resource.access == MirKernelResourceAccess::Read;
+            .filter(|resource| resource.buffer.id == buffer);
+        let Some(first) = resources.next() else {
+            continue;
+        };
+        let reads = if site.is_some() {
+            std::iter::once(first)
+                .chain(resources)
+                .any(|resource| resource.access != MirKernelResourceAccess::Write)
+        } else {
+            first.access == MirKernelResourceAccess::Read
+        };
+        if reads || !repeating {
+            return reads;
         }
+        // The first iteration access was a write. Only a call reached on the
+        // zero-iteration path could still read the initial contents.
+        saw_iteration_access = true;
     }
     false
 }
@@ -3500,7 +3585,7 @@ fn unified_lifetime(
     training_program: bool,
     per_step_observation: Option<BufferId>,
 ) -> BufferLifetime {
-    if entry.param {
+    if entry.param || entry.loop_carried {
         return BufferLifetime::PerProgram;
     }
     if entry.readwrite {
@@ -3538,10 +3623,10 @@ fn unified_lifetime(
 fn producing_launch(program: &DeviceProgram, buffer: BufferId) -> Option<LaunchId> {
     let mut produced: Option<LaunchId> = None;
     for launch in &program.launches {
-        let Some(kernel) = program.kernels.get(launch.kernel_index) else {
+        let Some(resources) = program.launch_resources(launch) else {
             continue;
         };
-        if kernel.resources.iter().any(|resource| {
+        if resources.iter().any(|resource| {
             resource.buffer.id == buffer
                 && matches!(
                     resource.access,
@@ -3663,14 +3748,17 @@ fn semantic_facts(
     let mut generation_by_buffer: BTreeMap<BufferId, u32> = BTreeMap::new();
     let mut generations = Vec::new();
     for launch in &program.launches {
-        let Some(kernel) = program.kernels.get(launch.kernel_index) else {
+        let Some(resources) = program.launch_resources(launch) else {
             continue;
         };
-        for resource in &kernel.resources {
+        let mut written = BTreeSet::new();
+        for resource in resources {
             if !matches!(
                 resource.access,
                 MirKernelResourceAccess::Write | MirKernelResourceAccess::ReadWrite
-            ) {
+            ) || (program.loop_launches.contains_key(&launch.id)
+                && !written.insert(resource.buffer.id))
+            {
                 continue;
             }
             let entry = generation_by_buffer.entry(resource.buffer.id).or_default();
@@ -3691,13 +3779,8 @@ fn semantic_facts(
     // preserves those occurrences, but the semantic graph has one edge per
     // producer/consumer/buffer/version, regardless of the number of slots.
     let mut seen = std::collections::HashSet::new();
-    let dependencies: Vec<DependencyEdge> = program
-        .buffer_registry()
-        .data_flow_pairs()
+    let dependencies: Vec<DependencyEdge> = retained_value_flows(program, param_buffer_ids, wiring)
         .into_iter()
-        .filter(|pair| !param_buffer_ids.contains(&pair.buffer))
-        .filter(|pair| !is_loop_carried_edge(program, wiring, pair))
-        .filter(|pair| !write_follows_initial_read(program, wiring, pair))
         .filter(|pair| seen.insert(*pair))
         .map(|pair| DependencyEdge {
             producer: pair.producer,

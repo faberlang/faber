@@ -117,6 +117,7 @@ fn fixture_program() -> DeviceProgram {
         },
     };
     DeviceProgram {
+        loop_launches: Default::default(),
         kernels: vec![kernel],
         launches: vec![LaunchUnit {
             id: LaunchId(1),

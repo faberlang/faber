@@ -150,6 +150,7 @@ fn chain_program_with_semantics() -> (DeviceProgram, DeviceSemantics) {
     let out = identity(1, "out", BufferRole::Output, BufferLifetime::PerStep);
 
     let program = DeviceProgram {
+        loop_launches: Default::default(),
         kernels: vec![
             KernelUnit {
                 function: MirFunctionId(0),
@@ -324,6 +325,7 @@ fn oracle_subject() -> (DeviceProgram, DeviceSemantics) {
     let grad = identity(1, "grad", BufferRole::Output, BufferLifetime::PerStep);
 
     let program = DeviceProgram {
+        loop_launches: Default::default(),
         kernels: vec![
             KernelUnit {
                 function: MirFunctionId(0),
@@ -514,6 +516,7 @@ fn fixture_1_multi_output_materializes_and_fails_closed_on_domain_conflict() {
     );
 
     let program = DeviceProgram {
+        loop_launches: Default::default(),
         kernels: vec![KernelUnit {
             function: MirFunctionId(0),
             entry: "multi_output".to_owned(),
@@ -699,6 +702,7 @@ fn fixture_2_shape_change_is_new_version_and_rebind_fails_closed() {
     let resized = identity(1, "resized", BufferRole::InOut, BufferLifetime::PerStep);
 
     let program = DeviceProgram {
+        loop_launches: Default::default(),
         kernels: vec![
             KernelUnit {
                 function: MirFunctionId(0),
@@ -864,6 +868,7 @@ fn fixture_4_repeated_step_materializes_and_cadence_mismatch_fails_closed() {
     );
 
     let program = DeviceProgram {
+        loop_launches: Default::default(),
         kernels: vec![
             KernelUnit {
                 function: MirFunctionId(0),
@@ -1224,6 +1229,7 @@ fn materialize_recipe_kernel(
     let mut types = TypeTable::new();
     let element_ty = f32_ty(&mut types);
     let program = DeviceProgram {
+        loop_launches: Default::default(),
         kernels: vec![KernelUnit {
             function: MirFunctionId(0),
             entry: "recipe_kernel".to_owned(),
@@ -1457,6 +1463,7 @@ fn causal_masked_softmax_whole_and_decomposed_seam() {
         .validate()
         .expect("the decomposed TiledMatMul seam plan validates");
     let program = DeviceProgram {
+        loop_launches: Default::default(),
         kernels: vec![KernelUnit {
             function: MirFunctionId(0),
             entry: "attention_v_projection".to_owned(),

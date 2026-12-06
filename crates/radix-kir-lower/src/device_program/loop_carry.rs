@@ -1,9 +1,8 @@
 //! Control-flow evidence for distinguishing host-loop carries from within-step dependencies.
 //!
-//! A device program lists kernels once, but a host loop can read a buffer before a later kernel
-//! updates it for the next iteration. Treating that update as the earlier read's within-step
-//! producer creates a false cycle. This module supplies ordering facts; `host_wiring.rs` aggregates
-//! them and the constructor decides which buffer edges to omit.
+//! A host loop can read a buffer before a later kernel updates it for the next iteration.
+//! That update cannot be the earlier read's within-step producer. This module supplies
+//! ordering facts and recognizes linear iteration traces for occurrence-based construction.
 //!
 //! Input is one host `MirFunction` and direct kernel call sites addressed by block-vector index
 //! and statement position. Function block IDs are resolved separately through a map; the first
@@ -16,6 +15,7 @@
 //! Distinct kernel IDs can be classified as loop-carried by the caller when a reachable-after
 //! witness exists but no `before` witness exists. Pair sets merge evidence from all occurrences of
 //! each kernel, losing call-site and iteration identity; they do not select a producer generation.
+//! Linear iteration traces retain individual block and statement positions instead.
 //! Empty functions/sites yield empty facts when site indices are valid. Malformed CFG targets are
 //! ignored, not diagnosed; sites must index the supplied function. Analysis changes no MIR and
 //! performs no I/O. It returns deterministic ordered sets, not buffers or submitted work.
@@ -55,6 +55,21 @@ pub(super) struct CallOrder {
     pub(super) reaches: BTreeSet<(MirFunctionId, MirFunctionId)>,
 }
 
+pub(super) struct CallAnalysis {
+    pub(super) order: CallOrder,
+    pub(super) reachable: Vec<CallSite>,
+    pub(super) cyclic_blocks: BTreeSet<usize>,
+    /// Entry-reachable, single-entry loops with one path back to the header.
+    /// Blocks are in iteration order starting at the header.
+    pub(super) linear_loops: Vec<LinearLoop>,
+}
+
+pub(super) struct LinearLoop {
+    pub(super) before: Vec<usize>,
+    pub(super) iteration: Vec<usize>,
+    pub(super) after: Vec<usize>,
+}
+
 /// Enumerate structural successors in terminator order, retaining both arms of failable calls.
 /// Return-like terminators, including the represented `ReturnThread`, contribute no CFG edge;
 /// legality of the terminator itself belongs to MIR validation.
@@ -83,7 +98,7 @@ fn successors(kind: &MirTerminatorKind) -> Vec<MirBlockId> {
     }
 }
 
-/// Derive ordering evidence for distinct kernels among `sites` in `function`.
+/// Derive ordering evidence and identify linear loops containing repeated calls.
 ///
 /// Blocks must have unique IDs and sites must address this function's block/statement vectors.
 /// The first vector element is the entry even if its block ID is not zero. Unknown successor IDs
@@ -103,9 +118,9 @@ fn successors(kind: &MirTerminatorKind) -> Vec<MirBlockId> {
 ///
 /// # Panics
 ///
-/// Panics when a site has an out-of-range block index and is compared with a different kernel.
+/// Panics when a site has an out-of-range block index.
 /// Statement positions are compared numerically, not bounds-checked.
-pub(super) fn call_order(function: &MirFunction, sites: &[CallSite]) -> CallOrder {
+pub(super) fn analyze_calls(function: &MirFunction, sites: &[CallSite]) -> CallAnalysis {
     // Resolve IDs before traversing: sparse/reordered block IDs are not indices into `blocks`.
     // Dropping unknown targets here is tolerance for malformed input, not a validation success.
     let index_of: BTreeMap<MirBlockId, usize> = function
@@ -161,9 +176,14 @@ pub(super) fn call_order(function: &MirFunction, sites: &[CallSite]) -> CallOrde
         }
     }
 
+    let reachable: Vec<_> = sites
+        .iter()
+        .copied()
+        .filter(|site| rank[site.block].is_some())
+        .collect();
     let mut order = CallOrder::default();
-    for first in sites {
-        for second in sites {
+    for first in &reachable {
+        for second in &reachable {
             // Relations describe inter-kernel scheduling, so repeated occurrences of one kernel
             // do not create a self-edge even if their statement positions differ.
             if first.kernel == second.kernel {
@@ -186,5 +206,149 @@ pub(super) fn call_order(function: &MirFunction, sites: &[CallSite]) -> CallOrde
             }
         }
     }
-    order
+    let linear_loops = linear_loops(&edges, &rank, &post, &reachable);
+    CallAnalysis {
+        order,
+        reachable,
+        cyclic_blocks: after
+            .iter()
+            .enumerate()
+            .filter_map(|(block, reached)| reached.contains(&block).then_some(block))
+            .collect(),
+        linear_loops,
+    }
+}
+
+/// Find natural loops with a single path through each completed iteration. A branch
+/// may leave the loop, but a competing path back to the same header (e.g. a continue
+/// before the last stage) cannot be modeled by replaying a single list of launches.
+fn linear_loops(
+    edges: &[Vec<usize>],
+    rank: &[Option<usize>],
+    post: &[usize],
+    sites: &[CallSite],
+) -> Vec<LinearLoop> {
+    let mut predecessors = vec![Vec::new(); edges.len()];
+    let mut latches = BTreeMap::<_, Vec<_>>::new();
+    for &block in post {
+        for &target in &edges[block] {
+            predecessors[target].push(block);
+            if rank[target] <= rank[block] {
+                latches.entry(target).or_default().push(block);
+            }
+        }
+    }
+    let mut loops = Vec::new();
+    for (header, mut frontier) in latches {
+        // Reverse closure stops at the header. Reaching the function entry by some
+        // other path means there is a side entrance, not a natural loop at this header.
+        let mut members = BTreeSet::from([header]);
+        while let Some(block) = frontier.pop() {
+            if members.insert(block) {
+                frontier.extend(&predecessors[block]);
+            }
+        }
+        if header != 0 && members.contains(&0) {
+            continue;
+        }
+        let mut kernels = BTreeSet::new();
+        if !sites
+            .iter()
+            .any(|site| members.contains(&site.block) && !kernels.insert(site.kernel))
+        {
+            continue;
+        }
+        let mut blocks = vec![header];
+        let mut block = header;
+        for _ in 0..members.len() {
+            let mut successors = edges[block]
+                .iter()
+                .copied()
+                .filter(|target| members.contains(target));
+            let Some(target) = successors.next() else {
+                break;
+            };
+            if successors.any(|other| other != target) {
+                break;
+            }
+            if target == header {
+                if blocks.len() == members.len() {
+                    loops.push(with_boundaries(
+                        edges,
+                        &predecessors,
+                        &members,
+                        sites,
+                        blocks,
+                    ));
+                }
+                break;
+            }
+            blocks.push(target);
+            block = target;
+        }
+    }
+    loops
+}
+
+fn with_boundaries(
+    edges: &[Vec<usize>],
+    predecessors: &[Vec<usize>],
+    members: &BTreeSet<usize>,
+    sites: &[CallSite],
+    iteration: Vec<usize>,
+) -> LinearLoop {
+    let header = iteration[0];
+    let mut before = Vec::new();
+    let mut cursor = header;
+    let mut seen = members.clone();
+    while let Some(pred) = only_neighbor(
+        predecessors[cursor]
+            .iter()
+            .copied()
+            .filter(|pred| cursor != header || !members.contains(pred)),
+    ) {
+        if only_neighbor(edges[pred].iter().copied()) != Some(cursor) || !seen.insert(pred) {
+            break;
+        }
+        before.push(pred);
+        cursor = pred;
+    }
+    before.reverse();
+
+    // A suffix starts after the header test, not after an early exit from a partial
+    // iteration. A device call in the header would also run on the exit visit.
+    let mut after = Vec::new();
+    if !sites.iter().any(|site| site.block == header)
+        && !iteration[1..]
+            .iter()
+            .any(|&block| edges[block].iter().any(|target| !members.contains(target)))
+    {
+        let mut next = only_neighbor(
+            edges[header]
+                .iter()
+                .copied()
+                .filter(|b| !members.contains(b)),
+        );
+        cursor = header;
+        while let Some(block) = next {
+            if only_neighbor(predecessors[block].iter().copied()) != Some(cursor)
+                || !seen.insert(block)
+            {
+                break;
+            }
+            after.push(block);
+            cursor = block;
+            next = only_neighbor(edges[block].iter().copied());
+        }
+    }
+    LinearLoop {
+        before,
+        iteration,
+        after,
+    }
+}
+
+fn only_neighbor(mut neighbors: impl Iterator<Item = usize>) -> Option<usize> {
+    let first = neighbors.next()?;
+    neighbors.all(|neighbor| neighbor == first).then_some(first)
 }

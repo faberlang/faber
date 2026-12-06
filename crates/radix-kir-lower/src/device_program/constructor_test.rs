@@ -5926,3 +5926,6 @@ mod constructor_resident_view_test;
 
 #[path = "permute_product_test.rs"]
 mod permute_product_test;
+
+#[path = "constructor_rk_loop_test.rs"]
+mod constructor_rk_loop_test;

@@ -173,9 +173,9 @@ pub(super) fn result_is_produced(program: &DeviceProgram, result: &ResultBuffer)
         .launches
         .iter()
         .find(|launch| launch.id == result.produced_by)
-        .and_then(|launch| program.kernels.get(launch.kernel_index))
-        .is_some_and(|kernel| {
-            kernel.resources.iter().any(|resource| {
+        .and_then(|launch| program.launch_resources(launch))
+        .is_some_and(|resources| {
+            resources.iter().any(|resource| {
                 resource.buffer.id == result.buffer.id
                     && resource.version.version == result.version.version
                     && matches!(

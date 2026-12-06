@@ -20,13 +20,16 @@ use super::helpers::{
     ShapeRecord, record_identity, record_shape, registry_buffer_mut, registry_version_mut,
     result_is_produced, role_permits_access,
 };
-use super::registry::{BufferRegistry, RegistryBuffer};
+use super::registry::{BufferRegistry, DataFlowPair, RegistryBuffer};
 use super::types::{
     Binding, BufferIdentity, BufferLifetime, BufferRole, DeviceProgram, DeviceProgramLifetime,
-    KernelUnit, LaunchId, ObservationCadence,
+    DeviceResource, KernelUnit, LaunchId, LaunchUnit, LoopCarriedRead, LoopLaunchPhase,
+    ObservationCadence,
 };
 use crate::device_semantics::DeviceSemantics;
 use radix_mir::abi::MirKernelResourceAccess;
+use radix_mir::{MirBlockId, MirFunctionId};
+use std::collections::{BTreeMap, BTreeSet};
 
 impl DeviceProgram {
     /// Whether `function`'s kernels were built with resident transposes folded into their
@@ -86,9 +89,110 @@ impl DeviceProgram {
         Self {
             kernels: Vec::new(),
             launches: Vec::new(),
+            loop_launches: Default::default(),
             lifetime,
             results: Vec::new(),
         }
+    }
+
+    /// The actual storage slots for this launch, or `None` for an out-of-range declaration.
+    #[must_use]
+    pub fn launch_resources(&self, launch: &LaunchUnit) -> Option<&[DeviceResource]> {
+        let kernel = self.kernels.get(launch.kernel_index)?;
+        Some(
+            self.loop_launches
+                .get(&launch.id)
+                .map_or(&kernel.resources, |site| &site.resources),
+        )
+    }
+
+    /// The reads fed across iteration boundaries, separate from same-iteration dependencies.
+    /// The first iteration uses an entry write or host initialization instead.
+    #[must_use]
+    pub fn loop_carried_reads(&self) -> Vec<LoopCarriedRead> {
+        self.loop_value_flows().1
+    }
+
+    /// Resolve trace reads to preceding writes, keeping prior-iteration writers separate from
+    /// first-entry producers. A read after the loop may also see the entry state when the
+    /// header exits without running an iteration. Carries never constrain launch ordering.
+    pub(super) fn loop_value_flows(&self) -> (Vec<DataFlowPair>, Vec<LoopCarriedRead>) {
+        type Iteration = (MirFunctionId, MirBlockId);
+        let mut iterations: BTreeMap<Iteration, Vec<_>> = BTreeMap::new();
+        for (&id, site) in &self.loop_launches {
+            if let Some(trace) = site.trace {
+                iterations
+                    .entry((site.caller, trace.header))
+                    .or_default()
+                    .push((id, trace, &site.resources));
+            }
+        }
+        let mut dependencies = Vec::new();
+        let mut carries = Vec::new();
+        for launches in iterations.values_mut() {
+            launches.sort_by_key(|(_, trace, _)| trace.position);
+            let mut latest = BTreeMap::new();
+            let mut entry = BTreeMap::new();
+            let mut iteration = BTreeMap::new();
+            let mut exit_writes = BTreeSet::new();
+            let mut initial_reads = Vec::new();
+            for &(launch, trace, resources) in launches.iter() {
+                let mut seen = BTreeSet::new();
+                for resource in resources {
+                    let key = (resource.buffer.id, resource.version.version);
+                    if resource.access == MirKernelResourceAccess::Write || !seen.insert(key) {
+                        continue;
+                    }
+                    let producer = latest.get(&key).copied();
+                    let skipped = (trace.phase == LoopLaunchPhase::After
+                        && !exit_writes.contains(&key))
+                    .then(|| entry.get(&key).copied())
+                    .flatten()
+                    .filter(|writer| Some(*writer) != producer);
+                    dependencies.extend(producer.into_iter().chain(skipped).map(|producer| {
+                        DataFlowPair {
+                            buffer: key.0,
+                            version: key.1,
+                            producer,
+                            consumer: launch,
+                        }
+                    }));
+                    if trace.phase == LoopLaunchPhase::Iteration && !iteration.contains_key(&key) {
+                        initial_reads.push((key, launch));
+                    }
+                }
+                for resource in resources {
+                    if resource.access != MirKernelResourceAccess::Read {
+                        let key = (resource.buffer.id, resource.version.version);
+                        latest.insert(key, launch);
+                        match trace.phase {
+                            LoopLaunchPhase::Before => {
+                                entry.insert(key, launch);
+                            }
+                            LoopLaunchPhase::Iteration => {
+                                iteration.insert(key, launch);
+                            }
+                            LoopLaunchPhase::After => {
+                                exit_writes.insert(key);
+                            }
+                        }
+                    }
+                }
+            }
+            carries.extend(
+                initial_reads
+                    .into_iter()
+                    .filter_map(|((buffer, version), reader)| {
+                        Some(LoopCarriedRead {
+                            buffer,
+                            version,
+                            previous_writer: *iteration.get(&(buffer, version))?,
+                            reader,
+                        })
+                    }),
+            );
+        }
+        (dependencies, carries)
     }
 
     /// Collect owned buffer/version access rows from launches, followed by declared results.
@@ -108,10 +212,10 @@ impl DeviceProgram {
         let mut buffers: Vec<RegistryBuffer> = Vec::new();
 
         for launch in &self.launches {
-            let Some(kernel) = self.kernels.get(launch.kernel_index) else {
+            let Some(resources) = self.launch_resources(launch) else {
                 continue;
             };
-            for resource in &kernel.resources {
+            for resource in resources {
                 let entry = registry_buffer_mut(&mut buffers, &resource.buffer);
                 let version = registry_version_mut(&mut entry.versions, &resource.version);
                 match resource.access {
@@ -144,7 +248,7 @@ impl DeviceProgram {
     ///    numbers ≽ 1, and role/access consistency (inputs are read-only;
     ///    outputs are write or read-write; in-out buffers allow any access);
     /// 3. the launch sequence: every kernel reference is in range and launch
-    ///    ids are unique;
+    ///    ids are unique; loop call sites are unique and match their selected kernel ABI;
     /// 4. results: version ≽ 1, role output or in-out, the observation role
     ///    agrees with the buffer's identity role, cadence matches lifetime
     ///    (`PerStep` requires `ObservationPoint`; `EndOfRun` requires `PerStep` or `PerProgram`),
@@ -189,6 +293,8 @@ impl DeviceProgram {
             }
             seen_launches.push(launch.id);
         }
+
+        self.validate_loop_launches()?;
 
         for (result_index, result) in self.results.iter().enumerate() {
             if result.version.version == 0 {
@@ -256,6 +362,59 @@ impl DeviceProgram {
 
         validate_recorded_identities(self)?;
 
+        Ok(())
+    }
+
+    fn validate_loop_launches(&self) -> Result<(), DeviceProgramError> {
+        let mut positions = BTreeMap::<_, BTreeMap<_, _>>::new();
+        let mut sites = BTreeSet::new();
+        for (&id, site) in &self.loop_launches {
+            let invalid = || DeviceProgramError::InvalidLoopLaunch { launch: id };
+            let launch = self
+                .launches
+                .iter()
+                .find(|launch| launch.id == id)
+                .ok_or_else(invalid)?;
+            let slots = &self.kernels[launch.kernel_index].resources;
+            if site.resources.len() != slots.len()
+                || !sites.insert((site.caller, site.block, site.statement))
+            {
+                return Err(invalid());
+            }
+            if let Some(trace) = site.trace
+                && positions
+                    .entry((site.caller, trace.header))
+                    .or_default()
+                    .insert(trace.position, (trace.phase, id))
+                    .is_some()
+            {
+                return Err(invalid());
+            }
+            for (resource, slot) in site.resources.iter().zip(slots) {
+                if resource.binding != slot.binding
+                    || resource.access != slot.access
+                    || resource.version.element_ty != slot.version.element_ty
+                    || resource.version.element_count != slot.version.element_count
+                {
+                    return Err(invalid());
+                }
+            }
+            validate_resources(launch.kernel_index, &site.resources)?;
+        }
+        for group in positions.values() {
+            let mut previous = LoopLaunchPhase::Before;
+            let mut repeats = false;
+            for &(phase, launch) in group.values() {
+                if phase < previous || (phase == LoopLaunchPhase::After && !repeats) {
+                    return Err(DeviceProgramError::InvalidLoopLaunch { launch });
+                }
+                repeats |= phase == LoopLaunchPhase::Iteration;
+                previous = phase;
+            }
+            if !repeats && let Some(&(_, launch)) = group.first_key_value().map(|(_, row)| row) {
+                return Err(DeviceProgramError::InvalidLoopLaunch { launch });
+            }
+        }
         Ok(())
     }
 
@@ -339,7 +498,7 @@ impl DeviceProgram {
         // Host-order hazards retain their caller identity. A union of individually valid host
         // schedules may cycle, so validate the region order separately in every caller scope.
         // The flat launch vector is an inventory, not an execution schedule for that union.
-        let callers: std::collections::BTreeSet<_> = semantics
+        let callers: BTreeSet<_> = semantics
             .ordering_dependencies
             .iter()
             .map(|edge| edge.caller)
@@ -357,38 +516,44 @@ impl DeviceProgram {
 
     /// Check resource declarations independently of their program-level role.
     ///
-    /// Every read/read-write resource of every declared kernel needs some initialization fact for
+    /// Every read/read-write resource of every declaration and loop occurrence needs a fact for
     /// its buffer; the policy and its timing are not checked here. Every `ObservationPoint`
     /// resource needs some result for the buffer, independent of version. The earlier public
     /// validation steps establish result/observation matching and consistent identity facts.
     ///
     /// After these presence checks, delegate static per-output coverage to
     /// `device_program_plans::validate_per_output_domains`. On a missing initialization, report
-    /// the kernel's first launch, or `LaunchId(0)` if unlaunched; this is diagnostic context,
+    /// the occurrence or the declaration's first launch (`LaunchId(0)` if unlaunched); this is diagnostic context,
     /// not proof that such a launch exists.
     fn validate_resource_axes(
         &self,
         semantics: &DeviceSemantics,
     ) -> Result<(), DeviceProgramError> {
-        for (kernel_index, kernel) in self.kernels.iter().enumerate() {
-            for resource in &kernel.resources {
-                let reading = matches!(
-                    resource.access,
-                    MirKernelResourceAccess::Read | MirKernelResourceAccess::ReadWrite
-                );
-                if !reading {
-                    continue;
-                }
-                let initialized = semantics
-                    .initializations
+        let resources = self
+            .kernels
+            .iter()
+            .enumerate()
+            .map(|(index, kernel)| {
+                let id = self
+                    .launches
                     .iter()
-                    .any(|fact| fact.buffer == resource.buffer.id);
-                if !initialized {
-                    let launch = self
-                        .launches
+                    .find(|launch| launch.kernel_index == index)
+                    .map_or(LaunchId(0), |launch| launch.id);
+                (id, &kernel.resources)
+            })
+            .chain(
+                self.loop_launches
+                    .iter()
+                    .map(|(&id, site)| (id, &site.resources)),
+            );
+        for (launch, resources) in resources.clone() {
+            for resource in resources {
+                if resource.access != MirKernelResourceAccess::Write
+                    && !semantics
+                        .initializations
                         .iter()
-                        .find(|launch| launch.kernel_index == kernel_index)
-                        .map_or(LaunchId(0), |launch| launch.id);
+                        .any(|fact| fact.buffer == resource.buffer.id)
+                {
                     return Err(DeviceProgramError::UninitializedBufferRead {
                         buffer: resource.buffer.id,
                         launch,
@@ -396,16 +561,14 @@ impl DeviceProgram {
                 }
             }
         }
-        for kernel in &self.kernels {
-            for resource in &kernel.resources {
-                if resource.buffer.lifetime != BufferLifetime::ObservationPoint {
-                    continue;
-                }
-                let observed = self
-                    .results
-                    .iter()
-                    .any(|result| result.buffer.id == resource.buffer.id);
-                if !observed {
+        for (_, resources) in resources {
+            for resource in resources {
+                if resource.buffer.lifetime == BufferLifetime::ObservationPoint
+                    && !self
+                        .results
+                        .iter()
+                        .any(|result| result.buffer.id == resource.buffer.id)
+                {
                     return Err(DeviceProgramError::ObservationPointBufferNotObserved {
                         buffer: resource.buffer.id,
                     });
@@ -550,29 +713,37 @@ fn validate_kernel_resources(kernels: &[KernelUnit]) -> Result<(), DeviceProgram
             .plan
             .validate()
             .map_err(|error| DeviceProgramError::Plan { error })?;
-        let mut seen_bindings: Vec<Binding> = Vec::new();
-        for resource in &kernel.resources {
-            if resource.version.version == 0 {
-                return Err(DeviceProgramError::ZeroVersion {
-                    buffer: resource.buffer.id,
-                    version: resource.version.version,
-                });
-            }
-            if seen_bindings.contains(&resource.binding) {
-                return Err(DeviceProgramError::RepeatedBinding {
-                    kernel: kernel_index,
-                    group: resource.binding.group,
-                    binding: resource.binding.binding,
-                });
-            }
-            seen_bindings.push(resource.binding);
-            if !role_permits_access(resource.buffer.role, resource.access) {
-                return Err(DeviceProgramError::RoleAccessMismatch {
-                    buffer: resource.buffer.id,
-                    role: resource.buffer.role,
-                    access: resource.access,
-                });
-            }
+        validate_resources(kernel_index, &kernel.resources)?;
+    }
+    Ok(())
+}
+
+fn validate_resources(
+    kernel_index: usize,
+    resources: &[DeviceResource],
+) -> Result<(), DeviceProgramError> {
+    let mut seen_bindings: Vec<Binding> = Vec::new();
+    for resource in resources {
+        if resource.version.version == 0 {
+            return Err(DeviceProgramError::ZeroVersion {
+                buffer: resource.buffer.id,
+                version: resource.version.version,
+            });
+        }
+        if seen_bindings.contains(&resource.binding) {
+            return Err(DeviceProgramError::RepeatedBinding {
+                kernel: kernel_index,
+                group: resource.binding.group,
+                binding: resource.binding.binding,
+            });
+        }
+        seen_bindings.push(resource.binding);
+        if !role_permits_access(resource.buffer.role, resource.access) {
+            return Err(DeviceProgramError::RoleAccessMismatch {
+                buffer: resource.buffer.id,
+                role: resource.buffer.role,
+                access: resource.access,
+            });
         }
     }
     Ok(())
@@ -587,11 +758,19 @@ fn validate_kernel_resources(kernels: &[KernelUnit]) -> Result<(), DeviceProgram
 fn validate_recorded_identities(program: &DeviceProgram) -> Result<(), DeviceProgramError> {
     let mut first_identities: Vec<BufferIdentity> = Vec::new();
     let mut first_shapes: Vec<ShapeRecord> = Vec::new();
-    for kernel in &program.kernels {
-        for resource in &kernel.resources {
-            record_identity(&mut first_identities, &resource.buffer)?;
-            record_shape(&mut first_shapes, resource.buffer.id, &resource.version)?;
-        }
+    for resource in program
+        .kernels
+        .iter()
+        .flat_map(|kernel| &kernel.resources)
+        .chain(
+            program
+                .loop_launches
+                .values()
+                .flat_map(|site| &site.resources),
+        )
+    {
+        record_identity(&mut first_identities, &resource.buffer)?;
+        record_shape(&mut first_shapes, resource.buffer.id, &resource.version)?;
     }
     for (result_index, result) in program.results.iter().enumerate() {
         record_identity(&mut first_identities, &result.buffer)?;

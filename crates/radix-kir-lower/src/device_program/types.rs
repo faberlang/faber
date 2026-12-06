@@ -476,7 +476,8 @@ pub struct KernelUnit {
     /// Algorithmic recipe, including structural lane/scan plans and the elementwise no-recipe case.
     /// The program validator checks the recipe itself, not its agreement with the MIR body.
     pub plan: CollectionKernelPlan,
-    /// Typed buffer slots; empty lists are allowed by base validation. Extent channels and other
+    /// Typed buffer slots; empty lists are allowed by base validation. Repeated host-loop
+    /// launches may bind different buffers to these slots. Extent channels and other
     /// non-buffer ABI parameters are not represented here.
     pub resources: Vec<DeviceResource>,
     /// Static geometry shared by every launch of this declaration. Runtime-shaped calls derive
@@ -524,6 +525,57 @@ pub struct LaunchUnit {
     /// Zero-based index into `DeviceProgram::kernels`, checked to be in range by program
     /// validation.
     pub kernel_index: usize,
+}
+
+/// Which part of a traced host loop owns this invocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LoopLaunchPhase {
+    /// Runs before entering the loop.
+    Before,
+    /// Runs as part of an iteration.
+    Iteration,
+    /// Runs after leaving the loop.
+    After,
+}
+
+/// A call's position in a linear trace around a host loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoopTracePosition {
+    /// Loop header in the caller's CFG.
+    pub header: radix_mir::MirBlockId,
+    /// Entry, iteration or exit relative to the loop header.
+    pub phase: LoopLaunchPhase,
+    /// Zero-based call position in the trace, independent of launch-vector order.
+    pub position: usize,
+}
+
+/// A statically identified invocation sharing a kernel declaration with a traced loop.
+/// Runtime iterations reuse the iteration's launch IDs, not the same write generations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoopLaunch {
+    /// Host MIR function owning the call.
+    pub caller: MirFunctionId,
+    /// Block containing this call.
+    pub block: radix_mir::MirBlockId,
+    /// Statement index in that block.
+    pub statement: usize,
+    /// Absent for a call outside the trace with independent storage.
+    pub trace: Option<LoopTracePosition>,
+    /// The selected kernel's storage slots with this call's actual buffer identities.
+    pub resources: Vec<DeviceResource>,
+}
+
+/// Read of the prior iteration's final write. This is not a same-iteration scheduling edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoopCarriedRead {
+    /// Shared backing storage.
+    pub buffer: BufferId,
+    /// Storage schema version, not the logical generation number.
+    pub version: u32,
+    /// Writer in the preceding iteration (possibly the same call site).
+    pub previous_writer: LaunchId,
+    /// Reader in this iteration; on first entry it uses the entry write or host contents.
+    pub reader: LaunchId,
 }
 
 /// Compiler-owned identity key for one prepared submission region within a program.
@@ -644,6 +696,10 @@ pub struct DeviceProgram {
     /// Base validation requires a nonempty list with unique IDs and in-range kernel indices.
     /// Row adjacency never implies a dependency.
     pub launches: Vec<LaunchUnit>,
+    /// Call-site bindings for kernels participating in traced loops, including calls outside
+    /// the trace. Untraced declarations provide launch resources directly; participating
+    /// declarations carry their first call's bindings.
+    pub loop_launches: std::collections::BTreeMap<LaunchId, LoopLaunch>,
     /// Program execution-lifetime regime.
     pub lifetime: DeviceProgramLifetime,
     /// Explicit buffer/version observations in declaration order; may be empty. Writable
