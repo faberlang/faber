@@ -3,7 +3,8 @@
 //! Authored `et` clauses can join sources onto a reduction head, and the analyzed HIR keeps
 //! them as `lockstep` entries. Supported tensor heads are desugared before this scan;
 //! remaining heads are refused by name except plain range forms supported by TypeScript,
-//! Haskell and COBOL, the range-led heads C folds, and MIR range walks. Faber re-emission and
+//! Haskell and COBOL, the range-led heads C folds, the range-led heads Go folds over its
+//! shared machine-index walk, and MIR range walks. Faber re-emission and
 //! the FHIR artifact return before this check. The visitor
 //! reads the module without mutation, loading, or I/O and reports the first offending
 //! reduction in walk order.
@@ -268,6 +269,39 @@ impl HirVisitor for LockstepScan<'_> {
                                 | radix_hir::HirReductionOp::Min
                                 | radix_hir::HirReductionOp::First
                         ) && identity.is_some())
+                }
+                Target::HirGo => {
+                    // The Go walk folds range-led heads over the shared
+                    // machine-index `itera` lockstep walk: written integer
+                    // ranges, no coordinates beyond the synthetic rank one,
+                    // grouping, thread, custom identity, or conversion
+                    // prelude. Mixed range/list and range/tensor companions,
+                    // inf carriers, and nonportable machine widths reach the
+                    // emitter, which owns their named refusals.
+                    binding.is_some()
+                        && range_kinds
+                        && ts_integer_range(self.types, source)
+                        && lockstep
+                            .iter()
+                            .all(|joined| joined.raw_binding.is_none() && ts_integer_range(self.types, &joined.source))
+                        && coordinates.is_empty()
+                        && walk_coordinates.len() <= 1
+                        && group.is_none()
+                        && !*filum
+                        && identity.is_none()
+                        && prelude.is_empty()
+                        && raw_binding.is_none()
+                        && matches!(
+                            op,
+                            radix_hir::HirReductionOp::Sum
+                                | radix_hir::HirReductionOp::Product
+                                | radix_hir::HirReductionOp::Max
+                                | radix_hir::HirReductionOp::Min
+                                | radix_hir::HirReductionOp::Count
+                                | radix_hir::HirReductionOp::All
+                                | radix_hir::HirReductionOp::Any
+                                | radix_hir::HirReductionOp::First
+                        )
                 }
                 _ => false,
             } && (!converted_survivor || matches!(self.target, Target::MirClif | Target::HirC));

@@ -181,6 +181,90 @@ fn c_qualifies_range_led_lockstep_reductions_and_refuses_other_identities() {
 }
 
 #[test]
+fn go_qualifies_range_led_lockstep_reductions_and_refuses_other_identities() {
+    // The planted sources must carry the interval types the Go arm reads; the
+    // C arm reads only the range expression kind, so it plants bare ranges
+    // and keeps its tensor companion.
+    let plant_range_sources = |unit: &mut AnalyzedModule| {
+        let integer = unit.types.primitive(Primitive::Int);
+        let step = unit.types.intern_index(IndexExpr::Literal(1));
+        let range_ty = unit.types.intervallum_with_step(integer, step);
+        let range = |id: u32| HirExpression {
+            id: HirId(id),
+            ty: Some(range_ty),
+            span: Span::default(),
+            kind: HirExpressionKind::Range {
+                start: Box::new(HirExpression {
+                    id: HirId(id + 1),
+                    kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0)),
+                    ty: Some(integer),
+                    span: Span::default(),
+                }),
+                end: Box::new(HirExpression {
+                    id: HirId(id + 2),
+                    kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(4)),
+                    ty: Some(integer),
+                    span: Span::default(),
+                }),
+                step: None,
+                step_fact: radix_hir::HirRangeStepFact::Absent,
+                kind: radix_hir::HirRangeKind::Exclusive,
+                implied_start: true,
+            },
+        };
+        let HirStatementKind::Expr(reduction) = &mut unit.hir.entry.as_mut().unwrap().statements[0].kind else {
+            panic!()
+        };
+        let HirExpressionKind::Reduction { source, lockstep, .. } = &mut reduction.kind else {
+            panic!()
+        };
+        **source = range(89);
+        lockstep[0].source = range(93);
+    };
+    // A range-led head keeps its lockstep form for the Go reduction walk.
+    let mut admitted = analyzed(Target::HirGo);
+    plant_range_sources(&mut admitted);
+    qualify_for_target(&mut admitted, &config(Target::HirGo), "qualify_lockstep.fab", "")
+        .unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert_eq!(
+        lockstep_count(&admitted),
+        1,
+        "the Go route keeps the lockstep head for its reduction walk"
+    );
+    // An operator outside the shared walk's fold subset keeps the named refusal.
+    let mut refused = analyzed(Target::HirGo);
+    plant_range_sources(&mut refused);
+    let HirStatementKind::Expr(reduction) = &mut refused.hir.entry.as_mut().unwrap().statements[0].kind else {
+        panic!()
+    };
+    let HirExpressionKind::Reduction { op, .. } = &mut reduction.kind else {
+        panic!()
+    };
+    *op = radix_hir::HirReductionOp::ArgMax;
+    let errors = qualify_for_target(&mut refused, &config(Target::HirGo), "qualify_lockstep.fab", "").unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
+    // A written identity outside the shared walk keeps the named refusal too.
+    let mut identity = analyzed(Target::HirGo);
+    plant_range_sources(&mut identity);
+    let HirStatementKind::Expr(reduction) = &mut identity.hir.entry.as_mut().unwrap().statements[0].kind else {
+        panic!()
+    };
+    let HirExpressionKind::Reduction { identity: vel, .. } = &mut reduction.kind else {
+        panic!()
+    };
+    *vel = Some(Box::new(HirExpression {
+        id: HirId(92),
+        kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0)),
+        ty: None,
+        span: Span::default(),
+    }));
+    let errors = qualify_for_target(&mut identity, &config(Target::HirGo), "qualify_lockstep.fab", "").unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
+}
+
+#[test]
 fn range_lockstep_is_refused_by_compiling_targets() {
     for target in [Target::HirOdin, Target::HirRust, Target::MirClif] {
         let mut unit = analyzed(target);
@@ -352,6 +436,7 @@ fn authored_range_lockstep_reaches_qualification() {
                     | Target::HirTypeScript
                     | Target::HirCobol
                     | Target::HirC
+                    | Target::HirGo
                     | Target::MirClif
                     | Target::MirAmd
                     | Target::MirWasm
@@ -363,9 +448,9 @@ fn authored_range_lockstep_reaches_qualification() {
                     | Target::MirEvm
                     | Target::MirScena
             ) {
-                // Haskell, TypeScript, COBOL, C, and MIR use plain range walks; COBOL's and C's
-                // qualification checks additionally verify the emitter's
-                // result/operator subset.
+                // Haskell, TypeScript, COBOL, C, Go, and MIR use plain range
+                // walks; COBOL's and C's qualification checks additionally
+                // verify the emitter's result/operator subset.
                 qualify_for_target(&mut unit, &cfg, "ranges.fab", source)
                     .unwrap_or_else(|errors| panic!("{target:?}: {source}: {errors:?}"));
                 assert_eq!(lockstep_count(&unit), 1, "{target:?} keeps the authored head");
