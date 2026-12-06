@@ -22,7 +22,8 @@
 //! Conversions are the explicit `↦` only and keep the pattern: a same-width
 //! integer (a signed one is its two's-complement pattern), and the float of the
 //! same width through KIR's `Bitcast` (`f32` and `b32`, `f64` and `b64`) or
-//! `FloatFromBits` / `FloatToBits` (`f16` / `bf16` and `b16`).
+//! `FloatFromBits` / `FloatToBits` (`f16` / `bf16` and `b16`). The supported
+//! OCP parameterized floats retain their raw encoding in an unsigned lane slot.
 
 use super::{Body, Carrier, Val, convert, convert_with, int_const, resolve, uint_const};
 use crate::LowerError;
@@ -181,9 +182,17 @@ impl Body<'_> {
                     (bits, NumericWidth::FloatBits(format))
                         if u32::from(format.total_bits()) == bits =>
                     {
-                        return Err(not_yet(format!(
-                            "raw bits of {bits} bits read as parameterized float {format:?}"
-                        )));
+                        if super::super::types::param_float_format(
+                            self.types(),
+                            conversion.target_ty,
+                        )
+                        .is_none()
+                        {
+                            return Err(not_yet(format!(
+                                "raw bits read as parameterized float {format:?}"
+                            )));
+                        }
+                        value
                     }
                     _ => {
                         // language: raw bits convert to and from a float of the same width only
@@ -256,9 +265,17 @@ impl Body<'_> {
                     (NumericWidth::FloatBits(format), bits)
                         if u32::from(format.total_bits()) == bits =>
                     {
-                        return Err(not_yet(format!(
-                            "parameterized float {format:?} read as raw bits of {bits} bits"
-                        )));
+                        if super::super::types::param_float_format(
+                            self.types(),
+                            conversion.source_ty,
+                        )
+                        .is_none()
+                        {
+                            return Err(not_yet(format!(
+                                "parameterized float {format:?} read as raw bits"
+                            )));
+                        }
+                        value
                     }
                     _ => {
                         // language: raw bits convert to and from a float of the same width only

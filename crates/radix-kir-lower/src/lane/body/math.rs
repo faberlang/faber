@@ -69,6 +69,15 @@ impl Body<'_> {
         destination: Option<&MirPlace>,
         call: &MirRuntimeCall,
     ) -> Result<(), LowerError> {
+        if !matches!(call.intrinsic, MirIntrinsic::Convert(_))
+            && call.args.iter().any(|operand| {
+                radix_mir::local_ty::operand_ty(self.function(), operand)
+                    .and_then(|ty| crate::lane::types::param_float_format(self.types(), ty))
+                    .is_some()
+            })
+        {
+            return Err(not_yet("intrinsic on a parameterized float"));
+        }
         match &call.intrinsic {
             MirIntrinsic::Convert(conversion) => {
                 let destination =

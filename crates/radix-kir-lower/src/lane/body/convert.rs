@@ -5,8 +5,8 @@ use super::store::{out_of_range, policy_of};
 use super::{Body, RangeCheck, Val};
 use crate::LowerError;
 use crate::lane::types::{
-    Carrier, bits_width, carrier, half_float_format, internal, not_yet, plain_int_range,
-    plain_int_width, ranged_int_spec, resolve, witness_ranged_int_policy,
+    Carrier, bits_width, carrier, half_float_format, internal, not_yet, param_float_format,
+    plain_int_range, plain_int_width, ranged_int_spec, resolve, witness_ranged_int_policy,
 };
 use radix_kir::build::expr;
 use radix_kir::ir::{ArithOp, Constant, MathFn, Rounding, StorePolicy, UnaryOp};
@@ -46,6 +46,68 @@ fn one_of(carrier: Carrier) -> Expr {
     }
 }
 
+// These shifts cannot discard a set bit: the constructed patterns fit in u32.
+fn shift(value: Expr, count: Expr) -> Expr {
+    Expr::arith(ArithOp::WrapShl, value, count)
+}
+
+/// Decode the three OCP formats while retaining their raw encoding in the source slot.
+fn decode_param_float(word: Expr, format: radix_types::FloatFormat) -> Expr {
+    let (e, m) = (format.exp_bits(), format.mant_bits());
+    let pattern = if m == 0 {
+        // UE8M0 exponent zero is 2^-127, the one binary32 subnormal.
+        expr::select(
+            expr::eq(word.clone(), uint_const(0)),
+            uint_const(0x0040_0000),
+            expr::select(
+                expr::eq(word.clone(), uint_const(255)),
+                uint_const(0x7fc0_0000),
+                shift(word, uint_const(23)),
+            ),
+        )
+    } else {
+        let sign = shift(
+            expr::bit_and(word.clone(), uint_const(1 << (e + m))),
+            uint_const(u64::from(31 - e - m)),
+        );
+        let exponent = expr::bit_and(
+            expr::shr(word.clone(), uint_const(m.into())),
+            uint_const((1 << e) - 1),
+        );
+        let mantissa = expr::bit_and(word.clone(), uint_const((1 << m) - 1));
+        let bias = (1u64 << (e - 1)) - 1;
+        let normal = expr::bit_or(
+            shift(
+                expr::add(exponent.clone(), uint_const(127 - bias)),
+                uint_const(23),
+            ),
+            shift(mantissa.clone(), uint_const(23 - u64::from(m))),
+        );
+        // The few subnormal encodings are exactly representable in binary32.
+        let mut subnormal = uint_const(0);
+        for i in 1..(1u64 << m) {
+            let value = (i as f32) * 2f32.powi(1 - bias as i32 - i32::from(m));
+            subnormal = expr::select(
+                expr::eq(mantissa.clone(), uint_const(i)),
+                uint_const(u64::from(value.to_bits())),
+                subnormal,
+            );
+        }
+        let magnitude = expr::select(expr::eq(exponent, uint_const(0)), subnormal, normal);
+        let magnitude = if e == 4 {
+            expr::select(
+                expr::eq(expr::bit_and(word, uint_const(0x7f)), uint_const(0x7f)),
+                uint_const(0x7fc0_0000),
+                magnitude,
+            )
+        } else {
+            magnitude
+        };
+        expr::bit_or(sign, magnitude)
+    };
+    expr::bitcast(super::convert(pattern, ScalarType::U32), ScalarType::F32)
+}
+
 impl Body<'_> {
     pub(super) fn convert(
         &mut self,
@@ -74,6 +136,26 @@ impl Body<'_> {
             return self.bits_convert(destination, conversion, value);
         }
         let target = carrier(self.types(), conversion.target_ty)?;
+        let source_format = param_float_format(self.types(), conversion.source_ty);
+        let target_format = param_float_format(self.types(), conversion.target_ty);
+        if let Some(format) = source_format {
+            if target_format == Some(format) {
+                return self.store_place(destination, value, RangeCheck::Required);
+            }
+            if target_format.is_some() || !matches!(target, Carrier::F32 | Carrier::F64) {
+                return Err(not_yet("parameterized float conversion to this type"));
+            }
+            let decoded = Val {
+                expr: decode_param_float(value.expr, format),
+                carrier: Carrier::F32,
+            };
+            let (result, range_check) = self.convert_to_float(conversion, decoded, target)?;
+            let result = self.bind(result);
+            return self.store_place(destination, result, range_check);
+        }
+        if target_format.is_some() {
+            return Err(not_yet("numeric conversion to a parameterized float"));
+        }
         if value.carrier.is_decimal() || target.is_decimal() {
             return self.decimal_convert(destination, conversion, value, target);
         }

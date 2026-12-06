@@ -44,7 +44,9 @@
 //! format stays refused as a slot; as a cell it stores through its half
 //! scalar. `f16` and `bf16` are storage-only in KIR (tensor cells and record
 //! fields); their lane slots and temporaries use [`Carrier::F32`] (widened on
-//! load or bitcast, narrowed on store or conversion). A record local is not a
+//! load or bitcast, narrowed on store or conversion). The three OCP formats
+//! UE8M0, E4M3FN and E2M1 use [`Carrier::UInt`] slots to retain all encodings;
+//! only bitcasts and explicit widening are admitted. A record local is not a
 //! slot: it is scalarized into one slot per field by `body::record`, and a
 //! record cell or parameter is refused.
 
@@ -240,8 +242,29 @@ fn non_native_scalar(bits: u8, signed: bool) -> ScalarType {
     }
 }
 
+/// Formats represented by their raw encoding in lane slots.
+pub(super) fn param_float_format(
+    types: &TypeTable,
+    ty: MirType,
+) -> Option<radix_types::FloatFormat> {
+    match types.get(resolve(types, ty)) {
+        Type::SizedNumeric(Primitive::Float, NumericWidth::FloatBits(format))
+            if matches!(
+                (format.is_signed(), format.exp_bits(), format.mant_bits()),
+                (false, 8, 0) | (true, 4, 3) | (true, 2, 1)
+            ) =>
+        {
+            Some(*format)
+        }
+        _ => None,
+    }
+}
+
 /// The carrier of a scalar slot of type `ty`.
 pub(super) fn carrier(types: &TypeTable, ty: MirType) -> Result<Carrier, LowerError> {
+    if param_float_format(types, ty).is_some() {
+        return Ok(Carrier::UInt);
+    }
     let id = resolve(types, ty);
     match types.get(id) {
         Type::SizedNumeric(Primitive::Int, NumericWidth::D64) => Ok(Carrier::D64),

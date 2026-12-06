@@ -432,6 +432,19 @@ impl Body<'_> {
         if args.len() != callee_function.params.len() {
             return Err(internal("a call with another argument count"));
         }
+        if let Some(destination) = destination {
+            let returned =
+                crate::lane::types::param_float_format(self.types(), callee_function.return_ty);
+            let received = self
+                .slot_of(destination)
+                .ok()
+                .and_then(|(_, ty)| crate::lane::types::param_float_format(self.types(), ty));
+            if returned != received && (returned.is_some() || received.is_some()) {
+                return Err(not_yet(
+                    "implicit conversion of a parameterized float helper result",
+                ));
+            }
+        }
         let inline_args = self.marshal_inline_args(callee_function, args)?;
         // WHY: the callee runs at the same outer coordinate in the same
         // workgroup, so `for_inline_call` inherits the cooperative width and
@@ -542,6 +555,14 @@ impl Body<'_> {
                         .collect(),
                 );
                 continue;
+            }
+            let param_format = crate::lane::types::param_float_format(self.types(), param.ty);
+            let arg_format = radix_mir::local_ty::operand_ty(self.function(), arg)
+                .and_then(|ty| crate::lane::types::param_float_format(self.types(), ty));
+            if param_format != arg_format && (param_format.is_some() || arg_format.is_some()) {
+                return Err(not_yet(
+                    "implicit conversion of a parameterized float helper argument",
+                ));
             }
             let carrier = carrier(self.types(), param.ty)?;
             if carrier.is_decimal() {

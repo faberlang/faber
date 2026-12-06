@@ -708,6 +708,13 @@ impl Body<'_> {
     }
 
     fn unary(&mut self, op: MirUnOp, operand: &MirOperand, ty: MirType) -> Result<Val, LowerError> {
+        if super::super::types::param_float_format(self.types(), ty).is_some()
+            || radix_mir::local_ty::operand_ty(self.function(), operand)
+                .and_then(|ty| super::super::types::param_float_format(self.types(), ty))
+                .is_some()
+        {
+            return Err(not_yet("unary operation on a parameterized float"));
+        }
         let value = self.operand(operand, carrier(self.types(), ty).ok())?;
         match (op, value.carrier) {
             (MirUnOp::Neg, Carrier::Int | Carrier::UInt)
@@ -986,6 +993,15 @@ impl Body<'_> {
         rhs: &MirOperand,
         ty: MirType,
     ) -> Result<Val, LowerError> {
+        if super::super::types::param_float_format(self.types(), ty).is_some()
+            || [lhs, rhs].iter().any(|operand| {
+                radix_mir::local_ty::operand_ty(self.function(), operand)
+                    .and_then(|ty| super::super::types::param_float_format(self.types(), ty))
+                    .is_some()
+            })
+        {
+            return Err(not_yet("binary operation on a parameterized float"));
+        }
         let op = op.without_word_route();
         let comparison = compare_op(op).is_some();
         let (a, b) = self.binary_operands(lhs, rhs, comparison, ty)?;

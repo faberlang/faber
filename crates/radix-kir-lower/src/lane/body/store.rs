@@ -236,6 +236,25 @@ impl Body<'_> {
     }
 
     fn assign_scalar(&mut self, place: &MirPlace, value: &MirValue) -> Result<(), LowerError> {
+        let destination_format = self
+            .slot_of(place)
+            .ok()
+            .and_then(|(_, ty)| crate::lane::types::param_float_format(self.types(), ty));
+        let source_format = match &value.kind {
+            MirValueKind::Operand(MirOperand::Constant(_)) if destination_format.is_some() => {
+                return Err(not_yet("literal assignment to a parameterized float"));
+            }
+            MirValueKind::Operand(operand) => {
+                radix_mir::local_ty::operand_ty(self.function(), operand)
+                    .and_then(|ty| crate::lane::types::param_float_format(self.types(), ty))
+            }
+            _ => crate::lane::types::param_float_format(self.types(), value.ty),
+        };
+        if source_format != destination_format
+            && (source_format.is_some() || destination_format.is_some())
+        {
+            return Err(not_yet("implicit conversion of a parameterized float"));
+        }
         self.prepare_storage_float_slot(place, value)?;
         let hint = carrier(self.types(), value.ty).ok();
         let lowered = self.value(value, hint)?;
@@ -536,6 +555,11 @@ impl Body<'_> {
         ty: MirType,
         narrows: bool,
     ) -> Result<Expr, LowerError> {
+        if crate::lane::types::param_float_format(self.types(), ty).is_some()
+            && value.carrier != Carrier::UInt
+        {
+            return Err(not_yet("numeric assignment to a parameterized float"));
+        }
         if narrows
             && let Some((FloatPolicy::Trapping, width)) = policy_float(self.types(), ty)
             && let Some(scalar) = policy_float_scalar(width)
