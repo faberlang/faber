@@ -5107,6 +5107,12 @@ fn annotation_foreign_family_and_value_surfaces_match_installed_packs() {
         KeywordId::Verum,
         KeywordId::Falsum,
         KeywordId::Nulla,
+        KeywordId::Brevis,
+        KeywordId::Longum,
+        KeywordId::Descriptio,
+        KeywordId::Ubique,
+        KeywordId::Vel,
+        KeywordId::Ceteri,
         KeywordId::Laxus,
         KeywordId::Intutus,
         KeywordId::Obsoletum,
@@ -5331,6 +5337,96 @@ fn annotation_target_and_deprecation_sugar_seals_use_installed_packs() {
             let source = format!("{valid}\n{function} probe() {{}}\n");
             let result = compiler.compile_str("seal.fab", &source);
             assert!(result.success(), "{source}: {:?}", result.diagnostics);
+        }
+    }
+}
+
+#[test]
+fn shared_annotation_roles_reach_installed_pack_compilers() {
+    for (locale, function, interface, int) in [
+        ("en", "fn", "interface", "int"),
+        ("la", "functio", "implendum", "numerus"),
+    ] {
+        let compiler = crate::Compiler::new(crate::Config::default().with_locale_pack(installed_pack(locale)));
+        let source = format!(
+            "@ faber contract \"ordering\"\n{interface} Orderable<T> {{ {function} compare(T other) → {int} }}\n@ shader_contract \"vertex_layout\"\n{function} vertex() {{}}\n"
+        );
+        let result = compiler.compile_str("roles.fab", &source);
+        assert!(result.success(), "{locale}: {:?}", result.diagnostics);
+    }
+}
+
+#[test]
+fn annotation_operand_rest_reader_seals_use_installed_packs() {
+    for (locale, family, active, foreign, ty, entry, name) in [
+        ("en", "operand", "rest", "ceteri", "list<string>", "main args args {}", "name"),
+        (
+            "la",
+            "operandus",
+            "ceteri",
+            "rest",
+            "lista<textus>",
+            "incipit argumenta args {}",
+            "nomen",
+        ),
+    ] {
+        let compiler = crate::Compiler::new(crate::Config::default().with_locale_pack(installed_pack(locale)));
+        for (word, expected) in [(active, None), (foreign, Some(active))] {
+            let source = format!("@ cli {{ {name} = \"demo\" }}\n@ {family} {word} {ty} names\n{entry}\n");
+            let result = compiler.compile_str("operand.fab", &source);
+            if let Some(expected) = expected {
+                let error = result
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.diagnostic_id == Some(DiagnosticId::WrongLocaleKeyword))
+                    .unwrap_or_else(|| panic!("{source}: {:?}", result.diagnostics));
+                for (key, value) in [("keyword", word), ("expected", expected)] {
+                    assert!(
+                        error
+                            .args
+                            .iter()
+                            .any(|arg| arg.name == key && arg.value == value)
+                    );
+                }
+            } else {
+                assert!(result.success(), "{source}: {:?}", result.diagnostics);
+            }
+        }
+    }
+}
+
+#[test]
+fn annotation_cli_modifier_reader_seals_use_installed_packs() {
+    for (locale, family, active, foreign, entry) in [
+        ("en", "option", "short", "brevis", "main args args {}"),
+        ("la", "optio", "brevis", "short", "incipit argumenta args {}"),
+    ] {
+        let compiler = crate::Compiler::new(crate::Config::default().with_locale_pack(installed_pack(locale)));
+        for (word, expected) in [(active, None), (foreign, Some(active))] {
+            let source = format!(
+                "@ cli {{ {} = \"demo\" }}\n@ {family} verbose {word} \"v\"\n{entry}\n",
+                if locale == "en" { "name" } else { "nomen" }
+            );
+            let result = compiler.compile_str("modifier.fab", &source);
+            if let Some(expected) = expected {
+                let error = result
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.diagnostic_id == Some(DiagnosticId::WrongLocaleKeyword))
+                    .unwrap_or_else(|| panic!("{source}: {:?}", result.diagnostics));
+                for (key, value) in [("keyword", word), ("expected", expected)] {
+                    assert!(
+                        error
+                            .args
+                            .iter()
+                            .any(|arg| arg.name == key && arg.value == value),
+                        "{source}: {:?}",
+                        error.args
+                    );
+                }
+            } else {
+                assert!(result.success(), "{source}: {:?}", result.diagnostics);
+            }
         }
     }
 }

@@ -4213,6 +4213,14 @@ impl Parser {
         let mut default = None;
 
         while self.is_annotation_arg() || self.check_keyword_ident(TokenKind::Typus) {
+            self.seal_annotation_enum_word(&[
+                radix_lexer::KeywordId::Brevis,
+                radix_lexer::KeywordId::Longum,
+                radix_lexer::KeywordId::Typus,
+                radix_lexer::KeywordId::Descriptio,
+                radix_lexer::KeywordId::Ubique,
+                radix_lexer::KeywordId::Vel,
+            ])?;
             if self.eat_annotation_ident(TokenKind::Brevis) {
                 self.seal_annotation_value_word()?;
                 short = Some(self.parse_string()?);
@@ -4257,6 +4265,31 @@ impl Parser {
     /// Repeated value modifiers overwrite earlier values; an unrecognized argument returns a
     /// named annotation error. CLI arity/default legality is not established by this syntax tree.
     fn parse_operand_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+        // A foreign rest marker can also be a user-defined type name. Prefer the
+        // ordinary parse, and diagnose the marker only when that parse fails but
+        // removing the marker produces a valid operand declaration.
+        let Some(foreign) = self
+            .seal_annotation_enum_word(&[radix_lexer::KeywordId::Ceteri])
+            .err()
+        else {
+            return self.parse_operand_annotation_body();
+        };
+        let checkpoint = self.checkpoint();
+        let normal = self.parse_operand_annotation_body();
+        if normal.is_ok() {
+            return normal;
+        }
+        self.restore(checkpoint);
+        self.advance_non_keyword();
+        let alternative = self.parse_operand_annotation_body();
+        self.restore(checkpoint);
+        if alternative.is_ok() {
+            return Err(foreign);
+        }
+        self.parse_operand_annotation_body()
+    }
+
+    fn parse_operand_annotation_body(&mut self) -> Result<AnnotationKind, ParseError> {
         let rest = self.eat_annotation_ident(TokenKind::Ceteri);
         let ty = self.parse_type()?;
         let binding = self.parse_ident()?;
@@ -4265,6 +4298,11 @@ impl Parser {
         let mut default = None;
 
         while self.is_annotation_arg() {
+            self.seal_annotation_enum_word(&[
+                radix_lexer::KeywordId::Descriptio,
+                radix_lexer::KeywordId::Ubique,
+                radix_lexer::KeywordId::Vel,
+            ])?;
             if self.eat_annotation_ident(TokenKind::Descriptio) {
                 self.seal_annotation_value_word()?;
                 description = Some(self.parse_string()?);
@@ -4709,16 +4747,19 @@ impl Parser {
             return Ok(());
         };
         let source = self.interner.resolve(sym);
-        let claim = self.keyword_claim_key_for_text(source);
-        if claim.is_some()
-            && !(self.keyword_surface == KeywordSurfaceMode::RegistryDirect
-                && claim == Some(source))
-        {
+        if allowed.iter().any(|id| self.keyword_surface(*id) == source) {
             return Ok(());
         }
         let id = radix_lexer::KeywordId::from_canonical_key(source)
-            .or_else(|| lookup_foreign_annotation_value_surface(source));
-        if let Some(id) = id.filter(|id| allowed.contains(id)) {
+            .filter(|id| allowed.contains(id))
+            .or_else(|| {
+                radix_lexer::FOREIGN_ANNOTATION_VALUE_SURFACES
+                    .iter()
+                    .find_map(|&(surface, id)| {
+                        (surface == source && allowed.contains(&id)).then_some(id)
+                    })
+            });
+        if let Some(id) = id {
             let expected = self.keyword_surface(id);
             if expected != source {
                 return Err(ParseError::from_id(

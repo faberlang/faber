@@ -52,6 +52,7 @@ impl KeywordPack for EnAnnotationPack {
             "field" => Some("field"),
             "null" => Some("nulla"),
             "operand" => Some("operandus"),
+            "rest" => Some("ceteri"),
             "coalesce" => Some("vel"),
             "global" => Some("ubique"),
             _ => None,
@@ -87,6 +88,7 @@ impl KeywordPack for EnAnnotationPack {
             "falsum" => Some("false"),
             "nulla" => Some("null"),
             "operandus" => Some("operand"),
+            "ceteri" => Some("rest"),
             "vel" => Some("coalesce"),
             "ubique" => Some("global"),
             _ => None,
@@ -1297,4 +1299,194 @@ fn registry_direct_explicit_self_claim_remains_active() {
         &ExplicitSelfClaimPack,
     ));
     assert!(result.success(), "{:?}", result.errors);
+}
+
+#[test]
+fn cli_modifier_words_are_locale_sealed() {
+    for (source, authored, expected, en) in [
+        (
+            "@ option flag brevis \"x\"\nfn probe() {}\n",
+            "brevis",
+            "short",
+            true,
+        ),
+        (
+            "@ option flag longum \"x\"\nfn probe() {}\n",
+            "longum",
+            "long",
+            true,
+        ),
+        (
+            "@ optio flag short \"x\"\nfunctio probe() {}\n",
+            "short",
+            "brevis",
+            false,
+        ),
+        (
+            "@ optio flag coalesce 1\nfunctio probe() {}\n",
+            "coalesce",
+            "vel",
+            false,
+        ),
+        (
+            "@ option flag descriptio \"x\"\nfn probe() {}\n",
+            "descriptio",
+            "description",
+            true,
+        ),
+        (
+            "@ option flag ubique\nfn probe() {}\n",
+            "ubique",
+            "global",
+            true,
+        ),
+        (
+            "@ option flag vel 1\nfn probe() {}\n",
+            "vel",
+            "coalesce",
+            true,
+        ),
+        (
+            "@ operand int item descriptio \"x\"\nfn probe() {}\n",
+            "descriptio",
+            "description",
+            true,
+        ),
+        (
+            "@ operandus numerus item description \"x\"\nfunctio probe() {}\n",
+            "description",
+            "descriptio",
+            false,
+        ),
+    ] {
+        let result = if en {
+            parse_en(source)
+        } else {
+            parse(radix_lexer::lex(source))
+        };
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "keyword" && a.value == authored)
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "expected" && a.value == expected)
+        );
+    }
+    assert!(parse_en("@ option flag short \"x\"\nfn probe() {}\n").success());
+    assert!(
+        parse(radix_lexer::lex(
+            "@ optio flag brevis \"x\"\nfunctio probe() {}\n"
+        ))
+        .success()
+    );
+}
+
+struct ModifierCollisionPack;
+impl KeywordPack for ModifierCollisionPack {
+    fn pack_id(&self) -> &'static str {
+        "test"
+    }
+    fn keyword_token_kind(&self, _: &str) -> Option<TokenKind> {
+        None
+    }
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        if text == "brevis" {
+            Some("purus")
+        } else {
+            EnAnnotationPack.keyword_latin_key(text)
+        }
+    }
+    fn keyword_spelling(&self, key: &str) -> Option<&str> {
+        if key == "purus" {
+            Some("brevis")
+        } else {
+            EnAnnotationPack.keyword_spelling(key)
+        }
+    }
+    fn keyword_suggestion(&self, _: &str) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn modifier_foreign_word_is_not_masked_by_another_context_claim() {
+    let source = "@ option flag brevis \"x\"\nfn probe() {}\n";
+    let result = parse(lex_with_locale_pack(source, &ModifierCollisionPack));
+    let error = result
+        .errors
+        .iter()
+        .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword))
+        .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|a| a.name == "keyword" && a.value == "brevis")
+    );
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|a| a.name == "expected" && a.value == "short")
+    );
+    assert!(
+        parse(lex_with_locale_pack(
+            "@ option flag short \"x\"\nfn probe() {}\n",
+            &ModifierCollisionPack
+        ))
+        .success()
+    );
+}
+
+#[test]
+fn foreign_operand_rest_marker_does_not_reserve_type_names() {
+    for (source, expected, en) in [
+        ("@ operand ceteri int names\nfn probe() {}\n", "rest", true),
+        (
+            "@ operandus rest numerus names\nfunctio probe() {}\n",
+            "ceteri",
+            false,
+        ),
+    ] {
+        let result = if en {
+            parse_en(source)
+        } else {
+            parse(radix_lexer::lex(source))
+        };
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "expected" && a.value == expected)
+        );
+    }
+    assert!(parse_en("@ operand ceteri names\nfn probe() {}\n").success());
+    assert!(
+        parse(radix_lexer::lex(
+            "@ operandus rest names\nfunctio probe() {}\n"
+        ))
+        .success()
+    );
+    assert!(parse_en("@ operand rest int names\nfn probe() {}\n").success());
+    assert!(
+        parse(radix_lexer::lex(
+            "@ operandus ceteri numerus names\nfunctio probe() {}\n"
+        ))
+        .success()
+    );
 }
