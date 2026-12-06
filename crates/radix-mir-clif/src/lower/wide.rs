@@ -211,15 +211,11 @@ pub(super) fn is_u64_sized(table: &TypeTable, ty: MirType) -> bool {
     super::is_trapping_u64(resolve(table, ty.semantic_id()))
 }
 
-/// Which functions hand an exact `u64` across a call as its 64-bit pattern.
+/// The call flows that need explicit tracking to preserve an exact `u64` pattern.
 ///
-/// A `u64` above `i64::MAX` has no `I64` value, so it crosses a call as its bit pattern and each
-/// side restores the exact value in an `I128` of its own. Only the two shapes the lowering can
-/// prove exact are admitted: a function whose returned value is an exact flow (`returns`), and a
-/// parameter read only by range-checked conversions or a proven exact return flow (`params`). The
-/// callers of the first keep the result in an exact temporary and the callers of the second
-/// pass the exact value as its pattern, so a pattern never reaches a consumer that would read it
-/// as a signed number. Every other `u64` keeps the narrow carrier and its overflow trap.
+/// The native ABI carries `u64` as its 64-bit pattern, including values above `i64::MAX`.
+/// These facts additionally track bit-pattern producers and their consumers through checked
+/// conversions and exact arithmetic, where not every intermediate has a `u64` type.
 #[derive(Debug, Default)]
 pub(crate) struct PatternFacts {
     /// Functions returning an exact `u64` as its pattern.

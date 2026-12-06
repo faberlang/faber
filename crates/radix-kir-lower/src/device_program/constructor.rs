@@ -1757,6 +1757,14 @@ impl<'a> KernelBuilder<'a> {
             && let Ok(plan) = if group_region { Ok(None) } else { kernel_plan_for_function(function, signature, self.validation) }
             && (options.shared_input_gemv || !matches!(plan, Some(CollectionKernelPlan::SharedInputGemv(_))))
             && !matches!(plan, Some(CollectionKernelPlan::Permute(_)))
+            // A scalar reduction recipe only emits its result, not stores to caller buffers.
+            // Let decomposition give those stores their own kernels rather than dropping them.
+            && !(matches!(plan, Some(CollectionKernelPlan::TreeReduction(_) | CollectionKernelPlan::DistributedSum(_)))
+                && function.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
+                    radix_mir::read_analysis::statement_destination(statement).is_some_and(|destination| {
+                        function.params.iter().any(|param| param.mode == MirParamMode::MutRef && param.local == destination)
+                    })
+                }))
             // Dead permute calls are removed by decomposition, never handed to an
             // elementwise or product emitter as if they were computation.
             && !function.blocks.iter().flat_map(|block| &block.statements).any(|statement| {

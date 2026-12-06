@@ -322,7 +322,45 @@ fn real_lowered_static_view_device_program() {
 fn runtime_extent_flat_call_conversion_lowers() {
     let case = include_str!("../../../../corpus/behavior/size-witness/runtime-flat-call-conversion/main.fab");
     let (program, _) = lower_case(case);
-    assert!(program.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).any(|s| matches!(&s.kind, MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat))));
+    let (function, shape) = program
+        .functions
+        .iter()
+        .find_map(|function| {
+            function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .find_map(|statement| {
+                    let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                        return None;
+                    };
+                    (call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat))
+                        .then(|| (function, &call.args[2]))
+                })
+        })
+        .expect("expected flat-list conversion with a shape operand");
+    let MirOperand::Temp(shape) = shape else {
+        panic!("expected a constructed shape, got {shape:?}");
+    };
+    let fields = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .find_map(|statement| match &statement.kind {
+            MirStatementKind::Construct { destination, aggregate }
+                if destination.base == MirPlaceBase::Temp(*shape) =>
+            {
+                Some(&aggregate.fields)
+            }
+            _ => None,
+        });
+    assert!(
+        matches!(fields, Some(MirAggregateFields::Ordered(fields)) if matches!(
+            fields.as_slice(),
+            [MirAggregateItem::Operand(MirOperand::Place(_)), MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(6)))]
+        )),
+        "expected runtime size and literal 6, got {fields:?}"
+    );
 }
 
 #[test]
@@ -507,5 +545,75 @@ fn real_lowered_repeated_static_view_reads_reuse_producer() {
             radix_kir::Determinism::Bounded,
         )
         .expect("repeated view reads must lower");
+    }
+}
+
+#[test]
+fn scalar_entry_return_keeps_independent_output_kernels() {
+    let (program, types, interner, metadata) = lower_device_case(include_str!(
+        "../../../../corpus/behavior/kernel-launch/scalar-entry-return-with-independent-outputs/main.fab"
+    ));
+    let validated = radix_mir::ValidatedMir::new(program, radix_mir::MirValidationContext::new(&types)).unwrap();
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        &metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions {
+            shared_input_gemv: true,
+            split_recipes: true,
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    use radix_kir_lower::CollectionKernelPlan;
+    assert_eq!(device.kernels.len(), 3);
+    let source = validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| function.id == device.kernels[0].function)
+        .unwrap();
+    for (index, name) in ["m", "v"].into_iter().enumerate() {
+        let unit = &device.kernels[index];
+        assert!(matches!(unit.plan, CollectionKernelPlan::Elementwise));
+        assert_eq!(
+            emissions[index].signature.output.source_local,
+            Some(source.params[index + 1].local)
+        );
+        assert!(
+            unit.resources
+                .iter()
+                .any(|resource| resource.buffer.name == name
+                    && resource.access == radix_mir::abi::MirKernelResourceAccess::Write)
+        );
+    }
+    assert!(matches!(device.kernels[2].plan, CollectionKernelPlan::TreeReduction(_)));
+    let target = radix_kir::Target::cranelift();
+    for (unit, emission) in device.kernels.iter().zip(emissions) {
+        let lane = radix_kir_lower::lane::LaneKernel {
+            name: &unit.entry,
+            function: &emission.function,
+            signature: &emission.signature,
+            context: validated.validation(),
+            domain: 0,
+            rank: 0,
+            nested_workgroup: None,
+            functions: &[],
+            recoverable: &[],
+            checked_slots: &[],
+        };
+        let kernel = radix_kir_lower::lane::lower_tensor_kernel(
+            &lane,
+            &unit.plan,
+            &target,
+            radix_mir::device::KernelTier::Default,
+            radix_kir::Determinism::Bounded,
+        )
+        .unwrap_or_else(|error| panic!("{} lowers to CPU KIR: {error}", unit.entry));
+        radix_kir::validate(&kernel, &target).expect("valid CPU KIR");
     }
 }

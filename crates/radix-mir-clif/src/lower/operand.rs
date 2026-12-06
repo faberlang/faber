@@ -631,8 +631,8 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// The value a `return` hands over. A function that returns an exact `u64` as its pattern
-    /// hands over the pattern of a tracked exact value; every other integer narrows to `i64`.
+    /// Marshal a full-width unsigned result as its 64-bit pattern, matching the call ABI.
+    /// The tracked-flow case also handles exact intermediates without a `u64` operand type.
     pub(super) fn returned_value(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
         if self.int_carriers.returns_u64_pattern() {
             let tracked = match operand {
@@ -646,7 +646,10 @@ impl FunctionLower<'_, '_> {
                 return Ok((Some(self.u64_pattern(value)?), Rep::Int));
             }
         }
-        if self.u64_ranged_operand(operand) {
+        if (super::wide::is_u64_sized(self.state.input.types, self.return_ty)
+            && self.u64_sized_operand(operand))
+            || self.u64_ranged_operand(operand)
+        {
             let (value, rep) = self.scalar_wide(operand)?;
             return Ok((Some(self.u64_pattern(value)?), rep));
         }
