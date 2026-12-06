@@ -310,7 +310,7 @@ impl TypeChecker<'_> {
                 let inferred_slot = self.is_infer(self.resolve_inferred_type(*ty));
                 let site = StoreSite::new(HirStoreKind::Declaration).named(local.name);
                 let site = if inferred_slot {
-                    site.hole_decl(local.mutable)
+                    site.hole_decl(local.mutable).inferred_from(Some(init.span))
                 } else {
                     site
                 };
