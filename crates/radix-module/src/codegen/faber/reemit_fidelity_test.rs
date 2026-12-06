@@ -2629,3 +2629,95 @@ fn format_corpus_pins_every_fixture_body() {
     }
     assert!(failures.is_empty(), "format corpus failures:\n{}", failures.join("\n"));
 }
+
+#[test]
+fn reported_reference_roundtrips() {
+    let pack = english_pack();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(pack.clone()),
+    );
+    for path in [
+        "concept/reducta-range-en/evaluation-order.fab",
+        "concept/range-head-sugar-en/optional-f32-functions.fab",
+        "concept/range-head-sugar-en/optional-f32-integer-conversion.fab",
+        "concept/range-head-sugar-en/optional-f32-record.fab",
+        "concept/range-head-sugar-en/exact-range-reductions.fab",
+        "operator-group/range/ranged-witness-caller-direct.fab",
+        "operator-group/range/ranged-witness-caller-direct-trap.fab",
+        "operator-group/range/ranged-witness-caller-affine.fab",
+        "operator-group/range/ranged-witness-caller-affine-trap.fab",
+        "operator-group/range/ranged-witness-caller-generic.fab",
+        "operator-group/range/ranged-witness-caller-generic-trap.fab",
+        "operator-group/range/ranged-witness-caller-type-shadow.fab",
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference")
+            .join(path);
+        let source = fs::read_to_string(&path).unwrap();
+        let body = crate::driver::split_frontmatter(&source).unwrap().body;
+        let result = reemit_faber(&session, &pack, path.to_str().unwrap(), body);
+        assert!(result.success(), "{}: {:?}", path.display(), result.diagnostics);
+        let output = result.output.unwrap().code;
+        let second = reemit_faber(&session, &pack, path.to_str().unwrap(), &output);
+        assert!(second.success(), "second pass {}: {:?}", path.display(), second.diagnostics);
+        assert_eq!(output, second.output.unwrap().code, "{}", path.display());
+    }
+}
+
+#[test]
+fn range_witness_and_reduction_convert_and_return() {
+    let en = english_pack();
+    for locale in ["la", "th-TH"] {
+        let target =
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).unwrap();
+        let source_session = Session::new(
+            Config::default()
+                .with_target(Target::HirFaber)
+                .with_resolved_locale_pack(en.clone()),
+        );
+        let target_session = Session::new(
+            Config::default()
+                .with_target(Target::HirFaber)
+                .with_resolved_locale_pack(target.clone()),
+        );
+        for path in [
+            "concept/range-head-sugar-en/exact-range-reductions.fab",
+            "operator-group/range/ranged-witness-caller-affine.fab",
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../corpus/reference")
+                .join(path);
+            let source = fs::read_to_string(&path).unwrap();
+            let body = crate::driver::split_frontmatter(&source).unwrap().body;
+            let out = reemit_faber(&source_session, &target, path.to_str().unwrap(), body);
+            assert!(out.success(), "{locale} {}: {:?}", path.display(), out.diagnostics);
+            let back = reemit_faber(&target_session, &en, path.to_str().unwrap(), &out.output.unwrap().code);
+            assert!(back.success(), "{locale} {}: {:?}", path.display(), back.diagnostics);
+        }
+    }
+}
+
+#[test]
+fn conversion_comparisons_and_arithmetic_reemit() {
+    let pack = english_pack();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(pack.clone()),
+    );
+    let source = "main {
+let int n ← 2
+print n ↦ f64 ≡ 2.0
+let f64 total ← (n ↦ f64) + 1.0
+print total
+}";
+    let result = reemit_faber(&session, &pack, "conversion-precedence.fab", source);
+    assert!(result.success(), "{:?}", result.diagnostics);
+    let output = result.output.unwrap().code;
+    assert!(output.contains("n ↦ f64 ≡ 2.0"), "{output}");
+    assert!(output.contains("(n ↦ f64) + 1.0"), "{output}");
+    let again = reemit_faber(&session, &pack, "conversion-precedence.fab", &output);
+    assert!(again.success(), "{:?}", again.diagnostics);
+}

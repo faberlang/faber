@@ -107,11 +107,13 @@ impl super::FaberCodegen<'_> {
             // operand of anything tighter than the ternary level.
             HirExpressionKind::If { .. }
             | HirExpressionKind::ShapedConversion(_)
-            | HirExpressionKind::Conversion { .. }
             | HirExpressionKind::CallDefault { .. }
             | HirExpressionKind::CopyInto { .. }
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { .. } => 2,
+            // Explicit conversions bind tighter than shifts and comparisons, but looser
+            // than addition. Equal strength to shifts conservatively groups that tier.
+            HirExpressionKind::Conversion { .. } => 9,
             // Whole-shape comparisons print either as comparison-tier glyphs
             // (`⊏`/`⊑`/`⊐`/`⊒`, prec 5) or as postfix methods (`.below(…)`, prec 14).
             HirExpressionKind::ShapedCompare(compare) => {
@@ -129,16 +131,17 @@ impl super::FaberCodegen<'_> {
                     14
                 }
             }
-            // A reduction's source is one operand or a written range, and a braced
-            // body or its clauses end it (ruling 2026-11-16), so an operator after it
-            // applies to its result: it is a bare operand. A compact `∴ expr` body
-            // ends in an open expression tail, so it shares the open-tail level 2.
+            // A reduction's source is one operand or a written range, and a
+            // braced body ends it, so an operator after it applies to its result.
+            // A bodyless reduction or compact `∴ expr` has an open tail: a following
+            // range step or operator can be consumed by the inner reduction.
             HirExpressionKind::Reduction { body, identity, .. } => {
-                if identity.is_none()
-                    && body
-                        .as_ref()
-                        .and_then(|block| self.ergo_return_expr(block))
-                        .is_some()
+                if body.is_none()
+                    || (identity.is_none()
+                        && body
+                            .as_ref()
+                            .and_then(|block| self.ergo_return_expr(block))
+                            .is_some())
                 {
                     2
                 } else {

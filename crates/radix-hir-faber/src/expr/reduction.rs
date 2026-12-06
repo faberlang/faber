@@ -353,7 +353,29 @@ impl crate::FaberCodegen<'_> {
             writer.write(env.surface.keyword(TokenKind::Ex));
             writer.write(" ");
         }
-        self.write_expr_prec_env(source, 12, env, writer);
+        if let HirExpressionKind::Range {
+            start,
+            end,
+            step,
+            kind,
+            ..
+        } = &source.kind
+        {
+            self.write_expr_prec_env(start, 12, env, writer);
+            writer.write(match kind {
+                radix_hir::HirRangeKind::Exclusive => " ‥ ",
+                radix_hir::HirRangeKind::Inclusive => " … ",
+            });
+            self.write_expr_prec_env(end, 12, env, writer);
+            if let Some(step) = step {
+                writer.write(" ");
+                writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Per));
+                writer.write(" ");
+                self.write_expr_prec_env(step, 12, env, writer);
+            }
+        } else {
+            self.write_expr_prec_env(source, 12, env, writer);
+        }
     }
 
     /// Emit a `Scan` expression, restoring any lowered binder head conversion.

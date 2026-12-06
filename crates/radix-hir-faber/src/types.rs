@@ -319,8 +319,18 @@ impl super::FaberCodegen<'_> {
                 hi_inclusive,
             } => Self::ranged_float_to_faber(*policy, *width, *lo, *hi, *hi_inclusive, surface),
 
-            Type::WitnessRangedInt { policy, width, .. } => {
-                Self::policy_type_to_faber(*policy, *width, None, surface)
+            Type::WitnessRangedInt {
+                policy,
+                width,
+                lo,
+                hi,
+            } => {
+                let range = format!(
+                    "{} … {}",
+                    self.format_figura_term(*lo, surface),
+                    self.format_figura_term(*hi, surface)
+                );
+                Self::policy_type_to_faber(*policy, *width, Some(&range), surface)
             }
 
             Type::PolicyFloat(policy, width) => format!(

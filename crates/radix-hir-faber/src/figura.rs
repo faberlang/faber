@@ -174,7 +174,11 @@ impl super::FaberCodegen<'_> {
     /// negation. Tuples delegate to the shape writer; holes and unspecified terms
     /// collapse to `_`. Runtime lookup may record a deferred error even inside a
     /// compound term.
-    fn format_figura_term(&self, index_id: IndexId, surface: &impl KeywordSurface) -> String {
+    pub(super) fn format_figura_term(
+        &self,
+        index_id: IndexId,
+        surface: &impl KeywordSurface,
+    ) -> String {
         self.format_shape_term_at_precedence(index_id, surface, 0)
     }
 
