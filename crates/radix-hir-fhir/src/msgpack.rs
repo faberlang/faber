@@ -1626,7 +1626,7 @@ impl FhirPackageDto {
         let mut modules = Vec::with_capacity(self.modules.len());
         let mut decoded = Vec::with_capacity(self.modules.len());
         for module in self.modules {
-            let artifact = HirArtifact::from(module.unit);
+            let mut artifact = HirArtifact::from(module.unit);
             let type_count = artifact.types.type_count();
             let interner_len = artifact.interner.len();
             validate_referential_integrity(&artifact, type_count, interner_len).map_err(
@@ -1637,6 +1637,10 @@ impl FhirPackageDto {
                     })
                 },
             )?;
+            // Re-derive step facts before the unit is re-encoded, so the
+            // stored postcard bytes carry the same proven facts the
+            // standalone unit decoder would return.
+            crate::step_fact::normalize_range_step_facts(&mut artifact);
             if artifact.source_identity.content_hash != module.source_hash {
                 return Err(MsgpackError::InvalidPackage(
                     FhirPackageError::MismatchedContentHash {
@@ -1930,11 +1934,14 @@ pub fn decode_msgpack(bytes: &[u8]) -> Result<HirArtifact, MsgpackError> {
     let dto = HirArtifactDto::deserialize(value)?;
 
     // Sharing the validator keeps this codec from admitting references the postcard path refuses.
-    let artifact = HirArtifact::from(dto);
+    let mut artifact = HirArtifact::from(dto);
     let type_count = artifact.types.type_count();
     let interner_len = artifact.interner.len();
     validate_referential_integrity(&artifact, type_count, interner_len)
         .map_err(MsgpackError::Invalid)?;
+    // The step fact is producer data, not a proof: re-derive it from the
+    // authored step so an unprovable wire claim cannot skip a runtime guard.
+    crate::step_fact::normalize_range_step_facts(&mut artifact);
 
     Ok(artifact)
 }

@@ -31,6 +31,11 @@ fn range(
         start: Box::new(integer(0)),
         end: Box::new(end),
         step: step.map(|n| Box::new(integer(n))),
+        step_fact: if step.is_some() {
+            radix_hir::HirRangeStepFact::Unknown
+        } else {
+            radix_hir::HirRangeStepFact::Absent
+        },
         implied_start,
         kind,
     })
@@ -191,6 +196,7 @@ fn range_lockstep_length_large_step_and_descending_neighbor() {
             start: Box::new(start),
             end: Box::new(end),
             step: Some(Box::new(max())),
+            step_fact: radix_hir::HirRangeStepFact::Unknown,
             implied_start: false,
             kind: HirRangeKind::Exclusive,
         })

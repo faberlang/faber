@@ -34,6 +34,7 @@
 
 /// Lean reconstruction of decoded units and provider arenas.
 pub mod loaded;
+mod step_fact;
 mod validate;
 
 #[cfg(test)]

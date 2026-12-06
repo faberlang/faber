@@ -2570,14 +2570,24 @@ pub enum HirExpressionKind {
         /// en `exclusive`/`inclusive`) instead of authored. Only the lowered
         /// forms carry `true`: an authored `0 ‥ n` keeps `false` so the
         /// two-bound and implied-zero origins stay distinguishable.
-        /// Implied-zero walks ascend only: negative bounds yield no iterations,
-        /// and a nonpositive authored step traps even for an empty range.
-        /// Explicit two-bound ranges remain bidirectional.
+        /// Every walk is ascending under the range ruling: an inverted
+        /// tail is empty, and a nonpositive authored step traps at entry
+        /// even for an empty walk.
         #[serde(default)]
         implied_start: bool,
 
         /// Whether `end` is included.
         kind: HirRangeKind,
+
+        /// Statically classified magnitude of the authored `step`. Semantic
+        /// lowering writes `Absent` for no authored step and `Unknown` for an
+        /// authored one; typecheck reclassifies an authored step with the
+        /// shared `const_int_value` evaluator. Direct walk consumers use it
+        /// to trap `RangeStep` at entry before constructing an interval
+        /// value: `KnownNonpositive` steps never build a value, `Unknown`
+        /// steps are tested for positivity in their own resolved type.
+        #[serde(default)]
+        step_fact: HirRangeStepFact,
     },
 
     /// Plain assignment (`place ← value`); it rebinds the target's name and
@@ -3540,6 +3550,29 @@ pub enum HirRangeKind {
 
     /// End is included.
     Inclusive,
+}
+
+/// Statically classified magnitude of a range's authored step.
+///
+/// Set by semantic analysis: lowering initializes an authored step as
+/// `Unknown` (`Absent` when none is authored) and the typecheck dispatcher
+/// reclassifies it with the shared `const_int_value` evaluator. `step ≤ 0`
+/// traps `RangeStep` at range entry, so consumers use `KnownNonpositive` to
+/// trap without constructing a value and `Unknown` to test before any
+/// conversion or construction. `KnownPositive` skips only the sign test;
+/// the step is still evaluated once at entry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HirRangeStepFact {
+    /// No step was authored; the walk uses the unit stride.
+    Absent,
+    /// The authored step folded to a positive integer magnitude.
+    KnownPositive,
+    /// The authored step folded to zero or a negative integer.
+    KnownNonpositive,
+    /// The authored step's value is not statically known.
+    #[default]
+    Unknown,
 }
 
 /// Direction of an unbounded range endpoint (`∞` or `-∞`).

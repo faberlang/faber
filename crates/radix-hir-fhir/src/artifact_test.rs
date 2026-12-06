@@ -179,7 +179,7 @@ fn block_discipline_round_trips_through_fhir() {
         ));
         let bytes = crate::encode(&artifact).expect("encode");
         let decoded = crate::decode(&bytes).expect("decode");
-        assert_eq!(decoded.schema_version, 136);
+        assert_eq!(decoded.schema_version, SCHEMA_VERSION);
         assert_eq!(decoded.hir, artifact.hir);
         let bytes = crate::msgpack::encode_msgpack(&artifact).expect("msgpack encode");
         let decoded = crate::msgpack::decode_msgpack(&bytes).expect("msgpack decode");

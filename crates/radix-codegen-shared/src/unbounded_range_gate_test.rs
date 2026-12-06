@@ -27,6 +27,7 @@ fn module_with_unbounded_loop() -> HirModule {
             start: Box::new(start),
             end: Box::new(end),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             implied_start: true,
             kind: HirRangeKind::Exclusive,
         },

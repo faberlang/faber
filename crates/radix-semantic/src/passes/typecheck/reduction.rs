@@ -933,7 +933,7 @@ pub(super) fn check_reduction_expr(
     }
     let has_filter = filter.is_some();
     let source_ty = if matches!(source.kind, HirExpressionKind::Range { .. }) {
-        checker.check_expr_allowing_direct_intervallum_step(source)
+        checker.check_expr_as_direct_walk_source(source)
     } else {
         checker.check_expr(source)
     };

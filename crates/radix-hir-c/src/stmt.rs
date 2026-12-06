@@ -3227,6 +3227,7 @@ fn counted_list_fill_shape(statement: &HirStatement) -> Option<(&HirExpression, 
         step: None,
         kind: HirRangeKind::Exclusive,
         implied_start,
+        ..
     } = &iter.kind
     else {
         return None;

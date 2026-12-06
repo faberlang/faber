@@ -1427,6 +1427,19 @@ impl TypeChecker<'_> {
         result
     }
 
+    /// Execute `body` with direct walk-source interval admission enabled: a
+    /// literal nonpositive step is deferred to the consuming walk's `RangeStep`
+    /// entry trap. The previous mode is restored on exit.
+    pub(crate) fn with_intervallum_walk_source<T>(
+        &mut self,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prev = self.intervallum_mode.enter_walk_source();
+        let result = body(self);
+        self.intervallum_mode.restore(prev);
+        result
+    }
+
     /// Execute `body` with direct unbounded `±∞` loop-head admission enabled,
     /// restoring the previous mode on exit.
     pub(crate) fn with_intervallum_unbounded_loop_head<T>(

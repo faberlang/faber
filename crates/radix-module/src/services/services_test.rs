@@ -1916,7 +1916,7 @@ fn fhir_range_facts(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts>
             if matches!(&expr.kind, radix_hir::HirExpressionKind::ForLockstep { .. }) {
                 self.locksteps += 1;
             }
-            if let radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start } = &expr.kind {
+            if let radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &expr.kind {
                 self.facts.push(FhirRangeFacts {
                     kind: *kind,
                     implied_start: *implied_start,

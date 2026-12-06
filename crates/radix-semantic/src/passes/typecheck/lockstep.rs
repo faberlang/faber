@@ -383,6 +383,7 @@ fn range_length_wide(source: &HirExpression) -> Option<u128> {
         start,
         end,
         step,
+        step_fact: _,
         implied_start,
         kind,
     } = &source.kind

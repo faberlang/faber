@@ -188,7 +188,7 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
     let deprecations = decode_deprecations(&args[24], &mut live_interner)?;
     let analysis_stamp = decode_u64(&children(&args[25], "stamp", 1)?[0])?;
     let portable_policy = read_text(&children(&args[26], "portable-policy", 1)?[0])?;
-    let artifact = HirArtifact {
+    let mut artifact = HirArtifact {
         schema_version,
         shape_hash,
         source_identity,
@@ -222,6 +222,8 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
     let type_count = artifact.types.type_count();
     let interner_len = artifact.interner.len();
     crate::validate::validate_referential_integrity(&artifact, type_count, interner_len)?;
+    // And the same step-fact re-derivation: a wire claim is not a proof.
+    crate::step_fact::normalize_range_step_facts(&mut artifact);
     Ok(artifact)
 }
 

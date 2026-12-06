@@ -1218,7 +1218,7 @@ impl<'a> FunctionBuilder<'a> {
         if !lockstep.is_empty() {
             let length = |source: &HirExpression| -> Option<u64> {
                 match &source.kind {
-                    radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start } => {
+                    radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start, .. } => {
                         let start = radix_semantic::passes::const_int_value(start)?;
                         let end = radix_semantic::passes::const_int_value(end)?;
                         let stride = match step {
@@ -1299,6 +1299,7 @@ impl<'a> FunctionBuilder<'a> {
                 step: extra_step,
                 kind: extra_kind,
                 implied_start: extra_implied,
+                ..
             } = &extra.source.kind
             else {
                 self.errors.push(MirError {

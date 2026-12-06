@@ -402,6 +402,7 @@ fn expression_codec_policy_and_ranges() {
             start: Box::new(value()),
             end: Box::new(value()),
             step: Some(Box::new(value())),
+            step_fact: radix_hir::HirRangeStepFact::Unknown,
             implied_start: true,
             kind: HirRangeKind::Inclusive,
         },

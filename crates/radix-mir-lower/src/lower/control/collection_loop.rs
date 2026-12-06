@@ -1270,7 +1270,7 @@ impl FunctionBuilder<'_> {
         let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let mut axes = Vec::with_capacity(sources.len());
         for source in sources {
-            let HirExpressionKind::Range { start, end, step, kind, implied_start } = &source.kind else {
+            let HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &source.kind else {
                 self.errors
                     .push(MirError::not_yet(source.span, "iteration source before lista MIR lowering"));
                 return None;
@@ -1503,7 +1503,7 @@ impl FunctionBuilder<'_> {
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let mut axes = Vec::with_capacity(sources.len());
         for source in sources {
-            let HirExpressionKind::Range { start, end, step, kind, implied_start } = &source.kind else {
+            let HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &source.kind else {
                 return None;
             };
             let local = |builder: &mut Self| {

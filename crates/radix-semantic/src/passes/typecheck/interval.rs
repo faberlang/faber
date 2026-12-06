@@ -26,6 +26,30 @@ use super::*;
 use crate::{Primitive, Type, is_intervallum_bound_type};
 
 impl TypeChecker<'_> {
+    /// Check the interval before classifying its written step with MIR's
+    /// constant evaluator. Direct walks use this fact to select entry traps.
+    pub(super) fn check_range_expr(
+        &mut self,
+        start: &mut HirExpression,
+        end: &mut HirExpression,
+        step: &mut Option<Box<HirExpression>>,
+        step_fact: &mut radix_hir::HirRangeStepFact,
+        implied_start: bool,
+        kind: radix_hir::HirRangeKind,
+        span: radix_lexer::Span,
+    ) -> TypeId {
+        let ty = self.check_intervallum_expr(start, end, step, implied_start, kind, span);
+        *step_fact = match step.as_deref() {
+            None => radix_hir::HirRangeStepFact::Absent,
+            Some(expr) => match crate::passes::const_int_value(expr) {
+                Some(value) if value > 0 => radix_hir::HirRangeStepFact::KnownPositive,
+                Some(_) => radix_hir::HirRangeStepFact::KnownNonpositive,
+                None => radix_hir::HirRangeStepFact::Unknown,
+            },
+        };
+        ty
+    }
+
     /// Check an expression at a site that consumes an inline interval's step.
     ///
     /// A root `Intervallum` enables `allow_intervallum_step` for the duration of
@@ -45,6 +69,19 @@ impl TypeChecker<'_> {
         }
 
         self.with_intervallum_direct_step(|tc| tc.check_expr(expr))
+    }
+
+    /// Check an expression at a direct walk source (a range reduction source)
+    /// whose consumer traps `RangeStep` at entry: dynamic steps are admitted
+    /// like any direct consumer, and a literal nonpositive step is deferred to
+    /// that entry trap instead of the static nonpositive rejection. A non-range
+    /// root delegates without changing the active mode.
+    pub fn check_expr_as_direct_walk_source(&mut self, expr: &mut HirExpression) -> TypeId {
+        if !matches!(expr.kind, HirExpressionKind::Range { .. }) {
+            return self.check_expr(expr);
+        }
+
+        self.with_intervallum_walk_source(|tc| tc.check_expr(expr))
     }
 
     /// Check an expression at a direct `itera` range-loop head where both dynamic
@@ -167,8 +204,9 @@ impl TypeChecker<'_> {
     /// step defaults toward `numerus`; bounds must satisfy the shared interval
     /// predicate, and an explicit step must be a whole-number integer carrier
     /// (`is_integer_step_carrier`, which excludes decimal widths such as `d64`).
-    /// Literal nonpositive steps are diagnosed except for direct implied ranges,
-    /// which validate at runtime.
+    /// Literal nonpositive steps are diagnosed except where the consuming walk
+    /// defers them to its `RangeStep` entry trap (a direct walk source) or an
+    /// implied-zero direct range validates at runtime.
     /// Integer endpoints first use the range join; other pairs, including two integer
     /// constants that both fold into `i128`, require exact type equality. Stored steps
     /// additionally pass `stored_intervallum_step`; direct-consumer steps do not enter
@@ -238,7 +276,9 @@ impl TypeChecker<'_> {
                     step_expr.span,
                 );
             }
-            if !(implied_start && self.intervallum_mode.allows_direct_step())
+            if !self
+                .intervallum_mode
+                .defers_nonpositive_step_to_entry(implied_start)
                 && constant_step_is_not_positive(step_expr)
             {
                 self.error_id(

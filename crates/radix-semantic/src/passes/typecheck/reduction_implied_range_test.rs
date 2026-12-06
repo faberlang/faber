@@ -25,6 +25,7 @@ fn range(end: i64, kind: HirRangeKind, implied_start: bool) -> HirExpression {
         start: Box::new(integer(0)),
         end: Box::new(integer(end)),
         step: None,
+        step_fact: radix_hir::HirRangeStepFact::Absent,
         kind,
         implied_start,
     })
@@ -225,6 +226,7 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
             start: Box::new(start),
             end: Box::new(end),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind,
             implied_start: false,
         })

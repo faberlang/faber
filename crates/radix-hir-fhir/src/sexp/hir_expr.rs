@@ -76,6 +76,7 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
             start,
             end,
             step,
+            step_fact,
             implied_start,
             kind,
         } => node(
@@ -90,6 +91,15 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
                     match kind {
                         radix_hir::HirRangeKind::Inclusive => "inclusive",
                         radix_hir::HirRangeKind::Exclusive => "exclusive",
+                    }
+                    .into(),
+                ),
+                Sexp::Symbol(
+                    match step_fact {
+                        radix_hir::HirRangeStepFact::Absent => "absent",
+                        radix_hir::HirRangeStepFact::KnownPositive => "known-positive",
+                        radix_hir::HirRangeStepFact::KnownNonpositive => "known-nonpositive",
+                        radix_hir::HirRangeStepFact::Unknown => "unknown",
                     }
                     .into(),
                 ),
@@ -559,21 +569,12 @@ pub fn decode_hir_expression(
         ("deref", [x]) => K::Deref(Box::new(decode_hir_expression(x, i, types)?)),
         ("read-line", [Sexp::Bool(line)]) => K::ReadLine(*line),
         ("embed", [path]) => K::Embed(decode_symbol(path, i)?),
-        ("range", [start, end, step, Sexp::Bool(implied_start), kind]) => K::Range {
-            start: Box::new(decode_hir_expression(start, i, types)?),
-            end: Box::new(decode_hir_expression(end, i, types)?),
-            step: if matches!(step, Sexp::Nil) {
-                None
-            } else {
-                Some(Box::new(decode_hir_expression(step, i, types)?))
-            },
-            implied_start: *implied_start,
-            kind: match kind {
-                Sexp::Symbol(s) if s == "inclusive" => radix_hir::HirRangeKind::Inclusive,
-                Sexp::Symbol(s) if s == "exclusive" => radix_hir::HirRangeKind::Exclusive,
-                _ => return Err(invalid("unknown range kind")),
-            },
-        },
+        ("range", [start, end, step, Sexp::Bool(implied_start), kind]) => {
+            decode_range(start, end, step, *implied_start, None, kind, i, types)?
+        }
+        ("range", [start, end, step, Sexp::Bool(implied_start), kind, fact]) => {
+            decode_range(start, end, step, *implied_start, Some(fact), kind, i, types)?
+        }
         ("assign", [a, b]) => K::Assign(
             Box::new(decode_hir_expression(a, i, types)?),
             Box::new(decode_hir_expression(b, i, types)?),
@@ -637,5 +638,55 @@ pub fn decode_hir_expression(
         span: decode_span(&a[1])?,
         ty,
         kind,
+    })
+}
+
+/// Decode a `range` node: bounds, optional step, implied-start flag, optional
+/// step fact, and the inclusivity kind. A form without the fact derives it
+/// from the step's presence (`Absent` without a step, `Unknown` with one).
+fn decode_range(
+    start: &Sexp,
+    end: &Sexp,
+    step: &Sexp,
+    implied_start: bool,
+    fact: Option<&Sexp>,
+    kind: &Sexp,
+    i: &mut Interner,
+    types: &TypeTable,
+) -> Result<K, HirArtifactError> {
+    let step = if matches!(step, Sexp::Nil) {
+        None
+    } else {
+        Some(Box::new(decode_hir_expression(step, i, types)?))
+    };
+    let step_fact = match fact {
+        None => {
+            if step.is_none() {
+                radix_hir::HirRangeStepFact::Absent
+            } else {
+                radix_hir::HirRangeStepFact::Unknown
+            }
+        }
+        Some(Sexp::Symbol(s)) if s == "absent" => radix_hir::HirRangeStepFact::Absent,
+        Some(Sexp::Symbol(s)) if s == "known-positive" => {
+            radix_hir::HirRangeStepFact::KnownPositive
+        }
+        Some(Sexp::Symbol(s)) if s == "known-nonpositive" => {
+            radix_hir::HirRangeStepFact::KnownNonpositive
+        }
+        Some(Sexp::Symbol(s)) if s == "unknown" => radix_hir::HirRangeStepFact::Unknown,
+        _ => return Err(invalid("unknown range step fact")),
+    };
+    Ok(K::Range {
+        start: Box::new(decode_hir_expression(start, i, types)?),
+        end: Box::new(decode_hir_expression(end, i, types)?),
+        step,
+        step_fact,
+        implied_start,
+        kind: match kind {
+            Sexp::Symbol(s) if s == "inclusive" => radix_hir::HirRangeKind::Inclusive,
+            Sexp::Symbol(s) if s == "exclusive" => radix_hir::HirRangeKind::Exclusive,
+            _ => return Err(invalid("unknown range kind")),
+        },
     })
 }

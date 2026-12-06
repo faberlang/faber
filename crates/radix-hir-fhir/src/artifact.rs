@@ -979,8 +979,8 @@ pub struct FunctionProvenanceTableWire {
 /// beside `call_span`, presentation-independent discard initializer identities,
 /// the pure-static eligibility proof, yield-await and arrow-await presentation marks,
 /// the `MapFields` expression kind, multiple returned-borrow parameter origins,
-/// and authored over-128-bit integer provenance in type snapshots.
-pub const SCHEMA_VERSION: u32 = 144;
+/// authored over-128-bit integer provenance in type snapshots, and range step facts.
+pub const SCHEMA_VERSION: u32 = 145;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

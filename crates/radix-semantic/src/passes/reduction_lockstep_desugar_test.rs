@@ -339,6 +339,7 @@ fn range_and_tensor_lockstep_are_not_desugared_as_tensor_indexing() {
             start: Box::new(path(DefId(50), 41, elem)),
             end: Box::new(path(DefId(51), 42, elem)),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             implied_start: true,
             kind: radix_hir::HirRangeKind::Exclusive,
         },

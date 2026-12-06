@@ -26,6 +26,7 @@ fn range_artifact(start: HirLiteral, implied_start: bool) -> crate::artifact::Hi
                 span: Span::default(),
             }),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             implied_start,
             kind: HirRangeKind::Exclusive,
         },
@@ -133,10 +134,17 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
                 panic!("expected function");
             };
             let range = function.body.as_mut().unwrap().expr.as_mut().unwrap();
-            let HirExpressionKind::Range { kind, step, .. } = &mut range.kind else {
+            let HirExpressionKind::Range {
+                kind,
+                step,
+                step_fact,
+                ..
+            } = &mut range.kind
+            else {
                 panic!("expected interval");
             };
             *kind = HirRangeKind::Inclusive;
+            *step_fact = radix_hir::HirRangeStepFact::KnownPositive;
             *step = Some(Box::new(HirExpression {
                 id: HirId(80),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
@@ -162,12 +170,14 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
                 implied_start: actual_implied,
                 kind,
                 step,
+                step_fact,
             } = &range.kind
             else {
                 panic!("expected interval");
             };
             assert_eq!(*actual_implied, implied_start);
             if inclusive_step {
+                assert_eq!(*step_fact, radix_hir::HirRangeStepFact::KnownPositive);
                 assert!(matches!(kind, HirRangeKind::Inclusive));
                 assert!(matches!(
                     step.as_deref().map(|expr| &expr.kind),
@@ -176,6 +186,7 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
             } else {
                 assert!(matches!(kind, HirRangeKind::Exclusive));
                 assert!(step.is_none());
+                assert_eq!(*step_fact, radix_hir::HirRangeStepFact::Absent);
             }
             assert!(matches!(
                 start.kind,
@@ -407,7 +418,7 @@ fn implied_range_parameter_defaults_are_validated() {
 
 #[test]
 fn schema_carries_the_intervallum_node_flag() {
-    assert!(crate::artifact::SCHEMA_VERSION >= 102);
+    assert!(crate::artifact::SCHEMA_VERSION >= 144);
 }
 
 /// A folded module constant keeps its authored body for re-emission; its
@@ -430,6 +441,7 @@ fn constant_authored_artifact() -> crate::artifact::HirArtifact {
                 span: Span::default(),
             }),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },

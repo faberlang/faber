@@ -489,6 +489,10 @@ pub(crate) enum IntervallumMode {
     Stored,
     /// Direct consumer (range loop head or slice window): dynamic `per` step admitted; bounded endpoints only.
     DirectStep,
+    /// Direct walk source whose consumer traps `RangeStep` at entry (a range
+    /// reduction source): dynamic `per` steps admitted and a literal nonpositive
+    /// step is deferred to that entry trap instead of the static rejection.
+    DirectWalkSource,
     /// Direct host `itera` range loop head: both dynamic `per` step and root `±∞` endpoint admitted.
     DirectUnboundedLoopHead,
 }
@@ -499,8 +503,17 @@ impl IntervallumMode {
     pub(crate) const fn allows_direct_step(self) -> bool {
         match self {
             Self::Stored => false,
-            Self::DirectStep | Self::DirectUnboundedLoopHead => true,
+            Self::DirectStep | Self::DirectWalkSource | Self::DirectUnboundedLoopHead => true,
         }
+    }
+
+    /// Whether a literal nonpositive `per` step is admitted because the
+    /// consuming walk traps `RangeStep` at entry (range ruling) — either a
+    /// direct walk source, or an implied-zero range in any direct consumer
+    /// whose runtime validation covers it.
+    #[must_use]
+    pub(crate) const fn defers_nonpositive_step_to_entry(self, implied_start: bool) -> bool {
+        (implied_start && self.allows_direct_step()) || matches!(self, Self::DirectWalkSource)
     }
 
     /// Whether the current root interval expression may use an unbounded `±∞` endpoint.
@@ -508,7 +521,7 @@ impl IntervallumMode {
     #[must_use]
     pub(crate) const fn allows_unbounded(self) -> bool {
         match self {
-            Self::Stored | Self::DirectStep => false,
+            Self::Stored | Self::DirectStep | Self::DirectWalkSource => false,
             Self::DirectUnboundedLoopHead => true,
         }
     }
@@ -517,8 +530,20 @@ impl IntervallumMode {
     /// Returns the previous mode for exact restoration.
     pub(crate) fn enter_direct_step(&mut self) -> Self {
         let next = match *self {
-            Self::Stored | Self::DirectStep => Self::DirectStep,
+            Self::Stored | Self::DirectStep | Self::DirectWalkSource => Self::DirectStep,
             Self::DirectUnboundedLoopHead => Self::DirectUnboundedLoopHead,
+        };
+        std::mem::replace(self, next)
+    }
+
+    /// Enter direct walk-source admission: dynamic steps admitted and literal
+    /// nonpositive steps deferred to the consumer's `RangeStep` entry trap.
+    /// An active root unbounded loop-head admission is preserved. Returns the
+    /// previous mode for exact restoration.
+    pub(crate) fn enter_walk_source(&mut self) -> Self {
+        let next = match *self {
+            Self::DirectUnboundedLoopHead => Self::DirectUnboundedLoopHead,
+            Self::Stored | Self::DirectStep | Self::DirectWalkSource => Self::DirectWalkSource,
         };
         std::mem::replace(self, next)
     }
@@ -538,12 +563,12 @@ impl IntervallumMode {
                 *self = Self::DirectStep;
                 true
             }
-            Self::Stored | Self::DirectStep => false,
+            Self::Stored | Self::DirectStep | Self::DirectWalkSource => false,
         }
     }
 
-    /// Restore a mode previously returned by [`Self::enter_direct_step`] or
-    /// [`Self::enter_unbounded_loop_head`].
+    /// Restore a mode previously returned by [`Self::enter_direct_step`],
+    /// [`Self::enter_walk_source`], or [`Self::enter_unbounded_loop_head`].
     pub(crate) fn restore(&mut self, previous: Self) {
         *self = previous;
     }

@@ -514,6 +514,7 @@ fn direct_range_source(numerus: radix_types::TypeId) -> HirExpression {
             start: Box::new(literal(0, HirId(53))),
             end: Box::new(literal(2, HirId(54))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             implied_start: true,
             kind: radix_hir::HirRangeKind::Exclusive,
         },

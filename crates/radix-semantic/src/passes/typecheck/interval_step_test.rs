@@ -26,6 +26,19 @@ fn explicit_range_literal_nonpositive_steps_keep_the_diagnostic() {
 }
 
 #[test]
+fn explicit_reduction_literal_nonpositive_steps_reach_the_entry_trap() {
+    // A range reduction source is a direct walk: a literal nonpositive step
+    // is deferred to the consumer's `RangeStep` entry trap instead of the
+    // static rejection, so the classification below the checker can see it.
+    for step in ["0", "-2"] {
+        let source = format!(
+            "incipit {{\n    nota reducta via summa ex 0 ‥ 3 per {step} sit i {{ redde i }}\n}}\n"
+        );
+        assert_accepts_la(&source);
+    }
+}
+
+#[test]
 fn fractional_steps_are_rejected_in_loops_and_reductions() {
     use radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric011;
     for step in ["1.5", "stride"] {

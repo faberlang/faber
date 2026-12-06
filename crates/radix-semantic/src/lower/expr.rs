@@ -2874,6 +2874,13 @@ impl Lowerer<'_> {
                 .step
                 .as_ref()
                 .map(|step| Box::new(lower_expr(self, step))),
+            // An authored step starts `Unknown`; the typecheck dispatcher
+            // reclassifies it with the shared const-int evaluator.
+            step_fact: if range.step.is_some() {
+                radix_hir::HirRangeStepFact::Unknown
+            } else {
+                radix_hir::HirRangeStepFact::Absent
+            },
             implied_start: range.implied_start,
             kind: match range.kind {
                 radix_syntax::RangeKind::Exclusive => radix_hir::HirRangeKind::Exclusive,

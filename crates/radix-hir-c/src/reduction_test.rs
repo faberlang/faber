@@ -1580,6 +1580,7 @@ fn reduction_with(
                         kind: HirExpressionKind::Literal(HirLiteral::Int(4)),
                     }),
                     step: None,
+                    step_fact: radix_hir::HirRangeStepFact::Absent,
                     kind: radix_hir::HirRangeKind::Exclusive,
                     implied_start: false,
                 },

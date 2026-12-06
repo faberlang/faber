@@ -140,6 +140,11 @@ fn range(
             start: Box::new(bound(start, 2 * id)),
             end: Box::new(bound(end, 2 * id + 1)),
             step: step.map(|value| Box::new(bound(value, 2 * id + 2))),
+            step_fact: if step.is_some() {
+                radix_hir::HirRangeStepFact::Unknown
+            } else {
+                radix_hir::HirRangeStepFact::Absent
+            },
             kind,
             implied_start,
         },

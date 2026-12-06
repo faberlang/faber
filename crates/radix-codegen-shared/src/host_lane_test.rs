@@ -432,6 +432,7 @@ fn inner_counted_loop_uses_two_lane_threshold() {
                         Some(fixture.scalar),
                     )),
                     step: None,
+                    step_fact: radix_hir::HirRangeStepFact::Absent,
                     implied_start: false,
                     kind: radix_hir::HirRangeKind::Inclusive,
                 },
