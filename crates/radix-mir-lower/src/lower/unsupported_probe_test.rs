@@ -615,3 +615,16 @@ fn map_fields_new_corpus_cases_lower_through_pipeline() {
         super::range_lockstep_pipeline_test::with_lowered_case_mode_and_interner(source, "en", false, true, |_, _| {});
     }
 }
+
+#[test]
+fn recursive_generic_map_corpus_lowers() {
+    let case = include_str!("../../../../corpus/behavior/map-fields/recursive-sgd/main.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ text stdout")
+        .unwrap()
+        .0;
+    super::range_lockstep_pipeline_test::with_lowered_case_mode_and_interner(source, "en", true, true, |_, _| {});
+}

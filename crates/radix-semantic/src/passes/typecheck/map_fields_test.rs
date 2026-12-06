@@ -526,3 +526,297 @@ functio f(ratio<a: numerus> a) → ratio<a: textus> {
         result.result.diagnostics
     );
 }
+
+#[test]
+fn generic_map_specializes_for_distinct_record_shapes() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio copia<T>(T res) → T {
+    redde mapa ex res sit v { redde v }
+}
+incipit {
+    sit ratio<a: numerus> r1 ← ratio<a: numerus> { a = 1 }
+    sit ratio<x: textus, y: bivalens> r2 ← ratio<x: textus, y: bivalens> { x = "hi", y = verum }
+    nota copia(r1)
+    nota copia(r2)
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+    let hir = result.result.hir.as_ref().expect("hir");
+    assert_eq!(hir.items.iter().filter(|item| matches!(&item.kind, radix_hir::HirItemKind::Function(f) if f.field_walk_template)).count(), 1);
+    assert_eq!(hir.items.iter().filter(|item| matches!(&item.kind, radix_hir::HirItemKind::Function(f) if f.field_walk_instance)).count(), 2);
+}
+
+#[test]
+fn recursive_generic_map_specializes_nested_shapes() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio sgd<T, G>(T params, G grads, f32 lr) → T {
+    redde mapa ex params et grads sit p et g {
+        discerne g {
+            casu nihil { redde p }
+            casu ratio ut r { redde sgd(p, r, lr) }
+            casu tensor ut t { redde p - lr * t }
+        }
+    }
+}
+incipit {
+    sit ratio<layer: ratio<w: tensor<f32, [2]>, frozen: tensor<f32, [2]>>> p ← ratio<layer: ratio<w: tensor<f32, [2]>, frozen: tensor<f32, [2]>>> { layer = ratio<w: tensor<f32, [2]>, frozen: tensor<f32, [2]>> { w = [1.0, 2.0] ↦ tensor<f32, [2]>, frozen = [3.0, 4.0] ↦ tensor<f32, [2]> } }
+    sit ratio<layer: ratio<w: tensor<f32, [2]>, frozen: nihil>> g ← ratio<layer: ratio<w: tensor<f32, [2]>, frozen: nihil>> { layer = ratio<w: tensor<f32, [2]>, frozen: nihil> { w = [1.0, 1.0] ↦ tensor<f32, [2]>, frozen = nulla } }
+    sit _ updated ← sgd(p, g, 0.5)
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn recursive_map_corpus_analyzes() {
+    let text = include_str!("../../../../../corpus/behavior/map-fields/recursive-sgd/main.fab");
+    let source = text
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("+++ text stdout")
+        .next()
+        .unwrap();
+    let mut config = crate::PassConfig::for_checking();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let result = test_support::analyze_source_with_config(source, config);
+    assert!(
+        result.is_ok(),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+    struct Calls(Vec<radix_hir::DefId>);
+    impl HirVisitor for Calls {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Call(callee, ..) = &expr.kind
+                && let HirExpressionKind::Path(def) = callee.kind
+            {
+                self.0.push(def);
+            }
+            walk_expr(self, expr);
+        }
+    }
+    struct StepCalls(Vec<Vec<radix_hir::DefId>>);
+    impl HirVisitor for StepCalls {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::MapFields { steps, .. } = &expr.kind {
+                for step in steps {
+                    let mut calls = Calls(Vec::new());
+                    calls.visit_block(&step.body);
+                    self.0.push(calls.0);
+                }
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let hir = result.result.hir.as_ref().unwrap();
+    let instances: std::collections::HashSet<_> = hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(f) if f.field_walk_instance => Some(item.def_id),
+            _ => None,
+        })
+        .collect();
+    let mut found_distinct = false;
+    for item in &hir.items {
+        if !instances.contains(&item.def_id) {
+            continue;
+        }
+        let mut calls = StepCalls(Vec::new());
+        calls.visit_item(item);
+        let targets: Vec<_> = calls
+            .0
+            .iter()
+            .filter_map(|calls| calls.iter().find(|id| instances.contains(id)))
+            .collect();
+        if targets.len() >= 2 {
+            assert_ne!(
+                targets[0], targets[1],
+                "different nested witnesses must target different instances"
+            );
+            found_distinct = true;
+        }
+    }
+    assert!(found_distinct, "expected two recursive steps");
+}
+
+#[test]
+fn imported_generic_map_template_specializes() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceCallableParam,
+        InterfaceFieldWalkTemplate, InterfaceParam, InterfaceTypeSnapshot,
+    };
+    use crate::{PassConfig, SemanticParamMode};
+    use radix_syntax::GenericParamKind;
+    let provider = test_support::analyze_source_la(
+        r#"
+functio copia<T, U>(T res, U replacement) → T {
+    redde mapa ex res apud [n] sit v → U { redde replacement }
+}
+"#,
+    );
+    assert!(
+        provider.is_ok(),
+        "provider diagnostics: {:?}",
+        provider.result.diagnostics
+    );
+    let item = provider.result.hir.as_ref().unwrap().items.iter().find(|item| matches!(&item.kind, radix_hir::HirItemKind::Function(f) if f.field_walk_template)).unwrap();
+    let radix_hir::HirItemKind::Function(func) = &item.kind else {
+        unreachable!()
+    };
+    let template = InterfaceFieldWalkTemplate::snapshot(
+        func,
+        &item.annotations,
+        &provider.result.types,
+        &provider.interner,
+        &provider.result.resolver,
+        None,
+    )
+    .expect("map template snapshot");
+    let mut iface = FileInterface::new();
+    iface
+        .field_walk_templates
+        .insert("copia".into(), Some(template));
+    iface.insert(FileExport {
+        name: "copia".into(),
+        kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
+            type_params: vec![
+                InterfaceCallableParam {
+                    domain: None,
+                    domain_named: false,
+                    name: "T".into(),
+                    kind: GenericParamKind::Type,
+                    constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,
+                    default: None,
+                },
+                InterfaceCallableParam {
+                    domain: None,
+                    domain_named: false,
+                    name: "U".into(),
+                    kind: GenericParamKind::Type,
+                    constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,
+                    default: None,
+                },
+            ],
+            tensor_edge_policy_requirements: Vec::new(),
+            params: vec![
+                InterfaceParam {
+                    ty: InterfaceTypeSnapshot::Param("T".into()),
+                    mode: SemanticParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                    axis: false,
+                },
+                InterfaceParam {
+                    ty: InterfaceTypeSnapshot::Param("U".into()),
+                    mode: SemanticParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                    axis: false,
+                },
+            ],
+            ret: Box::new(InterfaceTypeSnapshot::Param("T".into())),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            eligibility: None,
+            device: None,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+        }),
+    });
+    let mut config = PassConfig::for_checking();
+    config.file_interfaces.insert("./pkg".into(), iface.clone());
+    config.file_interfaces.insert("pkg".into(), iface);
+    let consumer = test_support::analyze_source_with_config_la(
+        r#"
+importa ex "./pkg" pkg
+incipit {
+    sit ratio<a: textus, b: textus> r ← ratio<a: textus, b: textus> { a = "x", b = "y" }
+    sit _ out ← pkg.copia(r, "z")
+    nota out
+}
+"#,
+        config,
+    );
+    assert!(
+        consumer.is_ok(),
+        "consumer diagnostics: {:?}",
+        consumer.result.diagnostics
+    );
+    assert!(consumer.result.hir.as_ref().unwrap().items.iter().any(
+        |item| matches!(&item.kind, radix_hir::HirItemKind::Function(f) if f.field_walk_instance)
+    ));
+}
+
+#[test]
+fn generic_map_conversion_uses_concrete_witness() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio fill<T, U>(T value, U replacement) → T {
+    redde mapa ex value sit x → U { redde replacement }
+}
+incipit {
+    sit ratio<a: textus, b: textus> r ← ratio<a: textus, b: textus> { a = "a", b = "b" }
+    sit _ filled ← fill(r, "x")
+    nota filled
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn concrete_map_contributes_to_complexity() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio copy(ratio<a: numerus> r) → ratio<a: numerus> {
+    redde mapa ex r sit x { redde x }
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+    let function = result
+        .result
+        .hir
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(func) => Some(func),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        crate::passes::complexity::function_complexity(function),
+        Some(2)
+    );
+}

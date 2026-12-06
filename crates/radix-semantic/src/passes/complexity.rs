@@ -85,6 +85,7 @@ impl HirVisitor for DecisionPointCounter {
             | HirExpressionKind::For { .. }
             | HirExpressionKind::ForLockstep { .. }
             | HirExpressionKind::ForFields { .. }
+            | HirExpressionKind::MapFields { .. }
             | HirExpressionKind::ForRange { .. }
             | HirExpressionKind::Handled { .. }
             | HirExpressionKind::Trap(_)

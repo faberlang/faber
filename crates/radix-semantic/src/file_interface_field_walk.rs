@@ -687,10 +687,14 @@ fn rewrite_template(
                     binder_name,
                     additional,
                     name_binding,
+                    conversion,
                     steps,
                     ..
                 } => {
                     self.try_text(binder_name);
+                    if let Some(ty) = conversion {
+                        self.try_ty(ty);
+                    }
                     for (_, _, name) in additional {
                         self.try_text(name);
                     }

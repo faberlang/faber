@@ -105,6 +105,12 @@ fn is_field_walk_template(func: &HirFunction, types: &TypeTable) -> bool {
                 self.found = true;
                 return;
             }
+            if let HirExpressionKind::MapFields { source, .. } = &expr.kind
+                && matches!(source.kind, HirExpressionKind::Path(def_id) if self.walkable_defs.contains(&def_id))
+            {
+                self.found = true;
+                return;
+            }
             walk_expr(self, expr);
         }
     }
@@ -349,6 +355,9 @@ impl TypeChecker<'_> {
 
         hir.items.extend(new_items);
 
+        // Checked field steps share spans; a selective callee remains a Path after
+        // retargeting, so exclude instances on subsequent passes.
+        let specialized_defs: FxHashSet<DefId> = instances.values().copied().collect();
         for (caller_owner, call_span, retarget_kind, new_callee) in retargets {
             let next_hir_id = &mut self.ids.next_hir_id;
             match caller_owner {
@@ -365,6 +374,8 @@ impl TypeChecker<'_> {
                             retarget_kind,
                             new_callee,
                             next_hir_id,
+                            &specialized_defs,
+                            false,
                         );
                     }
                     if let Some(entry) = &mut hir.entry {
@@ -374,6 +385,7 @@ impl TypeChecker<'_> {
                             retarget_kind,
                             new_callee,
                             next_hir_id,
+                            &specialized_defs,
                         );
                     }
                 }
@@ -389,6 +401,8 @@ impl TypeChecker<'_> {
                             retarget_kind,
                             new_callee,
                             next_hir_id,
+                            &specialized_defs,
+                            true,
                         );
                     }
                 }
@@ -661,6 +675,9 @@ impl TypeChecker<'_> {
                     HirExpressionKind::For { binding_ty, .. } => {
                         *binding_ty = binding_ty.map(|ty| self.subst(ty));
                     }
+                    HirExpressionKind::MapFields { conversion, .. } => {
+                        *conversion = conversion.map(|ty| self.subst(ty));
+                    }
                     HirExpressionKind::Closure(params, ret_ty, err_ty, _) => {
                         for param in params {
                             self.visit_param_mut(param);
@@ -710,10 +727,58 @@ struct Retarget<'a> {
     retarget_kind: RetargetKind,
     new_callee: DefId,
     next_hir_id: &'a mut u32,
+    specialized_defs: &'a FxHashSet<DefId>,
+    first_only: bool,
+    found: bool,
 }
 
 impl HirVisitorMut for Retarget<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        if self.first_only && self.found {
+            return;
+        }
+        // Authored field bodies are re-emission data; only the checked steps
+        // contain calls recorded by typechecking. Each step has the same source
+        // span, but may have a different concrete witness.
+        if self.first_only {
+            match &mut expr.kind {
+                HirExpressionKind::MapFields {
+                    source,
+                    additional,
+                    steps,
+                    ..
+                } => {
+                    self.visit_expr_mut(source);
+                    for (source, _, _) in additional {
+                        self.visit_expr_mut(source);
+                    }
+                    for step in steps {
+                        self.visit_block_mut(&mut step.body);
+                    }
+                    return;
+                }
+                HirExpressionKind::ForFields {
+                    source,
+                    guard,
+                    filter,
+                    steps,
+                    ..
+                } => {
+                    self.visit_expr_mut(source);
+                    if let Some(guard) = guard {
+                        self.visit_expr_mut(&mut guard.cond);
+                    }
+                    if let Some(filter) = filter {
+                        self.visit_expr_mut(filter);
+                    }
+                    for step in steps {
+                        self.visit_block_mut(&mut step.body);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         match (&mut expr.kind, self.retarget_kind) {
             (HirExpressionKind::Call(callee, type_args, _, _), RetargetKind::Local(old_callee))
                 if matches!(callee.kind, HirExpressionKind::Path(def_id) if def_id == old_callee)
@@ -723,15 +788,17 @@ impl HirVisitorMut for Retarget<'_> {
                     *def_id = self.new_callee;
                 }
                 type_args.clear();
+                self.found = true;
             }
             (HirExpressionKind::Call(callee, type_args, _, _), RetargetKind::Selective)
-                if matches!(callee.kind, HirExpressionKind::Path(_))
+                if matches!(callee.kind, HirExpressionKind::Path(def_id) if !self.specialized_defs.contains(&def_id))
                     && (expr.span == self.call_span || callee.span == self.call_span) =>
             {
                 if let HirExpressionKind::Path(def_id) = &mut callee.kind {
                     *def_id = self.new_callee;
                 }
                 type_args.clear();
+                self.found = true;
             }
             (
                 HirExpressionKind::MethodCall(receiver, _, _, args, err_arm),
@@ -748,6 +815,7 @@ impl HirVisitorMut for Retarget<'_> {
                 let moved_args = std::mem::take(args);
                 let moved_err_arm = *err_arm;
                 expr.kind = HirExpressionKind::Call(callee, Vec::new(), moved_args, moved_err_arm);
+                self.found = true;
             }
             _ => {}
         }
@@ -761,12 +829,17 @@ fn retarget_calls_in_item(
     retarget_kind: RetargetKind,
     new_callee: DefId,
     next_hir_id: &mut u32,
+    specialized_defs: &FxHashSet<DefId>,
+    first_only: bool,
 ) {
     Retarget {
         call_span,
         retarget_kind,
         new_callee,
         next_hir_id,
+        specialized_defs,
+        first_only,
+        found: false,
     }
     .visit_item_mut(item);
 }
@@ -777,12 +850,16 @@ fn retarget_calls_in_block(
     retarget_kind: RetargetKind,
     new_callee: DefId,
     next_hir_id: &mut u32,
+    specialized_defs: &FxHashSet<DefId>,
 ) {
     Retarget {
         call_span,
         retarget_kind,
         new_callee,
         next_hir_id,
+        specialized_defs,
+        first_only: false,
+        found: false,
     }
     .visit_block_mut(block);
 }
