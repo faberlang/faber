@@ -5097,18 +5097,12 @@ fn annotation_foreign_family_and_value_surfaces_match_installed_packs() {
     use radix_syntax::AnnotationFamily;
     let mut families: Vec<_> = AnnotationFamily::ALL
         .iter()
-        .filter_map(|f| f.keyword_id())
+        .map(|f| {
+            f.keyword_id()
+                .expect("every annotation family has an identity")
+        })
         .collect();
     families.extend([KeywordId::Obsoletum, KeywordId::Responsum]);
-    for locale in crate::locale::installed_locale_registry().all_ids() {
-        for id in [KeywordId::Purus, KeywordId::Json, KeywordId::Laxus, KeywordId::Intutus] {
-            assert!(
-                owned_pack(locale).keywords.contains_key(id.canonical_key()),
-                "{locale} lacks {}",
-                id.canonical_key()
-            );
-        }
-    }
     let values = [
         KeywordId::Verum,
         KeywordId::Falsum,
@@ -5121,6 +5115,17 @@ fn annotation_foreign_family_and_value_surfaces_match_installed_packs() {
         KeywordId::Nega,
         KeywordId::Lane,
         KeywordId::Typus,
+        KeywordId::Backward,
+        KeywordId::Contract,
+        KeywordId::Ordering,
+        KeywordId::Closing,
+        KeywordId::Sinking,
+        KeywordId::VertexLayout,
+        KeywordId::Varying,
+        KeywordId::FragmentOutput,
+        KeywordId::Pipeline,
+        KeywordId::ResourceBinding,
+        KeywordId::BoundResourceBinding,
     ];
     for (ids, table) in [
         (families.into_iter().collect::<Vec<_>>(), FOREIGN_ANNOTATION_FAMILY_SURFACES),
@@ -5130,9 +5135,17 @@ fn annotation_foreign_family_and_value_surfaces_match_installed_packs() {
         for locale in crate::locale::installed_locale_registry().all_ids() {
             let pack = owned_pack(locale);
             for id in &ids {
-                if let Some(row) = pack.keywords.get(id.canonical_key())
-                    && row.canonical != id.canonical_key()
-                {
+                // Latin's handler uses the owned `ad` row, rather than a second
+                // conflicting spelling for `responsum` in the keyword table.
+                if locale == "la" && *id == KeywordId::Responsum {
+                    assert_eq!(pack.keywords[KeywordId::Ad.canonical_key()].canonical, "ad");
+                    continue;
+                }
+                let row = pack
+                    .keywords
+                    .get(id.canonical_key())
+                    .unwrap_or_else(|| panic!("{locale} lacks {}", id.canonical_key()));
+                if row.canonical != id.canonical_key() {
                     actual.insert((row.canonical.clone(), id.canonical_key()));
                 }
             }
@@ -5233,6 +5246,92 @@ fn annotation_purity_and_payload_reader_seals_reach_compiler() {
         }
         let result = compiler.compile_str("seal.fab", valid);
         assert!(result.success(), "{locale}: {:?}", result.diagnostics);
+    }
+}
+
+#[test]
+fn annotation_shared_family_rows_dispatch_in_every_installed_pack() {
+    use crate::syntax::{AnnotationFamily, AnnotationKind};
+    for locale in crate::locale::installed_locale_registry().all_ids() {
+        let pack = installed_pack(locale);
+        let function = &pack.keywords["functio"].canonical;
+        for (key, family) in [
+            ("alias", AnnotationFamily::Alias),
+            ("contract", AnnotationFamily::Contract),
+            ("shader_contract", AnnotationFamily::ShaderContract),
+            ("meta", AnnotationFamily::Meta),
+        ] {
+            let source = format!("@ {} {{}}\n{function} probe() {{}}\n", pack.keywords[key].canonical);
+            let result = parse(lex_with_locale_pack(&source, &pack));
+            assert!(result.success(), "{locale}: {:?}", result.errors);
+            let annotation = &result.program.as_ref().unwrap().statements[0].annotations[0];
+            assert!(
+                matches!(&annotation.kind, AnnotationKind::Braced(record) if record.family == Some(family)),
+                "{locale}: {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn annotation_target_and_deprecation_sugar_seals_use_installed_packs() {
+    for (locale, function, cases) in [
+        (
+            "en",
+            "fn",
+            [
+                ("@ unstable verum \"later\"", "verum", "true", "@ unstable rs \"later\""),
+                ("@ unstable { target = nulla }", "nulla", "null", "@ unstable { target = rs }"),
+                ("@ rename verum \"name\"", "verum", "true", "@ rename rs \"name\""),
+                (
+                    "@ rename { target = falsum, methodus = \"name\" }",
+                    "falsum",
+                    "false",
+                    "@ rename { target = rs, methodus = \"name\" }",
+                ),
+                ("@ faber deprecated verum", "verum", "true", "@ faber deprecated \"note\""),
+            ],
+        ),
+        (
+            "la",
+            "functio",
+            [
+                ("@ nondum true \"later\"", "true", "verum", "@ nondum rs \"later\""),
+                ("@ nondum { target = null }", "null", "nulla", "@ nondum { target = rs }"),
+                ("@ verte true \"name\"", "true", "verum", "@ verte rs \"name\""),
+                (
+                    "@ verte { target = false, methodus = \"name\" }",
+                    "false",
+                    "falsum",
+                    "@ verte { target = rs, methodus = \"name\" }",
+                ),
+                ("@ faber obsoletum true", "true", "verum", "@ faber obsoletum \"note\""),
+            ],
+        ),
+    ] {
+        let compiler = crate::Compiler::new(crate::Config::default().with_locale_pack(installed_pack(locale)));
+        for (wrong, authored, expected, valid) in cases {
+            let source = format!("{wrong}\n{function} probe() {{}}\n");
+            let result = compiler.compile_str("seal.fab", &source);
+            let error = result
+                .diagnostics
+                .iter()
+                .find(|d| d.diagnostic_id == Some(DiagnosticId::WrongLocaleKeyword))
+                .unwrap_or_else(|| panic!("{source}: {:?}", result.diagnostics));
+            for (key, value) in [("keyword", authored), ("expected", expected)] {
+                assert!(
+                    error
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == key && arg.value == value),
+                    "{source}: {:?}",
+                    error.args
+                );
+            }
+            let source = format!("{valid}\n{function} probe() {{}}\n");
+            let result = compiler.compile_str("seal.fab", &source);
+            assert!(result.success(), "{source}: {:?}", result.diagnostics);
+        }
     }
 }
 

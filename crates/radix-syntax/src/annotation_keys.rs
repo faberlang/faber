@@ -156,7 +156,10 @@ impl AnnotationFamily {
             Self::Name => Some(KeywordId::Nomen),
             Self::Pure => Some(KeywordId::Purus),
             Self::Json => Some(KeywordId::Json),
-            Self::Alias | Self::Contract | Self::ShaderContract | Self::Meta => None,
+            Self::Alias => Some(KeywordId::Alias),
+            Self::Contract => Some(KeywordId::Contract),
+            Self::ShaderContract => Some(KeywordId::ShaderContract),
+            Self::Meta => Some(KeywordId::Meta),
         }
     }
 
@@ -249,6 +252,10 @@ impl AnnotationFamily {
             KeywordId::Nomen => Some(Self::Name),
             KeywordId::Purus => Some(Self::Pure),
             KeywordId::Json => Some(Self::Json),
+            KeywordId::Alias => Some(Self::Alias),
+            KeywordId::Contract => Some(Self::Contract),
+            KeywordId::ShaderContract => Some(Self::ShaderContract),
+            KeywordId::Meta => Some(Self::Meta),
             _ => None,
         }
     }

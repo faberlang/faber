@@ -3,6 +3,20 @@ id = "vi"
 schema_version = 2
 
 [keywords]
+backward = "backward"
+ordering = "ordering"
+closing = "closing"
+sinking = "sinking"
+vertex_layout = "vertex_layout"
+varying = "varying"
+fragment_output = "fragment_output"
+pipeline = "pipeline"
+resource_binding = "resource_binding"
+bound_resource_binding = "bound_resource_binding"
+alias = "alias"
+contract = "contract"
+shader_contract = "shader_contract"
+meta = "meta"
 json = "json"
 # Canonical fallback spellings for bisect bound policies.
 inferior = "inferior"

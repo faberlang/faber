@@ -756,6 +756,79 @@ fn deprecated_payload_value_words_are_locale_sealed() {
 }
 
 #[test]
+fn positional_and_braced_payload_words_are_locale_sealed() {
+    for (source, authored, expected, en) in [
+        (
+            "@ faber deprecated verum\nfn probe() {}\n",
+            "verum",
+            "true",
+            true,
+        ),
+        (
+            "@ faber obsoletum null\nfunctio probe() {}\n",
+            "null",
+            "nulla",
+            false,
+        ),
+        (
+            "@ unstable verum \"later\"\nfn probe() {}\n",
+            "verum",
+            "true",
+            true,
+        ),
+        (
+            "@ nondum false \"later\"\nfunctio probe() {}\n",
+            "false",
+            "falsum",
+            false,
+        ),
+        (
+            "@ rename { target = nulla }\nfn probe() {}\n",
+            "nulla",
+            "null",
+            true,
+        ),
+        (
+            "@ verte { target = true }\nfunctio probe() {}\n",
+            "true",
+            "verum",
+            false,
+        ),
+    ] {
+        let result = if en {
+            parse_en(source)
+        } else {
+            parse(radix_lexer::lex(source))
+        };
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "keyword" && a.value == authored)
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "expected" && a.value == expected)
+        );
+    }
+    assert!(parse_en("@ unstable rust \"later\"\nfn probe() {}\n").success());
+    assert!(
+        parse(radix_lexer::lex(
+            "@ verte rs \"name\"\nfunctio probe() {}\n"
+        ))
+        .success()
+    );
+    assert!(parse_en("@ faber deprecated \"note\"\nfn probe() {}\n").success());
+}
+
+#[test]
 fn contract_target_values_are_locale_sealed() {
     for (source, authored, expected, en) in [
         (
@@ -1009,4 +1082,219 @@ fn localized_lane_directive_dispatches_by_identity() {
         &SpanishLanePack,
     ));
     assert!(!result.success(), "extra lane argument must be rejected");
+}
+
+// A synthetic pack exercises normalization even though the installed packs share these rows.
+struct LocalizedContractPack;
+impl KeywordPack for LocalizedContractPack {
+    fn pack_id(&self) -> &'static str {
+        "test"
+    }
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        match text {
+            "pact" => Some("contract"),
+            "ranked" => Some("ordering"),
+            "shader_rules" => Some("shader_contract"),
+            "vertex_rule" => Some("vertex_layout"),
+            _ => EnAnnotationPack.keyword_latin_key(text),
+        }
+    }
+    fn keyword_spelling(&self, key: &str) -> Option<&str> {
+        match key {
+            "contract" => Some("pact"),
+            "ordering" => Some("ranked"),
+            "shader_contract" => Some("shader_rules"),
+            "vertex_layout" => Some("vertex_rule"),
+            _ => EnAnnotationPack.keyword_spelling(key),
+        }
+    }
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn localized_contract_words_normalize_only_in_owned_slots() {
+    let parse_local = |source| parse(lex_with_locale_pack(source, &LocalizedContractPack));
+    for (source, expected_tokens) in [
+        (
+            "@ faber pact \"ranked\"\nfn probe() {}\n",
+            vec!["contract", "ordering"],
+        ),
+        (
+            "@ shader_rules \"vertex_rule\"\nfn probe() {}\n",
+            vec!["vertex_layout"],
+        ),
+    ] {
+        let result = parse_local(source);
+        assert!(result.success(), "{:?}", result.errors);
+        let AnnotationKind::Statement(stmt) =
+            &result.program.as_ref().unwrap().statements[0].annotations[0].kind
+        else {
+            panic!("statement")
+        };
+        let tokens: Vec<_> = stmt
+            .args
+            .iter()
+            .map(|t| match t.kind {
+                TokenKind::Ident(s) | TokenKind::String(s) => result.interner.resolve(s),
+                _ => panic!("unexpected token"),
+            })
+            .collect();
+        assert_eq!(tokens, expected_tokens);
+    }
+    for (source, id, authored, expected) in [
+        (
+            "@ contract {}\nfn probe() {}\n",
+            radix_diagnostics::DiagnosticId::WrongLocaleAnnotation,
+            "contract",
+            "pact",
+        ),
+        (
+            "@ faber contract \"ranked\"\nfn probe() {}\n",
+            radix_diagnostics::DiagnosticId::WrongLocaleKeyword,
+            "contract",
+            "pact",
+        ),
+        (
+            "@ faber pact \"ordering\"\nfn probe() {}\n",
+            radix_diagnostics::DiagnosticId::WrongLocaleKeyword,
+            "ordering",
+            "ranked",
+        ),
+        (
+            "@ shader_rules \"vertex_layout\"\nfn probe() {}\n",
+            radix_diagnostics::DiagnosticId::WrongLocaleKeyword,
+            "vertex_layout",
+            "vertex_rule",
+        ),
+    ] {
+        let result = parse_local(source);
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(id))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(error.args.iter().any(|arg| arg.name
+            == if id == radix_diagnostics::DiagnosticId::WrongLocaleAnnotation {
+                "annotation"
+            } else {
+                "keyword"
+            }
+            && arg.value == authored));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "expected" && arg.value == expected)
+        );
+    }
+    assert!(parse_local("@ custom \"ordering\"\nfn probe() {}\n").success());
+}
+
+// Registry-direct mode falls back to self-claims even when a pack translates a family.
+struct RegistryDirectFamilyPack;
+impl KeywordPack for RegistryDirectFamilyPack {
+    fn pack_id(&self) -> &'static str {
+        "la"
+    }
+    fn keyword_token_kind(&self, _: &str) -> Option<TokenKind> {
+        None
+    }
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        match text {
+            "aliased" => Some("alias"),
+            "pact" => Some("contract"),
+            "shader_rules" => Some("shader_contract"),
+            "metadata" => Some("meta"),
+            _ => None,
+        }
+    }
+    fn keyword_spelling(&self, key: &str) -> Option<&str> {
+        match key {
+            "alias" => Some("aliased"),
+            "contract" => Some("pact"),
+            "shader_contract" => Some("shader_rules"),
+            "meta" => Some("metadata"),
+            _ => None,
+        }
+    }
+    fn keyword_suggestion(&self, _: &str) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn registry_direct_self_claimed_canonical_families_are_sealed() {
+    for (canonical, local) in [
+        ("alias", "aliased"),
+        ("contract", "pact"),
+        ("shader_contract", "shader_rules"),
+        ("meta", "metadata"),
+    ] {
+        let source = format!("@ {canonical} {{}}\nfunctio probe() {{}}\n");
+        let result = parse(lex_with_locale_pack(&source, &RegistryDirectFamilyPack));
+        let error = result
+            .errors
+            .iter()
+            .find(|e| {
+                e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleAnnotation)
+            })
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "annotation" && a.value == canonical)
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "expected" && a.value == local)
+        );
+        let source = format!("@ {local} {{}}\nfunctio probe() {{}}\n");
+        let result = parse(lex_with_locale_pack(&source, &RegistryDirectFamilyPack));
+        assert!(result.success(), "{source}: {:?}", result.errors);
+    }
+    let result = parse(lex_with_locale_pack(
+        "@ custom {}\nfunctio probe() {}\n",
+        &RegistryDirectFamilyPack,
+    ));
+    assert!(result.success(), "{:?}", result.errors);
+}
+
+struct ExplicitSelfClaimPack;
+impl KeywordPack for ExplicitSelfClaimPack {
+    fn pack_id(&self) -> &'static str {
+        "la"
+    }
+    fn keyword_token_kind(&self, _: &str) -> Option<TokenKind> {
+        None
+    }
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        if text == "contract" {
+            Some("contract")
+        } else {
+            RegistryDirectFamilyPack.keyword_latin_key(text)
+        }
+    }
+    fn keyword_spelling(&self, key: &str) -> Option<&str> {
+        RegistryDirectFamilyPack.keyword_spelling(key)
+    }
+    fn keyword_suggestion(&self, _: &str) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn registry_direct_explicit_self_claim_remains_active() {
+    let result = parse(lex_with_locale_pack(
+        "@ contract {}\nfunctio probe() {}\n",
+        &ExplicitSelfClaimPack,
+    ));
+    assert!(result.success(), "{:?}", result.errors);
 }

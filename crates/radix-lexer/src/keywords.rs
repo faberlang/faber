@@ -947,8 +947,6 @@ pub enum KeywordId {
     Interna,
     /// Canonical registry key `captura`.
     Captura,
-    /// Canonical registry key `json`.
-    Json,
     /// Canonical registry key `purus`.
     Purus,
     /// Canonical registry key `magnitudo`.
@@ -1271,6 +1269,36 @@ pub enum KeywordId {
     Target,
     /// Canonical registry key `field`.
     Field,
+    /// Canonical registry key `json`.
+    Json,
+    /// Canonical registry key `alias`.
+    Alias,
+    /// Canonical registry key `contract`.
+    Contract,
+    /// Canonical registry key `shader_contract`.
+    ShaderContract,
+    /// Canonical registry key `meta`.
+    Meta,
+    /// Canonical registry key `backward`.
+    Backward,
+    /// Canonical registry key `ordering`.
+    Ordering,
+    /// Canonical registry key `closing`.
+    Closing,
+    /// Canonical registry key `sinking`.
+    Sinking,
+    /// Canonical registry key `vertex_layout`.
+    VertexLayout,
+    /// Canonical registry key `varying`.
+    Varying,
+    /// Canonical registry key `fragment_output`.
+    FragmentOutput,
+    /// Canonical registry key `pipeline`.
+    Pipeline,
+    /// Canonical registry key `resource_binding`.
+    ResourceBinding,
+    /// Canonical registry key `bound_resource_binding`.
+    BoundResourceBinding,
     /// Canonical registry key `annotatio`.
     Annotatio,
     /// Canonical registry key `versio`.
@@ -1331,7 +1359,7 @@ pub enum KeywordId {
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 213] = [
+    pub const ALL: [Self; 227] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -1517,6 +1545,20 @@ impl KeywordId {
         Self::Target,
         Self::Field,
         Self::Json,
+        Self::Alias,
+        Self::Contract,
+        Self::ShaderContract,
+        Self::Meta,
+        Self::Backward,
+        Self::Ordering,
+        Self::Closing,
+        Self::Sinking,
+        Self::VertexLayout,
+        Self::Varying,
+        Self::FragmentOutput,
+        Self::Pipeline,
+        Self::ResourceBinding,
+        Self::BoundResourceBinding,
         Self::Annotatio,
         Self::Versio,
         Self::Imperia,
@@ -1576,6 +1618,20 @@ impl KeywordId {
             Self::Interna => "interna",
             Self::Captura => "captura",
             Self::Json => "json",
+            Self::Alias => "alias",
+            Self::Contract => "contract",
+            Self::ShaderContract => "shader_contract",
+            Self::Meta => "meta",
+            Self::Backward => "backward",
+            Self::Ordering => "ordering",
+            Self::Closing => "closing",
+            Self::Sinking => "sinking",
+            Self::VertexLayout => "vertex_layout",
+            Self::Varying => "varying",
+            Self::FragmentOutput => "fragment_output",
+            Self::Pipeline => "pipeline",
+            Self::ResourceBinding => "resource_binding",
+            Self::BoundResourceBinding => "bound_resource_binding",
             Self::Purus => "purus",
             Self::Magnitudo => "magnitudo",
             Self::Signatus => "signatus",
@@ -3422,6 +3478,104 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "json",
         token_kind: None,
         scope: KeywordScope::Contextual(ANNOTATION_NAME),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Alias,
+        text: "alias",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_NAME),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Contract,
+        text: "contract",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_NAME),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::ShaderContract,
+        text: "shader_contract",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_NAME),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Meta,
+        text: "meta",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_NAME),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Backward,
+        text: "backward",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Ordering,
+        text: "ordering",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Closing,
+        text: "closing",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Sinking,
+        text: "sinking",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::VertexLayout,
+        text: "vertex_layout",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Varying,
+        text: "varying",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::FragmentOutput,
+        text: "fragment_output",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Pipeline,
+        text: "pipeline",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::ResourceBinding,
+        text: "resource_binding",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::BoundResourceBinding,
+        text: "bound_resource_binding",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
         category: KeywordKind::Annotation,
     },
     // Annotation-contract family word (`@ annotatio { … }` marks a genus as a
