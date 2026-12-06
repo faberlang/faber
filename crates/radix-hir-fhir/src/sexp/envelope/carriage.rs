@@ -251,7 +251,7 @@ pub(super) fn read_provider_carriage(
             let nested = read_providers(&args[7])?;
             ProviderCarriageEntryWire::Unit(Box::new(ProviderUnitWire {
                 hir,
-                types: types.snapshot(),
+                types: snapshot_text_types(&types, &args[1]),
                 resolved_generic_calls,
                 interner,
                 resolver,

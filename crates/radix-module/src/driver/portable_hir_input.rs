@@ -152,6 +152,31 @@ fn invalid(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
     ]
 }
 
+/// Inspect or consume an IR-only `.fab` document without falling back to authored source.
+///
+/// # Errors
+/// Returns compiler diagnostics if peeling, integrity checks, decoding, or neutral
+/// admission fails, or if the document contains an authored program.
+pub fn load_portable_hir_document(
+    config: &super::Config,
+    name: &str,
+    source: &str,
+) -> Result<AnalyzedModule, Vec<Diagnostic>> {
+    let peeled =
+        super::peel_raw_source(name, source).map_err(|error| vec![super::source_load_diagnostic(name, &error)])?;
+    if peeled.has_program || peeled.test.is_some() {
+        return Err(invalid(name, "expected an IR-only document"));
+    }
+    let session = Session::new(config.clone().with_target(Target::HirFhir));
+    load_ir_only(
+        &session,
+        name,
+        &peeled,
+        &AnalyzeRequest::default(),
+        &PackageKernelTemplateAdmissions::default(),
+    )
+}
+
 pub(super) fn load_ir_only(
     session: &Session,
     name: &str,

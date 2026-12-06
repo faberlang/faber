@@ -63,6 +63,24 @@ mod serialize_test;
 /// Panics if a type ID followed during witness or named-size reconciliation is outside the
 /// module's arena.
 pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &str) -> HirArtifact {
+    snapshot_analyzed(unit, content_hash, relative_path, false)
+}
+
+/// Snapshot for the text codec without changing legacy binary snapshot fields.
+pub(crate) fn from_analyzed_for_sexp(unit: &AnalyzedModule, content_hash: &str, relative_path: &str) -> HirArtifact {
+    snapshot_analyzed(unit, content_hash, relative_path, true)
+}
+
+fn snapshot_types(types: &radix_types::TypeTable, text: bool) -> radix_types::TypeTableSnapshot {
+    let snapshot = types.snapshot();
+    if text && types.first_wide_int().is_some() {
+        snapshot.with_authored_wide_int(types.first_authored_wide_int())
+    } else {
+        snapshot
+    }
+}
+
+fn snapshot_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &str, text: bool) -> HirArtifact {
     // HIR finalization can change type witnesses without rewriting presentation. Reconcile first,
     // then restore named size arguments against those final witnesses, so the validator and the
     // source re-emitter see the same types without losing the authored child forms.
@@ -81,7 +99,7 @@ pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
         hir: unit.hir.clone(),
         presentation,
         cli_program: unit.cli_program.as_ref().map(cli_program_wire),
-        types: unit.types.snapshot(),
+        types: snapshot_types(&unit.types, text),
         resolved_generic_calls: unit.types.resolved_generic_calls.clone(),
         radix_lanes: unit
             .radix_lanes
@@ -118,7 +136,7 @@ pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
             .map(|(def_id, builtin)| (*def_id, gpu_builtin_to_wire(*builtin)))
             .collect(),
         capability_provenance: provenance_table_to_wire(&unit.provenance),
-        provider_units: provider_units_wire(&unit.provider_units),
+        provider_units: provider_units_wire(&unit.provider_units, text),
         shape_obligations: shape_obligations_wire(&unit.shape_obligations),
         contract_roles: contract_roles_wire(&unit.types),
         kernel_requirements: kernel_requirements_wire(&unit.kernel_requirements),
@@ -618,6 +636,7 @@ fn shape_obligations_wire(
 /// and existing guards. A poisoned lock yields its contents rather than a serialization error.
 fn provider_units_wire(
     view: &crate::driver::ProviderUnitView,
+    text: bool,
 ) -> BTreeMap<String, radix_hir_fhir::ProviderCarriageEntryWire> {
     view.units
         .iter()
@@ -632,13 +651,13 @@ fn provider_units_wire(
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     radix_hir_fhir::ProviderCarriageEntryWire::Unit(Box::new(radix_hir_fhir::ProviderUnitWire {
                         hir: provider.hir.clone(),
-                        types: provider.types.snapshot(),
+                        types: snapshot_types(&provider.types, text),
                         resolved_generic_calls: provider.types.resolved_generic_calls.clone(),
                         interner: provider.interner.to_string_table(),
                         resolver: provider.resolver.to_snapshot(),
                         tensor_edge_policies: tensor_edge_policies_wire(&provider.tensor_edge_policies),
                         shape_obligations: shape_obligations_wire(&provider.shape_obligations),
-                        nested: provider_units_wire(&provider.nested),
+                        nested: provider_units_wire(&provider.nested, text),
                     }))
                 }
             };

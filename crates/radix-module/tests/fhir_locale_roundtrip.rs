@@ -4,7 +4,7 @@
 //!
 //! Proves the locale contract end to end through the FHIR artifact
 //! intermediary: a Latin-authored source is analyzed once, exported to a
-//! FHIR artifact (postcard bytes, the `radix emit -t fhir` path), re-imported
+//! FHIR artifact (the low-level postcard codec), re-imported
 //! via `load_fhir`, and the SAME loaded semantic core is rendered into
 //! multiple reader-locale surfaces.
 //!
@@ -62,7 +62,7 @@ fn analyze_latin_source() -> AnalyzedModule {
     }
 }
 
-/// Export the unit to FHIR artifact bytes (the `radix emit -t fhir` path).
+/// Export the unit through the low-level postcard codec.
 fn export_fhir(unit: &AnalyzedModule) -> Vec<u8> {
     let artifact = radix_module::hir::serialize::from_analyzed(unit, "test_hash", "fhir-locale.fab");
     postcard::to_allocvec(&artifact).expect("postcard serialization should succeed")

@@ -1276,7 +1276,7 @@ pub struct InputArgs {
 /// Source or analyzed-artifact input grammar for `faber debug hir`.
 #[derive(clap::Args, Debug)]
 pub struct HirInputArgs {
-    /// Load an analyzed `.fhir` unit instead of lowering source input.
+    /// Load analyzed HIR from an IR-only `.fab` document with `+++ sexp hir`.
     /// `None` selects source inspection.
     #[arg(long, value_name = "FILE")]
     pub load: Option<PathBuf>,

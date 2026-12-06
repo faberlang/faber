@@ -76,7 +76,6 @@ pub fn emit_portable_hir_document(
     let session = Session::new(config.clone().with_target(Target::HirFhir));
     let (unit, contract) = analyze_prepared_program_with_contract(&session, name, source, false)?;
     validate_analyzed_for_portable_hir(name, &unit)?;
-    let relative_path = portable_relative_path(name);
     let content_hash = if peeled.has_program {
         portable_hir_imported_interface_digests(&unit.hir, &unit.interner, &contract).map_or_else(
             || portable_hir_freshness_stamp(peeled.body, &[]),
@@ -85,14 +84,32 @@ pub fn emit_portable_hir_document(
     } else {
         String::new()
     };
-    let payload =
-        encode_canonical_payload(name, &unit, &content_hash, &relative_path, ProviderCarriageMode::IncludeCarried)?;
     let edition = peeled
         .frontmatter
         .as_ref()
         .and_then(crate::driver::FileFrontmatter::edition);
-    let text = format_ir_only_document(edition, &payload);
+    let text = encode_portable_hir_document(name, &unit, &content_hash, edition)?;
     Ok(PortableHirOutput { text, diagnostics: unit.diagnostics })
+}
+
+/// Encode an already analyzed unit as an IR-only `.fab` document with carried providers.
+///
+/// # Errors
+/// Returns compiler diagnostics if canonical payload encoding fails.
+pub fn encode_portable_hir_document(
+    name: &str,
+    unit: &AnalyzedModule,
+    content_hash: &str,
+    edition: Option<&str>,
+) -> Result<String, Vec<Diagnostic>> {
+    let payload = encode_canonical_payload(
+        name,
+        unit,
+        content_hash,
+        &portable_relative_path(name),
+        ProviderCarriageMode::IncludeCarried,
+    )?;
+    Ok(format_ir_only_document(edition, &payload))
 }
 
 /// Produce the canonical S-expression HIR payload for source-mode `faber debug hir`.
@@ -328,7 +345,7 @@ fn encode_canonical_payload(
     relative_path: &str,
     carriage: ProviderCarriageMode,
 ) -> Result<String, Vec<Diagnostic>> {
-    let mut artifact = crate::hir::serialize::from_analyzed(unit, content_hash, relative_path);
+    let mut artifact = crate::hir::serialize::from_analyzed_for_sexp(unit, content_hash, relative_path);
     // Live-process atomic counters are not content identity; zeroing keeps
     // canonical payloads byte-identical across processes and repeated refreshes.
     artifact.analysis_stamp = 0;

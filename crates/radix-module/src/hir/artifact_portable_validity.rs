@@ -25,7 +25,19 @@ impl HirVisitor for ExecutableCheck<'_> {
             || expr.ty.is_some_and(|id| {
                 id.0 as usize >= self.types.types().len() || matches!(self.types.get(id), Type::Error)
             });
-        walk_expr(self, expr);
+        // A typed object constructor carries its operands in `entries`. The
+        // empty, untyped tuple in `source` is a lowering placeholder, not an
+        // executable expression. Keep checking every key and value.
+        if let HirExpressionKind::Ascribe { source, entries: Some(entries), .. } = &expr.kind
+            && source.ty.is_none()
+            && matches!(&source.kind, HirExpressionKind::Tuple(elements, None) if elements.is_empty())
+        {
+            for field in entries {
+                self.visit_object_field(field);
+            }
+        } else {
+            walk_expr(self, expr);
+        }
     }
 
     fn visit_stmt(&mut self, stmt: &HirStatement) {

@@ -84,7 +84,7 @@ pub enum Target {
     /// Formatting and locale conversion use this path rather than executing the program.
     HirFaber,
 
-    /// Portable analyzed-HIR artifact (`fhir`), encoded as postcard binary by the emit workflow.
+    /// Target-neutral HIR analysis and the `fhir` package artifact route.
     /// Ordinary module codegen refuses it because serialization has a separate assembly boundary.
     HirFhir,
 

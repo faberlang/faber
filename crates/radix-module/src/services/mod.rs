@@ -43,7 +43,7 @@ pub use check::{
     source_declares_locale,
 };
 /// Parser-independent command intent carriers owned by `commands`.
-pub use commands::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand};
+pub use commands::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand, single_unit_fhir_retired};
 /// Pure artifact path naming and text extraction from `emit`.
 pub use emit::{build_output_path, output_code};
 /// Phase summary payloads and source inspection entry points owned by `inspect`.
@@ -66,7 +66,7 @@ pub use migrate::{
 #[cfg(feature = "hir-fhir")]
 pub use portable_hir::{
     PortableHirOutput, PortableHirVerifyFailure, debug_portable_hir_payload, emit_portable_hir_document,
-    refresh_portable_hir_cache, verify_portable_hir_cache,
+    encode_portable_hir_document, refresh_portable_hir_cache, verify_portable_hir_cache,
 };
 /// Optional GPU reflection JSON projection; requires `mir-core` and an enabled Metal/WGSL output.
 /// Unsupported outputs return no payload rather than producing an empty reflection object.

@@ -1117,11 +1117,11 @@ fn cli_explicit_stdin_and_mixed_input_validation() {
     // `debug hir --load <file>` stays valid without a source path, while non-HIR phases reject `--load`.
     for non_hir in ["lex", "parse", "mir", "cli-ir"] {
         assert!(
-            Cli::try_parse_from(["faber", "debug", non_hir, "--load", "unit.fhir"]).is_err(),
+            Cli::try_parse_from(["faber", "debug", non_hir, "--load", "unit.fab"]).is_err(),
             "debug {non_hir} must reject --load"
         );
     }
-    let hir_load = Cli::try_parse_from(["faber", "debug", "hir", "--load", "unit.fhir"])
+    let hir_load = Cli::try_parse_from(["faber", "debug", "hir", "--load", "unit.fab"])
         .expect("debug hir --load must parse without source path");
     let Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
         command: crate::cli::DebugCommand::Hir(hir_args),
@@ -1129,7 +1129,7 @@ fn cli_explicit_stdin_and_mixed_input_validation() {
     else {
         panic!("expected debug hir subcommand");
     };
-    assert_eq!(hir_args.load, Some(std::path::PathBuf::from("unit.fhir")));
+    assert_eq!(hir_args.load, Some(std::path::PathBuf::from("unit.fab")));
     assert!(hir_args.input.is_empty());
 
     // Retired `--stdin` flag is rejected on format and convert.

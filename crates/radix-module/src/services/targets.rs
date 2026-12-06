@@ -335,10 +335,10 @@ fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
         },
         crate::codegen::Target::HirFhir => TargetCapabilities {
             check: true,
-            build: true,
+            build: false,
             run: false,
             package: false,
-            note: "portable analyzed HIR artifact via `radix emit -t fhir`; re-import through loader, no package or execution surface",
+            note: "neutral HIR analysis; use `radix emit -t hir` to emit an IR-only .fab document",
         },
     }
 }

@@ -182,9 +182,7 @@ fn cmd_targets_mir_backed_targets_use_supported_wording() {
 
 #[test]
 fn faber_surface_fhir_row_is_package_capable_and_not_run() {
-    // Stage 4: `faber targets` distinguishes FHIR package build from the radix
-    // unit-artifact surface (which stays run=no package=no). `faber run` does
-    // not load an envelope, so the Faber surface carries no `run` either.
+    // The product still builds package envelopes, but it does not run them.
     let faber = target_capabilities_for_surface(TargetCommandSurface::Faber, crate::codegen::Target::HirFhir);
     assert!(faber.check);
     assert!(faber.build);
@@ -341,7 +339,7 @@ fn cmd_targets_reports_known_capabilities() {
 
     let caps = target_capabilities(crate::codegen::Target::HirFhir);
     assert!(caps.check, "fhir check must be true");
-    assert!(caps.build, "fhir build must be true");
+    assert!(!caps.build, "standalone FHIR emission is retired");
     assert!(!caps.run, "fhir run must be false");
     assert!(!caps.package, "fhir package must be false");
 }
@@ -419,12 +417,8 @@ fn cmd_targets_reports_fhir() {
     assert!(!caps.package);
     assert!(!caps.run);
     assert!(caps.check, "fhir check must be true");
-    assert!(caps.build, "fhir build must be true");
-    assert!(
-        caps.note.contains("portable analyzed HIR artifact"),
-        "unexpected fhir note: {}",
-        caps.note
-    );
+    assert!(!caps.build, "standalone FHIR emission is retired");
+    assert!(caps.note.contains("radix emit -t hir"), "unexpected fhir note: {}", caps.note);
 }
 
 #[test]

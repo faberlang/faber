@@ -326,8 +326,6 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
         K::Gradient { .. }
         | K::OptionalChain(..)
         | K::NonNull(..)
-        | K::ForFields { .. }
-        | K::MapFields { .. }
         | K::Marked { .. }
         | K::ConversionAssign { .. }
         | K::Route { .. }
@@ -335,8 +333,10 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
         | K::CopyInto { .. }
         | K::SinkInto { .. }
         | K::Format { .. }
-        | K::Error
-        | K::ShapedCompare(..) => return Err(invalid("unsupported expression kind")),
+        | K::ShapedCompare(..) => super::hir_expr_places::encode(&v.kind, i)?,
+        K::ForFields { .. } | K::MapFields { .. } | K::Error => {
+            return Err(invalid("unsupported expression kind"));
+        }
     };
     Ok(node(
         "expression",
@@ -674,7 +674,7 @@ pub fn decode_hir_expression(
                 entries,
             }
         }
-        _ => return Err(invalid("unknown expression or arity")),
+        (tag, args) => super::hir_expr_places::decode(tag, args, i, types)?,
     };
     Ok(HirExpression {
         id: HirId(index_number(&a[0])?),

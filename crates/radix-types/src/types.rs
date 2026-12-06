@@ -244,6 +244,9 @@ pub struct TypeTableSnapshot {
     /// `None` denotes a legacy snapshot with unknown provenance.
     #[serde(default)]
     authored_over_128_int: Option<AuthoredOver128Int>,
+    // Text-codec metadata only; the existing binary snapshot stays unchanged.
+    #[serde(skip)]
+    authored_wide_int: Option<Option<NumericWidth>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -272,6 +275,7 @@ impl TypeTableSnapshot {
             authored_bits,
             authored_page_width,
             authored_over_128_int: Some(AuthoredOver128Int { first }),
+            authored_wide_int: None,
         }
     }
 
@@ -286,6 +290,19 @@ impl TypeTableSnapshot {
     #[must_use]
     pub fn authored_over_128_int(&self) -> Option<Option<NumericWidth>> {
         self.authored_over_128_int.as_ref().map(|value| value.first)
+    }
+
+    /// Set the portable text codec's first authored wide integer (if any).
+    #[must_use]
+    pub fn with_authored_wide_int(mut self, first: Option<NumericWidth>) -> Self {
+        self.authored_wide_int = Some(first);
+        self
+    }
+
+    /// `None` denotes a legacy snapshot without this provenance.
+    #[must_use]
+    pub fn authored_wide_int(&self) -> Option<Option<NumericWidth>> {
+        self.authored_wide_int
     }
 
     /// First wide integer in the arena, regardless of provenance.
@@ -859,6 +876,7 @@ impl TypeTable {
             authored_over_128_int: Some(AuthoredOver128Int {
                 first: self.first_authored_over_128_int,
             }),
+            authored_wide_int: None,
         }
     }
 
@@ -972,6 +990,17 @@ impl TypeTable {
             {
                 first_over_128_bits = Some(*width);
             }
+        }
+        if let Some(first) = snapshot.authored_wide_int {
+            if let Some(width) = first
+                && !snapshot
+                    .types
+                    .iter()
+                    .any(|ty| Self::wide_int_width(ty) == Some(width))
+            {
+                return Err("snapshot authored-wide width is absent from the type arena".to_owned());
+            }
+            first_authored_wide_int = first;
         }
         let interval_step_one = snapshot
             .indices

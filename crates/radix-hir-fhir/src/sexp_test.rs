@@ -1240,6 +1240,31 @@ fn sexp_type_table_preserves_wide_integer_provenance() {
 }
 
 #[test]
+fn sexp_type_table_distinguishes_inferred_and_authored_i128() {
+    use super::snapshot_text_types;
+    use radix_types::{NumericWidth, TypeTable};
+    let mut table = TypeTable::new();
+    let width = NumericWidth::SignedBits(128);
+    table.inferred_int(width);
+    for authored in [None, Some(width)] {
+        let snapshot = table.snapshot().with_authored_wide_int(authored);
+        let text = encode_type_table_snapshot(&snapshot, &Interner::new())
+            .unwrap()
+            .to_string_compact();
+        let parsed = parse(&text).unwrap();
+        let decoded = decode_type_table(&parsed, &mut Interner::new()).unwrap();
+        assert_eq!(decoded.first_wide_int(), Some(width));
+        assert_eq!(decoded.first_authored_wide_int(), authored);
+        assert_eq!(snapshot_text_types(&decoded, &parsed), snapshot);
+    }
+    let absent = table
+        .snapshot()
+        .with_authored_wide_int(Some(NumericWidth::SignedBits(256)));
+    let encoded = encode_type_table_snapshot(&absent, &Interner::new()).unwrap();
+    assert!(decode_type_table(&encoded, &mut Interner::new()).is_err());
+}
+
+#[test]
 fn sexp_type_table_envelope_canonical_form() {
     use radix_types::{BitsWidth, IndexExpr, Primitive, Type, TypeTable};
     // The envelope is hand written in the documented field order. The page-width

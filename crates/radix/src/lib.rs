@@ -221,9 +221,9 @@ pub mod services {
         hir_inspection_json, lex_inspection_for_source, lex_inspection_for_source_with_config,
         lookup_migration, migrate_source, migrations_for_edition, normalize_locale002_notes,
         output_code, parse_inspection_for_source, parse_inspection_for_source_with_config,
-        registered_migrations, source_declares_locale, splice_text_edits, target_capabilities,
-        target_capabilities_for_surface, target_extension, target_leaves, target_leaves_label,
-        target_name,
+        registered_migrations, single_unit_fhir_retired, source_declares_locale, splice_text_edits,
+        target_capabilities, target_capabilities_for_surface, target_extension, target_leaves,
+        target_leaves_label, target_name,
     };
     /// Portable S-expression HIR document emission, cache refresh, verification,
     /// and debug payload services from [`radix_module::services`], available

@@ -1111,3 +1111,86 @@ fn sexp_widen_and_type_check_reject_invalid_types() {
         assert!(decode_hir_expression(&wire, &mut symbols, &types).is_err());
     }
 }
+
+#[test]
+fn sexp_access_and_compound_expressions_round_trip() {
+    use HirExpressionKind as K;
+    use radix_types::shaped_compare::{
+        ShapedCompare, ShapedCompareOp, ShapedCompareOperands, ShapedCompareType, ShapedFamily,
+    };
+
+    let mut symbols = Interner::new();
+    let name = symbols.intern("member");
+    let mut types = TypeTable::new();
+    let shape = types.intern_index(radix_types::IndexExpr::Param(name));
+    let value = |id| Box::new(expr(id, K::Literal(HirLiteral::Int(u64::from(id)))));
+    let args = vec![HirCallArg {
+        name: Some(name),
+        spread: true,
+        marker: Some(HirArgMarker::Copy),
+        expr: *value(2),
+        span: Span { start: 2, end: 3 },
+    }];
+    for kind in [
+        K::OptionalChain(value(1), HirOptionalChainKind::Member(name)),
+        K::OptionalChain(value(1), HirOptionalChainKind::Index(value(2))),
+        K::OptionalChain(value(1), HirOptionalChainKind::Call(args.clone())),
+        K::NonNull(value(1), HirNonNullKind::Value),
+        K::NonNull(value(1), HirNonNullKind::Member(name)),
+        K::NonNull(value(1), HirNonNullKind::Index(value(2))),
+        K::NonNull(value(1), HirNonNullKind::Call(args)),
+        K::Ref(HirRefKind::Shared, value(1)),
+        K::Ref(HirRefKind::Mutable, value(1)),
+        K::Marked {
+            marker: HirArgMarker::Copy,
+            expr: value(1),
+        },
+        K::ConversionAssign {
+            target: value(1),
+            source: value(2),
+            recovery: Some(value(3)),
+            params: vec![name],
+        },
+        K::CopyInto {
+            target: value(1),
+            value: value(2),
+        },
+        K::SinkInto {
+            sink: value(1),
+            item: value(2),
+        },
+        K::Format {
+            value: value(1),
+            spec: name,
+        },
+        K::Route {
+            route: name,
+            opener: Some(value(1)),
+        },
+        K::Gradient {
+            call: value(1),
+            selected_arguments: vec![*value(2)],
+        },
+        K::ShapedCompare(ShapedCompare {
+            op: ShapedCompareOp::AboveEq,
+            ty: ShapedCompareType {
+                family: ShapedFamily::Vector,
+                element: TypeId(0),
+                shape,
+            },
+            operands: ShapedCompareOperands::ScalarShape {
+                left: value(1),
+                right: value(2),
+            },
+        }),
+    ] {
+        let original = expr(0, kind);
+        let wire = encode_hir_expression(&original, &symbols).expect("encode expression");
+        let text = wire.to_string_pretty();
+        let parsed = parse_text(&text).expect("parse expression text");
+        assert_eq!(
+            decode_hir_expression(&parsed, &mut symbols, &types).unwrap(),
+            original
+        );
+    }
+}

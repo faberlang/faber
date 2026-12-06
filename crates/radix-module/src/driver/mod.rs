@@ -45,7 +45,8 @@ mod insere;
 mod portable_hir_input;
 #[cfg(feature = "hir-fhir")]
 pub use portable_hir_input::{
-    portable_hir_freshness_stamp, portable_hir_interface_digest, portable_hir_payload_digest,
+    load_portable_hir_document, portable_hir_freshness_stamp, portable_hir_interface_digest,
+    portable_hir_payload_digest,
 };
 mod praefixum;
 mod qualify;

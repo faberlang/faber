@@ -196,7 +196,7 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
         hir,
         presentation,
         cli_program,
-        types: types.snapshot(),
+        types: snapshot_text_types(&types, &args[3]),
         resolved_generic_calls,
         radix_lanes,
         interner,

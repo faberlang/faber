@@ -664,9 +664,6 @@ fn dispatch(command: Command) {
             reject_in_memory_engine(Some(args.target));
             reject_mixed_stdin(&args.input, "emit");
             validate_diagnostic_args(&args.diagnostics);
-            let fhir_package_input = args.target == crate::cli::FaberCliTarget::HirFhir
-                && !args.routing.no_package
-                && is_fhir_package_input(&args.input, args.routing.package);
             let diagnostic_policy = args.diagnostics.diagnostic_policy();
             if args.cache && args.target != crate::cli::FaberCliTarget::HirDocument {
                 eprintln!("error: `--cache` is only supported with `emit --target hir`");
@@ -870,19 +867,9 @@ fn dispatch(command: Command) {
                 }
             }
             if emit_command.target == radix::module::codegen::Target::HirFhir {
-                if fhir_package_input {
-                    eprintln!(
-                        "error: package FHIR emission is not supported; use `faber build -t fhir`"
-                    );
-                    exit_status::exit_usage();
-                }
-                emit::cmd_emit_fhir(
-                    emit_command,
-                    &diagnostic_policy,
-                    kernel,
-                    args.routing.no_package,
-                );
-            } else if emit::is_faber_emit(args.target) {
+                reject_single_unit_fhir(emit_command.diagnostic_mode);
+            }
+            if emit::is_faber_emit(args.target) {
                 if emit_command.package {
                     eprintln!("error: package Faber emit is not supported; use single-file input");
                     exit_status::exit_usage();
@@ -1608,55 +1595,36 @@ fn cmd_inspect_parse(input: &[String]) {
     ));
 }
 
-/// Recognize package-shaped FHIR emit inputs without treating every standalone `.fab` file as a
-/// package. A source nested below a real manifest is package input too; that route must use the
-/// package envelope writer on `faber build`.
-fn is_fhir_package_input(input: &[String], force_package: bool) -> bool {
-    if force_package {
-        return true;
-    }
-    let Some(first) = input
-        .first()
-        .filter(|value| !value.is_empty() && value.as_str() != "-")
-    else {
-        return false;
-    };
-    let path = std::path::Path::new(first);
-    if path.is_dir() || path.file_name().and_then(std::ffi::OsStr::to_str) == Some("faber.toml") {
-        return true;
-    }
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
-    };
-    absolute
-        .ancestors()
-        .any(|ancestor| ancestor.join("faber.toml").is_file())
+fn reject_single_unit_fhir(mode: radix::services::DiagnosticMode) -> ! {
+    let diagnostic = radix::services::single_unit_fhir_retired();
+    faber_cli::postprocess::print_diagnostics(std::slice::from_ref(&diagnostic), mode, None);
+    exit_status::exit_for_diagnostic(&diagnostic);
 }
 
-/// Print lowered HIR inspection JSON, or inspect an analyzed unit loaded from FHIR.
-///
-/// `Some(load)` reads and validates a single-unit artifact; source inspection remains the
-/// default and does not perform full semantic typechecking.
+/// Debug authored HIR, or inspect an analyzed unit loaded from an IR-only `.fab` document.
 fn cmd_inspect_hir(input: &[String], load: Option<std::path::PathBuf>) {
     if let Some(path) = load {
-        cmd_inspect_hir_load_fhir(&path);
+        cmd_inspect_hir_load_document(&path);
         return;
     }
     emit_hir::cmd_debug_portable_hir(input);
 }
 
 #[cfg(feature = "hir-fhir")]
-fn cmd_inspect_hir_load_fhir(path: &std::path::Path) {
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
+fn cmd_inspect_hir_load_document(path: &std::path::Path) {
+    let document = match std::fs::read_to_string(path) {
+        Ok(document) => document,
         Err(error) => {
             eprintln!("Error: cannot read '{}': {error}", path.display());
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                exit_status::exit_data_error();
+            }
             exit_status::exit_no_input();
         }
     };
-    match radix::module::hir::artifact::load_fhir(&bytes) {
+    let name = path.display().to_string();
+    let config = single_file_locale_config(&[]);
+    match radix::module::driver::load_portable_hir_document(&config, &name, &document) {
         Ok(unit) => {
             let source_file = radix::module::driver::SourceFile::inline(
                 path.display().to_string(),
@@ -1677,17 +1645,23 @@ fn cmd_inspect_hir_load_fhir(path: &std::path::Path) {
                 )
             );
         }
-        Err(error) => {
-            eprintln!("Error: {error}");
+        Err(diagnostics) => {
+            for diagnostic in &diagnostics {
+                eprintln!(
+                    "Error: {}: {}",
+                    radix::diagnostics::render_plain(diagnostic),
+                    diagnostic.message
+                );
+            }
             exit_status::exit_data_error();
         }
     }
 }
 
 #[cfg(not(feature = "hir-fhir"))]
-fn cmd_inspect_hir_load_fhir(path: &std::path::Path) {
+fn cmd_inspect_hir_load_document(path: &std::path::Path) {
     eprintln!(
-        "Error: cannot load '{}' because this faber build excludes FHIR artifacts; rebuild with feature `hir-fhir`",
+        "Error: cannot load '{}' because this faber build excludes portable HIR documents; rebuild with feature `hir-fhir`",
         path.display()
     );
     exit_status::exit_unavailable();
@@ -1913,8 +1887,9 @@ pub(super) fn emit_corpus_target(
         module_name: None,
     };
     if radix_target == radix::module::codegen::Target::HirFhir {
-        emit::cmd_emit_fhir(emit_command, &diagnostic_policy, kernel, false);
-    } else if emit::is_faber_emit(target) {
+        reject_single_unit_fhir(emit_command.diagnostic_mode);
+    }
+    if emit::is_faber_emit(target) {
         configure_embedded_library_fallback_if_needed(true);
         emit::cmd_emit_faber(
             emit_command,
