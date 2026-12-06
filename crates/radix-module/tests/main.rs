@@ -47,3 +47,5 @@ mod mask_equality_emit_test;
 mod intersection_map_test;
 
 mod value_ascii_clif_test;
+
+mod optional_nested_shared_clif_test;

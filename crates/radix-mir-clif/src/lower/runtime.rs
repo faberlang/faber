@@ -133,7 +133,18 @@ impl FunctionLower<'_, '_> {
         } else {
             Some(value)
         };
-        self.define_result(destination, copied, rep)
+        let (_, destination_rep) = self.place_slot(destination)?;
+        if destination_rep == Rep::Opt && !matches!(rep, Rep::Opt | Rep::Unit) {
+            // Copy the payload before boxing it into the contextual optional result.
+            let copied = copied
+                .map(|value| {
+                    self.wrap_some_operand(argument, value, rep, None, Some(call.return_ty))
+                })
+                .transpose()?;
+            self.define_result(destination, copied, Rep::Opt)
+        } else {
+            self.define_result(destination, copied, rep)
+        }
     }
 
     /// Hand non-unit yields to the generator's sink (collector list or producer yield), then copy
