@@ -797,14 +797,15 @@ main {
 fn list_mutation_decimal_value_remains_refused_clif() {
     use crate::codegen::Target;
     use crate::driver::{Config, ModuleCompileRequest, Session, compile};
-    for (bind, value) in [
-        ("let d64 d ← 1.5", "d"),
-        ("let d64 d ← 1.5\n    let list<d64> ys ← [d]", "ys"),
-        ("let d64 d ← 1.5\n    let list<d64 ∪ none> opts ← [d]", "opts"),
-        ("let d64 d ← 1.5\n    mut map<string, d64> m ← empty\n    m[\"k\"] ← d", "m"),
+    for (bind, value, optional) in [
+        ("let d64 d ← 1.5", "d", ""),
+        ("let d64 d ← 1.5", "d", " ∪ none"),
+        ("let d64 d ← 1.5\n    let list<d64> ys ← [d]", "ys", ""),
+        ("let d64 d ← 1.5\n    let list<d64 ∪ none> opts ← [d]", "opts", ""),
+        ("let d64 d ← 1.5\n    mut map<string, d64> m ← empty\n    m[\"k\"] ← d", "m", ""),
     ] {
         let source = format!(
-            "+++\nlocale = \"en\"\n+++\nmain {{\n    {bind}\n    mut list<value> xs ← []\n    xs.insert(0, {value})\n}}\n"
+            "+++\nlocale = \"en\"\n+++\nmain {{\n    {bind}\n    mut list<value{optional}> xs ← []\n    xs.insert(0, {value})\n}}\n"
         );
         let session = Session::new(
             Config::default()
