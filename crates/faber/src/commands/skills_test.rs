@@ -218,6 +218,7 @@ fn skill_menu_and_hints_use_embedded_metadata() {
 fn skill_cli_outputs_table_json_and_metadata() {
     use std::process::Command;
     let binary = crate::commands::format_test::faber_binary();
+    let skills = skills();
     let list = Command::new(&binary)
         .args(["skills", "list"])
         .output()
@@ -225,21 +226,27 @@ fn skill_cli_outputs_table_json_and_metadata() {
     assert!(list.status.success());
     let table = String::from_utf8(list.stdout).expect("utf8");
     let rows: Vec<_> = table.lines().collect();
-    assert_eq!(rows.len(), skills().len());
-    let names: Vec<_> = rows
+    assert_eq!(rows.len(), skills.len());
+    // The table is the registry, in registry order, with each skill's metadata.
+    let width = skills
         .iter()
-        .map(|row| row.split("  ").next().expect("name column").trim_end())
+        .map(|skill| skill.name.len())
+        .max()
+        .unwrap_or(0);
+    let expected: Vec<String> = skills
+        .iter()
+        .map(|skill| {
+            if skill.description.is_empty() {
+                skill.name.clone()
+            } else {
+                format!("{:width$}  {}", skill.name, skill.description)
+            }
+        })
         .collect();
-    assert_eq!(names, ["faber", "canonical-faber"]);
-    let width = names.iter().map(|name| name.len()).max().expect("names");
     assert_eq!(
-        rows[0],
-        format!(
-            "{:<width$}  Write, check, and run Faber source with the installed toolchain.",
-            "faber"
-        )
+        rows,
+        expected.iter().map(String::as_str).collect::<Vec<_>>()
     );
-    assert!(rows[1].starts_with("canonical-faber  Review "));
     let json = Command::new(&binary)
         .args(["skills", "list", "--json"])
         .output()
@@ -247,20 +254,22 @@ fn skill_cli_outputs_table_json_and_metadata() {
     assert!(json.status.success());
     let parsed: serde_json::Value = serde_json::from_slice(&json.stdout).expect("valid json");
     let entries = parsed.as_array().expect("array");
-    assert_eq!(entries.len(), skills().len());
-    let faber = &entries[0];
-    assert_eq!(faber["name"], "faber");
-    assert!(faber["description"].as_str().is_some_and(|d| !d.is_empty()));
-    assert_eq!(
-        faber["files"].as_array().expect("files").len(),
-        files_for(skill_dir("faber").expect("skill")).count()
-    );
-    assert_eq!(
-        faber["bytes"].as_u64().expect("bytes"),
-        files_for(skill_dir("faber").expect("skill"))
-            .map(|(_, bytes, _)| bytes.len())
-            .sum::<usize>() as u64
-    );
+    assert_eq!(entries.len(), skills.len());
+    for (entry, skill) in entries.iter().zip(&skills) {
+        assert_eq!(entry["name"], skill.name);
+        assert_eq!(entry["description"], skill.description);
+        assert_eq!(entry["files"], serde_json::json!(skill.files));
+        assert_eq!(entry["bytes"].as_u64().expect("bytes"), skill.bytes as u64);
+        let embedded_bytes: usize = files_for(skill.dir).map(|(_, bytes, _)| bytes.len()).sum();
+        assert_eq!(
+            entry["bytes"].as_u64().expect("bytes"),
+            embedded_bytes as u64
+        );
+        assert_eq!(
+            entry["files"].as_array().expect("files").len(),
+            files_for(skill_dir(&skill.name).expect("skill")).count()
+        );
+    }
 }
 
 #[test]
