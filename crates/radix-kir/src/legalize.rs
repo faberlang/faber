@@ -1043,7 +1043,13 @@ impl<'a> State<'a> {
                 };
                 let a = convert_carrier(a, ta, carrier);
                 let b = convert_carrier(b, tb, carrier);
-                if op == ArithOp::Div && carrier == S::I64 {
+                let (a_lo, a_hi) = self.facts.range(&a);
+                let (b_lo, b_hi) = self.facts.range(&b);
+                let can_be_min = !a_lo.is_some_and(|lo| lo > i128::from(i64::MIN))
+                    && !a_hi.is_some_and(|hi| hi < i128::from(i64::MIN));
+                let can_be_minus_one =
+                    !b_lo.is_some_and(|lo| lo > -1) && !b_hi.is_some_and(|hi| hi < -1);
+                if op == ArithOp::Div && carrier == S::I64 && can_be_min && can_be_minus_one {
                     let (av, bv) = self.bind_pair(&mut pre, carrier, a, b);
                     let low = int_const(i128::from(i64::MIN), S::I64);
                     let minus_one = int_const(-1, S::I64);

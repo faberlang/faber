@@ -278,3 +278,52 @@ fn legalize_elides_guarded_loop_and_flow_checks_but_keeps_unguarded() {
         "arithmetic after a non-dominating guard must retain its overflow check"
     );
 }
+
+#[test]
+fn legalize_division_fault_only_when_min_and_minus_one_are_possible() {
+    use crate::KernelTier;
+    use crate::build::{KernelBuilder, ProgramBuilder, expr};
+    use crate::param::Access;
+    use crate::program::Launch;
+    use crate::size::Size;
+    use crate::target::Target;
+
+    for (guarded, divisor, expected) in [(false, 4, false), (false, -1, true), (true, -1, false)] {
+        let target = Target::metal();
+        let mut k = KernelBuilder::new("division");
+        let input = k.buffer("input", S::I64, Access::Read);
+        let output = k.buffer("output", S::I64, Access::Write);
+        let x = k.bind(input.load(expr::lit_u32(0)));
+        if guarded {
+            k.push(Stmt::If {
+                cond: Expr::compare(CompareOp::Lt, x.clone(), expr::lit_int(S::I64, 0)),
+                then_block: vec![arithmetic_fault()],
+                else_block: vec![],
+            });
+        }
+        k.store(
+            output.at(expr::lit_u32(0)),
+            Expr::arith(ArithOp::Div, x, expr::lit_int(S::I64, divisor)),
+        );
+        let mut pb = ProgramBuilder::new("division", &target, KernelTier::Default);
+        pb.stage(k.finish(), Launch::linear(Size::lit(64), Size::lit(1)));
+        let legal = legalize(&pb.build(), &target).unwrap();
+        let mut found = false;
+        crate::walk::for_each_stmt(
+            &legal.program().stages[0].kernel().unwrap().body,
+            &mut |stmt| {
+                if matches!(
+                    stmt,
+                    Stmt::If {
+                        cond: Expr::Arith(ArithOp::And, ..),
+                        ..
+                    }
+                ) {
+                    found = true;
+                }
+            },
+        );
+        assert_eq!(found, expected, "guarded={guarded}, divisor={divisor}");
+        check_legal(legal.program()).unwrap();
+    }
+}

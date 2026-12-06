@@ -2082,3 +2082,161 @@ fn lane_simplify_preserves_fma_and_rsqrt_without_fusing_separate_arithmetic() {
         vec![store("b2", int(0), fma), store("b2", int(1), separate)]
     );
 }
+
+#[test]
+fn division_loop_bound_remains_bound_before_loop() {
+    let bound = VarId(12);
+    let body = vec![
+        Stmt::Let {
+            var: bound,
+            value: Expr::arith(ArithOp::Div, expr::scalar_of("n"), int(4)),
+        },
+        Stmt::For {
+            var: VarId(13),
+            from: int(0),
+            to: Expr::Var(bound),
+            step: Size::lit(1),
+            law: None,
+            body: vec![store("b2", Expr::Var(VarId(13)), int(1))],
+        },
+    ];
+    let mut parameters = params();
+    parameters.push(Param::Scalar {
+        name: "n".into(),
+        ty: Type::Scalar(ScalarType::I64),
+    });
+    let result = simplify(body, &parameters, None);
+    assert!(
+        result
+            .iter()
+            .any(|s| matches!(s, Stmt::Let { var, .. } if *var == bound)),
+        "{result:#?}"
+    );
+    assert!(
+        result
+            .iter()
+            .any(|s| matches!(s, Stmt::For { to: Expr::Var(v), .. } if *v == bound)),
+        "{result:#?}"
+    );
+}
+
+#[test]
+fn nonnegative_wide_division_uses_unsigned_carrier_after_assert() {
+    let x = expr::scalar_of("x");
+    let guard = Stmt::If {
+        cond: Expr::compare(CompareOp::Lt, x.clone(), int(0)),
+        then_block: vec![Stmt::Fault(FaultRecord {
+            code: FAULT_FATAL_ARITHMETIC,
+            detail: None,
+        })],
+        else_block: vec![],
+    };
+    let divide = store(
+        "b2",
+        Expr::u32(0),
+        Expr::arith(ArithOp::Div, x.clone(), int(3)),
+    );
+    let remainder = store("b2", Expr::u32(1), Expr::arith(ArithOp::Rem, x, int(3)));
+    let mut parameters = params();
+    parameters.push(Param::Scalar {
+        name: "x".into(),
+        ty: Type::Scalar(ScalarType::I64),
+    });
+    for (guarded, expected) in [(true, true), (false, false)] {
+        let mut body = vec![];
+        if guarded {
+            body.push(guard.clone());
+        }
+        body.extend([divide.clone(), remainder.clone()]);
+        let result = simplify(body, &parameters, None);
+        for op in [ArithOp::Div, ArithOp::Rem] {
+            let found = any(&result, &|stmt| match stmt {
+                Stmt::Store { value, .. } => any_expr(value, &|e| {
+                    matches!(e,
+                    Expr::Arith(found, a, b) if *found == op && matches!(a.as_ref(), Expr::Convert { to: ScalarType::U64, .. }) && matches!(b.as_ref(), Expr::Convert { to: ScalarType::U64, .. }))
+                }),
+                _ => false,
+            });
+            assert_eq!(found, expected, "guarded={guarded}, op={op:?}: {result:#?}");
+        }
+    }
+}
+
+#[test]
+fn wide_division_invalidated_and_branch_bounds() {
+    let x = VarId(70);
+    let value = Expr::Var(x);
+    let positive = Expr::compare(CompareOp::Lt, value.clone(), int(0));
+    let failure = Stmt::Fault(FaultRecord {
+        code: FAULT_FATAL_ARITHMETIC,
+        detail: None,
+    });
+    let division = store(
+        "b2",
+        Expr::u32(0),
+        Expr::arith(ArithOp::Div, value.clone(), int(3)),
+    );
+    let init = vec![
+        Stmt::Var {
+            var: x,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Assign {
+            var: x,
+            value: expr::scalar_of("x"),
+        },
+    ];
+    let guard = Stmt::If {
+        cond: positive.clone(),
+        then_block: vec![failure.clone()],
+        else_block: vec![],
+    };
+    let stale = [
+        init.clone(),
+        vec![
+            guard,
+            Stmt::Assign {
+                var: x,
+                value: expr::scalar_of("y"),
+            },
+            division.clone(),
+        ],
+    ]
+    .concat();
+    let join = [
+        init,
+        vec![
+            Stmt::If {
+                cond: Expr::compare(CompareOp::Eq, expr::scalar_of("y"), int(0)),
+                then_block: vec![Stmt::If {
+                    cond: positive,
+                    then_block: vec![failure],
+                    else_block: vec![],
+                }],
+                else_block: vec![],
+            },
+            division,
+        ],
+    ]
+    .concat();
+    let mut parameters = params();
+    for name in ["x", "y"] {
+        parameters.push(Param::Scalar {
+            name: name.into(),
+            ty: Type::Scalar(ScalarType::I64),
+        });
+    }
+    for body in [stale, join] {
+        let result = simplify(body, &parameters, None);
+        assert!(
+            any(&result, &|stmt| match stmt {
+                Stmt::Store { value, .. } => any_expr(
+                    value,
+                    &|e| matches!(e, Expr::Arith(ArithOp::Div, a, _) if !matches!(a.as_ref(), Expr::Convert { to: ScalarType::U64 | ScalarType::U32, .. }))
+                ),
+                _ => false,
+            }),
+            "{result:#?}"
+        );
+    }
+}

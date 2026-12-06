@@ -234,6 +234,11 @@ impl Subst {
     }
 }
 
+fn contains_division(expr: &Expr) -> bool {
+    matches!(expr, Expr::Arith(ArithOp::Div | ArithOp::Rem, ..))
+        || expr.children().into_iter().any(contains_division)
+}
+
 fn rewrite_block(block: Block, subst: &mut Subst) -> Block {
     let mut out = Vec::with_capacity(block.len());
     for stmt in block {
@@ -288,7 +293,16 @@ fn rewrite_block(block: Block, subst: &mut Subst) -> Block {
             } => out.push(Stmt::For {
                 var,
                 from: rewrite_expr(from, subst),
-                to: rewrite_expr(to, subst),
+                to: match &to {
+                    Expr::Var(var)
+                        if subst
+                            .resolve(*var)
+                            .is_some_and(|expr| contains_division(&expr)) =>
+                    {
+                        to
+                    }
+                    _ => rewrite_expr(to, subst),
+                },
                 step,
                 law,
                 body: rewrite_block(body, subst),
@@ -1711,6 +1725,27 @@ fn narrow_expr(
                     }
                 } else {
                     narrowed
+                }
+            } else if infer_scalar(&a, params, vars) == Some(ScalarType::I64)
+                && infer_scalar(&b, params, vars) == Some(ScalarType::I64)
+                && facts.range(&a).0.is_some_and(|low| low >= 0)
+                && facts.range(&b).0.is_some_and(|low| low >= 1)
+            {
+                let unsigned = |value| Expr::Convert {
+                    value: Box::new(value),
+                    to: ScalarType::U64,
+                    policy: StorePolicy::Plain,
+                    rounding: Rounding::NearestEven,
+                };
+                Expr::Convert {
+                    value: Box::new(Expr::Arith(
+                        op,
+                        Box::new(unsigned(a)),
+                        Box::new(unsigned(b)),
+                    )),
+                    to: ScalarType::I64,
+                    policy: StorePolicy::Plain,
+                    rounding: Rounding::NearestEven,
                 }
             } else {
                 Expr::Arith(op, Box::new(a), Box::new(b))
