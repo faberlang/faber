@@ -32,7 +32,7 @@ use crate::{
 use handroll::FxHashSet;
 use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
-use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeId};
+use radix_types::{IndexExpr, IntPolicy, NumericWidth, Primitive, Type, TypeId};
 
 impl Validator<'_, '_> {
     /// Resolve a captured definition within one closure environment's metadata.
@@ -598,7 +598,10 @@ impl Validator<'_, '_> {
 
     /// Require an integer-assignable scalar index (including `u64`) when its type is available.
     /// Used by list, queue/stack, buffer, text, and vector reads; `None` avoids a secondary
-    /// diagnostic after operand validation failed. This is not a bounds check.
+    /// diagnostic after operand validation failed. Policy words (`wrapping<W>` /
+    /// `saturating<W>` and their ranged forms) also pass: the checker admits them as integer
+    /// indices and lowering keeps a runtime index representation for them. This is not a bounds
+    /// check.
     fn require_numerus_index(
         &mut self,
         index: Option<(&MirOperand, MirType)>,
@@ -608,6 +611,7 @@ impl Validator<'_, '_> {
         if let Some((_, index_ty)) = index
             && !self.assignable(index_ty, self.primitive(Primitive::Int))
             && !self.is_u64_index_scalar(index_ty)
+            && !self.is_policy_word_index_scalar(index_ty)
         {
             self.error(span, message);
         }
@@ -638,6 +642,30 @@ impl Validator<'_, '_> {
                 self.require_numerus_index(index, span, message);
             }
         }
+    }
+
+    /// Recognize policy-word integer scalar index types (`wrapping<W>` /
+    /// `saturating<W>`, plain or ranged) through aliases. These are integers to the checker
+    /// and their MIR carrier is the wide/native index the backends narrow themselves.
+    fn is_policy_word_index_scalar(&self, ty: MirType) -> bool {
+        let types = self.context.types.as_table();
+        let mut current = ty.semantic_id();
+        while let Type::Alias(_, inner) = types.get(current) {
+            current = *inner;
+        }
+        matches!(
+            types.get(current),
+            Type::ModularWord(_)
+                | Type::SaturatingWord(_)
+                | Type::RangedInt {
+                    policy: IntPolicy::Wrapping | IntPolicy::Saturating,
+                    ..
+                }
+                | Type::WitnessRangedInt {
+                    policy: IntPolicy::Wrapping | IntPolicy::Saturating,
+                    ..
+                }
+        )
     }
 
     /// Recognize `u64` integer scalar index types through aliases.

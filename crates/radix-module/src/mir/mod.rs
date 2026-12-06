@@ -121,6 +121,10 @@ mod unbounded_loop_test;
 mod bounded_itera_test;
 
 #[cfg(test)]
+#[path = "bounded_index_test.rs"]
+mod bounded_index_test;
+
+#[cfg(test)]
 #[path = "bounded_cord_methods_test.rs"]
 mod bounded_cord_methods_test;
 
