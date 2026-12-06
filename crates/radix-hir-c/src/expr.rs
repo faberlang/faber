@@ -1596,8 +1596,13 @@ impl Emitter<'_> {
             let effect = receiver_value.effect;
             let prelude = self.bind(&mut receiver_value)?;
             if name == "longitudo" {
-                return Ok(Operand::new(wrap(&prelude, &width.to_string()), Value::Int)
-                    .with_effect(effect));
+                // The lane count is an `int64_t` value like every other
+                // `Value::Int` operand, so `%" PRId64` consumers never see a
+                // narrower argument.
+                return Ok(
+                    Operand::new(wrap(&prelude, &format!("(int64_t){width}")), Value::Int)
+                        .with_effect(effect),
+                );
             }
             self.support.need(Helper::Float);
             // Raw lane reads widen each element exactly; every numeric lane is a
@@ -2981,9 +2986,7 @@ impl Emitter<'_> {
         self.temps += 1;
         Operand::new(
             format!(
-                "(__extension__ ({{ bool faber_ok{n} = false; faber_magnus faber_v{n} = \\
-                 faber_magnus_parse(faber_a, \"{digits}\", 10, &faber_ok{n}); \\
-                 if (!faber_ok{n}) faber_trap(\"invalid inf literal\"); faber_v{n}; }}))"
+                "(__extension__ ({{ bool faber_ok{n} = false; faber_magnus faber_v{n} = faber_magnus_parse(faber_a, \"{digits}\", 10, &faber_ok{n}); if (!faber_ok{n}) {{ faber_trap(\"invalid inf literal\"); }} faber_v{n}; }}))"
             ),
             Value::BigInt,
         )

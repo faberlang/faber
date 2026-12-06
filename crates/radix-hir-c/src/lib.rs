@@ -169,6 +169,8 @@ mod sized_test;
 #[cfg(test)]
 mod static_arena_elision_test;
 #[cfg(test)]
+mod strict_c_reference_test;
+#[cfg(test)]
 mod tensor_axis_test;
 #[cfg(test)]
 mod tensor_test;

@@ -2149,9 +2149,7 @@ impl Emitter<'_> {
             format!("if ({status} != FABER_CONV_OK) {{ {failure} }} {parsed}")
         };
         let text = format!(
-            "(__extension__ ({{ bool {ok} = false; faber_magnus {parsed} = \\
-             faber_magnus_parse(faber_a, {}, {radix}, &{ok}); \\
-             int {status} = {ok} ? FABER_CONV_OK : FABER_CONV_SYNTAX; {tail}; }}))",
+            "(__extension__ ({{ bool {ok} = false; faber_magnus {parsed} = faber_magnus_parse(faber_a, {}, {radix}, &{ok}); int {status} = {ok} ? FABER_CONV_OK : FABER_CONV_SYNTAX; {tail}; }}))",
             value.text,
         );
         Ok(Operand::new(text, Value::BigInt).with_effect(effect))
