@@ -27,6 +27,7 @@
 use std::path::{Path, PathBuf};
 
 use radix::module::codegen::Target;
+use radix::module::driver::DiagnosticPolicy;
 use radix::module::{ClifEngine, ClifRuntimeTable, CompileResult, Diagnostic, Output};
 
 use super::cmd::{package_compile_result, use_package_compiler_with_locale};
@@ -179,9 +180,9 @@ fn exit_with_cli_help_if_requested(
 /// device route, or `None` when that configuration failed (the generic compile then
 /// reports the failure); builds without the device runtime ignore it.
 ///
-/// Compilation reads source/package/locale inputs. On acceptance, warnings are
-/// rendered with `diagnostic_mode` before program execution. `program_args` are
-/// copied into runtime argument state; this function adds no argument of its own.
+/// Compilation reads source/package/locale inputs. On acceptance, compile advisories not
+/// suppressed by the run diagnostic policy are rendered with `diagnostic_mode` before program
+/// execution. `program_args` are copied into runtime argument state without adding arguments.
 /// Program I/O and other accepted runtime effects happen in this process.
 /// Ordinary return uses the program status; runtime traps may terminate directly.
 /// Termination does not unwind the caller's stack.
@@ -204,6 +205,10 @@ pub fn cmd_run_clif_jit(
 ) {
     let wall_started = std::time::Instant::now();
     let route_timing = std::cell::Cell::new(None);
+    let diagnostic_policy = analysis
+        .as_ref()
+        .map(|(config, _)| config.diagnostic_policy.clone())
+        .unwrap_or_default();
     let isolated_scratch = if routing.no_package {
         Some(
             tempfile::Builder::new()
@@ -272,6 +277,7 @@ pub fn cmd_run_clif_jit(
             program_args,
             stats_reporter,
             diagnostic_mode,
+            &diagnostic_policy,
             wall_started,
             route_timing.get(),
         );
@@ -323,14 +329,27 @@ pub fn cmd_run_clif_jit(
             image,
             locale_pack,
         } => {
-            crate::postprocess::print_diagnostics(
-                &diagnostics,
+            print_accepted_diagnostics(
+                diagnostics,
+                &diagnostic_policy,
                 diagnostic_mode,
                 locale_pack.as_ref(),
             );
             run_image(&image, program_args);
         }
     }
+}
+
+/// Apply advisory suppression at the source, before execution, not to captured program output.
+/// Warning promotion is enforced by the run preflight; compile refusals are reported separately.
+fn print_accepted_diagnostics(
+    mut diagnostics: Vec<Diagnostic>,
+    policy: &DiagnosticPolicy,
+    mode: radix::services::DiagnosticMode,
+    pack: Option<&radix::module::locale::LocalePack>,
+) {
+    diagnostics.retain(|diagnostic| policy.resolve_severity(diagnostic).is_some());
+    crate::postprocess::print_diagnostics(&diagnostics, mode, pack);
 }
 
 fn refuse_stats(mode: radix::services::DiagnosticMode) -> ! {
@@ -344,8 +363,8 @@ fn refuse_stats(mode: radix::services::DiagnosticMode) -> ! {
 ///
 /// The package-MIR emitter owns distinct source-analysis, lowering, and backend clocks. Inputs that
 /// need CLI/package binding or interpreter-only staging are refused by the caller rather than
-/// producing misleading phase values. An accepted compile renders the analysis diagnostics it
-/// retained before the image starts, so enabling statistics does not hide the run's warnings.
+/// producing misleading phase values. An accepted compile reports its retained advisories
+/// before starting the image, with the same suppression policy as an untimed run.
 fn run_clif_jit_with_stats(
     input: &Path,
     locale: Option<&str>,
@@ -354,6 +373,7 @@ fn run_clif_jit_with_stats(
     program_args: &[String],
     stats_reporter: Box<dyn FnOnce((u64, u64, u64, u64, u64, i32))>,
     diagnostic_mode: radix::services::DiagnosticMode,
+    diagnostic_policy: &DiagnosticPolicy,
     wall_started: std::time::Instant,
     route_timing: Option<radix::program::mir::MirPreparationTiming>,
 ) -> ! {
@@ -397,7 +417,12 @@ fn run_clif_jit_with_stats(
         host_compile_ns,
         diagnostics,
     } = compiled;
-    crate::postprocess::print_diagnostics(&diagnostics, diagnostic_mode, locale_pack.as_ref());
+    print_accepted_diagnostics(
+        diagnostics,
+        diagnostic_policy,
+        diagnostic_mode,
+        locale_pack.as_ref(),
+    );
     let radix::module::Output::ClifJit(image) = output else {
         eprintln!("error: timed CLIF-JIT compilation produced no runnable image");
         crate::exit_status::exit_software();

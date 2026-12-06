@@ -171,6 +171,28 @@ fn clif_jit_run_args_on(case: &Case, output_dir: Option<&Path>, device: &str) ->
         "--device".to_owned(),
         device.to_owned(),
     ];
+    // The runner goldens record program output, not the legacy print advisory
+    // emitted during JIT compilation. Suppress only that advisory for clean
+    // cases with empty stderr goldens, without filtering the program stream.
+    if device == "cpu"
+        && matches!(case.target.outcome.judged(), Some(Judged::Pass))
+        && !case.target.rejects
+        && case.expect.as_ref().is_some_and(|expected| {
+            expected.expects_clean_exit()
+                && expected.stderr_contains.is_empty()
+                && expected
+                    .stderr
+                    .as_ref()
+                    .is_some_and(|fixture| fixture.read().stderr_matches(b""))
+        })
+    {
+        args.push("--allow".to_owned());
+        args.push(
+            radix::module::diagnostics::DiagnosticId::IoFormDeprecated
+                .code()
+                .to_owned(),
+        );
+    }
     super::append_device_mode_args(&mut args, case);
     args.push(case.input.display().to_string());
     if !case.args.is_empty() {

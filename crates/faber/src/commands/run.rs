@@ -183,7 +183,10 @@ pub(super) fn cmd_run(args: &RunArgs) {
         .ok()
         .and_then(|(_, pack)| pack),
     );
-    enforce_run_diagnostic_policy(&input_path, args, &diagnostic_policy, diagnostic_mode);
+    let effective_diagnostic_policy =
+        enforce_run_diagnostic_policy(&input_path, args, &diagnostic_policy, diagnostic_mode);
+    #[cfg(not(feature = "mir-clif"))]
+    drop(effective_diagnostic_policy);
 
     // Cluster topology owns placement and admission; letting an ordinary engine claim the run
     // first would ignore the requested worker endpoints and their budgets.
@@ -397,7 +400,10 @@ pub(super) fn cmd_run(args: &RunArgs) {
                     // The device route reads its streaming chunk size from here, not from the
                     // host runner's switch set.
                     config.stream_chunk_bytes = stream_chunk_bytes;
-                    (config, pack)
+                    (
+                        config.with_diagnostic_policy(effective_diagnostic_policy),
+                        pack,
+                    )
                 }),
                 selection,
                 cpu_device_shape(&args, workers),
@@ -1299,14 +1305,14 @@ fn script_package_config(
     })
 }
 
-/// When diagnostic policy can promote any non-error diagnostic to an error, analyze the source
-/// input under that policy before launching any execution engine so promoted diagnostics fail closed.
+/// Resolve the run's diagnostic policy for reporting. When it can promote a non-error to an
+/// error, analyze the source under that policy before launching any execution engine.
 fn enforce_run_diagnostic_policy(
     input_path: &Path,
     args: &RunArgs,
     cli_policy: &radix::module::driver::DiagnosticPolicy,
     diagnostic_mode: radix::services::DiagnosticMode,
-) {
+) -> radix::module::driver::DiagnosticPolicy {
     let effective_policy = if args.routing.no_package {
         cli_policy.clone()
     } else {
@@ -1324,7 +1330,7 @@ fn enforce_run_diagnostic_policy(
         }
     };
     if !effective_policy.may_promote_to_error() {
-        return;
+        return effective_policy;
     }
     let archive_guard = if super::archive::is_zip_archive(input_path) {
         match super::archive::extract_package_archive(input_path) {
@@ -1359,7 +1365,7 @@ fn enforce_run_diagnostic_policy(
         },
     };
     let Some(target) = radix::module::codegen::Target::from_spelling(target_spelling) else {
-        return;
+        return effective_policy;
     };
     let Ok((config, diagnostics_locale_pack)) = (if args.routing.no_package {
         single_file_run_config(
@@ -1376,7 +1382,7 @@ fn enforce_run_diagnostic_policy(
             args.diagnostics.diagnostics_locale.as_deref(),
         )
     }) else {
-        return;
+        return effective_policy;
     };
     let kernel = package::KernelPolicy {
         device_mode: args.kernel.device_mode.to_compiler(),
@@ -1389,7 +1395,7 @@ fn enforce_run_diagnostic_policy(
         .with_diagnostic_policy(effective_policy.clone());
     let mut diagnostics = if args.routing.no_package {
         let Ok(source) = std::fs::read_to_string(check_path) else {
-            return;
+            return effective_policy;
         };
         let name = check_path.display().to_string();
         radix::services::check_diagnostics_for_source_with_config(
@@ -1426,6 +1432,7 @@ fn enforce_run_diagnostic_policy(
         }
         exit_status::exit_for_compile_failure(&diagnostics);
     }
+    effective_policy
 }
 
 fn single_file_run_config(
