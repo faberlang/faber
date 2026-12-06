@@ -1900,3 +1900,7 @@ mod radical_glyph_test;
 
 #[cfg(test)]
 mod policy_slot_choices_test;
+
+#[cfg(test)]
+#[path = "sort_key_tuple_test.rs"]
+mod sort_key_tuple_test;

@@ -2501,7 +2501,8 @@ impl Lowerer<'_> {
     /// Conversion is recursive, so nested bracket lists become nested tuples.
     /// Spread elements, inference holes, and marked elements keep their array
     /// shape; typecheck then refuses that key as unordered. Any other
-    /// expression lowers normally.
+    /// expression lowers normally, and a rejected bracket list is lowered
+    /// exactly once by ordinary array lowering.
     pub(super) fn lower_sort_key_value(&mut self, expr: &radix_syntax::Expr) -> HirExpression {
         if let radix_syntax::ExprKind::Array(array) = &expr.kind
             && let Some(elements) = self.lower_sort_key_tuple_elements(array)
@@ -2518,18 +2519,27 @@ impl Lowerer<'_> {
 
     /// Lower the elements of a bracketed sort key, or return `None` when an
     /// element shape has no tuple-key analogue.
+    ///
+    /// Eligibility is decided for every immediate element before any child is
+    /// lowered, so a late spread, inference hole, or marked element leaves no
+    /// speculative prefix work for the ordinary array fallback to repeat.
     fn lower_sort_key_tuple_elements(
         &mut self,
         array: &radix_syntax::ArrayExpr,
     ) -> Option<Vec<HirExpression>> {
-        let mut elements = Vec::with_capacity(array.elements.len());
+        let mut children = Vec::with_capacity(array.elements.len());
         for element in &array.elements {
             let radix_syntax::ArrayElement::Expr { marker: None, expr } = element else {
                 return None;
             };
-            elements.push(self.lower_sort_key_value(expr));
+            children.push(expr.as_ref());
         }
-        Some(elements)
+        Some(
+            children
+                .into_iter()
+                .map(|expr| self.lower_sort_key_value(expr))
+                .collect(),
+        )
     }
 
     /// Lower iuncta tuple construction: `iuncta<A, B> [a, b]`.
