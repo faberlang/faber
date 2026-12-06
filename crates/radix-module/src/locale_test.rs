@@ -5380,6 +5380,25 @@ fn shared_annotation_roles_reach_installed_pack_compilers() {
 }
 
 #[test]
+fn shared_annotation_roles_and_backward_corpus_sources_compile_on_mir_clif() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/annotation-locale-seal");
+    for locale in ["en", "la"] {
+        let compiler = crate::Compiler::new(
+            crate::Config::default()
+                .with_target(Target::MirClif)
+                .with_locale_pack(installed_pack(locale)),
+        );
+        for case in ["accepts-shared-contract-roles", "accepts-shared-backward"] {
+            let path = root.join(format!("{locale}-{case}/main.fab"));
+            let contents = std::fs::read_to_string(path).unwrap();
+            let source = contents.split_once("+++ faber\n").unwrap().1;
+            let result = compiler.compile_str("annotations.fab", source);
+            assert!(result.success(), "{locale} {case}: {:?}", result.diagnostics);
+        }
+    }
+}
+
+#[test]
 fn annotation_operand_rest_reader_seals_use_installed_packs() {
     for (locale, family, active, foreign, ty, entry, name) in [
         ("en", "operand", "rest", "ceteri", "list<string>", "main args args {}", "name"),
