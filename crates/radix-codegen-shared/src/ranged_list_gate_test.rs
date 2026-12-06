@@ -16,7 +16,7 @@ fn clif_admits_the_range_carrier_for_ranged_lists() {
 }
 
 #[test]
-fn ranged_float_policy_is_admitted_for_faber_rust_and_clif() {
+fn ranged_float_policy_is_admitted_for_faber_rust_go_and_clif() {
     let mut types = TypeTable::new();
     types.ranged_float(
         radix_types::FloatPolicy::Trapping,
@@ -26,7 +26,12 @@ fn ranged_float_policy_is_admitted_for_faber_rust_and_clif() {
         false,
     );
 
-    for target in [Target::HirFaber, Target::HirRust, Target::MirClif] {
+    for target in [
+        Target::HirFaber,
+        Target::HirRust,
+        Target::HirGo,
+        Target::MirClif,
+    ] {
         assert!(
             reject_ranged_float_type(&types, target).is_ok(),
             "{target:?} admits ranged floats"

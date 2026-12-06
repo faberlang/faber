@@ -375,8 +375,13 @@ fn witness_ranged_integer_store_checks_match_admitted_execution_targets() {
 }
 
 #[test]
-fn ranged_float_lowering_admits_faber_rust_and_clif_and_refuses_interpreter() {
-    for target in [Target::HirFaber, Target::HirRust, Target::MirClif] {
+fn ranged_float_lowering_admits_faber_rust_go_and_clif_and_refuses_interpreter() {
+    for target in [
+        Target::HirFaber,
+        Target::HirRust,
+        Target::HirGo,
+        Target::MirClif,
+    ] {
         assert!(target.lowers_ranged_float(), "{target:?}");
     }
     for target in [
@@ -384,7 +389,6 @@ fn ranged_float_lowering_admits_faber_rust_and_clif_and_refuses_interpreter() {
         Target::MirMetal,
         Target::MirWasm,
         Target::HirTypeScript,
-        Target::HirGo,
         Target::HirPython,
         Target::HirC,
     ] {
