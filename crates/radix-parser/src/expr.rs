@@ -6001,7 +6001,11 @@ impl Parser {
         let line = if self.eat_keyword_ident(TokenKind::Lineam) {
             true
         } else if self.eat_keyword_ident(TokenKind::Lege) {
-            false
+            // `lege` takes `lineam` as an optional suffix: `lege lineam` is
+            // one line read, bare `lege` reads all remaining input. Dropping
+            // the suffix made `lege lineam` parse as a bare `lege` whose
+            // first read claimed all of stdin.
+            self.eat_keyword_ident(TokenKind::Lineam)
         } else {
             return Err(ParseError::from_id(
                 DiagnosticId::LegeLineam,

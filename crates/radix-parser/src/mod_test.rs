@@ -3256,7 +3256,7 @@ fn parses_mone_diagnostic() {
 
 #[test]
 fn read_line_and_whole_input_remain_distinct() {
-    for (source, is_line) in [("lineam", true), ("lege", false)] {
+    for (source, is_line) in [("lineam", true), ("lege", false), ("lege lineam", true)] {
         let result = parse_ok_la(source);
         let program = result.program.as_ref().expect("program");
         let StmtKind::Expr(stmt) = &program.statements[0].kind else {
