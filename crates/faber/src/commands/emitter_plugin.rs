@@ -260,14 +260,14 @@ impl Capabilities {
         })
     }
 
-    /// Whether all advertised package tiers can be prepared as one package document.
+    /// Whether the compiled CLI can dispatch the advertised package tiers.
     pub(crate) fn supports_package_dispatch(&self) -> bool {
         self.supports_package
             && self.preparation_available()
             && self
                 .input_tiers
                 .iter()
-                .all(|request| request.tier == Tier::Kir)
+                .all(|request| request.tier != Tier::Mir)
     }
 
     /// Refuse protocol majors, empty tier lists, and tier schema mismatches.
@@ -321,6 +321,13 @@ impl Capabilities {
                 "plugin requests the kir tier but its descriptor names no `kir_target` profile"
                     .to_owned(),
             );
+        }
+        #[cfg(feature = "kir")]
+        if requests(Tier::Kir)
+            && let Some(profile) = &self.kir_target
+            && radix_kir::Target::builtin(&radix_kir::target::TargetId::new(profile)).is_none()
+        {
+            return Err(format!("unsupported KIR target profile `{profile}`"));
         }
         Ok(())
     }
@@ -535,7 +542,12 @@ pub(crate) fn capabilities(path: &Path, expected_target: &str) -> Result<Capabil
         .arg("capabilities")
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| format!("cannot run `{} capabilities`: {error}", path.display()))?;
+        .map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                format!("cannot run `{} capabilities`: {error}", path.display()),
+            )
+        })?;
     let refused = render_plugin_stderr(&output.stderr)
         .map_err(|error| format!("cannot write plugin diagnostics: {error}"))?;
     if !output.status.success() || refused {
@@ -643,7 +655,7 @@ pub(crate) struct Failure {
 }
 
 impl Failure {
-    fn new(status: i32, message: impl Into<String>) -> Self {
+    pub(super) fn new(status: i32, message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             status,
@@ -864,6 +876,7 @@ pub(crate) fn emit(
         output,
         None,
         package,
+        library_home,
         &|tier, request| spawn_prepare(tier, request, library_home),
     )
 }
@@ -878,7 +891,7 @@ pub(crate) fn emit_with(
     output: Option<&Path>,
     prepare: &PrepareTier<'_>,
 ) -> Result<(), Failure> {
-    emit_with_mode(target, input, stdin, output, None, false, prepare)
+    emit_with_mode(target, input, stdin, output, None, false, None, prepare)
 }
 
 fn emit_with_mode(
@@ -888,6 +901,7 @@ fn emit_with_mode(
     output: Option<&Path>,
     build_dir: Option<&Path>,
     package: bool,
+    library_home: Option<&Path>,
     prepare: &PrepareTier<'_>,
 ) -> Result<(), Failure> {
     let path = discover(target)
@@ -900,16 +914,20 @@ fn emit_with_mode(
                 format!("plugin `{target}` does not support packages"),
             ));
         }
-        // KIR preparation already lowers the whole package to one validated document.
-        // HIR and MIR package codecs require per-module documents and cannot be flattened.
         if caps
             .input_tiers
             .iter()
-            .any(|request| request.tier != Tier::Kir)
+            .any(|request| request.tier == Tier::Mir)
         {
             return Err(Failure::new(
                 faber_cli::exit_status::UNAVAILABLE,
-                "external package dispatch currently supports only KIR-only plugins",
+                "MIR package transport is unavailable: module arenas are not yet transported",
+            ));
+        }
+        if !caps.preparation_available() {
+            return Err(Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                "external package tier preparation is unavailable",
             ));
         }
     }
@@ -975,32 +993,83 @@ fn emit_with_mode(
         None
     };
     let output = build_output.as_deref().or(output);
-    let kir_profile = caps.kir_profile();
-    let mut documents = Vec::with_capacity(caps.input_tiers.len());
-    for request in &caps.input_tiers {
-        let tier_input = TierInput {
-            input,
-            stdin,
-            host_float_widen: request.tier == Tier::Hir && caps.host_float_widen,
-            omit_mir_edge_guard: request.tier == Tier::Mir && caps.omit_mir_edge_guard(),
-            kir_profile: if request.tier == Tier::Kir {
-                kir_profile
-            } else {
-                None
-            },
+    let per_module_package = package && caps.input_tiers.iter().any(|r| r.tier != Tier::Kir);
+    #[cfg(any(feature = "hir-fhir", feature = "run"))]
+    let package_transport = if per_module_package {
+        let requests = |tier| caps.input_tiers.iter().any(|request| request.tier == tier);
+        let kir = if requests(Tier::Kir) {
+            Some(prepare(
+                Tier::Kir,
+                &TierInput {
+                    input,
+                    stdin: None,
+                    host_float_widen: false,
+                    omit_mir_edge_guard: false,
+                    kir_profile: caps.kir_profile(),
+                },
+            )?)
+        } else {
+            None
         };
-        let text = prepare(request.tier, &tier_input)?;
-        documents.push((request.tier, text));
-    }
-    let document = bundle(&documents)?;
+        Some(super::emitter_package::prepare(
+            input,
+            library_home,
+            requests(Tier::Hir),
+            caps.host_float_widen,
+            kir,
+        )?)
+    } else {
+        None
+    };
+    #[cfg(not(any(feature = "hir-fhir", feature = "run")))]
+    let package_transport: Option<tempfile::TempDir> = {
+        if per_module_package {
+            return Err(Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                "package preparation is unavailable",
+            ));
+        }
+        None
+    };
+    let document = if package_transport.is_none() {
+        let kir_profile = caps.kir_profile();
+        let mut documents = Vec::with_capacity(caps.input_tiers.len());
+        for request in &caps.input_tiers {
+            let tier_input = TierInput {
+                input,
+                stdin,
+                host_float_widen: request.tier == Tier::Hir && caps.host_float_widen,
+                omit_mir_edge_guard: request.tier == Tier::Mir && caps.omit_mir_edge_guard(),
+                kir_profile: if request.tier == Tier::Kir {
+                    kir_profile
+                } else {
+                    None
+                },
+            };
+            let text = prepare(request.tier, &tier_input)?;
+            documents.push((request.tier, text));
+        }
+        bundle(&documents)?
+    } else {
+        String::new()
+    };
 
-    let mut child = Command::new(&path)
-        .arg("emit")
+    let mut command = Command::new(&path);
+    command.arg("emit");
+    if let Some(transport) = &package_transport {
+        command.arg(transport.path());
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("cannot run `{} emit`: {error}", path.display()))?;
+        .map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                format!("cannot run `{} emit`: {error}", path.display()),
+            )
+        })?;
     let plugin_stdout = child.stdout.take();
     let plugin_stderr = child.stderr.take();
     // Drain both output pipes while writing, including when the plugin refuses early.
@@ -1289,6 +1358,7 @@ pub(crate) fn dispatch_build(args: &crate::cli::BuildArgs) -> ! {
         None,
         Some(dir),
         package,
+        args.library.library_home.as_deref(),
         &|tier, request| spawn_prepare(tier, request, args.library.library_home.as_deref()),
     );
     if let Err(failure) = result {

@@ -128,6 +128,79 @@ pub fn encode_portable_hir_document(
     Ok(format_ir_only_document(edition, &payload))
 }
 
+/// Encode a package-analyzed module with the negotiated portable host-float policy.
+///
+/// The unit and all of its arenas must come from the same package analysis. The
+/// optional adaptation runs on a clone, leaving the package graph unchanged.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module or a carried provider is invalid.
+pub fn encode_package_portable_hir_document(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+) -> Result<String, Vec<Diagnostic>> {
+    validate_analyzed_for_portable_hir(name, unit)?;
+    let mut unit = unit.clone();
+    if host_float_widen {
+        // AnalyzedModule::clone shares provider handles; detach their arenas before
+        // adaptation so this tier cannot mutate the package graph or MIR input.
+        unit.provider_units = clone_provider_graph(&unit.provider_units, &mut std::collections::HashMap::new());
+        crate::driver::widen_portable_host_floats(&mut unit, config);
+    }
+    encode_portable_hir_document(name, &unit, "", None)
+}
+
+fn clone_provider_graph(
+    view: &ProviderUnitView,
+    copies: &mut std::collections::HashMap<usize, std::sync::Arc<std::sync::Mutex<crate::driver::ProviderUnit>>>,
+) -> ProviderUnitView {
+    use std::sync::{Arc, Mutex};
+    let mut cloned = ProviderUnitView::default();
+    for (path, carried) in &view.units {
+        let result = match carried {
+            CarriedProviderUnit::Failed { message } => CarriedProviderUnit::Failed { message: message.clone() },
+            CarriedProviderUnit::Unit(shared) => {
+                let key = Arc::as_ptr(shared) as usize;
+                if let Some(existing) = copies.get(&key) {
+                    CarriedProviderUnit::Unit(existing.clone())
+                } else {
+                    let (copy, nested) = {
+                        let unit = shared
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        (
+                            crate::driver::ProviderUnit {
+                                hir: unit.hir.clone(),
+                                types: unit.types.clone(),
+                                interner: unit.interner.clone(),
+                                resolver: unit.resolver.clone(),
+                                tensor_edge_policies: unit.tensor_edge_policies.clone(),
+                                radix_lanes: unit.radix_lanes.clone(),
+                                kernel_eligibility: unit.kernel_eligibility.clone(),
+                                shape_obligations: unit.shape_obligations.clone(),
+                                diagnostics: unit.diagnostics.clone(),
+                                nested: ProviderUnitView::default(),
+                            },
+                            unit.nested.clone(),
+                        )
+                    };
+                    let copy = Arc::new(Mutex::new(copy));
+                    copies.insert(key, copy.clone());
+                    let nested = clone_provider_graph(&nested, copies);
+                    copy.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .nested = nested;
+                    CarriedProviderUnit::Unit(copy)
+                }
+            }
+        };
+        cloned.insert(path, result);
+    }
+    cloned
+}
+
 /// Produce the canonical S-expression HIR payload for source-mode `faber debug hir`.
 ///
 /// Forces fresh source analysis when an authored program is present so the

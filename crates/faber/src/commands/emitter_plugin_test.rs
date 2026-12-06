@@ -3,6 +3,12 @@
 use super::*;
 use std::sync::Mutex;
 
+fn schema_fixture(text: &str) -> String {
+    text.replace("HIR_SCHEMA_FIXTURE", &HIR_SCHEMA.to_string())
+        .replace("MIR_SCHEMA_FIXTURE", &MIR_SCHEMA.to_string())
+        .replace("KIR_SCHEMA_FIXTURE", &KIR_SCHEMA.to_string())
+}
+
 /// Serializes every test that mutates `PATH`, which is process-global state.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -108,6 +114,45 @@ fn canned_prepare(tier: Tier, _request: &TierInput<'_>) -> Result<String, Failur
 }
 
 #[test]
+fn capabilities_launch_failure_is_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = capabilities(&dir.path().join("missing-emitter"), "missing").unwrap_err();
+    assert_eq!(error.status, faber_cli::exit_status::UNAVAILABLE);
+    assert!(error.contains("cannot run"));
+}
+
+#[cfg(unix)]
+#[test]
+fn disappearing_plugin_is_unavailable_before_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let descriptor = caps_json(
+        "vanishes",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        "",
+    );
+    std::fs::write(dir.path().join("caps.json"), descriptor).unwrap();
+    write_executable(
+        dir.path(),
+        "faber-emit-vanishes",
+        "#!/bin/sh\ncat \"$MOCK_CAPS\"\nrm -f \"$0\"\n",
+    );
+    let destination = dir.path().join("artifact");
+    std::fs::write(&destination, "previous").unwrap();
+    let error = with_mock_env(dir.path(), &dir.path().join("unused"), None, |_| {
+        emit_with(
+            "vanishes",
+            "input.fab",
+            None,
+            Some(&destination),
+            &canned_prepare,
+        )
+        .unwrap_err()
+    });
+    assert_eq!(error.status, faber_cli::exit_status::UNAVAILABLE);
+    assert_eq!(std::fs::read_to_string(destination).unwrap(), "previous");
+}
+
+#[test]
 fn protocol_major_and_tier_schema_are_fail_closed() {
     let mut caps = Capabilities {
         protocol_version: 2,
@@ -152,30 +197,30 @@ fn tier_requests_require_an_explicit_schema_version() {
     assert!(error.to_string().contains("schema_version"), "{error}");
     // An explicit descriptor parses and validates.
     let caps: Capabilities = serde_json::from_str(
-        r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"hir","schema_version":146},{"tier":"kir","schema_version":1}]}"#,
+        &schema_fixture(r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE},{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}]}"#),
     )
     .expect("parse descriptor");
     assert_eq!(caps.input_tiers[0].tier, Tier::Hir);
     assert_eq!(caps.input_tiers[1].tier, Tier::Kir);
     caps.validate().expect("valid descriptor");
     let mapped: Capabilities = serde_json::from_str(
-        r#"{"protocol_version":1,"target":"web","input_tiers":["hir",{"tier":"kir"}],"schema_versions":{"hir":146,"kir":1}}"#,
+        &schema_fixture(r#"{"protocol_version":1,"target":"web","input_tiers":["hir",{"tier":"kir"}],"schema_versions":{"hir":HIR_SCHEMA_FIXTURE,"kir":KIR_SCHEMA_FIXTURE}}"#),
     ).expect("explicit schema mapping");
     mapped.validate().expect("valid mapped schemas");
     assert!(serde_json::from_str::<Capabilities>(
-        r#"{"protocol_version":1,"target":"web","input_tiers":["hir","kir"],"schema_versions":{"hir":146}}"#,
+        &schema_fixture(r#"{"protocol_version":1,"target":"web","input_tiers":["hir","kir"],"schema_versions":{"hir":HIR_SCHEMA_FIXTURE}}"#),
     ).is_err());
     assert!(serde_json::from_str::<Capabilities>(
-        r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"hir","schema_version":146}],"schema_versions":{"hir":2}}"#,
+        &schema_fixture(r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}],"schema_versions":{"hir":2}}"#),
     ).is_err());
     assert!(serde_json::from_str::<Capabilities>(
-        r#"{"protocol_version":1,"target":"web","input_tiers":["hir"],"schema_versions":{"hir":2,"hir":146}}"#,
+        &schema_fixture(r#"{"protocol_version":1,"target":"web","input_tiers":["hir"],"schema_versions":{"hir":2,"hir":HIR_SCHEMA_FIXTURE}}"#),
     ).is_err());
     assert!(serde_json::from_str::<Capabilities>(
-        r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"mir","schema_version":2}],"mir_options":{"range_guard_i64_edges":"false"}}"#,
+        &schema_fixture(r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}],"mir_options":{"range_guard_i64_edges":"false"}}"#),
     ).is_err());
     assert!(serde_json::from_str::<Capabilities>(
-        r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"mir","schema_version":2}],"mir_options":{"range_guard_i64_edges":true,"range_guard_i64_edges":false}}"#,
+        &schema_fixture(r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}],"mir_options":{"range_guard_i64_edges":true,"range_guard_i64_edges":false}}"#),
     ).is_err());
     // The descriptor requests KIR without a profile, which fails closed.
     assert!(caps.check_profiles().is_err());
@@ -230,6 +275,32 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
     assert!(caps.check_profiles().is_err());
     caps.kir_target = Some("cranelift".to_owned());
     caps.check_profiles().expect("kir profile present");
+    #[cfg(feature = "kir")]
+    {
+        caps.kir_target = Some("not-a-builtin-profile".to_owned());
+        assert!(
+            caps.check_profiles()
+                .unwrap_err()
+                .contains("not-a-builtin-profile")
+        );
+    }
+}
+
+#[cfg(all(unix, feature = "kir"))]
+#[test]
+fn unknown_kir_profile_refuses_before_preparation_or_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let descriptor = caps_json(
+        "invalidkir",
+        &schema_fixture(r#"{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#),
+        r#", "kir_target":"not-a-profile""#,
+    );
+    let error =
+        run_mock_emit(dir.path(), "invalidkir", &descriptor, &canned_prepare, None).unwrap_err();
+    assert_eq!(error.status, faber_cli::exit_status::SOFTWARE);
+    assert!(error.contains("not-a-profile"));
+    assert!(!dir.path().join("received.fab").exists());
+    assert!(!dir.path().join("out.txt").exists());
 }
 
 #[test]
@@ -297,7 +368,11 @@ fn discovery_reads_path_and_lists_plugins() {
     install_mock_plugin(
         dir.path(),
         "webgpu",
-        &caps_json("webgpu", r#"{"tier":"hir","schema_version":146}"#, ""),
+        &caps_json(
+            "webgpu",
+            &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+            "",
+        ),
     );
     let dirs = [dir.path().to_path_buf()];
     let found = discover_in("webgpu", &dirs).expect("plugin found in search path");
@@ -336,7 +411,11 @@ fn discovery_skips_non_executables_and_respects_directory_precedence() {
 #[test]
 fn mock_hir_plugin_receives_one_sexp_hir_section() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let descriptor = caps_json("mockhir", r#"{"tier":"hir","schema_version":146}"#, "");
+    let descriptor = caps_json(
+        "mockhir",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        "",
+    );
     let document = run_mock_emit(dir.path(), "mockhir", &descriptor, &canned_prepare, None)
         .expect("external emit");
     assert!(document.contains("+++ sexp hir"), "{document}");
@@ -347,7 +426,11 @@ fn mock_hir_plugin_receives_one_sexp_hir_section() {
 #[test]
 fn mock_mir_plugin_receives_one_sexp_mir_section() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let descriptor = caps_json("mockmir", r#"{"tier":"mir","schema_version":2}"#, "");
+    let descriptor = caps_json(
+        "mockmir",
+        &schema_fixture(r#"{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#),
+        "",
+    );
     let document = run_mock_emit(dir.path(), "mockmir", &descriptor, &canned_prepare, None)
         .expect("external emit");
     assert!(document.contains("+++ sexp mir"), "{document}");
@@ -360,7 +443,7 @@ fn mock_kir_plugin_receives_kir_profiled_section() {
     let dir = tempfile::tempdir().expect("tempdir");
     let descriptor = caps_json(
         "mockkir",
-        r#"{"tier":"kir","schema_version":1}"#,
+        &schema_fixture(r#"{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#),
         r#","kir_target":"cranelift""#,
     );
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -384,7 +467,9 @@ fn mock_hybrid_plugin_receives_hir_and_kir_sections() {
     let dir = tempfile::tempdir().expect("tempdir");
     let descriptor = caps_json(
         "mockhybrid",
-        r#"{"tier":"hir","schema_version":146},{"tier":"kir","schema_version":1}"#,
+        &schema_fixture(
+            r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE},{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#,
+        ),
         r#","kir_target":"metal""#,
     );
     let document = run_mock_emit(dir.path(), "mockhybrid", &descriptor, &canned_prepare, None)
@@ -398,7 +483,11 @@ fn mock_hybrid_plugin_receives_hir_and_kir_sections() {
 #[test]
 fn mock_plugin_refusal_fails_with_rendered_diagnostic() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let descriptor = caps_json("mockrefuse", r#"{"tier":"hir","schema_version":146}"#, "");
+    let descriptor = caps_json(
+        "mockrefuse",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        "",
+    );
     let refusal = r#"{"kind":"refusal","category":"E_PLUGIN","message":"no metal support"}"#;
     let error = run_mock_emit(
         dir.path(),
@@ -419,7 +508,11 @@ fn descriptor_target_mismatch_fails_closed() {
     install_mock_plugin(
         dir.path(),
         "other",
-        &caps_json("elsewhere", r#"{"tier":"hir","schema_version":146}"#, ""),
+        &caps_json(
+            "elsewhere",
+            &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+            "",
+        ),
     );
     let received = dir.path().join("received.fab");
     let error = with_mock_env(dir.path(), &received, None, |stdin| {
@@ -434,8 +527,12 @@ fn descriptor_target_mismatch_fails_closed() {
 #[test]
 fn protocol_mismatch_fails_before_invocation() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let descriptor = caps_json("badproto", r#"{"tier":"hir","schema_version":146}"#, "")
-        .replace("\"protocol_version\":1", "\"protocol_version\":9");
+    let descriptor = caps_json(
+        "badproto",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        "",
+    )
+    .replace("\"protocol_version\":1", "\"protocol_version\":9");
     install_mock_plugin(dir.path(), "badproto", &descriptor);
     let received = dir.path().join("received.fab");
     let error = with_mock_env(dir.path(), &received, None, |stdin| {
@@ -450,7 +547,11 @@ fn protocol_mismatch_fails_before_invocation() {
 #[test]
 fn plugin_output_is_drained_while_large_document_is_sent() {
     let dir = tempfile::tempdir().unwrap();
-    let descriptor = caps_json("flood", r#"{"tier":"hir","schema_version":146}"#, "");
+    let descriptor = caps_json(
+        "flood",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        "",
+    );
     std::fs::write(dir.path().join("caps.json"), descriptor).unwrap();
     write_executable(
         dir.path(),
@@ -476,7 +577,11 @@ fn plugin_output_is_drained_while_large_document_is_sent() {
 #[test]
 fn early_plugin_refusal_does_not_lose_child_status() {
     let dir = tempfile::tempdir().unwrap();
-    let descriptor = caps_json("early", r#"{"tier":"hir","schema_version":146}"#, "");
+    let descriptor = caps_json(
+        "early",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        "",
+    );
     std::fs::write(dir.path().join("caps.json"), descriptor).unwrap();
     write_executable(
         dir.path(),
@@ -523,17 +628,23 @@ fn build_checks_capabilities_extension_and_input_collision() {
     for (name, descriptor, expected) in [
         (
             "no-build",
-            r#"{"protocol_version":1,"target":"no-build","input_tiers":[{"tier":"hir","schema_version":146}]}"#,
+            &schema_fixture(
+                r#"{"protocol_version":1,"target":"no-build","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+            ),
             faber_cli::exit_status::UNAVAILABLE,
         ),
         (
             "bad-ext",
-            r#"{"protocol_version":1,"target":"bad-ext","supports_build":true,"output_extension":"../out","input_tiers":[{"tier":"hir","schema_version":146}]}"#,
+            &schema_fixture(
+                r#"{"protocol_version":1,"target":"bad-ext","supports_build":true,"output_extension":"../out","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+            ),
             faber_cli::exit_status::CONFIG,
         ),
         (
             "same-file",
-            r#"{"protocol_version":1,"target":"same-file","supports_build":true,"output_extension":"fab","input_tiers":[{"tier":"hir","schema_version":146}]}"#,
+            &schema_fixture(
+                r#"{"protocol_version":1,"target":"same-file","supports_build":true,"output_extension":"fab","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+            ),
             faber_cli::exit_status::CANT_CREATE,
         ),
     ] {
@@ -546,6 +657,7 @@ fn build_checks_capabilities_extension_and_input_collision() {
                 None,
                 Some(dir.path()),
                 false,
+                None,
                 &canned_prepare,
             )
             .unwrap_err()
@@ -564,7 +676,11 @@ fn build_replaces_hardlinked_output_without_truncating_source() {
     let output = dir.path().join("source.x");
     std::fs::write(&source, "original").unwrap();
     std::fs::hard_link(&source, &output).unwrap();
-    let descriptor = caps_json("linked", r#"{"tier":"hir","schema_version":146}"#, "");
+    let descriptor = caps_json(
+        "linked",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        "",
+    );
     install_mock_plugin(dir.path(), "linked", &descriptor);
     with_mock_env(dir.path(), &dir.path().join("received.fab"), None, |_| {
         emit_with_mode(
@@ -574,6 +690,7 @@ fn build_replaces_hardlinked_output_without_truncating_source() {
             None,
             Some(dir.path()),
             false,
+            None,
             &canned_prepare,
         )
         .unwrap();
@@ -581,7 +698,9 @@ fn build_replaces_hardlinked_output_without_truncating_source() {
     assert_eq!(std::fs::read_to_string(&source).unwrap(), "original");
     assert_eq!(std::fs::read_to_string(output).unwrap(), "emit ok\n");
 
-    let no_extension = r#"{"protocol_version":1,"target":"native","supports_build":true,"output_extension":"","input_tiers":[{"tier":"hir","schema_version":146}]}"#;
+    let no_extension = &schema_fixture(
+        r#"{"protocol_version":1,"target":"native","supports_build":true,"output_extension":"","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+    );
     install_mock_plugin(dir.path(), "native", no_extension);
     with_mock_env(dir.path(), &dir.path().join("received.fab"), None, |_| {
         emit_with_mode(
@@ -591,6 +710,7 @@ fn build_replaces_hardlinked_output_without_truncating_source() {
             None,
             Some(dir.path()),
             false,
+            None,
             &canned_prepare,
         )
         .unwrap();
@@ -606,22 +726,25 @@ fn build_replaces_hardlinked_output_without_truncating_source() {
 fn package_dispatch_requires_advertised_package_and_supported_tiers() {
     let dir = tempfile::tempdir().unwrap();
     let received = dir.path().join("received.fab");
-    for (name, tiers, extra) in [
-        (
-            "no-package",
-            r#"{"tier":"kir","schema_version":1}"#,
-            r#", "kir_target":"metal""#,
-        ),
-        (
-            "package-hybrid",
-            r#"{"tier":"hir","schema_version":146},{"tier":"kir","schema_version":1}"#,
-            r#", "kir_target":"metal", "supports_package":true"#,
-        ),
-    ] {
+    for (name, tiers, extra) in [(
+        "no-package",
+        &schema_fixture(r#"{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#),
+        r#", "kir_target":"metal""#,
+    )] {
         let descriptor = caps_json(name, tiers, extra);
         install_mock_plugin(dir.path(), name, &descriptor);
         let error = with_mock_env(dir.path(), &received, None, |_| {
-            emit_with_mode(name, "input.fab", None, None, None, true, &canned_prepare).unwrap_err()
+            emit_with_mode(
+                name,
+                "input.fab",
+                None,
+                None,
+                None,
+                true,
+                None,
+                &canned_prepare,
+            )
+            .unwrap_err()
         });
         assert_eq!(error.status, faber_cli::exit_status::UNAVAILABLE);
         assert!(!received.exists());
@@ -631,9 +754,12 @@ fn package_dispatch_requires_advertised_package_and_supported_tiers() {
 #[test]
 fn route_advertising_observes_tier_preparation_features() {
     let caps: Capabilities = serde_json::from_str(
-        r#"{"protocol_version":1,"target":"featuretest","supports_package":true,"input_tiers":[{"tier":"kir","schema_version":1}],"kir_target":"metal"}"#,
+        &schema_fixture(r#"{"protocol_version":1,"target":"featuretest","supports_package":true,"input_tiers":[{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}],"kir_target":"metal"}"#),
     ).unwrap();
     caps.validate().unwrap();
     assert_eq!(caps.preparation_available(), cfg!(feature = "run"));
     assert_eq!(caps.supports_package_dispatch(), cfg!(feature = "run"));
 }
+
+#[path = "emitter_package_test.rs"]
+mod package_tests;

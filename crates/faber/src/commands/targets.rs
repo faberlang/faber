@@ -181,7 +181,7 @@ pub(crate) fn rendered_targets_table() -> Result<String, String> {
 
 /// Report discovered `faber-emit-*` plugins as external target rows.
 ///
-/// Builds and KIR-only package emission are available when advertised; run remains unavailable.
+/// Builds and HIR/KIR package emission are available when their routes are compiled; run remains unavailable.
 /// The declared flags stay visible in the note. A plugin whose
 /// capabilities cannot be read is still listed with its discovery path, so an installed but
 /// broken emitter is visible rather than silently omitted.

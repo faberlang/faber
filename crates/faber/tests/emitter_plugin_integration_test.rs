@@ -11,6 +11,21 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
+fn schema_fixture(text: &str) -> String {
+    text.replace(
+        "HIR_SCHEMA_FIXTURE",
+        &radix_hir_fhir::SCHEMA_VERSION.to_string(),
+    )
+    .replace(
+        "MIR_SCHEMA_FIXTURE",
+        &radix_mir::sexp::SCHEMA_VERSION.to_string(),
+    )
+    .replace(
+        "KIR_SCHEMA_FIXTURE",
+        &radix_kir::program_codec::SCHEMA_VERSION.to_string(),
+    )
+}
+
 fn plugin(dir: &Path, name: &str, tiers: &str, extra: &str) {
     let descriptor =
         format!(r#"{{"protocol_version":1,"target":"{name}","input_tiers":[{tiers}]{extra}}}"#);
@@ -39,25 +54,27 @@ fn real_pipeline_prepares_single_and_hybrid_tiers() {
     for (name, tiers, extra, expected) in [
         (
             "mockhir",
-            r#"{"tier":"hir","schema_version":146}"#,
+            &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
             "",
             vec!["hir"],
         ),
         (
             "mockmir",
-            r#"{"tier":"mir","schema_version":2}"#,
+            &schema_fixture(r#"{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#),
             r#", "mir_options":["range_guard_i64_edges"]"#,
             vec!["mir"],
         ),
         (
             "mockkir",
-            r#"{"tier":"kir","schema_version":1}"#,
+            &schema_fixture(r#"{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#),
             r#", "kir_target":"metal""#,
             vec!["kir"],
         ),
         (
             "mockhybrid",
-            r#"{"tier":"hir","schema_version":146},{"tier":"kir","schema_version":1}"#,
+            &schema_fixture(
+                r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE},{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#,
+            ),
             r#", "kir_target":"metal""#,
             vec!["hir", "kir"],
         ),
@@ -120,7 +137,9 @@ fn negotiated_mir_edge_guard_reaches_real_lowering() {
         plugin(
             dir.path(),
             name,
-            r#"{"tier":"hir","schema_version":146},{"tier":"mir","schema_version":2}"#,
+            &schema_fixture(
+                r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE},{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#,
+            ),
             &format!(r#", "mir_options":{{"range_guard_i64_edges":{enabled}}}"#),
         );
         let output = command(dir.path())
@@ -145,7 +164,7 @@ fn negotiated_mir_edge_guard_reaches_real_lowering() {
     plugin(
         dir.path(),
         "unknownprofile",
-        r#"{"tier":"mir","schema_version":2}"#,
+        &schema_fixture(r#"{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#),
         r#", "mir_options":{"unknown":false}"#,
     );
     let output = command(dir.path())
@@ -159,7 +178,7 @@ fn negotiated_mir_edge_guard_reaches_real_lowering() {
     plugin(
         dir.path(),
         "duplicateprofile",
-        r#"{"tier":"mir","schema_version":2}"#,
+        &schema_fixture(r#"{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#),
         r#", "mir_options":{"range_guard_i64_edges":true,"range_guard_i64_edges":false}"#,
     );
     let output = command(dir.path())
@@ -179,7 +198,7 @@ fn stdin_and_options_are_handled_by_normal_emit_parser() {
     plugin(
         dir.path(),
         "stdinmock",
-        r#"{"tier":"hir","schema_version":146}"#,
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
         "",
     );
     let mut child = command(dir.path())
@@ -235,7 +254,7 @@ fn unsupported_schema_and_plugin_refusal_fail_closed() {
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("schema version"));
     let bad_protocol = dir.path().join("faber-emit-badprotocol");
-    std::fs::write(&bad_protocol, "#!/bin/sh\necho '{\"protocol_version\":2,\"target\":\"badprotocol\",\"input_tiers\":[{\"tier\":\"hir\",\"schema_version\":146}]}'\n").unwrap();
+    std::fs::write(&bad_protocol, &schema_fixture("#!/bin/sh\necho '{\"protocol_version\":2,\"target\":\"badprotocol\",\"input_tiers\":[{\"tier\":\"hir\",\"schema_version\":HIR_SCHEMA_FIXTURE}]}'\n")).unwrap();
     std::fs::set_permissions(&bad_protocol, std::fs::Permissions::from_mode(0o755)).unwrap();
     let output = command(dir.path())
         .args(["emit", "--target", "badprotocol"])
@@ -246,7 +265,7 @@ fn unsupported_schema_and_plugin_refusal_fail_closed() {
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("protocol version"));
     let duplicate_schema = dir.path().join("faber-emit-dupschema");
-    std::fs::write(&duplicate_schema, "#!/bin/sh\necho '{\"protocol_version\":1,\"target\":\"dupschema\",\"input_tiers\":[\"hir\"],\"schema_versions\":{\"hir\":99,\"hir\":146}}'\n").unwrap();
+    std::fs::write(&duplicate_schema, &schema_fixture("#!/bin/sh\necho '{\"protocol_version\":1,\"target\":\"dupschema\",\"input_tiers\":[\"hir\"],\"schema_versions\":{\"hir\":99,\"hir\":HIR_SCHEMA_FIXTURE}}'\n")).unwrap();
     std::fs::set_permissions(&duplicate_schema, std::fs::Permissions::from_mode(0o755)).unwrap();
     let output = command(dir.path())
         .args(["emit", "--target", "dupschema"])
@@ -256,7 +275,7 @@ fn unsupported_schema_and_plugin_refusal_fail_closed() {
     assert_eq!(output.status.code(), Some(70));
     assert!(output.stdout.is_empty());
     let path = dir.path().join("faber-emit-refuses");
-    std::fs::write(&path, "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{\"protocol_version\":1,\"target\":\"refuses\",\"input_tiers\":[{\"tier\":\"hir\",\"schema_version\":146}]}'; else echo '{\"kind\":\"refusal\",\"category\":\"E_PLUGIN\",\"message\":\"no output\",\"file\":\"input.fab\",\"span\":{\"start\":1,\"end\":2}}' >&2; exit 1; fi\n").unwrap();
+    std::fs::write(&path, &schema_fixture("#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{\"protocol_version\":1,\"target\":\"refuses\",\"input_tiers\":[{\"tier\":\"hir\",\"schema_version\":HIR_SCHEMA_FIXTURE}]}'; else echo '{\"kind\":\"refusal\",\"category\":\"E_PLUGIN\",\"message\":\"no output\",\"file\":\"input.fab\",\"span\":{\"start\":1,\"end\":2}}' >&2; exit 1; fi\n")).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     let output = command(dir.path())
         .args(["emit", "--target", "refuses"])
@@ -280,7 +299,7 @@ fn targets_use_dispatch_precedence_and_do_not_advertise_unwired_routes() {
     let path = root.path().join("path");
     std::fs::create_dir_all(&home_emitters).unwrap();
     std::fs::create_dir_all(&path).unwrap();
-    let tiers = r#"{"tier":"hir","schema_version":146}"#;
+    let tiers = &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#);
     plugin(
         &home_emitters,
         "precedence",
@@ -307,7 +326,7 @@ fn targets_use_dispatch_precedence_and_do_not_advertise_unwired_routes() {
         .collect();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].contains("home-wins") && !rows[0].contains("path-loses"));
-    assert!(rows[0].contains("build=yes run=no package=no"));
+    assert!(rows[0].contains("build=yes run=no package=yes"));
     assert!(
         table
             .lines()
@@ -321,7 +340,9 @@ fn successful_stderr_and_refusal_are_not_lost() {
     let fixture = dir.path().join("warning.fab");
     std::fs::write(&fixture, "main {\n    let int unused ← 1\n    print 2\n}\n").unwrap();
     let path = dir.path().join("faber-emit-diagnosticmock");
-    let caps = r#"{"protocol_version":1,"target":"diagnosticmock","input_tiers":[{"tier":"hir","schema_version":146}]}"#;
+    let caps = &schema_fixture(
+        r#"{"protocol_version":1,"target":"diagnosticmock","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+    );
     let script = format!(
         "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{caps}'; else cat >/dev/null; echo 'plugin warning' >&2; echo artifact; fi\n"
     );
@@ -415,7 +436,7 @@ fn external_dispatch_preserves_exit_classes() {
     plugin(
         dir.path(),
         "statusmock",
-        r#"{"tier":"hir","schema_version":146}"#,
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
         "",
     );
     let home = dir.path().join("home");
@@ -504,8 +525,9 @@ fn plugin_failure_exit_classes_reach_the_cli() {
         } else {
             format!("exit {exit}")
         };
+        let hir_schema = radix_hir_fhir::SCHEMA_VERSION;
         let script = format!(
-            "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{{\"protocol_version\":1,\"target\":\"exitmock\",\"input_tiers\":[{{\"tier\":\"hir\",\"schema_version\":146}}]}}'; else cat >/dev/null; {diagnostic} echo unwanted-artifact; {terminate}; fi\n"
+            "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{{\"protocol_version\":1,\"target\":\"exitmock\",\"input_tiers\":[{{\"tier\":\"hir\",\"schema_version\":{hir_schema}}}]}}'; else cat >/dev/null; {diagnostic} echo unwanted-artifact; {terminate}; fi\n"
         );
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -562,7 +584,9 @@ fn capabilities_stderr_and_zero_exit_refusal_are_preserved() {
     let fixture = dir.path().join("input.fab");
     std::fs::write(&fixture, "main { print 2 }\n").unwrap();
     let path = dir.path().join("faber-emit-capstderr");
-    let caps = r#"{"protocol_version":1,"target":"capstderr","input_tiers":[{"tier":"hir","schema_version":146}]}"#;
+    let caps = &schema_fixture(
+        r#"{"protocol_version":1,"target":"capstderr","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+    );
     let script = format!(
         "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo 'capability warning' >&2; echo '{caps}'; else cat; fi\n"
     );
@@ -622,7 +646,7 @@ fn external_preparation_forwards_library_home() {
     plugin(
         work.path(),
         "libhome",
-        r#"{"tier":"hir","schema_version":146}"#,
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
         "",
     );
     let missing = command(work.path())
@@ -661,7 +685,9 @@ fn negotiated_host_float_widen_reaches_hir_only() {
         plugin(
             dir.path(),
             name,
-            r#"{"tier":"hir","schema_version":146},{"tier":"mir","schema_version":2}"#,
+            &schema_fixture(
+                r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE},{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#,
+            ),
             &format!(r#", "host_float_widen":{widen}"#),
         );
     }
@@ -702,14 +728,14 @@ fn external_build_negotiates_and_writes_the_real_pipeline_artifact() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/product/kernel-scale-add/src/main.fab");
     let script = dir.path().join("faber-emit-mockbuild");
-    std::fs::write(&script, r##"#!/bin/sh
+    std::fs::write(&script, &schema_fixture(r##"#!/bin/sh
 if [ "$1" = capabilities ]; then
-  printf '%s\n' '{"protocol_version":1,"target":"mockbuild","supports_build":true,"output_extension":"out","input_tiers":[{"tier":"hir","schema_version":146}]}'
+  printf '%s\n' '{"protocol_version":1,"target":"mockbuild","supports_build":true,"output_extension":"out","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}'
 else
   cat > "$PLUGIN_CAPTURE"
   printf '#!/bin/sh\nprintf "built artifact\\n"\n'
 fi
-"##).unwrap();
+"##)).unwrap();
     std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let capture = dir.path().join("received.fab");
     let output = command(dir.path())
@@ -766,7 +792,7 @@ fi
     plugin(
         dir.path(),
         "nobuild",
-        r#"{"tier":"hir","schema_version":146}"#,
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
         "",
     );
     let denied = command(dir.path())
@@ -787,15 +813,15 @@ fi
     assert_eq!(missing.status.code(), Some(69));
 
     let refusal = dir.path().join("faber-emit-refusebuild");
-    std::fs::write(&refusal, r##"#!/bin/sh
+    std::fs::write(&refusal, &schema_fixture(r##"#!/bin/sh
 if [ "$1" = capabilities ]; then
-  printf '%s\n' '{"protocol_version":1,"target":"refusebuild","supports_build":true,"output_extension":"denied","input_tiers":[{"tier":"hir","schema_version":146}]}'
+  printf '%s\n' '{"protocol_version":1,"target":"refusebuild","supports_build":true,"output_extension":"denied","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}'
 else
   cat >/dev/null
   printf '%s\n' '{"kind":"refusal","category":"E_PLUGIN","message":"no artifact"}' >&2
   printf 'bad artifact'
 fi
-"##).unwrap();
+"##)).unwrap();
     std::fs::set_permissions(refusal, std::fs::Permissions::from_mode(0o755)).unwrap();
     let refused = command(dir.path())
         .args(["build", "--target", "refusebuild", "--out-dir"])
@@ -816,7 +842,7 @@ fn external_kir_package_emit_and_build_use_the_real_package_pipeline() {
     plugin(
         dir.path(),
         "pkgkir",
-        r#"{"tier":"kir","schema_version":1}"#,
+        &schema_fixture(r#"{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#),
         r#", "kir_target":"metal", "supports_package":true, "supports_build":true, "output_extension":"out""#,
     );
     let targets = command(dir.path()).arg("targets").output().unwrap();
@@ -866,8 +892,8 @@ fn external_kir_package_emit_and_build_use_the_real_package_pipeline() {
     plugin(
         dir.path(),
         "pkghir",
-        r#"{"tier":"hir","schema_version":146}"#,
-        r#", "supports_package":true, "supports_build":true, "output_extension":"out""#,
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        r#", "supports_build":true, "output_extension":"out""#,
     );
     let denied = command(dir.path())
         .args(["build", "--target", "pkghir", "--out-dir"])
@@ -876,5 +902,8 @@ fn external_kir_package_emit_and_build_use_the_real_package_pipeline() {
         .output()
         .unwrap();
     assert_eq!(denied.status.code(), Some(69));
-    assert!(String::from_utf8_lossy(&denied.stderr).contains("only KIR-only"));
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("does not support packages"));
 }
+
+#[path = "emitter_package_integration_test.rs"]
+mod package_tests;

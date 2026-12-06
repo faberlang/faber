@@ -232,7 +232,8 @@ pub mod services {
     pub use radix_module::services::{
         PortableHirOutput, PortableHirVerifyFailure, debug_portable_hir_payload,
         emit_portable_hir_document, emit_portable_hir_document_with_host_float_widen,
-        refresh_portable_hir_cache, verify_portable_hir_cache,
+        encode_package_portable_hir_document, refresh_portable_hir_cache,
+        verify_portable_hir_cache,
     };
     /// Analyzed-source MIR inspection and output reflection serialization from
     /// [`radix_module::services`], available with `mir-core`. MIR inspection returns text or

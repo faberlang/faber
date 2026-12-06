@@ -702,12 +702,21 @@ fn cli_build_package_rust_binary_is_copied_to_out_dir() {
 
 #[test]
 fn cli_rejects_retired_fmir_targets() {
-    for command in ["build", "check"] {
+    for command in ["check"] {
         for target in ["fmir", "fmir-text"] {
             let err = Cli::try_parse_from(["faber", command, "--target", target, "pkg"])
                 .expect_err("retired target must be rejected");
             assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
         }
+    }
+    for target in ["fmir", "fmir-text"] {
+        let cli = Cli::try_parse_from(["faber", "build", "--target", target, "pkg"])
+            .expect("parse build target");
+        let Some(crate::cli::Command::Build(args)) = cli.command else {
+            panic!("expected build subcommand");
+        };
+        assert_eq!(args.target.as_deref(), Some(target));
+        assert!(!crate::commands::emitter_plugin::is_builtin_target(target));
     }
     // `emit` accepts the raw spelling and dispatches it to the external emitter route, which
     // does not normalize a retired spelling to a builtin target.

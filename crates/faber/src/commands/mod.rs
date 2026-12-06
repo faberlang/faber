@@ -53,6 +53,8 @@ mod emit_kir_test;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "emit_test.rs"]
 mod emit_test;
+#[cfg(any(feature = "hir-fhir", feature = "run"))]
+mod emitter_package;
 pub(crate) mod emitter_plugin;
 mod explain;
 pub(crate) mod format;
