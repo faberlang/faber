@@ -1169,7 +1169,7 @@ impl FunctionLower<'_, '_> {
     /// Out-of-range execution uses the shared integer-overflow trap text. The value and its carrier
     /// remain unchanged on the continuation path. Returns `Decline` only if emitting the trap path
     /// fails; an out-of-range runtime value is not itself a compiler error.
-    fn range_guard(&mut self, value: Value) -> Lowered<()> {
+    pub(super) fn range_guard(&mut self, value: Value) -> Lowered<()> {
         let low = self.wide_const(EXACT_MIN);
         let high = self.wide_const(EXACT_MAX);
         let below = self.builder.ins().icmp(IntCC::SignedLessThan, value, low);

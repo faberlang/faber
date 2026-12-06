@@ -1050,6 +1050,31 @@ impl FunctionLower<'_, '_> {
             }
             return self.wide_limbs_int_remainder((a, a_rep), (b, b_rep));
         }
+        // Shifts on 64-bit values and arithmetic reading a saturating word
+        // stay in the exact domain even when their inferred result type is wide.
+        let saturating_operand = [lhs, rhs].into_iter().any(|operand| {
+            self.operand_type(operand).is_ok_and(|ty| {
+                matches!(
+                    resolve(self.state.input.types, ty.semantic_id()),
+                    Type::SaturatingWord(_)
+                )
+            })
+        });
+        if let Rep::WideInt(width) = result
+            && a_rep == Rep::Int
+            && b_rep == Rep::Int
+            && (op == MirBinOp::Shl
+                || (saturating_operand && matches!(op, MirBinOp::Add | MirBinOp::Sub)))
+        {
+            let value =
+                self.wide_arithmetic_with_message(op, a, b, division_failure, constant_divisor)?;
+            let bits = width
+                .int_bit_width()
+                .ok_or_else(|| Decline::new("wide integer result width missing"))?;
+            let value =
+                self.wide_limbs_operand(value, Rep::Int, bits, width.is_signed_int(), false)?;
+            return Ok((value, result));
+        }
         if (matches!(a_rep, Rep::WideInt(_))
             || matches!(b_rep, Rep::WideInt(_))
             || matches!(result, Rep::WideInt(_)))

@@ -280,6 +280,12 @@ impl FunctionLower<'_, '_> {
                     );
                 let mode = self.builder.ins().iconst(types::I32, i64::from(unsigned));
                 let sum = self.runtime_wide(&abi::LIST_SUM_WIDE, &[handle, mode])?;
+                if matches!(
+                    resolve(self.state.input.types, element.semantic_id()),
+                    Type::ModularWord(NumericWidth::U64)
+                ) {
+                    self.range_guard(sum)?;
+                }
                 (Some(sum), Rep::Int)
             }
             Rep::Int
