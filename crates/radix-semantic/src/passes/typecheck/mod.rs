@@ -2089,6 +2089,9 @@ mod inf_typing_test;
 mod inf_widen_test;
 
 #[cfg(test)]
+#[path = "coalesce_plain_test.rs"]
+mod coalesce_plain_test;
+#[cfg(test)]
 #[path = "inclusion_glyph_test.rs"]
 mod inclusion_glyph_test;
 #[cfg(test)]

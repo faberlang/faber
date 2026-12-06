@@ -1,0 +1,50 @@
+//! `coalesce` on a plain (never-none) left operand is refused by identity.
+//!
+//! `coalesce` supplies a value for an absent operand, so a plain left operand has
+//! nothing to default. The refusal is `expression_type_mismatch`, the same identity
+//! an incompatible pair reports; an optional or `none` left operand still coalesces.
+
+use crate::PassConfig;
+use crate::locale::LocalePack;
+use radix_diagnostics::DiagnosticId;
+use radix_target::Target;
+
+fn en_pack() -> LocalePack {
+    let path = crate::locale::workspace_locale_pack_path("en");
+    LocalePack::from_toml_path(&path).expect("installed en pack should load")
+}
+
+fn error_ids(source: &str) -> Vec<Option<DiagnosticId>> {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(en_pack());
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    fixture
+        .result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .map(|diagnostic| diagnostic.diagnostic_id)
+        .collect()
+}
+
+#[test]
+fn plain_left_operand_is_refused_by_identity() {
+    // A maximum over a literal non-empty shape is plain, so coalescing it is
+    // refused as on any plain value (`corpus/reference/reject/reducta-coalesce-en`).
+    assert_eq!(
+        error_ids(
+            "fn peak(tf32[4] xs) → f32 {\n    return reduce via max from xs at [i] let value { return value } coalesce 0.0\n}\n",
+        ),
+        [Some(DiagnosticId::ExpressionTypeMismatch)],
+    );
+    assert_eq!(
+        error_ids("main {\n    let f32 x ← 1.0\n    let _ y ← x coalesce 0.0\n}\n"),
+        [Some(DiagnosticId::ExpressionTypeMismatch)],
+    );
+}
+
+#[test]
+fn optional_left_operand_still_coalesces() {
+    let source = "fn pick() → f32 ∪ none {\n    return 1.0\n}\nmain {\n    let f32 fallback ← 0.0\n    let f32 ∪ none highest ← pick()\n    let f32 maximum ← highest coalesce fallback\n}\n";
+    assert!(error_ids(source).is_empty());
+}

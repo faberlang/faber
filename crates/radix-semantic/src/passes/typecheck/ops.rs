@@ -589,7 +589,8 @@ impl TypeChecker<'_> {
     /// Tensor coalescing delegates to the lifting rules. For `Option<T>`, an optional
     /// fallback keeps `Option<T>`, `nihil` keeps it optional, and a concrete fallback
     /// checked against `T` produces `T`. A `nihil` left side takes the fallback type;
-    /// other pairs use `common_type_with_consts`.
+    /// other pairs use `common_type_with_consts`, and a plain left operand, which is
+    /// never none, is refused with `expression_type_mismatch` first.
     ///
     /// Diagnostics can accompany a retained result type, including a fallback mismatch.
     /// The right side is checked for types even though runtime defaulting is conditional.
@@ -605,6 +606,7 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::None) => self.check_expr(rhs),
             _ => {
                 let rhs_ty = self.check_expr(rhs);
+                self.refuse_coalesce_on_plain_operand(lhs_ty, lhs.span);
                 self.common_type_with_consts(
                     (lhs_ty, None),
                     (rhs_ty, Self::const_join_range(rhs)),
@@ -612,6 +614,26 @@ impl TypeChecker<'_> {
                 )
             }
         }
+    }
+
+    /// Refuse `coalesce` on a plain left operand, which is never none.
+    ///
+    /// Error types, unresolved inference variables, and generic parameters are
+    /// skipped: their optionality is not known here. The diagnostic accompanies the
+    /// result type the caller still joins.
+    fn refuse_coalesce_on_plain_operand(&mut self, lhs_ty: TypeId, span: radix_lexer::Span) {
+        let resolved = self.resolve_inferred_type(lhs_ty);
+        if resolved == self.error_type
+            || self.is_infer(resolved)
+            || matches!(self.types.get(resolved), Type::Param(_))
+        {
+            return;
+        }
+        self.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+            span,
+        );
     }
 
     fn reject_coalesce_on_failable_call(
