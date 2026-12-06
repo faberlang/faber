@@ -526,7 +526,7 @@ How mature each target is, measured on the corpus (906 programs the suite runs, 
 Prebuilt `faber` binaries for **macOS (Apple silicon)** and **Linux (x86-64)**
 are published on the
 [releases page](https://github.com/faberlang/releases/releases); this release is
-[Faber 1.31.0](https://github.com/faberlang/releases/releases/tag/faber-v1.31.0).
+[Faber 1.32.0](https://github.com/faberlang/releases/releases/tag/faber-v1.32.0).
 The installer verifies the SHA-256, installs `<prefix>/bin/faber-<version>`, and
 points a `faber` symlink at it (default prefix `~/.faber`; add `~/.faber/bin` to
 `PATH`):
@@ -546,7 +546,7 @@ brew install faberlang/tap/faber
 **Pin an exact release or custom prefix**
 ```sh
 curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh \
-  | sh -s -- --version 1.31.0 --prefix "$HOME/.local"
+  | sh -s -- --version 1.32.0 --prefix "$HOME/.local"
 ```
 
 **Check, update, or switch installed versions**
@@ -570,8 +570,8 @@ The tarball holds a single file, `bin/faber`. Download the archive and its
 Linux the platform name is `x86_64-unknown-linux-gnu`):
 
 ```sh
-shasum -a 256 -c faber-v1.31.0-aarch64-apple-darwin.tar.gz.sha256   # Linux: sha256sum -c
-tar -xzf faber-v1.31.0-aarch64-apple-darwin.tar.gz
+shasum -a 256 -c faber-v1.32.0-aarch64-apple-darwin.tar.gz.sha256   # Linux: sha256sum -c
+tar -xzf faber-v1.32.0-aarch64-apple-darwin.tar.gz
 sudo mv bin/faber /usr/local/bin/faber
 faber --version
 ```
