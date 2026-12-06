@@ -38,7 +38,8 @@ pub fn emit_documents(
         ]);
     };
     let determinism = determinism(config);
-    super::with_lowered_package_mir(config, input, |lowered| {
+    // Emission has no runtime arguments and only prints device kernels.
+    super::mir::with_check_lowered_package_mir(config, input, |lowered| {
         let Some((device, _, _, emissions)) = build_kernels(lowered)? else {
             return Err(vec![document_refusal("<package>", "no device kernels")]);
         };

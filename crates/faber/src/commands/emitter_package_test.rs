@@ -444,3 +444,56 @@ fn mir_package_build_cannot_replace_a_sibling_source() {
         std::fs::read(fixtures.join("words.fab")).unwrap()
     );
 }
+
+#[cfg(all(unix, feature = "run", feature = "kir"))]
+#[test]
+fn cli_operand_emits_nvptx_kir_to_external_cuda() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.fab");
+    std::fs::write(
+        &entry,
+        include_str!("../../../radix-program/tests/fixtures/kir-cli-operand.fab"),
+    )
+    .unwrap();
+    let config = faber_cli::package::product_locale_base();
+    let document = faber_cli::package::kir_document::emit_documents(&config, &entry, "nvptx-sm80")
+        .expect("KIR emission without runtime operands");
+    let split = radix::module::driver::split_frontmatter(&document).unwrap();
+    let programs =
+        radix_kir::program_codec::decode_programs(split.kir_section().unwrap().content).unwrap();
+    assert!(!programs.is_empty());
+    assert!(
+        programs
+            .iter()
+            .all(|(_, target)| target.id.0 == "nvptx-sm80")
+    );
+    assert!(
+        programs
+            .iter()
+            .any(|(program, _)| !program.stages.is_empty())
+    );
+
+    let descriptor = caps_json(
+        "cuda",
+        &schema_fixture(r#"{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#),
+        r#", "kir_target":"nvptx-sm80""#,
+    );
+    let prepare = |tier: Tier, request: &TierInput<'_>| {
+        assert_eq!(tier, Tier::Kir);
+        faber_cli::package::kir_document::emit_documents(
+            &config,
+            &entry,
+            request.kir_profile.unwrap(),
+        )
+        .map_err(|errors| Failure::from(format!("{errors:?}")))
+    };
+    let received = run_mock_emit(dir.path(), "cuda", &descriptor, &prepare, None)
+        .expect("external CUDA emission");
+    let split = radix::module::driver::split_frontmatter(&received).unwrap();
+    let received_programs =
+        radix_kir::program_codec::decode_programs(split.kir_section().unwrap().content).unwrap();
+    assert_eq!(
+        radix_kir::program_codec::encode_programs(&received_programs).unwrap(),
+        radix_kir::program_codec::encode_programs(&programs).unwrap()
+    );
+}
