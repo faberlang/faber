@@ -277,6 +277,8 @@ pub fn admit_quantized_gather(
 ) -> AdmittedGather {
     match layout {
         PackedStorageLayout::F32 => AdmittedGather::Dense(GatherPlan {
+            outer: 1,
+            axis: 0,
             table_rows: PlanDim::Literal(table_rows),
             table_cols: PlanDim::Literal(table_cols),
             id_count: PlanDim::Literal(id_count),

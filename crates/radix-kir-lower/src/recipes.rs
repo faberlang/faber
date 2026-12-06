@@ -964,6 +964,7 @@ pub fn gather_spec(
     );
     Ok(GatherSpec {
         name: name.to_owned(),
+        outer: Size::lit(plan.outer),
         table_rows,
         table_cols,
         id_count,
@@ -1031,7 +1032,7 @@ pub fn gather_operands(
     };
     use crate::product_recipe::{Slot, slot_of_operand, slot_of_place};
     // The body, taken apart: the gather call, and where its result goes.
-    let mut gather: Option<(Slot, &[MirOperand])> = None;
+    let mut gather: Option<(Slot, MirCollectionOp, &[MirOperand])> = None;
     let mut moves: Vec<(&MirPlace, &MirOperand)> = Vec::new();
     for statement in &block.statements {
         match &statement.kind {
@@ -1039,7 +1040,10 @@ pub fn gather_operands(
                 destination: Some(destination),
                 call,
             } => {
-                let MirIntrinsic::Collection(MirCollectionOp::TensorGather) = call.intrinsic else {
+                let MirIntrinsic::Collection(
+                    op @ (MirCollectionOp::TensorGather | MirCollectionOp::TensorIndexedGather),
+                ) = call.intrinsic
+                else {
                     return Err(fused());
                 };
                 if gather.is_some() {
@@ -1047,6 +1051,7 @@ pub fn gather_operands(
                 }
                 gather = Some((
                     slot_of_place(destination).ok_or_else(fused)?,
+                    op,
                     call.args.as_slice(),
                 ));
             }
@@ -1066,9 +1071,18 @@ pub fn gather_operands(
             _ => return Err(fused()),
         }
     }
-    let (result, args) = gather.ok_or(shape("the kernel body holds no gather operation"))?;
-    let [table, ids] = args else {
-        return Err(shape("a gather call with another arity"));
+    let (result, op, args) = gather.ok_or(shape("the kernel body holds no gather operation"))?;
+    let (table, ids) = match (op, args) {
+        (MirCollectionOp::TensorGather, [table, ids]) if gather_plan.axis == 0 => (table, ids),
+        (
+            MirCollectionOp::TensorIndexedGather,
+            [
+                table,
+                ids,
+                MirOperand::Constant(radix_mir::MirConstant::Int(axis)),
+            ],
+        ) if *axis == i64::from(gather_plan.axis) => (table, ids),
+        _ => return Err(shape("a gather call with unsupported axis or arity")),
     };
     // The result reaches the output unchanged.
     let reads_result = |operand: &MirOperand| slot_of_operand(operand) == Some(result);

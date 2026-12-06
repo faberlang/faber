@@ -1,11 +1,11 @@
-//! Table-row gather through KIR: one lane per output element.
+//! Static-axis gather through KIR: one lane per output element.
 //!
 //! A [`GatherSpec`] is the recipe builder's shape statement: the table's row
 //! extent `V` and row width `D`, the id count `T` (the output's row count) as
 //! [`Size`]s, the operand parameters and the one element type the table and
 //! the output keep. [`build`] emits one program: a launch lane per output
-//! element `(k, c)` over `T × D`, with no fold — a gather copies one table
-//! element per output element, so there is no order to state.
+//! element `(batch, k, c)` over `outer × T × D`, with no fold — a gather copies
+//! one table element per output element, so there is no order to state.
 //!
 //! A lane reads its id `i = ids[k]` and, when it is out of range, stops the
 //! chunk with a gather-bounds fault. Unsigned ids use
@@ -14,7 +14,7 @@
 //! retain a negative id. The 64-bit detail carries
 //! both facts the ruled fault names: the table's row extent biased by one in
 //! the high half and the offending id in the low half; otherwise it stores
-//! `table[i, c]`. That is the interpreter's and the host gather's rule: an id
+//! `table[batch, i, c]`. That is the interpreter's and the host gather's rule: an id
 //! outside the table's row extent is a named fatal fault, never a clamped or
 //! wrapped row.
 
@@ -57,9 +57,11 @@ pub enum GatherParam {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GatherSpec {
     pub name: String,
+    /// Product of dimensions before the selected axis.
+    pub outer: Size,
     /// The table's row extent: an id at or past it is the fatal fault.
     pub table_rows: Size,
-    /// The row width, the table's last axis and the output's last axis.
+    /// Product of dimensions after the selected axis.
     pub table_cols: Size,
     /// The id count, the output's row count.
     pub id_count: Size,
@@ -151,7 +153,12 @@ pub fn build(
     let cols = size_expr(&mut kernel, &spec.table_cols)?;
     let count = size_expr(&mut kernel, &spec.id_count)?;
     let cols_u = kernel.bind(convert(cols, ScalarType::U64));
-    let total = kernel.bind(mul(convert(count, ScalarType::U64), cols_u.clone()));
+    let count_u = kernel.bind(convert(count, ScalarType::U64));
+    let outer = size_expr(&mut kernel, &spec.outer)?;
+    let total = kernel.bind(mul(
+        mul(convert(outer, ScalarType::U64), count_u.clone()),
+        cols_u.clone(),
+    ));
     let window = kernel.range(GATHER_WINDOW);
     let units = kernel.bind(index(div(
         add(total.clone(), lit_u64(u64::from(GATHER_LANES) - 1)),
@@ -168,11 +175,13 @@ pub fn build(
         convert(thread_x(), ScalarType::U64),
     ));
     let live = kernel.bind(and(in_window, lt(element.clone(), total)));
-    let k = kernel.bind(div(element.clone(), cols_u.clone()));
-    let c = kernel.bind(rem(element, cols_u.clone()));
-    // An id is read only by a live lane, and the faulting lane is the one
-    // whose id is out of range; every other lane copies its table row.
+    // Empty IDs and runtime zero widths have no live lanes. Keep all divisions
+    // inside the guard so an executor never divides by either zero extent.
     kernel.if_then(live, |k_builder| {
+        let flat_row = k_builder.bind(div(element.clone(), cols_u.clone()));
+        let k = k_builder.bind(rem(flat_row.clone(), count_u.clone()));
+        let batch = k_builder.bind(div(flat_row, count_u));
+        let c = k_builder.bind(rem(element.clone(), cols_u.clone()));
         let id = k_builder.bind(ids.load(k.clone()));
         let negative = if signed_ids {
             k_builder.bind(lt(id.clone(), lit_i32(0)))
@@ -219,8 +228,12 @@ pub fn build(
                 k_builder.fault(fault_code, Some(packed));
             },
             |k_builder| {
-                let src = k_builder.bind(add(mul(id_u, cols_u.clone()), c.clone()));
-                let dst = k_builder.bind(add(mul(k.clone(), cols_u.clone()), c));
+                let row = k_builder.bind(add(
+                    mul(batch, convert(rows.clone(), ScalarType::U64)),
+                    id_u,
+                ));
+                let src = k_builder.bind(add(mul(row, cols_u.clone()), c));
+                let dst = element;
                 let value = table.load(src);
                 k_builder.store(output.at(dst), value);
             },
@@ -229,12 +242,18 @@ pub fn build(
 
     let out_bytes = u64::from(spec.elem.size_bytes());
     let elements = Size::Mul(
-        Box::new(spec.id_count.clone()),
-        Box::new(spec.table_cols.clone()),
+        Box::new(spec.outer.clone()),
+        Box::new(Size::Mul(
+            Box::new(spec.id_count.clone()),
+            Box::new(spec.table_cols.clone()),
+        )),
     );
-    let units_size = Size::DivCeil(
-        Box::new(elements.clone()),
-        Box::new(Size::lit(u64::from(GATHER_LANES))),
+    let units_size = Size::Max(
+        Box::new(Size::DivCeil(
+            Box::new(elements.clone()),
+            Box::new(Size::lit(u64::from(GATHER_LANES))),
+        )),
+        Box::new(Size::lit(1)),
     );
     let mut program = ProgramBuilder::new(&name, target, tier);
     program.determinism(spec.determinism);

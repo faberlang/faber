@@ -1377,6 +1377,8 @@ fn whole_recipe_gather_row() {
     const N_EMBD: u64 = 960;
     const VOCAB: u64 = 49152;
     let plan = CollectionKernelPlan::Gather(GatherPlan {
+        outer: 1,
+        axis: 0,
         table_rows: crate::kernel_plan::PlanDim::Literal(VOCAB),
         table_cols: crate::kernel_plan::PlanDim::Literal(N_EMBD),
         id_count: crate::kernel_plan::PlanDim::Literal(T),

@@ -448,13 +448,12 @@ pub(super) fn validate_axis_reduction_plan(
 ///
 /// # Errors
 ///
-/// Returns [`PlanValidationError::GatherZeroDimension`] if any extent is `Literal(0)`. In
+/// Returns [`PlanValidationError::GatherZeroDimension`] if a table extent is zero. Empty IDs are valid. In
 /// that error only, unavailable runtime extents are reported as zero too.
 pub(super) fn validate_gather_plan(plan: &GatherPlan) -> Result<(), PlanValidationError> {
     let table_rows_zero = matches!(plan.table_rows, PlanDim::Literal(0));
     let table_cols_zero = matches!(plan.table_cols, PlanDim::Literal(0));
-    let id_count_zero = matches!(plan.id_count, PlanDim::Literal(0));
-    if table_rows_zero || table_cols_zero || id_count_zero {
+    if table_rows_zero || table_cols_zero || plan.outer == 0 {
         // The public diagnostic retains its numeric arguments. Runtime axes do not trigger this
         // check; their unavailable value is represented as zero only if another literal zero
         // already caused this error.

@@ -35,6 +35,8 @@ fn units() -> Vec<KernelUnit> {
         unit(
             "gather",
             CollectionKernelPlan::Gather(GatherPlan {
+                outer: 1,
+                axis: 0,
                 table_rows: PlanDim::Literal(8),
                 table_cols: PlanDim::Literal(4),
                 id_count: PlanDim::Literal(3),

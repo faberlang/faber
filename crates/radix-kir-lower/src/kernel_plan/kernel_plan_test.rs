@@ -3603,6 +3603,8 @@ fn gather_plan_dim_carries_runtime_extents() {
     assert_eq!(PlanDim::Literal(7).literal(), Some(7));
 
     let plan = CollectionKernelPlan::Gather(GatherPlan {
+        outer: 1,
+        axis: 0,
         table_rows: PlanDim::Runtime,
         table_cols: PlanDim::Literal(64),
         id_count: PlanDim::Runtime,

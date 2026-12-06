@@ -155,6 +155,8 @@ fn dummy_scatter_add() -> ScatterAddPlan {
 
 fn dummy_gather() -> GatherPlan {
     GatherPlan {
+        outer: 1,
+        axis: 0,
         table_rows: PlanDim::Literal(1),
         table_cols: PlanDim::Literal(1),
         id_count: PlanDim::Literal(1),

@@ -702,6 +702,8 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
         }
         // Rebuild only the literal dimensions present on the wire, not inferred runtime extents.
         WireCollectionKernelPlan::Gather(plan) => CollectionKernelPlan::Gather(GatherPlan {
+            outer: plan.outer,
+            axis: plan.axis,
             table_rows: PlanDim::Literal(plan.table_rows),
             table_cols: PlanDim::Literal(plan.table_cols),
             id_count: PlanDim::Literal(plan.id_count),

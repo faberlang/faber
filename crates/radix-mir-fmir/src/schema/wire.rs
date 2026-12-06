@@ -825,12 +825,22 @@ pub struct WireLayerNormalizationPlan {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireGatherPlan {
+    /// Product of dimensions before the selected axis.
+    #[serde(default = "gather_outer_default")]
+    pub outer: u64,
+    /// Selected axis.
+    #[serde(default)]
+    pub axis: u8,
     /// Table rows `V`.
     pub table_rows: u64,
     /// Table columns `D` (also the output row width).
     pub table_cols: u64,
     /// Id-vector length `T` (the output row count).
     pub id_count: u64,
+}
+
+fn gather_outer_default() -> u64 {
+    1
 }
 
 /// A normalization epsilon on the wire, the mirror of `kernel_plan::PlanEpsilon`: dynamic, or a

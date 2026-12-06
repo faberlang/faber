@@ -646,6 +646,8 @@ impl CollectionKernelPlan {
             MirCollectionOp::TensorRope | MirCollectionOp::TensorRopeHalf => {
                 rope_plan(signature, function, validation, op)
             }
+            // Explicit indexed calls share the typed shape and bounds contract,
+            // including ID validation when there are no live output cells.
             MirCollectionOp::TensorIndexedGather | MirCollectionOp::TensorIndexedScatter => {
                 let (call, _) =
                     crate::device_program_plans::first_collection_call(function, |candidate| {
@@ -683,8 +685,8 @@ impl CollectionKernelPlan {
                     .zip(id_count.literal());
                 match literal {
                     Some(((table_rows, table_cols), id_count)) => {
-                        let input_count = table_rows.saturating_mul(table_cols);
-                        let output_count = id_count.saturating_mul(table_cols);
+                        let input_count = table_rows.checked_mul(table_cols)?;
+                        let output_count = id_count.checked_mul(table_cols)?;
                         if !signature_matches_transformer_counts(
                             signature,
                             input_count,
@@ -729,6 +731,8 @@ impl CollectionKernelPlan {
                     }
                 }
                 Some(CollectionKernelPlan::Gather(GatherPlan {
+                    outer: 1,
+                    axis: 0,
                     table_rows,
                     table_cols,
                     id_count,
@@ -2367,46 +2371,35 @@ fn transformer_statement_return_ty(
         })
 }
 
-/// Resolve table rows/columns and id count from the first gather's typed operands and result.
-///
-/// The table must be rank 2 with no literal zero extent; the result must be `[T, D]` with a
-/// column extent agreeing with the table. The ids must be rank 1 and agree with result rows.
-/// Extent pairs must both be runtime or equal literals; mixed pairs are refused. The id count
-/// comes directly from the result's first axis, not division by the table width.
-///
-/// Returns `None` on missing or disagreeing type facts. Each extent becomes [`PlanDim::Literal`]
-/// or [`PlanDim::Runtime`]; resource counts are checked separately. This helper does not inspect
-/// id values, and literal zero id/result rows are left for static plan validation.
+/// Resolve legacy rank-two row-gather geometry from typed operands.
 fn gather_recipe_facts(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
 ) -> Option<(PlanDim, PlanDim, PlanDim)> {
-    let args = transformer_statement_args(function, MirCollectionOp::TensorGather)?;
-    let dims = transformer_operand_dims_typed(function, &args[0], validation)?;
-    if dims.len() != 2 || dims.contains(&Dim::Literal(0)) {
+    let op = MirCollectionOp::TensorGather;
+    let (table, ids) = match transformer_statement_args(function, op)? {
+        [table, ids] | [table, ids, _] => (table, ids),
+        _ => return None,
+    };
+    let [rows, cols] = transformer_operand_dims_typed(function, table, validation)?[..] else {
+        return None;
+    };
+    let [out_rows, out_cols] =
+        transformer_statement_return_dims_typed(function, op, validation)?[..]
+    else {
+        return None;
+    };
+    let [id_count] = transformer_operand_dims_typed(function, ids, validation)?[..] else {
+        return None;
+    };
+    if rows == Dim::Literal(0)
+        || cols == Dim::Literal(0)
+        || !dims_agree(id_count, out_rows)
+        || !dims_agree(cols, out_cols)
+    {
         return None;
     }
-    let table_cols = dims[1];
-    let return_dims = transformer_statement_return_dims_typed(
-        function,
-        MirCollectionOp::TensorGather,
-        validation,
-    )?;
-    if return_dims.len() != 2 || !dims_agree(return_dims[1], table_cols) {
-        return None;
-    }
-    // The ids are a `tensor<u32, [n]>` whose own extent is the row
-    // count, so it must agree with the return rows (the extent travels with
-    // the value); a disagreeing pair fails closed.
-    let ids_dims = transformer_operand_dims_typed(function, &args[1], validation)?;
-    if ids_dims.len() != 1 || !dims_agree(ids_dims[0], return_dims[0]) {
-        return None;
-    }
-    Some((
-        plan_dim(dims[0]),
-        plan_dim(table_cols),
-        plan_dim(return_dims[0]),
-    ))
+    Some((plan_dim(rows), plan_dim(cols), plan_dim(id_count)))
 }
 
 /// Carry a shape extent onto the plan: a literal number stays a

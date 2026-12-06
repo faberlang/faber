@@ -213,9 +213,13 @@ fn is_gather_ids_param(
         .iter()
         .flat_map(|block| &block.statements)
         .any(|statement| {
-            if crate::collection_ops::statement_collection_op(statement)
-                != Some(crate::MirCollectionOp::TensorGather)
-            {
+            if crate::collection_ops::statement_collection_op(statement).is_none_or(|op| {
+                !matches!(
+                    op,
+                    crate::MirCollectionOp::TensorGather
+                        | crate::MirCollectionOp::TensorIndexedGather
+                )
+            }) {
                 return false;
             }
             let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
@@ -1455,15 +1459,19 @@ fn collect_gather_runtime_reads(
 ) {
     for block in &function.blocks {
         for statement in &block.statements {
-            if crate::collection_ops::statement_collection_op(statement)
-                != Some(crate::MirCollectionOp::TensorGather)
-            {
+            if crate::collection_ops::statement_collection_op(statement).is_none_or(|op| {
+                !matches!(
+                    op,
+                    crate::MirCollectionOp::TensorGather
+                        | crate::MirCollectionOp::TensorIndexedGather
+                )
+            }) {
                 continue;
             }
             let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
                 continue;
             };
-            let [table, ids] = call.args.as_slice() else {
+            let [table, ids, ..] = call.args.as_slice() else {
                 continue;
             };
             let operand_dims = |arg: &MirOperand| match arg {

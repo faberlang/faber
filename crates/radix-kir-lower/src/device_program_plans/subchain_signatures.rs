@@ -968,7 +968,10 @@ pub fn transformer_shape_signature(
         dims.iter()
             .any(|dim| matches!(dim, radix_mir::tensor_type::Dim::Runtime))
     });
-    let (dims, axis) = if op == MirCollectionOp::TensorGather {
+    let (dims, axis) = if matches!(
+        op,
+        MirCollectionOp::TensorGather | MirCollectionOp::TensorIndexedGather
+    ) {
         // Gather plan facts support run-time dimensions; the signature uses
         // the typed table shape directly instead of the literal-only recipe
         // shape helper shared by the other transformer recipes.
@@ -981,7 +984,7 @@ pub fn transformer_shape_signature(
             .ok_or_else(|| PlanMappingError::mapping("TensorGather operand has no local type"))?;
         let table_dims = radix_mir::tensor_type::tensor_dims(operand_ty, validation)
             .map_err(PlanMappingError::mapping)?;
-        if table_dims.len() != 2 {
+        if op == MirCollectionOp::TensorGather && table_dims.len() != 2 {
             return Err(PlanMappingError::mapping(
                 "TensorGather table must have rank two",
             ));
@@ -1008,7 +1011,10 @@ pub fn transformer_shape_signature(
             "transformer recipe {op:?} operand has no local type"
         ))
     })?;
-    let input_count = if op == MirCollectionOp::TensorGather {
+    let input_count = if matches!(
+        op,
+        MirCollectionOp::TensorGather | MirCollectionOp::TensorIndexedGather
+    ) {
         let dims = radix_mir::tensor_type::tensor_dims(operand_ty, validation)
             .map_err(PlanMappingError::mapping)?;
         runtime_capable_dim_product(&dims)?
@@ -1027,7 +1033,10 @@ pub fn transformer_shape_signature(
             .map(|(_, &dim)| dim)
             .collect::<Vec<_>>();
         literal_dim_product(&reduced_dims)?
-    } else if op == MirCollectionOp::TensorGather {
+    } else if matches!(
+        op,
+        MirCollectionOp::TensorGather | MirCollectionOp::TensorIndexedGather
+    ) {
         // The row-gather result shape `[T, D]` is typed on the
         // statement; a run-time axis carries the launch-shaped marker.
         gather_return_count(function, validation)?
@@ -1090,7 +1099,10 @@ pub fn transformer_shape_signature(
     }
     // Table dimensions do not give the number of requested rows. Use the typed gather
     // result for the ID-vector count; actual ID values remain runtime data.
-    if op == MirCollectionOp::TensorGather {
+    if matches!(
+        op,
+        MirCollectionOp::TensorGather | MirCollectionOp::TensorIndexedGather
+    ) {
         let ids_local = gather_ids_local(function).ok_or_else(|| {
             PlanMappingError::mapping(
                 "row-gather recipe ids operand has no local in the subchain body",
@@ -1364,8 +1376,12 @@ fn gather_statement_return_dims(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
 ) -> Result<Vec<radix_mir::tensor_type::Dim>, PlanMappingError> {
-    let Some((call, _)) = first_collection_call(function, |op| op == MirCollectionOp::TensorGather)
-    else {
+    let Some((call, _)) = first_collection_call(function, |op| {
+        matches!(
+            op,
+            MirCollectionOp::TensorGather | MirCollectionOp::TensorIndexedGather
+        )
+    }) else {
         return Err(PlanMappingError::mapping(
             "row-gather statement not found in the subchain body",
         ));
@@ -1383,16 +1399,15 @@ fn gather_id_count(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
 ) -> Result<u64, PlanMappingError> {
-    let dims = gather_statement_return_dims(function, validation)?;
-    match dims.first() {
-        Some(radix_mir::tensor_type::Dim::Literal(count)) => Ok(*count),
-        Some(radix_mir::tensor_type::Dim::Runtime) => {
-            Ok(radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT)
-        }
-        None => Err(PlanMappingError::mapping(
-            "row-gather return shape has no row dimension",
-        )),
+    let local = gather_ids_local(function)
+        .ok_or_else(|| PlanMappingError::mapping("gather ids missing"))?;
+    let ty = function_local_ty(function, local)?;
+    let dims =
+        radix_mir::tensor_type::tensor_dims(ty, validation).map_err(PlanMappingError::mapping)?;
+    if dims.len() != 1 {
+        return Err(PlanMappingError::mapping("gather ids must have rank one"));
     }
+    runtime_capable_dim_product(&dims)
 }
 
 /// Require a tensor whose semantic element type is unsigned 32-bit `Numerus`.
@@ -1411,7 +1426,7 @@ fn gather_ids_element_ty(
     };
     if !matches!(
         validation.types.get(*element),
-        Type::SizedNumeric(Primitive::Int, NumericWidth::U32)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U32 | NumericWidth::I32)
     ) {
         return Err(PlanMappingError::mapping(
             "row-gather ids operand must be a tensor<u32, [n]>",
@@ -1425,7 +1440,12 @@ fn gather_ids_element_ty(
 /// `None` means no call, missing argument, or a non-local operand. Place projections are not
 /// checked here; tensor shape and operand legality belong to the signature/recipe checks.
 fn gather_ids_local(function: &MirFunction) -> Option<MirLocalId> {
-    let (call, _) = first_collection_call(function, |op| op == MirCollectionOp::TensorGather)?;
+    let (call, _) = first_collection_call(function, |op| {
+        matches!(
+            op,
+            MirCollectionOp::TensorGather | MirCollectionOp::TensorIndexedGather
+        )
+    })?;
     call.args
         .get(1)
         .and_then(radix_mir::read_analysis::operand_local)
@@ -2132,7 +2152,10 @@ pub fn transformer_subchain_signature_for_emission_with_source(
     // whole-function ABI appends those slots; a subchain emission signature
     // must carry the same ones, or the emitted body reads an extent buffer
     // the header never declares.
-    if op == MirCollectionOp::TensorGather {
+    if matches!(
+        op,
+        MirCollectionOp::TensorGather | MirCollectionOp::TensorIndexedGather
+    ) {
         let table_local = signature.input.source_local.ok_or_else(|| {
             PlanMappingError::mapping("TensorGather table has no local in the emission signature")
         })?;

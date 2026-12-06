@@ -3219,9 +3219,18 @@ fn broadcast_fact_with_wrong_result_shape_fails_admission_closed() {
 fn gi3_inference_recipe_plans_round_trip_on_the_wire() {
     let plans = [
         WireCollectionKernelPlan::Gather(WireGatherPlan {
+            outer: 1,
+            axis: 0,
             table_rows: 960,
             table_cols: 49_152,
             id_count: 9,
+        }),
+        WireCollectionKernelPlan::Gather(WireGatherPlan {
+            outer: 2,
+            axis: 1,
+            table_rows: 3,
+            table_cols: 2,
+            id_count: 2,
         }),
         WireCollectionKernelPlan::RmsNormalization(WireRmsNormalizationPlan {
             axis: 1,

@@ -397,13 +397,16 @@ pub struct CruxEntropiaPlan {
     pub epsilon: PlanEpsilon,
 }
 
-/// Row selection from a rank-2 `[table_rows, table_cols]` table by `id_count` ids.
+/// Selection along an axis of a table flattened as `[outer, table_rows, table_cols]`.
 ///
-/// The result has shape `[id_count, table_cols]`. Construction cross-checks each resource's literal
-/// count or runtime-shape marker independently. Static validation rejects literal zero extents
-/// only; runtime id values still require a bounds check in the consuming body.
+/// The flattened result is `[outer, id_count, table_cols]`. Construction cross-checks
+/// resource counts and shape facts. IDs are bounds-checked by the consuming body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatherPlan {
+    /// Product of the dimensions before the selected axis.
+    pub outer: u64,
+    /// Selected source axis.
+    pub axis: u8,
     /// Table row extent `V`; runtime values are bound through the corresponding shape resource.
     pub table_rows: PlanDim,
     /// Table columns `D` (the row width; also the output row width).

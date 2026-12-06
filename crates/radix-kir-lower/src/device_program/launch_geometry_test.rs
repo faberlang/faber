@@ -751,6 +751,8 @@ fn gather_geometry_uses_the_output_element_count() {
     // The plan carries no literal extents: the launch is derived from the
     // call-site output shape `[5, 4]` (20 elements), not from `T` or `D`.
     let plan = CollectionKernelPlan::Gather(crate::kernel_plan::GatherPlan {
+        outer: 1,
+        axis: 0,
         table_rows: crate::kernel_plan::PlanDim::Runtime,
         table_cols: crate::kernel_plan::PlanDim::Runtime,
         id_count: crate::kernel_plan::PlanDim::Runtime,

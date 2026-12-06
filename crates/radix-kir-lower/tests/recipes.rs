@@ -47,6 +47,8 @@ fn the_plans_that_need_no_payload_are_refused_by_name() {
 #[test]
 fn a_gather_plan_lowers_with_symbolic_bindings() {
     let plan = CollectionKernelPlan::Gather(GatherPlan {
+        outer: 1,
+        axis: 0,
         table_rows: PlanDim::Literal(5),
         table_cols: PlanDim::Literal(3),
         id_count: PlanDim::Literal(4),
