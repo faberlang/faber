@@ -36,9 +36,9 @@
 //!   because a copy that broke would hand the rest of the walk to the tail
 //!   loop.
 //! * **Alignment.** A group's first element is aligned to the vector (an
-//!   [`AlignFact::Bytes`] of element size times group width, the buffer base
-//!   being the dispatcher's allocation, as for the GEMV bodies) only when
-//!   `base` and the counter start are multiples of the group width.
+//!   [`AlignFact::Bytes`] of element size times group width) only when the
+//!   buffer parameter proves that alignment and `base` and the counter start
+//!   are multiples of the group width.
 //!   Otherwise the fact is `Element`, which a printer prints as it can prove:
 //!   Metal as a packed vector load, the others as one element load per lane.
 //!
@@ -109,21 +109,32 @@ pub(super) fn vectorize(body: Block, facts: &ReadFacts, params: &[Param]) -> Blo
             _ => None,
         })
         .collect();
+    let aligns = params
+        .iter()
+        .filter_map(|param| match param {
+            Param::Buffer { name, align, .. } => Some((name.clone(), *align)),
+            _ => None,
+        })
+        .collect();
     let mut cx = Cx {
         facts,
         elems,
+        aligns,
         var_types: HashMap::new(),
         next: 0,
     };
     cx.scan(&body);
     cx.next += 1;
-    cx.block(body)
+    let body = cx.block(body);
+    slp::coalesce(body, facts, params, &mut cx.next)
 }
 
 struct Cx<'a> {
     facts: &'a ReadFacts,
     /// The supported buffers.
     elems: HashMap<String, ScalarType>,
+    /// Proven alignment of each buffer base.
+    aligns: HashMap<String, AlignFact>,
     /// The declared type of each mutable local.
     var_types: HashMap<VarId, Type>,
     /// The next unused variable id.
@@ -201,6 +212,18 @@ impl Cx<'_> {
                     self.scan(else_block);
                 }
                 Stmt::Loop { body } => self.scan(body),
+                Stmt::For {
+                    var,
+                    from,
+                    to,
+                    body,
+                    ..
+                } => {
+                    self.next = self.next.max(var.0);
+                    self.scan_expr(from);
+                    self.scan_expr(to);
+                    self.scan(body);
+                }
                 Stmt::Fault(record) => {
                     if let Some(detail) = &record.detail {
                         self.scan_expr(detail);
@@ -446,7 +469,9 @@ impl Cx<'_> {
         // The group: one vector load per walk, then one body copy per lane.
         let mut group: Block = Vec::new();
         for walk in &walks {
+            let bytes = group_size as u32 * self.elems[&walk.param].size_bytes();
             let aligned = start_aligned
+                && matches!(self.aligns.get(&walk.param), Some(AlignFact::Bytes(n)) if *n != 0 && *n % bytes == 0)
                 && multiple_of(&walk.base, &defs, &types, &mut HashSet::new(), group_size);
             let index = if !walk.wrapping
                 && matches!(walk.base, Expr::Const(Constant::Int { value: 0, .. }))
@@ -470,7 +495,7 @@ impl Cx<'_> {
                         AccessWidth::W2
                     },
                     align: if aligned {
-                        AlignFact::Bytes(group_size as u32 * self.elems[&walk.param].size_bytes())
+                        AlignFact::Bytes(bytes)
                     } else {
                         AlignFact::Element
                     },
@@ -1062,3 +1087,10 @@ fn map_stmt(
 }
 
 
+
+#[path = "vectorize_slp.rs"]
+mod slp;
+
+#[cfg(test)]
+#[path = "vectorize_slp_test.rs"]
+mod slp_tests;
