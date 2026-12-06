@@ -2809,5 +2809,9 @@ mod log_test;
 mod tests;
 
 #[cfg(test)]
+#[path = "clif_device_softmax_jit_test.rs"]
+mod softmax_jit_test;
+
+#[cfg(test)]
 #[path = "clif_device_stats_test.rs"]
 mod stats_test;
