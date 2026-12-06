@@ -12,6 +12,39 @@ fn bound_case(target: &str) -> Case {
 }
 
 #[test]
+fn clif_bound_reference_cases_are_not_c_cases() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/concept");
+    for path in [
+        "range-head-sugar-en/invalid-carried-aligned-length.fab",
+        "range-head-sugar-en/invalid-dynamic-aligned-empty-later.fab",
+        "range-head-sugar-en/invalid-dynamic-aligned-empty.fab",
+        "range-head-sugar-en/invalid-dynamic-aligned-full-carrier.fab",
+        "range-head-sugar-en/invalid-dynamic-aligned-length.fab",
+        "range-head-sugar-la/invalid-dynamic-lockstep-length.fab",
+    ] {
+        let input = root.join(path);
+        let c = single_case(&input, "c").unwrap_or_else(|error| panic!("load C case: {error}"));
+        assert!(matches!(c.target.outcome, Outcome::NotApplicable), "{path}");
+        let clif = single_case(&input, "clif-jit")
+            .unwrap_or_else(|error| panic!("load CLIF case: {error}"));
+        assert!(
+            !matches!(clif.target.outcome, Outcome::NotApplicable),
+            "{path}"
+        );
+    }
+    let product = root.join("range-head-sugar-en/invalid-exact-product-overflow.fab");
+    let c = single_case(&product, "c").unwrap_or_else(|error| panic!("load product: {error}"));
+    assert!(!matches!(c.target.outcome, Outcome::NotApplicable));
+}
+
+#[test]
+fn clif_binding_selects_the_jit_lane() {
+    let case = bound_case("clif");
+    assert!(matches!(case.target.outcome, Outcome::Pass));
+}
+
+#[test]
 fn source_build_binding_makes_other_corpus_targets_not_applicable() {
     let case = bound_case("python");
     assert!(matches!(case.target.outcome, Outcome::NotApplicable));
