@@ -75,6 +75,7 @@ impl Emitter<'_> {
     /// Build a field-copy expression for already addressable source text.
     pub(crate) fn copy_field(&mut self, read: &str, ty: Ty) -> Result<String, CodegenError> {
         Ok(match ty {
+            Ty::WideInt => read.to_owned(),
             Ty::List(elem) => {
                 if matches!(elem, Elem::Class(_)) {
                     return Err(not_yet("copy of a list of genus field"));

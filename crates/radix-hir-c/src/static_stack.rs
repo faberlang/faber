@@ -129,6 +129,7 @@ impl Emitter<'_> {
         visiting: &mut FxHashSet<DefId>,
     ) -> Result<Option<StaticSret>, CodegenError> {
         match class {
+            Ty::WideInt => Ok(None),
             Ty::Class(def_id) => self.static_sret_for_genus(def_id, false, visiting),
             Ty::Opt(Inner::Class(def_id)) => self.static_sret_for_genus(def_id, true, visiting),
             Ty::List(elem) => self.static_sret_for_list(type_id, elem, false, visiting),
@@ -505,6 +506,7 @@ static inline __attribute__((unused)) int faber_sret_is_borrowed(const void *val
 
     fn existing_sret_for_field(&self, field: &Field) -> Result<Option<StaticSret>, CodegenError> {
         match field.ty {
+            Ty::WideInt => Ok(None),
             Ty::Class(def_id) => self.existing_sret_for_genus(def_id, false),
             Ty::Opt(Inner::Class(def_id)) => self.existing_sret_for_genus(def_id, true),
             Ty::List(elem) => self.existing_sret_for_list(field.type_id, elem, false),
@@ -1012,6 +1014,7 @@ impl<'a> EscapeChecker<'a> {
 
     fn ty_has_pointer_carrier(&self, ty: Ty) -> bool {
         match ty {
+            Ty::WideInt => false,
             Ty::Class(def_id) => match self.genera.get(&def_id) {
                 Some(genus) => match &genus.shape {
                     Shape::Class => true,
@@ -1096,6 +1099,7 @@ impl<'a> EscapeChecker<'a> {
 
     fn ty_can_store_pointer_carrier(&self, ty: Ty) -> bool {
         match ty {
+            Ty::WideInt => false,
             Ty::Class(def_id) => match self.genera.get(&def_id) {
                 Some(genus) => match &genus.shape {
                     Shape::Class => genus

@@ -156,6 +156,17 @@ static inline faber_i128 faber_div_wide(faber_i128 a, faber_i128 b) {
     return quotient;
 }
 
+/* Plain wide bindings use the ordinary division failure, with the signed
+ * carrier overflow checked before C division. */
+static inline faber_i128 faber_div_exact_wide(faber_i128 a, faber_i128 b) {
+    if (b == 0) faber_trap("integer division failed");
+    if (a == (faber_i128)((faber_u128)1 << 127) && b == -1)
+        faber_trap("integer overflow");
+    faber_i128 quotient = a / b;
+    if (a % b != 0 && ((a < 0) != (b < 0))) quotient -= 1;
+    return quotient;
+}
+
 static inline faber_i128 faber_rem_wide(faber_i128 a, faber_i128 b) {
     return faber_sub_wide(a, faber_mul_wide(b, faber_div_wide(a, b)));
 }

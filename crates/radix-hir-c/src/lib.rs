@@ -1042,8 +1042,7 @@ pub(crate) struct Emitter<'a> {
     /// Locals, parameters and module constants, by definition. Definition
     /// ids are unique across the module, so one table serves every function.
     locals: FxHashMap<DefId, Local>,
-    /// Conservative `[lo, hi]` value intervals for immutable range binders,
-    /// by definition. Used only to prove a nested range walk can narrow.
+    /// Conservative `[lo, hi]` intervals for immutable range and wide inferred binders.
     range_bounds: FxHashMap<DefId, (i128, i128)>,
     /// All accepted same-module signatures, collected before constants and bodies are emitted.
     functions: FxHashMap<DefId, Function>,
@@ -1569,7 +1568,8 @@ impl Emitter<'_> {
     /// bookkeeping is not a type-admission check. Text and genus pointers add no requirement.
     pub(crate) fn need_class(&mut self, class: Ty) {
         match class {
-            Ty::Int
+            Ty::WideInt
+            | Ty::Int
             | Ty::Char
             | Ty::Sized(_)
             | Ty::Modular(_)

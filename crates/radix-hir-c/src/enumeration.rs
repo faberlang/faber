@@ -491,7 +491,9 @@ impl Emitter<'_> {
             format!("b->{}", field.c_name),
         );
         match field.ty {
-            Ty::Int | Ty::Char | Ty::Sized(_) | Ty::Bool | Ty::None => Ok(format!("({a} == {b})")),
+            Ty::WideInt | Ty::Int | Ty::Char | Ty::Sized(_) | Ty::Bool | Ty::None => {
+                Ok(format!("({a} == {b})"))
+            }
             Ty::BigInt => {
                 self.support.need(crate::helpers::Helper::BigInt);
                 Ok(format!("(faber_magnus_cmp({a}, {b}) == 0)"))

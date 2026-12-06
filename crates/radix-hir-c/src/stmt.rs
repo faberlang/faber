@@ -607,12 +607,10 @@ impl Emitter<'_> {
             return Err(unsupported("local without a resolved type"));
         };
         let class = classify(self.type_view(), ty)?;
-        // An inferred `_` slot whose checked initializer interval needs the unsigned
-        // 64-bit container, not `int`, is that container: the reference widens the
-        // binding to the smallest power-of-two width holding the exact interval, so
-        // the declaration checks `u64` and later reads stay exact.
-        let inferred_u64 = self.inferred_u64_slot(local, class);
-        let class = inferred_u64.map_or(class, |(class, _, _)| class);
+        // Keep the inferred interval in a cell large enough for subsequent reads.
+        // Explicit declarations still take their normal checked store path.
+        let inferred_slot = self.inferred_wide_slot(local, class);
+        let class = inferred_slot.map_or(class, |(class, _, _)| class);
         if local.size == radix_hir::HirLocalSize::Runtime && class != Ty::Int {
             return Err(not_yet("runtime size lift without a plain integer C cell"));
         }
@@ -674,9 +672,13 @@ impl Emitter<'_> {
         let value =
             if let (Ty::List(elem), HirExpressionKind::Array(elements)) = (class, &init.kind) {
                 self.list_literal_with_elem(init, elements, elem, !self.is_fixed_list_type(ty))?
-            } else if let Some((class, source, site)) = inferred_u64 {
+            } else if let Some((class, source, site)) = inferred_slot {
                 let value = self.store_source(source, class)?;
-                self.store(value, class, site)?
+                if class == Ty::WideInt {
+                    value
+                } else {
+                    self.store(value, class, site)?
+                }
             } else if local.is_await {
                 let previous =
                     std::mem::replace(&mut self.awaiting_async_function, awaited_async_function);
@@ -748,6 +750,12 @@ impl Emitter<'_> {
                 self.ref_params.insert(local.def_id);
             }
         }
+        if !local.mutable
+            && let Some((Ty::WideInt, source, _)) = inferred_slot
+            && let Some(bounds) = self.exact_i128_interval(source)
+        {
+            self.range_bounds.insert(local.def_id, bounds);
+        }
         let constant = if local.mutable { None } else { value.constant };
         self.locals.insert(
             local.def_id,
@@ -760,12 +768,9 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// The `u64` cell an inferred declaration slot (`let _ x ← …`) takes when its
-    /// checked source interval is nonnegative, fits `u64` and exceeds `int`: the
-    /// implicit store node otherwise narrows it to `int` and traps where the reference
-    /// widened the binding. Returns the cell, the store's source and its site; `None`
-    /// keeps the analyzed `int` cell.
-    fn inferred_u64_slot<'local>(
+    /// Select an inferred declaration's exact carrier from its checked source interval.
+    /// Explicit declarations do not carry this inferred declaration store node.
+    fn inferred_wide_slot<'local>(
         &self,
         local: &'local HirLocal,
         class: Ty,
@@ -789,9 +794,21 @@ impl Emitter<'_> {
         if site.kind != radix_hir::HirStoreKind::Declaration || site.slot != Some(local.name) {
             return None;
         }
-        let (lo, hi) = self.exact_i128_interval(source)?;
-        (lo >= 0 && hi > i64::MAX as i128 && hi <= u64::MAX as i128)
-            .then(|| (Ty::Sized(crate::ty::IntWidth::U64), source.as_ref(), site))
+        let Some((lo, hi)) = self.exact_i128_interval(source) else {
+            return self
+                .has_wide_inferred_origin(source)
+                .then(|| (Ty::WideInt, source.as_ref(), site));
+        };
+        if lo >= 0 && hi > i64::MAX as i128 && hi <= u64::MAX as i128 {
+            Some((Ty::Sized(crate::ty::IntWidth::U64), source.as_ref(), site))
+        } else if lo < i64::MIN as i128
+            || hi > u64::MAX as i128
+            || (lo < 0 && hi > i64::MAX as i128)
+        {
+            Some((Ty::WideInt, source.as_ref(), site))
+        } else {
+            None
+        }
     }
 
     /// Bind entry arguments after the program name as an arena-backed text list.
@@ -2768,7 +2785,25 @@ impl Emitter<'_> {
         let Some((name, class)) = self.local_place(*def_id) else {
             return Err(not_yet("assignment to a name that is not a local"));
         };
-        let value = self.expr(value)?;
+        // An inferred wide binding's assignment conversion was typed as `int`
+        // before this backend selected its wider carrier. Do not narrow it there.
+        let value = if class == Ty::WideInt {
+            if let HirExpressionKind::Conversion {
+                source,
+                implicit: Some(site),
+                route: None,
+                recovery: None,
+                ..
+            } = &value.kind
+                && site.kind == radix_hir::HirStoreKind::Assignment
+            {
+                self.store_source(source, class)?
+            } else {
+                self.store_source(value, class)?
+            }
+        } else {
+            self.expr(value)?
+        };
         let value = self.store_value(value, class)?;
         // `local_place` already dereferences a `ref`/`mut` scalar parameter or a
         // captured binding's arena cell, so the store goes to the caller's cell.

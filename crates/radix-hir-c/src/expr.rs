@@ -151,7 +151,8 @@ impl From<Ty> for Value {
         match ty {
             // `u64` does not fit an `int64_t`, and `b64` fills a `uint64_t`, so
             // both read as an exact value.
-            Ty::Sized(IntWidth::U64)
+            Ty::WideInt
+            | Ty::Sized(IntWidth::U64)
             | Ty::Modular(IntWidth::U64)
             | Ty::Saturating(IntWidth::U64)
             | Ty::Bits(BitsWidth::B64) => Value::Exact,
@@ -326,9 +327,9 @@ impl Emitter<'_> {
 
     /// Emit a store source in the arithmetic mode appropriate for its destination.
     /// A wrapping destination keeps the ring through a tree the store reduces itself
-    /// (`+ - ×`); a tree it cannot reduce is read exactly and obeys the cap. Other
-    /// destinations inherit the ordinary result mode. The enclosing mode is restored on
-    /// both success and recursive failure.
+    /// (`+ - ×`); a tree it cannot reduce is read exactly and obeys the cap. A wide
+    /// inferred cell evaluates its source in the signed exact carrier. Other destinations
+    /// inherit the ordinary mode. Restore the enclosing mode even on failure.
     pub(crate) fn store_source(
         &mut self,
         expr: &HirExpression,
@@ -338,6 +339,13 @@ impl Emitter<'_> {
             destination,
             Ty::Modular(_) | Ty::Tensor(crate::ty::TensorElem::Modular(_))
         );
+        if destination == Ty::WideInt {
+            let previous = self.modular_mode;
+            self.modular_mode = ModularMode::ExactWide;
+            let result = self.expr(expr);
+            self.modular_mode = previous;
+            return result;
+        }
         if !modular_destination {
             return self.checked_expr(expr);
         }
@@ -3538,7 +3546,8 @@ impl Emitter<'_> {
         // existing construct name is retained for every unsupported unary op.
         crate::ty::refuse_bits_operand(self.types, operand.ty, "bitwise operator on raw bits")?;
         let wide = self.modular_mode == ModularMode::ExactWide
-            || (self.modular_mode != ModularMode::CapCheck && self.has_modular_origin(operand));
+            || (self.modular_mode != ModularMode::CapCheck && self.has_modular_origin(operand))
+            || self.has_wide_inferred_origin(operand);
         let inner = self.expr(operand)?;
         if matches!(inner.value, Value::Tensor(_)) {
             return self.tensor_unary(op, operand, inner, result_ty);
@@ -3573,7 +3582,7 @@ impl Emitter<'_> {
                             "{}(0, {})",
                             if matches!(
                                 self.modular_mode,
-                                ModularMode::Plain | ModularMode::ExactWide
+                                ModularMode::Plain | ModularMode::ExactWide | ModularMode::CapCheck
                             ) {
                                 "faber_sub_exact_wide"
                             } else {
@@ -3830,8 +3839,28 @@ impl Emitter<'_> {
         // A wrapping-word origin keeps its exact wide value in an ordinary result and in a
         // reduce-admitted store tree; only a wrapping store the store cannot reduce asks
         // the exact helpers and their cap.
+        let inferred_wide =
+            self.has_wide_inferred_origin(left) || self.has_wide_inferred_origin(right);
         let wide = self.modular_mode == ModularMode::ExactWide
-            || (self.modular_mode != ModularMode::CapCheck && modular_origin);
+            || (self.modular_mode != ModularMode::CapCheck && modular_origin)
+            || inferred_wide;
+        if inferred_wide && !modular_origin && matches!(op, HirBinOp::Div | HirBinOp::Mod) {
+            self.support.need(Helper::Wide);
+            let effect = l.effect || r.effect;
+            let mut operands = [l, r];
+            let prelude = self.sequence(&mut operands)?;
+            let [l, r] = operands;
+            let name = if op == HirBinOp::Div {
+                "faber_div_exact_wide"
+            } else {
+                "faber_rem"
+            };
+            return Ok(Operand::new(
+                wrap(&prelude, &format!("{name}({}, {})", l.text, r.text)),
+                Value::Exact,
+            )
+            .with_effect(effect));
+        }
         match op {
             HirBinOp::Add if l.value == Value::Text && r.value == Value::Text => self.concat(l, r),
             HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul => self.arithmetic(op, l, r, wide),
@@ -3854,6 +3883,22 @@ impl Emitter<'_> {
             | HirBinOp::StrictNotEq => self.comparison(op, l, r),
             HirBinOp::And | HirBinOp::Or => Self::logical(op, &l, &r),
             other => Err(not_yet(binary_name(other))),
+        }
+    }
+
+    /// Preserve a wide inferred cell through ordinary arithmetic, without treating
+    /// unrelated exact operands as wrapping-word arithmetic.
+    pub(crate) fn has_wide_inferred_origin(&self, expr: &HirExpression) -> bool {
+        match &expr.kind {
+            HirExpressionKind::Path(id) => self
+                .locals
+                .get(id)
+                .is_some_and(|local| local.ty == Ty::WideInt),
+            HirExpressionKind::Binary(_, left, right) => {
+                self.has_wide_inferred_origin(left) || self.has_wide_inferred_origin(right)
+            }
+            HirExpressionKind::Unary(_, inner) => self.has_wide_inferred_origin(inner),
+            _ => false,
         }
     }
 
@@ -4156,7 +4201,7 @@ impl Emitter<'_> {
                 HirBinOp::Add
                     if matches!(
                         self.modular_mode,
-                        ModularMode::Plain | ModularMode::ExactWide
+                        ModularMode::Plain | ModularMode::ExactWide | ModularMode::CapCheck
                     ) =>
                 {
                     "faber_add_exact_wide"
@@ -4164,7 +4209,7 @@ impl Emitter<'_> {
                 HirBinOp::Sub
                     if matches!(
                         self.modular_mode,
-                        ModularMode::Plain | ModularMode::ExactWide
+                        ModularMode::Plain | ModularMode::ExactWide | ModularMode::CapCheck
                     ) =>
                 {
                     "faber_sub_exact_wide"
@@ -4172,7 +4217,7 @@ impl Emitter<'_> {
                 HirBinOp::Mul
                     if matches!(
                         self.modular_mode,
-                        ModularMode::Plain | ModularMode::ExactWide
+                        ModularMode::Plain | ModularMode::ExactWide | ModularMode::CapCheck
                     ) =>
                 {
                     "faber_mul_exact_wide"
@@ -4352,7 +4397,13 @@ impl Emitter<'_> {
             HirBinOp::BitAnd => "faber_bit_and",
             HirBinOp::BitOr => "faber_bit_or",
             HirBinOp::BitXor => "faber_bit_xor",
-            HirBinOp::Shl if wide && self.modular_mode == ModularMode::Plain => {
+            HirBinOp::Shl
+                if wide
+                    && matches!(
+                        self.modular_mode,
+                        ModularMode::Plain | ModularMode::ExactWide | ModularMode::CapCheck
+                    ) =>
+            {
                 "faber_shl_exact_wide"
             }
             HirBinOp::Shl if wide => "faber_shl_wide",
@@ -5148,6 +5199,13 @@ impl Emitter<'_> {
             }
         }
         match class {
+            Ty::WideInt if value.value == Value::Int => {
+                let mut exact = Operand::new(format!("((faber_i128){})", value.text), Value::Exact)
+                    .with_effect(value.effect);
+                exact.constant = value.constant;
+                Ok(exact)
+            }
+            Ty::WideInt if value.value == Value::Exact => Ok(value),
             Ty::Int => self.fit(value),
             // An `ascii<1>` operand (including a bare `'x'` literal typed that way)
             // is one scalar text; the `char` cell holds its code point.

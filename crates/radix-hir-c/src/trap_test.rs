@@ -334,9 +334,72 @@ fn wrapping_u64_plain_sum_quotient_keeps_its_inferred_u64_slot() {
         "fn divide_sum(wrapping<u64> a, wrapping<u64> b) → void {\n    let _ quotient ← (a + b) / 4\n    print quotient\n}\nmain { divide_sum(18446744073709551600, 32) }",
     );
     assert_eq!(stdout, "4611686018427387908\n");
-    // An interval wider than `u64` has no widened cell: the `int` store still checks.
-    let stderr = run_c_failure(
+    // An interval wider than `u64` retains its exact value.
+    let stdout = run_c(
         "fn divide_sum(wrapping<u64> a, wrapping<u64> b) → void {\n    let _ quotient ← (a + b) / 1\n    print quotient\n}\nmain { divide_sum(18446744073709551600, 32) }",
     );
-    assert!(stderr.contains("does not fit in `i64`"), "{stderr}");
+    assert_eq!(stdout, "18446744073709551632\n");
+}
+
+#[test]
+fn inferred_wide_reads_arithmetic_and_checked_destinations() {
+    let source = "fn check(wrapping<u64> a, wrapping<u64> b) → void {\n    let _ q ← (a + b) / 1\n    print q\n    let _ next ← q + 3\n    print next\n    print q / 2\n    print q % 3\n    let u64 ok ← q - b\n    print ok\n}\nmain { check(18446744073709551600, 32) }";
+    assert_eq!(
+        run_c(source),
+        "18446744073709551632\n18446744073709551635\n9223372036854775816\n2\n18446744073709551600\n"
+    );
+    let source = "fn check(wrapping<u64> a, wrapping<u64> b) → void {\n    let _ q ← (a - b) / 1\n    print q\n    let _ next ← q - 2\n    print next\n    print q / 3\n    print q % 3\n    let int ok ← q + b\n    print ok\n}\nmain { check(1, 18446744073709551600) }";
+    assert_eq!(
+        run_c(source),
+        "-18446744073709551599\n-18446744073709551601\n-6148914691236517200\n1\n1\n"
+    );
+    let source = "fn check(wrapping<u64> a, wrapping<u64> b) → void {\n    let _ q ← (a + b) / 1\n    let u64 bad ← q\n    print bad\n}\nmain { check(18446744073709551600, 32) }";
+    let stderr = run_c_failure(source);
+    assert!(stderr.contains("does not fit in `u64`"), "{stderr}");
+}
+
+#[test]
+fn inferred_wide_overflow_and_negative_stores_trap() {
+    let source = "fn check(wrapping<u64> a, wrapping<u64> b) → void {\n    let _ q ← (a + b) / 1\n    print q * q\n}\nmain { check(18446744073709551600, 32) }";
+    let stderr = run_c_failure(source);
+    assert!(stderr.contains("integer overflow"), "{stderr}");
+    let source = "fn check(wrapping<u64> a, wrapping<u64> b) → void {\n    let _ q ← (a - b) / 1\n    let i64 bad ← q\n    print bad\n}\nmain { check(1, 18446744073709551600) }";
+    let stderr = run_c_failure(source);
+    assert!(stderr.contains("integer overflow"), "{stderr}");
+    let source = "fn check(wrapping<u64> a, wrapping<u64> b, int divisor) → void {\n    let _ q ← (a + b) / 1\n    print q / divisor\n}\nmain { check(18446744073709551600, 32, 0) }";
+    let stderr = run_c_failure(source);
+    assert!(stderr.contains("integer division failed"), "{stderr}");
+}
+
+#[test]
+fn inferred_wide_mutable_binding_retains_value_after_assignment() {
+    let source = "fn check(wrapping<u64> a, wrapping<u64> b) → void {\n    mut _ q ← (a + b) / 1\n    q ← q + 1\n    let _ next ← q + 2\n    print q\n    print next\n}\nmain { check(18446744073709551600, 32) }";
+    assert_eq!(
+        run_c(source),
+        "18446744073709551633\n18446744073709551635\n"
+    );
+}
+
+#[test]
+fn inferred_mixed_sign_interval_wider_than_i64() {
+    let source = "fn check(int a, wrapping<u64> b) → void {\n    let _ q ← (a + b) / 1\n    print q\n    print q + 1\n}\nmain { check(-1, 18446744073709551615) }";
+    assert_eq!(
+        run_c(source),
+        "18446744073709551614\n18446744073709551615\n"
+    );
+}
+
+#[test]
+fn inferred_wide_plain_integer_source_is_not_capped() {
+    let source = "fn check(int a, int b) → void {\n    let _ q ← (a - b) / 1\n    print q\n    print q - 1\n}\nmain { check(-9223372036854775807, 9223372036854775807) }";
+    assert_eq!(
+        run_c(source),
+        "-18446744073709551614\n-18446744073709551615\n"
+    );
+}
+
+#[test]
+fn inferred_wide_assignment_evaluates_plain_source_wide() {
+    let source = "fn check(int a, int b) → void {\n    mut _ q ← (a - b) / 1\n    q ← a - b\n    print q\n}\nmain { check(-9223372036854775807, 9223372036854775807) }";
+    assert_eq!(run_c(source), "-18446744073709551614\n");
 }
