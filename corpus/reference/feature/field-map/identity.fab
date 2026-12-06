@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+term = "field map"
+kind = "feature"
+category = "map"
+grammar = ["mapa_expr"]
+
++++ faber
+fn copy(record<a: int, b: int> r) → record<a: int, b: int> {
+    return map from r let x { return x }
+}
+
+main {
+    let record<a: int, b: int> r ← record<a: int, b: int> { a = 1, b = 2 }
+    print copy(r)
+}
+
++++ text stdout
+{ a = 1, b = 2 }

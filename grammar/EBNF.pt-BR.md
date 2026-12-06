@@ -1014,7 +1014,7 @@ NO_NEWLINE ::=
 | [`praefixum_expr`](#praefixum-expr) | #praefixum-expr | live |
 | [`scriptum_expr`](#scriptum-expr) | #scriptum-expr | live |
 | [`lege_expr`](#lege-expr) | #lege-expr | live |
-| [`mapa_expr`](#mapa-expr) | #mapa-expr | planned |
+| [`mapa_expr`](#mapa-expr) | #mapa-expr | live |
 | [`reducta_head`](#reducta-head) | #reducta-head | live |
 | [`reducta_expr`](#reducta-expr) | #reducta-expr | live |
 | [`reducta_op`](#reducta-op) | #reducta-op | live |
@@ -1178,7 +1178,7 @@ productions. It is not a second keyword authority.
 | Builtin | `linha` | line |
 | Control | `dispositivo` | device region modifier after `faça` (en `device`); contextual |
 | Declarations | `tamanho` | size/index generic parameter |
-| Expression | `transforme` | field map expression head (en `map`; contextual; semantics staged) |
+| Expression | `transforme` | field map expression head (en `map`; contextual; single-source subset live) |
 | Expression | `máx` | maximum reduction operator (en `max`) |
 | Testing | `meça` | benchmark |
 | Expression | `mín` | minimum reduction operator (en `min`) |

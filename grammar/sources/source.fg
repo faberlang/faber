@@ -860,7 +860,7 @@ tree_sitter_missing = []
 # | Expression | `pro` | grouped reduction clause (en `per`; contextual) |
 # | Expression | `quilibet` | any reduction operator (en `any`; contextual) |
 # | Expression | `reducta` | reduction expression head (en `reduce`; contextual) |
-# | Expression | `mapa` | field map expression head (en `map`; contextual; semantics staged) |
+# | Expression | `mapa` | field map expression head (en `map`; contextual; single-source subset live) |
 # | Expression | `cum` | lockstep pairing and multi-subject match separator (en `with`; contextual) |
 # | Expression | `fer` | carried-reduction initializer introducer (en `carry`; contextual) |
 # | Statement | `siste` | carried-reduction stop statement (en `stop`; contextual) |
@@ -2000,10 +2000,12 @@ qualified_ident := IDENTIFIER ('.' IDENTIFIER)*
 praefixum_expr := 'praefixum' block_stmt
 scriptum_expr  := 'scriptum' '(' STRING (',' expression)* ')'
 lege_expr      := 'lege' 'lineam'?
-# Single-source field-map execution awaits clif corpus verification. Multiple
-# sources, coordinates, and result conversion remain staged. `et` joins lockstep
-# sources and binders; comma heads are refused.
-@status planned
+# One concrete record or rebuildable accessible class source and one value
+# binder execute on clif. Pure bodies return each immediate field value with its
+# original type and label; the result retains the source type. Field order and
+# automatic descent are not promised. Multiple sources, coordinates, and result
+# conversion remain staged. `et` joins lockstep sources and binders; comma heads
+# are refused.
 mapa_expr := 'mapa' 'ex' equality ('et' equality)* apud_clause? ('sit' IDENTIFIER ('et' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
 # General shaped-source reduction. `via` is mandatory; the operator is one of
 # the ten locale-pack words below. Grouping is contextual.

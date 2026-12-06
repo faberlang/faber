@@ -1014,7 +1014,7 @@ NO_NEWLINE ::=
 | [`praefixum_expr`](#praefixum-expr) | #praefixum-expr | live |
 | [`scriptum_expr`](#scriptum-expr) | #scriptum-expr | live |
 | [`lege_expr`](#lege-expr) | #lege-expr | live |
-| [`mapa_expr`](#mapa-expr) | #mapa-expr | planned |
+| [`mapa_expr`](#mapa-expr) | #mapa-expr | live |
 | [`reducta_head`](#reducta-head) | #reducta-head | live |
 | [`reducta_expr`](#reducta-expr) | #reducta-expr | live |
 | [`reducta_op`](#reducta-op) | #reducta-op | live |
@@ -1178,7 +1178,7 @@ productions. It is not a second keyword authority.
 | Builtin | `dòng` | line |
 | Control | `thiết_bị` | device region modifier after `làm` (en `device`); contextual |
 | Declarations | `kích_thước` | size/index generic parameter |
-| Expression | `chiếu` | field map expression head (en `map`; contextual; semantics staged) |
+| Expression | `chiếu` | field map expression head (en `map`; contextual; single-source subset live) |
 | Expression | `lớn_nhất` | maximum reduction operator (en `max`) |
 | Testing | `đo_lường` | benchmark |
 | Expression | `nhỏ_nhất` | minimum reduction operator (en `min`) |

@@ -25,16 +25,11 @@ Latin (`itera`, `summa`, `dum`, `si`), so a Latin file must say
 spellings inside one file is always a defect. Any Latin sample needs
 `locale = "la"` to run as written.
 
-Ruled syntax, not yet implemented:
-
-| en spelling | Canonical (la) | Status |
-| --- | --- | --- |
-| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | Single-source record and rebuildable accessible class maps are lowered with pure field steps; clif execution awaits corpus verification. Multiple sources are `E1842`, missing or multiple binders `E1843`, `at`/`apud` `E1844`, and `→` `E1845`; comma heads are `E1837`. Other backends refuse field maps. |
-
 The en forms writers most often need (all probed against the built binary):
 
 | en spelling | Canonical (la) | Use |
 | --- | --- | --- |
+| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | On clif, map one concrete record or rebuildable accessible class with one value binder and a pure body. `return` supplies the current immediate field value; labels and field types, and the source result type, are preserved. No field order or automatic descent is promised. Multiple sources are `E1842`, missing or multiple binders `E1843`, `at`/`apud` `E1844`, and `→` `E1845`; comma heads are `E1837`. Other backends refuse field maps. |
 | `for from x` / `for ref m` / `for range a ‥ b step k` | `itera ex x` / `itera de m` / `itera ab a ‥ b per k` | iterate values / map keys / integer range |
 | `for exclusive 16 let j ↦ f32` | `itera ante 16 sit j ↦ f32` | convert each named binder using ordinary `↦` rules; stepping remains integer |
 | `for from a with b, exclusive n let x with y, i` | `itera ex a cum b, ante n sit x cum y, i` | comma-separated clauses are nested loops (leftmost outermost); `with`/`cum` joins lockstep sources and matching binders within one `from`/`ex` clause, while commas separate clauses and binder groups; each `range`/`ab` clause has one range and `ref`/`de` remains a single-source key loop; written binders open with `let`/`mut`, and the whole binder series may be omitted to discard values |

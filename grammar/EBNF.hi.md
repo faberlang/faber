@@ -1014,7 +1014,7 @@ NO_NEWLINE ::=
 | [`praefixum_expr`](#praefixum-expr) | #praefixum-expr | live |
 | [`scriptum_expr`](#scriptum-expr) | #scriptum-expr | live |
 | [`lege_expr`](#lege-expr) | #lege-expr | live |
-| [`mapa_expr`](#mapa-expr) | #mapa-expr | planned |
+| [`mapa_expr`](#mapa-expr) | #mapa-expr | live |
 | [`reducta_head`](#reducta-head) | #reducta-head | live |
 | [`reducta_expr`](#reducta-expr) | #reducta-expr | live |
 | [`reducta_op`](#reducta-op) | #reducta-op | live |
@@ -1178,7 +1178,7 @@ productions. It is not a second keyword authority.
 | Builtin | `पंक्ति` | line |
 | Control | `उपकरण` | device region modifier after `करो` (en `device`); contextual |
 | Declarations | `आकार` | size/index generic parameter |
-| Expression | `मैपो` | field map expression head (en `map`; contextual; semantics staged) |
+| Expression | `मैपो` | field map expression head (en `map`; contextual; single-source subset live) |
 | Expression | `अधिकतम` | maximum reduction operator (en `max`) |
 | Testing | `मापो` | benchmark |
 | Expression | `न्यूनतम` | minimum reduction operator (en `min`) |
