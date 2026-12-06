@@ -415,7 +415,13 @@ impl crate::FaberCodegen<'_> {
                 if let Some(operand) = radix_types::parse_explicit_policy(raw) {
                     writer.write(env.surface.keyword(TokenKind::Via));
                     writer.write(" ");
-                    writer.write(operand);
+                    if raw.starts_with(radix_types::RESOLVED_POLICY_MARKER)
+                        && let Some(symbol) = self.interner.lookup(operand)
+                    {
+                        writer.write(&self.scoped_policy_word(symbol, env.surface));
+                    } else {
+                        writer.write(operand);
+                    }
                     continue;
                 }
             }

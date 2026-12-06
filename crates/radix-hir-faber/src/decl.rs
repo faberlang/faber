@@ -1502,7 +1502,11 @@ impl super::FaberCodegen<'_> {
     }
 
     /// Listed policy domains canonicalize these built-in identities during lowering.
-    fn scoped_policy_word(&self, member: Symbol, surface: &impl KeywordSurface) -> String {
+    pub(crate) fn scoped_policy_word(
+        &self,
+        member: Symbol,
+        surface: &impl KeywordSurface,
+    ) -> String {
         let word = self.symbol_to_string(member);
         match radix_lexer::KeywordId::from_canonical_key(&word) {
             Some(

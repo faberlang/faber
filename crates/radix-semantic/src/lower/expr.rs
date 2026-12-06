@@ -3389,11 +3389,20 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
         // Type checking selects the intrinsic before installing this canonical carrier.
         if let Some(canonical) =
             super::policy_domain::canonical_builtin_policy_word(&operand, lowerer.locale_pack)
+                .or_else(|| {
+                    super::policy_domain::canonical_direction_policy_word(
+                        &operand,
+                        lowerer.locale_pack,
+                    )
+                })
         {
             lowerer.interner.intern(canonical);
             lowerer
                 .interner
                 .intern(&radix_types::spell_explicit_policy(canonical));
+            lowerer
+                .interner
+                .intern(&radix_types::spell_resolved_policy(canonical));
         }
         return call_policy_arg(lowerer, &operand);
     }

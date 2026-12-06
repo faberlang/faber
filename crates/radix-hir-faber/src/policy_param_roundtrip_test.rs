@@ -101,6 +101,10 @@ impl KeywordSurface for PolicyParamLocale {
                 "discerne" => "match",
                 "casu" => "case",
                 "ceterum" => "default",
+                "summa" => "sum",
+                "maxima" => "max",
+                "minima" => "min",
+                "factum" => "product",
                 _ => latin_key,
             }
         } else {

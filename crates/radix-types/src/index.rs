@@ -769,6 +769,15 @@ pub const EXPLICIT_SIZE_MARKER: &str = "magnitudo ";
 /// a type.
 pub const EXPLICIT_POLICY_MARKER: &str = "via ";
 
+/// Internal marker for a policy identity resolved after locale-sensitive admission.
+pub const RESOLVED_POLICY_MARKER: &str = "via \0";
+
+/// Mark a resolved policy identity for locale-independent source emission.
+#[must_use]
+pub fn spell_resolved_policy(operand: &str) -> String {
+    format!("{RESOLVED_POLICY_MARKER}{operand}")
+}
+
 /// Prefix an explicit policy operand for transport as a `Type::Param` name.
 #[must_use]
 pub fn spell_explicit_policy(operand: &str) -> String {
@@ -780,7 +789,9 @@ pub fn spell_explicit_policy(operand: &str) -> String {
 /// Returns `None` for an absent marker or empty operand.
 #[must_use]
 pub fn parse_explicit_policy(spelling: &str) -> Option<&str> {
-    let operand = spelling.strip_prefix(EXPLICIT_POLICY_MARKER)?;
+    let operand = spelling
+        .strip_prefix(RESOLVED_POLICY_MARKER)
+        .or_else(|| spelling.strip_prefix(EXPLICIT_POLICY_MARKER))?;
     (!operand.is_empty()).then_some(operand)
 }
 

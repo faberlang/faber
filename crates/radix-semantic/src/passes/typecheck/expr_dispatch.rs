@@ -113,7 +113,14 @@ impl TypeChecker<'_> {
                 // Nested calls each own their argument contracts; the id is
                 // the diagnostic anchor while the arguments are checked.
                 let ty = self.with_shape_call(expr.id, |tc| {
-                    tc.check_call(callee, type_args, args, expected)
+                    let result = tc.check_call(callee, type_args, args, expected);
+                    if tc.config.target == radix_target::Target::HirFaber
+                        && let HirExpressionKind::Path(def) = callee.kind
+                        && let Some(sig) = tc.callables.functions.get(&def).cloned()
+                    {
+                        tc.canonicalize_call_policy_args(&sig, type_args);
+                    }
+                    result
                 });
                 // A conversion-function route resolved while checking the
                 // callee or arguments is attached to the node here.

@@ -2923,6 +2923,58 @@ fn policy_param_reference_reemits() {
     let again = reemit_faber(&session, &en, path.to_str().unwrap(), &emitted);
     assert!(again.success(), "{:?}", again.diagnostics);
     assert_eq!(emitted, again.output.unwrap().code);
+    for locale in ["la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let target =
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).unwrap();
+        let converted = reemit_faber(&session, &target, path.to_str().unwrap(), body);
+        assert!(converted.success(), "{locale}: {:?}", converted.diagnostics);
+        let output = converted.output.unwrap().code;
+        let target_session = Session::new(
+            Config::default()
+                .with_target(Target::HirFaber)
+                .with_resolved_locale_pack(target),
+        );
+        let back = reemit_faber(&target_session, &en, path.to_str().unwrap(), &output);
+        assert!(back.success(), "{locale}: {:?}\n{output}", back.diagnostics);
+        let back = back.output.unwrap().code;
+        assert!(back.contains("tag<via sum>(1)"), "{locale}: {back}");
+        assert!(back.contains("forward<via max>(2)"), "{locale}: {back}");
+    }
+}
+
+#[test]
+fn named_policy_member_is_not_localized() {
+    let en = english_pack();
+    let la = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la")).unwrap();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(en.clone()),
+    );
+    let source = "enum Strategy { summa, other }\nfn tag<via V ∈ Strategy>(int x) → int { return x }\nmain { let int x ← tag<via summa>(1) }";
+    let out = reemit_faber(&session, &la, "named-policy.fab", source);
+    assert!(out.success(), "{:?}", out.diagnostics);
+    let latin = out.output.unwrap().code;
+    assert!(latin.contains("tag<via summa>(1)"), "{latin}");
+    let la_session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(la),
+    );
+    let back = reemit_faber(&la_session, &en, "named-policy.fab", &latin);
+    assert!(back.success(), "{:?}\n{latin}", back.diagnostics);
+    assert!(back.output.unwrap().code.contains("tag<via summa>(1)"));
+    let invalid = "fn tag<via V>(int x) → int { return x }\nmain { let int x ← tag<via summa>(1) }";
+    let refused = reemit_faber(&session, &en, "foreign-policy.fab", invalid);
+    assert!(!refused.success(), "foreign policy spelling must remain invalid");
+    assert!(
+        refused
+            .diagnostics
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E1146")),
+        "{:?}",
+        refused.diagnostics
+    );
 }
 
 #[test]

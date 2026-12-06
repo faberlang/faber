@@ -2452,6 +2452,45 @@ impl TypeChecker<'_> {
         })
     }
 
+    /// Retain the resolved identity of concrete policy arguments for source emission.
+    /// Named domains use literal enum member names and must not be localized.
+    pub(super) fn canonicalize_call_policy_args(&mut self, sig: &FuncSig, args: &mut [TypeId]) {
+        let mut params = sig
+            .type_params
+            .iter()
+            .filter(|p| p.sort == GenericParamSort::Policy);
+        for ty in args {
+            if self.explicit_policy_of(*ty).is_none() {
+                continue;
+            }
+            let Some(param) = params.next() else { break };
+            if param
+                .domain
+                .as_ref()
+                .is_some_and(|d| d.kind == radix_types::PolicyDomainKind::Named)
+            {
+                continue;
+            }
+            let Some(radix_types::GenericPolicyArg::Policy(sym)) =
+                self.explicit_policy_witness(*ty, param.domain.as_ref())
+            else {
+                continue;
+            };
+            let Some(interner) = self.interner else {
+                continue;
+            };
+            let word = interner.resolve(sym);
+            if crate::lower::policy_domain::canonical_builtin_policy_word(word, None).is_none()
+                && !crate::lower::policy_domain::is_canonical_direction_key(word)
+            {
+                continue;
+            }
+            if let Some(marked) = interner.lookup(&radix_types::spell_resolved_policy(word)) {
+                *ty = self.types.intern(Type::Param(marked));
+            }
+        }
+    }
+
     /// Bind the policy-marked partition to `via` descriptors in declaration order.
     ///
     /// Concrete and forwarded witnesses bind into `policy_vars` and
