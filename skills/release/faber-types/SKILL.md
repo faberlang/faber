@@ -1,0 +1,60 @@
+---
+name: faber-types
+description: "Construct types, match variants, and convert values."
+---
+
+# Types and dispatch
+
+Read `faber` first. Declarations are top-level; use a type slot on bindings.
+A class has per-instance `let` (write-once) and `mut` fields, and type-level
+`const` fields. Construct with `Person { name ← "Ada", age ← 3 }`;
+fields are public unless annotated otherwise. An inferred record can be
+constructed with `{ name ← "Ada" }`; an expected record type may provide its
+shape. An `enum` is a closed set of named values; a `union` can carry fields.
+Use `match` for closed enum/union sets, `match all` to require exhaustiveness,
+and `switch` for open values such as strings or numbers. Match is a statement,
+not a value expression. This complete union example uses generic payloads:
+
+```fab
+union Opt<T> {
+    Some {
+        T v
+    },
+    Nada
+}
+
+fn unwrap_or<T>(Opt<T> o, T d) → T {
+    match o {
+        case Some let v {
+            return v
+        }
+        case Nada {
+            return d
+        }
+    }
+}
+
+main {
+    let Opt<int> a ← variant Some { v = 4 } ∷ Opt<int>
+    let Opt<int> b ← variant Nada ∷ Opt<int>
+    print unwrap_or(a, 0)
+    print unwrap_or(b, 0)
+}
+```
+
+## Optional values
+
+`T ∪ none` is the type, `null` is the absent value in source. Test with
+`x ≢ null` to narrow; `x?.field` safely accesses and `x!.field` asserts
+presence. `x coalesce fallback` selects a fallback only for absence; it is
+not an error handler. Optional calls skip argument evaluation when absent.
+
+## Conversions
+
+`x ↦ T` converts to T; `let T n ↤ x` is conversion-directed assignment.
+Failable conversions need an error channel, `catch`, or `⊥ fallback`.
+Float-to-int conversion requires a policy such as `via floor` or `via trunc`;
+conversion and ordinary assignment are not implicit casts. Check the exact
+operation with `faber explain ↦` and `faber corpus search conversion`.
+For recoverable errors read `faber skill read faber-errors`.
+

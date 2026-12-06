@@ -39,6 +39,52 @@ help for supported options. Adapt a complete example and check your result.
 For idiomatic review, use `faber skill read canonical-faber`. The language
 reference and guides are also available at https://faberlang.dev/.
 
+## Core syntax
+
+Functions are declared at top level as `fn double(int n) → int { return n * 2 }`;
+parameters have types and `return` carries the value. `let` is write-once,
+`mut` permits assignment with `←`, and `const` uses `=`. Comments start on
+a new line with `#`; `//` is not a comment. Conditions use `if`, `elif`,
+`else`; `while`, `for from xs let x`, and `for exclusive n let i` loop.
+`"§"(value)` formats a value into text. This complete example walks a map
+and a list, collecting and sorting formatted rows:
+
+```fab
+main {
+    mut map<string, int> stock ← empty
+    stock["pear"] ← 3
+    stock["apple"] ← 5
+    stock["fig"] ← 1
+    mut list<string> rows ← empty
+
+    for from stock at [name] let count {
+        rows.append("§=§"(name, count))
+    }
+
+    rows.sort()
+    for from rows let row {
+        print row
+    }
+}
+```
+
+## Mainstream prior → Faber
+
+| Prior | Faber |
+| --- | --- |
+| `let x = 1` | `let _ x ← 1` (type slot required) |
+| `==`, `!=` | `≡`, `≢` |
+| `<`, `>`, `<=`, `>=` | `≺`, `≻`, `≼`, `≽` |
+| `&&`, `||`, `!` | `and`, `or`, `not` |
+| `condition ? a : b` | `condition ✓ a ✗ b` |
+| `// comment` | a separate line beginning `#` |
+| `a..b` | `a ‥ b` (exclusive) or `a … b` (inclusive) |
+| `T?`, `??` | `T ∪ none`, `coalesce` |
+
+Read `faber-types`, `faber-collections`, `faber-packages`, `faber-errors`,
+`faber-norma`, or `faber-kernels` with `faber skill read <name>` for the task
+at hand. `faber skill list` shows the installed menu.
+
 ## Working loop
 
 1. Search the embedded corpus for the construct you need, then inspect a
