@@ -1440,11 +1440,17 @@ pub fn use_package_compiler_with_locale(
 /// sibling code, so the imported reference would fail to link (`CODEGEN001` in
 /// C, `TS2307` in TypeScript). Emit and check keep the shared single-file route.
 ///
-/// The extra case uses the same source-reading import probe as `clif`: kernel and `norma:`
-/// imports alone do not widen the route, and probe failures do not become diagnostics here.
-/// Paths follow the shared predicate's current-directory policy; no directories or artifacts are
-/// created. Like the shared predicate, a true result does not prove target availability or input
-/// validity. This differs from semantic package detection, which admits `.fab` for any target.
+/// A `norma:` import widens the TypeScript build too: the package builder emits
+/// the provider module (`norma-fs.ts`, `norma-tensor.ts`, `norma-text.ts`) that
+/// the consumer's `./norma-*.js` specifier names, while the single-file route
+/// emits no provider and `tsc` fails `TS2307`.
+///
+/// The extra cases use the same source-reading import probe as `clif`: kernel
+/// imports alone do not widen the route, and probe failures do not become
+/// diagnostics here. Paths follow the shared predicate's current-directory
+/// policy; no directories or artifacts are created. Like the shared predicate,
+/// a true result does not prove target availability or input validity. This
+/// differs from semantic package detection, which admits `.fab` for any target.
 pub fn use_package_compiler_for_build(
     target: Target,
     path: &std::path::Path,
@@ -1464,7 +1470,9 @@ pub fn use_package_compiler_for_build_with_locale(
     }
     matches!(target, Target::HirC | Target::HirTypeScript)
         && path.extension().is_some_and(|ext| ext == "fab")
-        && super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
+        && (super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
+            || (target == Target::HirTypeScript
+                && super::manifestless_file_declares_norma_import_with_locale(path, locale)))
 }
 
 /// Emit-specific routing that preserves the direct compiler lane for one import-free `.fab` input.

@@ -341,6 +341,42 @@ fn an_import_declaring_entry_file_is_package_shaped_for_a_ts_build() {
 }
 
 #[test]
+fn a_norma_importing_file_is_package_shaped_for_a_ts_build() {
+    // The ts package builder emits the provider module the consumer's
+    // `./norma-fs.js` specifier names; the single-file emit route leaves it
+    // unresolved and tsc reports TS2307.
+    let dir = test_temp_dir("ts-build-routing-norma");
+    let importa = dir.path().join("importa.fab");
+    fs::write(
+        &importa,
+        "import from \"norma:fs\" let charta\n\nmain {\n    print charta.temp_dir()\n}\n",
+    )
+    .expect("write norma import");
+
+    assert!(super::use_package_compiler_for_build(
+        Target::HirTypeScript,
+        &importa,
+        false,
+    ));
+    // Emit keeps the single-file lane, and the widening is TypeScript only.
+    assert!(!super::use_package_compiler(
+        Target::HirTypeScript,
+        &importa,
+        false,
+    ));
+    assert!(!super::use_package_compiler_for_build(
+        Target::HirGo,
+        &importa,
+        false,
+    ));
+    assert!(!super::use_package_compiler_for_build(
+        Target::HirC,
+        &importa,
+        false,
+    ));
+}
+
+#[test]
 fn a_local_package_alias_entry_is_package_shaped_for_a_ts_build() {
     // The la frontmatter selects the la reader pack, so the routing probe must
     // match `importa ex "./lib"` there too: this is the corpus case whose
