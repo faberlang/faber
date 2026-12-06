@@ -249,8 +249,8 @@ impl super::FaberCodegen<'_> {
     /// Selective imports use the existing flat object-pattern shape; ordinary imports emit one
     /// module binding per source binding. Private imports omit an explicit `sit` when the binding
     /// equals the parser's path-derived default, while public imports retain it as the named
-    /// re-export surface. The caller handles annotations; each emitted declaration
-    /// ends with a newline. A target-native import writes its retained target word after
+    /// re-export surface and target-native imports require it explicitly. The caller handles
+    /// annotations; each emitted declaration ends with a newline. A target-native import writes its retained target word after
     /// `importa` and before the path (`importa_sugar` arm 2); compiling targets
     /// refuse mismatches upstream via `radix-semantic::passes::import_target`.
     fn write_import_item(
@@ -313,7 +313,8 @@ impl super::FaberCodegen<'_> {
                     .iter()
                     .all(|item| item.alias.unwrap_or(item.name) == local)
             {
-                if import.visibility == radix_syntax::Visibility::Public
+                if import.target.is_some()
+                    || import.visibility == radix_syntax::Visibility::Public
                     || default_name.as_deref() != Some(self.interner.resolve(local))
                 {
                     writer.write(" ");
@@ -331,7 +332,8 @@ impl super::FaberCodegen<'_> {
                 write_head(writer);
             }
             let local = item.alias.unwrap_or(item.name);
-            if import.visibility == radix_syntax::Visibility::Public
+            if import.target.is_some()
+                || import.visibility == radix_syntax::Visibility::Public
                 || default_name.as_deref() != Some(self.interner.resolve(local))
             {
                 writer.write(" ");
@@ -1448,7 +1450,7 @@ impl super::FaberCodegen<'_> {
                             if index > 0 {
                                 writer.write(", ");
                             }
-                            writer.write(&self.symbol_to_string(*member));
+                            writer.write(&self.scoped_policy_word(*member, surface));
                         }
                         writer.write("]");
                     }
@@ -1464,7 +1466,11 @@ impl super::FaberCodegen<'_> {
                         writer.write(&value.to_string());
                     }
                     SemanticGenericParamDefault::PolicyName(member) => {
-                        writer.write(&self.symbol_to_string(*member));
+                        if matches!(param.domain, Some(HirTypeParamDomain::Members(_))) {
+                            writer.write(&self.scoped_policy_word(*member, surface));
+                        } else {
+                            writer.write(&self.symbol_to_string(*member));
+                        }
                     }
                     SemanticGenericParamDefault::Policy(radix_types::GenericPolicyArg::Policy(
                         member,
@@ -1485,6 +1491,24 @@ impl super::FaberCodegen<'_> {
             }
         }
         writer.write(">");
+    }
+
+    /// Listed policy domains canonicalize these built-in identities during lowering.
+    fn scoped_policy_word(&self, member: Symbol, surface: &impl KeywordSurface) -> String {
+        let word = self.symbol_to_string(member);
+        match radix_lexer::KeywordId::from_canonical_key(&word) {
+            Some(
+                id @ (radix_lexer::KeywordId::Summa
+                | radix_lexer::KeywordId::Factum
+                | radix_lexer::KeywordId::Maxima
+                | radix_lexer::KeywordId::Minima
+                | radix_lexer::KeywordId::Ascendens
+                | radix_lexer::KeywordId::Descendens
+                | radix_lexer::KeywordId::Inferior
+                | radix_lexer::KeywordId::Superior),
+            ) => surface.contextual_keyword(id).to_owned(),
+            _ => word,
+        }
     }
 
     /// Append a resolved contract reference in an `implet` clause.

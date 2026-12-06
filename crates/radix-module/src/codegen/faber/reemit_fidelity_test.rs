@@ -2792,3 +2792,84 @@ fn bits_param_converts_and_returns() {
         assert!(back.success(), "{locale} return: {:?}", back.diagnostics);
     }
 }
+
+#[test]
+fn thai_cli_reference_converts_and_returns() {
+    let en = english_pack();
+    let thai = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("th-TH")).unwrap();
+    let en_session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(en.clone()),
+    );
+    let thai_session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(thai.clone()),
+    );
+    for path in [
+        "annotation/cli/cli.fab",
+        "annotation/cli/cli-braced.fab",
+        "annotation/optio/optio-braced.fab",
+        "keyword/operandus/operandus.fab",
+        "keyword/optio/optio.fab",
+        "keyword/ubique/ubique.fab",
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference")
+            .join(path);
+        let source = fs::read_to_string(&path).unwrap();
+        let body = crate::driver::split_frontmatter(&source).unwrap().body;
+        let out = reemit_faber(&en_session, &thai, path.to_str().unwrap(), body);
+        assert!(out.success(), "{} outbound: {:?}", path.display(), out.diagnostics);
+        let back = reemit_faber(&thai_session, &en, path.to_str().unwrap(), &out.output.unwrap().code);
+        assert!(back.success(), "{} return: {:?}", path.display(), back.diagnostics);
+    }
+}
+
+#[test]
+fn python_target_import_reemits_with_required_bindings() {
+    let pack = english_pack();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(pack.clone()),
+    );
+    for path in [
+        "concept/python-import-forced/python-import-forced.fab",
+        "concept/python-import-nullable/python-import-nullable.fab",
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference")
+            .join(path);
+        let source = fs::read_to_string(&path).unwrap();
+        let body = crate::driver::split_frontmatter(&source).unwrap().body;
+        let result = reemit_faber(&session, &pack, path.to_str().unwrap(), body);
+        assert!(result.success(), "{}: {:?}", path.display(), result.diagnostics);
+        let emitted = result.output.unwrap().code;
+        let again = reemit_faber(&session, &pack, path.to_str().unwrap(), &emitted);
+        assert!(again.success(), "{}: {:?}", path.display(), again.diagnostics);
+        assert_eq!(emitted, again.output.unwrap().code);
+    }
+}
+
+#[test]
+fn policy_param_reference_reemits() {
+    let en = english_pack();
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/concept/policy-param/policy-param.fab");
+    let source = fs::read_to_string(&path).unwrap();
+    let body = crate::driver::split_frontmatter(&source).unwrap().body;
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(en.clone()),
+    );
+    let out = reemit_faber(&session, &en, path.to_str().unwrap(), body);
+    assert!(out.success(), "{:?}", out.diagnostics);
+    let emitted = out.output.unwrap().code;
+    assert!(emitted.contains("[sum, max] = sum"), "{emitted}");
+    let again = reemit_faber(&session, &en, path.to_str().unwrap(), &emitted);
+    assert!(again.success(), "{:?}", again.diagnostics);
+    assert_eq!(emitted, again.output.unwrap().code);
+}

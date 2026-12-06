@@ -4949,7 +4949,11 @@ impl Parser {
             .or_else(|| lookup_foreign_annotation_field_surface(source))
         {
             let expected = self.keyword_surface(id);
-            if expected != source {
+            // Identifier symbols are NFKC-normalized by the lexer; pack spellings
+            // retain their original bytes (notably Thai sara am).
+            let mut interner = radix_lexer::Interner::new();
+            let normalized = interner.intern(&expected);
+            if interner.resolve(normalized) != source {
                 return Err(ParseError::from_id(
                     DiagnosticId::WrongLocaleAnnotationField,
                     ParseErrorKind::AnnotationInvalid,
