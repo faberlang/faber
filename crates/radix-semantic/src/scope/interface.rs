@@ -565,6 +565,7 @@ impl Resolver {
                     ctx,
                     imported,
                     strukt,
+                    member,
                     &projected,
                     same_package,
                     skipped,
@@ -591,6 +592,7 @@ impl Resolver {
         ctx: &mut InterfaceInstallContext<'_>,
         imported: &mut ImportedFileInterface,
         strukt: &InterfaceStructExport,
+        member: &str,
         projected: &ProjectedTopLevelMember,
         same_package: bool,
         skipped: &mut Vec<FileInterfaceSkippedExport>,
@@ -629,6 +631,32 @@ impl Resolver {
             }
         }
         if let Some(def_id) = struct_def {
+            use crate::file_interface::InterfaceAssocSizeSupply as Portable;
+            use crate::scope::{AssocSizeSupply, AssocSizeSupplyRow};
+            let supplies = ctx.interface.assoc_size_supplies.get(member).map(|rows| {
+                rows.iter()
+                    .map(|row| AssocSizeSupplyRow {
+                        name: ctx.interner.intern(&row.name),
+                        supply: match &row.supply {
+                            Portable::Literal(value) => AssocSizeSupply::Literal(*value),
+                            Portable::ParamRef(name) => {
+                                AssocSizeSupply::ParamRef(ctx.interner.intern(name))
+                            }
+                        },
+                        span: radix_lexer::Span::default(),
+                    })
+                    .collect::<Vec<_>>()
+            });
+            match self.assoc_size_supplies.entry(def_id) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(supplies);
+                }
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    if entry.get() != &supplies {
+                        entry.insert(None);
+                    }
+                }
+            }
             self.register_imported_generic_param_descriptors(
                 def_id,
                 &strukt.params,

@@ -790,3 +790,71 @@ fn imported_callable_discipline_uses_signature_flags() {
         None
     );
 }
+
+#[test]
+fn assoc_size_import_availability_and_conflicts() {
+    use crate::file_interface::{
+        InterfaceAssocSizeSupply as Supply, InterfaceAssocSizeSupplyRow as Row,
+    };
+    let make = |rows: Option<Vec<Row>>| {
+        let mut iface = FileInterface::new();
+        iface.identity = Some(module_identity("same"));
+        iface.insert(FileExport {
+            name: "Item".into(),
+            kind: FileExportKind::Struct(InterfaceStructExport {
+                is_json: false,
+                implements: vec![],
+                name: "Item".into(),
+                params: vec![],
+                fields: vec![],
+                methods: vec![],
+                annotation_contract: None,
+            }),
+        });
+        if let Some(rows) = rows {
+            iface.assoc_size_supplies.insert("Item".into(), rows);
+        }
+        iface
+    };
+    let literal = vec![Row {
+        name: "N".into(),
+        supply: Supply::Literal(4),
+    }];
+    for (a, b, expected) in [
+        (Some(vec![]), Some(vec![]), Some(vec![])),
+        (None, None, None),
+        (Some(literal.clone()), None, None),
+        (Some(literal.clone()), Some(vec![]), None),
+        (
+            Some(literal.clone()),
+            Some(literal.clone()),
+            Some(literal.clone()),
+        ),
+    ] {
+        let mut resolver = Resolver::new();
+        let mut interner = Interner::new();
+        interner.intern("consumer-only");
+        let mut types = TypeTable::new();
+        resolver
+            .set_file_interfaces_from_snapshots(
+                &BTreeMap::from([("a".into(), make(a)), ("b".into(), make(b))]),
+                &mut interner,
+                &mut types,
+            )
+            .unwrap();
+        let a = interner.intern("a");
+        let b = interner.intern("b");
+        let member = interner.intern("Item");
+        let id = resolver.namespace_file_struct_def(a, member).unwrap();
+        assert_eq!(resolver.namespace_file_struct_def(b, member), Some(id));
+        assert_eq!(
+            resolver.snapshot_assoc_size_supplies(id, &interner),
+            expected
+        );
+        #[cfg(feature = "hir-fhir")]
+        {
+            let restored = Resolver::from_snapshot(resolver.to_snapshot());
+            assert_eq!(restored.snapshot_assoc_size_supplies(id, &interner), None);
+        }
+    }
+}

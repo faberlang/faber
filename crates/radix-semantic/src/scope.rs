@@ -1053,8 +1053,9 @@ pub struct Resolver {
     lexical: LexicalScopes,
     /// Definition metadata outlives the scope walk and need not have a lexical binding.
     symbols: FxHashMap<DefId, Symbol>,
-    /// Checked associated-size supplies, keyed by their owning definition.
-    assoc_size_supplies: FxHashMap<DefId, Vec<AssocSizeSupplyRow>>,
+    /// Checked supplies keyed by owner. Missing local owners are known empty; an
+    /// imported owner with unavailable or conflicting metadata is stored as None.
+    assoc_size_supplies: FxHashMap<DefId, Option<Vec<AssocSizeSupplyRow>>>,
     /// Disjoint user and builtin definition ID counters.
     ids: DefIdAllocator,
     /// Registered compiler-owned builtins (`forma`, frame nominals, `trapped`, GPU intrinsics).
@@ -1086,16 +1087,59 @@ pub struct Resolver {
 }
 
 impl Resolver {
-    /// Return the checked supply rows for one owner, in declaration order.
-    pub(crate) fn assoc_size_supplies(&self, owner: DefId) -> &[AssocSizeSupplyRow] {
-        self.assoc_size_supplies
-            .get(&owner)
-            .map_or(&[], Vec::as_slice)
+    /// Return checked supply rows, or None for unavailable imported metadata.
+    pub(crate) fn assoc_size_supplies(&self, owner: DefId) -> Option<&[AssocSizeSupplyRow]> {
+        match self.assoc_size_supplies.get(&owner) {
+            Some(rows) => rows.as_deref(),
+            None => Some(&[]),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forget_imported_contract_params(&mut self, owner: DefId) {
+        self.imported_interfaces.contract_type_params.remove(&owner);
+    }
+
+    /// Snapshot checked rows using portable names, preserving unavailable metadata.
+    pub fn snapshot_assoc_size_supplies(
+        &self,
+        owner: DefId,
+        interner: &radix_lexer::Interner,
+    ) -> Option<Vec<crate::file_interface::InterfaceAssocSizeSupplyRow>> {
+        use crate::file_interface::{
+            InterfaceAssocSizeSupply as Portable, InterfaceAssocSizeSupplyRow,
+        };
+        self.assoc_size_supplies(owner).map(|rows| {
+            rows.iter()
+                .map(|row| InterfaceAssocSizeSupplyRow {
+                    name: interner.resolve(row.name).to_owned(),
+                    supply: match row.supply {
+                        AssocSizeSupply::Literal(value) => Portable::Literal(value),
+                        AssocSizeSupply::ParamRef(name) => {
+                            Portable::ParamRef(interner.resolve(name).to_owned())
+                        }
+                    },
+                })
+                .collect()
+        })
+    }
+
+    /// Whether a field is a checked forwarded associated size.
+    pub fn is_forwarded_assoc_size(&self, owner: DefId, name: LexSymbol) -> bool {
+        self.assoc_size_supplies(owner).is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row.name == name && matches!(row.supply, AssocSizeSupply::ParamRef(_)))
+        })
     }
 
     /// Append a checked row for an owner without conflating it with fields.
     pub(crate) fn record_assoc_size_supply(&mut self, owner: DefId, row: AssocSizeSupplyRow) {
-        self.assoc_size_supplies.entry(owner).or_default().push(row);
+        self.assoc_size_supplies
+            .entry(owner)
+            .or_insert_with(|| Some(Vec::new()))
+            .as_mut()
+            .expect("local owner supplies available")
+            .push(row);
     }
 
     /// Build a resolver with one empty global frame and independent definition counters.
@@ -3135,6 +3179,15 @@ impl Resolver {
         let mut resolver = Self::new();
         resolver.namespaces.exports = namespace_exports;
         resolver.namespaces.used = used_namespaces;
+        // Emission snapshots do not carry supplies. Restored imports must not
+        // become authoritative empty lists when they are snapshotted again.
+        for interface in file_interfaces.values() {
+            for export in interface.exports.values() {
+                if let ImportedFileExport::Struct(strukt) = export {
+                    resolver.assoc_size_supplies.insert(strukt.def_id, None);
+                }
+            }
+        }
         resolver.imported_interfaces.file_interfaces = file_interfaces;
         resolver.imported_nominals = imported_nominals;
         resolver.declarations.conversion_rows = conversion_rows;

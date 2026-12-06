@@ -1200,14 +1200,14 @@ impl<'a> TypeChecker<'a> {
     /// no-op. This is metadata registration, not validation of an imported implementation.
     pub fn collect_imported_file_interfaces(&mut self) {
         for (def_id, methods) in self.resolver.imported_file_interface_surfaces() {
-            // Interface shells carry contract parameters even at arity zero;
-            // other nominal type exports may also have empty surfaces. Keep
-            // accepting nonempty legacy surfaces without parameter metadata.
+            // Interface shells normally carry contract parameters even at arity zero;
+            // size requirements and nonempty legacy surfaces also identify contracts.
             if methods.is_empty()
                 && self
                     .resolver
                     .imported_contract_type_params(def_id)
                     .is_none()
+                && self.resolver.imported_contract_sizes(def_id).is_none()
             {
                 continue;
             }

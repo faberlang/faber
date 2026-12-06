@@ -172,12 +172,17 @@ fn assoc_size_reexport_requirements_are_checked_in_package_analysis() {
     fs::write(lib_root.join("faber.toml"), LIB_MANIFEST).unwrap();
     fs::write(
         src.join("shape.fab"),
-        "@ public\ninterface Shape { const size N }\n@ public\ninterface Empty { }\n",
+        "@ public\ninterface Shape { const size N }\n@ public\ninterface Empty { }\n@ public\nclass Boxed<size D> { const size N = D }\n@ public\nclass Fixed { const size N = 9 }\n",
     )
     .unwrap();
     fs::write(
         src.join("facade.fab"),
         "import from \"lib10:shape\" public let shape\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("outer.fab"),
+        "import from \"lib10:facade\" public let facade\n",
     )
     .unwrap();
     let resolver = LibraryResolver::new(dir.join("libhome"));
@@ -198,6 +203,45 @@ fn assoc_size_reexport_requirements_are_checked_in_package_analysis() {
     assert_eq!(
         exported.assoc_size_requirements.get("shape.Empty"),
         Some(&vec![])
+    );
+    assert_eq!(
+        exported.assoc_size_supplies.get("shape.Boxed"),
+        Some(&vec![
+            radix_module::file_interface::InterfaceAssocSizeSupplyRow {
+                name: "N".into(),
+                supply: radix_module::file_interface::InterfaceAssocSizeSupply::ParamRef(
+                    "D".into()
+                )
+            }
+        ])
+    );
+    assert_eq!(
+        exported.assoc_size_supplies.get("shape.Fixed"),
+        Some(&vec![
+            radix_module::file_interface::InterfaceAssocSizeSupplyRow {
+                name: "N".into(),
+                supply: radix_module::file_interface::InterfaceAssocSizeSupply::Literal(9),
+            }
+        ])
+    );
+    let outer = crate::LibraryImportBinding {
+        binding: "outer".to_owned(),
+        selective: false,
+        visibility: radix_module::syntax::Visibility::Private,
+        import_span: radix_module::lexer::Span::default(),
+        module: resolver.resolve("lib10:outer").unwrap().unwrap(),
+    };
+    let exported = library_cached_file_interface(&outer, &resolver, &mut cache).unwrap();
+    assert_eq!(
+        exported.assoc_size_supplies.get("facade.shape.Boxed"),
+        Some(&vec![
+            radix_module::file_interface::InterfaceAssocSizeSupplyRow {
+                name: "N".into(),
+                supply: radix_module::file_interface::InterfaceAssocSizeSupply::ParamRef(
+                    "D".into()
+                ),
+            }
+        ])
     );
     let app = dir.join("app");
     fs::create_dir_all(&app).unwrap();
@@ -235,5 +279,96 @@ fn assoc_size_relative_import_corpus_analysis() {
         ) {
             panic!("{name}: {diags:?}");
         }
+    }
+}
+
+#[test]
+fn assoc_size_reexport_preserves_missing_and_empty_supply_metadata() {
+    let dir = crate::test_support::test_temp_dir("assoc-size-availability-reexport");
+    let root = dir.join("libhome/lib10");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(root.join("faber.toml"), LIB_MANIFEST).unwrap();
+    fs::write(src.join("shape.fab"), "@ public\nclass Boxed { }\n").unwrap();
+    fs::write(src.join("other.fab"), "@ public\nclass Boxed { }\n").unwrap();
+    fs::write(
+        src.join("facade.fab"),
+        "import from \"lib10:shape\" public let shape\nimport from \"lib10:other\" let other\n",
+    )
+    .unwrap();
+    let resolver = LibraryResolver::new(dir.join("libhome"));
+    let binding = |module: &str| crate::LibraryImportBinding {
+        binding: module.into(),
+        selective: false,
+        visibility: radix_module::syntax::Visibility::Private,
+        import_span: radix_module::lexer::Span::default(),
+        module: resolver
+            .resolve(&format!("lib10:{module}"))
+            .unwrap()
+            .unwrap(),
+    };
+    for state in ["empty", "missing", "conflicting"] {
+        let mut cache = LibraryInterfaceCache::default()
+            .with_locale_loader(crate::test_support::test_locale_pack);
+        let child = binding("shape");
+        library_cached_file_interface(&child, &resolver, &mut cache).unwrap();
+        let other = binding("other");
+        library_cached_file_interface(&other, &resolver, &mut cache).unwrap();
+        let key = library_identity_key(&library_identity(&child.module));
+        let snapshot = cache
+            .entries
+            .get_mut(&key)
+            .unwrap()
+            .file_interface
+            .as_mut()
+            .unwrap();
+        if state == "conflicting" {
+            let mut conflicting = snapshot.clone();
+            conflicting.assoc_size_supplies.insert(
+                "Boxed".into(),
+                vec![radix_module::file_interface::InterfaceAssocSizeSupplyRow {
+                    name: "N".into(),
+                    supply: radix_module::file_interface::InterfaceAssocSizeSupply::Literal(1),
+                }],
+            );
+            let other_key = library_identity_key(&library_identity(&other.module));
+            cache.entries.get_mut(&other_key).unwrap().file_interface = Some(conflicting);
+        }
+        if state == "missing" {
+            cache
+                .entries
+                .get_mut(&key)
+                .unwrap()
+                .file_interface
+                .as_mut()
+                .unwrap()
+                .assoc_size_supplies
+                .remove("Boxed");
+        }
+        let exported =
+            library_cached_file_interface(&binding("facade"), &resolver, &mut cache).unwrap();
+        assert_eq!(
+            exported.assoc_size_supplies.get("shape.Boxed"),
+            (state == "empty").then_some(&vec![])
+        );
+        let mut downstream = radix_module::semantic::Resolver::new();
+        let mut interner = radix_module::lexer::Interner::new();
+        let mut types = radix_module::semantic::TypeTable::new();
+        downstream
+            .set_file_interfaces_from_snapshots(
+                &std::collections::BTreeMap::from([("facade".into(), exported)]),
+                &mut interner,
+                &mut types,
+            )
+            .unwrap();
+        let namespace = interner.intern("facade");
+        let member = interner.intern("shape.Boxed");
+        let owner = downstream
+            .namespace_file_struct_def(namespace, member)
+            .unwrap();
+        assert_eq!(
+            downstream.snapshot_assoc_size_supplies(owner, &interner),
+            (state == "empty").then_some(vec![])
+        );
     }
 }

@@ -3018,6 +3018,35 @@ fn file_interface_for_program_with_access_markers(
         if let Some(dep) = deprecation_from_annotations(&stmt.annotations, interner) {
             interface.deprecated.insert(export.name.clone(), dep);
         }
+        if let StmtKind::Class(decl) = &stmt.kind {
+            use crate::file_interface::{InterfaceAssocSizeSupply, InterfaceAssocSizeSupplyRow};
+            let rows = decl
+                .members
+                .iter()
+                .filter_map(|member| {
+                    let ClassMemberKind::ConstSize { name, init: Some(init) } = &member.kind else {
+                        return None;
+                    };
+                    let supply = match &init.kind {
+                        crate::syntax::ExprKind::Literal(crate::syntax::Literal::Int(value)) => {
+                            InterfaceAssocSizeSupply::Literal(*value)
+                        }
+                        crate::syntax::ExprKind::Ident(ident)
+                            if decl.type_params.iter().any(|param| {
+                                param.kind == crate::syntax::GenericParamKind::Size && param.name.name == ident.name
+                            }) =>
+                        {
+                            InterfaceAssocSizeSupply::ParamRef(interner.resolve(ident.name).to_owned())
+                        }
+                        _ => return None,
+                    };
+                    Some(InterfaceAssocSizeSupplyRow { name: interner.resolve(name.name).to_owned(), supply })
+                })
+                .collect();
+            interface
+                .assoc_size_supplies
+                .insert(export.name.clone(), rows);
+        }
         if let StmtKind::Interface(decl) = &stmt.kind {
             interface.assoc_size_requirements.insert(
                 export.name.clone(),

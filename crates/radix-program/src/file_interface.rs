@@ -643,6 +643,14 @@ fn insert_file_export_items(
                 );
             }
         }
+        if matches!(&item.kind, HirItemKind::Struct(_)) {
+            if let Some(rows) = analysis
+                .resolver
+                .snapshot_assoc_size_supplies(item.def_id, &analysis.interner)
+            {
+                interface.assoc_size_supplies.insert(name.clone(), rows);
+            }
+        }
         if let HirItemKind::Interface(decl) = &item.kind {
             interface.assoc_size_requirements.insert(
                 name.clone(),
@@ -920,6 +928,11 @@ fn snapshot_struct(
     let fields = strukt
         .fields
         .iter()
+        .filter(|field| {
+            !analysis
+                .resolver
+                .is_forwarded_assoc_size(def_id, field.name)
+        })
         .map(|field| {
             Ok(InterfaceStructField {
                 name: analysis.interner.resolve(field.name).to_owned(),

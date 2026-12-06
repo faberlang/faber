@@ -1473,3 +1473,107 @@ fn assoc_size_hir_exports_preserve_requirements() {
         Some(&vec![])
     );
 }
+
+#[test]
+fn assoc_size_analyzed_supplier_round_trip_with_defaults() {
+    use radix_module::file_interface::{
+        InterfaceAssocSizeSupply as Supply, InterfaceAssocSizeSupplyRow as Row,
+    };
+    let analysis = analyze(
+        "@ publica\ngenus Capsa<magnitudo D> { fixum magnitudo N = D varia numerus x = 7 }\n@ publica\ngenus Lapis { fixum magnitudo N = 4 }",
+    );
+    let interface = extract_file_interface_with_identity(
+        &analysis,
+        &["Capsa".into(), "Lapis".into()],
+        "test.fab",
+        None,
+    )
+    .expect("forwarded supply must export");
+    let expected = [
+        vec![Row {
+            name: "N".into(),
+            supply: Supply::ParamRef("D".into()),
+        }],
+        vec![Row {
+            name: "N".into(),
+            supply: Supply::Literal(4),
+        }],
+    ];
+    for (name, rows) in ["Capsa", "Lapis"].into_iter().zip(&expected) {
+        assert_eq!(interface.assoc_size_supplies.get(name), Some(rows));
+    }
+    let FileExportKind::Struct(capsa) = &interface.exports["Capsa"].kind else {
+        panic!("struct")
+    };
+    assert!(
+        capsa
+            .fields
+            .iter()
+            .any(|field| field.name == "x" && field.default.is_some())
+    );
+    let consumer = analyze_source(
+        &Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_target(radix_module::codegen::Target::HirRust),
+        ),
+        "consumer.fab",
+        "importa ex \"model:types\" model",
+        AnalyzeRequest {
+            cli_program: None,
+            contract: ModuleImportContract {
+                file_interfaces: BTreeMap::from([("model".to_owned(), interface.clone())]),
+                ..ModuleImportContract::default()
+            },
+        },
+    )
+    .expect("consumer imports supplier");
+    let mut consumer_interner = consumer.interner.clone();
+    let namespace = consumer_interner.intern("model");
+    for (name, rows) in ["Capsa", "Lapis"].into_iter().zip(&expected) {
+        let member = consumer_interner.intern(name);
+        let owner = consumer
+            .resolver
+            .namespace_file_struct_def(namespace, member)
+            .expect("consumer owner");
+        assert_eq!(
+            consumer
+                .resolver
+                .snapshot_assoc_size_supplies(owner, &consumer_interner)
+                .as_ref(),
+            Some(rows)
+        );
+        if name == "Capsa" {
+            let structs = consumer.resolver.imported_file_structs();
+            let fields = &structs.iter().find(|entry| entry.0 == owner).unwrap().1;
+            assert!(
+                fields
+                    .iter()
+                    .any(|field| consumer_interner.resolve(field.name) == "x"
+                        && field.init.is_some())
+            );
+        }
+    }
+    let mut resolver = radix_module::semantic::Resolver::new();
+    let mut interner = radix_module::lexer::Interner::new();
+    interner.intern("consumer-only");
+    let mut types = radix_module::semantic::TypeTable::new();
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("lib".into(), interface.clone())]),
+            &mut interner,
+            &mut types,
+        )
+        .unwrap();
+    let namespace = interner.intern("lib");
+    for (name, rows) in ["Capsa", "Lapis"].into_iter().zip(expected) {
+        let member = interner.intern(name);
+        let owner = resolver
+            .namespace_file_struct_def(namespace, member)
+            .expect("imported owner");
+        assert_eq!(
+            resolver.snapshot_assoc_size_supplies(owner, &interner),
+            Some(rows)
+        );
+    }
+}

@@ -2152,6 +2152,7 @@ fn imported_constant_text_payloads_are_interned_raw() {
             unavailable: BTreeMap::new(),
             routes: BTreeMap::new(),
             assoc_size_requirements: Default::default(),
+            assoc_size_supplies: Default::default(),
             field_walk_templates: Default::default(),
             air_callables: Default::default(),
             comparable_type_params: Default::default(),
@@ -2208,12 +2209,15 @@ fn assoc_size_supply_rows_are_scoped_to_owner_and_survive_clone() {
         span: Span::new(3, 4),
     };
     let mut resolver = Resolver::new();
-    assert!(resolver.assoc_size_supplies(owner).is_empty());
+    assert!(resolver.assoc_size_supplies(owner).unwrap().is_empty());
     resolver.record_assoc_size_supply(owner, literal);
     resolver.record_assoc_size_supply(other, forwarded);
     resolver.record_assoc_size_supply(owner, forwarded);
     let cloned = resolver.clone();
-    assert_eq!(cloned.assoc_size_supplies(owner), &[literal, forwarded]);
-    assert_eq!(cloned.assoc_size_supplies(other), &[forwarded]);
-    assert!(cloned.assoc_size_supplies(DefId(102)).is_empty());
+    assert_eq!(
+        cloned.assoc_size_supplies(owner),
+        Some(&[literal, forwarded][..])
+    );
+    assert_eq!(cloned.assoc_size_supplies(other), Some(&[forwarded][..]));
+    assert!(cloned.assoc_size_supplies(DefId(102)).unwrap().is_empty());
 }

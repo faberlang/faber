@@ -271,7 +271,11 @@ fn assoc_size_supply_rows_accept_literal_and_forwarded_forms() {
                 _ => None,
             })
             .expect("genus item");
-        let rows = result.result.resolver.assoc_size_supplies(def_id);
+        let rows = result
+            .result
+            .resolver
+            .assoc_size_supplies(def_id)
+            .expect("local supplies available");
         assert_eq!(rows.len(), 1, "one row per supply: {source}");
         assert_eq!(result.interner.resolve(rows[0].name), "N");
         match rows[0].supply {
@@ -315,7 +319,11 @@ fn assoc_size_owner_param_resolution_forwards_the_supply() {
                 _ => None,
             })
             .expect("genus item");
-        let rows = result.result.resolver.assoc_size_supplies(def_id);
+        let rows = result
+            .result
+            .resolver
+            .assoc_size_supplies(def_id)
+            .expect("local supplies available");
         assert_eq!(rows.len(), 1, "one row per supply: {source}");
         assert_eq!(
             result.interner.resolve(rows[0].name),

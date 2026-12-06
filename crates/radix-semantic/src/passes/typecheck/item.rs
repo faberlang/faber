@@ -70,8 +70,10 @@ impl TypeChecker<'_> {
         let has_forwarded_supply = self.access_state.member_owner.is_some_and(|owner| {
             self.resolver
                 .assoc_size_supplies(owner)
-                .iter()
-                .any(|row| matches!(row.supply, crate::scope::AssocSizeSupply::ParamRef(_)))
+                .is_some_and(|rows| {
+                    rows.iter()
+                        .any(|row| matches!(row.supply, crate::scope::AssocSizeSupply::ParamRef(_)))
+                })
         });
         if has_forwarded_supply {
             shape_type_params.extend(
@@ -372,11 +374,10 @@ impl TypeChecker<'_> {
                                     .compile_time();
                                 // Only checked associated-size supplies may use the
                                 // owner's size parameters in an initializer.
-                                let checked_supply = tc
-                                    .resolver
-                                    .assoc_size_supplies(item.def_id)
-                                    .iter()
-                                    .any(|row| row.name == field.name);
+                                let checked_supply =
+                                    tc.resolver.assoc_size_supplies(item.def_id).is_some_and(
+                                        |rows| rows.iter().any(|row| row.name == field.name),
+                                    );
                                 let saved = (!checked_supply)
                                     .then(|| std::mem::take(&mut tc.fn_scope.size_params));
                                 let init_ty = tc.check_store_expr(init, field.ty, site);

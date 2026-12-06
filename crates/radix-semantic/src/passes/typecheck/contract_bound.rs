@@ -257,7 +257,7 @@ impl TypeChecker<'_> {
                 .unwrap_or_default();
             let supplies = self.resolver.assoc_size_supplies(def_id);
             for name in sizes {
-                let supplied = supplies.iter().any(|row| row.name == name);
+                let supplied = supplies.is_some_and(|rows| rows.iter().any(|row| row.name == name));
                 if !supplied {
                     let size = self.interner.map_or_else(
                         || "?".to_owned(),

@@ -5902,3 +5902,66 @@ fn portable_hir_preparation_installs_product_target_bindings() {
     .unwrap();
     assert_eq!(loaded.hir, original.hir);
 }
+
+#[test]
+fn assoc_size_syntax_supplier_round_trip() {
+    use crate::file_interface::{InterfaceAssocSizeSupply as Supply, InterfaceAssocSizeSupplyRow as Row};
+    let (program, producer) = super::parse_program_for_namespace_exports("provider.fab", "@ publica\ngenus Capsa<magnitudo D> { fixum magnitudo N = D }\n@ publica\ngenus Lapis { fixum magnitudo N = 4 }", Some(&la_locale_pack())).unwrap();
+    let interface = super::file_interface_for_program(&program, &producer, None);
+    let expected = [
+        vec![Row { name: "N".into(), supply: Supply::ParamRef("D".into()) }],
+        vec![Row { name: "N".into(), supply: Supply::Literal(4) }],
+    ];
+    for (name, rows) in ["Capsa", "Lapis"].into_iter().zip(&expected) {
+        assert_eq!(interface.assoc_size_supplies.get(name), Some(rows));
+    }
+    let mut resolver = crate::semantic::Resolver::new();
+    let mut interner = crate::lexer::Interner::new();
+    interner.intern("consumer-only");
+    let mut types = crate::semantic::TypeTable::new();
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &std::collections::BTreeMap::from([("lib".into(), interface)]),
+            &mut interner,
+            &mut types,
+        )
+        .unwrap();
+    let namespace = interner.intern("lib");
+    for (name, rows) in ["Capsa", "Lapis"].into_iter().zip(expected) {
+        let member = interner.intern(name);
+        let owner = resolver
+            .namespace_file_struct_def(namespace, member)
+            .expect("imported owner");
+        assert_eq!(resolver.snapshot_assoc_size_supplies(owner, &interner), Some(rows));
+    }
+}
+
+#[test]
+fn assoc_size_two_module_conformance_reports_all_names() {
+    let (_temp, root) = temp_dir("assoc-size-conformance");
+    fs::write(root.join("provider.fab"), "@ public\ninterface Shape { const size N }\n").unwrap();
+    let consumer = root.join("consumer.fab");
+    let session = crate::driver::Session::new(english_config());
+    for (field, ok) in [("const size N = 4", true), ("", false)] {
+        let source =
+            format!("import from \"./provider\" let {{ Shape }}\nclass Boxed implements Shape {{ {field} }}\n");
+        fs::write(&consumer, &source).unwrap();
+        let result = super::analyze_prepared_program_path(&session, &consumer, &source);
+        if ok {
+            assert!(result.is_ok(), "{:?}", result.err());
+        } else {
+            let errors = result.err().expect("missing size must fail");
+            let diag = errors
+                .iter()
+                .find(|d| d.diagnostic_id == Some(DiagnosticId::ImplementsMissingAssocSize))
+                .expect("E0894");
+            for (key, value) in [("genus", "Boxed"), ("contract", "Shape"), ("size", "N")] {
+                assert!(
+                    diag.args
+                        .contains(&crate::diagnostics::DiagnosticArg::new(key, value)),
+                    "{diag:?}"
+                );
+            }
+        }
+    }
+}

@@ -1851,6 +1851,23 @@ fn install_library_file_interface(
                     .assoc_size_requirements
                     .insert(reexport.name.clone(), sizes.clone());
             }
+            let supplies = analysis
+                .interner
+                .lookup(&child.binding)
+                .zip(analysis.interner.lookup(member))
+                .and_then(|(namespace, name)| {
+                    analysis.resolver.namespace_file_struct_def(namespace, name)
+                })
+                .and_then(|owner| {
+                    analysis
+                        .resolver
+                        .snapshot_assoc_size_supplies(owner, &analysis.interner)
+                });
+            if let Some(supplies) = supplies {
+                file_interface
+                    .assoc_size_supplies
+                    .insert(reexport.name.clone(), supplies);
+            }
             file_interface.insert(reexport);
         }
     }

@@ -69,6 +69,8 @@ pub struct FileInterface {
     /// Associated-size requirements for interface exports. A missing key means
     /// metadata is unavailable; an empty row is a known-empty contract.
     pub assoc_size_requirements: BTreeMap<String, Vec<String>>,
+    /// Checked associated-size supplies; a missing key denotes unavailable metadata.
+    pub assoc_size_supplies: BTreeMap<String, Vec<InterfaceAssocSizeSupplyRow>>,
     /// Exported generic functions flagged `field_walk_template`, keyed by export name.
     ///
     /// `Some(template)` carries the portable HIR body for per-concrete-type instantiation at
@@ -100,6 +102,24 @@ pub struct FileInterface {
     /// Exported type members (fields, methods, enum/union variants) marked `@ faber deprecated`,
     /// keyed by `(owner_type_name, member_name)`.
     pub deprecated_members: BTreeMap<(String, String), InterfaceDeprecation>,
+}
+
+/// Portable checked associated-size value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub enum InterfaceAssocSizeSupply {
+    /// Natural literal.
+    Literal(u64),
+    /// Name of an owner size parameter.
+    ParamRef(String),
+}
+
+/// Portable checked supply row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InterfaceAssocSizeSupplyRow {
+    /// Associated member name.
+    pub name: String,
+    /// Checked value.
+    pub supply: InterfaceAssocSizeSupply,
 }
 
 impl FileInterface {

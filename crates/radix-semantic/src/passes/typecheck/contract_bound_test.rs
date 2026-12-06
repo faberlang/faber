@@ -450,3 +450,48 @@ fn assoc_size_imported_requirements_check_supply_and_known_empty() {
         }
     }
 }
+
+#[test]
+fn assoc_size_methodless_import_without_parameter_metadata_is_installed() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceNominalExport,
+    };
+    use crate::{Resolver, TypeTable};
+    use radix_lexer::Interner;
+    use radix_target::Target;
+    use std::collections::BTreeMap;
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "Forma".into(),
+        kind: FileExportKind::Interface(InterfaceNominalExport {
+            name: "Forma".into(),
+            params: vec![],
+            methods: vec![],
+            variants: vec![],
+            shared_fields: vec![],
+            radix_contract: None,
+        }),
+    });
+    interface
+        .assoc_size_requirements
+        .insert("Forma".into(), vec!["N".into()]);
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("lib".into(), interface)]),
+            &mut interner,
+            &mut types,
+        )
+        .unwrap();
+    let id = resolver.imported_file_interface_surfaces()[0].0;
+    resolver.forget_imported_contract_params(id);
+    assert!(resolver.imported_contract_type_params(id).is_none());
+    let n = interner.intern("N");
+    let mut checker =
+        super::TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    checker.collect_imported_file_interfaces();
+    assert!(checker.contracts.interfaces.contains_key(&id));
+    assert_eq!(checker.contracts.interface_sizes.get(&id), Some(&vec![n]));
+}
