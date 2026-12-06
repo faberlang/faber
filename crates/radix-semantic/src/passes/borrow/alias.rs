@@ -1018,12 +1018,87 @@ impl BorrowChecker<'_> {
             .element_read_root_def_id(expr)
             .or_else(|| Self::root_def_id(expr))
         else {
+            let before = self.errors.len();
             self.check_expr(expr);
+            if self.errors.len() == before
+                && kind == BorrowKind::Shared
+                && expr.ty.is_some_and(|ty| self.types.is_bounded_buffer(ty))
+                && let Some(places) = self
+                    .regions
+                    .and_then(|facts| facts.bounded_places(expr, true))
+                    .or_else(|| super::super::borrow_region::bounded_ref_known_places(expr))
+            {
+                // A selected place or borrowed result has no syntactic root.
+                // Lend each possible origin for the remaining arguments and
+                // call. Unknown alternatives do not get a new lifetime here.
+                let mut backing = Vec::new();
+                for (view, path) in &places {
+                    self.extend_bounded_argument_origins(*view, path, expr.span, &mut backing);
+                }
+                let mut seen = FxHashSet::default();
+                for place in places.into_iter().chain(backing) {
+                    if seen.insert(place.clone()) {
+                        self.borrow_arg_places(&place, kind, expr.span);
+                        if self.errors.len() != before {
+                            break;
+                        }
+                    }
+                }
+            }
             return;
         };
         self.check_projection_inputs(expr);
         let names = self.collect_arg_storage_names(expr, root, element_storage);
         self.borrow_arg_root_and_aliases(expr, root, names, kind);
+    }
+
+    /// Reborrow a view's backing store past the view expression's own last use.
+    fn extend_bounded_argument_origins(
+        &self,
+        view: DefId,
+        path: &[Symbol],
+        argument: radix_lexer::Span,
+        places: &mut Vec<PlaceKey>,
+    ) {
+        let Some(roots) = self.body.aliases.bounded_view_roots.get(&view) else {
+            return;
+        };
+        let mut roots: Vec<_> = roots.iter().copied().filter(|root| *root != view).collect();
+        roots.sort_unstable_by_key(|root| root.0);
+        for root in roots {
+            let before = places.len();
+            // Region uses distinguish two successive borrows of different
+            // fields of one root. Only carry the borrow that reached this use.
+            if let Some(facts) = self.regions {
+                for region in facts
+                    .regions_for(view)
+                    .filter(|region| region.source == root)
+                {
+                    if region.last_uses.iter().any(|usage| {
+                        argument.start <= usage.span.start && usage.span.end <= argument.end
+                    }) {
+                        let mut backing = region.source_path.clone();
+                        backing.extend_from_slice(path);
+                        places.push((root, backing));
+                    }
+                }
+            }
+            if places.len() != before {
+                continue;
+            }
+            if let Some(state) = self.body.ledger.get(root) {
+                for borrow in &state.region_borrows {
+                    if borrow.borrower == view {
+                        let mut backing = borrow.source_path.clone();
+                        backing.extend_from_slice(path);
+                        places.push((root, backing));
+                    }
+                }
+            }
+            if places.len() == before {
+                places.push((root, Vec::new()));
+            }
+        }
     }
 
     /// Borrow a field-path-aware argument place and every storage place reachable from it.

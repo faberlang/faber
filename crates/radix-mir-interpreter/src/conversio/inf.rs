@@ -203,10 +203,13 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     "runner_inf_to_list_b8_conversio_carried_a_non_integer_value".to_owned(),
                 ));
             };
-            return Ok(Value::Bytes(match endian {
-                EndianHint::Be => exact.to_bytes_be(),
-                EndianHint::Le => exact.to_bytes_le(),
-            }));
+            return Ok(Value::Bytes(
+                match endian {
+                    EndianHint::Be => exact.to_bytes_be(),
+                    EndianHint::Le => exact.to_bytes_le(),
+                }
+                .into(),
+            ));
         }
         // Tensor encoding must use its element width and layout, not scalar byte conversion.
         if let Value::Tensor(tensor) = &value {

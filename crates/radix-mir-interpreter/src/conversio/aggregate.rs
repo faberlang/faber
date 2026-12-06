@@ -271,7 +271,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         if let Value::Bytes(bytes) = value {
-            return self.convert_octeti_to_lista_u8(bytes, element, recovery, span);
+            return self.convert_octeti_to_lista_u8(&bytes, element, recovery, span);
         }
         if let Value::Conversation(sermo) = value {
             // Observe the terminal before extracting items: a producer failure must not expose
@@ -492,7 +492,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Other element types take whole-list recovery; an empty byte buffer still checks the type.
     fn convert_octeti_to_lista_u8(
         &mut self,
-        bytes: Vec<u8>,
+        bytes: &[u8],
         element: radix_types::TypeId,
         recovery: Option<&MirOperand>,
         span: Span,
@@ -505,7 +505,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         Ok(Value::Array(Rc::new(RefCell::new(
             bytes
-                .into_iter()
+                .iter()
+                .copied()
                 .map(|byte| Value::Int(i64::from(byte)))
                 .collect(),
         ))))
@@ -1861,7 +1862,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Some(Value::Str(String::new().into()))
             }
             Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
-                Some(Value::Bytes(Vec::new()))
+                Some(Value::Bytes(Vec::new().into()))
             }
             Type::Array(element) => {
                 if let Some(format) = self.packed_complex_element_format(*element)

@@ -210,7 +210,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 return self.materialize_sermo_textus(sermo, recovery, span);
             }
             Value::Bytes(bytes) => {
-                return self.decode_textus_octeti(bytes, recovery, span);
+                return self.decode_textus_octeti(Rc::unwrap_or_clone(bytes), recovery, span);
             }
             Value::Array(items) => {
                 // `octeti` is semantically bidirectionally assignable with
@@ -415,7 +415,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Err(error) => Err(error),
             },
             Value::Bytes(bytes) => {
-                self.convert_octeti_endian_numerus(bytes, params, width, recovery, span)
+                self.convert_octeti_endian_numerus(&bytes, params, width, recovery, span)
             }
             other => Err(super::internal_with_legacy_issue(
                 span,
@@ -611,7 +611,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Missing hints are internal errors; unsupported widths and length mismatches use recovery.
     fn convert_octeti_endian_numerus(
         &mut self,
-        bytes: Vec<u8>,
+        bytes: &[u8],
         params: &[Symbol],
         width: NumericWidth,
         recovery: Option<&MirOperand>,
@@ -641,40 +641,40 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         match (width, endian) {
             (NumericWidth::I16, EndianHint::Be) => Ok(Value::Int(i64::from(i16::from_be_bytes(
-                octeti_array(&bytes),
+                octeti_array(bytes),
             )))),
             (NumericWidth::I16, EndianHint::Le) => Ok(Value::Int(i64::from(i16::from_le_bytes(
-                octeti_array(&bytes),
+                octeti_array(bytes),
             )))),
             (NumericWidth::I32, EndianHint::Be) => Ok(Value::Int(i64::from(i32::from_be_bytes(
-                octeti_array(&bytes),
+                octeti_array(bytes),
             )))),
             (NumericWidth::I32, EndianHint::Le) => Ok(Value::Int(i64::from(i32::from_le_bytes(
-                octeti_array(&bytes),
+                octeti_array(bytes),
             )))),
             (NumericWidth::I64, EndianHint::Be) => {
-                Ok(Value::Int(i64::from_be_bytes(octeti_array(&bytes))))
+                Ok(Value::Int(i64::from_be_bytes(octeti_array(bytes))))
             }
             (NumericWidth::I64, EndianHint::Le) => {
-                Ok(Value::Int(i64::from_le_bytes(octeti_array(&bytes))))
+                Ok(Value::Int(i64::from_le_bytes(octeti_array(bytes))))
             }
             (NumericWidth::U16, EndianHint::Be) => Ok(Value::UInt(u64::from(u16::from_be_bytes(
-                octeti_array(&bytes),
+                octeti_array(bytes),
             )))),
             (NumericWidth::U16, EndianHint::Le) => Ok(Value::UInt(u64::from(u16::from_le_bytes(
-                octeti_array(&bytes),
+                octeti_array(bytes),
             )))),
             (NumericWidth::U32, EndianHint::Be) => Ok(Value::UInt(u64::from(u32::from_be_bytes(
-                octeti_array(&bytes),
+                octeti_array(bytes),
             )))),
             (NumericWidth::U32, EndianHint::Le) => Ok(Value::UInt(u64::from(u32::from_le_bytes(
-                octeti_array(&bytes),
+                octeti_array(bytes),
             )))),
             (NumericWidth::U64, EndianHint::Be) => {
-                Ok(Value::UInt(u64::from_be_bytes(octeti_array(&bytes))))
+                Ok(Value::UInt(u64::from_be_bytes(octeti_array(bytes))))
             }
             (NumericWidth::U64, EndianHint::Le) => {
-                Ok(Value::UInt(u64::from_le_bytes(octeti_array(&bytes))))
+                Ok(Value::UInt(u64::from_le_bytes(octeti_array(bytes))))
             }
             _ => self.recover_or_fail(recovery, span, trap_text::BYTES_ENDIAN_WIDTH_UNSUPPORTED),
         }
@@ -1202,7 +1202,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Bytes(bytes) => {
                 if self.endian_hint(params).is_some() {
                     return self
-                        .convert_octeti_endian_fractus(bytes, params, width, recovery, span);
+                        .convert_octeti_endian_fractus(&bytes, params, width, recovery, span);
                 }
                 return Err(super::internal_with_legacy_issue(
                     span,
@@ -1299,7 +1299,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// NaN and infinity bit patterns are accepted as bare float results.
     fn convert_octeti_endian_fractus(
         &mut self,
-        bytes: Vec<u8>,
+        bytes: &[u8],
         params: &[Symbol],
         width: NumericWidth,
         recovery: Option<&MirOperand>,
@@ -1328,16 +1328,16 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         match (width, endian) {
             (NumericWidth::F32, EndianHint::Be) => Ok(Value::Float(f64::from(f32::from_be_bytes(
-                octeti_array(&bytes),
+                octeti_array(bytes),
             )))),
             (NumericWidth::F32, EndianHint::Le) => Ok(Value::Float(f64::from(f32::from_le_bytes(
-                octeti_array(&bytes),
+                octeti_array(bytes),
             )))),
             (NumericWidth::F64, EndianHint::Be) => {
-                Ok(Value::Float(f64::from_be_bytes(octeti_array(&bytes))))
+                Ok(Value::Float(f64::from_be_bytes(octeti_array(bytes))))
             }
             (NumericWidth::F64, EndianHint::Le) => {
-                Ok(Value::Float(f64::from_le_bytes(octeti_array(&bytes))))
+                Ok(Value::Float(f64::from_le_bytes(octeti_array(bytes))))
             }
             _ => self.recover_or_fail(recovery, span, trap_text::BYTES_ENDIAN_WIDTH_UNSUPPORTED),
         }
@@ -1420,7 +1420,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Bool(false))
     }
 
-    /// Encode text as UTF-8, preserve an owned byte vector, or gather byte-valued array elements.
+    /// Encode text as UTF-8, preserve byte backing, or gather byte-valued array elements.
     ///
     /// Array entries must be signed/unsigned integers in `0..=255`; their patterns are not masked.
     /// An empty input produces empty bytes. The source array is borrowed but not mutated.
@@ -1430,7 +1430,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Unbounded integer and tensor byte encodings are routed by `convert_to_octeti_from` instead.
     pub(crate) fn convert_to_octeti(&self, value: Value, span: Span) -> Result<Value, RunnerError> {
         Ok(match value {
-            Value::Str(text) => Value::Bytes(text.as_bytes().to_vec()),
+            Value::Str(text) => Value::Bytes(text.as_bytes().to_vec().into()),
             Value::Bytes(bytes) => Value::Bytes(bytes),
             Value::Array(items) => {
                 let bytes = items
@@ -1448,7 +1448,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                             "list to list<b8> conversion requires byte-valued integer elements",
                         )
                     })?;
-                Value::Bytes(bytes)
+                Value::Bytes(bytes.into())
             }
             other => {
                 return Err(super::internal_with_legacy_issue(
@@ -1492,7 +1492,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             };
             return Ok(Value::Array(Rc::new(RefCell::new(
                 bytes
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .map(|byte| Value::Int(i64::from(byte)))
                     .collect(),
             ))));
@@ -2098,7 +2099,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         let capacity = usize::try_from(*capacity).unwrap_or(usize::MAX);
         let bytes = match value {
             Value::Bytes(bytes) => bytes,
-            Value::Array(items) => bytes_of_list(&items.borrow(), span)?,
+            Value::Array(items) => bytes_of_list(&items.borrow(), span)?.into(),
             other => {
                 return Err(super::internal_with_legacy_issue(
                     span,
@@ -2152,7 +2153,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
             Value::Bytes(bytes) => {
                 if bytes.is_ascii() {
-                    String::from_utf8(bytes)
+                    String::from_utf8(Rc::unwrap_or_clone(bytes))
                         .map(|text| Value::Str(text.into()))
                         .map_err(|_| RunnerError::internal(span, "ascii bytes failed UTF-8 decode"))
                 } else {

@@ -5,7 +5,9 @@
     feature = "mir-sexp",
     feature = "hir-ts",
     feature = "hir-go",
-    feature = "hir-python"
+    feature = "hir-python",
+    feature = "hir-swift",
+    feature = "hir-c"
 ))]
 
 use radix_module::{Output, Target, program::compile_cli_source};
@@ -16,11 +18,19 @@ const RETURNED: &str = include_str!("../../../corpus/behavior/ref-bounded-view-r
 fn emit(fixture: &str, target: Target) -> String {
     let (_, rest) = fixture.split_once("+++ faber\n").unwrap();
     let (source, _) = rest.split_once("\n+++ text stdout\n").unwrap();
+    emit_source(source, target)
+}
+
+fn emit_source(source: &str, target: Target) -> String {
     let result = compile_cli_source("bounded-view.fab", source, target);
     match result.output {
         Some(Output::TypeScript(output)) => output.code,
         Some(Output::Go(output)) => output.code,
         Some(Output::Python(output)) => output.code,
+        #[cfg(feature = "hir-swift")]
+        Some(Output::Swift(output)) => output.code,
+        #[cfg(feature = "hir-c")]
+        Some(Output::C(output)) => output.code,
         #[cfg(feature = "mir-wasm")]
         Some(Output::WasmText(output)) => output.code,
         #[cfg(feature = "mir-sexp")]
@@ -126,4 +136,104 @@ fn sexp_shares_bounded_list_values() {
 fn sexp_bounded_result_does_not_alias_its_two_sources_to_each_other() {
     let fixture = include_str!("../../../corpus/behavior/ref-bounded-view-receiver-en/main.fab");
     assert_emits(fixture, Target::MirSexp, &["(set! l2 t3)", "(set! l3 t4)"]);
+}
+
+// An admitted row must forward the named source through the bind, parameter
+// and result. Targets that do not lower a carrier are not storage evidence.
+#[test]
+fn bounded_ref_carrier_variants_forward_the_original_storage() {
+    let targets = [
+        #[cfg(feature = "hir-ts")]
+        Target::HirTypeScript,
+        #[cfg(feature = "hir-go")]
+        Target::HirGo,
+        #[cfg(feature = "hir-python")]
+        Target::HirPython,
+        #[cfg(feature = "hir-swift")]
+        Target::HirSwift,
+        #[cfg(feature = "hir-c")]
+        Target::HirC,
+        #[cfg(feature = "mir-wasm")]
+        Target::MirWasm,
+        #[cfg(feature = "mir-sexp")]
+        Target::MirSexp,
+    ];
+    for (ty, init, ts_ty, swift_ty, c_ty) in [
+        (
+            "list<int, size 0 ‥ 4>",
+            "[1, 2]",
+            "Array<number | bigint>",
+            Some("[Int]"),
+            Some("faber_list_i64 *"),
+        ),
+        (
+            "list<b8, size 4>",
+            "|01 02| ↦ list<b8, size 4>",
+            "Array<number>",
+            None,
+            Some("faber_list_b8 *"),
+        ),
+        ("string[8]", "\"hello\"", "string", None, Some("const char *")),
+        ("ascii[8]", "'hello'", "string", Some("[UInt8]"), Some("const char *")),
+        ("queue<int, size 4>", "empty", "Array<number | bigint>", Some("[Int]"), None),
+        ("stack<int, size 4>", "empty", "Array<number | bigint>", Some("[Int]"), None),
+    ] {
+        let source = format!(
+            "fn borrow(ref {ty} a) → ref {ty} {{ return a }}\nmain {{\n let {ty} a ← {init}\n ref {ty} b ← a\n ref {ty} c ← borrow(b)\n print c.length()\n}}"
+        );
+        let temp = if ty.starts_with("list<b8") { "t2" } else { "t1" };
+        let queue_or_stack = ty.starts_with("queue<") || ty.starts_with("stack<");
+        for target in targets {
+            let expected = match target {
+                Target::HirTypeScript => [
+                    "return p_a;".to_owned(),
+                    format!("let l_b: {ts_ty} = l_a;"),
+                    format!("let l_c: {ts_ty} = borrow(l_b);"),
+                ]
+                .to_vec(),
+                Target::HirGo => ["return p_a", "l_b := l_a", "l_c := borrow(l_b)"]
+                    .map(str::to_owned)
+                    .to_vec(),
+                Target::HirPython if !queue_or_stack => ["return p_a", "l_b = l_a", "l_c = borrow(l_b)"]
+                    .map(str::to_owned)
+                    .to_vec(),
+                Target::HirSwift => {
+                    let Some(ty) = swift_ty else { continue };
+                    vec![
+                        "return p_a".to_owned(),
+                        format!("var l_b: {ty} = l_a"),
+                        format!("var l_c: {ty} = borrow(a: l_b)"),
+                    ]
+                }
+                Target::HirC => {
+                    let Some(ty) = c_ty else { continue };
+                    vec![
+                        "return p_a;".to_owned(),
+                        format!("{ty}l_b = l_a;"),
+                        format!("{ty}l_c = f_borrow(l_b);"),
+                    ]
+                }
+                Target::MirWasm if !queue_or_stack => vec![
+                    "(return (local.get $l0))".to_owned(),
+                    "(local.set $l1 (local.get $l0))".to_owned(),
+                    format!("(local.set ${temp} (call $borrow (local.get $l1)))"),
+                    format!("(local.set $l2 (local.get ${temp}))"),
+                ],
+                Target::MirSexp => vec![
+                    "(faber-return l0)".to_owned(),
+                    "(set! l1 l0)".to_owned(),
+                    format!("(set! {temp} (u_borrow l1))"),
+                    format!("(set! l2 {temp})"),
+                ],
+                _ => continue,
+            };
+            let code = emit_source(&source, target);
+            for line in expected {
+                assert!(
+                    code.lines().any(|actual| actual.trim() == line),
+                    "{target:?} {ty}: missing {line}:\n{code}"
+                );
+            }
+        }
+    }
 }

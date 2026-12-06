@@ -2767,3 +2767,74 @@ fn bounded_view_cannot_outlive_a_caught_value() {
     ));
     assert!(found.is_empty(), "{found:?}");
 }
+
+#[test]
+fn a_bounded_ref_argument_lends_all_possible_sources_until_the_call_finishes() {
+    let program = "fn lend(ref list<int, [4]> xs) → ref list<int, [4]> { return xs }
+fn inspect(ref list<int, [4]> view, mut list<int, [4]> xs) → void {
+ xs[0] ← 8
+ print view[0]
+}
+fn take(ref list<int, [4]> view, own list<int, [4]> xs) → void {
+ print view[0]
+ print xs[0]
+}
+main {
+ mut list<int, [4]> a ← [1]
+ mut list<int, [4]> b ← [2]
+ mut list<int, [4]> c ← [3]
+";
+    for (views, view, roots) in [
+        ("", "true ✓ a ✗ b", &["a", "b"][..]),
+        ("", "true ✓ lend(a) ✗ lend(b)", &["a", "b"]),
+        (
+            " ref list<int, [4]> va ← a\n ref list<int, [4]> vb ← b\n",
+            "true ✓ va ✗ vb",
+            &["a", "b"],
+        ),
+        (" ref list<int, [4]> va ← a\n", "va", &["a"]),
+    ] {
+        let program = format!("{program}{views}");
+        for root in roots {
+            let live = format!("{program} inspect({view}, mut {root})\n}}");
+            assert_eq!(
+                error_diagnostics(&live),
+                [("SEM052", Some(DiagnosticId::MutableBorrowConflict))],
+                "{live}"
+            );
+            let moved = format!("{program} take({view}, own {root})\n}}");
+            assert_eq!(
+                error_diagnostics(&moved),
+                [("SEM053", Some(DiagnosticId::CannotMoveWhileBorrowed))],
+                "{moved}"
+            );
+        }
+        let released = format!("{program} inspect({view}, mut c)\n a[0] ← 4\n b[0] ← 5\n}}");
+        assert!(error_diagnostics(&released).is_empty(), "{released}");
+    }
+}
+
+#[test]
+fn reborrowed_argument_uses_the_repointed_field_not_its_previous_field() {
+    let source = "class Holder {
+ mut list<int, [4]> items
+ mut list<int, [4]> spare
+}
+fn inspect(ref list<int, [4]> view, mut list<int, [4]> xs) → void {
+ xs[0] ← 8
+ print view[0]
+}
+main {
+ mut Holder holder ← Holder { items = [1], spare = [2] }
+ let list<int, [4]> other ← [3]
+ ref list<int, [4]> alternate ← other
+ ref list<int, [4]> view ← holder.items
+ view ← holder.spare
+ inspect(true ✓ view ✗ alternate, mut holder.items)
+}";
+    assert_eq!(error_diagnostics(source), []);
+    assert_eq!(
+        error_diagnostics(&source.replace("mut holder.items)", "mut holder.spare)")),
+        [("SEM052", Some(DiagnosticId::MutableBorrowConflict))],
+    );
+}

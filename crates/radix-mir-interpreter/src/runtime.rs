@@ -828,9 +828,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             )
                             .with_fault_identity(&Trap::BoundedCollectionPushAtCapacity));
                         }
-                        bytes.push(byte_from_value(&item, span)?);
-                        // bytes owns its bytes, so place receivers need write-back for mutation to
-                        // persist.
+                        let byte = byte_from_value(&item, span)?;
+                        Rc::make_mut(&mut bytes).push(byte);
+                        // A write gets independent backing if the old value is still held.
+                        // A place receiver must be updated to refer to the new value.
                         if let MirOperand::Place(place) = receiver_operand {
                             self.write_place(place, Value::Bytes(bytes), span)?;
                             Ok(Value::Unit)
