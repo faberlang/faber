@@ -82,10 +82,10 @@ main {
         return 10 - k
     }
     print reduce via max from 0 ‥ 2 let k {
-        return k ≡ 0 ✓ NaN ✗ 1.0
+        return when k ≡ 0 then NaN else 1.0
     }
     print reduce via min from 0 ‥ 2 let k {
-        return k ≡ 0 ✓ NaN ✗ 1.0
+        return when k ≡ 0 then NaN else 1.0
     }
     print reduce via max from n ‥ n let k {
         return k

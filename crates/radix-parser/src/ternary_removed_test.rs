@@ -1,16 +1,15 @@
 //! Clean-break contract for the removed ternary spellings (DECISIONS D4.7).
 //!
-//! `c ? a : b` and `c sic a secus b` (en `yields … else`) were removed in
-//! favour of `c ✓ a ✗ b`. Each old spelling reports a named migration
-//! diagnostic pointing at `✓ ✗`, not a generic parse error. The retired `sic`
-//! stays a reserved control-flow word that carries this diagnostic; `?` keeps
-//! its optional-chain forms.
+//! `c ? a : b` and `c sic a secus b` (en `yields … else`) report migration
+//! diagnostics recommending the localized prefix form, not generic parse
+//! errors. The retired `sic` is an identifier outside the old conditional
+//! shape, and `?` keeps its optional-chain forms.
 
 use crate::test_support::parse_ok_la;
 
-/// Pins the migration diagnostic by structure: error kind, code-bearing issue
-/// key and the exact arg list, never prose.
-fn assert_sic_migration_args(source: &str) {
+/// Pins the migration diagnostic by structure: kind, typed identity, span
+/// and exact interpolation arguments, never prose.
+fn assert_sic_migration(source: &str) {
     let result = crate::test_support::parse_program_la(source);
     let error = result
         .errors
@@ -26,17 +25,17 @@ fn assert_sic_migration_args(source: &str) {
         });
     assert_eq!(error.kind, crate::ParseErrorKind::ExpressionInvalid);
     assert_eq!(
-        error.args.len(),
-        1,
-        "issue is the only arg: {:?}",
-        error.args
+        &source[error.span.start as usize..error.span.end as usize],
+        "sic"
     );
+    // The typed ID selects the localized row without a legacy `issue` arg.
+    assert!(error.args.is_empty(), "unexpected args: {:?}", error.args);
 }
 
 #[test]
-fn sic_migration_diagnostic_keeps_kind_issue_and_args() {
-    assert_sic_migration_args("sit _ v ← c sic 1 secus 2");
-    assert_sic_migration_args("sit _ v ← a ∧ b sic 1 secus 2");
+fn sic_migration_diagnostic_keeps_kind_identity_and_span() {
+    assert_sic_migration("sit _ v ← c sic 1 secus 2");
+    assert_sic_migration("sit _ v ← a ∧ b sic 1 secus 2");
 }
 
 #[test]

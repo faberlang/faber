@@ -800,6 +800,7 @@ tree_sitter_missing = []
 # | Declarations | `sit` | write-once local |
 # | Declarations | `sponte` | optional declaration slot |
 # | Declarations | `typus` | type alias |
+# | Control | `ubi` | contextual value conditional (en `when`) |
 # | Declarations | `varia` | mutable binding |
 # | Declarations | `visibilitas` | visibility field |
 # | Genus | `implet` | implements |
@@ -1772,9 +1773,11 @@ value_marker := 'own' | 'copy'
 assignment := transfer ('←' ('copy'? assignment | await_rhs) | ('↤' | '↞') (assignment | await_rhs) via_clause? inline_default?)?
 inc_dec_stmt := place ('↑' | '↓')
 place      := call_expr  (* semantic analysis requires an assignable target *)
-# `c ✓ a ✗ b` is the one value conditional (D4.5), one level only (D4.6): a
-# `✓ ✗` inside the condition or either branch is rejected (`conditional_nested`).
-ternary    := aut_expr ('✓' expression '✗' aut_expr)?
+# `ubi` is contextual; an ordinary call remains legal. The prefix form is canonical.
+# The glyph alternative is temporary input compatibility. Either spelling nested
+# in the condition or either arm is rejected (`conditional_nested`, D4.6).
+ternary    := 'ubi' aut_expr 'ergo' expression 'secus' ternary
+            | aut_expr ('✓' expression '✗' ternary)?
 aut_expr         := et_expr (('aut') et_expr)*
 et_expr        := equality (('et') equality)*
 equality   := comparison equality_tail*

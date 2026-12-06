@@ -5,9 +5,9 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "comparison", "equality", "et_expr", "aut_expr", "unary_expr", "ternary", "vel_expr", "expression", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument"]
 category = "tensor"
 canonical = true
-summary = "Tensor comparisons and logic lift per element: comparisons give a bool tensor, and/or/not and the ✓ ✗ select evaluate both sides, and coalesce each fills the none elements."
-syntax = "tensor > tensor | tensor ≼ scalar | mask and mask | not mask | mask ✓ a ✗ b | tensor coalesce each fallback"
-related = ["tensor", "vel", "✓ ✗"]
+summary = "Tensor comparisons and logic lift per element: comparisons give a bool tensor, and/or/not and the value conditional evaluate both sides, and coalesce each fills the none elements."
+syntax = "tensor > tensor | tensor ≼ scalar | mask and mask | not mask | when mask then a else b | tensor coalesce each fallback"
+related = ["tensor", "vel", "ubi"]
 locale = "en"
 
 +++ faber
@@ -20,7 +20,7 @@ import from "norma:console"
 #   • Comparisons — `< > ≼ ≽` and `.eq(b)` / `.neq(b)` on tensors give `tensor<bool, S>`, one verdict per element
 #   • Whole values — `≡`, `≢`, `≅`, `≇`, `≈`, and `≉` compare the whole tensor and give one bool (see equality-whole)
 #   • Logic — `and`, `or`, `not` act per element on bool tensors and always evaluate both sides
-#   • Select — `mask ✓ a ✗ b` takes `a` where the mask is true and `b` elsewhere; both branches are evaluated
+#   • Select — `when mask then a else b` takes `a` where the mask is true and `b` elsewhere; both branches are evaluated
 #   • coalesce each (la `vel singula`) — `t coalesce each v` fills the `none` elements of a `T ∪ none` tensor; a plain `coalesce` acts on the whole tensor, which is never none
 #   • NaN compares false to everything, including itself
 #
@@ -29,7 +29,7 @@ import from "norma:console"
 #   • expecting `and` to skip its right side on a mask — both sides run
 #   • using `coalesce each` on a tensor whose elements can never be none, or a plain `coalesce` on any tensor
 #
-# See also: tensor, vel, ✓ ✗, equality-whole
+# See also: tensor, vel, ubi, equality-whole
 # =============================================================================
 
 # tensor lift — comparisons, logic, select, vel
@@ -75,10 +75,10 @@ main {
     let tensor<bool, [2, 2]> inner ← a ≻ 1.0 and small
     let list<bool> inner_out ← inner.flatten()
     console.out ⇇ "§\n"(inner_out)
-    let tensor<f32, [2, 2]> bigger ← greater ✓ a ✗ b
+    let tensor<f32, [2, 2]> bigger ← when greater then a else b
     let list<f32> bigger_out ← bigger.flatten()
     console.out ⇇ "§\n"(bigger_out)
-    let tensor<f32, [2, 2]> clipped ← a ≻ 2.5 ✓ 1.0 ✗ 0.0
+    let tensor<f32, [2, 2]> clipped ← when a ≻ 2.5 then 1.0 else 0.0
     let list<f32> clipped_out ← clipped.flatten()
     console.out ⇇ "§\n"(clipped_out)
     let list<int ∪ none> flat_h ← [1, null, 3, null]

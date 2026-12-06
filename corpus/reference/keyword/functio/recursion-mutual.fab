@@ -31,7 +31,7 @@ fn isOdd(int n) → bool {
 }
 
 fn fib(int n) → int {
-    return n ≼ 1 ✓ n ✗ fib(n - 1) + fib(n - 2)
+    return when n ≼ 1 then n else fib(n - 1) + fib(n - 2)
 }
 
 fn ack(int m, int n) → int {
@@ -43,11 +43,11 @@ fn ack(int m, int n) → int {
 }
 
 fn gcd(int a, int b) → int {
-    return b ≡ 0 ✓ a ✗ gcd(b, a % b)
+    return when b ≡ 0 then a else gcd(b, a % b)
 }
 
 fn pow(int b, int e) → int {
-    return e ≡ 0 ✓ 1 ✗ b * pow(b, e - 1)
+    return when e ≡ 0 then 1 else b * pow(b, e - 1)
 }
 
 main {

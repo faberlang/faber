@@ -38,7 +38,7 @@ locale = "en"
 #     is 0.000000025 exactly and lands in a `d64` as `0.00000002`
 #     (half-even to scale 8).
 #   • A conditional that is an operand of decimal arithmetic keeps its
-#     branch tails exact: `(c ✓ a * b ✗ a) * 100.0` multiplies the exact
+#     branch tails exact: `(when c then a * b else a) * 100.0` multiplies the exact
 #     0.000000025 by 100 and stores `0.0000025`, not the 0.00000002 that
 #     rounding the branch first would give (that would store `0.000002`).
 #     Rounding happens once, at the slot, on every target. `discerne` is a
@@ -78,9 +78,9 @@ main {
     print a / b
     let d64 tiny ← 0.00000005
     let d64 half ← 0.5
-    let d64 z ← true ✓ tiny * half ✗ a
+    let d64 z ← when true then tiny * half else a
     print z
-    let d64 w ← false ✓ a ✗ tiny * half
+    let d64 w ← when false then a else tiny * half
     print w
     let d64 n ← -1.5
     print n
@@ -94,15 +94,15 @@ main {
     print e
     let bool t ← true
     let bool f ← false
-    let d64 on ← (t ✓ tiny * half ✗ tiny) * 100.0
+    let d64 on ← (when t then tiny * half else tiny) * 100.0
     print on
-    let d64 lead ← 100.0 * (t ✓ tiny * half ✗ tiny)
+    let d64 lead ← 100.0 * (when t then tiny * half else tiny)
     print lead
-    let d64 off ← (f ✓ tiny ✗ tiny * half) * 100.0
+    let d64 off ← (when f then tiny else tiny * half) * 100.0
     print off
-    let d64 sum ← (t ✓ tiny * half ✗ tiny) + (f ✓ tiny ✗ tiny * half)
+    let d64 sum ← (when t then tiny * half else tiny) + (when f then tiny else tiny * half)
     print sum
-    let d64 quot ← (t ✓ tiny * half ✗ tiny) / 2.0
+    let d64 quot ← (when t then tiny * half else tiny) / 2.0
     print quot
 
     # Stored d64 operands all equal to one produce scale 24 before division.

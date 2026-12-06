@@ -103,12 +103,12 @@ main {
     let _ inventum ← (primum coalesce secundum) coalesce tertium
     print inventum
 
-    # ✓ ✗ — value conditional, one level only
+    # when / then / else — value conditional, one level only
     let _ aetas ← 25
-    let _ condicio ← aetas ≽ 18 ✓ "adultus" ✗ "minor"
+    let _ condicio ← when aetas ≽ 18 then "adultus" else "minor"
     print condicio
     let _ puncta ← 85
-    let _ gradus ← puncta ≽ 80 ✓ "B" ✗ "F"
+    let _ gradus ← when puncta ≽ 80 then "B" else "F"
     print gradus
 
     # Bit per bit

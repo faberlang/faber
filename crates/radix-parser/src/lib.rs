@@ -111,8 +111,16 @@ pub const MAX_PARSE_DEPTH: u32 = 32;
 /// Cursor position, syntax-ID frontier, and diagnostic lengths saved for local rollback.
 type Checkpoint = (usize, NodeId, usize, usize, usize, usize, usize);
 
-/// Resource accounting kept beside a [`Checkpoint`]: folds charged and the spent budget.
-type ResourceMark = (usize, bool, Option<ParseError>);
+/// State a speculative grammar alternative must refund if abandoned.
+struct SpeculationMark {
+    checkpoint: Checkpoint,
+    folded_operators: usize,
+    budget_exhausted: bool,
+    budget_diagnostic: Option<ParseError>,
+    null_type_value_bindings: HashSet<String>,
+    bodyless_function_pending: bool,
+    head_under_authored_annotations: bool,
+}
 
 /// Maximum charged folds within one outermost expression parse, inclusive.
 ///
@@ -279,20 +287,17 @@ pub struct Parser {
     /// the budget: a speculative sub-parse may discard the crossing error and
     /// continue, and a synthetic "budget spent" report would hide the cause.
     budget_diagnostic: Option<ParseError>,
-    /// `✓ ✗` conditionals built so far, as `(node id, span)` in build order.
+    /// Value conditionals built so far, as `(node id, span)` in build order.
     ///
     /// IDs increase in committed construction order, so a conditional whose ID is at least
     /// the saved counter at the start of another conditional's condition was built inside it.
     /// The conditional parser uses this to reject nested conditionals. `restore` drops
     /// entries built by a discarded speculative parse.
     conditionals: Vec<(NodeId, Span)>,
-    /// The token position where the `ubi` prefix conditional is refused: the
-    /// leading word of an `si`/`sin` head tried first as a call `ubi(...)`. Only
-    /// that occurrence is barred; a `ubi` inside the call's arguments or in the
-    /// statement's body still starts a conditional. A local speculation owns this
-    /// position and restores it on every exit; it is deliberately outside
-    /// `restore`, which does not roll back context flags.
-    ubi_prefix_barred_at: Option<usize>,
+    /// Expression depth at which a call-shaped conditional keyword is being
+    /// tried as a call. Arguments and groups enter deeper expression contexts;
+    /// the statement's body parses after this preference has been restored.
+    conditional_calls_preferred_at: Option<u32>,
     /// A value binding or parameter named `nihil` has been parsed. The bare
     /// `nihil` retired-null spelling (`PARSE030`) is then an ordinary read of
     /// that binding: keywords are contextual and a binding may shadow them.
@@ -559,7 +564,7 @@ impl Parser {
             budget_exhausted: false,
             budget_diagnostic: None,
             conditionals: Vec::new(),
-            ubi_prefix_barred_at: None,
+            conditional_calls_preferred_at: None,
             null_type_value_bindings: HashSet::new(),
             #[cfg(test)]
             test_deprecation_override: None,
@@ -1009,15 +1014,14 @@ impl Parser {
     /// Run `parse` as a speculative alternative and keep its `Some` result.
     ///
     /// An `Err` or `None` discards the attempt: the cursor, node IDs, diagnostics,
-    /// and conditional entries roll back through [`restore`](Self::restore), and the
-    /// resource accounting that `restore` leaves alone is put back as it was, so
-    /// discarded work charges no fold and keeps no budget it spent. Context flags the
-    /// attempt changed stay with the caller.
+    /// and conditional entries roll back through [`restore`](Self::restore).
+    /// Discarded work also refunds its resource charges and persistent grammar
+    /// state. Scoped context flags are restored by the subparsers that set them.
     fn speculate<T>(
         &mut self,
         parse: impl FnOnce(&mut Self) -> Result<Option<T>, ParseError>,
     ) -> Option<T> {
-        let saved = (self.checkpoint(), self.resource_mark());
+        let saved = self.speculation_mark();
         match parse(self) {
             Ok(Some(value)) => Some(value),
             Ok(None) | Err(_) => {
@@ -1027,25 +1031,26 @@ impl Parser {
         }
     }
 
-    /// Save the resource accounting a discarded speculative parse must not keep: the
-    /// fold charge and the spent-budget state.
-    fn resource_mark(&self) -> ResourceMark {
-        (
-            self.folded_operators,
-            self.budget_exhausted,
-            self.budget_diagnostic.clone(),
-        )
+    fn speculation_mark(&self) -> SpeculationMark {
+        SpeculationMark {
+            checkpoint: self.checkpoint(),
+            folded_operators: self.folded_operators,
+            budget_exhausted: self.budget_exhausted,
+            budget_diagnostic: self.budget_diagnostic.clone(),
+            null_type_value_bindings: self.null_type_value_bindings.clone(),
+            bodyless_function_pending: self.nondum_function_pending,
+            head_under_authored_annotations: self.head_under_authored_annotations,
+        }
     }
 
-    /// Roll back a discarded alternative to a [`checkpoint`](Self::checkpoint) taken with
-    /// its [`resource_mark`](Self::resource_mark): cursor, nodes, diagnostics, conditional
-    /// entries, folds refunded, and the budget unspent.
-    fn discard(&mut self, saved: (Checkpoint, ResourceMark)) {
-        self.restore(saved.0);
-        let (folded_operators, budget_exhausted, budget_diagnostic) = saved.1;
-        self.folded_operators = folded_operators;
-        self.budget_exhausted = budget_exhausted;
-        self.budget_diagnostic = budget_diagnostic;
+    fn discard(&mut self, saved: SpeculationMark) {
+        self.restore(saved.checkpoint);
+        self.folded_operators = saved.folded_operators;
+        self.budget_exhausted = saved.budget_exhausted;
+        self.budget_diagnostic = saved.budget_diagnostic;
+        self.null_type_value_bindings = saved.null_type_value_bindings;
+        self.nondum_function_pending = saved.bodyless_function_pending;
+        self.head_under_authored_annotations = saved.head_under_authored_annotations;
     }
 
     /// Align `non_trivia_cursor` to the first non-trivia index ≽ `pos`.

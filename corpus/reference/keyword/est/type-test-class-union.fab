@@ -54,7 +54,7 @@ fn g(string ∪ int v) → string {
 }
 
 fn h<T>(T v) → string {
-    return v is int ✓ "int" ✗ "notint"
+    return when v is int then "int" else "notint"
 }
 
 fn tot(list<string ∪ int> xs) → int {

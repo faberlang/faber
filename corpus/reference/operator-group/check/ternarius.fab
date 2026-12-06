@@ -21,7 +21,7 @@ locale = "en"
 #   • The value conditional — `when c then a else b` (Latin `ubi c ergo a secus b`)
 #     yields `a` when `c` holds, else `b`. `when` is contextual: a call or binding
 #     named `when` stays one. The glyph spelling `c ✓ a ✗ b` (U+2713 CHECK MARK,
-#     U+2717 BALLOT X, the same in every locale) is retained and lowers the same.
+#     U+2717 BALLOT X, the same in every locale) is temporarily accepted on input; formatting emits the prefix form.
 #   • Narrowing — the branches narrow like `if` branches: after `x not is none`
 #     the `then` branch sees `x` as non-`null`.
 #   • One level only — a conditional inside another (in the condition or in
@@ -46,7 +46,7 @@ locale = "en"
 #
 # "fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "ternary", "comparison", "equality", "equality_tail", "cast_expr", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt", "functio_decl", "param_list", "parameter", "return_clause", "si_stmt", "secus_clause", "redde_stmt", "unary_expr":
 #   ternary := 'ubi' aut_expr 'ergo' expression 'secus' ternary
-#             | aut_expr ('✓' expression '✗' aut_expr)?   (one level only)
+#             | aut_expr ('✓' expression '✗' ternary)?   (one level only)
 #
 # EXPECTED OUTPUT:
 #   ternarius.expected — one-level conditionals and the function alternative.

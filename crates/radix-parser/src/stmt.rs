@@ -143,28 +143,40 @@ impl Parser {
     ///
     /// A head that starts with the contextual `ubi` is ambiguous: `si ubi(c) ergo <stmt>`
     /// calls a binding named `ubi`, while `si ubi c ergo a secus b { … }` is a value
-    /// conditional. The call-shaped reading is tried first, with the prefix refused at
-    /// that leading word only (a `ubi` among the call's arguments still starts a
-    /// conditional), and wins only when the whole statement, body and tail included,
-    /// parses. Otherwise the speculative state, fold charges included, is discarded and
-    /// the head is parsed as a prefix conditional.
+    /// conditional. The call-shaped reading is tried first at that expression depth
+    /// (arguments can still contain prefix conditionals), and wins only when the whole
+    /// statement, body and tail included, parses. Otherwise the speculative state,
+    /// fold charges included, is discarded and the head is parsed normally.
     fn parse_if_tail(&mut self) -> Result<IfStmt, ParseError> {
-        if self.check_keyword_ident(TokenKind::Ubi) {
-            let leading = self.pos;
-            let call_shaped = self.speculate(|parser| {
-                let previous = parser.ubi_prefix_barred_at;
-                parser.ubi_prefix_barred_at = Some(leading);
-                let call_cond = parser.parse_expression_before_block();
-                parser.ubi_prefix_barred_at = previous;
-                let cond = Box::new(call_cond?);
-                Ok(Some(parser.parse_if_tail_after_head(cond)?))
-            });
-            if let Some(call_shaped) = call_shaped {
-                return Ok(call_shaped);
-            }
+        if self.conditional_start_is_call_shaped()
+            && let Some(statement) = self.try_if_call_head()
+        {
+            return Ok(statement);
         }
-        let cond = Box::new(self.parse_expression_before_block()?);
-        self.parse_if_tail_after_head(cond)
+
+        let saved = self.speculation_mark();
+        match self.parse_expression_before_block() {
+            Ok(cond) => self.parse_if_tail_after_head(Box::new(cond)),
+            Err(error) if error.diagnostic_id == Some(DiagnosticId::ConditionalUngrouped) => {
+                // `si ready et ubi(x) ergo ...`: the separator may belong to
+                // the statement, not to the call inside the tighter operand.
+                self.discard(saved);
+                self.try_if_call_head().ok_or(error)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn try_if_call_head(&mut self) -> Option<IfStmt> {
+        self.speculate(|parser| {
+            let diagnostics = parser.errors.len();
+            let depth = parser.expression_contexts.saturating_add(1);
+            let cond = parser
+                .with_conditional_calls_preferred(depth, Self::parse_expression_before_block)?;
+            let statement = parser.parse_if_tail_after_head(Box::new(cond))?;
+            // A recovered block is not a complete valid alternative.
+            Ok((parser.errors.len() == diagnostics).then_some(statement))
+        })
     }
 
     /// Parse the body, catch, and optional `secus`/`sin` tail after the head condition.

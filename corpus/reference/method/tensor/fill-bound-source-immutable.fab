@@ -44,7 +44,7 @@ fn probe(bool choose) → void {
     let tf32[4] source ← tf32[4] {}
     # Evaluating the second argument splits control flow after the fill.
     # The first argument is consumed only after the two arms rejoin.
-    consume(source.fill(7.0), choose ✓ 11 ✗ 22)
+    consume(source.fill(7.0), when choose then 11 else 22)
     print source.flatten()
 }
 

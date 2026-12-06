@@ -76,7 +76,7 @@ main {
 | `==`, `!=` | `≡`, `≢` |
 | `<`, `>`, `<=`, `>=` | `≺`, `≻`, `≼`, `≽` |
 | `&&`, `||`, `!` | `and`, `or`, `not` |
-| `condition ? a : b` | `condition ✓ a ✗ b` |
+| `condition ? a : b` | `when condition then a else b` (la `ubi condition ergo a secus b`) |
 | `// comment` | a separate line beginning `#` |
 | `a..b` | `a ‥ b` (exclusive) or `a … b` (inclusive) |
 | `T?`, `??` | `T ∪ none`, `coalesce` |

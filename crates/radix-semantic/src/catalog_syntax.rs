@@ -1324,7 +1324,7 @@ fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
             "a conversion ends the expression, so an operator cannot follow it here".to_owned(),
         ),
         "conditional_nested" => {
-            Some("a '✓ ✗' conditional cannot appear inside another '✓ ✗'".to_owned())
+            Some("a value conditional cannot appear inside another value conditional".to_owned())
         }
         "format_spec_not_literal" => {
             Some("the '¶' format spec must be a string literal".to_owned())
@@ -1335,10 +1335,10 @@ fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
             Some("a sort or reduce expression cannot be a loop source".to_owned())
         }
         "conditional_question_colon_removed" => {
-            Some("'c ? a : b' was removed; write 'c ✓ a ✗ b'".to_owned())
+            Some("'c ? a : b' was removed; write 'when c then a else b'".to_owned())
         }
         "conditional_sic_removed" => {
-            Some("'c sic a else b' was removed; write 'c ✓ a ✗ b'".to_owned())
+            Some("'c yields a else b' was removed; write 'when c then a else b'".to_owned())
         }
         "recovery_uses_exit_arrow" => {
             Some("'⇥' names an error type; use '⊥' for a default".to_owned())

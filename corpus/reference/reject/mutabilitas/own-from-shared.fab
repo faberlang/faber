@@ -23,5 +23,5 @@ check_only = true
 main {
     let list<int> a ← [1]
     let list<int> b ← [2]
-    let list<int> c ← own true ✓ a ✗ b
+    let list<int> c ← own when true then a else b
 }

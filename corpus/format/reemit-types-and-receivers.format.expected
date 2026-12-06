@@ -12,8 +12,8 @@ fn deep(list<list<list<u32>>> cube, tuple<list<u32>, lu32> pair) → int {
 }
 
 fn pick(bool c) → int {
-    let int x ← c ✓ 1 ✗ 2
-    let int y ← c ✓ 3 ✗ 4
+    let int x ← when c then 1 else 2
+    let int y ← when c then 3 else 4
     return x + y
 }
 

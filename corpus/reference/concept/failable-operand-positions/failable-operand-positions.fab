@@ -49,7 +49,7 @@ main {
 
     # 2. The condition of a ternary can fail before print begins.
     do {
-        print risky(9) ≻ 0 ✓ "positive" ✗ "nonpositive"
+        print when risky(9) ≻ 0 then "positive" else "nonpositive"
         print "unreached"
     }
     catch e {

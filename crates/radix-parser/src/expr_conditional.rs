@@ -3,9 +3,9 @@
 //! Both spellings build `ExprKind::Ternary` with one conditional-ID interval that
 //! starts before the condition, so a conditional anywhere inside another, in
 //! either spelling, reports `conditional_nested`. `ubi` is contextual: the tier
-//! claims it only when an `aut`-tier condition is followed by `ergo`, and a
-//! conditional that reached a tighter operand slot is refused with a
-//! parenthesizing hint instead of being parsed as an ordinary name.
+//! claims it only when an `aut`-tier condition is followed by `ergo`. A
+//! conditional that reached a tighter operand slot needs parentheses, but an
+//! ordinary call may also be followed by a delimiter owned by its enclosing head.
 
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_diagnostics::DiagnosticId;
@@ -92,40 +92,60 @@ impl Parser {
         Ok(self.speculate(|parser| {
             parser.advance_keyword();
             Ok(parser
-                .parse_or()
+                .parse_or_before_ergo()
                 .ok()
                 .filter(|_| parser.check_keyword_ident(TokenKind::Ergo)))
         }))
     }
 
-    /// Whether the current word is the `ubi` prefix at a position the call-shaped
-    /// `si`/`sin` head probe has not barred.
-    fn at_unbarred_ubi_prefix(&self) -> bool {
-        self.ubi_prefix_barred_at != Some(self.pos) && self.check_keyword_ident(TokenKind::Ubi)
+    /// A call-shaped operand may end immediately before the condition's own
+    /// separator, as in `ubi a et ubi(b) ergo x secus y`. Arguments and groups
+    /// can still contain a prefix conditional, at a deeper expression depth.
+    fn parse_or_before_ergo(&mut self) -> Result<Expr, ParseError> {
+        self.with_conditional_calls_preferred(self.expression_contexts, Self::parse_or)
     }
 
-    /// Refuse an ungrouped `ubi c ergo a secus b` that reached a tighter operand slot.
-    ///
-    /// The conditional tier claims the prefix at an expression head only. Inside a
-    /// binary, unary, or `vel` operand the word falls through to the primary parser,
-    /// where `ubi <condition> ergo` is an actual value conditional and needs its
-    /// parentheses: `k * (ubi c ergo a secus b)`. The same local probe as the tier
-    /// decides, so an ordinary name or call `ubi(x)` stays an identifier. The probe
-    /// is discarded whatever it finds and is charged a nesting level, since it
-    /// re-enters the binary tiers from the primary parser.
+    pub(crate) fn with_conditional_calls_preferred<T>(
+        &mut self,
+        depth: u32,
+        parse: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = self.conditional_calls_preferred_at.replace(depth);
+        let result = parse(self);
+        self.conditional_calls_preferred_at = previous;
+        result
+    }
+
+    pub(crate) fn conditional_start_is_call_shaped(&self) -> bool {
+        self.check_keyword_ident(TokenKind::Ubi) && self.peek_at(1).kind == TokenKind::LParen
+    }
+
+    fn at_unbarred_ubi_prefix(&self) -> bool {
+        self.check_keyword_ident(TokenKind::Ubi)
+            && !(self.conditional_calls_preferred_at == Some(self.expression_contexts)
+                && self.peek_at(1).kind == TokenKind::LParen)
+    }
+
+    /// Recognize an actual prefix conditional before asking for parentheses.
+    /// A `then` after an ordinary call may belong to the enclosing construct,
+    /// so don't diagnose the word based on the separator alone.
     pub(super) fn ungrouped_ubi_conditional_refusal(&mut self) -> Option<ParseError> {
         if !self.at_unbarred_ubi_prefix() {
             return None;
         }
         let span = self.current_span();
-        let saved = (self.checkpoint(), self.resource_mark());
-        let claimed = self
-            .nested(ParseErrorKind::ExpressionInvalid, span, |parser| {
-                parser.advance_keyword();
-                Ok(parser.parse_or().is_ok() && parser.check_keyword_ident(TokenKind::Ergo))
-            })
-            .unwrap_or(false);
+        let saved = self.speculation_mark();
+        let result = self.nested(ParseErrorKind::ExpressionInvalid, span, |parser| {
+            let first_inner_id = parser.next_node_id;
+            parser.advance_keyword();
+            let condition = parser.parse_or_before_ergo()?;
+            parser.expect_keyword_ident(TokenKind::Ergo)?;
+            parser.parse_conditional_tail(condition, span, first_inner_id, true)
+        });
         self.discard(saved);
+        let claimed = result.is_ok()
+            || result
+                .is_err_and(|error| error.diagnostic_id == Some(DiagnosticId::ConditionalNested));
         claimed.then(|| {
             ParseError::from_id(
                 DiagnosticId::ConditionalUngrouped,

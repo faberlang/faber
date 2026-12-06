@@ -5,8 +5,8 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "redde_stmt", "fixum_decl", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "comparison", "equality", "et_expr", "aut_expr", "unary_expr", "ternary", "expression", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "member_suffix"]
 category = "tensor"
 canonical = false
-summary = "Numeric comparisons lift per cell over a matrix (a bool matrix), and/or/not and the ✓ ✗ select work on bool matrices, and ≡ stays whole-value."
-syntax = "m < n | m ≽ 2.0 | 2.0 > m | m.eq(n) | m.neq(n) | mask and mask | not mask | mask ✓ m ✗ n"
+summary = "Numeric comparisons lift per cell over a matrix (a bool matrix), and/or/not and the value conditional work on bool matrices, and ≡ stays whole-value."
+syntax = "m < n | m ≽ 2.0 | 2.0 > m | m.eq(n) | m.neq(n) | mask and mask | not mask | when mask then m else n"
 related = ["matrix", "vector", "tensor", "bivalens"]
 locale = "en"
 
@@ -20,7 +20,7 @@ import from "norma:console"
 #   • Comparisons — `< > ≼ ≽` and `.eq(n)` / `.neq(n)` act on each cell and give a bool matrix of the same shape
 #   • A scalar may stand on either side; an untyped literal adopts the matrix's element type
 #   • Logic — `and`, `or`, `not` act per cell on bool matrices and always evaluate both sides
-#   • Select — `mask ✓ m ✗ n` takes `m` where the mask is true and `n` elsewhere
+#   • Select — `when mask then m else n` takes `m` where the mask is true and `n` elsewhere
 #   • Whole values — `≡`, `≢`, `≅`, `≇`, `≈`, and `≉` give one bool for the whole matrix
 #
 # Common mistakes:
@@ -60,7 +60,7 @@ fn cell_apart(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<bool, [2,
 }
 
 fn clamped(matrix<f32, [2, 2]> a, f32 limit) → matrix<f32, [2, 2]> {
-    return a ≻ limit ✓ limit ✗ a
+    return when a ≻ limit then limit else a
 }
 
 main {
@@ -76,8 +76,8 @@ main {
     console.out ⇇ "§\n"(lt and big)
     console.out ⇇ "§\n"(lt or big)
     console.out ⇇ "§\n"(not lt)
-    console.out ⇇ "§\n"(lt ✓ a ✗ b)
-    console.out ⇇ "§\n"(lt ✓ 9.0 ✗ a)
+    console.out ⇇ "§\n"(when lt then a else b)
+    console.out ⇇ "§\n"(when lt then 9.0 else a)
     console.out ⇇ "§\n"(clamped(a, 3.5))
     console.out ⇇ "§\n"(a ≡ b)
     console.out ⇇ "§\n"(a ≢ b)

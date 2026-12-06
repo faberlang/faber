@@ -6,12 +6,12 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "type"
 canonical = false
 summary = "A bare cup in a local annotation infers the type shared by a conditional expression's branches."
-syntax = "let ∪ value ← condition ✓ expression ✗ expression"
+syntax = "let ∪ value ← when condition then expression else expression"
 locale = "en"
 
 +++ faber
 main {
-    let ∪ answer ← true ✓ "text" ✗ 7
+    let ∪ answer ← when true then "text" else 7
     print answer
 }
 
