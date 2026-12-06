@@ -724,7 +724,7 @@ fn optional_range_extremum_stores_selected_wide_value() {
 }
 
 #[test]
-fn optional_range_extremum_store_retains_rust_refusal() {
+fn optional_range_extremum_store_accepts_rust_return() {
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
     config.locale_pack = Some(
         crate::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap(),
@@ -732,15 +732,7 @@ fn optional_range_extremum_store_retains_rust_refusal() {
     let source =
         "fn least(int n) → int ∪ none { return reduce via min from n ‥ 3 let k { return 10 - k } }";
     let result = crate::test_support::analyze_source_with_config(source, config);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.diagnostic_id
-                == Some(radix_diagnostics::DiagnosticId::ExpressionTypeMismatch)),
-        "{:?}",
-        result.diagnostics
-    );
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
 
 #[test]
