@@ -33,7 +33,7 @@ main {
     let Outer outer ← held coalesce fallback
     mut Inner alternative ← Inner { value = 0 }
     let Inner alias ← outer.item coalesce alternative
-    original.value ← 7
+    original.value ← original.value + 6
     print alias.value
     let Outer duplicate ← copy outer
     let Outer ∪ none duplicate_opt ← copy held
@@ -59,6 +59,20 @@ main {
     mutable_outer.item ← null
     print mutable_outer.item is none
     print outer.item is none
+    mutable_outer.item ← original
+    original.value ← 10
+    let Inner stored_alias ← mutable_outer.item coalesce alternative
+    assert stored_alias.value ≡ 10
+    let Inner chained_alias ← mutable_held?.item coalesce alternative
+    assert chained_alias.value ≡ 10
+    let MutableOuter rebuilt ← MutableOuter {} from mutable_outer
+    original.value ↑
+    let Inner rebuilt_item ← rebuilt.item coalesce alternative
+    assert rebuilt_item.value ≡ 10
+    mutable_outer.item ← copy original
+    original.value ↑
+    let Inner stored_copy ← mutable_outer.item coalesce alternative
+    assert stored_copy.value ≡ 11
     mut Totals totals ← Totals { best = null }
     let Totals ∪ none present ← totals
     totals.best ← reduce via max exclusive 3
