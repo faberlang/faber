@@ -935,6 +935,7 @@ impl crate::FaberCodegen<'_> {
                             | Type::BoundedAscii { .. }
                             | Type::BoundedBytes { .. }
                             | Type::Map(_, _)
+                            | Type::Ledger(_, _)
                             | Type::Set(_)
                             | Type::Tensor(_, _)
                             | Type::Matrix(_, _)
@@ -947,6 +948,7 @@ impl crate::FaberCodegen<'_> {
                             | Type::ModularWord(_)
                             | Type::Primitive(
                                 Primitive::Bytes
+                                    | Primitive::Ascii
                                     | Primitive::String
                                     | Primitive::Regex
                                     | Primitive::Match

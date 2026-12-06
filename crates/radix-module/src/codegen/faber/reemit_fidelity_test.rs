@@ -2873,3 +2873,78 @@ fn policy_param_reference_reemits() {
     assert!(again.success(), "{:?}", again.diagnostics);
     assert_eq!(emitted, again.output.unwrap().code);
 }
+
+#[test]
+fn carried_range_lockstep_formats_and_converts() {
+    for (locale, path) in [
+        (
+            "en",
+            "concept/reducta-carry-range-lockstep-en/reducta-carry-range-lockstep-en.fab",
+        ),
+        (
+            "la",
+            "concept/reducta-carry-range-lockstep-la/reducta-carry-range-lockstep-la.fab",
+        ),
+    ] {
+        let pack =
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).unwrap();
+        let session = Session::new(
+            Config::default()
+                .with_target(Target::HirFaber)
+                .with_resolved_locale_pack(pack.clone()),
+        );
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference")
+            .join(path);
+        let source = fs::read_to_string(&path).unwrap();
+        let body = crate::driver::split_frontmatter(&source).unwrap().body;
+        let out = reemit_faber(&session, &pack, path.to_str().unwrap(), body);
+        assert!(out.success(), "{locale}: {:?}", out.diagnostics);
+        let emitted = out.output.unwrap().code;
+        let again = reemit_faber(&session, &pack, path.to_str().unwrap(), &emitted);
+        assert!(again.success(), "{locale}: {:?}", again.diagnostics);
+        assert_eq!(emitted, again.output.unwrap().code);
+        let other = if locale == "en" { "la" } else { "en" };
+        let target =
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(other)).unwrap();
+        let target_session = Session::new(
+            Config::default()
+                .with_target(Target::HirFaber)
+                .with_resolved_locale_pack(target.clone()),
+        );
+        let converted = reemit_faber(&session, &target, path.to_str().unwrap(), body);
+        assert!(converted.success(), "{locale} to {other}: {:?}", converted.diagnostics);
+        let back = reemit_faber(&target_session, &pack, path.to_str().unwrap(), &converted.output.unwrap().code);
+        assert!(back.success(), "{other} to {locale}: {:?}", back.diagnostics);
+    }
+}
+
+#[test]
+fn ledger_and_ascii_methods_format_and_convert() {
+    let en = english_pack();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(en.clone()),
+    );
+    for path in ["keyword/tabulae/tabulae.fab", "type/ascii/bare-ascii-methods.fab"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference")
+            .join(path);
+        let source = fs::read_to_string(&path).unwrap();
+        let body = crate::driver::split_frontmatter(&source).unwrap().body;
+        for locale in ["en", "la", "th-TH"] {
+            let target =
+                crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).unwrap();
+            let target_session = Session::new(
+                Config::default()
+                    .with_target(Target::HirFaber)
+                    .with_resolved_locale_pack(target.clone()),
+            );
+            let out = reemit_faber(&session, &target, path.to_str().unwrap(), body);
+            assert!(out.success(), "{} {locale}: {:?}", path.display(), out.diagnostics);
+            let back = reemit_faber(&target_session, &en, path.to_str().unwrap(), &out.output.unwrap().code);
+            assert!(back.success(), "{} {locale} return: {:?}", path.display(), back.diagnostics);
+        }
+    }
+}

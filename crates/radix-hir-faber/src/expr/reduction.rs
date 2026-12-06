@@ -886,15 +886,31 @@ impl crate::FaberCodegen<'_> {
                 self.write_itera_clause_source(*mode, iter, env, writer);
             }
             CarriedLevelSource::Lockstep(sources) => {
-                writer.write(env.surface.keyword(TokenKind::Ex));
-                writer.write(" ");
+                let range_head = sources
+                    .first()
+                    .is_some_and(|source| matches!(source.kind, HirExpressionKind::Range { .. }));
                 for (index, item) in sources.iter().enumerate() {
-                    if index > 0 {
+                    if index == 0 {
+                        self.write_itera_clause_source(
+                            if range_head {
+                                HirForMode::Range
+                            } else {
+                                HirForMode::From
+                            },
+                            item,
+                            env,
+                            writer,
+                        );
+                    } else {
                         writer.write(" ");
                         writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Cum));
                         writer.write(" ");
+                        if let Some((kind, end, step)) = implied_range_parts(item) {
+                            self.write_implied_range_clause(kind, end, step, 9, env, writer);
+                        } else {
+                            self.write_expr_env(item, env, writer);
+                        }
                     }
-                    self.write_expr_env(item, env, writer);
                 }
             }
             CarriedLevelSource::Ranges(ranges) => {
