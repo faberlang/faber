@@ -285,7 +285,7 @@ impl Target {
     /// Whether carried aligned range emitters check dynamic lengths before walking.
     #[must_use]
     pub const fn guards_carried_range_lockstep(self) -> bool {
-        matches!(self, Self::HirRust | Self::HirTypeScript)
+        matches!(self, Self::HirRust | Self::HirTypeScript | Self::HirGo)
     }
 
     /// Whether literal range lockstep admits a zero-length implied axis even
