@@ -563,6 +563,7 @@ impl super::FaberCodegen<'_> {
         let mut index = 0;
         let mut wrote_any = false;
         let mut previous_was_block = false;
+        let mut previous_compact_if = false;
         while index < stmts.len() {
             let stmt = &stmts[index];
             if let Some(subject) = self.yield_await_run(&stmts[index..]) {
@@ -586,6 +587,7 @@ impl super::FaberCodegen<'_> {
                 writer.newline();
                 wrote_any = true;
                 previous_was_block = false;
+                previous_compact_if = false;
                 index += 2;
                 continue;
             }
@@ -604,6 +606,7 @@ impl super::FaberCodegen<'_> {
                 );
                 wrote_any = true;
                 previous_was_block = false;
+                previous_compact_if = false;
                 writer.write(destructure_keyword(binding, surface));
                 writer.write(" ");
                 self.write_destructure_pattern(&binding.pattern, surface, writer);
@@ -630,7 +633,10 @@ impl super::FaberCodegen<'_> {
                 continue;
             }
             let is_block = Self::is_block_statement(stmt);
-            let separate = wrote_any && (previous_was_block || is_block);
+            let compact_if = self.is_compact_if(stmt);
+            let separate = wrote_any
+                && (previous_was_block || is_block)
+                && !(previous_compact_if && compact_if);
             if separate {
                 writer.newline();
             } else {
@@ -639,11 +645,12 @@ impl super::FaberCodegen<'_> {
             self.write_statement_trivia_at_boundary(
                 stmt.id,
                 separate || !wrote_any,
-                is_block,
+                is_block && !(wrote_any && previous_compact_if && compact_if),
                 writer,
             );
             wrote_any = true;
             previous_was_block = is_block;
+            previous_compact_if = compact_if;
             self.write_stmt_without_trivia(stmt, names, surface, writer);
         }
         previous_was_block
@@ -677,6 +684,43 @@ impl super::FaberCodegen<'_> {
             return None;
         }
         local.init.as_ref()
+    }
+
+    /// A simple single-arm check can group with another such check, even when
+    /// its one statement is emitted in braces rather than on the condition line.
+    fn is_compact_if(&self, stmt: &HirStatement) -> bool {
+        let HirStatementKind::Expr(expr) = &stmt.kind else {
+            return false;
+        };
+        let HirExpressionKind::If {
+            then_block,
+            then_catch: None,
+            else_block: None,
+            ..
+        } = &expr.kind
+        else {
+            return false;
+        };
+        if self.presentation.trivia.block_has_trivia(then_block) {
+            return false;
+        }
+        match (then_block.statements.as_slice(), then_block.expr.as_deref()) {
+            ([statement], None) => !Self::is_block_statement(statement),
+            ([], Some(expr)) => !matches!(
+                expr.kind,
+                HirExpressionKind::If { .. }
+                    | HirExpressionKind::Block(_)
+                    | HirExpressionKind::Match { .. }
+                    | HirExpressionKind::PolicyDispatch { .. }
+                    | HirExpressionKind::Loop(_)
+                    | HirExpressionKind::While(..)
+                    | HirExpressionKind::For { .. }
+                    | HirExpressionKind::ForLockstep { .. }
+                    | HirExpressionKind::ForRange { .. }
+                    | HirExpressionKind::Handled { .. }
+            ),
+            _ => false,
+        }
     }
 
     /// Whether an authored statement emits a block-form control construct rather than a value.

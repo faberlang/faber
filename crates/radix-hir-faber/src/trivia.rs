@@ -327,7 +327,7 @@ pub fn without_following_annotation(trivia: &[HirTrivia]) -> &[HirTrivia] {
 /// and is dropped. Remaining newlines are intentional blank lines. A run of
 /// them before a comment collapses to one blank line, matching the statement
 /// blank-line convention; blank lines after the final comment (before the
-/// owning construct) are reproduced as written. A comment's own terminating
+/// owning construct) also collapse to one. A comment's own terminating
 /// newline is written with the comment and absorbed, so a following stored
 /// `Newline` does not add a second line break.
 ///
@@ -372,7 +372,7 @@ pub fn write_leading_trivia(trivia: &[HirTrivia], interner: &Interner, writer: &
             }
         }
     }
-    for _ in 0..pending_blank_lines {
+    if pending_blank_lines > 0 {
         writer.newline();
     }
 }

@@ -341,7 +341,8 @@ impl FaberCodegen<'_> {
             } else {
                 self.generate_item(item, names, surface, writer);
             }
-            // Canonical blank separator between items. When the following slot
+            // Constants share a separator only when the author left one. Other items
+            // keep their canonical blank separator. When the following slot
             // carries leading trivia, the trivia run owns the boundary: this
             // separator would otherwise double the line break the run already
             // reproduces (boundary-newline normalization / idempotency). A
@@ -353,8 +354,19 @@ impl FaberCodegen<'_> {
                 .find(|next| !is_compiler_injected_item(next))
                 .map_or(&[][..], item_suite_path);
             let leaves_suite = shared_prefix_len(&open_suites, next_path) < open_suites.len();
+            let next = rest.iter().find(|next| !is_compiler_injected_item(next));
+            let grouped_constants = matches!(item.kind, HirItemKind::Constant(_))
+                && next.is_some_and(|next| matches!(next.kind, HirItemKind::Constant(_)));
             if !leaves_suite && !self.following_slot_has_trivia(rest) {
-                writer.newline();
+                if grouped_constants {
+                    if next
+                        .is_some_and(|next| self.presentation.trivia.has_blank_line_before(next.id))
+                    {
+                        writer.newline();
+                    }
+                } else {
+                    writer.newline();
+                }
             }
         }
         self.close_suites(&mut open_suites, 0, &[], writer);

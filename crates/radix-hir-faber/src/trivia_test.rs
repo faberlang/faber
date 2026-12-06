@@ -754,3 +754,17 @@ fn a_run_between_two_comments_collapses_to_one_blank() {
         "# first\n\n# second\n"
     );
 }
+
+#[test]
+fn blank_line_runs_after_a_comment_collapse_to_one() {
+    let mut interner = Interner::new();
+    let trivia = vec![
+        newline(),
+        comment(&mut interner, " note"),
+        newline(),
+        newline(),
+        newline(),
+        newline(),
+    ];
+    assert_eq!(render_leading_trivia(&trivia, &interner), "# note\n\n");
+}

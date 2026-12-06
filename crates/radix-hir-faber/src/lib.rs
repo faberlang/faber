@@ -111,6 +111,9 @@ mod receiver_paren_test;
 mod trivia_test;
 
 #[cfg(test)]
+mod vertical_spacing_test;
+
+#[cfg(test)]
 mod type_check_emit_test;
 
 #[cfg(test)]
