@@ -39,10 +39,38 @@ fn cli_help_opens_with_an_llm_getting_started_step_that_names_real_commands() {
         "getting-started step must precede the command list:\n{help}"
     );
     let step = &help[start..first_group];
+    let embedded_skills = crate::commands::skills::embedded_skill_names();
+    assert!(
+        embedded_skills.len() >= 7,
+        "expected compact domain skills alongside faber, got: {embedded_skills:?}"
+    );
+    for skill in &embedded_skills {
+        let cmd = format!("faber skill read {skill}");
+        assert!(
+            step.contains(&cmd),
+            "missing embedded skill `{cmd}` in top onboarding block:\n{step}"
+        );
+        Cli::try_parse_from(["faber", "skill", "read", skill.as_str()])
+            .unwrap_or_else(|error| panic!("`{cmd}` must parse: {error}"));
+    }
+
+    // Ensure every `faber skill read <name>` listed in the top onboarding block is an embedded skill.
+    for line in step.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("faber skill read ") {
+            let listed = rest.split_whitespace().next().unwrap_or("");
+            assert!(
+                embedded_skills.iter().any(|skill| skill == listed),
+                "top onboarding block names non-embedded skill `{listed}` (embedded: {embedded_skills:?})"
+            );
+        }
+    }
+
     for command in [
-        "faber skill read faber",
-        "faber explain",
-        "faber corpus list",
+        "faber doc norma",
+        "faber doc norma:<module>",
+        "faber explain <term|type|glyph|code>",
+        "faber corpus search <words...>",
     ] {
         assert!(step.contains(command), "missing `{command}`:\n{step}");
     }
@@ -50,12 +78,29 @@ fn cli_help_opens_with_an_llm_getting_started_step_that_names_real_commands() {
         help[guidance..].contains("New to Faber?"),
         "LLM Guidance must point back to the getting-started step:\n{help}"
     );
+    assert!(
+        help[guidance..].contains("faber init ."),
+        "LLM Guidance / Common flows must show `faber init .`:\n{help}"
+    );
+    assert!(
+        help[guidance..].contains("faber init hello"),
+        "Common flows must show `faber init hello`:\n{help}"
+    );
+    assert!(
+        help[guidance..].contains("faber doc norma:fs"),
+        "LLM Guidance / Common flows must show `faber doc norma:fs`:\n{help}"
+    );
 
     // The named commands must parse as written, so the help cannot drift from the CLI.
     for argv in [
-        ["faber", "skill", "read", "faber"].as_slice(),
+        ["faber", "skill", "list"].as_slice(),
+        ["faber", "doc", "norma"].as_slice(),
+        ["faber", "doc", "norma:fs"].as_slice(),
         ["faber", "explain", "fn"].as_slice(),
-        ["faber", "corpus", "list"].as_slice(),
+        ["faber", "corpus", "search", "string", "split"].as_slice(),
+        ["faber", "corpus", "show", "reference/keyword/fn/fn.fab"].as_slice(),
+        ["faber", "init", "."].as_slice(),
+        ["faber", "init", "hello"].as_slice(),
     ] {
         Cli::try_parse_from(argv).unwrap_or_else(|error| panic!("{argv:?} must parse: {error}"));
     }

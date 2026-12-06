@@ -1,8 +1,9 @@
 LLM Guidance:
-  0. New to Faber? Do the "New to Faber?" step at the top of this help first:
-     `faber skill read faber` for the language guide, `faber explain` for any
-     term, glyph or diagnostic code, and `faber corpus list` for verified
-     examples. Run these before writing code.
+  0. New to Faber? Start with the "New to Faber?" block at the top of this help:
+     `faber skill read faber` plus any task-relevant domain skill (`faber skill list`),
+     `faber doc norma` / `faber doc norma:<module>` for live stdlib signatures,
+     `faber explain <term|type|glyph|code>` for syntax, type methods, or diagnostics,
+     and `faber corpus search <words...>` for verified runnable examples.
   1. Use `faber` for packages and day-to-day workflows; use `faber debug` for
      single-file compiler phase inspection and low-level compiler tooling.
      `faber run` compiles and executes source in memory on the Cranelift JIT
@@ -13,14 +14,18 @@ LLM Guidance:
      `convert`, `doc`, `cost`, `library verify`) default `[PATH]` to `.`
      when omitted. Commands that accept `stdin` (`check`, `emit`, `format`,
      `convert`, `debug <phase>`) require explicit `-`.
-  3. Discover commands and environment:
+  3. Discover commands, stdlib modules, and environment:
      faber --help
      faber <command> --help
+     faber skill list
+     faber doc norma
+     faber doc norma:fs
      faber doctor
      faber library check <name>
      faber library verify [path]
   4. Establish project shape before compiling:
-     faber init my-app
+     faber init .                    # initialize a package in the current directory
+     faber init my-app               # initialize a package in a new subdirectory
      faber targets
   5. Check and build before run/test on a new package:
      faber check
@@ -54,7 +59,8 @@ Common flows:
     faber update --edge
 
   New package:
-    faber init hello
+    faber init .                    # in the current directory
+    faber init hello                # in a new subdirectory
     faber check hello
     faber build hello
     faber run hello
@@ -110,11 +116,13 @@ Common flows:
     faber run corpus/reference/existing-home/argumenta/argumenta-raw.fab -- alpha beta
 
   Snippet runner on the Cranelift JIT (official release binaries):
-    fsh -c 'print "hi"'            # statements wrapped in the locale entry block
-    fsh -e 'main { print 42 }'      # complete program, run verbatim
+    fsh -c 'let int n ← 1 + 2'     # statements wrapped in the locale entry block
+    fsh -e 'import from "norma:console" let console
+main { console.print("hi") }'      # complete program, run verbatim
 
   Interpreter one-liners and REPL (source builds only):
-    faber --device interpreter -c 'main { print 1 }'
+    faber --device interpreter -c 'import from "norma:console" let console
+main { console.print("ok") }'
     faber repl --device interpreter
 
     `--device interpreter`, `-c` and `faber repl` need a source build with cargo
@@ -126,12 +134,14 @@ Common flows:
     faber format path/to/file.fab           # report drift, writes nothing; exit 1
     faber format path/to/file.fab --write
     faber format path/to/file.fab --stdout
-    printf 'main { print "ok" }\n' | faber format -
+    printf 'main { let int n ← 1 }\n' | faber format -
     faber convert path/to/file.fab --to la --stdout
     faber convert path/to/file.fab --from en --to la --stdout
-    printf 'main { print "ok" }\n' | faber convert --to la -
+    printf 'main { let int n ← 1 }\n' | faber convert --to la -
 
-  Inspect libraries and resolved library home:
+  Inspect standard-library docs, libraries, and resolved library home:
+    faber doc norma
+    faber doc norma:fs
     faber doctor
     faber library check norma
     faber library verify -t wgsl-text

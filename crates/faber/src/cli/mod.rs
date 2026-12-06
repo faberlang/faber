@@ -356,9 +356,17 @@ const ROOT_HELP_TEMPLATE: &str = "\
 {usage-heading} {usage}
 
 New to Faber? LLM agents, run these before writing code:
-  faber skill read faber           Language guide: syntax, idioms, examples
-  faber explain <term|glyph|code>  Any keyword, glyph (`==` → `≡`) or diagnostic code
-  faber corpus list                Verified examples (`search <query>`, `show <id>`)
+  faber skill read faber                Core syntax, bindings, functions, operators, traps
+  faber skill read faber-types          Classes, enums, unions, records, optionals, matching
+  faber skill read faber-collections    Strings, chars, lists, maps, sets, ranges, indexing
+  faber skill read faber-packages       faber.toml, imports, main args, tests, native builds
+  faber skill read faber-errors         Error channels (`⇥`), do/catch, `⊥` defaults, panic
+  faber skill read faber-norma          Standard-library quick start (`norma:*` modules)
+  faber skill read faber-kernels        Shaped compute kernels (`@kernel`, CPU / GPU devices)
+  faber skill read canonical-faber      Idiomatic Faber style and review checklist
+  faber doc norma                       List stdlib modules (`faber doc norma:<module>` for APIs)
+  faber explain <term|type|glyph|code>  Keywords, built-in type methods, glyphs, diagnostics
+  faber corpus search <words...>        Verified runnable examples (`corpus show <id>`)
 
 Package & Execution:
   init       Create a new Faber package

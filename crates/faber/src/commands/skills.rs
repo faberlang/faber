@@ -136,6 +136,11 @@ fn skills() -> Vec<Skill> {
     skills
 }
 
+#[cfg(test)]
+pub(crate) fn embedded_skill_names() -> Vec<String> {
+    skills().into_iter().map(|skill| skill.name).collect()
+}
+
 fn skill_dir(name: &str) -> Result<&'static str, String> {
     skills()
         .into_iter()
