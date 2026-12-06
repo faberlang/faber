@@ -59,6 +59,7 @@ mod kernel_tier_test;
 mod kir_integer_envelope_test;
 mod library_home_dispatch_test;
 mod locale_lanes_test;
+mod macos_clif_build_test;
 mod manifest_check_test;
 mod metal_a2_flood_kir_test;
 mod metal_lane_gaps_kir_test;

@@ -39,12 +39,19 @@ fn issue(message: impl Into<String>, issue: &str) -> Diagnostic {
 }
 
 /// Platform arguments after the object and archive: dead-strip plus the
-/// system libraries used by this native route. macOS uses its dead-strip flag;
-/// the other branch uses GNU-style section collection plus math, dl, and pthread.
+/// system libraries used by this native route. macOS links the frameworks
+/// needed by native certificate loading; other hosts use GNU-style section
+/// collection plus math, dl, and pthread.
 /// These flags do not establish support beyond the host-triple allowlist.
 fn platform_link_args() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {
-        &["-Wl,-dead_strip"]
+        &[
+            "-Wl,-dead_strip",
+            "-framework",
+            "Security",
+            "-framework",
+            "CoreFoundation",
+        ]
     } else {
         &["-Wl,--gc-sections", "-lm", "-ldl", "-lpthread"]
     }
