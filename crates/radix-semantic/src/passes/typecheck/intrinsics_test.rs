@@ -17,11 +17,17 @@ fn method_generic_gates_keep_scatter_policy_and_nongeneric_refusals() {
 }
 
 #[test]
-fn list_ordering_gate_covers_bisect_and_both_sort_methods() {
+fn list_ordering_gate_covers_bisect_both_sort_methods_and_selection_methods() {
     use super::list_method_requires_ordering;
     use radix_intrinsics::{IntrinsicId, IntrinsicReceiver};
 
-    for method in [IntrinsicId::Bisect, IntrinsicId::Sort, IntrinsicId::Sorted] {
+    for method in [
+        IntrinsicId::Bisect,
+        IntrinsicId::Sort,
+        IntrinsicId::Sorted,
+        IntrinsicId::Argsort,
+        IntrinsicId::TopK,
+    ] {
         assert!(list_method_requires_ordering(
             IntrinsicReceiver::List,
             Some(method)
@@ -48,6 +54,49 @@ fn bisect_shares_sort_orderability_gate() {
         DiagnosticId::SortSourceUnordered,
     );
     let _ = analyze_ok_la("incipit { sit lista<numerus> xs ← [1, 2]\n nota xs.biseca(1) }");
+}
+
+#[test]
+fn selection_methods_share_sort_orderability_gate() {
+    for source in [
+        "incipit { sit lista<lista<numerus>> xss ← [[2, 1], [1]]\n nota xss.argsort() }",
+        "incipit { sit lista<lista<numerus>> xss ← [[2, 1], [1]]\n sit [v, i] ← xss.topk(1)\n nota v }",
+    ] {
+        assert_rejects_with_id_la(source, DiagnosticId::SortSourceUnordered);
+    }
+    for elements in ["numerus", "f64", "textus", "bivalens"] {
+        let _ = analyze_ok_la(&format!(
+            "incipit {{ sit lista<{elements}> xs ← []\n nota xs.argsort() }}"
+        ));
+        let _ = analyze_ok_la(&format!(
+            "incipit {{ sit lista<{elements}> xs ← []\n sit [v, i] ← xs.topk(1)\n nota v }}"
+        ));
+    }
+}
+
+#[test]
+fn selection_corpus_sources_report_ordering_diagnostic() {
+    for case in [
+        include_str!("../../../../../corpus/behavior/list-argsort-reject-unordered-en/main.fab"),
+        include_str!("../../../../../corpus/behavior/list-topk-reject-unordered-en/main.fab"),
+    ] {
+        let source = case.split_once("+++ faber\n").unwrap().1;
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = crate::test_support::analyze_source_with_config(source, config);
+        let errors: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .map(|d| d.diagnostic_id)
+            .collect();
+        assert_eq!(errors, vec![Some(DiagnosticId::SortSourceUnordered)]);
+    }
 }
 
 #[test]

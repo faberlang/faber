@@ -1203,7 +1203,8 @@ pub(super) fn check_intrinsic_method_call(
         ));
     }
 
-    // Bisect and both sorting methods share the same ordering contract.
+    // Bisect, both sorting methods, and the two selection methods share the same
+    // ordering contract.
     if list_method_requires_ordering(
         entry.receiver,
         IntrinsicId::from_canonical_key(entry.faber_name),
@@ -1538,7 +1539,13 @@ fn list_method_requires_ordering(receiver: IntrinsicReceiver, method: Option<Int
     matches!(receiver, IntrinsicReceiver::List)
         && matches!(
             method,
-            Some(IntrinsicId::Bisect | IntrinsicId::Sort | IntrinsicId::Sorted)
+            Some(
+                IntrinsicId::Bisect
+                    | IntrinsicId::Sort
+                    | IntrinsicId::Sorted
+                    | IntrinsicId::Argsort
+                    | IntrinsicId::TopK
+            )
         )
 }
 
