@@ -175,6 +175,7 @@ fn source_policy_sibling_emit_forwards_home_for_formatted_and_plain_routes() {
     assert!(lines[1].contains("--format"));
 }
 
+#[cfg(feature = "hir-python")]
 #[test]
 fn python_sibling_staging_writes_local_norma_and_nested_module_files() {
     use std::os::unix::fs::PermissionsExt;
@@ -230,6 +231,7 @@ fn python_sibling_staging_writes_local_norma_and_nested_module_files() {
     );
 }
 
+#[cfg(feature = "hir-python")]
 #[test]
 fn python_sibling_staging_skips_imports_the_emitted_python_never_names() {
     let dir = tempfile::tempdir().expect("directory");
@@ -306,6 +308,7 @@ fn detects_only_exact_python_import_statements() {
     ));
 }
 
+#[cfg(feature = "hir-python")]
 #[test]
 fn python_sibling_staging_rejects_one_module_name_from_two_files() {
     let dir = tempfile::tempdir().expect("directory");
@@ -425,4 +428,13 @@ fn python_corpus_sibling_named_after_a_standard_library_module_runs() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let corpus = workspace.join("corpus/reference/concept/imported-function-value");
     run_python_corpus_case_with_staged_modules(&corpus, "imported-function-value.fab");
+}
+
+#[cfg(not(feature = "hir-python"))]
+#[test]
+fn python_sibling_staging_reports_unavailable_without_emitter() {
+    let path = Path::new("unused");
+    let error = super::stage_python_modules_with(None, path, "", "", path, |_| unreachable!())
+        .expect_err("Python staging requires the emitter");
+    assert_eq!(error, "Python target is unavailable in this build");
 }

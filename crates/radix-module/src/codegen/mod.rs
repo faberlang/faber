@@ -68,6 +68,8 @@ pub mod pascal;
 #[cfg(feature = "hir-python")]
 /// Python source-emitter facade and compiler integration tests.
 pub mod python;
+/// Optional Python helpers for assembling separately emitted modules.
+pub mod python_support;
 #[cfg(feature = "hir-rust")]
 /// Rust source-emitter facade and adapters for semantic facts and resolver metadata.
 pub mod rust;
