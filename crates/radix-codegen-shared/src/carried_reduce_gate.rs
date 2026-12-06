@@ -3,8 +3,8 @@
 //!
 //! `Target::HirFhir` (analyzed HIR artifact) and `Target::HirFaber` (Faber
 //! re-emitter, Part 3 `#2124`) admit carried reductions, and MIR targets
-//! (`Target::Mir*`) proceed to `radix-mir-lower`. Rust qualifies supported
-//! carried forms in its emitter; other source-language targets refuse by name.
+//! (`Target::Mir*`) proceed to `radix-mir-lower`. Rust and TypeScript qualify supported
+//! carried forms in their emitters; other source-language targets refuse by name.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -18,10 +18,10 @@ const ISSUE: &str = "reducta_carry_target_unsupported";
 ///
 /// `Target::HirFhir` serializes analyzed HIR directly, `Target::HirFaber`
 /// re-emits the authored carried form, and MIR targets proceed to
-/// `radix-mir-lower`, and Rust checks individual forms in its emitter.
+/// `radix-mir-lower`, and Rust and TypeScript check individual forms in their emitters.
 /// Other source-language targets refuse here.
 fn target_bypasses_source_refusal(target: Target) -> bool {
-    !target.is_source_language() || target == Target::HirRust
+    !target.is_source_language() || matches!(target, Target::HirRust | Target::HirTypeScript)
 }
 
 /// Build the named refusal for a carried-state reduction on an unsupported source target.

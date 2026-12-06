@@ -218,10 +218,12 @@ pub(super) fn check_lockstep_expr(
     // Preserve explicit-only refusal on other targets, whose range emitters may
     // still stop at the shortest cursor. The pre-existing implied-range admission
     // is unchanged; the guarded MIR and Rust paths also admit explicit ranges.
-    // Rust's lockstep emitter also guards the desugared carried range head.
+    // Rust and TypeScript guard desugared carried range heads.
     // Other carried heads retain their static proof requirement.
-    let rust_target = checker.config.target == Target::HirRust;
-    let guarded_range_target = checker.config.target.is_mir_backed() || rust_target;
+    let carried_range_target = checker.config.target.guards_carried_range_lockstep();
+    let guarded_range_target = checker.config.target.is_mir_backed()
+        || checker.config.target == Target::HirRust
+        || (carried_head && carried_range_target);
     // A mismatch among exact witnesses is more informative than an unrelated
     // unknown source length, so report it once and do not add `unproven` too.
     if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
@@ -280,7 +282,7 @@ pub(super) fn check_lockstep_expr(
             && !(sources
                 .iter()
                 .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
-                && (!carried_head || rust_target)
+                && (!carried_head || carried_range_target)
                 && (guarded_range_target
                     || sources.iter().any(|source| {
                         matches!(
