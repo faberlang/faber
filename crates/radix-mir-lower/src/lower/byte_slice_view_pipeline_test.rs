@@ -721,55 +721,84 @@ fn bounded_byte_ref_binding_and_call_forward_the_same_handle() {
             "la",
         ),
     ] {
-        with_lowered_case(case_body(case), locale, true, |program, types| {
-            use radix_mir::{MirOperand, MirPlace, MirValueKind};
-            let lend = program
-                .functions
-                .iter()
-                .find(|function| matches!(types.get(function.return_ty.semantic_id()), Type::BoundedBytes { .. }))
-                .expect("bounded byte identity function");
-            let [param] = lend.params.as_slice() else {
-                panic!("expected one borrowed parameter")
-            };
-            assert!(
-                lend.blocks.iter().any(|block| {
-                    matches!(&block.terminator.kind, MirTerminatorKind::Return(Some(MirOperand::Place(place)))
-                    if *place == MirPlace::local(param.local))
-                }),
-                "{locale}: the return must forward the parameter"
-            );
-            let statements: Vec<_> = program
-                .functions
-                .iter()
-                .flat_map(|function| &function.blocks)
-                .flat_map(|block| &block.statements)
-                .map(|stmt| &stmt.kind)
-                .collect();
-            assert!(!statements.iter().any(|stmt| matches!(stmt, MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Duplicate)));
-            let (view, result) = statements
-                .iter()
-                .find_map(|stmt| match stmt {
-                    MirStatementKind::Call { destination: Some(result), args, .. } => match args.as_slice() {
-                        [MirOperand::Place(view)] => Some((view, result)),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .expect("the call forwards the view place");
-            assert!(
-                statements.iter().any(|stmt| matches!(stmt,
-                    MirStatementKind::Assign { place, value } if place == view
-                        && matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(source)) if source != view)
-                )),
-                "{locale}: bind the view from its source"
-            );
-            assert!(
-                statements.iter().any(|stmt| matches!(stmt,
-                    MirStatementKind::Assign { value, .. } if matches!(&value.kind,
-                        MirValueKind::Operand(MirOperand::Temp(temp)) if *result == MirPlace::temp(*temp))
-                )),
-                "{locale}: bind the returned handle without copying"
-            );
+        assert_bounded_ref_forwards_handle(case_body(case), locale, |ty| matches!(ty, Type::BoundedBytes { .. }));
+    }
+}
+
+#[test]
+fn nonbyte_bounded_ref_binding_and_call_forward_the_same_handle() {
+    for (ty, init) in [
+        ("list<int, size 1 ‥ 4>", "[1, 2]"),
+        ("string[8]", "\"hello\""),
+        ("ascii[8]", "'hello'"),
+        ("queue<int, size 4>", "empty"),
+        ("stack<int, size 4>", "empty"),
+    ] {
+        let source = format!(
+            "fn lend(ref {ty} a) → ref {ty} {{ return a }}\nmain {{\n let {ty} a ← {init}\n ref {ty} b ← a\n ref {ty} c ← lend(b)\n print c.length()\n}}"
+        );
+        assert_bounded_ref_forwards_handle(&source, "en", |ty| {
+            matches!(
+                ty,
+                Type::RangedArray { max: Some(_), .. }
+                    | Type::BoundedString { .. }
+                    | Type::BoundedAscii { .. }
+                    | Type::BoundedQueue { .. }
+                    | Type::BoundedStack { .. }
+            )
         });
     }
+}
+
+fn assert_bounded_ref_forwards_handle(source: &str, locale: &str, matches_carrier: impl Fn(&Type) -> bool) {
+    with_lowered_case(source, locale, true, |program, types| {
+        use radix_mir::{MirOperand, MirPlace, MirValueKind};
+        let lend = program
+            .functions
+            .iter()
+            .find(|function| matches_carrier(types.get(function.return_ty.semantic_id())))
+            .expect("bounded buffer identity function");
+        let [param] = lend.params.as_slice() else {
+            panic!("expected one borrowed parameter")
+        };
+        assert!(
+            lend.blocks.iter().any(|block| {
+                matches!(&block.terminator.kind, MirTerminatorKind::Return(Some(MirOperand::Place(place)))
+                    if *place == MirPlace::local(param.local))
+            }),
+            "{locale}: the return must forward the parameter"
+        );
+        let statements: Vec<_> = program
+            .functions
+            .iter()
+            .flat_map(|function| &function.blocks)
+            .flat_map(|block| &block.statements)
+            .map(|stmt| &stmt.kind)
+            .collect();
+        assert!(!statements.iter().any(|stmt| matches!(stmt, MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Duplicate)));
+        let (view, result) = statements
+            .iter()
+            .find_map(|stmt| match stmt {
+                MirStatementKind::Call { destination: Some(result), args, .. } => match args.as_slice() {
+                    [MirOperand::Place(view)] => Some((view, result)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("the call forwards the view place");
+        assert!(
+            statements.iter().any(|stmt| matches!(stmt,
+                MirStatementKind::Assign { place, value } if place == view
+                    && matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(source)) if source != view)
+            )),
+            "{locale}: bind the view from its source"
+        );
+        assert!(
+            statements.iter().any(|stmt| matches!(stmt,
+                MirStatementKind::Assign { value, .. } if matches!(&value.kind,
+                    MirValueKind::Operand(MirOperand::Temp(temp)) if *result == MirPlace::temp(*temp))
+            )),
+            "{locale}: bind the returned handle without copying"
+        );
+    });
 }

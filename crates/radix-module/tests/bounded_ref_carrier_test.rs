@@ -173,7 +173,7 @@ fn bounded_ref_carrier_variants_forward_the_original_storage() {
             None,
             Some("faber_list_b8 *"),
         ),
-        ("string[8]", "\"hello\"", "string", None, Some("const char *")),
+        ("string[8]", "\"hello\"", "string", Some("String"), Some("const char *")),
         ("ascii[8]", "'hello'", "string", Some("[UInt8]"), Some("const char *")),
         ("queue<int, size 4>", "empty", "Array<number | bigint>", Some("[Int]"), None),
         ("stack<int, size 4>", "empty", "Array<number | bigint>", Some("[Int]"), None),
