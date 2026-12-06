@@ -313,3 +313,30 @@ fn wrapping_store_caps_a_sum_it_cannot_reduce() {
     );
     assert!(stderr.contains("error: integer overflow"), "{stderr}");
 }
+
+#[test]
+fn wrapping_u64_plain_sum_quotient_keeps_its_inferred_u64_slot() {
+    // corpus/reference/operator-group/numerus/wrapping-u64-plain-sum-division-trap.fab:
+    // exit 0 and the exact quotient, which exceeds `int` and lands in the widened slot.
+    let source = include_str!(
+        "../../../corpus/reference/operator-group/numerus/wrapping-u64-plain-sum-division-trap.fab"
+    );
+    let body = source
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("+++ text stdout\n")
+        .next()
+        .unwrap();
+    assert_eq!(run_c(body), "9223372036854775816\n");
+    // A quotient proven to fit `int` keeps the `int` cell.
+    let stdout = run_c(
+        "fn divide_sum(wrapping<u64> a, wrapping<u64> b) → void {\n    let _ quotient ← (a + b) / 4\n    print quotient\n}\nmain { divide_sum(18446744073709551600, 32) }",
+    );
+    assert_eq!(stdout, "4611686018427387908\n");
+    // An interval wider than `u64` has no widened cell: the `int` store still checks.
+    let stderr = run_c_failure(
+        "fn divide_sum(wrapping<u64> a, wrapping<u64> b) → void {\n    let _ quotient ← (a + b) / 1\n    print quotient\n}\nmain { divide_sum(18446744073709551600, 32) }",
+    );
+    assert!(stderr.contains("does not fit in `i64`"), "{stderr}");
+}

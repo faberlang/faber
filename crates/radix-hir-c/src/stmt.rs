@@ -607,6 +607,12 @@ impl Emitter<'_> {
             return Err(unsupported("local without a resolved type"));
         };
         let class = classify(self.type_view(), ty)?;
+        // An inferred `_` slot whose checked initializer interval needs the unsigned
+        // 64-bit container, not `int`, is that container: the reference widens the
+        // binding to the smallest power-of-two width holding the exact interval, so
+        // the declaration checks `u64` and later reads stay exact.
+        let inferred_u64 = self.inferred_u64_slot(local, class);
+        let class = inferred_u64.map_or(class, |(class, _, _)| class);
         if local.size == radix_hir::HirLocalSize::Runtime && class != Ty::Int {
             return Err(not_yet("runtime size lift without a plain integer C cell"));
         }
@@ -668,6 +674,9 @@ impl Emitter<'_> {
         let value =
             if let (Ty::List(elem), HirExpressionKind::Array(elements)) = (class, &init.kind) {
                 self.list_literal_with_elem(init, elements, elem, !self.is_fixed_list_type(ty))?
+            } else if let Some((class, source, site)) = inferred_u64 {
+                let value = self.store_source(source, class)?;
+                self.store(value, class, site)?
             } else if local.is_await {
                 let previous =
                     std::mem::replace(&mut self.awaiting_async_function, awaited_async_function);
@@ -749,6 +758,40 @@ impl Emitter<'_> {
             },
         );
         Ok(())
+    }
+
+    /// The `u64` cell an inferred declaration slot (`let _ x ← …`) takes when its
+    /// checked source interval is nonnegative, fits `u64` and exceeds `int`: the
+    /// implicit store node otherwise narrows it to `int` and traps where the reference
+    /// widened the binding. Returns the cell, the store's source and its site; `None`
+    /// keeps the analyzed `int` cell.
+    fn inferred_u64_slot<'local>(
+        &self,
+        local: &'local HirLocal,
+        class: Ty,
+    ) -> Option<(Ty, &'local HirExpression, &'local radix_hir::HirStoreSite)> {
+        if class != Ty::Int {
+            return None;
+        }
+        let init = local.init.as_ref()?;
+        let HirExpressionKind::Conversion {
+            source,
+            implicit: Some(site),
+            route: None,
+            recovery: None,
+            ..
+        } = &init.kind
+        else {
+            return None;
+        };
+        // Only an inferred declaration's initializer carries this checked store node;
+        // a declared `let int x ← …` reaches the cell through the pending-store path.
+        if site.kind != radix_hir::HirStoreKind::Declaration || site.slot != Some(local.name) {
+            return None;
+        }
+        let (lo, hi) = self.exact_i128_interval(source)?;
+        (lo >= 0 && hi > i64::MAX as i128 && hi <= u64::MAX as i128)
+            .then(|| (Ty::Sized(crate::ty::IntWidth::U64), source.as_ref(), site))
     }
 
     /// Bind entry arguments after the program name as an arena-backed text list.

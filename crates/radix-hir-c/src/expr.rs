@@ -4032,7 +4032,7 @@ impl Emitter<'_> {
 
     /// Prove every node of a simple integer tree fits the signed i128 carrier.
     /// Calls and stores deliberately do not inherit this wider evaluation mode.
-    fn exact_i128_interval(&self, expr: &HirExpression) -> Option<(i128, i128)> {
+    pub(crate) fn exact_i128_interval(&self, expr: &HirExpression) -> Option<(i128, i128)> {
         self.exact_i128_interval_bounded(expr, &mut 128)
     }
 
@@ -4057,6 +4057,8 @@ impl Emitter<'_> {
                 }
                 match local.ty {
                     Ty::Int => Some((i64::MIN as i128, i64::MAX as i128)),
+                    // A `wrapping<u64>` read is its unsigned ring value.
+                    Ty::Modular(IntWidth::U64) => Some((0, u64::MAX as i128)),
                     Ty::Sized(width) => Some(width.range()),
                     _ => None,
                 }
@@ -4075,6 +4077,12 @@ impl Emitter<'_> {
                             b.checked_mul(d)?,
                         ];
                         Some((*products.iter().min()?, *products.iter().max()?))
+                    }
+                    // A nonzero constant divisor: floor division is monotone in the
+                    // dividend, so the endpoints bound the quotient.
+                    HirBinOp::Div if c == d && c != 0 => {
+                        let quotients = [floor_div(a, c)?, floor_div(b, c)?];
+                        Some((*quotients.iter().min()?, *quotients.iter().max()?))
                     }
                     _ => None,
                 }
