@@ -524,6 +524,78 @@ fn record_carried_fold_names_a_partially_covered_selection() {
     });
 }
 
+/// Both selections trace to the same step, but the second can trace both of its update
+/// paths to one tensor producer. Refuse that selection, not the first one's valid outputs.
+#[test]
+fn record_carried_fold_names_the_unresolved_update_slot() {
+    let source = SIBLING_SOURCE
+        .replace("main {", r#"
+fn combined_step(record<a: tf32[2], b: tf32[2]> weights, record<a: tf32[2], b: tf32[2]> extra, f32 rate, record<a: tf32[2], b: tf32[2]> gradients, record<a: tf32[2], b: tf32[2]> other_gradients) → record<out_a: tf32[2], out_b: tf32[2], out_c: tf32[2], out_d: tf32[2]> {
+    let tf32[2] a ← weights.a - gradients.a * rate
+    let tf32[2] b ← weights.b - gradients.b * rate
+    let tf32[2] c ← extra.a - other_gradients.a * rate
+    let tf32[2] d ← extra.b - other_gradients.b * rate
+    let tf32[2] shared ← c + d
+    return { out_a = a, out_b = b, out_c = shared, out_d = d }
+}
+
+main {"#)
+        .replace("step(state.weights, rate, { x = gradients.a, y = gradients.b })", "combined_step(state.weights, state.extra, rate, gradients, other_gradients)")
+        .replace("        let _ other_next ← other_step(state.extra, rate, { x = other_gradients.a, y = other_gradients.b })\n", "")
+        .replace("other_next.left, b = other_next.right", "next.out_c, b = next.out_d")
+        .replace("next.left, b = next.right", "next.out_a, b = next.out_b");
+    for (source, should_resolve) in [
+        (source.clone(), true),
+        (source.replace("out_d = d", "out_d = shared"), false),
+    ] {
+        with_fixture(&source, |lowered| {
+            let facts = record_selection(lowered)
+                .expect("logical endpoints trace")
+                .unwrap();
+            assert_eq!(facts.record_selections.len(), 2);
+            let translated = facts.device_facts(lowered.validated.program()).unwrap();
+            let program = build_device_program_with_emissions(
+                &lowered.validated,
+                &lowered.interner,
+                &lowered.companions,
+                Some(&translated),
+                training_lifetime(Some(&translated)),
+                &lowered.device_function_metadata,
+                &DeviceProgramBuildOptions::default(),
+                None,
+            );
+            if should_resolve {
+                program.expect("distinct physical updates for both slots");
+            } else {
+                let error = match program {
+                    Err(error) => error,
+                    Ok(_) => panic!("the unavailable update resource must refuse its slot"),
+                };
+                let radix_kir_lower::device_program::DeviceProgramBuildError::UnresolvedRecordSelection { selection } = error else {
+                    panic!("expected a named record selection, got {error:?}");
+                };
+                let other = companion_relation(lowered, named(lowered, "other_backward"));
+                let selected = &other.selected_inputs[0];
+                let diagnostic = selection.diagnostic();
+                assert_eq!(diagnostic.code.as_deref(), Some("E1750"));
+                for (name, value) in [
+                    ("companion", other.companion.0.to_string()),
+                    ("parameter", selected.param.0.to_string()),
+                    ("slot", selected.gradient_slot.to_string()),
+                ] {
+                    assert!(
+                        diagnostic
+                            .args
+                            .iter()
+                            .any(|arg| arg.name == name && arg.value == value),
+                        "E1750 names {name} of the second selection: {diagnostic:?}"
+                    );
+                }
+            }
+        });
+    }
+}
+
 /// One entry holding both the carried record fold and a plain tensor training loop. The record
 /// route still recognizes the fold beside the second identity: admitting the record alone would
 /// select a repeating program without the tensor loop's parameter and gradient links, so the

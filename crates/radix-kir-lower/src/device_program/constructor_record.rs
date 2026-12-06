@@ -16,6 +16,12 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) type OutputEndpoint = (u32, TrainingLeafPath);
 pub(super) type InputEndpoint = (u32, MirLocalId, TrainingLeafPath);
 
+pub(super) enum RecordEmissionError {
+    Body,
+    /// The failed logical output, not its flattened resource index.
+    Output(OutputEndpoint),
+}
+
 pub(super) struct RecordEmission {
     pub(super) function: MirFunction,
     pub(super) types: TypeTable,
@@ -39,9 +45,10 @@ impl RecordEmission {
         types: &TypeTable,
         interner: &Interner,
         requested: &BTreeSet<OutputEndpoint>,
-    ) -> Option<Self> {
-        let (at, returned) = return_value(source)?;
-        let mut types = TypeTable::from_snapshot(types.snapshot()).ok()?;
+    ) -> Result<Self, RecordEmissionError> {
+        let (at, returned) = return_value(source).ok_or(RecordEmissionError::Body)?;
+        let mut types =
+            TypeTable::from_snapshot(types.snapshot()).map_err(|_| RecordEmissionError::Body)?;
         let mut function = source.clone();
         let mut next_local = function
             .locals
@@ -50,7 +57,8 @@ impl RecordEmission {
             .chain(function.params.iter().map(|param| param.local.0))
             .max()
             .unwrap_or(0)
-            .checked_add(1)?;
+            .checked_add(1)
+            .ok_or(RecordEmissionError::Body)?;
         let mut inputs = BTreeMap::new();
         let mut fields = BTreeMap::new();
         let mut replaced = BTreeSet::new();
@@ -64,20 +72,24 @@ impl RecordEmission {
                 continue;
             }
             if !matches!(param.mode, MirParamMode::Owned | MirParamMode::Ref) {
-                return None;
+                return Err(RecordEmissionError::Body);
             }
             replaced.insert(param.local);
             for (path, ty) in tensor_paths(param.ty.semantic_id(), &types, interner) {
                 let [label] = path.0.as_slice() else {
-                    return None;
+                    return Err(RecordEmissionError::Body);
                 };
                 let local = MirLocalId(next_local);
-                next_local = next_local.checked_add(1)?;
+                next_local = next_local.checked_add(1).ok_or(RecordEmissionError::Body)?;
                 let ty = MirType::semantic(ty);
                 fields.insert((param.local, label.0), local);
                 inputs.insert(
                     local,
-                    (u32::try_from(index).ok()?, param.local, path.clone()),
+                    (
+                        u32::try_from(index).map_err(|_| RecordEmissionError::Body)?,
+                        param.local,
+                        path.clone(),
+                    ),
                 );
                 function.params.push(MirParam {
                     local,
@@ -107,20 +119,21 @@ impl RecordEmission {
             };
         let mut expected = requested.clone();
         for (slot, ty) in slots.into_iter().enumerate() {
-            let slot = u32::try_from(slot).ok()?;
+            let slot = u32::try_from(slot).map_err(|_| RecordEmissionError::Body)?;
             for (path, ty) in tensor_paths(ty, &types, interner) {
                 let endpoint = (slot, path);
                 if !expected.remove(&endpoint) && !endpoint.1.0.is_empty() {
                     continue;
                 }
-                let path = result_path(source, &types, slot, &endpoint.1.0)?;
-                let LeafValue {
+                let origin = result_path(source, &types, slot, &endpoint.1.0)
+                    .and_then(|path| trace_leaf(source, at, &BTreeMap::new(), returned, &path));
+                let Some(LeafValue {
                     base,
                     path,
                     definition: Some(_),
-                } = trace_leaf(source, at, &BTreeMap::new(), returned, &path)?
+                }) = origin
                 else {
-                    return None;
+                    return Err(RecordEmissionError::Output(endpoint));
                 };
                 if !path.is_empty()
                     || source.blocks[0]
@@ -133,16 +146,16 @@ impl RecordEmission {
                         .count()
                         != 1
                 {
-                    return None;
+                    return Err(RecordEmissionError::Output(endpoint));
                 }
                 let ty = MirType::semantic(ty);
                 let local = match base {
                     MirPlaceBase::Local(local) => local,
                     MirPlaceBase::Temp(temp) => {
                         let local = MirLocalId(next_local);
-                        next_local = next_local.checked_add(1)?;
+                        next_local = next_local.checked_add(1).ok_or(RecordEmissionError::Body)?;
                         if promoted.insert(temp, local).is_some() {
-                            return None;
+                            return Err(RecordEmissionError::Output(endpoint));
                         }
                         function.locals.push(MirLocal {
                             id: local,
@@ -154,14 +167,18 @@ impl RecordEmission {
                         local
                     }
                 };
-                if outputs.insert(local, endpoint).is_some() {
-                    return None;
+                if outputs.contains_key(&local) {
+                    return Err(RecordEmissionError::Output(endpoint));
                 }
+                outputs.insert(local, endpoint);
                 flattened.push((local, ty));
             }
         }
-        if !expected.is_empty() || flattened.is_empty() {
-            return None;
+        if let Some(endpoint) = expected.into_iter().next() {
+            return Err(RecordEmissionError::Output(endpoint));
+        }
+        if flattened.is_empty() {
+            return Err(RecordEmissionError::Body);
         }
 
         let block = &mut function.blocks[0];
@@ -201,7 +218,7 @@ impl RecordEmission {
             if destination.is_some_and(|place| matches!(place.base, MirPlaceBase::Local(local) if replaced.contains(&local)))
                 || reads.iter().any(|base| matches!(base, MirPlaceBase::Local(local) if replaced.contains(local)))
             {
-                return None;
+                return Err(RecordEmissionError::Body);
             }
             live.extend(reads);
             statements.push(stmt);
@@ -219,7 +236,8 @@ impl RecordEmission {
                 .map(|item| item.id.0)
                 .max()
                 .unwrap_or(0)
-                .checked_add(1)?,
+                .checked_add(1)
+                .ok_or(RecordEmissionError::Body)?,
         );
         function.temps.push(MirTemp {
             id: temp,
@@ -247,7 +265,7 @@ impl RecordEmission {
         block.statements = statements;
         block.terminator.kind = MirTerminatorKind::Return(Some(MirOperand::Temp(temp)));
         function.return_ty = tuple;
-        Some(Self {
+        Ok(Self {
             function,
             types,
             inputs,

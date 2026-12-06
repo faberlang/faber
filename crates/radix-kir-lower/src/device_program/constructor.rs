@@ -23,7 +23,9 @@
 //! remain unchanged and construction performs no file or process I/O. Host partitioning consumes the scheduling view; `crate::device_program::launch_geometry` resolves call-site
 //! geometry, and target consumers remain responsible for emission and execution.
 
-use super::constructor_record::{InputEndpoint, OutputEndpoint, RecordEmission, structural_result};
+use super::constructor_record::{
+    InputEndpoint, OutputEndpoint, RecordEmission, RecordEmissionError, structural_result,
+};
 use super::host_wiring::{HostWiring, Slot, SlotKey, collect_host_wiring};
 use super::training_facts::RecordSelection;
 use super::{
@@ -1885,20 +1887,31 @@ impl<'a> KernelBuilder<'a> {
         if outputs.is_empty() && !structural_input {
             return self.build_emission_function(function, options, self.validation);
         }
-        let selection = function
-            .source
-            .and_then(|source| {
-                outputs
-                    .iter()
-                    .find_map(|(slot, _)| self.record_slots.get(&(source.0, *slot)).copied())
-            })
-            .or_else(|| {
-                self.record_parameters
-                    .iter()
-                    .find_map(|((id, _, _), selection)| (*id == function.id).then_some(*selection))
-            });
-        let projected = RecordEmission::project(function, types, self.interner, &outputs)
-            .ok_or_else(|| {
+        // A function can carry several selections. Attribute a failed logical output to its
+        // own gradient slot or to the parameter claiming that exact update endpoint.
+        let output_selection = |endpoint: &OutputEndpoint| {
+            function
+                .source
+                .and_then(|source| self.record_slots.get(&(source.0, endpoint.0)).copied())
+                .or_else(|| {
+                    self.param_updates.iter().find_map(|(param, output)| {
+                        (param.0 == function.id && output == endpoint)
+                            .then(|| self.record_parameters.get(param).copied())
+                            .flatten()
+                    })
+                })
+        };
+        let selection = outputs.iter().find_map(output_selection).or_else(|| {
+            self.record_parameters
+                .iter()
+                .find_map(|((id, _, _), selection)| (*id == function.id).then_some(*selection))
+        });
+        let projected =
+            RecordEmission::project(function, types, self.interner, &outputs).map_err(|error| {
+                let selection = match error {
+                    RecordEmissionError::Body => selection,
+                    RecordEmissionError::Output(endpoint) => output_selection(&endpoint),
+                };
                 DeviceProgramBuildError::UnsupportedTrainingLeaf {
                     function: function.id,
                     endpoint: "structural record emission",
