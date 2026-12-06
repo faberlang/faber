@@ -213,7 +213,7 @@ pub enum ParseErrorKind {
     StatementInvalid,
     /// Required block or statement body is missing.
     BlockAbsent,
-    /// `∴` used where a compact statement body requires `ergo`.
+    /// `∴` used in an illegal slot, not an invalid expression after a legal joint.
     ThereforeWrongContext,
     /// `ergo` used where a compact clausura requires `∴`.
     ErgoWrongContext,

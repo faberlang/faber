@@ -125,7 +125,7 @@ impl Parser {
     /// if-body := block | `ergo` stmt | `∴` expr
     /// ```
     ///
-    /// Branch bodies accept either a block or `ergo` single statement. `cape`
+    /// Branch bodies accept a block, `ergo` statement, or `∴` expression. `cape`
     /// attaches to the branch body being parsed, which preserves error-handling
     /// scope for nested `sin` chains. An absent `secus` or `sin` leaves `else_` as `None`.
     ///
@@ -174,7 +174,7 @@ impl Parser {
         })
     }
 
-    /// Parse a statement body that can be braced or introduced by `ergo`.
+    /// Parse a braced, `ergo` statement, or `∴` expression body.
     ///
     /// `∴` produces the same valued-return statement as `ergo redde`.
     /// An `ergo` body is one full `Stmt`, including that statement's own optional clauses;
@@ -240,7 +240,7 @@ impl Parser {
         }
     }
 
-    /// Report the two legal statement-body introducers without consuming the unexpected token.
+    /// Report a missing body without consuming the unexpected token.
     /// `ergo` is carried as the active reader-pack spelling for localized rendering.
     fn missing_block_error(&self) -> ParseError {
         ParseError::from_id(
@@ -252,7 +252,7 @@ impl Parser {
         .with_arg("ergo", self.keyword_surface(radix_lexer::KeywordId::Ergo))
     }
 
-    /// Distinguish a closure joint in statement position from a missing brace.
+    /// Report `∴` in an illegal slot, rather than an invalid payload in a legal body.
     pub(super) fn therefore_wrong_context_error(&self) -> ParseError {
         ParseError::from_id(
             DiagnosticId::ThereforeWrongContext,

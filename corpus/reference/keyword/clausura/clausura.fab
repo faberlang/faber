@@ -25,7 +25,7 @@ locale = "en"
 #     for simple expressions
 #
 # Common mistakes:
-#   • confusing `∴` (clausura joint for compact closures) with `ergo` (single-statement body joint for `si`, `dum`, `casu`) — they are not interchangeable
+#   • `∴` also introduces valued-return bodies for `si`, `dum`, and `casu`; `ergo` takes a full statement, so the joints are not generally interchangeable
 #
 # See also: ∴, functio, fac, cape, cede
 # =============================================================================

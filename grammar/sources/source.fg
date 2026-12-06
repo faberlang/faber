@@ -359,7 +359,7 @@ glyph = "∴"
 codepoint = "U+2234"
 unicode_name = "THEREFORE"
 role = "closure_joint"
-claiming_slots = ["clausura_joint", "reducta_body"]
+claiming_slots = ["clausura_joint", "reducta_body", "statement_body", "carried_reducta_expr", "scan_expr", "sort_body"]
 
 [[glyphs]]
 glyph = "∑"
