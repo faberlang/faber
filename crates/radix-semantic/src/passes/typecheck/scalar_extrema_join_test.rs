@@ -101,6 +101,23 @@ fn a_written_integer_literal_takes_a_float_receiver_width() {
 }
 
 #[test]
+fn bare_integer_extrema_keep_the_native_carrier() {
+    let types = extrema_call_types(
+        "functio high(numerus a, numerus b) → numerus {\n    redde a.maximus(b)\n}\n\
+         functio low(numerus a) → numerus {\n    redde a ⊓ 2\n}\n\
+         functio sized_high(i64 a) → i64 {\n    redde a ⊔ 2\n}\n",
+    );
+    assert_eq!(
+        types,
+        vec![
+            Type::Primitive(Primitive::Int),
+            Type::Primitive(Primitive::Int),
+            sized(NumericWidth::I64),
+        ]
+    );
+}
+
+#[test]
 fn a_written_literal_keeps_the_receiver_width() {
     let types = extrema_call_types(
         "functio clamp(u8 a) → u8 {\n    redde a ⊔ 2\n}\n\

@@ -164,20 +164,30 @@ functio method_round(fractus x) → numerus {
 
 #[test]
 fn hir_targets_emit_infallible_rounding_methods_and_glyphs() {
+    // #5695: Give each operation its own native integer destination. Adding
+    // several full-range integer results also requires wide integer lowering,
+    // which is independent of this check of rounding emission.
     let source = r#"+++
 locale = "la"
 +++
-functio method_rounds(fractus x) → numerus {
-    redde x.floor() + x.round() + x.ceiling() + x.truncate()
+functio method_rounds(fractus x) {
+    sit numerus a ← x.floor()
+    sit numerus b ← x.round()
+    sit numerus c ← x.ceiling()
+    sit numerus d ← x.truncate()
+    nota a, b, c, d
 }
 
-functio glyph(fractus x) → numerus {
-    redde ⌊x⌋ + ⌈x⌉ + ⌊x⌉
+functio glyph(fractus x) {
+    sit numerus a ← ⌊x⌋
+    sit numerus b ← ⌈x⌉
+    sit numerus c ← ⌊x⌉
+    nota a, b, c
 }
 
 incipit {
-    scribe method_rounds(2.5)
-    scribe glyph(2.5)
+    method_rounds(2.5)
+    glyph(2.5)
 }
 "#;
     for target in [

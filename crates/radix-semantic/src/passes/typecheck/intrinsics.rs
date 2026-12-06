@@ -1873,6 +1873,11 @@ fn check_plain_scalar_extremum_join(
         );
         return Some(checker.error_type);
     }
+    // Bare integer operands already share the plain native carrier. Keep it
+    // rather than manufacturing a sized slot for the result of their join.
+    if payload_ty == checker.number_type() && argument_ty == payload_ty {
+        return Some(payload_ty);
+    }
     Some(checker.numeric_arithmetic_bin(payload_ty, argument_ty, span))
 }
 
