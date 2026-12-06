@@ -2868,6 +2868,19 @@ fn metal_text_kir_source(
     input_path: &Path,
     determinism: radix_kir::Determinism,
 ) -> Result<String, Vec<radix::module::Diagnostic>> {
+    // KIR has no ranged-store policy lowering. Coordinate refinements are erased
+    // during Metal analysis, but authored ranged cells must still fail closed.
+    radix_codegen_shared::reject_ranged_int_type(
+        &lowered.validated.validation().types,
+        radix::Target::MirMetal,
+    )
+    .map_err(|error| {
+        vec![
+            radix::module::diagnostics::Diagnostic::codegen_error(&error.message)
+                .with_args(error.args)
+                .with_file(input_path.display().to_string()),
+        ]
+    })?;
     let library = metal_text_kir_library_with_determinism(lowered, input_path, determinism)?;
     if let Some((_, reason)) = library.refused.first() {
         return Err(vec![

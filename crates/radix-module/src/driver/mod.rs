@@ -3950,13 +3950,13 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     let mut pass_config = PassConfig::base();
     pass_config.edition = edition;
     pass_config.target = session.config.target;
-    // The TypeScript (issue 2607), Go (issue 2658), C, Python, Swift, and wasm-text targets
+    // The TypeScript, Go, C, Python, Swift, wasm-text and metal-text targets
     // have no ranged-store lowering: their analysis erases the loop-proven `apud` coordinate
     // range to the plain integer carrier. A genuinely declared ranged store still refuses by
     // name at the shared gate.
     pass_config.erase_coordinate_ranges = matches!(
         session.config.target.as_str(),
-        "ts" | "go" | "c" | "python" | "swift" | "wasm-text"
+        "ts" | "go" | "c" | "python" | "swift" | "wasm-text" | "metal-text"
     );
     pass_config.namespace_exports = namespace_exports;
     pass_config.namespace_seams = namespace_seams;
@@ -4643,6 +4643,10 @@ mod print_text_kind_tests;
 #[cfg(test)]
 #[path = "bounded_octets_acquisition_test.rs"]
 mod bounded_octets_acquisition_tests;
+
+#[cfg(test)]
+#[path = "metal_coordinate_gate_test.rs"]
+mod metal_coordinate_gate_tests;
 
 #[cfg(test)]
 #[path = "compile_analyzed_test.rs"]

@@ -426,7 +426,8 @@ pub(super) fn emit_locale_base() -> radix::module::driver::Config {
 /// Compile single-file CLI input with product locale resolution and write its selected artifact.
 ///
 /// Dispatch must have rejected unavailable/in-memory targets and selected the non-package route.
-/// Package mode is rejected here; empty input or `-` is delegated to the compiler's stdin handling.
+/// Package mode is rejected here; Metal stages stdin for the KIR package route, while other
+/// targets delegate it to the compiler's stdin handling.
 /// Reader-pack selection and diagnostic-pack selection are separate. Emit's resolver chooses the
 /// requested reader ID, or `en` when absent, using a path input for pack lookup. The compile
 /// service installs that pack as a fallback, so source frontmatter can still override it. Without a
@@ -516,6 +517,100 @@ pub fn cmd_emit_with_locale(
         }
         None => code_pack.clone(),
     };
+
+    #[cfg(all(
+        feature = "mir-metal",
+        feature = "run",
+        feature = "kir",
+        feature = "device-runtime"
+    ))]
+    if no_package && command.target == Target::MirMetal {
+        let path_input = command
+            .input
+            .first()
+            .filter(|input| !input.is_empty() && input.as_str() != "-");
+        let input = path_input.map_or_else(|| Path::new("<stdin>"), Path::new);
+        let is_stdin = path_input.is_none();
+        let result = (|| {
+            let scratch = tempfile::Builder::new()
+                .prefix("faber-emit-single-")
+                .tempdir()
+                .map_err(|error| {
+                    vec![radix::module::diagnostics::Diagnostic::io_error(
+                        input, &error,
+                    )]
+                })?;
+            let stdin_file;
+            let source_path = if is_stdin {
+                use std::io::Read;
+                let mut source = String::new();
+                std::io::stdin()
+                    .read_to_string(&mut source)
+                    .map_err(|error| {
+                        vec![
+                            radix::module::diagnostics::Diagnostic::io_error(input, &error)
+                                .with_bridged_id(
+                                    radix::module::diagnostics::DiagnosticId::SourceReadFailed,
+                                ),
+                        ]
+                    })?;
+                stdin_file = scratch.path().join("main.fab");
+                std::fs::write(&stdin_file, source).map_err(|error| {
+                    vec![
+                        radix::module::diagnostics::Diagnostic::io_error(&stdin_file, &error)
+                            .with_bridged_id(
+                                radix::module::diagnostics::DiagnosticId::SourceStageFailed,
+                            ),
+                    ]
+                })?;
+                stdin_file.as_path()
+            } else {
+                input
+            };
+            let staged = faber_cli::package::stage_no_package_source(source_path, scratch.path())
+                .map_err(|diagnostic| vec![*diagnostic])?;
+            let mut config = locale_base.clone().with_target(command.target);
+            if let Some(pack) = &code_pack {
+                config = if command.locale.is_some() {
+                    config.with_resolved_locale_pack(pack.clone())
+                } else {
+                    config.with_locale_pack(pack.clone())
+                };
+            }
+            faber_cli::package::compile_package_metal_text(&config, &staged).map_err(
+                |mut diagnostics| {
+                    faber_cli::package::remap_staged_diagnostic_paths(
+                        &mut diagnostics,
+                        &staged,
+                        input,
+                    );
+                    diagnostics
+                },
+            )
+        })();
+        let code = match result {
+            Ok(code) => code,
+            Err(diagnostics) => {
+                faber_cli::postprocess::print_diagnostics(
+                    &diagnostics,
+                    command.diagnostic_mode,
+                    diagnostic_pack.as_ref(),
+                );
+                faber_cli::exit_status::exit_for_diagnostics(&diagnostics);
+            }
+        };
+        if command.reflection {
+            eprintln!("error: target does not expose GPU reflection metadata");
+            faber_cli::exit_status::exit_usage();
+        }
+        let code = faber_cli::postprocess::postprocess_code(code, command.target, format, linter);
+        if let Some(path) = command.output {
+            faber_cli::postprocess::write_text_artifact(&path, &code);
+        } else {
+            print!("{code}");
+        }
+        return;
+    }
 
     let result = if let Some(diagnostic) = typescript_test_only_source_diagnostic(&command) {
         radix::CompileResult {
