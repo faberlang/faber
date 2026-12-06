@@ -116,7 +116,7 @@ pub fn cmd_emit_faber(
 /// the config, where package analysis resolves provider imports from it instead
 /// of consulting the process-wide ambient setting. `None` leaves the slot unset,
 /// so import resolution keeps falling back to that ambient setting.
-#[cfg(feature = "run")]
+#[cfg(all(feature = "run", feature = "kir"))]
 pub(super) fn kir_emit_config(
     command: &EmitCommand,
     library_home: Option<&Path>,
@@ -140,7 +140,7 @@ pub(super) fn kir_emit_config(
 /// refused sink options the document cannot honor. Refusal or lowering
 /// diagnostics go to stderr and select the exit status; a successful document
 /// goes to `command.output` or stdout.
-#[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
+#[cfg(all(feature = "run", feature = "kir"))]
 pub fn cmd_emit_kir(
     command: EmitCommand,
     profile: &str,
@@ -158,7 +158,7 @@ pub fn cmd_emit_kir(
     };
     let config = kir_emit_config(&command, library_home);
     let config = kernel.apply(config, Some(input_path));
-    match faber_cli::package::device_kernels::emit_documents(&config, input_path, profile) {
+    match faber_cli::package::kir_document::emit_documents(&config, input_path, profile) {
         Ok(text) => match command.output {
             Some(path) => faber_cli::postprocess::write_text_artifact(&path, &text),
             None => print!("{text}"),

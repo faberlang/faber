@@ -807,7 +807,7 @@ fn dispatch(command: Command) {
                     );
                     exit_status::exit_usage();
                 }
-                #[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
+                #[cfg(all(feature = "run", feature = "kir"))]
                 emit::cmd_emit_kir(
                     EmitCommand {
                         input: args.input,
@@ -831,10 +831,10 @@ fn dispatch(command: Command) {
                     },
                     args.library.library_home.as_deref(),
                 );
-                #[cfg(not(all(feature = "run", feature = "device", feature = "device-runtime")))]
+                #[cfg(not(all(feature = "run", feature = "kir")))]
                 {
                     eprintln!(
-                        "error: `emit --target kir --kir-target {}` requires runner, device and device-runtime features",
+                        "error: `emit --target kir --kir-target {}` requires runner and kir features",
                         profile.id()
                     );
                     exit_status::exit_unavailable();

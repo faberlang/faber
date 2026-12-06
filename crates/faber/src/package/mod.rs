@@ -77,7 +77,7 @@ pub(crate) mod composite_plan;
 mod device;
 mod device_eligibility_report;
 #[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
-/// Stable device KIR and target text (compile-time only).
+/// Private KIR inspection and target printer output (compile-time only).
 pub mod device_kernels;
 mod dispatch;
 mod embedded_locale;
@@ -96,6 +96,11 @@ mod host_run;
 #[cfg(all(test, feature = "run", feature = "kir", feature = "device-runtime"))]
 #[path = "inference_metal_admission_test.rs"]
 mod inference_metal_admission_test;
+#[cfg(all(feature = "run", feature = "kir"))]
+mod kir_build;
+#[cfg(all(feature = "run", feature = "kir"))]
+/// Compile-only KIR emission for built-in target profiles.
+pub mod kir_document;
 #[cfg(feature = "hir-rust")]
 mod library_link;
 mod locale;

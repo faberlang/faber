@@ -11,7 +11,7 @@ use radix_kir_lower::CollectionKernelPlan;
 use radix_kir_lower::LowerError;
 use radix_kir_lower::device_program::{DeviceProgramBuildOptions, DeviceProgramLifetime};
 use radix_kir_lower::scan::{ScanOperands, lower_scan_kernel, scan_operands};
-use radix_mir_lower::lower::{MirLoweringOptions, lower_analyzed_unit};
+use radix_mir_lower::lower::{LoweredMirUnit, MirLoweringOptions, lower_analyzed_unit};
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_semantic::analyzed_application::{AnalysisStamp, AnalyzedModuleApplicationView};
 use radix_semantic::capability::FunctionProvenanceTable;
@@ -53,12 +53,15 @@ fn analyzed(case: &str, locale: &str) -> (radix_semantic::SemanticResult, radix_
     (analysis, parsed.interner)
 }
 
-/// The scan operands `scan_operands` reads from the named source kernel,
-/// through parse, semantic analysis, MIR lowering, and device construction.
-fn scan_operands_of(
+/// Build a device program and lend its coherent MIR and kernel bodies to a test.
+fn with_device_program<R>(
     case: &str,
-    entry: &str,
-) -> Result<(ScanOperands, CollectionKernelPlan), LowerError> {
+    run: impl FnOnce(
+        &LoweredMirUnit<'_>,
+        &radix_kir_lower::device_program::DeviceProgram,
+        &[radix_kir_lower::KernelEmission],
+    ) -> R,
+) -> R {
     let (analysis, interner) = analyzed(case, "en");
     assert!(
         analysis.success(),
@@ -108,51 +111,59 @@ fn scan_operands_of(
             None,
         )
         .unwrap_or_else(|error| panic!("{case}: device program failed: {error:?}"));
-    let emissions: BTreeMap<&str, &radix_kir_lower::KernelEmission> = device_program
-        .kernels
-        .iter()
-        .zip(&emissions)
-        .map(|(unit, emission)| (unit.entry.as_str(), emission))
-        .collect();
-    let scans: Vec<_> = device_program
-        .kernels
-        .iter()
-        .filter(|unit| {
-            matches!(unit.plan, CollectionKernelPlan::Scan { .. })
-                && lowered
-                    .validated
-                    .program()
-                    .functions
-                    .iter()
-                    .any(|function| {
+    run(&lowered, &device_program, &emissions)
+}
+
+/// The scan operands `scan_operands` reads from the named source kernel,
+/// through parse, semantic analysis, MIR lowering, and device construction.
+fn scan_operands_of(
+    case: &str,
+    entry: &str,
+) -> Result<(ScanOperands, CollectionKernelPlan), LowerError> {
+    with_device_program(case, |lowered, device_program, emissions| {
+        let validated = &lowered.validated;
+        let interner = &lowered.interner;
+        let emissions: BTreeMap<&str, &radix_kir_lower::KernelEmission> = device_program
+            .kernels
+            .iter()
+            .zip(emissions)
+            .map(|(unit, emission)| (unit.entry.as_str(), emission))
+            .collect();
+        let scans: Vec<_> = device_program
+            .kernels
+            .iter()
+            .filter(|unit| {
+                matches!(unit.plan, CollectionKernelPlan::Scan { .. })
+                    && validated.program().functions.iter().any(|function| {
                         function.id == unit.function
                             && function
                                 .name
-                                .is_some_and(|name| lowered.interner.resolve(name) == entry)
+                                .is_some_and(|name| interner.resolve(name) == entry)
                     })
-        })
-        .collect();
-    let [unit] = scans.as_slice() else {
-        panic!(
-            "{case}: one scan kernel expected, found {}; entries: {:?}",
-            scans.len(),
-            device_program
-                .kernels
-                .iter()
-                .map(|unit| (&unit.entry, &unit.plan))
-                .collect::<Vec<_>>()
-        );
-    };
-    let emission = emissions
-        .get(unit.entry.as_str())
-        .unwrap_or_else(|| panic!("{case}: no emitted body for `{}`", unit.entry));
-    let operands = scan_operands(
-        emission,
-        &unit.plan,
-        &lowered.validated.program().functions,
-        lowered.validated.validation(),
-    )?;
-    Ok((operands, unit.plan.clone()))
+            })
+            .collect();
+        let [unit] = scans.as_slice() else {
+            panic!(
+                "{case}: one scan kernel expected, found {}; entries: {:?}",
+                scans.len(),
+                device_program
+                    .kernels
+                    .iter()
+                    .map(|unit| (&unit.entry, &unit.plan))
+                    .collect::<Vec<_>>()
+            );
+        };
+        let emission = emissions
+            .get(unit.entry.as_str())
+            .unwrap_or_else(|| panic!("{case}: no emitted body for `{}`", unit.entry));
+        let operands = scan_operands(
+            emission,
+            &unit.plan,
+            &validated.program().functions,
+            validated.validation(),
+        )?;
+        Ok((operands, unit.plan.clone()))
+    })
 }
 
 #[test]
@@ -194,6 +205,55 @@ fn a_converted_scan_term_reaches_kir_through_the_pipeline() {
             _ => false,
         }),
         "KIR scan tile must use the F32 carrier"
+    );
+}
+
+#[test]
+fn a_source_scan_emits_a_canonical_kir_profile_document() {
+    with_device_program(
+        "reference/keyword/scan/binder-conversio-scan.fab",
+        |lowered, device, emissions| {
+            let target = radix_kir::Target::metal();
+            let document = radix_kir_lower::profile::emit_document(
+                &lowered.validated,
+                &lowered.device_function_metadata,
+                &device.kernels,
+                emissions,
+                &target,
+                Determinism::Bounded,
+            )
+            .expect("source scan must emit without a target printer");
+            let body = document
+                .strip_prefix("+++ toml\n\n+++ sexp kir\n")
+                .and_then(|body| body.strip_suffix('\n'))
+                .expect("IR-only .fab framing");
+            let programs = radix_kir::program_codec::decode_programs(body).expect("canonical KIR");
+            assert!(programs.iter().all(|(_, profile)| profile == &target));
+            assert!(
+                programs
+                    .iter()
+                    .any(|(program, _)| program.stages.iter().any(|stage| {
+                        matches!(&stage.work, radix_kir::program::StageWork::Kernel(kernel)
+                    if kernel.shared.iter().any(|shared| shared.name == "scan_tile"
+                        && shared.elem == radix_kir::Type::Scalar(ScalarType::F32)))
+                    }))
+            );
+            assert_eq!(
+                radix_kir::program_codec::encode_programs(&programs).unwrap(),
+                body
+            );
+            let refusal = radix_kir_lower::profile::emit_document(
+                &lowered.validated,
+                &lowered.device_function_metadata,
+                &device.kernels,
+                &[],
+                &target,
+                Determinism::Bounded,
+            )
+            .expect_err("missing kernel bodies must not yield a partial document");
+            assert_eq!(refusal.kernel, "<package>");
+            assert_eq!(refusal.reason, "kernel and emission counts differ");
+        },
     );
 }
 
