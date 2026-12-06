@@ -89,6 +89,89 @@ fn packs_with_different_spelling_tables_do_not_share_results() {
 }
 
 #[test]
+fn english_ordinary_identifiers_are_not_keyword_typos() {
+    let en = reader_pack("en");
+    for ident in ["status", "suite"] {
+        assert_eq!(
+            en.keyword_suggestion(ident),
+            None,
+            "ordinary English identifier `{ident}` must not draw a keyword suggestion"
+        );
+    }
+}
+
+#[test]
+fn retired_declaration_keyword_is_never_suggested() {
+    // `generis` is a live modifier but its declaration shape is refused
+    // (`E0319` / `E0320`), so no spelling may be proposed as its typo.
+    let en = reader_pack("en");
+    for ident in ["static", "statik", "statics"] {
+        assert_eq!(
+            en.keyword_suggestion(ident),
+            None,
+            "`{ident}` must not suggest the retired declaration word"
+        );
+    }
+    let la = reader_pack("la");
+    for ident in ["generis", "generi"] {
+        assert_eq!(
+            la.keyword_suggestion(ident),
+            None,
+            "`{ident}` must not suggest the retired declaration word"
+        );
+    }
+}
+
+#[test]
+fn retired_membership_keywords_are_never_suggested() {
+    for (locale, inputs) in [
+        ("en", &["between", "betwen", "within", "withn"][..]),
+        ("la", &["inter", "intra"][..]),
+    ] {
+        let pack = reader_pack(locale);
+        for input in inputs {
+            let suggestion = pack.keyword_suggestion(input);
+            let retired = if locale == "en" {
+                ["between", "within"]
+            } else {
+                ["inter", "intra"]
+            };
+            assert!(
+                !suggestion.as_deref().is_some_and(|s| retired.contains(&s)),
+                "{locale} `{input}` suggested retired membership keyword: {suggestion:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn one_edit_typos_still_suggest_the_keyword() {
+    let en = reader_pack("en");
+    for (typo, keyword) in [
+        // Adjacent transposition.
+        ("whlie", "while"),
+        ("retrun", "return"),
+        // Substitution and insertion.
+        ("retorn", "return"),
+        ("clas", "class"),
+    ] {
+        assert_eq!(
+            en.keyword_suggestion(typo).as_deref(),
+            Some(keyword),
+            "one-edit typo `{typo}` must still suggest `{keyword}`"
+        );
+    }
+}
+
+#[test]
+fn two_edit_near_misses_are_not_suggested() {
+    // `clamq` is two substitutions from the English `class`: ordinary names are
+    // as likely as typos at that distance, so the suggestion stays quiet.
+    let en = reader_pack("en");
+    assert_eq!(en.keyword_suggestion("clamq"), None);
+}
+
+#[test]
 fn repeated_identifier_is_computed_once() {
     // A table no other test shares, so the memo (and its counter) is private.
     let mut pack = reader_pack("en");

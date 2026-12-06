@@ -1958,15 +1958,82 @@ fn compile_valid_identifier_near_keyword_draws_no_locale002() {
 
 #[test]
 fn compile_misspelled_name_at_resolve_error_keeps_locale002() {
-    // The valid `clamp` stays quiet; the misspelled `clamq` is rejected by the
-    // resolver at its own span, so its guess is shown.
-    let result = compile_with_installed_pack("en", "main {\n  let int clamp ← 1\n  print clamq\n}\n");
+    // The valid `clamp` stays quiet; the misspelled `clas` is rejected by the
+    // resolver at its own span, so its one-edit guess is shown.
+    let result = compile_with_installed_pack("en", "main {\n  let int clamp ← 1\n  print clas\n}\n");
 
     assert!(!result.success());
     assert_eq!(
         locale002_spellings(&result.diagnostics),
-        vec!["clamq".to_string()],
+        vec!["clas".to_string()],
         "diagnostics: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn compile_ordinary_english_names_draw_no_locale002() {
+    // Each name is undeclared, so a resolve error sits at its span and the
+    // error-span filter alone would keep an edit-distance guess. Two-edit
+    // matches are not typos: `status` against `static`, `suite` against `write`.
+    for name in ["status", "suite"] {
+        let source = format!("main {{\n  print {name}\n}}\n");
+        let result = compile_with_installed_pack("en", &source);
+
+        assert!(!result.success());
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::UnknownIdentifier)),
+            "expected an unknown-identifier error for `{name}`: {:?}",
+            result.diagnostics
+        );
+        assert!(
+            locale002_spellings(&result.diagnostics).is_empty(),
+            "ordinary name `{name}` must not draw LOCALE002: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn compile_retired_membership_typo_draws_no_locale002() {
+    let result = compile_with_installed_pack("en", "main {\n  print betwen\n}\n");
+    assert!(!result.success());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnknownIdentifier)),
+        "expected an unknown-identifier error: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        locale002_spellings(&result.diagnostics).is_empty(),
+        "retired membership typo must not draw LOCALE002: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn compile_retired_declaration_word_draws_no_locale002() {
+    // `statik` is one edit from the English `static`, whose declaration shape
+    // is refused (E0319/E0320), so it is never suggested even at an error span.
+    let result = compile_with_installed_pack("en", "main {\n  print statik\n}\n");
+
+    assert!(!result.success());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnknownIdentifier)),
+        "expected an unknown-identifier error: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        locale002_spellings(&result.diagnostics).is_empty(),
+        "a retired declaration word must not draw LOCALE002: {:?}",
         result.diagnostics
     );
 }

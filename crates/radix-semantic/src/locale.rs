@@ -453,10 +453,11 @@ impl LocalePack {
     /// Suggest an owned canonical reader keyword spelling for arbitrary text.
     ///
     /// Exact accent/width-folded matches win in registry-key/alias order, even
-    /// for already accepted spellings. Otherwise Levenshtein distance is at
-    /// most one for spellings of four Unicode scalar values or fewer, two for
-    /// longer spellings; ties prefer the lexicographically smaller canonical.
-    /// These are suggestions only and do not authorize source acceptance.
+    /// for already accepted spellings. Otherwise one edit is the whole budget:
+    /// an insertion, deletion, substitution, or adjacent transposition; ties
+    /// prefer the lexicographically smaller canonical. Retired declaration
+    /// keywords are never candidates, because the grammar refuses them. These
+    /// are suggestions only and do not authorize source acceptance.
     ///
     /// Returns `None` for the reserved `inf` marker, for a non-exact folded
     /// input of length at most one, or when no candidate meets the threshold.
@@ -3005,6 +3006,9 @@ struct KeywordSuggestionCandidate {
 
 /// Build precomputed folded keyword spellings and the input-length window that
 /// can still produce an edit-distance suggestion under the threshold rules.
+///
+/// Retired declaration and membership keywords are left out entirely: their
+/// declaration or operator shape is refused, so a suggestion must never name one.
 fn build_keyword_folded_spellings(
     keywords: &BTreeMap<String, KeywordBinding>,
 ) -> (Vec<KeywordFoldedSpelling>, usize, usize) {
@@ -3013,14 +3017,21 @@ fn build_keyword_folded_spellings(
     let mut input_len_max = 0usize;
 
     for binding in keywords.values() {
+        if lookup_keyword_spec(&binding.key).is_some_and(|spec| {
+            spec.is_retired_declaration()
+                || matches!(spec.scope, radix_lexer::KeywordScope::Contextual(owners)
+                    if owners.contains(&radix_lexer::KeywordOwner::RetiredMembership))
+        }) {
+            continue;
+        }
         let surfaces = std::iter::once(binding.canonical.as_str())
             .chain(binding.aliases.iter().map(String::as_str));
         for surface in surfaces {
             let folded = suggestion_key(surface);
             let folded_char_len = folded.chars().count();
-            let threshold = suggestion_distance_threshold(folded_char_len);
-            input_len_min = input_len_min.min(folded_char_len.saturating_sub(threshold));
-            input_len_max = input_len_max.max(folded_char_len + threshold);
+            input_len_min =
+                input_len_min.min(folded_char_len.saturating_sub(SUGGESTION_EDIT_THRESHOLD));
+            input_len_max = input_len_max.max(folded_char_len + SUGGESTION_EDIT_THRESHOLD);
             folded_spellings.push(KeywordFoldedSpelling {
                 canonical: binding.canonical.clone(),
                 folded,
@@ -3045,31 +3056,34 @@ fn keyword_suggestion_candidate(
     input_len: usize,
     spelling: &KeywordFoldedSpelling,
 ) -> Option<KeywordSuggestionCandidate> {
-    let threshold = suggestion_distance_threshold(spelling.folded_char_len);
+    let threshold = SUGGESTION_EDIT_THRESHOLD;
     if input_len.abs_diff(spelling.folded_char_len) > threshold {
         return None;
     }
     let distance = edit_distance(folded_input, &spelling.folded);
-    (distance <= threshold).then(|| KeywordSuggestionCandidate {
+    (distance <= SUGGESTION_EDIT_THRESHOLD).then(|| KeywordSuggestionCandidate {
         canonical: spelling.canonical.clone(),
         distance,
     })
 }
 
-/// Allow one edit for short keywords and two for longer spellings.
+/// The whole edit budget for a spelling suggestion: one edit, short or long.
 ///
-/// Lengths are Unicode scalar counts after folding, not UTF-8 bytes or graphemes.
-fn suggestion_distance_threshold(folded_char_len: usize) -> usize {
-    if folded_char_len <= 4 { 1 } else { 2 }
-}
+/// Two-edit matches are ordinary words as often as typos (`status` against the
+/// English `static`, `suite` against `write`), so only an unambiguous
+/// single-edit miss is suggested.
+const SUGGESTION_EDIT_THRESHOLD: usize = 1;
 
-/// Levenshtein distance over Unicode scalar values using two reusable rows.
+/// Optimal string alignment distance over Unicode scalar values: Levenshtein
+/// plus adjacent transposition.
 ///
-/// Insertion, deletion, and substitution cost one; transposition is not a
-/// separate operation. Empty strings work through the initialized boundary row.
+/// Insertion, deletion, and substitution cost one, and a swap of two adjacent
+/// characters also costs one (`whlie` against `while`). Empty strings work
+/// through the initialized boundary row.
 fn edit_distance(left: &str, right: &str) -> usize {
     let left: Vec<char> = left.chars().collect();
     let right: Vec<char> = right.chars().collect();
+    let mut two_back = vec![0; right.len() + 1];
     let mut previous: Vec<usize> = (0..=right.len()).collect();
     let mut current = vec![0; right.len() + 1];
 
@@ -3079,8 +3093,17 @@ fn edit_distance(left: &str, right: &str) -> usize {
             let substitution = previous[right_index] + usize::from(left_ch != right_ch);
             let insertion = current[right_index] + 1;
             let deletion = previous[right_index + 1] + 1;
-            current[right_index + 1] = substitution.min(insertion).min(deletion);
+            let mut best = substitution.min(insertion).min(deletion);
+            if left_index > 0
+                && right_index > 0
+                && *left_ch == right[right_index - 1]
+                && left[left_index - 1] == *right_ch
+            {
+                best = best.min(two_back[right_index - 1] + 1);
+            }
+            current[right_index + 1] = best;
         }
+        std::mem::swap(&mut two_back, &mut previous);
         std::mem::swap(&mut previous, &mut current);
     }
 

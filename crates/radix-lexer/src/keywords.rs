@@ -755,6 +755,14 @@ pub enum KeywordOwner {
     /// spelling); elsewhere they are ordinary identifiers.
     RetiredMembership,
 
+    /// Retired declaration word (`generis`, and every reader pack's spelling of
+    /// it).
+    ///
+    /// The word stays live in its modifier slots, but its declaration shape is
+    /// answered with `StaticDeclRetired` / `StaticMemberRetired`. A spelling
+    /// suggestion must never propose it as the keyword a misspelling meant.
+    RetiredDeclaration,
+
     /// Statement-initial transfer keyword (`tacet`).
     StatementIntroducer,
 
@@ -1813,6 +1821,19 @@ impl KeywordSpec {
     pub fn currently_lexes_as_keyword(&self) -> bool {
         self.token_kind.is_some()
     }
+
+    /// Return whether this keyword identity is a retired declaration word.
+    ///
+    /// Such a row keeps its live modifier slots, but the declaration shape is
+    /// refused, so spelling suggestions must not propose it.
+    #[must_use]
+    pub fn is_retired_declaration(&self) -> bool {
+        matches!(
+            self.scope,
+            KeywordScope::Contextual(owners)
+                if owners.contains(&KeywordOwner::RetiredDeclaration)
+        )
+    }
 }
 
 /// Keyword family used for downstream reader-pack completeness checks.
@@ -1854,6 +1875,7 @@ const GENUS_MEMBER_OR_FUNCTION_OR_DO_MODIFIER: &[KeywordOwner] = &[
     KeywordOwner::GenusMember,
     KeywordOwner::FunctionModifier,
     KeywordOwner::DoModifier,
+    KeywordOwner::RetiredDeclaration,
 ];
 const IMPORT_VISIBILITY_ANNOTATION_OR_MEMBER: &[KeywordOwner] = &[
     KeywordOwner::ImportVisibility,
@@ -3806,6 +3828,7 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::ExpressionIntroducer
         | KeywordOwner::RangeOperator
         | KeywordOwner::RetiredMembership
+        | KeywordOwner::RetiredDeclaration
         | KeywordOwner::StatementIntroducer
         | KeywordOwner::DeclarationMarker
         | KeywordOwner::DoModifier

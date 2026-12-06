@@ -871,19 +871,19 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
     assert_eq!(pack.keyword_suggestion("xyzzy_not_a_keyword_at_all"), None);
 }
 
-/// PRP-055: near-miss typos within the distance threshold still suggest the
+/// PRP-055: near-miss typos within the one-edit threshold still suggest the
 /// canonical spelling after the length gate (no semantic change).
 #[test]
 fn keyword_suggestion_preserves_near_miss_and_exact_fold_hits() {
     let pack = latin_locale_pack();
 
-    // One-edit miss on a long keyword (threshold 2) still suggests.
+    // One-edit miss on a long keyword still suggests.
     assert_eq!(pack.keyword_suggestion("functiu"), Some("functio".to_string()));
     // One-edit miss on another long keyword.
     assert_eq!(pack.keyword_suggestion("ceterom"), Some("ceterum".to_string()));
     // Distinctive multi-char typo (not shared with other short keywords).
     assert_eq!(pack.keyword_suggestion("functiio"), Some("functio".to_string()));
-    // Unrelated short token: distance beyond short-keyword threshold stays None.
+    // Unrelated short token: distance beyond the one-edit threshold stays None.
     assert_eq!(pack.keyword_suggestion("qq"), None);
     // Far-too-long identifier: pack-level length gate rejects.
     assert_eq!(pack.keyword_suggestion("supercalifragilisticexpialidocious_ident"), None);
