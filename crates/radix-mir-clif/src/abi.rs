@@ -26,8 +26,10 @@
 //!
 //! # Failure and phase boundary
 //!
-//! This module only constructs constants; it performs no calls, validation, allocation or I/O.
-//! Invoking an import can allocate, mutate runtime state, print, perform conversation effects,
+//! The declarations below only construct constants. The shape-wire encoders allocate their
+//! scratch buffers and decline an unsupported shape by returning `None`; nothing here performs
+//! calls or I/O. Invoking an import can allocate, mutate runtime state, print, perform
+//! conversation effects,
 //! or terminate the process. Traps are runtime failures, not compiler diagnostics. Allocation
 //! failure is not encoded by every pointer result; null has the per-symbol meaning below.
 //!
