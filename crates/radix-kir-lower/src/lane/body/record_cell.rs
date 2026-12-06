@@ -129,6 +129,7 @@ pub(super) struct RecordCellField {
 #[derive(Debug, Clone)]
 pub(crate) struct RecordTensor {
     pub(crate) stride: u64,
+    pub(in super::super) base_align: u32,
     pub(super) fields: Vec<RecordCellField>,
 }
 
@@ -137,6 +138,13 @@ impl RecordTensor {
         self.fields
             .iter()
             .any(|field| field.kind.elem_scalar().needs_float_from_bits())
+    }
+
+    fn field_alignment(&self, offset: u64, elem_bytes: Option<u64>) -> u32 {
+        // Trailing zeroes of the OR give the power-of-two gcd. Zero terms
+        // impose no additional limit, including the absent element index.
+        let combined = u64::from(self.base_align) | self.stride | offset | elem_bytes.unwrap_or(0);
+        1u32 << combined.trailing_zeros().min(2)
     }
 
     fn field(&self, symbol: Symbol) -> Option<&RecordCellField> {
@@ -313,6 +321,7 @@ pub(in super::super) fn record_tensor(
     }
     Ok(Some(RecordTensor {
         stride: u64::from(layout.size),
+        base_align: 1,
         fields,
     }))
 }
@@ -660,7 +669,13 @@ impl Body<'_> {
                 Some((int_const(i64::from(lane)), elem.size_bytes())),
                 in_domain,
             )?;
-            let val = self.decode_record_scalar(&buffer_name, offset, elem, in_domain);
+            let val = self.decode_record_scalar(
+                &buffer_name,
+                offset,
+                elem,
+                in_domain,
+                record.field_alignment(field.offset, Some(elem.size_bytes())),
+            );
             lanes.push(self.bind(val));
         }
         Ok(Some(lanes))
@@ -693,7 +708,13 @@ impl Body<'_> {
                     None,
                     in_domain,
                 )?;
-                Ok(self.decode_record_scalar(buffer_name, offset, scalar, in_domain))
+                Ok(self.decode_record_scalar(
+                    buffer_name,
+                    offset,
+                    scalar,
+                    in_domain,
+                    record.field_alignment(field.offset, None),
+                ))
             }
             RecordCellFieldKind::BoundedArray { elem, capacity } => {
                 let [index_proj] = elem_rest else {
@@ -718,7 +739,13 @@ impl Body<'_> {
                     Some((idx_expr, elem.size_bytes())),
                     use_wrap,
                 )?;
-                Ok(self.decode_record_scalar(buffer_name, offset, elem, use_wrap))
+                Ok(self.decode_record_scalar(
+                    buffer_name,
+                    offset,
+                    elem,
+                    use_wrap,
+                    record.field_alignment(field.offset, Some(elem.size_bytes())),
+                ))
             }
             RecordCellFieldKind::Vector { elem, width } => {
                 let [index_proj] = elem_rest else {
@@ -743,7 +770,13 @@ impl Body<'_> {
                     Some((idx_expr, elem.size_bytes())),
                     use_wrap,
                 )?;
-                Ok(self.decode_record_scalar(buffer_name, offset, elem, use_wrap))
+                Ok(self.decode_record_scalar(
+                    buffer_name,
+                    offset,
+                    elem,
+                    use_wrap,
+                    record.field_alignment(field.offset, Some(elem.size_bytes())),
+                ))
             }
         }
     }
@@ -913,14 +946,19 @@ impl Body<'_> {
         Ok(offset)
     }
 
-    fn packed_load(buffer_name: &str, byte_offset: Expr, width: AccessWidth) -> Expr {
+    fn packed_load(
+        buffer_name: &str,
+        byte_offset: Expr,
+        width: AccessWidth,
+        alignment: u32,
+    ) -> Expr {
         Expr::PackedLoad {
             from: Place::Buffer {
                 param: buffer_name.to_owned(),
                 index: Box::new(byte_offset),
             },
             width,
-            align: radix_kir::AlignFact::Bytes(1),
+            align: radix_kir::AlignFact::Bytes(alignment.min(width.lanes())),
         }
     }
 
@@ -930,52 +968,63 @@ impl Body<'_> {
         byte_offset: Expr,
         scalar: RecordScalarKind,
         in_domain: bool,
+        alignment: u32,
     ) -> Val {
         match scalar {
             RecordScalarKind::F16 => Val {
                 expr: Expr::FloatFromBits {
-                    bits: Box::new(Self::packed_load(buffer_name, byte_offset, AccessWidth::W2)),
+                    bits: Box::new(Self::packed_load(
+                        buffer_name,
+                        byte_offset,
+                        AccessWidth::W2,
+                        alignment,
+                    )),
                     format: FloatBits::Half,
                 },
                 carrier: Carrier::F32,
             },
             RecordScalarKind::Bf16 => Val {
                 expr: Expr::FloatFromBits {
-                    bits: Box::new(Self::packed_load(buffer_name, byte_offset, AccessWidth::W2)),
+                    bits: Box::new(Self::packed_load(
+                        buffer_name,
+                        byte_offset,
+                        AccessWidth::W2,
+                        alignment,
+                    )),
                     format: FloatBits::Brain,
                 },
                 carrier: Carrier::F32,
             },
             RecordScalarKind::F32 => Val {
                 expr: expr::bitcast(
-                    Self::packed_load(buffer_name, byte_offset, AccessWidth::W4),
+                    Self::packed_load(buffer_name, byte_offset, AccessWidth::W4, alignment),
                     ScalarType::F32,
                 ),
                 carrier: Carrier::F32,
             },
             RecordScalarKind::U8 => Val {
                 expr: convert(
-                    Self::packed_load(buffer_name, byte_offset, AccessWidth::W1),
+                    Self::packed_load(buffer_name, byte_offset, AccessWidth::W1, alignment),
                     ScalarType::I64,
                 ),
                 carrier: Carrier::Int,
             },
             RecordScalarKind::U16 => Val {
                 expr: convert(
-                    Self::packed_load(buffer_name, byte_offset, AccessWidth::W2),
+                    Self::packed_load(buffer_name, byte_offset, AccessWidth::W2, alignment),
                     ScalarType::I64,
                 ),
                 carrier: Carrier::Int,
             },
             RecordScalarKind::U32 => Val {
                 expr: convert(
-                    Self::packed_load(buffer_name, byte_offset, AccessWidth::W4),
+                    Self::packed_load(buffer_name, byte_offset, AccessWidth::W4, alignment),
                     ScalarType::I64,
                 ),
                 carrier: Carrier::Int,
             },
             RecordScalarKind::I8 => {
-                let raw = Self::packed_load(buffer_name, byte_offset, AccessWidth::W1);
+                let raw = Self::packed_load(buffer_name, byte_offset, AccessWidth::W1, alignment);
                 self.pattern_as_signed(
                     Val {
                         expr: raw,
@@ -985,7 +1034,7 @@ impl Body<'_> {
                 )
             }
             RecordScalarKind::I16 => {
-                let raw = Self::packed_load(buffer_name, byte_offset, AccessWidth::W2);
+                let raw = Self::packed_load(buffer_name, byte_offset, AccessWidth::W2, alignment);
                 self.pattern_as_signed(
                     Val {
                         expr: raw,
@@ -995,7 +1044,7 @@ impl Body<'_> {
                 )
             }
             RecordScalarKind::I32 => {
-                let raw = Self::packed_load(buffer_name, byte_offset, AccessWidth::W4);
+                let raw = Self::packed_load(buffer_name, byte_offset, AccessWidth::W4, alignment);
                 self.pattern_as_signed(
                     Val {
                         expr: raw,
@@ -1015,11 +1064,11 @@ impl Body<'_> {
                     expr::add(base.expr.clone(), int_const(4))
                 };
                 let lo = convert(
-                    Self::packed_load(buffer_name, base.expr, AccessWidth::W4),
+                    Self::packed_load(buffer_name, base.expr, AccessWidth::W4, alignment),
                     ScalarType::U64,
                 );
                 let hi = convert(
-                    Self::packed_load(buffer_name, hi_offset, AccessWidth::W4),
+                    Self::packed_load(buffer_name, hi_offset, AccessWidth::W4, alignment),
                     ScalarType::U64,
                 );
                 let hi_shifted = convert_with(
@@ -1050,3 +1099,7 @@ impl Body<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "record_cell_alignment_test.rs"]
+mod alignment_tests;

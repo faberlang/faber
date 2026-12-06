@@ -68,6 +68,29 @@ pub fn lower_single_lane_kernel_with_prelaunch(
     tier: KernelTier,
     determinism: Determinism,
 ) -> Result<Program, LowerError> {
+    lower_single_lane_kernel_with_prelaunch_and_buffer_alignment(
+        kernel,
+        prelaunch,
+        target,
+        tier,
+        determinism,
+        1,
+    )
+}
+
+/// As [`lower_single_lane_kernel_with_prelaunch`], with a caller-proven minimum
+/// buffer binding alignment. Every bound address must satisfy it.
+///
+/// # Errors
+/// Returns a lowering error as in [`lower_single_lane_kernel_with_prelaunch`].
+pub fn lower_single_lane_kernel_with_prelaunch_and_buffer_alignment(
+    kernel: &LaneKernel<'_>,
+    prelaunch: Option<&radix_mir::MirFunction>,
+    target: &Target,
+    tier: KernelTier,
+    determinism: Determinism,
+    buffer_alignment: u32,
+) -> Result<Program, LowerError> {
     lower_shaped(
         kernel,
         prelaunch,
@@ -78,6 +101,7 @@ pub fn lower_single_lane_kernel_with_prelaunch(
         false,
         None,
         false,
+        buffer_alignment,
     )
 }
 

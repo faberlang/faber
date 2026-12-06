@@ -139,7 +139,10 @@ mod vectorize;
 
 pub(crate) use extents::tensor_rank;
 pub(crate) use proven_index::{term_int_range, term_value_expr, term_value_over, term_word_result};
-pub use single::{lower_single_lane_kernel, lower_single_lane_kernel_with_prelaunch};
+pub use single::{
+    lower_single_lane_kernel, lower_single_lane_kernel_with_prelaunch,
+    lower_single_lane_kernel_with_prelaunch_and_buffer_alignment,
+};
 pub use tensor::{
     LoweredTensorKernel, lower_spanned_tensor_kernel_with_provenance, lower_tensor_kernel,
     lower_tensor_kernel_with_prelaunch, lower_tensor_kernel_with_provenance,
@@ -256,6 +259,29 @@ pub fn lower_lane_kernel_with_prelaunch(
     tier: KernelTier,
     determinism: Determinism,
 ) -> Result<Program, LowerError> {
+    lower_lane_kernel_with_prelaunch_and_buffer_alignment(
+        kernel,
+        prelaunch,
+        target,
+        tier,
+        determinism,
+        1,
+    )
+}
+
+/// Lower with a caller-proven minimum byte alignment for every buffer binding.
+/// The caller must ensure every bound address satisfies this alignment.
+///
+/// # Errors
+/// Returns a lowering error as in [`lower_lane_kernel`].
+pub fn lower_lane_kernel_with_prelaunch_and_buffer_alignment(
+    kernel: &LaneKernel<'_>,
+    prelaunch: Option<&MirFunction>,
+    target: &Target,
+    tier: KernelTier,
+    determinism: Determinism,
+    buffer_alignment: u32,
+) -> Result<Program, LowerError> {
     let shape = match kernel.nested_workgroup {
         None => single::Shape::Grid,
         Some(width) if width.is_power_of_two() => single::Shape::Cooperative { width },
@@ -276,6 +302,7 @@ pub fn lower_lane_kernel_with_prelaunch(
         false,
         None,
         false,
+        buffer_alignment,
     )
 }
 
@@ -306,6 +333,29 @@ pub fn lower_group_lane_kernel_with_prelaunch(
     tier: KernelTier,
     determinism: Determinism,
 ) -> Result<Program, LowerError> {
+    lower_group_lane_kernel_with_prelaunch_and_buffer_alignment(
+        kernel,
+        prelaunch,
+        target,
+        tier,
+        determinism,
+        1,
+    )
+}
+
+/// As [`lower_group_lane_kernel_with_prelaunch`], with a caller-proven minimum
+/// buffer binding alignment. Every bound address must satisfy it.
+///
+/// # Errors
+/// Returns a lowering error as in [`lower_group_lane_kernel_with_prelaunch`].
+pub fn lower_group_lane_kernel_with_prelaunch_and_buffer_alignment(
+    kernel: &LaneKernel<'_>,
+    prelaunch: Option<&MirFunction>,
+    target: &Target,
+    tier: KernelTier,
+    determinism: Determinism,
+    buffer_alignment: u32,
+) -> Result<Program, LowerError> {
     if kernel.nested_workgroup.is_some() {
         return Err(LowerError::Unsupported {
             form: "a thread group region containing a nested lane reduction".into(),
@@ -326,6 +376,7 @@ pub fn lower_group_lane_kernel_with_prelaunch(
         false,
         None,
         true,
+        buffer_alignment,
     )
 }
 
@@ -384,6 +435,29 @@ pub fn lower_spanned_lane_kernel_with_prelaunch(
     tier: KernelTier,
     determinism: Determinism,
 ) -> Result<Program, LowerError> {
+    lower_spanned_lane_kernel_with_prelaunch_and_buffer_alignment(
+        kernel,
+        prelaunch,
+        target,
+        tier,
+        determinism,
+        1,
+    )
+}
+
+/// As [`lower_spanned_lane_kernel_with_prelaunch`], with a caller-proven minimum
+/// buffer binding alignment. Every bound address must satisfy it.
+///
+/// # Errors
+/// Returns a lowering error as in [`lower_spanned_lane_kernel_with_prelaunch`].
+pub fn lower_spanned_lane_kernel_with_prelaunch_and_buffer_alignment(
+    kernel: &LaneKernel<'_>,
+    prelaunch: Option<&MirFunction>,
+    target: &Target,
+    tier: KernelTier,
+    determinism: Determinism,
+    buffer_alignment: u32,
+) -> Result<Program, LowerError> {
     if kernel.nested_workgroup.is_some() {
         // Nested workgroups stay fail-closed until their cooperative body is
         // emitted (see `nested`), so spanning one is a designed gap too.
@@ -402,6 +476,7 @@ pub fn lower_spanned_lane_kernel_with_prelaunch(
         false,
         None,
         false,
+        buffer_alignment,
     )?;
     if let Err(errors) = radix_kir::validate(&unspanned, target) {
         // The unspanned lowering emitted a program its own target rejects: an
@@ -421,6 +496,7 @@ pub fn lower_spanned_lane_kernel_with_prelaunch(
         true,
         None,
         false,
+        buffer_alignment,
     )
 }
 
@@ -442,6 +518,7 @@ pub(crate) fn single_lane_stage(
         false,
         Some(reduced),
         false,
+        1,
     )?;
     let stage = program
         .stages
@@ -469,12 +546,31 @@ fn lower_shaped(
     windowed: bool,
     reduced_read: Option<ReducedRead>,
     group: bool,
+    buffer_alignment: u32,
 ) -> Result<Program, LowerError> {
     let types = kernel.context.types.as_table();
     if matches!(shape, single::Shape::Cooperative { .. }) {
         nested::preflight(kernel, group)?;
     }
     let (mut bindings, mut params) = project(kernel, matches!(shape, single::Shape::Single))?;
+    // Only the caller can establish a binding guarantee; byte-aligned callers
+    // continue to make no stronger claim. Normalize arbitrary divisibility facts.
+    let base_align = if buffer_alignment == 0 {
+        1
+    } else {
+        1 << buffer_alignment.trailing_zeros().min(4)
+    };
+    for buffer in bindings.buffers.map.values_mut() {
+        if let Some(record) = &mut buffer.record {
+            record.base_align = base_align;
+            if let Some(Param::Buffer { align, .. }) = params
+                .iter_mut()
+                .find(|param| matches!(param, Param::Buffer { name, .. } if name == &buffer.name))
+            {
+                *align = radix_kir::AlignFact::Bytes(base_align);
+            }
+        }
+    }
     // A packed element wider than 32 bits assembles in 64-bit words, so it is
     // admitted only on a target whose kernel values carry 64-bit integers
     // (CPU/CLIF, Metal, CUDA/PTX and AMDGCN); a 32-bit-only target (WGSL)
