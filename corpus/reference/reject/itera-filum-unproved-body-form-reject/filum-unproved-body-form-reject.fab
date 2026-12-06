@@ -21,6 +21,6 @@ incipit {
     varia tensor<numerus, [4]> lanes ← vacua
 
     itera ex lanes apud [i] filum lane sit value {
-        sit (numerus) → vacuum action ← clausura numerus x → vacuum { nota x }
+        sit (numerus) → vacuum action ← functio (numerus x) → vacuum { nota x }
     }
 }

@@ -80,7 +80,7 @@ fn spans(string pat, string text) → string {
 fn pieces(string pat, string text) → string {
     do {
         let regex r ← pat ↦ regex
-        return r.split(text).reduce((string acc, string piece) ∴ acc + "<§>"(piece), "")
+        return r.split(text).reduce(fn (string acc, string piece) ∴ acc + "<§>"(piece), "")
     }
     catch err {
         return "error"

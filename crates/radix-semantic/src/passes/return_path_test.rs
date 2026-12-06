@@ -306,7 +306,7 @@ fn rejects_while_true_with_break_in_closure_body() {
     assert_rejects(
         "functio f() → numerus {
             dum verum {
-                sit _ g ← (numerus x) → vacuum ∴ fac { rumpe }
+                sit _ g ← functio (numerus x) → vacuum { fac { rumpe } }
             }
         }",
     );
@@ -416,4 +416,17 @@ fn rejects_unbounded_for_loop_with_while_guard() {
             }
         }",
     );
+}
+
+#[test]
+fn return_path_anonymous_fn_effect_only_error_ownership_fixture() -> Result<(), &'static str> {
+    let fixture = include_str!("../../../../corpus/behavior/anonymous-fn/error-ownership/main.fab");
+    let (_, source) = fixture
+        .split_once("+++ faber\n")
+        .ok_or("missing faber section")?;
+    let (source, _) = source
+        .split_once("+++ text stdout")
+        .ok_or("missing stdout section")?;
+    assert_accepts(source);
+    Ok(())
 }

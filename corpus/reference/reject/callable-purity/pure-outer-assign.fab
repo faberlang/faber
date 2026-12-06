@@ -6,7 +6,7 @@ grammar = ["fab_file", "program"]
 category = "function"
 canonical = false
 summary = "A pure closure cannot assign to a binding captured from an enclosing scope."
-syntax = "() capture pure → int ∴ do { count ← 11 }"
+syntax = "fn () capture pure → int { count ← 11 }"
 related = ["purus"]
 locale = "en"
 no_expected = "rejects"
@@ -18,7 +18,7 @@ check_only = true
 +++ faber
 main {
     mut int count ← 10
-    let () capture pure → int inc ← () capture pure → int ∴ do {
+    let () capture pure → int inc ← fn () capture pure → int {
         count ← 11
         return count
     }

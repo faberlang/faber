@@ -23,7 +23,7 @@ class Worker {
 main {
     mut int n ← 10
     let Worker worker ← Worker {}
-    let () capture pure → int f ← () capture pure → int ∴ do {
+    let () capture pure → int f ← fn () capture pure → int {
         grow(mut n)
         worker.grow(mut n)
         return n

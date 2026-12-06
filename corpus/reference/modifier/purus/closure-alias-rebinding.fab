@@ -17,7 +17,7 @@ class Holder {
 
 main {
     mut Holder outer ← Holder { value = 10 }
-    let () capture pure → int read ← () capture pure → int ∴ do {
+    let () capture pure → int read ← fn () capture pure → int {
         mut Holder alias ← outer
         alias ← Holder { value = 3 }
         alias.value ↑

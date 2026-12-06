@@ -17,6 +17,6 @@ check_only = true
 +++ faber
 main {
     let int x ← 1
-    let () capture static → int f ← () capture static → int ∴ x
+    let () capture static → int f ← fn () capture static → int ∴ x
     print f()
 }

@@ -43,7 +43,7 @@ main {
     offset ← 20
     print box.apply(3)
     print box.fallback(4)
-    box.fallback ← int x → int ∴ x - 1
+    box.fallback ← fn (int x) → int ∴ x - 1
     print box.fallback(4)
 }
 

@@ -1859,7 +1859,7 @@ fn reports_continue_in_closure_try_body_with_loop_outside_closure() {
     let source = r"
 incipit {
     itera ab 0‥3 sit i {
-        sit _ f ← (numerus a) ∴ fac { perge }
+        sit _ f ← functio (numerus a) { fac { perge } }
     }
 }
 ";

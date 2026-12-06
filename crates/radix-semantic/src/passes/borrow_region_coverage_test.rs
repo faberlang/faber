@@ -355,19 +355,19 @@ fn every_out_of_loop_transfer_refusal_is_the_resolvers_named_rejection() {
         ),
         (
             "rumpe inside a closure created in a loop",
-            "incipit {\n    dum verum {\n        sit _ f ← () ∴ capta {\n            rumpe\n        }\n        rumpe\n    }\n}\n",
+            "incipit {\n    dum verum {\n        sit _ f ← functio () ∴ capta {\n            rumpe\n        }\n        rumpe\n    }\n}\n",
             "SEM030",
             DiagnosticId::BreakOutsideBreakable,
         ),
         (
             "perge inside a closure created in a loop",
-            "incipit {\n    dum verum {\n        sit _ f ← (numerus a) ∴ fac {\n            perge\n            redde a\n        }\n        nota f(1)\n        rumpe\n    }\n}\n",
+            "incipit {\n    dum verum {\n        sit _ f ← functio (numerus a) { fac {\n            perge\n            redde a\n        } }\n        nota f(1)\n        rumpe\n    }\n}\n",
             "SEM031",
             DiagnosticId::ContinueOutsideLoop,
         ),
         (
             "perge inside a closure at function top level",
-            "incipit {\n    sit _ f ← (numerus a) ∴ fac {\n        perge\n        redde a\n    }\n    nota f(1)\n}\n",
+            "incipit {\n    sit _ f ← functio (numerus a) { fac {\n        perge\n        redde a\n    } }\n    nota f(1)\n}\n",
             "SEM031",
             DiagnosticId::ContinueOutsideLoop,
         ),

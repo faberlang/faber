@@ -43,7 +43,7 @@ fn ap<T, U>((T) → U f, list<T> xs) → list<U> {
 }
 
 main {
-    print ap(int x ∴ x + 1, [4, 5])
+    print ap(fn (int x) ∴ x + 1, [4, 5])
 }
 
 +++ text stdout

@@ -22,7 +22,7 @@ functio append_name(textus out, Person p) → textus {
 }
 
 functio names(lista<Person> ps) → textus {
-    redde ps.reducta((textus out, Person p) ∴ append_name(out, p), "")
+    redde ps.reducta(functio (textus out, Person p) ∴ append_name(out, p), "")
 }
 
 incipit {

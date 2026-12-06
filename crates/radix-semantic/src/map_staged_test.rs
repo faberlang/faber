@@ -361,7 +361,7 @@ fn nested_carried_reduction_owns_its_closure_returns() {
             .unwrap(),
     );
     let result = crate::test_support::analyze_source_with_config(
-        "fn f(record<n: int> a) → record<n: int> { return map from a let x { return reduce from [1] carry 0 as total let item { let (int) pure → int bump ← lambda int v pure → int { return v + 1 } return bump(total) } } }",
+        "fn f(record<n: int> a) → record<n: int> { return map from a let x { return reduce from [1] carry 0 as total let item { let (int) pure → int bump ← fn (int v) pure → int { return v + 1 } return bump(total) } } }",
         config,
     );
     assert!(result.is_ok(), "{:?}", result.result.diagnostics);

@@ -20,6 +20,6 @@ fn apply((int) static → int f, int x) → int {
 }
 
 main {
-    let (int) → int plain ← int x → int ∴ x + 1
+    let (int) → int plain ← fn (int x) → int ∴ x + 1
     print apply(plain, 5)
 }

@@ -6,23 +6,20 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_param", "clausura_params", "clausura_joint", "return_clause", "expression", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
 category = "function"
 canonical = true
-summary = "Declares or explains an inline closure expression; compact ∴ syntax is preferred for new code."
-syntax = "<type> <name> [→ <type>] [⇥ <error-type>] ∴ <expression|fac-block>"
+summary = "Anonymous functions use a lexical block, a single then statement, or an expression body."
+syntax = "fn (<parameters>) [→ <type>] [⇥ <error-type>] { ... } | then <statement> | ∴ <expression>"
 aliases = []
 related = ["∴", "functio", "fac", "cape", "cede"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# clausura — Declares or explains an inline closure expression; compact ∴
-# syntax is preferred for new code.
+# clausura — anonymous function expressions.
 # =============================================================================
 #
 # What this teaches:
-#   • Closure basics — `∴` (therefore) introduces a closure body after the
-#     parameter list
-#   • Compact syntax — the `∴` form is preferred over block-delimited closures
-#     for simple expressions
+#   • Write `fn (...)` (la `functio (...)`), even for no parameters.
+#   • A body is a lexical block, `then` plus a statement, or `∴` plus a value.
 #
 # Common mistakes:
 #   • `∴` also introduces valued-return bodies for `si`, `dum`, and `casu`; `ergo` takes a full statement, so the joints are not generally interchangeable
@@ -33,7 +30,7 @@ locale = "en"
 # clausura — closure bodies with ∴ and ⇥
 #
 # GRAMMAR:
-#   closureExpr :← paramList '∴' expr
+#   closureExpr :← 'fn' '(' params? ')' ('{' ... '}' | 'then' stmt | '∴' expr)
 #
 # EXPECTED OUTPUT:
 #   Scalar stdout smoke (see body).
@@ -43,9 +40,9 @@ locale = "en"
 #
 
 main {
-    let (int) → int dupla ← int x ∴ x * 2
+    let (int) → int dupla ← fn (int x) ∴ x * 2
     print dupla(5)
-    let (int, int) → int summa ← (int a, int b) → int ∴ a + b
+    let (int, int) → int summa ← fn (int a, int b) → int ∴ a + b
     print summa(2, 3)
 }
 

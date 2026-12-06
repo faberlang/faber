@@ -193,8 +193,9 @@ fn english_batch_modifier_pairs_and_repetitions_are_parse020() {
 
 #[test]
 fn closure_fac_body_accepts_batch_modifier() {
-    let result =
-        parse_ok_la("sit _ result ← texts.mappata(textus s → numerus ∴ fac gregatim { tacet })");
+    let result = parse_ok_la(
+        "sit _ result ← texts.mappata(functio (textus s) → numerus { fac gregatim { tacet } })",
+    );
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected closure variable");
@@ -205,8 +206,11 @@ fn closure_fac_body_accepts_batch_modifier() {
     let radix_syntax::ExprKind::Closure(closure) = &call.args[0].value.kind else {
         panic!("expected closure");
     };
-    let radix_syntax::ClosureBody::Do(fac) = &closure.body else {
-        panic!("expected fac closure body");
+    let radix_syntax::ClosureBody::Block(body) = &closure.body else {
+        panic!("expected lexical closure body");
+    };
+    let StmtKind::Do(fac) = &body.statements[0].kind else {
+        panic!("expected fac statement");
     };
     assert_eq!(fac.modifier, DoModifier::Batch);
 }

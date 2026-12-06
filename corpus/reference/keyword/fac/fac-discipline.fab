@@ -22,7 +22,7 @@ main {
 
     do readonly { pass } catch err { pass }
 
-    let () → int f ← () → int ∴ do pure { return 1 }
+    let () → int f ← fn () → int { do pure { return 1 } }
     print f()
 }
 

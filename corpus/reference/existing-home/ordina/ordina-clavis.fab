@@ -41,7 +41,7 @@ fn append_name(string out, Persona p) → string {
 }
 
 fn nomina(list<Persona> ps) → string {
-    return ps.reduce((string out, Persona p) ∴ append_name(out, p), "")
+    return ps.reduce(fn (string out, Persona p) ∴ append_name(out, p), "")
 }
 
 main {
@@ -65,7 +65,7 @@ main {
     # Numeric key, stable: 25s keep Aulus before Cornelia; 30s keep
     # Livia, Marcus, Émilia in source order.
     mut list<Persona> per_aetatem ← copy personae
-    per_aetatem.sort(Persona p ∴ p.aetas)
+    per_aetatem.sort(fn (Persona p) ∴ p.aetas)
     print nomina(per_aetatem)
 
     # Without a body, the elements sort by their natural order.

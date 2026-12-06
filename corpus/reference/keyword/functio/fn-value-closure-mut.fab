@@ -33,7 +33,7 @@ locale = "en"
 
 main {
     mut list<int> a ← [1, 2, 3]
-    let (mut list<int>) → void grow ← mut list<int> xs ∴ xs.append(9)
+    let (mut list<int>) → void grow ← fn (mut list<int> xs) ∴ xs.append(9)
     grow(mut a)
     print a.length()
     print a

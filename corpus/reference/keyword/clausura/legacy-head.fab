@@ -5,8 +5,8 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "clausura_expr", "clausura_legacy_expr", "clausura_param", "clausura_params", "clausura_joint", "return_clause", "expression", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
 category = "function"
 canonical = false
-summary = "Legacy lambda head — lambda <type> <name>[, …]: <expr>; the compact ∴ syntax is preferred for new code."
-syntax = "lambda <type> <name>[, <type> <name>…]: <expression>"
+summary = "Migrate legacy closure heads to anonymous fn expressions."
+syntax = "fn (<type> <name>[, <type> <name>…]) ∴ <expression>"
 aliases = ["legacy clausura head"]
 related = ["clausura", "∴"]
 locale = "en"
@@ -17,17 +17,10 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Legacy head — `lambda int x: x * 2` opens the closure with the
-#     `lambda` keyword and a colon before the body expression
-#   • Bare parameter list — legacy params are comma-separated and
-#     parenthesized forms (`lambda (int x)`) are not part of this head
-#   • The la reader spelling — `clausura numerus x: x * 2` is the la twin
-#     of the same head
-#
-# Common mistakes:
-#   • reaching for the legacy head in new code — the compact `∴` form is
-#     preferred; the legacy head is kept for reading older sources
-#   • parenthesizing legacy params — only the compact signature takes `( )`
+#   • Migrate `lambda int x: x * 2` or `int x ∴ x * 2` to
+#     `fn (int x) ∴ x * 2` (la `functio (numerus x) ∴ x * 2`).
+#   • Parentheses are required for every anonymous function parameter list.
+#   • The old heads are retired, not alternate accepted syntax.
 #
 # See also: clausura, ∴
 # =============================================================================
@@ -35,15 +28,15 @@ locale = "en"
 # clausura — legacy lambda head, single and multi-param
 #
 # GRAMMAR:
-#   closureExpr :← 'lambda' params ':' expr
+#   closureExpr :← 'fn' '(' params ')' '∴' expr
 #
 # EXPECTED OUTPUT:
 #   legacy-head.expected — the doubled and summed values.
 
 main {
-    let _ a ← int x ∴ x * 2
+    let _ a ← fn (int x) ∴ x * 2
     print a(5)
-    let _ b ← (int x, int y) ∴ x + y
+    let _ b ← fn (int x, int y) ∴ x + y
     print b(2, 3)
 }
 

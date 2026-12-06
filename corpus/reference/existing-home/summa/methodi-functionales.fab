@@ -46,10 +46,10 @@ locale = "en"
 
 main {
     let list<int> res ← [1, 2, 3, 4, 5] ∷ list<int>
-    let list<int> pares ← res.filter(int x ∴ x % 2 ≡ 0)
-    let list<int> duplicata ← res.map(int x ∴ x * 2)
-    let int summa ← res.reduce((int collectus, int x) ∴ collectus + x, 0)
-    let list<int> cumulata ← res.cumulate((int collectus, int x) ∴ collectus + x, 0)
+    let list<int> pares ← res.filter(fn (int x) ∴ x % 2 ≡ 0)
+    let list<int> duplicata ← res.map(fn (int x) ∴ x * 2)
+    let int summa ← res.reduce(fn (int collectus, int x) ∴ collectus + x, 0)
+    let list<int> cumulata ← res.cumulate(fn (int collectus, int x) ∴ collectus + x, 0)
     print pares
     print duplicata
     print summa

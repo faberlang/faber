@@ -28,7 +28,7 @@ main {
     let size ? ← 6
     mut int evaluations ← 0
     let int ? ← increment(mut evaluations)
-    let _ closure ← float ? ∴ 2.0
+    let _ closure ← fn (float ?) ∴ 2.0
     let [?, middle, ?] ← [1, 2, 3]
     mut int count ← 0
 

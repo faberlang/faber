@@ -161,7 +161,7 @@ fn thread_return_in_a_nested_closure_body_is_refused_by_issue_code() {
     // The independence proof also declines the closure on its own account;
     // the placement refusal must be among the reasons.
     let found = diagnostic_ids(&lane(
-        "sit (f32) → vacuum f ← clausura f32 x → vacuum { redde filum }",
+        "sit (f32) → vacuum f ← functio (f32 x) → vacuum { redde filum }",
     ));
     assert!(
         found.contains(&DiagnosticId::ReturnThreadInNestedBody),
@@ -173,7 +173,7 @@ fn thread_return_in_a_nested_closure_body_is_refused_by_issue_code() {
 fn thread_return_in_a_closure_outside_any_lane_is_refused_as_outside() {
     refused(
         r"functio f() → vacuum {
-    sit (f32) → vacuum g ← clausura f32 x → vacuum { redde filum }
+    sit (f32) → vacuum g ← functio (f32 x) → vacuum { redde filum }
 }
 ",
         DiagnosticId::ReturnThreadOutsideLane,

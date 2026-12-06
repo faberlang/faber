@@ -17,6 +17,6 @@ check_only = true
 
 incipit {
     sit lista<numerus> xs ← [3, 1, 2]
-    sit lista<numerus> ys ← xs.ordinata(numerus x ∴ x)
+    sit lista<numerus> ys ← xs.ordinata(functio (numerus x) ∴ x)
     nota ys
 }

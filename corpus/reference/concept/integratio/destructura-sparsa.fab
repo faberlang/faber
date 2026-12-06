@@ -29,7 +29,7 @@ locale = "en"
 #
 # sit [a, b, c] ← lista
 # [sparge expr, …]
-# lista.filter(T x ∴ …) | lista.map(T x → T ∴ fac { … })
+# lista.filter(fn (T x) ∴ …) | lista.map(fn (T x) → T { … })
 #
 # GRAMMAR:
 #   bindingStmt :← 'sit' destructure '←' expr
@@ -43,7 +43,7 @@ locale = "en"
 #   Go e2e whitelist — expression-valued block / typing not yet for Go.
 
 fn summa(list<int> numeri) → int {
-    return numeri.reduce((int acc, int n) ∴ acc + n, 0)
+    return numeri.reduce(fn (int acc, int n) ∴ acc + n, 0)
 }
 
 main {
@@ -52,8 +52,8 @@ main {
     let _ omnes ← [0, spread prima, spread secunda, 5]
     let [initium, alterum, tertium] ← omnes
     print "caput: § § §"(initium, alterum, tertium)
-    let _ paria ← omnes.filter(int n ∴ n % 2 ≡ 0)
-    let _ aucta ← paria.map(int n → int ∴ do {
+    let _ paria ← omnes.filter(fn (int n) ∴ n % 2 ≡ 0)
+    let _ aucta ← paria.map(fn (int n) → int {
         return n + 10
     })
     print summa(aucta)

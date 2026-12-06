@@ -223,28 +223,23 @@ functio f() → vacuum { }"#,
         "iuncta_elements",
         r#"sit _ pair ← iuncta<textus, numerus> ["salve" 42]"#,
     ),
-    // 18. keyword-clausura signature params
-    accept(18, "sit _ f ← clausura numerus a, numerus b: a"),
-    accept(18, "sit _ f ← clausura numerus a { redde a }"),
+    // 18. anonymous function parameter lists
+    accept(18, "sit _ f ← functio (numerus a, numerus b) ∴ a"),
+    accept(18, "sit _ f ← functio (numerus a) { redde a }"),
     trailing(
         18,
         "closure_parameters",
-        "sit _ f ← clausura numerus a, numerus b,: a",
+        "sit _ f ← functio (numerus a, numerus b,) ∴ a",
     ),
     missing(
         18,
         "closure_parameters",
-        "sit _ f ← clausura numerus a numerus b: a",
+        "sit _ f ← functio (numerus a numerus b) ∴ a",
     ),
-    // 19. compact-clausura param-list helper. Trailing/missing comma errors
-    // are produced inside the helper, then compact-clausura speculation
-    // rolls them back (Therefore has not been consumed yet) and the
-    // parenthesized-expression recovery fails. The family slug for this
-    // position is proven by row 18; these cases prove the helper still
-    // rejects the unlawful forms.
-    accept(19, "sit _ f ← (numerus a, numerus b) ∴ a"),
-    rejected(19, "sit _ f ← (numerus a, numerus b,) ∴ a"),
-    rejected(19, "sit _ f ← (numerus a numerus b) ∴ a"),
+    // 19. Anonymous functions nested in a call obey the same comma law.
+    accept(19, "sit _ f ← apply(functio (numerus a, numerus b) ∴ a)"),
+    rejected(19, "sit _ f ← apply(functio (numerus a, numerus b,) ∴ a)"),
+    rejected(19, "sit _ f ← apply(functio (numerus a numerus b) ∴ a)"),
     // 20. call arguments
     accept(20, "sit _ x ← f(1, 2)"),
     trailing(20, "call_arguments", "sit _ x ← f(1, 2,)"),

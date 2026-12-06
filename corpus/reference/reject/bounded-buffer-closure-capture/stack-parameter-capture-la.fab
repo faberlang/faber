@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "binding"
 canonical = false
 summary = "A closure cannot capture a bounded stack parameter; pass it as a closure parameter instead."
-syntax = "sit () captura → vacuum read ← () captura → vacuum ∴ fac { nota values } — rejected"
+syntax = "sit () captura → vacuum read ← functio () captura → vacuum { nota values } — rejected"
 related = ["clausura", "copy", "own", "ref"]
 locale = "la"
 diagnostic = "E1664"
@@ -17,7 +17,7 @@ check_only = true
 
 +++ faber
 functio inspect(stack<numerus, [4]> values) {
-    sit () captura → vacuum read ← () captura → vacuum ∴ fac { nota values }
+    sit () captura → vacuum read ← functio () captura → vacuum { nota values }
     read()
 }
 

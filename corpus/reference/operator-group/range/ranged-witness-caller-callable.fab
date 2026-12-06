@@ -16,7 +16,7 @@ fn apply<size N>(tensor<f32, [N]> table, (trapping<i32, 0 ‥ N>) → i32 check)
 }
 
 fn use_table<size N>(tensor<f32, [N]> table) → i32 {
-    return apply(table, (trapping<i32, 0 ‥ N> x) ∴ x)
+    return apply(table, fn (trapping<i32, 0 ‥ N> x) ∴ x)
 }
 
 main {

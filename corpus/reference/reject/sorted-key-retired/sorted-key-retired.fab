@@ -44,6 +44,6 @@ main {
         Persona { nomen = "Livia", aetas = 30 },
         Persona { nomen = "Aulus", aetas = 25 }
     ]
-    let list<Persona> per_aetatem ← personae.sorted(Persona p ∴ p.aetas)
+    let list<Persona> per_aetatem ← personae.sorted(fn (Persona p) ∴ p.aetas)
     print per_aetatem.length()
 }

@@ -27,7 +27,7 @@ class Widget {
 
 main {
     mut Widget outer ← Widget { value = 10 }
-    let () capture pure → int f ← () capture pure → int ∴ do {
+    let () capture pure → int f ← fn () capture pure → int {
         outer.grow()
         return outer.value
     }

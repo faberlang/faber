@@ -13,7 +13,7 @@ related = ["reducta", "itera"]
 +++ faber
 incipit {
     sit numerus cum_clausura ← reducta ex [1, 2, 3] fer 0 ut acc sit x {
-        sit (numerus) → numerus scala ← clausura numerus v → numerus {
+        sit (numerus) → numerus scala ← functio (numerus v) → numerus {
             redde v * 10
         }
         redde acc + scala(x)

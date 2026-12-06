@@ -19,7 +19,7 @@ check_only = true
 @ nucleum
 functio kernel(de tensor<numerus, [4]> src) → vacuum {
     itera ex src apud [i] filum lane sit value {
-        sit (numerus) → vacuum f ← clausura numerus x → vacuum { redde filum }
+        sit (numerus) → vacuum f ← functio (numerus x) → vacuum { redde filum }
     }
 }
 incipit {}

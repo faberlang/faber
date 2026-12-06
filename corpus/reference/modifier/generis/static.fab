@@ -21,15 +21,15 @@ fn double_it(int x) pure static → int {
 type StaticCallback = (int) pure static → int
 
 main {
-    let (int) static → int inc ← int n static → int ∴ n + 1
+    let (int) static → int inc ← fn (int n) static → int ∴ n + 1
     let (int) → int plain ← inc
-    let StaticCallback ∪ none opt ← int n pure static → int ∴ double_it(n) + 1
+    let StaticCallback ∪ none opt ← fn (int n) pure static → int ∴ double_it(n) + 1
 
     if opt not is none {
         print opt(4)
     }
 
-    let string ∪ (int) static → int mixed ← int n static → int ∴ n + 3
+    let string ∪ (int) static → int mixed ← fn (int n) static → int ∴ n + 3
 
     if mixed is string {
         print mixed

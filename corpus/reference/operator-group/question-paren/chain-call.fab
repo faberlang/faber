@@ -32,7 +32,7 @@ locale = "en"
 type Op = (int) → int
 
 main {
-    let Op ∪ none present ← int x → int ∴ x * 2
+    let Op ∪ none present ← fn (int x) → int ∴ x * 2
     let Op ∪ none absent ← null
     print present?(5)
     print absent?(5)

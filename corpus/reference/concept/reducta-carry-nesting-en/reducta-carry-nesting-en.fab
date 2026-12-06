@@ -14,7 +14,7 @@ related = ["reduce", "for"]
 main {
     # Nested closure owns its own `return` without advancing or stopping the reduction
     let int with_closure ← reduce from [1, 2, 3] carry 0 as acc let x {
-        let (int) → int scale ← lambda int v → int {
+        let (int) → int scale ← fn (int v) → int {
             return v * 10
         }
         return acc + scale(x)

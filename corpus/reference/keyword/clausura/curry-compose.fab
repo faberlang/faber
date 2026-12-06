@@ -29,18 +29,18 @@ locale = "en"
 
 fn mk(int start) → () capture → int {
     mut int c ← start
-    return () capture → int ∴ do {
+    return fn () capture → int {
         c ← c + 1
         return c
     }
 }
 
 fn compose((int) → int f, (int) → int g) → (int) capture → int {
-    return int x capture → int ∴ g(f(x))
+    return fn (int x) capture → int ∴ g(f(x))
 }
 
 fn curry(int a) → (int) capture → (int) capture → int {
-    return int b capture → (int) capture → int ∴ int c capture → int ∴ a + b + c
+    return fn (int b) capture → (int) capture → int ∴ fn (int c) capture → int ∴ a + b + c
 }
 
 main {
@@ -50,12 +50,12 @@ main {
     print a()
     print b()
     print a()
-    let (int) → int inc ← int x ∴ x + 1
-    let (int) → int dbl ← int x ∴ x * 2
+    let (int) → int inc ← fn (int x) ∴ x + 1
+    let (int) → int dbl ← fn (int x) ∴ x * 2
     let (int) capture → int both ← compose(inc, dbl)
     print both(5)
     print curry(1)(2)(3)
-    let list<(int) → int> fs ← [int x ∴ x + 1, int x ∴ x * 2, int x ∴ x - 3]
+    let list<(int) → int> fs ← [fn (int x) ∴ x + 1, fn (int x) ∴ x * 2, fn (int x) ∴ x - 3]
     mut int v ← 5
 
     for from fs let f {

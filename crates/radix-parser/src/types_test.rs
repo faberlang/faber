@@ -206,7 +206,7 @@ fn parses_type_position_markers_on_fn_type_params() {
 
 #[test]
 fn parses_type_position_markers_on_closure_params() {
-    let result = parse_ok_la("sit _ f ← (de textus x, own lista<numerus> xs) ∴ xs");
+    let result = parse_ok_la("sit _ f ← functio (de textus x, own lista<numerus> xs) ∴ xs");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(binding) = &program.statements[0].kind else {
         panic!("expected fixum");

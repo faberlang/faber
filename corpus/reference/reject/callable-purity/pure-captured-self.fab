@@ -6,7 +6,7 @@ grammar = ["fab_file", "program"]
 category = "function"
 canonical = false
 summary = "A pure closure cannot mutate its captured method receiver."
-syntax = "() capture pure → int ∴ do { self.value ← 11 }"
+syntax = "fn () capture pure → int { self.value ← 11 }"
 related = ["purus"]
 locale = "en"
 no_expected = "rejects"
@@ -22,21 +22,21 @@ class Holder {
     fn grow() pure → void { self.value ↑ }
 
     fn assign() → () capture pure → int {
-        return () capture pure → int ∴ do {
+        return fn () capture pure → int {
             self.value ← 11
             return self.value
         }
     }
 
     fn increment() → () capture pure → int {
-        return () capture pure → int ∴ do {
+        return fn () capture pure → int {
             self.value ↑
             return self.value
         }
     }
 
     fn call_mutator() → () capture pure → int {
-        return () capture pure → int ∴ do {
+        return fn () capture pure → int {
             self.grow()
             return self.value
         }

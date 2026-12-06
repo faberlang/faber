@@ -40,7 +40,7 @@ locale = "en"
 #   none
 
 fn summa(list<int> numeri) → int {
-    return numeri.reduce((int acc, int n) ∴ acc + n, 0)
+    return numeri.reduce(fn (int acc, int n) ∴ acc + n, 0)
 }
 
 main {

@@ -28,7 +28,7 @@ locale = "en"
 # integratio — dense syntax tour (genus, closures, ranges, optional chaining)
 #
 # genus G { field sponte; field = default; functio … }
-# sit T f ← T x ∴ fac { … }
+# let T f ← fn (T x) { … }
 # n?.field vel default
 # itera ab lo usque hi per step { … }
 #
@@ -61,7 +61,7 @@ fn classificata(int n) → string {
 
 main {
     let list<Nauta, [3]> nautae ← [Nauta { nomen = "Aelia", navis = "Fortuna", gradus = 12 }, Nauta { nomen = "Brutus", gradus = 3 }, Nauta { nomen = "Claudia", navis = "Aurora", gradus = 7 }]
-    let (Nauta) → string titulus ← Nauta n → string ∴ do {
+    let (Nauta) → string titulus ← fn (Nauta n) → string {
         let string navis ← n?.navis coalesce "nulla navis"
         return "§ :: § :: §"(n.nomen, navis, classificata(n.gradus))
     }
@@ -76,7 +76,7 @@ main {
         gradus.append(i * 3)
     }
 
-    let list<int> magni ← gradus.filter(int g ∴ g ≽ 6).map(int g ∴ g + 1)
+    let list<int> magni ← gradus.filter(fn (int g) ∴ g ≽ 6).map(fn (int g) ∴ g + 1)
     print magni
 }
 

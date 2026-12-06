@@ -6,7 +6,7 @@ grammar = ["functio_decl", "callable_purity"]
 category = "function"
 canonical = false
 summary = "A readonly closure cannot mutate a captured binding."
-syntax = "() readonly → int ∴ do { x ↑ return x }"
+syntax = "fn () readonly → int { x ↑ return x }"
 locale = "en"
 no_expected = "rejects"
 diagnostic = "E0988"
@@ -16,6 +16,6 @@ check_only = true
 
 +++ faber
 fn inspect(int x) → int {
-    let () capture → int g ← () capture readonly → int ∴ do { x ↑ return x }
+    let () capture → int g ← fn () capture readonly → int { x ↑ return x }
     return g()
 }

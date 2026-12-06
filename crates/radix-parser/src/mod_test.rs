@@ -3653,7 +3653,7 @@ fn rejects_itera_pro_mode() {
 
 #[test]
 fn parses_single_param_implicit_type_closure() {
-    let result = parse_ok_la("sit _ a ← users.filtrata(_ user ∴ non user.activus)");
+    let result = parse_ok_la("sit _ a ← users.filtrata(functio (_ user) ∴ non user.activus)");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable");
@@ -3669,7 +3669,7 @@ fn parses_single_param_implicit_type_closure() {
 
 #[test]
 fn parses_single_param_explicit_type_closure() {
-    let result = parse_ok_la("sit _ b ← users.filtrata(User user ∴ non user.activus)");
+    let result = parse_ok_la("sit _ b ← users.filtrata(functio (User user) ∴ non user.activus)");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable");
@@ -3685,7 +3685,7 @@ fn parses_single_param_explicit_type_closure() {
 
 #[test]
 fn parses_multi_param_implicit_type_closure() {
-    let result = parse_ok_la("sit _ c ← numeri.compone((_ a, _ b) ∴ a + b)");
+    let result = parse_ok_la("sit _ c ← numeri.compone(functio (_ a, _ b) ∴ a + b)");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable");
@@ -3701,8 +3701,9 @@ fn parses_multi_param_implicit_type_closure() {
 
 #[test]
 fn parses_multi_param_explicit_type_fac_closure() {
-    let result =
-        parse_ok_la("sit _ d ← numeri.compone((numerus a, numerus b) ∴ fac { redde a + b })");
+    let result = parse_ok_la(
+        "sit _ d ← numeri.compone(functio (numerus a, numerus b) { fac { redde a + b } })",
+    );
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(block_var) = &program.statements[0].kind else {
         panic!("expected variable");
@@ -3714,13 +3715,16 @@ fn parses_multi_param_explicit_type_fac_closure() {
         panic!("expected compact closure");
     };
     assert_eq!(closure.params.len(), 2);
-    assert!(matches!(closure.body, ClosureBody::Do(_)));
+    let ClosureBody::Block(body) = &closure.body else {
+        panic!("expected lexical closure body");
+    };
+    assert!(matches!(body.statements[0].kind, StmtKind::Do(_)));
 }
 
 #[test]
 fn parses_fallible_typed_closure() {
     let result = parse_ok_la(
-        "sit _ e ← texts.mappata(textus s → numerus ⇥ ParseError ∴ fac { redde parse(s) } cape err { redde 0 })",
+        "sit _ e ← texts.mappata(functio (textus s) → numerus ⇥ ParseError { fac { redde parse(s) } cape err { redde 0 } })",
     );
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(fallible_var) = &program.statements[0].kind else {
@@ -3734,7 +3738,13 @@ fn parses_fallible_typed_closure() {
     };
     assert!(closure.ret.is_some());
     assert!(closure.err.is_some());
-    assert!(matches!(closure.body, ClosureBody::Do(_)));
+    let ClosureBody::Block(body) = &closure.body else {
+        panic!("expected lexical closure body");
+    };
+    let StmtKind::Do(handler) = &body.statements[0].kind else {
+        panic!("expected handled do statement");
+    };
+    assert!(handler.catch.is_some());
 }
 
 #[test]

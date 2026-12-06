@@ -52,7 +52,7 @@ main {
     # ≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡
 
     # filtrata returns a new filtered list
-    let list<int> pares ← numeri.filter(int x ∴ x % 2 ≡ 0)
+    let list<int> pares ← numeri.filter(fn (int x) ∴ x % 2 ≡ 0)
     print "filtrata nova: §"(pares)
 
     # ≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡
@@ -99,7 +99,7 @@ main {
     # ≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡
 
     # mappata returns a new mapped list
-    let list<int> duplicata ← numeri.map(int x ∴ x * 2)
+    let list<int> duplicata ← numeri.map(fn (int x) ∴ x * 2)
     print "mappata nova: §"(duplicata)
 
     # ≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡

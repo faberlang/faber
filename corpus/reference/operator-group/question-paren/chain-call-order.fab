@@ -47,7 +47,7 @@ fn idx() → int {
 main {
     let Op ∪ none absent ← null
     print absent?(arg())
-    let Op ∪ none present ← int x → int ∴ x * 2
+    let Op ∪ none present ← fn (int x) → int ∴ x * 2
     print present?(arg())
     let Op ∪ none named ← shout
     print named?(1)

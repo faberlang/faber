@@ -5,7 +5,7 @@ kind = "reject"
 grammar = ["fab_file", "program", "incipit_stmt", "statement", "statement_core", "block_stmt", "binding_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix", "functio_decl", "param_list", "parameter", "argument_list", "argument", "call_marker", "function_type", "clausura_expr"]
 category = "binding"
 summary = "A closure that captured a name before it was given away reads a dead value when called after: moved_name_captured_by_closure."
-syntax = "let _ f ← () → int ∴ a.length(); eat(own a); f()"
+syntax = "let _ f ← fn () → int ∴ a.length(); eat(own a); f()"
 related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
@@ -26,7 +26,7 @@ fn eat(own list<int> xs) → void {
 
 main {
     mut list<int> a ← [1, 2, 3]
-    let () capture → int size ← () capture → int ∴ a.length()
+    let () capture → int size ← fn () capture → int ∴ a.length()
     eat(own a)
     print size()
 }

@@ -22,7 +22,7 @@ incipit {
 
     fac immutata { tacet } cape err { tacet }
 
-    sit () → numerus f ← () → numerus ∴ fac purus { redde 1 }
+    sit () → numerus f ← functio () → numerus { fac purus { redde 1 } }
     nota f()
 }
 

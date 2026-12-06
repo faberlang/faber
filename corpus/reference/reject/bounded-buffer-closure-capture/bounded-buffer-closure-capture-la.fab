@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "binding"
 canonical = false
 summary = "A closure cannot capture a bounded buffer from an outer named place; pass it as a parameter instead."
-syntax = "sit () → numerus read ← () → numerus ∴ values[0] — rejected"
+syntax = "sit () → numerus read ← functio () → numerus ∴ values[0] — rejected"
 related = ["clausura", "copy", "own", "ref"]
 locale = "la"
 diagnostic = "E1664"
@@ -18,6 +18,6 @@ check_only = true
 +++ faber
 incipit {
     sit lista<numerus, [4]> values ← [1]
-    sit () captura → numerus read ← () captura → numerus ∴ values[0]
+    sit () captura → numerus read ← functio () captura → numerus ∴ values[0]
     nota read()
 }

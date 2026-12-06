@@ -641,7 +641,7 @@ fn bounded_ref_view_closure_capture_reports_name() {
             kind,
             &[
                 view_bind(kind),
-                format!("let () → void read ← () → void ∴ do {{ {} }}", kind.read_b),
+                format!("let () → void read ← fn () → void {{ {} }}", kind.read_b),
                 "read()".to_owned(),
             ],
         );
@@ -673,8 +673,8 @@ fn nested_bounded_view_capture_is_refused_but_closure_local_is_not() {
     let nested = "main {
     mut list<int, size 4> a ← [1]
     ref list<int, size 4> b ← a
-    let () → void outer ← () → void ∴ do {
-        let () → int inner ← () → int ∴ b[0]
+    let () → void outer ← fn () → void {
+        let () → int inner ← fn () → int ∴ b[0]
         print inner()
     }
     outer()
@@ -690,7 +690,7 @@ fn nested_bounded_view_capture_is_refused_but_closure_local_is_not() {
         "{found:?}"
     );
     let local = "main {
-    let () → int read ← () → int ∴ do {
+    let () → int read ← fn () → int {
         mut list<int, size 4> a ← [1]
         ref list<int, size 4> b ← a
         return b[0]
@@ -711,7 +711,7 @@ fn nested_bounded_view_capture_is_refused_but_closure_local_is_not() {
 fn bounded_ref_parameter_closure_capture_reports_name() {
     for kind in &KINDS {
         let source = format!(
-            "fn inspect(ref {} b) → void {{\n    let () → void read ← () → void ∴ do {{ {} }}\n    read()\n}}\nmain {{}}\n",
+            "fn inspect(ref {} b) → void {{\n    let () → void read ← fn () → void {{ {} }}\n    read()\n}}\nmain {{}}\n",
             kind.ty, kind.read_b
         );
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
@@ -735,7 +735,7 @@ fn bounded_ref_parameter_closure_capture_reports_name() {
             result.diagnostics
         );
     }
-    let source = "fn inspect(ref list<int> b) → void {\n    let () capture → void read ← () capture → void ∴ do { print b.length() }\n    read()\n}\nmain {}\n";
+    let source = "fn inspect(ref list<int> b) → void {\n    let () capture → void read ← fn () capture → void { print b.length() }\n    read()\n}\nmain {}\n";
     let found = error_diagnostics(source);
     assert!(found.is_empty(), "{found:?}");
 }
@@ -744,7 +744,7 @@ fn bounded_ref_parameter_closure_capture_reports_name() {
 fn nested_closure_captures_bounded_ref_closure_parameter() {
     for kind in &KINDS {
         let source = format!(
-            "main {{\n    let _ outer ← (ref {} b) → void ∴ do {{\n        let () → void inner ← () → void ∴ do {{ {} }}\n        inner()\n    }}\n}}\n",
+            "main {{\n    let _ outer ← fn (ref {} b) → void {{\n        let () → void inner ← fn () → void {{ {} }}\n        inner()\n    }}\n}}\n",
             kind.ty, kind.read_b
         );
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
@@ -774,11 +774,10 @@ fn nested_closure_captures_bounded_ref_closure_parameter() {
             result.diagnostics
         );
     }
-    let unbounded = "main {\n    let _ outer ← (ref list<int> b) → void ∴ do {\n        let () capture → void inner ← () capture → void ∴ do { print b.length() }\n        inner()\n    }\n}\n";
+    let unbounded = "main {\n    let _ outer ← fn (ref list<int> b) → void {\n        let () capture → void inner ← fn () capture → void { print b.length() }\n        inner()\n    }\n}\n";
     let unbounded_found = error_diagnostics(unbounded);
     assert!(unbounded_found.is_empty(), "{unbounded_found:?}");
-    let direct =
-        "main {\n    let _ read ← (ref list<int, size 4> b) → void ∴ do { print b[0] }\n}\n";
+    let direct = "main {\n    let _ read ← fn (ref list<int, size 4> b) → void { print b[0] }\n}\n";
     let direct_found = error_diagnostics(direct);
     assert!(direct_found.is_empty(), "{direct_found:?}");
 }
@@ -887,7 +886,7 @@ main {}";
     );
 
     let closure = "main {
-    let _ id ← (ref list<int, size 4> a) → ref list<int, size 4> ∴ a
+    let _ id ← fn (ref list<int, size 4> a) → ref list<int, size 4> ∴ a
 }";
     let closure_found = error_diagnostics(closure);
     assert!(closure_found.is_empty(), "{closure_found:?}");
@@ -1319,9 +1318,9 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
 #[test]
 fn unbounded_and_class_ref_captures_are_not_bounded_view_escapes() {
     let sources = [
-        "fn inspect(ref list<int, [1 … ∞]> b) → void {\n    let () capture → void read ← () capture → void ∴ do { print b.length() }\n    read()\n}\nmain {}\n",
-        "fn inspect(ref list<int> b) → void {\n    let () capture → void read ← () capture → void ∴ do { print b.length() }\n    read()\n}\nmain {}\n",
-        "class Cell {\n    mut int value\n}\nfn inspect(ref Cell b) → void {\n    let () capture → void read ← () capture → void ∴ do { print b.value }\n    read()\n}\nmain {}\n",
+        "fn inspect(ref list<int, [1 … ∞]> b) → void {\n    let () capture → void read ← fn () capture → void { print b.length() }\n    read()\n}\nmain {}\n",
+        "fn inspect(ref list<int> b) → void {\n    let () capture → void read ← fn () capture → void { print b.length() }\n    read()\n}\nmain {}\n",
+        "class Cell {\n    mut int value\n}\nfn inspect(ref Cell b) → void {\n    let () capture → void read ← fn () capture → void { print b.value }\n    read()\n}\nmain {}\n",
     ];
     for source in sources {
         let found = error_diagnostics(source);
@@ -1561,7 +1560,7 @@ fn bounded_view_escapes_carry_the_catalog_issue_discriminator() {
             "return a ref view only when its roots are borrowed inputs",
         ),
         (
-            "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let () → void read ← () → void ∴ do { print b[0] }\n    read()\n}\n",
+            "main {\n    let list<int, size 4> a ← [1]\n    ref list<int, size 4> b ← a\n    let () → void read ← fn () → void { print b[0] }\n    read()\n}\n",
             DiagnosticId::RefViewEscapeClosure,
             "ref_view_escape_closure",
             "pass the source to the closure instead of capturing the view",
@@ -1875,7 +1874,7 @@ fn mixed_bounded_conditional_still_refuses_store_and_closure_escape() {
             DiagnosticId::RefViewEscapeStore,
         ),
         (
-            "    let () → void read ← () → void ∴ do { print b[0] }\n    read()\n}",
+            "    let () → void read ← fn () → void { print b[0] }\n    read()\n}",
             DiagnosticId::RefViewEscapeClosure,
         ),
     ] {
@@ -2124,7 +2123,7 @@ fn method_return_cannot_hide_a_local_origin() {
 
 #[test]
 fn indirect_bounded_ref_call_freezes_argument_until_last_use() {
-    let prefix = "main {\n let _ id ← (ref list<int, size 4> a) → ref list<int, size 4> ∴ a\n mut list<int, size 4> source ← [1]\n ref list<int, size 4> view ← id(source)\n";
+    let prefix = "main {\n let _ id ← fn (ref list<int, size 4> a) → ref list<int, size 4> ∴ a\n mut list<int, size 4> source ← [1]\n ref list<int, size 4> view ← id(source)\n";
     for (action, id) in [
         ("source[0] ← 9", DiagnosticId::WriteWhileBorrowed),
         (
@@ -2144,7 +2143,7 @@ fn indirect_bounded_ref_call_freezes_argument_until_last_use() {
 
 #[test]
 fn indirect_bounded_return_is_not_treated_as_proven_parameter_provenance() {
-    let source = "fn forward(ref list<int, size 4> p) → ref list<int, size 4> {\n let _ id ← (ref list<int, size 4> a) → ref list<int, size 4> ∴ a\n return id(p)\n}\nmain {}";
+    let source = "fn forward(ref list<int, size 4> p) → ref list<int, size 4> {\n let _ id ← fn (ref list<int, size 4> a) → ref list<int, size 4> ∴ a\n return id(p)\n}\nmain {}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -2170,14 +2169,14 @@ fn opaque_method_result_freezes_all_possible_sources_until_last_use() {
 
 #[test]
 fn indirect_bounded_ref_call_does_not_freeze_by_value_arguments() {
-    let source = "main {\n let _ choose ← (ref list<int, size 4> a, bool flag) → ref list<int, size 4> ∴ a\n mut list<int, size 4> source ← [1]\n mut bool flag ← true\n ref list<int, size 4> view ← choose(source, flag)\n flag ← false\n print view[0]\n}";
+    let source = "main {\n let _ choose ← fn (ref list<int, size 4> a, bool flag) → ref list<int, size 4> ∴ a\n mut list<int, size 4> source ← [1]\n mut bool flag ← true\n ref list<int, size 4> view ← choose(source, flag)\n flag ← false\n print view[0]\n}";
     let found = error_diagnostics(source);
     assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
 fn indirect_bounded_return_cannot_hide_in_conditional() {
-    let source = "fn forward(ref list<int, size 4> p) → ref list<int, size 4> {\n let _ id ← (ref list<int, size 4> a) → ref list<int, size 4> ∴ a\n return true ✓ id(p) ✗ p\n}\nmain {}";
+    let source = "fn forward(ref list<int, size 4> p) → ref list<int, size 4> {\n let _ id ← fn (ref list<int, size 4> a) → ref list<int, size 4> ∴ a\n return true ✓ id(p) ✗ p\n}\nmain {}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -2194,7 +2193,7 @@ fn opaque_method_view_does_not_freeze_by_value_scalar_argument() {
 
 #[test]
 fn indirect_bounded_repoint_freezes_every_possible_argument() {
-    let prefix = "main {\n let _ choose ← (ref list<int, size 4> a, ref list<int, size 4> b, bool flag) → ref list<int, size 4> ∴ flag ✓ a ✗ b\n mut list<int, size 4> a ← [1]\n mut list<int, size 4> b ← [2]\n mut list<int, size 4> c ← [3]\n ref list<int, size 4> view ← c\n view ← choose(a, b, true)\n";
+    let prefix = "main {\n let _ choose ← fn (ref list<int, size 4> a, ref list<int, size 4> b, bool flag) → ref list<int, size 4> ∴ flag ✓ a ✗ b\n mut list<int, size 4> a ← [1]\n mut list<int, size 4> b ← [2]\n mut list<int, size 4> c ← [3]\n ref list<int, size 4> view ← c\n view ← choose(a, b, true)\n";
     for name in ["a", "b"] {
         let found = error_diagnostics(&format!("{prefix} {name}[0] ← 9\n print view[0]\n}}"));
         assert!(
@@ -2401,8 +2400,7 @@ fn bounded_ref_return_from_mut_parameter_freezes_caller() {
 
 #[test]
 fn closure_cannot_return_a_view_of_its_owned_parameter() {
-    let source =
-        "main {\n let _ leak ← (own list<int, size 4> source) → ref list<int, size 4> ∴ source\n}";
+    let source = "main {\n let _ leak ← fn (own list<int, size 4> source) → ref list<int, size 4> ∴ source\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
@@ -2412,10 +2410,10 @@ fn closure_cannot_return_a_view_of_its_owned_parameter() {
 
 #[test]
 fn contextual_bounded_closure_return_checks_every_source() {
-    let borrowed = "main {\n let (ref list<int, [4]>, ref list<int, [4]>, bool) → ref list<int, [4]> select ← (ref list<int, [4]> a, ref list<int, [4]> b, bool flag) ∴ flag ✓ a ✗ b\n}";
+    let borrowed = "main {\n let (ref list<int, [4]>, ref list<int, [4]>, bool) → ref list<int, [4]> select ← fn (ref list<int, [4]> a, ref list<int, [4]> b, bool flag) ∴ flag ✓ a ✗ b\n}";
     let found = error_diagnostics(borrowed);
     assert!(found.is_empty(), "{found:?}");
-    let owned = "main {\n let (own list<int, [4]>) → ref list<int, [4]> leak ← (own list<int, [4]> a) ∴ a\n}";
+    let owned = "main {\n let (own list<int, [4]>) → ref list<int, [4]> leak ← fn (own list<int, [4]> a) ∴ a\n}";
     assert_eq!(
         error_diagnostics(owned),
         [("SEM054", Some(DiagnosticId::RefViewEscapeReturn))]

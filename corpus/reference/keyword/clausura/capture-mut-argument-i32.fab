@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "genus_decl", "genus_field_decl",
 category = "function"
 canonical = false
 summary = "A closure passes i32 captures to mut parameters and the callee updates are written back."
-syntax = "(<params>) → <type> ∴ do { <callee>(mut <captured>) }"
+syntax = "fn (<params>) → <type> { <callee>(mut <captured>) }"
 locale = "en"
 
 +++ faber
@@ -51,7 +51,7 @@ main {
     mut Counter c ← Counter { n = zero }
     mut i32 total ← 10
     mut list<int> seen ← []
-    let () capture → i32 step ← () capture → i32 ∴ do {
+    let () capture → i32 step ← fn () capture → i32 {
         bump(mut c)
         add_one(mut total)
         note_length(mut seen)

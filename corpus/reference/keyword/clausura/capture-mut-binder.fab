@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "function"
 canonical = false
 summary = "A closure may capture a mutable loop binder; the capture holds the value at creation, and a later binder store does not change it."
-syntax = "for from <list> let mut <name> { (<params>) → <type> ∴ <expression> }"
+syntax = "for from <list> let mut <name> { fn (<params>) → <type> ∴ <expression> }"
 aliases = ["mutable binder capture"]
 related = ["clausura", "∴", "capture-field-write"]
 locale = "en"
@@ -35,7 +35,7 @@ main {
     let list<int> xs ← [1, 2, 3]
 
     for from xs let mut x {
-        let (int) capture → int bump ← int n capture → int ∴ n + x
+        let (int) capture → int bump ← fn (int n) capture → int ∴ n + x
         x ← x + 1
         print bump(10)
         let () capture → int step ← fn () capture → int {

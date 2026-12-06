@@ -6,7 +6,7 @@ grammar = ["fab_file", "program"]
 category = "function"
 canonical = false
 summary = "A pure closure may mutate its own locals; captured bindings stay readable."
-syntax = "() capture pure → int ∴ do { mut int total ← 0; total ↑; return total }"
+syntax = "fn () capture pure → int { mut int total ← 0; total ↑; return total }"
 related = ["captura", "purus"]
 locale = "en"
 
@@ -36,7 +36,7 @@ locale = "en"
 
 main {
     mut int factor ← 10
-    let () capture pure → int inc ← () capture pure → int ∴ do {
+    let () capture pure → int inc ← fn () capture pure → int {
         mut int total ← 0
         total ↑
         total ← total + factor

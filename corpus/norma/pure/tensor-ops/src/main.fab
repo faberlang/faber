@@ -17,7 +17,7 @@ main {
     let tensor<int, [2, 2]> grid ← [[1, 2], [3, 4]] ↦ tensor<int, [2, 2]>
     let list<int> back ← tensor.flatten(grid)
     print back
-    let tensor<int, [2, 2]> scaled ← tensor.apply(grid, int x ∴ x + 1)
+    let tensor<int, [2, 2]> scaled ← tensor.apply(grid, fn (int x) ∴ x + 1)
     let list<int> bumped ← tensor.flatten(scaled)
     print bumped
     print tensor.sum(scaled)

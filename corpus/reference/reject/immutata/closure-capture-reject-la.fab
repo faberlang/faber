@@ -6,7 +6,7 @@ grammar = ["functio_decl", "callable_purity"]
 category = "function"
 canonical = false
 summary = "A readonly closure cannot mutate a captured binding."
-syntax = "() immutata → numerus ∴ fac { x ↑ redde x }"
+syntax = "functio () immutata → numerus { x ↑ redde x }"
 locale = "la"
 no_expected = "rejects"
 diagnostic = "E0988"
@@ -16,6 +16,6 @@ check_only = true
 
 +++ faber
 functio inspice(numerus x) → numerus {
-    sit () captura → numerus g ← () captura immutata → numerus ∴ fac { x ↑ redde x }
+    sit () captura → numerus g ← functio () captura immutata → numerus { x ↑ redde x }
     redde g()
 }

@@ -50,7 +50,7 @@ fn assert_invalid_comment_placement(result: &crate::ParseResult, comment_text: &
 fn continuation_comments_in_expression_owned_fac_closures_are_claimed() {
     use radix_syntax::{ClosureBody, ExprKind, StmtKind, Trivia};
 
-    let source = "sit _ f ← textus.mappata(textus s → numerus ⇥ ParseError ∴ fac { redde 0 }\n# handler comment\ncape err { redde 0 })";
+    let source = "sit _ f ← textus.mappata(functio (textus s) → numerus ⇥ ParseError { fac { redde 0 }\n# handler comment\ncape err { redde 0 } })";
     let result = parse_source(source);
     assert!(result.success(), "{:?}", result.errors);
     assert_eq!(invalid_placement_count(&result), 0);
@@ -65,8 +65,11 @@ fn continuation_comments_in_expression_owned_fac_closures_are_claimed() {
     let ExprKind::Closure(closure) = &call.args[0].value.kind else {
         panic!("expected closure argument");
     };
-    let ClosureBody::Do(fac) = &closure.body else {
-        panic!("expected fac closure body");
+    let ClosureBody::Block(body) = &closure.body else {
+        panic!("expected lexical closure body");
+    };
+    let StmtKind::Do(fac) = &body.statements[0].kind else {
+        panic!("expected fac statement");
     };
     let catch = fac.catch.as_ref().expect("catch continuation");
     assert!(catch.leading_trivia.iter().any(
@@ -148,7 +151,7 @@ fn comment_inside_check_ballot_conditional_is_invalid() {
 #[test]
 fn comments_in_closure_comptime_and_trap_blocks_are_claimed() {
     for source in [
-        "functio f() → vacuum { clausura → vacuum {\n# closure body\ntacet\n} }\n",
+        "functio f() → vacuum { functio () → vacuum {\n# closure body\ntacet\n} }\n",
         "fixum numerus x = praefixum {\n# comptime body\n1\n}\n",
         "functio f() → vacuum { sit ∪ r ← capta {\n# trap body\n1\n} }\n",
     ] {
@@ -181,21 +184,21 @@ fn assert_expression_block_comment_claimed(source: &str) {
 #[test]
 fn expression_block_comment_lambda_initializer() {
     assert_expression_block_comment_claimed(
-        "functio f() → vacuum { sit _ x ← clausura → vacuum {\n# lambda body\ntacet\n} }\n",
+        "functio f() → vacuum { sit _ x ← functio () → vacuum {\n# lambda body\ntacet\n} }\n",
     );
 }
 
 #[test]
 fn expression_block_comment_lambda_call_argument() {
     assert_expression_block_comment_claimed(
-        "functio f() → vacuum { consume(clausura → vacuum {\n# lambda body\ntacet\n}) }\n",
+        "functio f() → vacuum { consume(functio () → vacuum {\n# lambda body\ntacet\n}) }\n",
     );
 }
 
 #[test]
 fn expression_block_comment_lambda_expression_statement() {
     assert_expression_block_comment_claimed(
-        "functio f() → vacuum { clausura → vacuum {\n# lambda body\ntacet\n} }\n",
+        "functio f() → vacuum { functio () → vacuum {\n# lambda body\ntacet\n} }\n",
     );
 }
 

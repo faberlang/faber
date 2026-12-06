@@ -187,9 +187,9 @@ fn rejects_retired_free_and_liber_in_all_modifier_slots() {
             parse_la("functio magica(numerus x) liber → numerus { redde x }"),
             "liber",
         ),
-        (parse_en("let _ f ← (int x) free → int ∴ x + 1"), "free"),
+        (parse_en("let _ f ← fn (int x) free → int ∴ x + 1"), "free"),
         (
-            parse_la("sit _ f ← (numerus x) liber → numerus ∴ x + 1"),
+            parse_la("sit _ f ← functio (numerus x) liber → numerus ∴ x + 1"),
             "liber",
         ),
         (parse_en("type F = (int) free → int"), "free"),
@@ -214,7 +214,7 @@ fn rejects_retired_free_and_liber_in_all_modifier_slots() {
 
 #[test]
 fn parses_capture_and_pure_on_closures_en_and_la() {
-    let en = parse_ok_en("let _ f ← (int x) capture pure → int ∴ x + 1");
+    let en = parse_ok_en("let _ f ← fn (int x) capture pure → int ∴ x + 1");
     let program = en.program.expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected var decl");
@@ -225,7 +225,7 @@ fn parses_capture_and_pure_on_closures_en_and_la() {
     assert!(closure.is_capturing);
     assert!(closure.is_pure);
 
-    let la = parse_ok_la("sit _ f ← (numerus x) purus captura → numerus ∴ x + 1");
+    let la = parse_ok_la("sit _ f ← functio (numerus x) purus captura → numerus ∴ x + 1");
     let program = la.program.expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected var decl");
@@ -265,7 +265,7 @@ fn parses_capture_and_pure_on_function_types_en_and_la() {
 
 #[test]
 fn rejects_duplicate_capture_or_pure_on_closure_and_func_type() {
-    let dup_closure = parse_en("let _ f ← (int x) pure pure → int ∴ x");
+    let dup_closure = parse_en("let _ f ← fn (int x) pure pure → int ∴ x");
     assert!(
         dup_closure
             .errors
@@ -298,7 +298,7 @@ fn capture_free_and_pure_remain_usable_as_identifiers() {
 
 #[test]
 fn parses_readonly_on_closures_and_function_types_en_and_la() {
-    let en = parse_ok_en("let _ f ← (int x) readonly → int ∴ x");
+    let en = parse_ok_en("let _ f ← fn (int x) readonly → int ∴ x");
     let program = en.program.expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected var decl");
@@ -325,7 +325,7 @@ fn parses_readonly_on_closures_and_function_types_en_and_la() {
 
 #[test]
 fn rejects_duplicate_readonly_on_closure_and_func_type() {
-    let dup_closure = parse_en("let _ f ← (int x) readonly readonly → int ∴ x");
+    let dup_closure = parse_en("let _ f ← fn (int x) readonly readonly → int ∴ x");
     assert!(
         dup_closure
             .errors
@@ -385,12 +385,12 @@ fn parses_static_on_functions_methods_closures_and_func_types_en_and_la() {
 
     for (closure_src, ty_src, is_en) in [
         (
-            "let _ f ← (int x) static pure → int ∴ x + 1",
+            "let _ f ← fn (int x) static pure → int ∴ x + 1",
             "type F = (int) readonly pure static → int",
             true,
         ),
         (
-            "sit _ f ← (numerus x) generis purus → numerus ∴ x + 1",
+            "sit _ f ← functio (numerus x) generis purus → numerus ∴ x + 1",
             "typus F = (numerus) immutata purus generis → numerus",
             false,
         ),
@@ -437,7 +437,7 @@ fn rejects_duplicate_static_on_fn_closure_and_func_type() {
         parse_la("functio f(numerus x) generis generis → numerus { redde x }"),
         parse_en("class C { fn m() static static → int { return 1 } }"),
         parse_la("implendum I { functio m() generis generis → numerus }"),
-        parse_en("let _ f ← (int x) static static → int ∴ x"),
+        parse_en("let _ f ← fn (int x) static static → int ∴ x"),
         parse_la("typus F = (numerus) generis generis → numerus"),
     ] {
         assert!(

@@ -56,7 +56,7 @@ fn assert_sem067(errors: &[crate::SemanticError]) {
 #[test]
 fn direct_bounded_buffer_capture_is_sem067() {
     let errors = capture_errors(
-        "main {\n    let list<int, size 4> values ← [1]\n    let () → int read ← () → int ∴ values[0]\n    print read()\n}\n",
+        "main {\n    let list<int, size 4> values ← [1]\n    let () → int read ← fn () → int ∴ values[0]\n    print read()\n}\n",
     );
     assert_sem067(&errors);
 }
@@ -71,7 +71,7 @@ fn bounded_family_parameter_captures_are_refused() {
         "stack<int, size 4>",
     ] {
         let source = format!(
-            "fn inspect({ty} value) {{\n    let () capture → void read ← () capture → void ∴ do {{ print value }}\n    read()\n}}\nmain {{}}\n"
+            "fn inspect({ty} value) {{\n    let () capture → void read ← fn () capture → void {{ print value }}\n    read()\n}}\nmain {{}}\n"
         );
         let result = analyze(&source);
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
@@ -83,7 +83,7 @@ fn bounded_family_parameter_captures_are_refused() {
 #[test]
 fn nested_closure_capture_is_sem067() {
     let errors = capture_errors(
-        "main {\n    let list<int, size 4> values ← [1]\n    let () → void outer ← () → void ∴ do {\n        let () → int inner ← () → int ∴ values[0]\n        print inner()\n    }\n    outer()\n}\n",
+        "main {\n    let list<int, size 4> values ← [1]\n    let () → void outer ← fn () → void {\n        let () → int inner ← fn () → int ∴ values[0]\n        print inner()\n    }\n    outer()\n}\n",
     );
     assert_sem067(&errors);
     assert_eq!(
@@ -96,7 +96,7 @@ fn nested_closure_capture_is_sem067() {
 #[test]
 fn bounded_projection_capture_is_sem067() {
     let errors = capture_errors(
-        "class Holder {\n    mut list<int, size 4> values\n}\nmain {\n    let Holder holder ← Holder { values = [1] }\n    let () → int read ← () → int ∴ holder.values[0]\n    print read()\n}\n",
+        "class Holder {\n    mut list<int, size 4> values\n}\nmain {\n    let Holder holder ← Holder { values = [1] }\n    let () → int read ← fn () → int ∴ holder.values[0]\n    print read()\n}\n",
     );
     assert_sem067(&errors);
 }
@@ -104,7 +104,7 @@ fn bounded_projection_capture_is_sem067() {
 #[test]
 fn closure_local_and_parameter_bounded_buffers_are_not_outer_captures() {
     let result = analyze(
-        "main {\n    let list<int, size 4> outside ← [9]\n    let list<int, size 4> local_reader ← [1]\n    let () → int local ← () → int ∴ do {\n        let list<int, size 4> local_values ← [2]\n        return local_values[0]\n    }\n    let list<int, size 4> parameter_reader ← [3]\n    let (list<int, size 4>) → int param ← (list<int, size 4> values) → int ∴ values[0]\n    print local() + param(parameter_reader) + outside[0]\n}\n",
+        "main {\n    let list<int, size 4> outside ← [9]\n    let list<int, size 4> local_reader ← [1]\n    let () → int local ← fn () → int {\n        let list<int, size 4> local_values ← [2]\n        return local_values[0]\n    }\n    let list<int, size 4> parameter_reader ← [3]\n    let (list<int, size 4>) → int param ← fn (list<int, size 4> values) → int ∴ values[0]\n    print local() + param(parameter_reader) + outside[0]\n}\n",
     );
     let captures = result
         .diagnostics
@@ -801,7 +801,7 @@ fn bounded_closure_parameter_return_is_refused() {
             .unwrap(),
         );
         let result = analyze_source_with_config(
-            "main {\n    let (list<int, size 4>) → list<int, size 4> f ← (list<int, size 4> a) → list<int, size 4> ∴ a\n    print f([1])[0]\n}\n",
+            "main {\n    let (list<int, size 4>) → list<int, size 4> f ← fn (list<int, size 4> a) → list<int, size 4> ∴ a\n    print f([1])[0]\n}\n",
             config,
         );
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
@@ -840,7 +840,7 @@ fn bounded_return_shadowed_parameter_is_a_local_move() {
 
 #[test]
 fn bounded_implicit_return_tails_and_branches_in_both_modes() {
-    let source = "class Holder {\n    mut list<int, size 4> values\n}\nfn parameter(list<int, size 4> a) → list<int, size 4> { return a }\nfn field(Holder h) → list<int, size 4> { return h.values }\nfn branch(bool b, list<int, size 4> a) → list<int, size 4> { return b ✓ a ✗ a }\nmain {\n    let (list<int, size 4>) → list<int, size 4> f ← (list<int, size 4> a) → list<int, size 4> ∴ a\n    print f([1])[0]\n}\n";
+    let source = "class Holder {\n    mut list<int, size 4> values\n}\nfn parameter(list<int, size 4> a) → list<int, size 4> { return a }\nfn field(Holder h) → list<int, size 4> { return h.values }\nfn branch(bool b, list<int, size 4> a) → list<int, size 4> { return b ✓ a ✗ a }\nmain {\n    let (list<int, size 4>) → list<int, size 4> f ← fn (list<int, size 4> a) → list<int, size 4> ∴ a\n    print f([1])[0]\n}\n";
     for borrow_analysis in [false, true] {
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
         config.borrow_analysis = borrow_analysis;
@@ -891,7 +891,7 @@ fn bounded_return_controls_in_both_modes() {
 
 #[test]
 fn bounded_inferred_closure_conditional_return_in_both_modes() {
-    let source = "main {\n    let list<int, size 4> a ← [2]\n    let _ f ← (list<int, size 4> a) ∴ true ✓ a ✗ a\n    print f(a)[0]\n}\n";
+    let source = "main {\n    let list<int, size 4> a ← [2]\n    let _ f ← fn (list<int, size 4> a) ∴ true ✓ a ✗ a\n    print f(a)[0]\n}\n";
     for borrow_analysis in [false, true] {
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
         config.borrow_analysis = borrow_analysis;
@@ -1127,7 +1127,7 @@ fn bounded_hir_nested_statement_tail_is_not_a_return() {
 
 #[test]
 fn bounded_nonnull_call_returns_are_fresh_in_both_modes() {
-    let source = "class Holder {\n    mut list<int, size 4> values\n}\nfn call((int) → list<int, size 4> f) → list<int, size 4> { return f!(1) }\nfn field_of_call((int) → Holder f) → list<int, size 4> { return f!(1).values }\nfn index_of_call((int) → list<list<int, size 4>> f) → list<int, size 4> { return f!(1)![0] }\nfn member(Holder h) → list<int, size 4> { return h!.values }\nfn indexed(list<list<int, size 4>> xs) → list<int, size 4> { return xs![0] }\nmain {\n    let _ closure ← ((int) → list<int, size 4> f) ∴ f!(1)\n}\n";
+    let source = "class Holder {\n    mut list<int, size 4> values\n}\nfn call((int) → list<int, size 4> f) → list<int, size 4> { return f!(1) }\nfn field_of_call((int) → Holder f) → list<int, size 4> { return f!(1).values }\nfn index_of_call((int) → list<list<int, size 4>> f) → list<int, size 4> { return f!(1)![0] }\nfn member(Holder h) → list<int, size 4> { return h!.values }\nfn indexed(list<list<int, size 4>> xs) → list<int, size 4> { return xs![0] }\nmain {\n    let _ closure ← fn ((int) → list<int, size 4> f) ∴ f!(1)\n}\n";
     for borrow_analysis in [false, true] {
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
         config.borrow_analysis = borrow_analysis;
@@ -1670,7 +1670,7 @@ fn bounded_from_field_reference_cases_reject() {
 #[test]
 fn bounded_owned_closure_returns_are_allowed_in_both_modes() {
     let source =
-        "main {\n    let _ f ← (own list<int, size 4> a) ∴ a\n    print f(own [1])[0]\n}\n";
+        "main {\n    let _ f ← fn (own list<int, size 4> a) ∴ a\n    print f(own [1])[0]\n}\n";
     for borrow_analysis in [false, true] {
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
         config.borrow_analysis = borrow_analysis;

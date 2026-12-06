@@ -29,8 +29,10 @@ main {
         print "caught"
     }
 
-    let (int) → int f ← int x → int ∴ do eligible {
-        return x + 1
+    let (int) → int f ← fn (int x) → int {
+        do eligible {
+            return x + 1
+        }
     }
     print f(4)
     mut int i ← 0
