@@ -653,3 +653,86 @@ fn stablehlo_emit_refuses_host_program() {
         }));
     }
 }
+
+#[cfg(feature = "air-stablehlo")]
+#[test]
+fn stablehlo_build_is_refused_before_writing() {
+    use clap::Parser;
+    use std::process::Command;
+
+    const CHILD: &str = "FABER_STABLEHLO_BUILD_CHILD";
+    if let Some(mode) = std::env::var_os(CHILD) {
+        let root = std::path::PathBuf::from(std::env::var_os("FABER_STABLEHLO_ROOT").unwrap());
+        let mut args = vec!["faber".to_string(), "build".to_string()];
+        if mode != "manifest" {
+            args.extend(["--target".into(), mode.to_string_lossy().into_owned()]);
+            if std::env::var_os("FABER_STABLEHLO_NO_PACKAGE").is_some() {
+                args.push("--no-package".into());
+            }
+            args.push(root.join("input.fab").display().to_string());
+        } else {
+            args.push(root.join("pkg").display().to_string());
+        }
+        args.extend(["--out-dir".into(), root.join("out").display().to_string()]);
+        let cli = crate::cli::Cli::try_parse_from(args).unwrap();
+        super::dispatch(cli.command.unwrap());
+        panic!("build unexpectedly returned");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = "+++\nlocale = \"la\"\n+++\n@ faber lane \"air\"\nfunctio f(tf32[2] x) → tf32[2] { redde x + x }\n";
+    let input = fixture(dir.path(), "input.fab", source);
+    let emit = emit_command(&input, Target::AirStableHlo);
+    let pack = code_pack(&emit);
+    let result = single_file_result(&emit, pack.as_ref());
+    assert!(
+        result.success(),
+        "fixture must emit: {:?}",
+        result.diagnostics
+    );
+    assert!(radix::services::output_code(result.output.unwrap()).contains("stablehlo"));
+
+    std::fs::create_dir(dir.path().join("out")).unwrap();
+    std::fs::create_dir(dir.path().join("pkg")).unwrap();
+    fixture(&dir.path().join("pkg"), "main.fab", source);
+    fixture(
+        &dir.path().join("pkg"),
+        "faber.toml",
+        "[package]\nname = \"p\"\n[paths]\nentry = \"main.fab\"\n[build]\ntarget = \"stablehlo\"\n",
+    );
+    for (mode, no_package) in [
+        ("stablehlo", false),
+        ("tpu", false),
+        ("xla", false),
+        ("stablehlo", true),
+        ("manifest", false),
+    ] {
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--nocapture",
+                "--exact",
+                "commands::emit_test::stablehlo_build_is_refused_before_writing",
+            ])
+            .env(CHILD, mode)
+            .env("FABER_STABLEHLO_ROOT", dir.path());
+        if no_package {
+            child.env("FABER_STABLEHLO_NO_PACKAGE", "1");
+        }
+        let output = child.output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(64), "{mode}: {stderr}");
+        assert!(
+            stderr.contains("faber emit --target stablehlo"),
+            "{mode}: {stderr}"
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("out")).unwrap().count(),
+            0
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("pkg")).unwrap().count(),
+            2
+        );
+    }
+}

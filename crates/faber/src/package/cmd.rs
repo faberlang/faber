@@ -464,6 +464,12 @@ fn resolve_build_setup(command: &radix::services::BuildCommand, no_package: bool
             fail_with_diagnostic(&diagnostic);
         }
     }
+    if target == Target::AirStableHlo {
+        eprintln!(
+            "error: stablehlo is an emit-only target; use faber emit --target stablehlo, not build"
+        );
+        crate::exit_status::exit_usage();
+    }
     if target == Target::MirEvm {
         eprintln!(
             "error: evm is an experimental single-file emit target; use faber emit --target evm, not build"
