@@ -1570,6 +1570,7 @@ fn generate_go_from_analyzed(
     r#gen.set_imported_constants(go_imported_constants(analysis, hir));
     r#gen.set_console_sinks(go_console_sinks(analysis, hir));
     r#gen.set_console_writes(go_console_writes(analysis, hir));
+    r#gen.set_time_sleeps(go_time_sleeps(analysis, hir));
     r#gen.set_imported_selective_bindings(go_selective_import_bindings(analysis, hir));
     r#gen.set_imported_generators(go_imported_generators(analysis, hir));
     if hir.entry.is_some() {
@@ -1732,6 +1733,89 @@ fn go_imported_constants(
         }
     }
     let mut reads = Reads { analysis, found: handroll::FxHashMap::default() };
+    crate::hir::visit::walk_program(&mut reads, hir);
+    reads.found
+}
+
+// The two Norma timer wrappers both materialize the same leaf route. Only
+// resolved library members with their expected signature get this lowering.
+#[cfg(feature = "hir-go")]
+fn go_time_sleeps(
+    analysis: &dyn CodegenAnalysis,
+    hir: &HirModule,
+) -> handroll::FxHashSet<(crate::hir::DefId, crate::lexer::Symbol)> {
+    use crate::hir::{HirExpressionKind, HirItemKind, visit::HirVisitor};
+    use radix_types::{Primitive, Type};
+    struct Reads<'a> {
+        analysis: &'a dyn CodegenAnalysis,
+        hir: &'a HirModule,
+        found: handroll::FxHashSet<(crate::hir::DefId, crate::lexer::Symbol)>,
+    }
+    impl Reads<'_> {
+        fn note(&mut self, receiver: &crate::hir::HirExpression, member: crate::lexer::Symbol) {
+            let HirExpressionKind::Path(module) = receiver.kind else {
+                return;
+            };
+            let resolver = self.analysis.resolver();
+            let Some(namespace) = resolver.get_symbol(module) else {
+                return;
+            };
+            if namespace.kind != crate::semantic::SymbolKind::Module {
+                return;
+            }
+            let Some(path) = self.hir.items.iter().find_map(|item| {
+                let HirItemKind::Import(import) = &item.kind else {
+                    return None;
+                };
+                (!import.selective && import.items.iter().any(|entry| entry.def_id == module)).then_some(import.path)
+            }) else {
+                return;
+            };
+            let path = self.analysis.interner().resolve(path);
+            let identity = resolver.namespace_file_identity(namespace.name);
+            if !matches!(path, "norma:time" | "norma/time")
+                || !matches!(identity,
+                Some(id) if id.module_path.as_slice() == ["time"] &&
+                    (id.provider == "norma" || id.package.as_deref() == Some("norma")))
+            {
+                return;
+            }
+            let canonical = resolver.imported_export_canonical_name(namespace.name, member);
+            let name = self.analysis.interner().resolve(canonical);
+            if !matches!(name, "sleep" | "sleep_async") {
+                return;
+            }
+            let Some(sig) = resolver.namespace_file_function_canonical(namespace.name, member) else {
+                return;
+            };
+            if sig.type_params.is_empty()
+                && !sig.is_generator
+                && sig.err.is_none()
+                && sig.is_async == (name == "sleep_async")
+                && match self.analysis.types().get(sig.ret) {
+                    Type::Primitive(Primitive::Void) => !sig.is_async,
+                    Type::Promise(inner) => {
+                        sig.is_async && matches!(self.analysis.types().get(*inner), Type::Primitive(Primitive::Void))
+                    }
+                    _ => false,
+                }
+                && matches!(sig.params.as_slice(), [param] if matches!(self.analysis.types().get(param.ty), Type::Primitive(Primitive::Int)))
+            {
+                self.found.insert((module, member));
+            }
+        }
+    }
+    impl HirVisitor for Reads<'_> {
+        fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Field(receiver, member) => self.note(receiver, *member),
+                HirExpressionKind::MethodCall(receiver, member, ..) => self.note(receiver, *member),
+                _ => {}
+            }
+            crate::hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut reads = Reads { analysis, hir, found: handroll::FxHashSet::default() };
     crate::hir::visit::walk_program(&mut reads, hir);
     reads.found
 }
