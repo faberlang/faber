@@ -1399,7 +1399,7 @@ fn a_header_reject_oracle_judges_by_its_tokens() {
     reject.target.rejects = true;
     reject.target.reject_tokens = vec!["SEM005:x".to_owned(), "SEM010:y".to_owned()];
     let output = |code: i32, stdout: &str, stderr: &str| std::process::Output {
-        status: std::process::ExitStatus::from_raw(code),
+        status: std::process::ExitStatus::from_raw(code << 8),
         stdout: stdout.as_bytes().to_vec(),
         stderr: stderr.as_bytes().to_vec(),
     };
@@ -1429,9 +1429,10 @@ fn a_header_reject_oracle_judges_by_its_tokens() {
             .0,
         "fail"
     );
-    let (status, reason, _) =
+    let (status, reason, refusal) =
         judge_reject_tokens(&reject, &output(1, "", "error[SEM005:x]\n")).expect("judged");
     assert_eq!(status, "fail");
+    assert_eq!(refusal, None);
     assert_eq!(
         reason.as_deref(),
         Some("reject diagnostic token(s) missing: SEM010:y")
@@ -2318,24 +2319,43 @@ fn flat_diagnostic_tokens_match_flat_and_bridged_output_and_classify_refusals() 
         &format!("error[{unknown}]: main.fab:0"),
         unknown
     ));
-    assert!(super::diagnostics_contain_token(
-        "error[SEM001:unknown_identifier]: main.fab:0",
-        unknown
-    ));
+    let former_tag = "SEM001:unknown_identifier";
+    let legacy_output = "error[SEM001:unknown_identifier]: main.fab:0";
+    // The compiler bridge is gone. A literal legacy oracle can still match its own
+    // spelling, but a legacy diagnostic must not stand in for a different flat code.
+    assert!(super::diagnostics_contain_token(legacy_output, former_tag));
+    assert!(!super::diagnostics_contain_token(legacy_output, unknown));
     assert!(!super::diagnostics_contain_token(
         "error[SEM002:unknown_type]: main.fab:0",
         unknown
     ));
 
     let import_bound = DiagnosticId::ImportTargetBound.code();
-    assert!(super::diagnostic_tokens_match(
+    assert!(super::diagnostic_tokens_match(import_bound, import_bound));
+    assert!(!super::diagnostic_tokens_match(
         import_bound,
         "SEM017:import_target_bound"
     ));
-    assert!(!super::diagnostic_tokens_match(
-        import_bound,
-        "SEM001:unknown_identifier"
-    ));
+    assert!(!super::diagnostic_tokens_match(import_bound, former_tag));
+
+    let shadow = DiagnosticId::ConversionRegistryBuiltinShadow.code();
+    let tokens = [shadow.to_owned()];
+    assert_eq!(
+        super::judge_reject_diagnostic_tokens(&tokens, false, &format!("error[{shadow}]")),
+        Some((
+            "refused",
+            Some(shadow.to_owned()),
+            Some(super::RefusalClass::Designed)
+        ))
+    );
+    assert_eq!(
+        super::judge_reject_diagnostic_tokens(&tokens, false, &format!("error[{unknown}]")),
+        Some((
+            "fail",
+            Some(format!("reject diagnostic token(s) missing: {shadow}")),
+            None
+        ))
+    );
 
     let not_yet = DiagnosticId::RustMutablePayloadBindingNotBuilt.code();
     assert_eq!(

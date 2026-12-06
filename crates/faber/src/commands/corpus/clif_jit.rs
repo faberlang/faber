@@ -201,6 +201,18 @@ fn refused_at_compile(output: &Output) -> bool {
     engine_refusal || last_line.is_some_and(|line| line.trim() == REFUSAL_SENTINEL)
 }
 
+/// Distinguish the JIT runner's post-compilation no-entry failure from a compiler refusal.
+/// The status alone is ambiguous: compile and runtime failures can also exit with SOFTWARE.
+fn accepted_without_entry(output: &Output) -> bool {
+    output.status.code() == Some(faber_cli::exit_status::SOFTWARE)
+        && String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .and_then(|line| line.strip_prefix("error: "))
+            == Some(radix_mir::names::NO_ENTRY_FUNCTION)
+}
+
 /// Describe a refusal using the first stderr line beginning exactly with `error`.
 ///
 /// If no such line exists, use the closing sentinel as the diagnostic text. This selects a short
@@ -321,8 +333,18 @@ fn run_case_on(case: &Case, faber: &Path, device: &str, library_home: Option<&Pa
     };
     let run_ms = ms(running);
     let comparing = Instant::now();
-    let (status, reason, refusal) = if refused_at_compile(&output) {
+    let compile_refusal = refused_at_compile(&output);
+    let entryless_reject =
+        if !case.target.reject_tokens.is_empty() && accepted_without_entry(&output) {
+            super::judge_reject_diagnostics(case, true, "", "")
+        } else {
+            None
+        };
+    let keep_launch_stderr = entryless_reject.is_some();
+    let (status, reason, refusal) = if compile_refusal {
         judge_refusal(case, outcome, &output)
+    } else if let Some(judged) = entryless_reject {
+        judged
     } else {
         match outcome {
             Judged::Pass => {
@@ -375,8 +397,11 @@ fn run_case_on(case: &Case, faber: &Path, device: &str, library_home: Option<&Pa
     }
     // Keep the full compile diagnostic for unexpected failures as well as named refusals.
     // Defer this until after the library detour and test step have their final verdict.
-    if matches!(row["status"].as_str(), Some("fail" | "refused")) && refused_at_compile(&output) {
+    if matches!(row["status"].as_str(), Some("fail" | "refused")) && compile_refusal {
         row["diagnostics"] = json!(refusal_diagnostics(&output));
+    } else if keep_launch_stderr {
+        // Keep the evidence separate from compiler-refusal diagnostics: nothing ran.
+        row["stderr"] = json!(String::from_utf8_lossy(&output.stderr));
     }
     row["timing_ms"]["total"] = json!(ms(started));
     row

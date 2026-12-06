@@ -407,6 +407,40 @@ fn check_only_entryless_case_uses_the_lowering_standard() {
 
 #[cfg(unix)]
 #[test]
+fn entryless_jit_reject_oracle_reports_accepted_compilation() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let faber = fake_faber(dir.path(), "entryless");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/conversio-matrix");
+    for name in [
+        "list-b8-to-list-float-via-le-rejects",
+        "list-float-to-list-b64-rejects",
+    ] {
+        let input = root.join(name).join("main.fab");
+        let case = super::super::single_case(&input, "clif-jit")
+            .ok()
+            .expect("fixture loads");
+        assert_eq!(case.target.reject_tokens, ["E1347"]);
+
+        let row = run_case(&case, &faber);
+        assert_eq!(row["status"], "fail", "{name}: {row}");
+        assert_eq!(row["exit"], faber_cli::exit_status::SOFTWARE);
+        assert!(row.get("refusal").is_none());
+        assert_eq!(
+            row["reason"],
+            "diagnostics oracle expected a rejection, but compilation succeeded"
+        );
+        assert_eq!(
+            row["stderr"]
+                .as_str()
+                .and_then(|stderr| stderr.lines().last()),
+            Some(format!("error: {}", radix_mir::names::NO_ENTRY_FUNCTION).as_str())
+        );
+        assert!(failed_compile_report(&row).is_none());
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn an_engine_refusal_matches_its_named_known_failure_pin() {
     let dir = tempfile::tempdir().expect("tempdir");
     let faber = fake_faber(dir.path(), "engine-refuse");
