@@ -2854,6 +2854,57 @@ fn python_target_import_reemits_with_required_bindings() {
 }
 
 #[test]
+fn associated_size_reference_formats() {
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la")).unwrap();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(pack.clone()),
+    );
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/implet/associated-size.fab");
+    let source = fs::read_to_string(&path).unwrap();
+    let body = crate::driver::split_frontmatter(&source).unwrap().body;
+    let out = reemit_faber(&session, &pack, path.to_str().unwrap(), body);
+    assert!(out.success(), "{:?}", out.diagnostics);
+    let emitted = out.output.unwrap().code;
+    assert!(emitted.contains("fixum magnitudo N = 4"), "{emitted}");
+    let again = reemit_faber(&session, &pack, path.to_str().unwrap(), &emitted);
+    assert!(again.success(), "{:?}", again.diagnostics);
+    assert_eq!(emitted, again.output.unwrap().code);
+    let en = english_pack();
+    let en_session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(en.clone()),
+    );
+    let converted = reemit_faber(&session, &en, path.to_str().unwrap(), body);
+    assert!(converted.success(), "{:?}", converted.diagnostics);
+    let output = converted.output.unwrap().code;
+    assert!(output.contains("const size N = 4"), "{output}");
+    let back = reemit_faber(&en_session, &pack, path.to_str().unwrap(), &output);
+    assert!(back.success(), "{:?}", back.diagnostics);
+}
+
+#[test]
+fn associated_size_forwarding_preserves_const_fields() {
+    let pack = english_pack();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(pack.clone()),
+    );
+    let body = "class P<size M> { const size N = M\n const int K = 4 }";
+    let result = reemit_faber(&session, &pack, "size-forward.fab", body);
+    assert!(result.success(), "{:?}", result.diagnostics);
+    let emitted = result.output.unwrap().code;
+    assert!(emitted.contains("const size N = M"), "{emitted}");
+    assert!(emitted.contains("const int K = 4"), "{emitted}");
+    let again = reemit_faber(&session, &pack, "size-forward.fab", &emitted);
+    assert!(again.success(), "{:?}", again.diagnostics);
+    assert_eq!(emitted, again.output.unwrap().code);
+}
+
+#[test]
 fn policy_param_reference_reemits() {
     let en = english_pack();
     let path =

@@ -203,6 +203,8 @@ impl DefWitnessFlags {
     pub(crate) const YIELD_AWAIT: Self = Self(1 << 3);
     /// Function authored with the keyword `kernel` / `nucleum` declaration head.
     pub(crate) const KERNEL_HEAD: Self = Self(1 << 2);
+    /// Field authored as an associated-size supply.
+    pub(crate) const ASSOCIATED_SIZE: Self = Self(1 << 4);
 
     /// Record a flag bit in this mask.
     pub(crate) fn insert(&mut self, flag: Self) {
@@ -393,6 +395,7 @@ impl PresentationIndex {
                     (def_id, DefWitnessFlags::COMPILE_TIME_LOCAL)
                 }
                 HirDefMark::KernelHead(def_id) => (def_id, DefWitnessFlags::KERNEL_HEAD),
+                HirDefMark::AssociatedSize(def_id) => (def_id, DefWitnessFlags::ASSOCIATED_SIZE),
             };
             decls.insert_flag(def_id, flag);
         }

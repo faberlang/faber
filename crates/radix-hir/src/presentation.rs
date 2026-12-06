@@ -734,6 +734,8 @@ pub enum HirDefMarkKind {
     CompileTimeLocal,
     /// Function or method authored with the keyword `kernel` / `nucleum` head.
     KernelHead,
+    /// Associated-size supply written as `fixum magnitudo`.
+    AssociatedSize,
 }
 
 /// One boolean authored-surface mark attached to a semantic [`DefId`].
@@ -750,6 +752,8 @@ pub enum HirDefMark {
     CompileTimeLocal(DefId),
     /// Function or method authored with the keyword `kernel` / `nucleum` head.
     KernelHead(DefId),
+    /// Associated-size supply written as `fixum magnitudo`.
+    AssociatedSize(DefId),
 }
 
 impl HirDefMark {
@@ -761,6 +765,7 @@ impl HirDefMark {
             HirDefMarkKind::YieldAwait => Self::YieldAwait(def_id),
             HirDefMarkKind::CompileTimeLocal => Self::CompileTimeLocal(def_id),
             HirDefMarkKind::KernelHead => Self::KernelHead(def_id),
+            HirDefMarkKind::AssociatedSize => Self::AssociatedSize(def_id),
         }
     }
 
@@ -771,7 +776,8 @@ impl HirDefMark {
             Self::AwaitAssignment(def_id)
             | Self::YieldAwait(def_id)
             | Self::CompileTimeLocal(def_id)
-            | Self::KernelHead(def_id) => def_id,
+            | Self::KernelHead(def_id)
+            | Self::AssociatedSize(def_id) => def_id,
         }
     }
 
@@ -783,6 +789,7 @@ impl HirDefMark {
             Self::YieldAwait(_) => HirDefMarkKind::YieldAwait,
             Self::CompileTimeLocal(_) => HirDefMarkKind::CompileTimeLocal,
             Self::KernelHead(_) => HirDefMarkKind::KernelHead,
+            Self::AssociatedSize(_) => HirDefMarkKind::AssociatedSize,
         }
     }
 }

@@ -996,7 +996,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 150 adds returned-borrow receiver origins.
 /// Version 151 adds distinct shaped conversion and assignment expressions with glyph spans.
 /// Version 152 adds the authored closure `then` presentation mark.
-pub const SCHEMA_VERSION: u32 = 152;
+/// Version 153 adds associated-size supply presentation marks.
+pub const SCHEMA_VERSION: u32 = 153;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

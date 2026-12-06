@@ -3606,7 +3606,8 @@ pub(crate) fn validate_referential_integrity(
                     }
                 }
                 radix_hir::HirDefMark::CompileTimeLocal(_)
-                | radix_hir::HirDefMark::KernelHead(_) => {}
+                | radix_hir::HirDefMark::KernelHead(_)
+                | radix_hir::HirDefMark::AssociatedSize(_) => {}
             }
         }
         for binding in &presentation.bindings.function_modifiers {

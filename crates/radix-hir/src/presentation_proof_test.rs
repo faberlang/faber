@@ -121,6 +121,7 @@ fn def_mark_tag(kind: HirDefMarkKind) -> u8 {
         HirDefMarkKind::CompileTimeLocal => 1,
         HirDefMarkKind::KernelHead => 2,
         HirDefMarkKind::YieldAwait => 3,
+        HirDefMarkKind::AssociatedSize => 4,
     }
 }
 

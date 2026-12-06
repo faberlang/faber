@@ -392,6 +392,7 @@ pub(super) fn def_mark(v: radix_hir::HirDefMark) -> Result<Sexp, HirArtifactErro
         radix_hir::HirDefMark::YieldAwait(def_id) => ("yield-await", def_id),
         radix_hir::HirDefMark::CompileTimeLocal(def_id) => ("comptime-local", def_id),
         radix_hir::HirDefMark::KernelHead(def_id) => ("kernel-head", def_id),
+        radix_hir::HirDefMark::AssociatedSize(def_id) => ("associated-size", def_id),
     };
     Ok(node(
         "dmark",
@@ -410,6 +411,7 @@ pub(super) fn read_def_mark(v: &Sexp) -> Result<radix_hir::HirDefMark, HirArtifa
         "yield-await" => radix_hir::HirDefMark::YieldAwait(def_id),
         "comptime-local" => radix_hir::HirDefMark::CompileTimeLocal(def_id),
         "kernel-head" => radix_hir::HirDefMark::KernelHead(def_id),
+        "associated-size" => radix_hir::HirDefMark::AssociatedSize(def_id),
         _ => return Err(invalid("unknown definition mark kind")),
     })
 }

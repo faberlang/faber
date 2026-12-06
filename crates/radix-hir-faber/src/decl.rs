@@ -783,8 +783,16 @@ impl super::FaberCodegen<'_> {
                     owner: HirOwnerRef::Def(def_id),
                     slot: HirTypeSlot::Field(self.slot_ordinal(ordinal, "struct field count")),
                 };
-                let rendered = self.render_type_at(&site, field.ty, names, surface);
-                writer.write(&rendered);
+                if self
+                    .presentation
+                    .decls
+                    .has_flag(field.def_id, DefWitnessFlags::ASSOCIATED_SIZE)
+                {
+                    writer.write(surface.keyword(TokenKind::Magnitudo));
+                } else {
+                    let rendered = self.render_type_at(&site, field.ty, names, surface);
+                    writer.write(&rendered);
+                }
                 writer.write(" ");
                 writer.write(&self.symbol_to_string(field.name));
                 self.write_sponte_marker(field.sponte, surface, writer);

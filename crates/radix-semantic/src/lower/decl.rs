@@ -1047,6 +1047,9 @@ impl Lowerer<'_> {
                         .as_ref()
                         .map(|expr| self.lower_compile_time_initializer(expr));
                     let def_id = self.next_def_id();
+                    self.presentation
+                        .decls
+                        .mark(def_id, radix_hir::HirDefMarkKind::AssociatedSize);
                     let member_trivia = Self::hir_trivia(&member.leading_trivia);
                     if !member_trivia.is_empty() {
                         self.register_attachment(
