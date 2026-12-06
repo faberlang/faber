@@ -3653,6 +3653,29 @@ impl Emitter<'_> {
         }
     }
 
+    // Comparisons read literal values without storing them in the contextual f32 cell.
+    fn exact_comparison_float_literal(&mut self, expr: &HirExpression) -> Option<Operand> {
+        if !expr
+            .ty
+            .is_some_and(|ty| classify(self.type_view(), ty).ok() == Some(Ty::Float32))
+        {
+            return None;
+        }
+        let (literal, negative) = match &expr.kind {
+            HirExpressionKind::Literal(literal) => (literal, false),
+            HirExpressionKind::Unary(HirUnOp::Neg, inner) => match &inner.kind {
+                HirExpressionKind::Literal(literal) => (literal, true),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let value = match literal {
+            HirLiteral::Float(value) | HirLiteral::FloatText { value, .. } => *value,
+            _ => return None,
+        };
+        Some(self.float_literal(if negative { -value } else { value }))
+    }
+
     /// Route a binary operator without losing lazy evaluation or operand-family facts.
     /// None tests, coalescing, ranges, and raw bits precede general operand emission;
     /// list, map, decimal, and float routes precede ordinary scalar integer handling.
@@ -3758,6 +3781,26 @@ impl Emitter<'_> {
             self.checked_expr(right)?
         } else {
             self.expr(right)?
+        };
+        let (l, r) = if matches!(
+            op,
+            HirBinOp::Lt
+                | HirBinOp::Gt
+                | HirBinOp::LtEq
+                | HirBinOp::GtEq
+                | HirBinOp::Eq
+                | HirBinOp::NotEq
+                | HirBinOp::StrictEq
+                | HirBinOp::StrictNotEq
+                | HirBinOp::ApproxEq
+                | HirBinOp::ApproxNotEq
+        ) {
+            (
+                self.exact_comparison_float_literal(left).unwrap_or(l),
+                self.exact_comparison_float_literal(right).unwrap_or(r),
+            )
+        } else {
+            (l, r)
         };
         if matches!(l.value, Value::Matrix(..))
             || matches!(r.value, Value::Matrix(..))

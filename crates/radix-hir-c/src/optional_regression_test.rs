@@ -233,3 +233,30 @@ fn converted_f32_extremum_rounds_each_term_before_comparing() {
         "main {\n print reduce via max from 16777217 … 16777218 let x ↦ f32 { return x }\n}";
     assert_eq!(crate::test_support::run_c(source), "16777218.0\n");
 }
+
+#[test]
+fn optional_first_f32_arithmetic_fixture() {
+    let source = include_str!(
+        "../../../corpus/reference/concept/range-head-sugar-en/optional-first-f32-arithmetic.fab"
+    );
+    let code = crate::test_support::program("optional-first-f32-arithmetic.fab", source);
+    let expected = source.split_once("+++ text stdout\n").unwrap().1;
+    for flags in [&["-O0"][..], &["-O2"][..]] {
+        let output = crate::test_support::run_c_output_with(&code, flags);
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            expected,
+            "{flags:?}"
+        );
+    }
+}
+
+#[test]
+fn f32_comparisons_preserve_unstored_literals_but_round_stored_values() {
+    let source = "main {\n let i16 one ← 1\n let i16 three ← 3\n let f32 value ← one ÷ three\n let f32 stored ← 0.33333334\n print value ≻ 0.33333334\n print 0.33333334 ≺ value\n print value ≢ 0.33333334\n print value ≡ stored\n print -0.33333334 ≻ -value\n print value ≼ 0.33333334\n let f64 wide ← 0.33333334\n print wide ≡ 0.33333334\n}";
+    assert_eq!(
+        crate::test_support::run_c(source),
+        "true\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\n"
+    );
+}
