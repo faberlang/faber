@@ -527,38 +527,47 @@ Prebuilt `faber` binaries for **macOS (Apple silicon)** and **Linux (x86-64)**
 are published on the
 [releases page](https://github.com/faberlang/releases/releases); this release is
 [Faber 1.32.0](https://github.com/faberlang/releases/releases/tag/faber-v1.32.0).
-The installer verifies the SHA-256, installs `<prefix>/bin/faber-<version>`, and
-points a `faber` symlink at it (default prefix `~/.faber`; add `~/.faber/bin` to
-`PATH`):
+All package-manager channels below expose the `faber` command on `PATH` (and the
+npm and PyPI `faberlang` packages ship the official prebuilt binaries with
+build provenance from `faberlang/releases`).
+
+**Shell installer** *(verifies SHA-256, installs `<prefix>/bin/faber-<version>`,
+default prefix `~/.faber` — add `~/.faber/bin` to `PATH`)*
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh | sh
 ```
 
-<details>
-<summary>Homebrew, npm, PyPI, Cargo binstall, version pinning, updates, and manual tarball install</summary>
+**Homebrew** *(macOS Apple silicon / Linux x86-64)*
 
-**Homebrew (macOS Apple silicon / Linux x86-64)**
 ```sh
 brew install faberlang/tap/faber
 ```
 
-**npm (Node.js / TypeScript)**
+**npm** *(Node.js / TypeScript — zero postinstall scripts)*
+
 ```sh
 npx faberlang --version
 npm install -g faberlang
 ```
 
-**PyPI (Python / uv / pipx)**
+**PyPI** *(Python — `uv`, `pipx`, or `pip`)*
+
 ```sh
 uvx faberlang --version
 pipx install faberlang
+pip install faberlang
 ```
 
-**Cargo (`cargo-binstall` — prebuilt official binary)**
+**Cargo** *(Rust — prebuilt official binary via `cargo-binstall`, or build open-core from source)*
+
 ```sh
 cargo binstall --git https://github.com/faberlang/faber faber
+cargo install --git https://github.com/faberlang/faber faber
 ```
+
+<details>
+<summary>Version pinning, updates, and manual tarball install</summary>
 
 **Pin an exact release or custom prefix**
 ```sh
@@ -596,7 +605,7 @@ faber --version
 </details>
 
 <details>
-<summary>Build open-source core from this repository (Rust toolchain)</summary>
+<summary>Build open-source core from a local checkout (Rust toolchain)</summary>
 
 Requires Rust 1.96 or later (a recent stable Rust toolchain is recommended):
 
