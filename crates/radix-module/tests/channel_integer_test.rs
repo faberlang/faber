@@ -10,6 +10,12 @@ main {
     let i8 integral_float ← call 'runtime:echo' (source) ↦ i8 ⊥ 42
     let i8 integral_literal ← call 'runtime:echo' (128.0) ↦ i8 ⊥ 42
     let int ordinary ← call 'runtime:echo' ("10") ↦ int
+    let int parsed ← "12\n" ↦ int ⊥ 13
+    let i32 hex_parsed ← "ff\n" ↦ i32 via hex ⊥ 13
+    let d64 decimal ← "1e2\n" ↦ d64 ⊥ 0.0
+    print decimal
+    print hex_parsed
+    print parsed
     print integral_float
     print integral_literal
     print narrow
@@ -25,6 +31,20 @@ main {
     let Some(radix_module::Output::TypeScript(output)) = result.output else {
         panic!("TypeScript compilation failed: {:?}", result.diagnostics);
     };
+    assert!(
+        output
+            .code
+            .contains(r"/^([+-]?)([0-9]+)(?![\s\S])/.exec(__t)"),
+        "{}",
+        output.code
+    );
+    assert!(
+        output
+            .code
+            .contains(r"/^([+-]?)([0-9a-fA-F]+)(?![\s\S])/.exec(__t)"),
+        "{}",
+        output.code
+    );
     assert!(output.code.contains("128, dup.duplicate, true"), "{}", output.code);
     assert!(output.code.contains("l_source, dup.duplicate, true"), "{}", output.code);
     assert!(output.code.contains("\"256\", dup.duplicate)"), "{}", output.code);
@@ -98,19 +118,84 @@ fn channel_integer_typescript_traps_and_recovers() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/channel-integer-test");
     std::fs::create_dir_all(&dir).unwrap();
     let cases = [
-        ("i8", "128.5", "", 65, "", "error: float to integer conversion out of range\n"),
-        ("i8", "128.0", "", 65, "", "error: float to integer conversion out of range\n"),
-        ("i8", "128.0", " ⊥ 42", 0, "42\n", ""),
-        ("i8", "127.0", "", 0, "127\n", ""),
-        ("i8", "128", "", 65, "", "error: integer conversion out of range\n"),
-        ("u8", "\"256\"", "", 65, "", "error: text to integer conversion out of range\n"),
-        ("int", "\"invalid\"", "", 65, "", "error: text to integer conversion failed\n"),
-        ("i8", "128.5", " ⊥ 42", 0, "42\n", ""),
-        ("u8", "\"255\"", "", 0, "255\n", ""),
+        (
+            "i8",
+            "128.5",
+            "",
+            65,
+            "",
+            "error: float to integer conversion out of range\n",
+            false,
+        ),
+        (
+            "i8",
+            "128.0",
+            "",
+            65,
+            "",
+            "error: float to integer conversion out of range\n",
+            false,
+        ),
+        ("i8", "128.0", " ⊥ 42", 0, "42\n", "", false),
+        ("i8", "127.0", "", 0, "127\n", "", false),
+        ("i8", "128", "", 65, "", "error: integer conversion out of range\n", false),
+        (
+            "u8",
+            "\"256\"",
+            "",
+            65,
+            "",
+            "error: text to integer conversion out of range\n",
+            false,
+        ),
+        (
+            "int",
+            "\"invalid\"",
+            "",
+            65,
+            "",
+            "error: text to integer conversion failed\n",
+            false,
+        ),
+        (
+            "int",
+            "\"12\\n\"",
+            "",
+            65,
+            "",
+            "error: text to integer conversion failed\n",
+            false,
+        ),
+        ("int", "\"12\\n\"", " ⊥ 42", 0, "42\n", "", false),
+        (
+            "int",
+            "\"12\\n\"",
+            "",
+            65,
+            "",
+            "error: text to integer conversion failed\n",
+            true,
+        ),
+        ("int", "\"12\\n\"", " ⊥ 42", 0, "42\n", "", true),
+        (
+            "d64",
+            "\"1e2\\n\"",
+            "",
+            65,
+            "",
+            "error: text to integer conversion failed\n",
+            true,
+        ),
+        ("i8", "128.5", " ⊥ 42", 0, "42\n", "", false),
+        ("u8", "\"255\"", "", 0, "255\n", "", false),
     ];
-    for (index, (ty, value, recovery, status, stdout, stderr)) in cases.iter().enumerate() {
-        let source =
-            format!("main {{ let {ty} result ← call 'runtime:echo' ({value}) ↦ {ty}{recovery}\n print result }}");
+    for (index, (ty, value, recovery, status, stdout, stderr, direct)) in cases.iter().enumerate() {
+        let operand = if *direct {
+            value.to_string()
+        } else {
+            format!("call 'runtime:echo' ({value})")
+        };
+        let source = format!("main {{ let {ty} result ← {operand} ↦ {ty}{recovery}\n print result }}");
         let result = radix_module::program::compile_cli_source(
             "channel-integer.fab",
             &source,
