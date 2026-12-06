@@ -683,6 +683,7 @@ dependencies = [
  "radix-codegen-shared",
  "radix-hir",
  "radix-hir-faber",
+ "radix-hir-fhir",
  "radix-kir",
  "radix-kir-lower",
  "radix-lexer",

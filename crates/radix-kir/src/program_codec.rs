@@ -22,7 +22,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
-const SCHEMA: u64 = 1;
+/// Schema version embedded in each encoded KIR program.
+pub const SCHEMA_VERSION: u64 = 1;
 // Bound hostile documents while leaving room for deeply nested KIR expressions.
 const MAX_DEPTH: usize = 1024;
 const CODEC_STACK: usize = 64 * 1024 * 1024;
@@ -78,7 +79,7 @@ fn encode_program_inner(program: &Program, target: &Target) -> Result<String, Pr
     nesting_depth(program)?;
     let target = encode_target(target).map_err(|e| ProgramCodecError(e.to_string()))?;
     let wire = Wire {
-        schema: SCHEMA,
+        schema: SCHEMA_VERSION,
         target,
         program: program.clone(),
     };
@@ -190,7 +191,7 @@ fn decode_program_inner(text: &str) -> Result<(Program, Target), ProgramCodecErr
             return Err(ProgramCodecError("duplicate logical extent mapping".into()));
         }
     }
-    if wire.schema != SCHEMA {
+    if wire.schema != SCHEMA_VERSION {
         return Err(ProgramCodecError("unsupported program schema".into()));
     }
     let target = decode_target(&wire.target).map_err(|e| ProgramCodecError(e.to_string()))?;

@@ -80,8 +80,18 @@ fn assert_structured_missing_path(stderr: &str, relative: &str, artifact: &str) 
 
 #[test]
 fn targets_omits_retired_fmir_targets() {
-    let (stdout, stderr, ok) = run_faber(&["targets"]);
-    assert!(ok, "faber targets failed:\n{stderr}");
+    // Retired builtin rows are absent even if an operator has installed an emitter
+    // with the same spelling; isolate discovery for this builtin-only assertion.
+    let dir = tempfile::tempdir().expect("isolated emitter search");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("targets")
+        .env("HOME", dir.path())
+        .env("PATH", dir.path())
+        .output()
+        .expect("run faber targets");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "faber targets failed:\n{stderr}");
 
     for target in ["fmir-text", "fmir"] {
         let prefix = format!("{target} ");

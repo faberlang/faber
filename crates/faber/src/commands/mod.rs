@@ -53,6 +53,7 @@ mod emit_kir_test;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "emit_test.rs"]
 mod emit_test;
+pub(crate) mod emitter_plugin;
 mod explain;
 pub(crate) mod format;
 #[cfg(all(test, feature = "hir-faber"))]
@@ -661,15 +662,21 @@ fn dispatch(command: Command) {
         Command::Test(_) => exit_runner_feature_unavailable("test"),
         Command::Debug(args) => dispatch_debug_command(args.command),
         Command::Emit(args) => {
-            reject_in_memory_engine(Some(args.target));
             reject_mixed_stdin(&args.input, "emit");
             validate_diagnostic_args(&args.diagnostics);
+            let target = match clap::ValueEnum::from_str(&args.target, true) {
+                Ok(target) => target,
+                // An unknown spelling dispatches to an external emitter after ordinary clap
+                // parsing, so emit options are validated once for both routes.
+                Err(_) => emitter_plugin::dispatch_emit(&args),
+            };
+            reject_in_memory_engine(Some(target));
             let diagnostic_policy = args.diagnostics.diagnostic_policy();
-            if args.cache && args.target != crate::cli::FaberCliTarget::HirDocument {
+            if args.cache && target != crate::cli::FaberCliTarget::HirDocument {
                 eprintln!("error: `--cache` is only supported with `emit --target hir`");
                 exit_status::exit_usage();
             }
-            if args.target == crate::cli::FaberCliTarget::HirDocument {
+            if target == crate::cli::FaberCliTarget::HirDocument {
                 let kernel = package::KernelPolicy {
                     device_mode: args.kernel.device_mode.to_compiler(),
                     safe: args.kernel.safe,
@@ -679,7 +686,7 @@ fn dispatch(command: Command) {
                 emit_hir::cmd_emit_portable_hir(&args, &diagnostic_policy, kernel);
                 return;
             }
-            if args.target == crate::cli::FaberCliTarget::MirDocument {
+            if target == crate::cli::FaberCliTarget::MirDocument {
                 if args.kir_target.is_some()
                     || args.format
                     || args.linter
@@ -767,7 +774,7 @@ fn dispatch(command: Command) {
                 exit_runner_feature_unavailable("emit --target mir");
                 return;
             }
-            if args.target.is_kir() {
+            if target.is_kir() {
                 let Some(profile) = args.kir_target else {
                     eprintln!("error: `emit --target kir` requires `--kir-target <PROFILE>`");
                     exit_status::exit_usage();
@@ -783,7 +790,7 @@ fn dispatch(command: Command) {
                     EmitCommand {
                         input: args.input,
                         package: args.routing.package,
-                        target: args.target.to_radix(),
+                        target: target.to_radix(),
                         reflection: false,
                         output: args.output,
                         diagnostic_mode: args.diagnostics.diagnostic_mode(),
@@ -819,7 +826,7 @@ fn dispatch(command: Command) {
             let emit_command = EmitCommand {
                 input: args.input,
                 package: args.routing.package,
-                target: args.target.to_radix(),
+                target: target.to_radix(),
                 reflection: args.reflection,
                 output: args.output,
                 diagnostic_mode: args.diagnostics.diagnostic_mode(),
@@ -869,7 +876,7 @@ fn dispatch(command: Command) {
             if emit_command.target == radix::module::codegen::Target::HirFhir {
                 reject_single_unit_fhir(emit_command.diagnostic_mode);
             }
-            if emit::is_faber_emit(args.target) {
+            if emit::is_faber_emit(target) {
                 if emit_command.package {
                     eprintln!("error: package Faber emit is not supported; use single-file input");
                     exit_status::exit_usage();

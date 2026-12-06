@@ -1,0 +1,491 @@
+//! Discovery, capabilities, bundling, refusal, and mock-plugin dispatch checks for external emitters.
+
+use super::*;
+use std::sync::Mutex;
+
+/// Serializes every test that mutates `PATH`, which is process-global state.
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(unix)]
+fn write_executable(dir: &Path, name: &str, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, body).expect("write mock plugin");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+        .expect("mark mock plugin executable");
+    path
+}
+
+/// A mock plugin shell script answering `capabilities` from `$MOCK_CAPS` and, on `emit`,
+/// copying its stdin document to `$MOCK_RECEIVED` and printing its stdout artifact.
+#[cfg(unix)]
+fn mock_plugin_script() -> String {
+    "#!/bin/sh\ncase \"$1\" in\n  capabilities)\n    cat \"$MOCK_CAPS\"\n    ;;\n  emit)\n    cat > \"$MOCK_RECEIVED\"\n    if [ -n \"$MOCK_REFUSE\" ]; then\n      printf '%s\\n' \"$MOCK_REFUSE\" >&2\n      exit 1\n    fi\n    printf 'emit ok\\n'\n    ;;\n  *)\n    echo \"unknown argument: $1\" >&2\n    exit 2\n    ;;\nesac\n"
+        .to_owned()
+}
+
+/// Install a mock `faber-emit-<name>` whose `capabilities` answers with `descriptor`.
+#[cfg(unix)]
+fn install_mock_plugin(dir: &Path, name: &str, descriptor: &str) {
+    std::fs::write(dir.join("caps.json"), descriptor).expect("write mock descriptor");
+    write_executable(dir, &format!("faber-emit-{name}"), &mock_plugin_script());
+}
+
+/// Drive [`emit_with`] against a mock plugin and return the document the plugin received.
+#[cfg(unix)]
+fn run_mock_emit(
+    dir: &Path,
+    name: &str,
+    descriptor: &str,
+    prepare: &PrepareTier<'_>,
+    refuse: Option<&str>,
+) -> Result<String, Failure> {
+    install_mock_plugin(dir, name, descriptor);
+    let received = dir.join("received.fab");
+    let output = dir.join("out.txt");
+    let result = with_mock_env(dir, &received, refuse, |stdin| {
+        emit_with(name, "input.fab", stdin, Some(&output), prepare)
+            .map(|()| std::fs::read_to_string(&received).expect("plugin received document"))
+    });
+    // The plugin's stdout artifact lands in the requested output file.
+    if result.is_ok() {
+        let artifact = std::fs::read_to_string(&output).expect("plugin output file");
+        assert!(
+            artifact.contains("emit ok"),
+            "unexpected plugin output: {artifact}"
+        );
+    }
+    result
+}
+
+/// Point `PATH` and the mock-script variables at `dir` for one emit and run `body`.
+#[cfg(unix)]
+fn with_mock_env<R>(
+    dir: &Path,
+    received: &Path,
+    refuse: Option<&str>,
+    body: impl FnOnce(Option<&[u8]>) -> R,
+) -> R {
+    let guard = ENV_LOCK.lock().unwrap();
+    let previous = std::env::var_os("PATH");
+    // The mutex makes the process-global environment mutations single-threaded.
+    let mut dirs = vec![dir.to_path_buf()];
+    if let Some(value) = &previous {
+        dirs.extend(std::env::split_paths(value));
+    }
+    unsafe { std::env::set_var("PATH", std::env::join_paths(dirs).unwrap()) };
+    unsafe { std::env::set_var("MOCK_CAPS", dir.join("caps.json")) };
+    unsafe { std::env::set_var("MOCK_RECEIVED", received) };
+    match refuse {
+        Some(text) => unsafe { std::env::set_var("MOCK_REFUSE", text) },
+        None => unsafe { std::env::remove_var("MOCK_REFUSE") },
+    }
+    let result = body(None);
+    match previous {
+        Some(value) => unsafe { std::env::set_var("PATH", value) },
+        None => unsafe { std::env::remove_var("PATH") },
+    }
+    unsafe { std::env::remove_var("MOCK_CAPS") };
+    unsafe { std::env::remove_var("MOCK_RECEIVED") };
+    unsafe { std::env::remove_var("MOCK_REFUSE") };
+    drop(guard);
+    result
+}
+
+fn caps_json(name: &str, tiers: &str, extra: &str) -> String {
+    format!(
+        r#"{{"protocol_version":1,"target":"{name}","description":"mock emitter","output_extension":"x","supports_build":true,"input_tiers":[{tiers}]{extra}}}"#
+    )
+}
+
+/// Canned `+++ sexp` documents for the tier a mock plugin requests.
+fn canned_prepare(tier: Tier, _request: &TierInput<'_>) -> Result<String, Failure> {
+    Ok(format!(
+        "+++ toml\n[package]\nname = \"x\"\n\n+++ sexp {}\n({} body)\n",
+        tier.spelling(),
+        tier.spelling()
+    ))
+}
+
+#[test]
+fn protocol_major_and_tier_schema_are_fail_closed() {
+    let mut caps = Capabilities {
+        protocol_version: 2,
+        target: "unity".to_owned(),
+        description: String::new(),
+        output_extension: String::new(),
+        supports_package: false,
+        supports_build: true,
+        supports_run: false,
+        input_tiers: vec![TierRequest {
+            tier: Tier::Hir,
+            schema_version: HIR_SCHEMA,
+        }],
+        host_float_widen: false,
+        mir_options: None,
+        kir_target: None,
+    };
+    assert!(caps.validate().is_err());
+    caps.protocol_version = PROTOCOL_MAJOR;
+    caps.input_tiers.clear();
+    assert!(caps.validate().is_err());
+    caps.input_tiers = vec![TierRequest {
+        tier: Tier::Mir,
+        schema_version: 9,
+    }];
+    assert!(caps.validate().is_err());
+}
+
+#[test]
+fn tier_requests_require_an_explicit_schema_version() {
+    // A bare word stays silent about schemas and must be refused, not defaulted.
+    let error = serde_json::from_str::<Capabilities>(
+        r#"{"protocol_version":1,"target":"web","input_tiers":["hir"]}"#,
+    )
+    .expect_err("bare tier word must be refused");
+    assert!(error.to_string().contains("schema_version"), "{error}");
+    // An object without `schema_version` is equally refused.
+    let error = serde_json::from_str::<Capabilities>(
+        r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"kir"}]}"#,
+    )
+    .expect_err("object without schema_version must be refused");
+    assert!(error.to_string().contains("schema_version"), "{error}");
+    // An explicit descriptor parses and validates.
+    let caps: Capabilities = serde_json::from_str(
+        r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"hir","schema_version":146},{"tier":"kir","schema_version":1}]}"#,
+    )
+    .expect("parse descriptor");
+    assert_eq!(caps.input_tiers[0].tier, Tier::Hir);
+    assert_eq!(caps.input_tiers[1].tier, Tier::Kir);
+    caps.validate().expect("valid descriptor");
+    let mapped: Capabilities = serde_json::from_str(
+        r#"{"protocol_version":1,"target":"web","input_tiers":["hir",{"tier":"kir"}],"schema_versions":{"hir":146,"kir":1}}"#,
+    ).expect("explicit schema mapping");
+    mapped.validate().expect("valid mapped schemas");
+    assert!(serde_json::from_str::<Capabilities>(
+        r#"{"protocol_version":1,"target":"web","input_tiers":["hir","kir"],"schema_versions":{"hir":146}}"#,
+    ).is_err());
+    assert!(serde_json::from_str::<Capabilities>(
+        r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"hir","schema_version":146}],"schema_versions":{"hir":2}}"#,
+    ).is_err());
+    // The descriptor requests KIR without a profile, which fails closed.
+    assert!(caps.check_profiles().is_err());
+}
+
+#[test]
+fn negotiated_profiles_fail_closed_when_unsupported() {
+    let mut caps = Capabilities {
+        protocol_version: PROTOCOL_MAJOR,
+        target: "unity".to_owned(),
+        description: String::new(),
+        output_extension: String::new(),
+        supports_package: false,
+        supports_build: false,
+        supports_run: false,
+        input_tiers: vec![TierRequest {
+            tier: Tier::Hir,
+            schema_version: HIR_SCHEMA,
+        }],
+        host_float_widen: true,
+        mir_options: None,
+        kir_target: None,
+    };
+    assert!(caps.check_profiles().is_err());
+    caps.host_float_widen = false;
+    caps.input_tiers = vec![TierRequest {
+        tier: Tier::Mir,
+        schema_version: MIR_SCHEMA,
+    }];
+    caps.mir_options = Some(vec!["range_guard_i64_edges".to_owned()]);
+    assert!(caps.check_profiles().is_err());
+    caps.mir_options = None;
+    caps.input_tiers = vec![TierRequest {
+        tier: Tier::Kir,
+        schema_version: 1,
+    }];
+    // A KIR request without a profile is refused: the builtin route requires one.
+    assert!(caps.check_profiles().is_err());
+    caps.kir_target = Some("cranelift".to_owned());
+    caps.check_profiles().expect("kir profile present");
+}
+
+#[test]
+fn bundle_merges_one_header_and_each_requested_tier() {
+    let hir = "+++ toml\n[package]\nname = \"x\"\n\n+++ sexp hir\n(hir)\n";
+    let kir = "+++ toml\n[package]\nname = \"x\"\n\n+++ sexp kir\n(kir)\n";
+    let document =
+        bundle(&[(Tier::Hir, hir.to_owned()), (Tier::Kir, kir.to_owned())]).expect("bundle");
+    assert_eq!(document.matches("+++ toml").count(), 1);
+    assert!(document.contains("+++ sexp hir\n(hir)"));
+    assert!(document.contains("+++ sexp kir\n(kir)"));
+}
+
+#[test]
+fn bundle_accepts_stamped_hir_section() {
+    let hir = "+++ toml\nlocale = \"en\"\n\n+++ sexp hir sha256:abcd\n(hir)\n";
+    let document = bundle(&[(Tier::Hir, hir.to_owned())]).expect("stamped HIR");
+    assert!(document.contains("+++ sexp hir\n(hir)"));
+}
+
+#[test]
+fn plugin_refusals_render_with_category_and_location() {
+    let stderr = "{\"kind\":\"refusal\",\"category\":\"E_PLUGIN\",\"message\":\"no shader\",\"file\":\"a.fab\",\"span\":\"3:4\"}\nnote: extra\n";
+    let (refusals, other) = parse_refusals(stderr);
+    assert_eq!(refusals.len(), 1);
+    let rendered = refusals[0].render();
+    assert!(
+        rendered.contains("E_PLUGIN")
+            && rendered.contains("no shader")
+            && rendered.contains("a.fab")
+            && rendered.contains("3:4"),
+        "{rendered}"
+    );
+    assert_eq!(other, vec!["note: extra".to_owned()]);
+}
+
+#[test]
+fn refusal_kind_gates_recognition_and_shape_renders() {
+    // A JSON record whose kind is not `refusal` passes through verbatim.
+    let stderr = "{\"kind\":\"progress\",\"category\":\"E_X\",\"message\":\"stepping\"}\n{\"category\":\"E_PLUGIN\",\"shape\":\"spanned\",\"message\":\"boom\"}\n";
+    let (refusals, other) = parse_refusals(stderr);
+    assert_eq!(refusals.len(), 1);
+    let rendered = refusals[0].render();
+    assert!(
+        rendered.contains("E_PLUGIN") && rendered.contains("boom [spanned]"),
+        "{rendered}"
+    );
+    assert_eq!(
+        other,
+        vec!["{\"kind\":\"progress\",\"category\":\"E_X\",\"message\":\"stepping\"}".to_owned()]
+    );
+}
+
+#[test]
+fn builtin_spellings_are_not_external_targets() {
+    assert!(is_builtin_target("rust"));
+    assert!(is_builtin_target("wasm"));
+    assert!(!is_builtin_target("unity"));
+}
+
+#[cfg(unix)]
+#[test]
+fn discovery_reads_path_and_lists_plugins() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    install_mock_plugin(
+        dir.path(),
+        "webgpu",
+        &caps_json("webgpu", r#"{"tier":"hir","schema_version":146}"#, ""),
+    );
+    let dirs = [dir.path().to_path_buf()];
+    let found = discover_in("webgpu", &dirs).expect("plugin found in search path");
+    assert_eq!(found, dir.path().join("faber-emit-webgpu"));
+    let listed = discover_all_in(&dirs);
+    assert!(
+        listed
+            .iter()
+            .any(|plugin| plugin.name == "webgpu" && plugin.path == found)
+    );
+    assert!(discover_in("missing", &dirs).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn discovery_skips_non_executables_and_respects_directory_precedence() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let path = root.path().join("path");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&path).unwrap();
+    let filename = "faber-emit-precedence";
+    std::fs::write(home.join(filename), b"not executable").unwrap();
+    let fallback = write_executable(&path, filename, "#!/bin/sh\nexit 0\n");
+    let dirs = [home.clone(), path];
+    assert_eq!(discover_in("precedence", &dirs).unwrap(), fallback);
+    let first = write_executable(&home, filename, "#!/bin/sh\nexit 0\n");
+    assert_eq!(discover_in("precedence", &dirs).unwrap(), first);
+    let rows = discover_all_in(&dirs);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "precedence");
+    assert_eq!(rows[0].path, first);
+}
+
+#[cfg(unix)]
+#[test]
+fn mock_hir_plugin_receives_one_sexp_hir_section() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let descriptor = caps_json("mockhir", r#"{"tier":"hir","schema_version":146}"#, "");
+    let document = run_mock_emit(dir.path(), "mockhir", &descriptor, &canned_prepare, None)
+        .expect("external emit");
+    assert!(document.contains("+++ sexp hir"), "{document}");
+    assert!(!document.contains("+++ sexp kir"), "{document}");
+}
+
+#[cfg(unix)]
+#[test]
+fn mock_mir_plugin_receives_one_sexp_mir_section() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let descriptor = caps_json("mockmir", r#"{"tier":"mir","schema_version":2}"#, "");
+    let document = run_mock_emit(dir.path(), "mockmir", &descriptor, &canned_prepare, None)
+        .expect("external emit");
+    assert!(document.contains("+++ sexp mir"), "{document}");
+    assert!(!document.contains("+++ sexp hir"), "{document}");
+}
+
+#[cfg(unix)]
+#[test]
+fn mock_kir_plugin_receives_kir_profiled_section() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let descriptor = caps_json(
+        "mockkir",
+        r#"{"tier":"kir","schema_version":1}"#,
+        r#","kir_target":"cranelift""#,
+    );
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_clone = std::sync::Arc::clone(&seen);
+    let prepare = move |tier: Tier, request: &TierInput<'_>| {
+        seen_clone
+            .lock()
+            .unwrap()
+            .push(request.kir_profile.map(str::to_owned));
+        canned_prepare(tier, request)
+    };
+    let document =
+        run_mock_emit(dir.path(), "mockkir", &descriptor, &prepare, None).expect("external emit");
+    assert!(document.contains("+++ sexp kir"), "{document}");
+    assert_eq!(*seen.lock().unwrap(), vec![Some("cranelift".to_owned())]);
+}
+
+#[cfg(unix)]
+#[test]
+fn mock_hybrid_plugin_receives_hir_and_kir_sections() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let descriptor = caps_json(
+        "mockhybrid",
+        r#"{"tier":"hir","schema_version":146},{"tier":"kir","schema_version":1}"#,
+        r#","kir_target":"metal""#,
+    );
+    let document = run_mock_emit(dir.path(), "mockhybrid", &descriptor, &canned_prepare, None)
+        .expect("external emit");
+    assert!(document.contains("+++ sexp hir"), "{document}");
+    assert!(document.contains("+++ sexp kir"), "{document}");
+    assert_eq!(document.matches("+++ toml").count(), 1, "{document}");
+}
+
+#[cfg(unix)]
+#[test]
+fn mock_plugin_refusal_fails_with_rendered_diagnostic() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let descriptor = caps_json("mockrefuse", r#"{"tier":"hir","schema_version":146}"#, "");
+    let refusal = r#"{"kind":"refusal","category":"E_PLUGIN","message":"no metal support"}"#;
+    let error = run_mock_emit(
+        dir.path(),
+        "mockrefuse",
+        &descriptor,
+        &canned_prepare,
+        Some(refusal),
+    )
+    .expect_err("refusal must fail the emit");
+    assert!(error.contains("failed"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn descriptor_target_mismatch_fails_closed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // The binary is installed as faber-emit-other but declares target `elsewhere`.
+    install_mock_plugin(
+        dir.path(),
+        "other",
+        &caps_json("elsewhere", r#"{"tier":"hir","schema_version":146}"#, ""),
+    );
+    let received = dir.path().join("received.fab");
+    let error = with_mock_env(dir.path(), &received, None, |stdin| {
+        emit_with("other", "input.fab", stdin, None, &canned_prepare)
+    })
+    .expect_err("descriptor target mismatch must fail closed");
+    assert!(error.contains("declares target"), "{error}");
+    assert!(!received.exists(), "plugin must not be invoked");
+}
+
+#[cfg(unix)]
+#[test]
+fn protocol_mismatch_fails_before_invocation() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let descriptor = caps_json("badproto", r#"{"tier":"hir","schema_version":146}"#, "")
+        .replace("\"protocol_version\":1", "\"protocol_version\":9");
+    install_mock_plugin(dir.path(), "badproto", &descriptor);
+    let received = dir.path().join("received.fab");
+    let error = with_mock_env(dir.path(), &received, None, |stdin| {
+        emit_with("badproto", "input.fab", stdin, None, &canned_prepare)
+    })
+    .expect_err("protocol mismatch must fail closed");
+    assert!(error.contains("protocol version"), "{error}");
+    assert!(!received.exists(), "plugin must not be invoked");
+}
+
+#[cfg(unix)]
+#[test]
+fn plugin_output_is_drained_while_large_document_is_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let descriptor = caps_json("flood", r#"{"tier":"hir","schema_version":146}"#, "");
+    std::fs::write(dir.path().join("caps.json"), descriptor).unwrap();
+    write_executable(
+        dir.path(),
+        "faber-emit-flood",
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then cat \"$MOCK_CAPS\"; else head -c 262144 /dev/zero; cat > \"$MOCK_RECEIVED\"; fi\n",
+    );
+    let received = dir.path().join("received.fab");
+    let output = dir.path().join("output");
+    let prepare = |_: Tier, _: &TierInput<'_>| {
+        Ok(format!(
+            "+++ toml\n\n+++ sexp hir\n({})\n",
+            "x".repeat(262144)
+        ))
+    };
+    with_mock_env(dir.path(), &received, None, |_| {
+        emit_with("flood", "input.fab", None, Some(&output), &prepare).unwrap();
+    });
+    assert_eq!(std::fs::metadata(output).unwrap().len(), 262144);
+    assert!(std::fs::metadata(received).unwrap().len() > 262144);
+}
+
+#[cfg(unix)]
+#[test]
+fn early_plugin_refusal_does_not_lose_child_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let descriptor = caps_json("early", r#"{"tier":"hir","schema_version":146}"#, "");
+    std::fs::write(dir.path().join("caps.json"), descriptor).unwrap();
+    write_executable(
+        dir.path(),
+        "faber-emit-early",
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then cat \"$MOCK_CAPS\"; else echo '{\"kind\":\"refusal\",\"category\":\"E_PLUGIN\",\"message\":\"early refusal\"}' >&2; exit 7; fi\n",
+    );
+    let received = dir.path().join("received.fab");
+    let prepare = |_: Tier, _: &TierInput<'_>| {
+        Ok(format!(
+            "+++ toml\n\n+++ sexp hir\n({})\n",
+            "x".repeat(262144)
+        ))
+    };
+    let error = with_mock_env(dir.path(), &received, None, |_| {
+        emit_with("early", "input.fab", None, None, &prepare).unwrap_err()
+    });
+    assert!(error.contains("failed"), "{error}");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_discovery_and_listing_accept_exe_suffix() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("faber-emit-windowsmock.exe");
+    std::fs::write(&path, b"mock").unwrap();
+    std::fs::write(dir.path().join("faber-emit-windowsmock"), b"other").unwrap();
+    let dirs = [dir.path().to_path_buf()];
+    assert_eq!(discover_in("windowsmock", &dirs).unwrap(), path);
+    let listed = discover_all_in(&dirs);
+    assert!(
+        listed
+            .iter()
+            .any(|plugin| plugin.name == "windowsmock" && plugin.path == path)
+    );
+}

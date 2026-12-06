@@ -46,6 +46,7 @@ radix-hir-faber = { path = "../radix-hir-faber", optional = true }
 # shared TypeTable / IndexExpr surface — the same typed-fact construction the
 # emitter fixtures use). radix-types is the leaf crate radix re-exports from.
 radix-types = { path = "../radix-types" }
+radix-hir-fhir = { path = "../radix-hir-fhir" }
 radix-mir = { path = "../radix-mir" }
 radix-kir = { path = "../radix-kir", optional = true }
 radix-kir-lower = { path = "../radix-kir-lower", optional = true }
