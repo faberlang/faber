@@ -1100,17 +1100,7 @@ pub fn require_kernel_device_view(
             }
             return Ok(());
         }
-        // A bit-packed `tensor<uK|iK>` element has no kernel buffer carrier
-        // yet (#2561: interpreter/CLIF/Metal/Rust admission are separate
-        // waves); refuse by name rather than admitting the register carrier.
-        crate::MirDeviceViewElement::PackedInt { bits, signed } => {
-            let marker = format!("{}{bits}", if signed { 'i' } else { 'u' });
-            return Err(MirAbiError::with_detail(
-                format!("kernel device view element {marker} is bit-packed"),
-                "mir_kernel_device_view_element_unsupported",
-                marker,
-            ));
-        }
+        crate::MirDeviceViewElement::PackedInt { .. } => return Ok(()),
     };
     if !crate::tensor_type::is_kernel_device_view_element_layout(element) {
         return Err(MirAbiError::with_detail(

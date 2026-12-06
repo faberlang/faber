@@ -13,10 +13,10 @@ fn admits_non_native_int_on_faber_fhir_rust_and_mir_execution_and_rejects_other_
     // Phase 2 wave 2 (#2666): the interpreter and the FMIR package images carry
     // the widths end to end.
     assert!(reject_non_native_int_type(&types, Target::MirStepper).is_ok());
+    assert!(reject_non_native_int_type(&types, Target::MirMetal).is_ok());
 
     for target in [
         Target::MirClif,
-        Target::MirMetal,
         Target::HirTypeScript,
         Target::HirGo,
         Target::HirSwift,
@@ -65,6 +65,8 @@ fn clif_gate_rejects_packed_width_boundaries_with_type_and_target() {
     ] {
         let mut types = TypeTable::new();
         let _ = types.sized_numeric(Primitive::Int, width);
+        assert!(reject_non_native_int_type(&types, Target::MirMetal).is_ok());
+        assert!(reject_non_native_int_type(&types, Target::MirStepper).is_ok());
         let err = reject_non_native_int_type(&types, Target::MirClif)
             .expect_err("CLIF must still reject authored packed widths");
         for (name, value) in [

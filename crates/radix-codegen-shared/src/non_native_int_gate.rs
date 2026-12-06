@@ -7,7 +7,8 @@
 //! the Rust runtime) and the executable MIR surface (#2666): `Target::MirStepper`
 //! (the interpreter, whose scalar carriers, packed tensor storage, and
 //! conversions that wave lowered) and the FMIR package images, which serialize
-//! the same MIR. Every other target refuses by name
+//! the same MIR. Metal admits packed widths for device lowering.
+//! Every other target refuses by name
 //! (`non_native_int_width_target_unsupported`) until its own lowering lands.
 
 use crate::CodegenError;
@@ -44,7 +45,7 @@ pub fn reject_wide_int_type(types: &TypeTable, target: Target) -> Result<(), Cod
                 .then(|| types.first_over_128_int())
                 .flatten()
         }),
-        IntWidthAdmission::NativeOnly => types
+        IntWidthAdmission::NativeOnly | IntWidthAdmission::PackedAndNative => types
             .first_authored_wide_int()
             .or_else(|| types.first_wide_int()),
     };

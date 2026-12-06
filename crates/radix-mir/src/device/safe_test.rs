@@ -794,3 +794,78 @@ fn nested_genus_local_is_refused_without_recursing() {
         "expected depth-1 local nested-genus refusal, got {shapes:?}"
     );
 }
+
+#[test]
+fn packed_device_view_read_is_safe() {
+    for width in [NumericWidth::UnsignedBits(6), NumericWidth::SignedBits(3)] {
+        let mut types = TypeTable::new();
+        let void = vacuum_ty(&mut types);
+        let element = types.sized_numeric(Primitive::Int, width);
+        let shape = types.intern_index(IndexExpr::Literal(4));
+        let tensor_id = types.tensor_with_shape(element, shape);
+        let tensor = MirType::semantic(tensor_id);
+        let mut function = empty_void_function(MirFunctionId(0), void);
+        function.params.push(MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: tensor,
+            mode: MirParamMode::Owned,
+            span: span(),
+        });
+        let carrier = MirType::semantic(types.sized_numeric(
+            Primitive::Int,
+            if width == NumericWidth::UnsignedBits(6) {
+                NumericWidth::U32
+            } else {
+                NumericWidth::I32
+            },
+        ));
+        function.locals.push(MirLocal {
+            id: MirLocalId(1),
+            name: None,
+            ty: carrier,
+            mutable: true,
+            span: span(),
+        });
+        function.blocks[0].statements.push(MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                        base: MirPlaceBase::Local(MirLocalId(0)),
+                        projections: vec![MirProjection::Index(MirOperand::Constant(
+                            MirConstant::Int(0),
+                        ))],
+                    })),
+                    ty: carrier,
+                    span: span(),
+                },
+            },
+            span: span(),
+        });
+        let mut validation = MirValidationContext::new(&types);
+        let original = validation.layouts.layout_for_type(tensor).unwrap();
+        let MirLayoutKind::DeviceView(view) = original.kind else {
+            panic!("view")
+        };
+        let mut handle = MirDeviceViewLayout::device_handle_row_major(MirScalarLayout::F32, 1);
+        handle.element = view.element;
+        validation
+            .layouts
+            .set_type_layout(tensor_id, MirLayoutKind::DeviceView(handle));
+        let validated = ValidatedMir::new(
+            MirProgram {
+                functions: vec![function],
+            },
+            validation,
+        )
+        .expect("valid MIR");
+        let result = classify_device_safe(&validated, &kernel_context([MirFunctionId(0)]));
+        assert!(
+            result.is_capable(),
+            "packed read-only parameter: {:?}",
+            gap_shapes(result)
+        );
+    }
+}

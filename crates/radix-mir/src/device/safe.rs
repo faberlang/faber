@@ -975,13 +975,8 @@ impl<'a> DeviceSafeClassifier<'a> {
                     ));
                 }
             }
-            MirDeviceViewElement::PackedInt { bits, signed } => {
-                // A bit-packed `tensor<uK|iK>` element has no kernel carrier yet
-                // (#2561: the interpreter/CLIF/Metal/Rust waves own admission).
-                let marker = format!("{}{bits}", if signed { 'i' } else { 'u' });
-                self.machine
-                    .record_layout(format!("kernel device view element {marker} is bit-packed"));
-            }
+            // Packed views use word-cell storage; target lowering is checked separately.
+            MirDeviceViewElement::PackedInt { .. } => {}
             MirDeviceViewElement::Record(record_ty) => {
                 if let Err(refusal) =
                     resolve_struct_layout(MirType::semantic(record_ty), self.validation)
