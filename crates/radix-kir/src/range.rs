@@ -1117,13 +1117,15 @@ impl Facts {
                     };
                     (a.0.map(|v| v >> count), a.1.map(|v| v >> count))
                 }
+                _ if a.0.is_some_and(|low| low >= 0) && b.0.is_some_and(|low| low >= 0) => {
+                    (Some(0), a.1)
+                }
                 _ => UNBOUNDED,
             },
             ArithOp::BitAnd => non_negative_bitand(a, b),
+            ArithOp::BitOr | ArithOp::BitXor => non_negative_bitor_xor(a, b),
             ArithOp::WrapAdd | ArithOp::WrapSub | ArithOp::WrapMul | ArithOp::WrapShl => WORD,
-            ArithOp::BitOr | ArithOp::BitXor | ArithOp::Shl | ArithOp::And | ArithOp::Or => {
-                UNBOUNDED
-            }
+            ArithOp::Shl | ArithOp::And | ArithOp::Or => UNBOUNDED,
         }
     }
 
@@ -2263,6 +2265,24 @@ fn positive_add_shift<'a>(lhs: &'a Expr, rhs: &'a Expr) -> Option<(&'a Expr, i12
     None
 }
 
+fn non_negative_bitor_xor(a: Interval, b: Interval) -> Interval {
+    // Neither operation sets a bit above the highest bit of its operands.
+    // An open upper bound still preserves the non-negative lower bound.
+    if a.0.is_some_and(|low| low >= 0) && b.0.is_some_and(|low| low >= 0) {
+        let top = a.1.zip(b.1).map(|(a, b)| {
+            let max = a.max(b) as u128;
+            if max == 0 {
+                0
+            } else {
+                (u128::MAX >> max.leading_zeros()) as i128
+            }
+        });
+        (Some(0), top)
+    } else {
+        UNBOUNDED
+    }
+}
+
 fn non_negative_bitand(a: Interval, b: Interval) -> Interval {
     // Two non-negative operands: the result keeps only the bits
     // both set, so it is at most either operand, and never negative.
@@ -2914,3 +2934,7 @@ mod tests;
 #[cfg(test)]
 #[path = "range_proof_test.rs"]
 mod proof_tests;
+
+#[cfg(test)]
+#[path = "range_bitwise_test.rs"]
+mod bitwise_tests;

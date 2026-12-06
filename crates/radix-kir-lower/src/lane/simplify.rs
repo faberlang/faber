@@ -2211,3 +2211,7 @@ fn strip_promoted_vars(block: &mut Block, promoted: &HashSet<VarId>) {
 #[cfg(test)]
 #[path = "simplify_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "simplify_bitwise_test.rs"]
+mod bitwise_tests;
