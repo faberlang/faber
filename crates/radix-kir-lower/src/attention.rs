@@ -144,11 +144,49 @@ impl AttentionOperand {
     }
 }
 
-/// The score scale is either fixed in the call or supplied as a scalar parameter.
+/// The score scale is a literal or an expression over scalar parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AttentionScale {
     Literal(f32),
     Scalar(String),
+    Neg(Box<AttentionScale>),
+    Binary(
+        radix_mir::MirBinOp,
+        Box<AttentionScale>,
+        Box<AttentionScale>,
+    ),
+}
+
+fn scale_expression(
+    scale: &AttentionScale,
+    kernel: &mut KernelBuilder,
+    scalars: &mut std::collections::BTreeMap<String, Expr>,
+) -> Result<Expr, LowerError> {
+    Ok(match scale {
+        AttentionScale::Literal(value) => lit_f32(*value),
+        AttentionScale::Scalar(name) => scalars
+            .entry(name.clone())
+            .or_insert_with(|| kernel.scalar(name, ScalarType::F32))
+            .clone(),
+        AttentionScale::Neg(value) => {
+            radix_kir::build::expr::neg(scale_expression(value, kernel, scalars)?)
+        }
+        AttentionScale::Binary(op, lhs, rhs) => {
+            let lhs = scale_expression(lhs, kernel, scalars)?;
+            let rhs = scale_expression(rhs, kernel, scalars)?;
+            match op {
+                radix_mir::MirBinOp::Add => add(lhs, rhs),
+                radix_mir::MirBinOp::Sub => sub(lhs, rhs),
+                radix_mir::MirBinOp::Mul => mul(lhs, rhs),
+                radix_mir::MirBinOp::Div => div(lhs, rhs),
+                _ => {
+                    return Err(LowerError::NotYet {
+                        recipe: "an unsupported attention scale operation",
+                    });
+                }
+            }
+        }
+    })
 }
 
 /// A cursor word supplied by value or bound as an i32 kernel parameter.
@@ -321,10 +359,11 @@ pub fn build(
         _ => None,
     };
     let out = kernel.buffer(&spec.out.name, spec.out.elem, Access::Write);
-    let scale = match &spec.scale {
-        AttentionScale::Literal(value) => lit_f32(*value),
-        AttentionScale::Scalar(name) => kernel.scalar(name, ScalarType::F32),
-    };
+    let scale = scale_expression(
+        &spec.scale,
+        &mut kernel,
+        &mut std::collections::BTreeMap::new(),
+    )?;
     let cursor_scalars = if let Some(CursorSource::Scalars { pos, valid_len }) = &spec.cursor {
         let mut scalar = |value: &CursorScalar| match value {
             CursorScalar::Literal(value) => lit_i32(*value),

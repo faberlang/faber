@@ -750,7 +750,10 @@ pub fn contract_shape_signature(
             // decomposed recipe subchain retains only the tensor locals read
             // by the batched call. Resolve the call operands directly so both
             // forms preserve every projection peer (cos/sin/bias included).
-            let operands = recipe_operand_locals(function)?;
+            let mut operands = recipe_operand_locals(function)?;
+            if kind == crate::kernel_plan::BatchedAttentionKind::ContextSequenceMajor {
+                attention_scale_inputs(function, &mut operands);
+            }
             let first = operands.first().ok_or_else(|| {
                 PlanMappingError::mapping(format!(
                     "batched attention function {} has no tensor operands",
@@ -1580,7 +1583,17 @@ pub(crate) fn recipe_subchain_signature(
     right_view: Option<&crate::kernel_plan::MatMulRightView>,
 ) -> Result<MirKernelSignature, PlanMappingError> {
     let mut signature = contract_shape_signature(function, contract, validation)?;
-    let operands = recipe_operand_locals_with_right_source(function, right_view.map(|v| v.source))?;
+    let mut operands =
+        recipe_operand_locals_with_right_source(function, right_view.map(|v| v.source))?;
+    if matches!(
+        contract,
+        CollectionOpContract::BatchedAttention {
+            kind: crate::kernel_plan::BatchedAttentionKind::ContextSequenceMajor,
+            ..
+        }
+    ) {
+        attention_scale_inputs(function, &mut operands);
+    }
     if let Some(view) = right_view {
         let right = signature.extra_inputs.first_mut().ok_or_else(|| {
             PlanMappingError::mapping("a strided right operand without a storage binding")
@@ -2543,6 +2556,104 @@ fn recipe_destination_local_for(function: &MirFunction, op: MirCollectionOp) -> 
 pub(crate) fn recipe_result_is_param(function: &MirFunction, param: MirLocalId) -> bool {
     let recipe_op = find_collection_call(function, |op, _, _| is_recipe_op(op).then_some(op));
     recipe_op.is_some_and(|op| recipe_destination_local_for(function, op) == Some(param))
+}
+
+// A fused scale may be computed inside the kernel. Bind its input parameters,
+// not the local that is produced by that computation.
+fn attention_scale_inputs(function: &MirFunction, operands: &mut Vec<MirLocalId>) {
+    let Some(block) = function.blocks.first() else {
+        return;
+    };
+    let Some((index, call)) = block
+        .statements
+        .iter()
+        .enumerate()
+        .find_map(|(index, statement)| match &statement.kind {
+            MirStatementKind::RuntimeCall { call, .. }
+                if call.intrinsic
+                    == MirIntrinsic::Collection(MirCollectionOp::TensorBatchedAttention) =>
+            {
+                Some((index, call))
+            }
+            _ => None,
+        })
+    else {
+        return;
+    };
+    let kind_index = call.args.len().saturating_sub(6);
+    let scale_index = if kind_index == 5 { 4 } else { 3 };
+    let Some(scale) = call.args.get(scale_index) else {
+        return;
+    };
+    fn inputs(
+        operand: &MirOperand,
+        statements: &[radix_mir::MirStatement],
+        result: &mut Vec<MirLocalId>,
+        budget: &mut usize,
+    ) {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        let place = match operand {
+            MirOperand::Place(place) if place.projections.is_empty() => place.clone(),
+            MirOperand::Temp(temp) => radix_mir::MirPlace::temp(*temp),
+            _ => return,
+        };
+        if let Some((index, value)) =
+            statements
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(index, statement)| match &statement.kind {
+                    MirStatementKind::Assign {
+                        place: target,
+                        value,
+                    } if *target == place => Some((index, value)),
+                    _ => None,
+                })
+        {
+            match &value.kind {
+                radix_mir::MirValueKind::Operand(value)
+                | radix_mir::MirValueKind::Unary { operand: value, .. } => {
+                    inputs(value, &statements[..index], result, budget)
+                }
+                radix_mir::MirValueKind::Binary { lhs, rhs, .. } => {
+                    inputs(lhs, &statements[..index], result, budget);
+                    inputs(rhs, &statements[..index], result, budget);
+                }
+                _ => {}
+            }
+        } else if let radix_mir::MirPlaceBase::Local(local) = place.base
+            && !result.contains(&local)
+        {
+            result.push(local);
+        }
+    }
+    let mut inputs_found = Vec::new();
+    let mut budget = 256;
+    inputs(
+        scale,
+        &block.statements[..index],
+        &mut inputs_found,
+        &mut budget,
+    );
+    if budget == 0 {
+        return;
+    }
+    if let Some(local) = radix_mir::read_analysis::operand_local(scale) {
+        operands.retain(|value| {
+            *value != local
+                || call.args[..scale_index]
+                    .iter()
+                    .any(|arg| radix_mir::read_analysis::operand_local(arg) == Some(local))
+        });
+    }
+    for local in inputs_found {
+        if !operands.contains(&local) {
+            operands.push(local);
+        }
+    }
 }
 
 /// Read local-place operands of the first contract-classified recipe in operand order.

@@ -5,8 +5,8 @@
 //! `TensorBatchedAttention` of kind context-sequence-major whose leading
 //! operands are the query, key and value tensors and, for the prefix form, the
 //! invocation-state cursor, followed by the score scale and the explicit axes.
-//! The body must be exactly that call (its result written to the kernel's
-//! output). Every other batched-attention kind is a form this lowering does not
+//! The body contains the call (its result written to the kernel's output) and
+//! may compute its scale from scalar inputs. Every other batched-attention kind is a form this lowering does not
 //! take, refused by name ([`attention_form`]): the projections, the score
 //! matrix, the causal softmax over a score tile and the unfused context.
 //!
@@ -25,8 +25,9 @@ use crate::attention::{
 use crate::kernel_plan::{BatchedAttentionKind, BatchedAttentionPlan};
 use radix_kir::{Determinism, KernelTier, Program, ScalarType, Size, Target};
 use radix_mir::{
-    MirCollectionOp, MirConstant, MirIntrinsic, MirKernelResource, MirKernelResourceKind,
-    MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirStatementKind, MirTerminatorKind,
+    MirBinOp, MirCollectionOp, MirConstant, MirIntrinsic, MirKernelResource, MirKernelResourceKind,
+    MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirStatement, MirStatementKind,
+    MirTerminatorKind, MirUnOp, MirValueKind,
 };
 use std::collections::BTreeMap;
 
@@ -54,11 +55,13 @@ pub struct AttentionOperands {
     pub k_count: Option<u64>,
 }
 
-/// Scale as a literal or a scalar resource binding.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Scale expression over literals and scalar resource bindings.
+#[derive(Debug, Clone, PartialEq)]
 pub enum ScaleOperand {
     Literal(f32),
     Binding(u32),
+    Neg(Box<ScaleOperand>),
+    Binary(MirBinOp, Box<ScaleOperand>, Box<ScaleOperand>),
 }
 
 /// Cursor word, literal or scalar resource binding.
@@ -131,15 +134,6 @@ pub fn attention_operands(
     let Some((statement, prefix)) = block.statements.split_last() else {
         return Err(fused());
     };
-    // Literal expressions may leave a dead temporary assignment before the
-    // call. No other computation is part of the fused kernel.
-    if !prefix.iter().all(|statement| matches!(
-        &statement.kind,
-        MirStatementKind::Assign { place: MirPlace { base: MirPlaceBase::Temp(_), projections }, value }
-            if projections.is_empty() && matches!(&value.kind, radix_mir::MirValueKind::Operand(MirOperand::Constant(_)))
-    )) {
-        return Err(fused());
-    }
     let MirStatementKind::RuntimeCall {
         destination: Some(destination),
         call,
@@ -217,39 +211,31 @@ pub fn attention_operands(
     } else {
         None
     };
-    #[allow(clippy::cast_possible_truncation, reason = "the scale computes as f32")]
-    let scale = match &call.args[scale_index] {
-        MirOperand::Constant(MirConstant::Float(value)) => ScaleOperand::Literal(*value as f32),
-        MirOperand::Temp(temp) => {
-            let value = prefix
-                .iter()
-                .rev()
-                .find_map(|statement| match &statement.kind {
-                    MirStatementKind::Assign {
-                        place:
-                            MirPlace {
-                                base: MirPlaceBase::Temp(id),
-                                projections,
-                            },
-                        value,
-                    } if id == temp && projections.is_empty() => Some(&value.kind),
-                    _ => None,
-                });
-            match value {
-                Some(radix_mir::MirValueKind::Operand(MirOperand::Constant(
-                    MirConstant::Float(value),
-                ))) => ScaleOperand::Literal(*value as f32),
-                _ => return Err(fused()),
-            }
-        }
-        operand => {
-            let resource = storage(operand)?;
-            if resource.element_count != 1 {
-                return Err(shape("an attention scale that is not scalar"));
-            }
-            ScaleOperand::Binding(resource.binding)
-        }
-    };
+    let mut used = vec![false; prefix.len()];
+    let scale = scale_operand(
+        &call.args[scale_index],
+        prefix,
+        prefix.len(),
+        &resources,
+        &mut used,
+        &mut 256,
+    )?;
+    // Do not silently discard unrelated computation or side effects. Literal
+    // temporaries can remain after the bridge folds a literal scale.
+    if prefix.iter().zip(&used).any(|(statement, used)| *used && matches!(
+        &statement.kind, MirStatementKind::Assign { place: MirPlace { base: MirPlaceBase::Local(local), .. }, .. }
+            if emission.function.params.iter().any(|param| param.local == *local)
+                || call.args[..scale_index].iter().any(|operand| operand_local(operand) == Some(*local))
+    )) {
+        return Err(fused());
+    }
+    if prefix.iter().zip(&used).any(|(statement, used)| !used && !matches!(
+        &statement.kind,
+        MirStatementKind::Assign { place: MirPlace { base: MirPlaceBase::Temp(_), projections }, value }
+            if projections.is_empty() && matches!(&value.kind, MirValueKind::Operand(MirOperand::Constant(_)))
+    )) {
+        return Err(fused());
+    }
     let extent = |binding: u32, wanted: u32| {
         resources.iter().any(|r| {
             matches!(
@@ -274,6 +260,103 @@ pub fn attention_operands(
         rows_runtime: extent(q.binding, 2),
         capacity_runtime: extent(k.binding, 1),
         k_count: literal(k),
+    })
+}
+
+// Recover only the scalar expression feeding the call, observing statement
+// order and refusing other statements rather than dropping their effects.
+#[allow(clippy::cast_possible_truncation, reason = "the scale computes as f32")]
+fn scale_operand(
+    operand: &MirOperand,
+    prefix: &[MirStatement],
+    before: usize,
+    resources: &[&MirKernelResource],
+    used: &mut [bool],
+    budget: &mut usize,
+) -> Result<ScaleOperand, LowerError> {
+    let fused = || LowerError::NotYet {
+        recipe: "an attention call inside a larger kernel body",
+    };
+    if *budget == 0 {
+        return Err(fused());
+    }
+    *budget -= 1;
+    if let MirOperand::Constant(MirConstant::Float(value)) = operand {
+        return Ok(ScaleOperand::Literal(*value as f32));
+    }
+    let place = match operand {
+        MirOperand::Place(place) if place.projections.is_empty() => place.clone(),
+        MirOperand::Temp(temp) => MirPlace::temp(*temp),
+        _ => return Err(fused()),
+    };
+    if let Some((index, value)) =
+        prefix[..before]
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, statement)| match &statement.kind {
+                MirStatementKind::Assign {
+                    place: target,
+                    value,
+                } if *target == place => Some((index, value)),
+                _ => None,
+            })
+    {
+        used[index] = true;
+        let mut read = |operand| scale_operand(operand, prefix, index, resources, used, budget);
+        return match &value.kind {
+            MirValueKind::Operand(operand) => read(operand),
+            MirValueKind::Unary {
+                op: MirUnOp::Neg,
+                operand,
+            } => Ok(ScaleOperand::Neg(Box::new(read(operand)?))),
+            MirValueKind::Binary {
+                op: op @ (MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul | MirBinOp::Div),
+                lhs,
+                rhs,
+            } => Ok(ScaleOperand::Binary(
+                *op,
+                Box::new(read(lhs)?),
+                Box::new(read(rhs)?),
+            )),
+            _ => Err(fused()),
+        };
+    }
+    let local = operand_local(&MirOperand::Place(place)).ok_or_else(fused)?;
+    let resource = resources
+        .iter()
+        .find(|r| r.kind == MirKernelResourceKind::StorageBuffer && r.source_local == Some(local))
+        .ok_or_else(fused)?;
+    if resource.element_count != 1 {
+        return Err(LowerError::Shape {
+            reason: "an attention scale that is not scalar",
+            class: crate::RefusalClass::Internal,
+        });
+    }
+    Ok(ScaleOperand::Binding(resource.binding))
+}
+
+fn scale_spec(
+    scale: &ScaleOperand,
+    elem: &impl Fn(u32) -> Result<ScalarType, LowerError>,
+) -> Result<AttentionScale, LowerError> {
+    Ok(match scale {
+        ScaleOperand::Literal(value) => AttentionScale::Literal(*value),
+        ScaleOperand::Binding(binding) => {
+            if elem(*binding)? != ScalarType::F32 {
+                return Err(LowerError::Shape {
+                    reason: "an attention scale that is not f32",
+                    class: crate::RefusalClass::Internal,
+                });
+            }
+            AttentionScale::Scalar(crate::recipes::buffer_name(*binding))
+        }
+        ScaleOperand::Neg(value) => AttentionScale::Neg(Box::new(scale_spec(value, elem)?)),
+        ScaleOperand::Binary(op, lhs, rhs) => AttentionScale::Binary(
+            *op,
+            Box::new(scale_spec(lhs, elem)?),
+            Box::new(scale_spec(rhs, elem)?),
+        ),
     })
 }
 
@@ -364,15 +447,7 @@ pub fn attention_spec(
         kv_heads: plan.kv_heads,
         q_per_kv: plan.q_per_kv,
         head_dim: plan.head_dim,
-        scale: match operands.scale {
-            ScaleOperand::Literal(value) => AttentionScale::Literal(value),
-            ScaleOperand::Binding(binding) => {
-                if elem(binding)? != ScalarType::F32 {
-                    return Err(shape("an attention scale that is not f32"));
-                }
-                AttentionScale::Scalar(name(binding))
-            }
-        },
+        scale: scale_spec(&operands.scale, &elem)?,
         query_rows,
         capacity,
         determinism,
