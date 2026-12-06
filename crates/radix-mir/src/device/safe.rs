@@ -288,6 +288,7 @@ fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
         MirIntrinsic::Collection(MirCollectionOp::Atan2) => "scalar atan2".to_owned(),
         MirIntrinsic::Collection(op) => format!("{op:?}"),
         MirIntrinsic::Convert(_) => "conversio".to_owned(),
+        MirIntrinsic::ScaledContraction(_) => "scaled contraction".to_owned(),
         MirIntrinsic::DeviceBlock(_)
         | MirIntrinsic::Diagnostic(_)
         | MirIntrinsic::Assert

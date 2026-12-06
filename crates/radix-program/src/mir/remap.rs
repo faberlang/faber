@@ -346,6 +346,21 @@ pub(super) fn remap_runtime_call_text_symbols(
         MirIntrinsic::TensorShapeSize(expression) => {
             remap_shape_expr_text_symbols(expression, source, target);
         }
+        MirIntrinsic::ScaledContraction(contract) => {
+            use radix_types::scaled_contraction::{AxisSize, GroupWidth};
+            let evidence = &mut contract.evidence;
+            for axis in [&mut evidence.rows, &mut evidence.contracted] {
+                if let AxisSize::Parameter(symbol) = axis {
+                    *symbol = remap_symbol(*symbol, source, target);
+                }
+            }
+            if let GroupWidth::Quotient(width) = &mut evidence.group_width {
+                for symbol in &mut width.factors {
+                    *symbol = remap_symbol(*symbol, source, target);
+                }
+                width.factors.sort_unstable_by_key(|symbol| symbol.0);
+            }
+        }
         // Ids, plans, and tags only — no interner symbols to re-intern.
         MirIntrinsic::Diagnostic(_)
         | MirIntrinsic::Assert

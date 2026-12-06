@@ -234,6 +234,7 @@ impl MirRuntimeAbi {
                 false,
             ),
             MirIntrinsic::Collection(_)
+            | MirIntrinsic::ScaledContraction(_)
             | MirIntrinsic::CharClassification(_)
             | MirIntrinsic::Complex(_) => (
                 MirRuntimeAbiFamily::RuntimeCollection,

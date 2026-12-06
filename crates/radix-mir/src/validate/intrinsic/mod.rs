@@ -184,6 +184,25 @@ impl Validator<'_, '_> {
                 self.validate_convert_call(scope, conversion, call, span);
             }
             MirIntrinsic::Collection(op) => self.validate_collection_call(scope, *op, call, span),
+            MirIntrinsic::ScaledContraction(contract) => {
+                let expected = contract.argument_types();
+                self.require_arg_count(
+                    call.args.len(),
+                    expected.clone().count(),
+                    span,
+                    "scaled contraction",
+                );
+                for (arg, ty) in call.args.iter().zip(expected) {
+                    if let Some(actual) = self.validate_operand(scope, arg, span)
+                        && actual.semantic_id() != ty
+                    {
+                        self.error(
+                            span,
+                            "scaled contraction operand does not match its validated type",
+                        );
+                    }
+                }
+            }
             MirIntrinsic::CharClassification(_) => {
                 self.validate_char_classification_call(scope, call, span);
             }

@@ -495,3 +495,6 @@ fn permuted_product_recipe_refuses_a_source_window_of_a_larger_buffer() {
             if recipe == "a matrix product over a window of a larger buffer"
     ));
 }
+
+#[path = "scaled_contraction_recipe_test.rs"]
+mod scaled_contraction_recipe_test;

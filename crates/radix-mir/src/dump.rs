@@ -574,6 +574,7 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         MirIntrinsic::TensorShapeCheck(check) => {
             format!("tensor_shape_check relations={}", check.relations.len())
         }
+        MirIntrinsic::ScaledContraction(contract) => format!("scaled_contraction {contract:?}"),
         MirIntrinsic::TensorShapeSize(expression) => {
             format!("tensor_shape_size {expression:?}")
         }

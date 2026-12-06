@@ -2189,6 +2189,21 @@ pub(super) fn rewrite_statement_type_id(
                     // A source-local id can name a different carrier after linking.
                     rewrite_type_id(&mut check.ty, rewrites);
                 }
+                MirIntrinsic::ScaledContraction(contract) => {
+                    for ty in [
+                        &mut contract.peer,
+                        &mut contract.operand.weights,
+                        &mut contract.operand.scales,
+                        &mut contract.element,
+                    ]
+                    .into_iter()
+                    .chain(contract.operand.biases.as_mut())
+                    {
+                        let mut carried = radix_mir::MirType::semantic(*ty);
+                        rewrite_type_id(&mut carried, rewrites);
+                        *ty = carried.semantic_id();
+                    }
+                }
                 MirIntrinsic::ShapedCompare(compare) => {
                     rewrite_type_id(&mut compare.element, rewrites);
                 }

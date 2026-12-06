@@ -168,3 +168,86 @@ fn constant_text_symbols_keep_their_text_after_module_merge() {
     assert_eq!(target.resolve(pattern), "^a+$");
     assert_eq!(target.resolve(flags.expect("flags")), "im");
 }
+
+#[test]
+fn scaled_contraction_remaps_validated_type_ids_and_proof_symbols() {
+    use super::lower::rewrite_statement_type_id;
+    use radix_types::TypeId;
+    use radix_types::scaled_contraction::{
+        AxisSize, CountTerm, GroupWidth, ScaledContraction, ScaledEvidence, ScaledOperand,
+        ScaledOrientation,
+    };
+
+    let mut source = Interner::new();
+    let [rows, k, left, right] = ["Rows", "K", "Left", "Right"].map(|text| source.intern(text));
+    let mut target = Interner::new();
+    target.intern("unrelated-entry-symbol");
+    let target_right = target.intern("Right");
+    let target_left = target.intern("Left");
+    let [peer, weights, scales, element, output] = [0, 1, 2, 3, 4].map(TypeId);
+    let contract = ScaledContraction {
+        operand: ScaledOperand {
+            weights,
+            scales,
+            biases: Some(scales),
+        },
+        peer,
+        element,
+        orientation: ScaledOrientation::UntransposedRight,
+        evidence: ScaledEvidence {
+            rows: AxisSize::Parameter(rows),
+            contracted: AxisSize::Parameter(k),
+            groups: 2,
+            group_width: GroupWidth::Quotient(CountTerm {
+                coefficient: 3,
+                factors: vec![left, right],
+            }),
+        },
+    };
+    let mut statement = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(radix_mir::MirPlace::local(MirLocalId(4))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::ScaledContraction(Box::new(contract)),
+                args: [0, 1, 2, 3]
+                    .map(|id| {
+                        radix_mir::MirOperand::Place(radix_mir::MirPlace::local(MirLocalId(id)))
+                    })
+                    .to_vec(),
+                return_ty: MirType::semantic(output),
+            },
+        },
+        span: Span::default(),
+    };
+    let rewrites = [peer, weights, scales, element, output].map(|ty| (ty, TypeId(ty.0 + 10)));
+    rewrite_statement_type_id(&mut statement, &rewrites);
+    let MirStatementKind::RuntimeCall { call, .. } = &mut statement.kind else {
+        unreachable!()
+    };
+    remap_runtime_call_text_symbols(call, &source, &mut target);
+    let MirIntrinsic::ScaledContraction(contract) = &call.intrinsic else {
+        unreachable!()
+    };
+    assert!(contract.argument_types().eq([10, 11, 12, 12].map(TypeId)));
+    assert_eq!(contract.element, TypeId(13));
+    assert_eq!(call.return_ty.semantic_id(), TypeId(14));
+    assert_eq!(
+        contract.evidence.rows,
+        AxisSize::Parameter(target.intern("Rows"))
+    );
+    assert_eq!(
+        contract.evidence.contracted,
+        AxisSize::Parameter(target.intern("K"))
+    );
+    assert_eq!(
+        contract.evidence.group_width,
+        GroupWidth::Quotient(CountTerm {
+            coefficient: 3,
+            factors: vec![target_right, target_left]
+        })
+    );
+    assert_eq!(
+        call.args[3],
+        radix_mir::MirOperand::Place(radix_mir::MirPlace::local(MirLocalId(3)))
+    );
+}

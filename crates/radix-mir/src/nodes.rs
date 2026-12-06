@@ -1748,6 +1748,10 @@ pub enum MirIntrinsic {
     /// stage the carrier, both specialization paths carry it through unchanged,
     /// and intrinsic validation rejects any survivor by name.
     TensorPermute(MirTensorPermute),
+    /// Internal lazy block-scaled contraction, not an executable collection op.
+    /// Arguments retain the AIR order: peer, physical weights, scales, optional
+    /// biases. The destination is the contraction result, never a scaled buffer.
+    ScaledContraction(Box<radix_types::scaled_contraction::ScaledContraction>),
 }
 
 /// Checked target-to-source axis permutation carried by

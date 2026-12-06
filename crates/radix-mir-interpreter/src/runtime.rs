@@ -316,6 +316,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 &format!("intrinsic Atomic({})", op.spelling()),
             )),
             MirIntrinsic::Complex(op) => self.eval_complex(*op, &call.args, call.return_ty, span),
+            MirIntrinsic::ScaledContraction(_) => {
+                Err(RunnerError::not_yet(span, "intrinsic ScaledContraction"))
+            }
             MirIntrinsic::ShapedCompare(compare) => Err(RunnerError::not_yet(
                 span,
                 &format!("intrinsic ShapedCompare({})", compare.op.name()),

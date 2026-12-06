@@ -1881,6 +1881,7 @@ impl FunctionLower<'_, '_> {
             MirIntrinsic::Complex(op) => {
                 self.complex_op(destination, *op, call.return_ty, &call.args)
             }
+            MirIntrinsic::ScaledContraction(_) => Err(Decline::new("a block-scaled contraction")),
             MirIntrinsic::ShapedCompare(compare) => {
                 self.shaped_compare(destination, *compare, &call.args)
             }

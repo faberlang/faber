@@ -6,6 +6,8 @@
 //! (`SharedInputGemv`). Every other form is refused by name
 //! ([`LowerError::NotYet`]) and keeps its existing body:
 //!
+//! * a block-scaled contraction, refused by `gemv_operands` before
+//!   `gemv_spec` receives any ordinary bindings;
 //! * a run-time shaped product (its class is chosen per call, so a class list
 //!   needs a program for every class; the one-row, tiled and simdgroup
 //!   classes arrive with the matrix products);
@@ -91,6 +93,7 @@ pub fn gemv_operands(
     emission: &KernelEmission,
     plan: &CollectionKernelPlan,
 ) -> Result<GemvOperands, LowerError> {
+    crate::product_recipe::refuse_scaled_contraction(emission)?;
     let shape = |reason| LowerError::Shape {
         reason,
         class: crate::RefusalClass::Internal,

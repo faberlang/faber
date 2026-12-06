@@ -75,6 +75,8 @@ pub mod init_state;
 pub mod instant_precision;
 /// List-to-tensor admission, shape classification, and literal inspection.
 pub mod list_tensor_conversion;
+/// Lazy block-scaled contraction operand validation (internal; not source-visible).
+pub mod scaled_contraction;
 /// Lowering and rendering of tensor shape terms in the shared index arena.
 pub mod shape;
 /// Compatibility re-export for downstream callers of the former module path.

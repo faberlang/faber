@@ -500,6 +500,7 @@ pub fn intrinsic_name(intrinsic: &MirIntrinsic) -> String {
         MirIntrinsic::Gradient(op) => format!("gradient.{}", debug_snake(op)),
         MirIntrinsic::TypeCheck(_) => "type_check".to_owned(),
         MirIntrinsic::TensorShapeCheck(_) => "tensor_shape_check".to_owned(),
+        MirIntrinsic::ScaledContraction(_) => "scaled_contraction".to_owned(),
         MirIntrinsic::TensorShapeSize(_) => "tensor_shape_size".to_owned(),
         MirIntrinsic::TensorEdgePolicy(_) => "tensor_limes".to_owned(),
         MirIntrinsic::ThreadReduce(_) => "filum_sum".to_owned(),

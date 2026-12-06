@@ -13,6 +13,8 @@
 //! * a literal matrix times vector (`n == 1`, `m > 1`, `k > 1`) and the shared-input
 //!   GEMV, which [`crate::gemv_recipe`] takes (a run-time shaped `[M, K] * [K]`
 //!   product lowers here through [`crate::product`]'s direct GEMV classes);
+//! * a block-scaled contraction, identified before `product_spec` sees any
+//!   ordinary bindings (including the runtime GEMV route);
 //! * a batched product with a resident transposed right operand;
 //! * an operand layout other than `f32` and `bf16`, a product whose operands
 //!   are windows of larger buffers, a launch with windowed outputs, and a
@@ -58,6 +60,23 @@ pub struct OperandRanks {
 
 fn not_yet(recipe: &'static str) -> LowerError {
     LowerError::NotYet { recipe }
+}
+
+/// The scaled contraction's MIR call owns the complete lazy operand payload.
+/// Until a fused consumer exists, do not resolve it to ordinary weight bindings.
+pub(crate) fn refuse_scaled_contraction(emission: &KernelEmission) -> Result<(), LowerError> {
+    for block in &emission.function.blocks {
+        if block.statements.iter().any(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(call.intrinsic, MirIntrinsic::ScaledContraction(_))
+            )
+        }) {
+            return Err(not_yet("a block-scaled contraction"));
+        }
+    }
+    Ok(())
 }
 
 /// Where a value lives: a temp (a whole-function body writes a call into a temp and moves it on)
@@ -132,6 +151,7 @@ pub fn product_operands(
     emission: &KernelEmission,
     plan: &CollectionKernelPlan,
 ) -> Result<ProductOperands, LowerError> {
+    refuse_scaled_contraction(emission)?;
     let shape = |reason| LowerError::Shape {
         reason,
         class: crate::RefusalClass::Internal,

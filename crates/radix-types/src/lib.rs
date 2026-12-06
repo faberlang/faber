@@ -64,6 +64,8 @@ pub mod ordering;
 pub mod policy_inference;
 /// Static source-identified record leaf selection and typed projection contracts.
 pub mod record_projection;
+/// Typed block-scaling evidence shared by semantic analysis and contraction IR.
+pub mod scaled_contraction;
 mod schema;
 mod schema_subset;
 /// Internal reference contract for fused shaped comparisons.

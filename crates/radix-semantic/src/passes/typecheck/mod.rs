@@ -2161,3 +2161,7 @@ mod decimal_abs_store_test;
 
 #[cfg(test)]
 mod never_channel_test;
+
+#[cfg(test)]
+#[path = "scaled_contraction_test.rs"]
+mod scaled_contraction_test;

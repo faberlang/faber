@@ -700,6 +700,22 @@ impl RangeFlow {
     }
 }
 
+/// Dominating size-parameter product equalities prove group divisibility: a
+/// recorded `k == g * quotient` yields `quotient` (see `scaled_contraction`).
+impl crate::scaled_contraction::GroupFacts for RangeFlow {
+    fn proves_multiple_of(&self, k: &CountTerm, g: &CountTerm) -> Option<CountTerm> {
+        self.now.equal_counts.iter().find_map(|(left, right)| {
+            if left == k {
+                crate::scaled_contraction::quotient_of(right, g)
+            } else if right == k {
+                crate::scaled_contraction::quotient_of(left, g)
+            } else {
+                None
+            }
+        })
+    }
+}
+
 /// Keep symmetric count facts in a stable orientation without relying on symbol ordering traits.
 fn canonical_counts(left: CountTerm, right: CountTerm) -> (CountTerm, CountTerm) {
     let order = left.coefficient.cmp(&right.coefficient).then_with(|| {

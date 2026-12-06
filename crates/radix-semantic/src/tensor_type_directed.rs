@@ -105,15 +105,7 @@ pub fn is_tensor_type(ty: TypeId, types: &TypeTable) -> bool {
     matches!(normalized_type(ty, types), Type::Tensor(_, _))
 }
 
-/// A normalized product of literal extents and declared size parameters.
-/// Parameter identities belong to the type table's interner and are sorted by symbol.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct CountTerm {
-    /// Product of literal axes; one for a rank-zero or all-symbolic shape.
-    pub coefficient: u64,
-    /// Declared size parameters, including repeated factors.
-    pub factors: Vec<radix_lexer::Symbol>,
-}
+pub use radix_types::scaled_contraction::CountTerm;
 
 /// Build a count term from a scalar or tuple shape, without assuming unknown extents.
 ///
