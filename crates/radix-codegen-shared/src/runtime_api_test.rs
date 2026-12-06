@@ -616,8 +616,8 @@ fn the_go_exact_rows_spell_as_the_flat_rt_names() {
         .iter()
         .filter(|row| row.ns == Namespace::Exact && row.targets.contains(&Target::HirGo))
         .collect();
-    // 39 functions and the `ExactX` carrier type.
-    assert_eq!(go_rows.len(), 40);
+    // 40 functions and the `ExactX` carrier type.
+    assert_eq!(go_rows.len(), 41);
     assert_eq!(
         go_rows
             .iter()
@@ -629,6 +629,7 @@ fn the_go_exact_rows_spell_as_the_flat_rt_names() {
     for (row, spelled) in [
         (&EXACT_ADD, "rt.ExactAdd"),
         (&EXACT_MUL, "rt.ExactMul"),
+        (&EXACT_MUL_REM, "rt.ExactMulRem"),
         (&EXACT_MOD, "rt.ExactMod"),
         (&EXACT_DIV, "rt.ExactDiv"),
         (&EXACT_DIV_M, "rt.ExactDivM"),

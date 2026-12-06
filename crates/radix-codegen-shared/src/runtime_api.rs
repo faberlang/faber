@@ -211,6 +211,8 @@ pub const EXACT_FIT: RuntimeItem = exact_row("fit", RuntimeKind::Fn);
 pub const EXACT_INT: RuntimeItem = exact_row("int", RuntimeKind::Fn);
 /// `exact.mul`: Exact integer intermediate multiplication entry, not a destination-width store.
 pub const EXACT_MUL: RuntimeItem = exact_row_for("mul", RuntimeKind::Fn, EXACT_RUST_GO_TS);
+/// Go floor remainder of a proven signed i64 product.
+pub const EXACT_MUL_REM: RuntimeItem = exact_row_for("mul_rem", RuntimeKind::Fn, EXACT_GO);
 /// Checked `i128` multiplication for proven wide intermediates.
 pub const EXACT_MUL_WIDE: RuntimeItem = exact_row("mul_wide", RuntimeKind::Fn);
 /// `exact.pow`: Exact integer intermediate exponentiation entry, not a destination-width store.
@@ -1564,6 +1566,7 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_FIT,
     EXACT_INT,
     EXACT_MUL,
+    EXACT_MUL_REM,
     EXACT_MUL_WIDE,
     EXACT_POW,
     EXACT_REM,
