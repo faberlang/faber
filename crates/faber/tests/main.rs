@@ -87,6 +87,7 @@ mod runtime_rowops_source;
 mod runtime_size_witness_test;
 mod rust_self_output_lane_test;
 mod shell_cli_test;
+mod sigpipe_test;
 mod target_gate_message_test;
 #[cfg(feature = "mir-wgsl")]
 mod tensor_lift_jit_test;
