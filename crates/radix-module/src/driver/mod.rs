@@ -4575,6 +4575,11 @@ mod scaled_cross_entropy_ad_test;
 
 #[cfg(test)]
 #[cfg(feature = "device")]
+#[path = "distill_backward_ad_test.rs"]
+mod distill_backward_ad_test;
+
+#[cfg(test)]
+#[cfg(feature = "device")]
 #[path = "gt19_ad_acceptance_test.rs"]
 mod gt19_ad_acceptance_tests;
 
