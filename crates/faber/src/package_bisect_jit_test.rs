@@ -2,28 +2,30 @@
 
 use super::*;
 
+// This module ships in the public tree, where `corpus/behavior` is private, so the
+// cases it runs are the crate-local copies under `tests/fixtures/list-bisect-jit/`.
 #[test]
 fn list_bisect_executes_both_bounds_on_clif() {
     const CHILD: &str = "FABER_BISECT_JIT_CHILD";
     let cases = [
         (
             "en",
-            include_str!("../../../corpus/behavior/list-bisect-default-en/main.fab"),
+            include_str!("../tests/fixtures/list-bisect-jit/default-en/main.fab"),
             "1\n0\n4\n0\n",
         ),
         (
             "en",
-            include_str!("../../../corpus/behavior/list-bisect-position-en/main.fab"),
+            include_str!("../tests/fixtures/list-bisect-jit/position-en/main.fab"),
             "1\n3\n0\n4\n0\n4\n1\nnone\n1\n0\n0\n",
         ),
         (
             "en",
-            include_str!("../../../corpus/behavior/list-bisect-float-order-en/main.fab"),
+            include_str!("../tests/fixtures/list-bisect-jit/float-order-en/main.fab"),
             "1\n2\n2\n3\n4\n5\n1\n3\n",
         ),
         (
             "la",
-            include_str!("../../../corpus/behavior/list-bisect-position-la/main.fab"),
+            include_str!("../tests/fixtures/list-bisect-jit/position-la/main.fab"),
             "1\n3\n0\n4\n1\nnihil\n1\n0\n0\n",
         ),
     ];

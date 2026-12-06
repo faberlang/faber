@@ -1,0 +1,28 @@
++++ toml
+locale = "la"
+
++++ faber
+incipit {
+    sit lista<numerus> xs ← [10, 20, 20, 30]
+    nota xs.biseca(20)
+    nota xs.biseca<via superior>(20)
+    nota xs.biseca(5)
+    nota xs.biseca(35)
+    nota xs.positio(numerus v ∴ v ≻ 10)
+    nota xs.positio(numerus v ∴ v ≻ 99)
+    nota xs.positio(numerus v ∴ v ≡ 20)
+    sit lista<numerus> vacua ← []
+    nota vacua.biseca(20)
+    nota vacua.biseca<via superior>(20)
+}
+
++++ text stdout
+1
+3
+0
+4
+1
+nihil
+1
+0
+0

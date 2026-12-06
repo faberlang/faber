@@ -1012,8 +1012,12 @@ term = \"axis\"\n+++ faber\nmain {\n}\n";
 
 #[test]
 fn target_specific_oracle_scopes_complex_flatten_refusal() {
+    // This module ships in the public tree, where `corpus/behavior` is private, so
+    // the cases it loads are the crate-local copies under `tests/fixtures/corpus-runner/`.
+    // The flatten sample keeps the clif-only refusal oracle this test scopes; the corpus
+    // case it came from is an accepting case since the bridge learned the flatten.
     let source = include_str!(
-        "../../../../corpus/behavior/complex/reject-tensor-narrow-flatten-clif/main.fab"
+        "../../tests/fixtures/corpus-runner/target-scoped-clif-flatten-refusal/main.fab"
     );
     let clif = load_source(source, "clif-jit").expect("clif case loads");
     let expected = clif.expect.as_ref().expect("clif oracle");
@@ -1051,7 +1055,7 @@ fn target_specific_oracle_scopes_complex_flatten_refusal() {
 #[test]
 fn output_read_refusal_oracle_is_specific_to_clif_jit() {
     let source = include_str!(
-        "../../../../corpus/behavior/kernel-launch/reading-a-whole-tensor-output-parameter-is-refused/main.fab"
+        "../../tests/fixtures/corpus-runner/reading-a-whole-tensor-output-parameter-is-refused/main.fab"
     );
     let clif = load_source(source, "clif-jit").expect("clif case loads");
     let expected = clif.expect.as_ref().expect("clif oracle");

@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    let list<int> xs ← [10, 20, 20, 30]
+    print xs.bisect(20)
+    print xs.bisect<via upper>(20)
+    print xs.bisect<via upper>(5)
+    print xs.bisect<via upper>(35)
+    print xs.bisect(5)
+    print xs.bisect(35)
+    print xs.position(int v ∴ v ≻ 10)
+    print xs.position(int v ∴ v ≻ 99)
+    print xs.position(int v ∴ v ≡ 20)
+    let list<int> empty ← []
+    print empty.bisect(20)
+    print empty.bisect<via upper>(20)
+}
+
++++ text stdout
+1
+3
+0
+4
+0
+4
+1
+none
+1
+0
+0
