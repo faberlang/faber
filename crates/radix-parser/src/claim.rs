@@ -189,6 +189,9 @@ impl Visitor for ExpressionBlockTrivia<'_> {
 
     /// Expression-owned fac closures have continuation carriers outside a statement callback.
     fn visit_expr(&mut self, expr: &radix_syntax::Expr) {
+        if let radix_syntax::ExprKind::Read(read) = &expr.kind {
+            claim_trivia(&read.line_leading_trivia, self.claimed);
+        }
         if let radix_syntax::ExprKind::Closure(closure) = &expr.kind
             && let radix_syntax::ClosureBody::Do(fac) = &closure.body
         {

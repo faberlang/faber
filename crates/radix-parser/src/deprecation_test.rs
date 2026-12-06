@@ -439,6 +439,22 @@ fn hyginus_sunsets_output_statements_read_line_binding_markers_and_kernel_annota
         );
     }
 
+    let paired_hyginus = parse_in("sit _ x ← lege lineam", Edition::Hyginus);
+    assert!(
+        paired_hyginus.errors.is_empty(),
+        "{:?}",
+        paired_hyginus.errors
+    );
+    let program = paired_hyginus.program.as_ref().expect("program");
+    assert_eq!(program.statements.len(), 2);
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected variable");
+    };
+    assert!(
+        matches!(var.init.as_deref().map(|e| &e.kind), Some(ExprKind::Read(read)) if !read.is_line)
+    );
+    assert!(matches!(program.statements[1].kind, StmtKind::Expr(_)));
+
     // 3. `binding_marker_moved_to_value` recognizer: fires in Balbus, purged in Hyginus.
     let marker_balbus = parse_in(
         "incipit {\n    varia copy numerus x ← 1\n}\n",

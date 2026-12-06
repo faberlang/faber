@@ -5998,6 +5998,7 @@ impl Parser {
         let TokenKind::Ident(symbol) = self.peek().kind else {
             return Err(self.expected_expression_error(DiagnosticId::ExpectedReadLineExpression));
         };
+        let mut line_leading_trivia = Vec::new();
         let line = if self.eat_keyword_ident(TokenKind::Lineam) {
             true
         } else if self.eat_keyword_ident(TokenKind::Lege) {
@@ -6005,7 +6006,17 @@ impl Parser {
             // one line read, bare `lege` reads all remaining input. Dropping
             // the suffix made `lege lineam` parse as a bare `lege` whose
             // first read claimed all of stdin.
-            self.eat_keyword_ident(TokenKind::Lineam)
+            if self.options.edition < radix_diagnostics::Edition::Hyginus
+                && self.check_keyword_ident(TokenKind::Lineam)
+            {
+                if let Some(comment) = self.parse_inline_comment() {
+                    line_leading_trivia.push(radix_syntax::Trivia::CommentLine(comment));
+                }
+                line_leading_trivia.extend(self.parse_leading_trivia());
+                self.eat_keyword_ident(TokenKind::Lineam)
+            } else {
+                false
+            }
         } else {
             return Err(ParseError::from_id(
                 DiagnosticId::LegeLineam,
@@ -6026,6 +6037,7 @@ impl Parser {
             kind: ExprKind::Read(ReadExpr {
                 symbol,
                 is_line: line,
+                line_leading_trivia,
                 span,
             }),
             span,
