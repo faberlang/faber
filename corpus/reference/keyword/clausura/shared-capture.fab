@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "function"
 canonical = false
 summary = "A capturing closure shares enclosing bindings by reference; bounded buffers cannot be captured and must be passed as parameters."
-syntax = "(<params>) capture → <type> ∴ <expression>"
+syntax = "fn (<params>) capture → <type> ∴ <expression>"
 aliases = ["shared capture", "capture by reference"]
 related = ["clausura", "∴"]
 locale = "en"
@@ -17,7 +17,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • By reference — an unmarked closure does not copy what it captures; a
+#   • By reference — a capturing closure does not copy what it captures; a
 #     captured name IS the enclosing binding, so a later outer write is
 #     visible inside the closure. Bounded buffers are the exception: pass
 #     them as closure parameters rather than capturing them (SEM067).
@@ -41,25 +41,25 @@ locale = "en"
 
 fn counter() → () capture → int {
     mut int c ← 0
-    return () capture → int ∴ do {
+    return fn () capture → int {
         c ← c + 1
         return c
     }
 }
 
 fn adder(int k) → (int) capture → int {
-    return int x capture → int ∴ x + k
+    return fn (int x) capture → int ∴ x + k
 }
 
 main {
     # An outer write after capture is visible inside.
     mut int n ← 1
-    let () capture → int peek ← () capture → int ∴ n
+    let () capture → int peek ← fn () capture → int ∴ n
     n ← 5
     print peek()
 
     # A closure write is visible outside.
-    let () capture → void bump ← () capture → void ∴ do {
+    let () capture → void bump ← fn () capture → void {
         n ← n + 1
     }
     bump()
@@ -76,7 +76,7 @@ main {
     mut list<() capture → int> fs ← empty
 
     for exclusive 3 let i {
-        fs.append(() capture → int ∴ i * 10)
+        fs.append(fn () capture → int ∴ i * 10)
     }
 
     for from fs let f {

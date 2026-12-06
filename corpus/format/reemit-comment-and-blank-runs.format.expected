@@ -14,12 +14,14 @@ fn compute(int x) → int {
     # comment between statements
 
     # a second comment after a gap
-    let (int) capture → int bump ← int n capture → int ∴ do {
-        # comment inside the closure
+    let (int) capture → int bump ← fn (int n) capture → int {
+        do {
+            # comment inside the closure
 
 
 
-        return n + y
+            return n + y
+        }
     }
     return bump(x)
     # trailing comment before the brace

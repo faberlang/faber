@@ -276,6 +276,7 @@ pub(super) fn expr_mark(v: HirExprMark) -> Sexp {
         HirExprMark::InferredConstructor(id) => ("inferred-ctor", id),
         HirExprMark::FieldConversionAssign(id) => ("field-conv-assign", id),
         HirExprMark::FieldEquals(id) => ("field-equals", id),
+        HirExprMark::ClosureThen(id) => ("closure-then", id),
     };
     node("mark", [Sexp::Symbol(kind.into()), hir_id(id)])
 }
@@ -297,6 +298,7 @@ pub(super) fn read_expr_mark(v: &Sexp) -> Result<HirExprMark, HirArtifactError> 
         "inferred-ctor" => HirExprMark::InferredConstructor(id),
         "field-conv-assign" => HirExprMark::FieldConversionAssign(id),
         "field-equals" => HirExprMark::FieldEquals(id),
+        "closure-then" => HirExprMark::ClosureThen(id),
         _ => return Err(invalid("unknown mark kind")),
     })
 }

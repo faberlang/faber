@@ -25,12 +25,6 @@ pub(super) struct SiSpec<'a> {
     pub(super) else_block: Option<&'a HirBlock>,
 }
 
-/// Whether an emitted type is one bare identifier, with no generic arguments,
-/// reference prefix, union or other compound syntax.
-fn is_bare_type_identifier(rendered: &str) -> bool {
-    !rendered.is_empty() && rendered.chars().all(|c| c.is_alphanumeric() || c == '_')
-}
-
 /// Borrowed payload of a `Clausura` closure expression.
 #[derive(Clone, Copy)]
 pub(super) struct ClausuraSpec<'a> {
@@ -434,17 +428,9 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        // Compact block bodies require `fac`, which adds a break target.
-        // Preserve a plain lexical body via the live keyword grammar.
-        let lexical_body =
-            matches!(&spec.body.kind, HirExpressionKind::Block(block) if block.breakable.is_none());
-        if lexical_body {
-            writer.write(env.surface.keyword(TokenKind::Clausura));
-            if !spec.params.is_empty() {
-                writer.write(" ");
-            }
-        }
-        self.write_clausura_params(spec.params, lexical_body, env, writer);
+        writer.write(env.surface.keyword(TokenKind::Functio));
+        writer.write(" ");
+        self.write_clausura_params(spec.params, env, writer);
         let (is_readonly, is_capturing, is_pure, is_static) =
             spec.expr.ty.map_or((false, false, false, false), |ty| {
                 match self.types.get(ty) {
@@ -483,15 +469,53 @@ impl crate::FaberCodegen<'_> {
             let rendered = self.render_type_at(&site, err, env.names, env.surface);
             writer.write(&rendered);
         }
-        writer.write(if lexical_body { " " } else { " ∴ " });
-        self.write_expr_env(spec.body, env, writer);
+        match &spec.body.kind {
+            HirExpressionKind::Block(block)
+                if self
+                    .presentation
+                    .expr_surface
+                    .has_flag(spec.expr.id, ExprWitnessFlags::CLOSURE_THEN) =>
+            {
+                writer.write(" ");
+                writer.write(env.surface.keyword(TokenKind::Ergo));
+                if block
+                    .statements
+                    .first()
+                    .is_some_and(|stmt| self.presentation.trivia.for_hir(stmt.id).is_some())
+                {
+                    writer.newline();
+                } else {
+                    writer.write(" ");
+                }
+                let start = writer.as_str().len();
+                self.write_stmts(&block.statements, env.names, env.surface, writer);
+                if writer.as_str().len() > start {
+                    writer.strip_final_newline();
+                }
+            }
+            HirExpressionKind::Block(block) if block.breakable.is_none() => {
+                writer.write(" ");
+                self.write_expr_env(spec.body, env, writer);
+            }
+            HirExpressionKind::Block(_) | HirExpressionKind::Handled { .. } => {
+                writer.writeln(" {");
+                writer.indented(|writer| {
+                    self.write_expr_env(spec.body, env, writer);
+                    writer.writeln("");
+                });
+                writer.write("}");
+            }
+            _ => {
+                writer.write(" ∴ ");
+                self.write_expr_env(spec.body, env, writer);
+            }
+        }
     }
 
-    /// Emit closure parameter signatures, parenthesizing compact multi-param or union forms.
+    /// Emit the required parenthesized closure parameter signature.
     fn write_clausura_params<S: KeywordSurface>(
         &self,
         params: &[HirParam],
-        lexical_body: bool,
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
@@ -508,17 +532,7 @@ impl crate::FaberCodegen<'_> {
                 self.render_type_at(&site, param.ty, env.names, env.surface)
             })
             .collect();
-        // WHY: the parser's compact-closure lookahead cannot distinguish an
-        // unparenthesized compound annotation (a union, or a generic such as
-        // `list<int, [4]>` whose `<` reads as the retired ASCII comparison)
-        // from the enclosing argument expression.
-        let compound_typed = rendered_params
-            .iter()
-            .any(|ty| !is_bare_type_identifier(ty));
-        let parenthesized = !lexical_body && (params.len() != 1 || compound_typed);
-        if parenthesized {
-            writer.write("(");
-        }
+        writer.write("(");
         for (idx, (param, rendered)) in params.iter().zip(&rendered_params).enumerate() {
             if idx > 0 {
                 writer.write(", ");
@@ -534,9 +548,7 @@ impl crate::FaberCodegen<'_> {
                 self.write_expr_env(default, env, writer);
             }
         }
-        if parenthesized {
-            writer.write(")");
-        }
+        writer.write(")");
     }
 
     /// Emit an output statement expression (`nota`/`vide`/`mone`).

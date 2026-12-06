@@ -111,6 +111,7 @@ fn expr_mark_tag(kind: HirExprMarkKind) -> u8 {
         HirExprMarkKind::InferredConstructor => 7,
         HirExprMarkKind::FieldConversionAssign => 8,
         HirExprMarkKind::FieldEquals => 9,
+        HirExprMarkKind::ClosureThen => 10,
     }
 }
 

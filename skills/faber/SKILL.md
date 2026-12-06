@@ -348,7 +348,7 @@ main {
     let list<int, [0 … 3]> pair ← [1, 2]
     print pair
     let list<int ∪ none> xs ← [null, 7]
-    let int ∪ none seven ← xs.find((int ∪ none x) → bool ∴ x ≢ null)
+    let int ∪ none seven ← xs.find(fn (int ∪ none x) → bool ∴ x ≢ null)
     print seven
     mut list<int> joined ← [1, 2]
     let list<int> tail ← [3, 4, 5]
@@ -636,7 +636,7 @@ locale pack.
 - No `Type?`; nullability is `T ∪ none` (en) / `T ∪ nihil` (la); the null value is `null` / `nulla`; optional declaration slots are `optional` (la `sponte`) after the name.
 - `unknown` (la `ignotum`) is the unknown/escape type, not nullability.
 - Empty collections need an explicit type: `let list<int> xs ← empty` (la `vacua`); `let _ xs ← empty` is `E1339`, an untyped `[]` is `E1371`, and a hole element (`let list<_> xs ← []`) is `E1328` — all rejected during checking.
-- Bodies use `{ … }`, `then` (la `ergo`) for one statement, or `∴ expr` for a valued return. This applies to control-flow arms and named callables; reduce, sort and scan allow blocks or `∴ expr`. A void return is `then return` (la `ergo redde`).
+- Bodies use `{ … }`, `then` (la `ergo`) for one statement, or `∴ expr` for a valued return. This applies to control-flow arms, named callables and anonymous functions; reduce, sort and scan allow blocks or `∴ expr`. A void return is `then return` (la `ergo redde`).
 - Flat `norma:*` imports use English module names (`norma:fs`).
 - Native routes are `call 'mod:op' (args) ↦ T` (la `ad`), never an annotation; library source (Norma and the sibling libraries) uses none of them.
 - Every `class` field needs `let`/`mut`/`const` (la `sit`/`varia`/`fixum`): `let T x` and `mut T x` are per-instance, `const T X = e` is the type-level compile-time constant (`static` is refused); a module constant is `const T X = e`.

@@ -38,7 +38,7 @@ main {
         let (int) capture → int bump ← int n capture → int ∴ n + x
         x ← x + 1
         print bump(10)
-        let () capture → int step ← () capture → int ∴ do {
+        let () capture → int step ← fn () capture → int {
             x ← x + 10
             return x
         }

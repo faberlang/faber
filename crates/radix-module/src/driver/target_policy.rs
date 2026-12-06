@@ -331,7 +331,7 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
         }
         ExprKind::Closure(clausura) => match &clausura.body {
             ClosureBody::Expr(expr) => scan_rust_expr(expr, file, diagnostics),
-            ClosureBody::Block(block) => scan_rust_block(block, file, diagnostics),
+            ClosureBody::Block(block) | ClosureBody::Then(block) => scan_rust_block(block, file, diagnostics),
             ClosureBody::Do(stmt) => {
                 scan_rust_block(&stmt.body, file, diagnostics);
                 if let Some(catch) = &stmt.catch {

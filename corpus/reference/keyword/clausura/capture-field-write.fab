@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "function"
 canonical = false
 summary = "A closure that writes a field of a captured genus value mutates the enclosing binding, because capture is by reference."
-syntax = "<closure> ∴ do { <captured>.<field> ← … }"
+syntax = "fn () capture → int { <captured>.<field> ← … }"
 aliases = ["capture field write", "closure mutates captured value"]
 related = ["clausura", "genus", "∴"]
 locale = "en"
@@ -48,7 +48,7 @@ class Counter {
 
 main {
     mut Counter c ← Counter { n = 0 }
-    let () capture → int bump ← () capture → int ∴ do {
+    let () capture → int bump ← fn () capture → int {
         c.n ← c.n + 1
         return c.n
     }

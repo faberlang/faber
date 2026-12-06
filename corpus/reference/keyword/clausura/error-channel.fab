@@ -5,8 +5,8 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_param", "clausura_params", "clausura_joint", "return_clause", "alternate_exit_clause", "fac_block", "fac_stmt", "cape_clause", "si_stmt", "iace_stmt", "iace_expr", "expression", "additive_expr", "multiplicative_expr", "comparison", "equality", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
 category = "function"
 canonical = false
-summary = "A closure may declare its own error channel: (params) → T ⇥ E ∴ …; the call site must handle the channel."
-syntax = "(<params>) → <type> ⇥ <error-type> ∴ <body>"
+summary = "A closure may declare its own error channel: fn (params) → T ⇥ E { … }; the call site must handle the channel."
+syntax = "fn (<params>) → <type> ⇥ <error-type> { <body> }"
 aliases = ["error-channel closure"]
 related = ["clausura", "⇥", "fac", "cape", "iace"]
 locale = "en"
@@ -19,8 +19,8 @@ locale = "en"
 # What this teaches:
 #   • Own channel — `⇥ string` after the return clause gives the closure its
 #     own recoverable error channel; the body throws into it with `throw`
-#   • Block bodies need the return clause — a `do { }` body with `return`
-#     requires `→ int`; the single-expression `∴` form can infer instead
+#   • The normal result can be declared with `→ int`; the error channel
+#     follows it as `⇥ string`
 #   • Fail-closed call sites — invoking a failable closure outside a
 #     `do { } catch { }` handler is rejected (failable_call_requires_handler)
 #
@@ -28,7 +28,7 @@ locale = "en"
 #   • calling the closure without a handler — the channel is part of the
 #     closure type, so every call must be recoverable
 #   • `throw` in expression position — `∴ throw …` is not an expression;
-#     throw is a statement inside the `do { }` body
+#     throw is a statement inside the lexical body
 #
 # See also: clausura, ⇥, fac, cape, iace
 # =============================================================================
@@ -36,13 +36,13 @@ locale = "en"
 # clausura — error-channel declaration and both exit paths
 #
 # GRAMMAR:
-#   closureExpr :← params '→' type '⇥' errorType '∴' do-block
+#   closureExpr :← 'fn' '(' params ')' '→' type '⇥' errorType block
 #
 # EXPECTED OUTPUT:
 #   error-channel.expected — the thrown payload and the happy-path value.
 
 main {
-    let (int) → int ⇥ string guard ← int x → int ⇥ string ∴ do {
+    let (int) → int ⇥ string guard ← fn (int x) → int ⇥ string {
         if x ≻ 3 {
             throw "too big"
         }

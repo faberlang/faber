@@ -3,14 +3,20 @@ locale = "en"
 
 +++ faber
 fn run() → int {
-    let () → int a ← () → int ∴ do all {
-        return 1
+    let () → int a ← fn () → int {
+        do all {
+            return 1
+        }
     }
-    let () → int b ← () → int ∴ do batch {
-        return 2
+    let () → int b ← fn () → int {
+        do batch {
+            return 2
+        }
     }
-    let () → int c ← () → int ∴ do eligible {
-        return 3
+    let () → int c ← fn () → int {
+        do eligible {
+            return 3
+        }
     }
     return a() + b() + c()
 }

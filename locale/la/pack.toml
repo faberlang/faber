@@ -8186,3 +8186,7 @@ help = "in iteratione utere `lane` aut `group`"
 [diagnostics.E1860]
 message = "executio collectionis ordinatae nondum sustinetur"
 help = "utere `lane` aut praeceptum remove donec executio ordinata sustineatur"
+
+[diagnostics.E1861]
+message = "Involucrum ∴ fac clausurae abolitum est"
+help = "Utere corpore directo, aut pone {do} intra corpus ut effectus serventur."

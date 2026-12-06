@@ -2558,6 +2558,8 @@ pub enum ClosureBody {
     Expr(Box<Expr>),
     /// Ordinary braced closure body.
     Block(BlockStmt),
+    /// Single statement introduced by `then`.
+    Then(BlockStmt),
     /// Scoped `fac` body with its own modifier and optional control clauses.
     Do(DoStmt),
 }

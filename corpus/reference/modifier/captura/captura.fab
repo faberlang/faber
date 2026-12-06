@@ -26,7 +26,7 @@ functio applica((numerus) captura → numerus f, numerus v) → numerus {
 
 incipit {
     sit numerus basis ← 10
-    sit (numerus) captura → numerus f ← (numerus x) captura → numerus ∴ x + basis
+    sit (numerus) captura → numerus f ← functio (numerus x) captura → numerus ∴ x + basis
     scribe f(32)
     scribe applica(f, 9)
     scribe applica(adde_unum, 9)

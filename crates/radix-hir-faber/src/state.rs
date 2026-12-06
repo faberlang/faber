@@ -93,6 +93,8 @@ impl ExprWitnessFlags {
     pub(crate) const FIELD_CONVERSION_ASSIGN: Self = Self(1 << 8);
     /// Construction field authored with `=`.
     pub(crate) const FIELD_EQUALS: Self = Self(1 << 9);
+    /// Closure authored with a single `then` statement.
+    pub(crate) const CLOSURE_THEN: Self = Self(1 << 10);
 
     /// Record a flag bit in this mask.
     pub(crate) fn insert(&mut self, flag: Self) {
@@ -277,6 +279,7 @@ impl PresentationIndex {
                     (id, ExprWitnessFlags::INFERRED_CONSTRUCTOR)
                 }
                 HirExprMark::FieldEquals(id) => (id, ExprWitnessFlags::FIELD_EQUALS),
+                HirExprMark::ClosureThen(id) => (id, ExprWitnessFlags::CLOSURE_THEN),
                 HirExprMark::FieldConversionAssign(id) => {
                     (id, ExprWitnessFlags::FIELD_CONVERSION_ASSIGN)
                 }

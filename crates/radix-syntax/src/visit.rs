@@ -717,7 +717,7 @@ fn walk_clausura_expr<V: Visitor>(visitor: &mut V, closure: &ClosureExpr) {
     }
     match &closure.body {
         ClosureBody::Expr(e) => visitor.visit_expr(e),
-        ClosureBody::Block(b) => visitor.visit_block(b),
+        ClosureBody::Block(b) | ClosureBody::Then(b) => visitor.visit_block(b),
         ClosureBody::Do(fac) => walk_fac_stmt(visitor, fac),
     }
 }

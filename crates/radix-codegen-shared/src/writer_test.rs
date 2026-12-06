@@ -42,3 +42,16 @@ fn scoped_indentation_restores_outer_depth() {
         "root\n    child\n        grandchild\n    sibling\nroot-again\n"
     );
 }
+
+#[test]
+fn strip_final_newline_keeps_writer_line_state() {
+    let mut writer = CodeWriter::new();
+    writer.indented(|writer| {
+        writer.writeln("return 1");
+        writer.strip_final_newline();
+        writer.write(", next");
+        writer.newline();
+        writer.write("end");
+    });
+    assert_eq!(writer.finish(), "    return 1, next\n    end");
+}

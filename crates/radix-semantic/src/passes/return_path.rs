@@ -1,7 +1,7 @@
 //! Structural return-path checking for value-returning HIR bodies.
 //!
 //! Owns fallthrough diagnostics for named functions, struct methods, and
-//! explicitly typed statement-bodied closures. Return operand typing belongs to
+//! statement-bodied closures. Return operand typing belongs to
 //! `typecheck`; match admission and coverage diagnostics belong to `exhaustive`.
 //! This is a recursive HIR classification, not construction or validation of the
 //! execution-shaped control-flow graph in `radix-mir-lower`.
@@ -23,7 +23,8 @@
 //!
 //! Generators, absent function bodies or result types, and primitive
 //! `vacuum`/`nihil` results have no obligation checked here. Expression-bodied
-//! closures and closures without an explicit result type remain with typecheck.
+//! closures remain with typecheck. For statement bodies the callable type
+//! retains the inferred result even when the surrounding store widens it.
 //! Findings accumulate as `ReturnAbsent` errors without rewriting HIR or marking
 //! it validated. The coordinator retains earlier diagnostics and continues with
 //! `live_tuus_cursor_escape`; only the complete analysis decides module success.
@@ -170,7 +171,7 @@ impl ReturnPathChecker<'_> {
     }
 }
 
-/// Find explicitly typed statement-bodied closures without pruning nested ones.
+/// Find statement-bodied closures without pruning nested ones.
 struct ClosureReturnPathVisitor<'a> {
     /// Same arena used for named-body checking; no closure inference occurs here.
     types: &'a TypeTable,
@@ -213,13 +214,19 @@ impl HirVisitor for ClosureReturnPathVisitor<'_> {
         self.policy_domains.pop();
     }
 
-    /// Check explicitly typed block-like closures and carried-state reductions,
+    /// Check statement-bodied closures and carried-state reductions,
     /// descending in every case so nested bodies are checked independently.
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Closure(_, ret, _, body) => {
-                if let Some(ret_ty) = ret
-                    && !is_unit_return(*ret_ty, self.types)
+                let result = (*ret).or_else(|| {
+                    expr.ty.and_then(|ty| match self.types.get(ty) {
+                        crate::Type::Func(sig) => Some(sig.ret),
+                        _ => None,
+                    })
+                });
+                if let Some(ret_ty) = result
+                    && !is_unit_return(ret_ty, self.types)
                     && is_statement_bodied_closure(body)
                 {
                     let domains = self.merged_policy_domains();

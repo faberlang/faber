@@ -2870,16 +2870,23 @@ impl Lowerer<'_> {
         self.body_frames.push(super::BodyFrame::Closure);
         let body = match &closure.body {
             radix_syntax::ClosureBody::Expr(expr) => lower_expr(self, expr),
-            radix_syntax::ClosureBody::Block(block) => HirExpression {
-                id: self.next_hir_id(),
-                kind: HirExpressionKind::Block(self.lower_block(block)),
-                ty: None,
-                span: block.span,
-            },
+            radix_syntax::ClosureBody::Block(block) | radix_syntax::ClosureBody::Then(block) => {
+                HirExpression {
+                    id: self.next_hir_id(),
+                    kind: HirExpressionKind::Block(self.lower_block(block)),
+                    ty: None,
+                    span: block.span,
+                }
+            }
             radix_syntax::ClosureBody::Do(stmt) => self.lower_fac_expr(stmt),
         };
         self.body_frames.pop();
         self.pop_scope();
+        if matches!(closure.body, radix_syntax::ClosureBody::Then(_)) {
+            self.presentation
+                .exprs
+                .mark(owner, radix_hir::HirExprMarkKind::ClosureThen);
+        }
 
         let ret = closure.ret.as_ref().map(|ret| {
             self.lower_authored_type(

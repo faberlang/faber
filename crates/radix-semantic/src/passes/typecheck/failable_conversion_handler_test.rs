@@ -119,13 +119,13 @@ fn closures_do_not_inherit_the_enclosing_error_channel_or_main() {
     // A closure is its own frame: errors do not unwind through it, so it
     // needs its own handler even inside main or a `⇥` function.
     assert_rejects_with_id_la(
-        "incipit {\n    sit _ h ← numerus x ∴ x ↦ u8\n    nota h(1)\n}\n",
+        "incipit {\n    sit _ h ← functio (numerus x) ∴ x ↦ u8\n    nota h(1)\n}\n",
         radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
     );
     assert_rejects_with_id_la(
         concat!(
             "functio g() → vacuum ⇥ textus {\n",
-            "    sit _ h ← numerus x ∴ x ↦ u8\n    nota h(1)\n",
+            "    sit _ h ← functio (numerus x) ∴ x ↦ u8\n    nota h(1)\n",
             "}\n",
         ),
         radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
@@ -381,5 +381,14 @@ fn a_kernel_lane_narrowing_without_a_handler_is_rejected() {
     assert_rejects_with_id_la(
         &format!("{KERNEL_FILL}\n    }}\n}}\n"),
         radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
+    );
+}
+
+#[test]
+fn anonymous_fn_effect_only_error_channel_is_local() {
+    assert_accepts_la("functio g() → vacuum { sit _ h ← functio () ⇥ textus ergo iace \"malum\" }");
+    assert_rejects_with_id_la(
+        "functio g() → vacuum ⇥ textus { sit _ h ← functio () ergo iace \"malum\" }",
+        radix_diagnostics::DiagnosticId::ThrowRequiresAlternateExit,
     );
 }

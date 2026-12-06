@@ -254,6 +254,14 @@ impl CodeWriter {
         self.write("\n");
     }
 
+    /// Remove one final newline when embedding a statement in an expression.
+    pub fn strip_final_newline(&mut self) {
+        if self.buffer.ends_with('\n') {
+            self.buffer.pop();
+            self.at_line_start = self.buffer.is_empty() || self.buffer.ends_with('\n');
+        }
+    }
+
     /// End the current line unless the writer already sits at a line start.
     pub fn ensure_line_start(&mut self) {
         if !self.at_line_start {

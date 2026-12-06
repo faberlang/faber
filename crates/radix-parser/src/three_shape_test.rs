@@ -108,7 +108,7 @@ fn three_shape_expressions_and_declarations() {
         "functio f() { elige x { casu 1 ∴ 2 ceterum ∴ 0 } }",
         "functio f() { custodi { si verum ∴ 1 } }",
         "functio f() { itera ex xs sit x ∴ x }",
-        "functio f() { sit _ g ← numerus x ∴ x + 1 }",
+        "functio f() { sit _ g ← functio (numerus x) ∴ x + 1 }",
         "functio f() { discerne x { casu Ok sit v ∴ v ceterum ∴ 0 } }",
         "functio f() { si verum ∴ x cape e { nota e } secus ∴ 0 }",
     ] {
@@ -247,7 +247,7 @@ fn three_shape_english_clauses_and_void_return() {
         "fn f() then return",
         "kernel f(int x) relaxed → int ∴ x",
         "class C { fn f(int x) → int ∴ x }",
-        "fn f() { let _ x ← int v ∴ v + 1 }",
+        "fn f() { let _ x ← fn (int v) ∴ v + 1 }",
     ] {
         let parsed = parse(lex_with_locale_pack(source, &English));
         assert!(parsed.success(), "{source}: {:?}", parsed.errors);

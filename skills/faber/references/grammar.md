@@ -532,7 +532,7 @@ Banned:
 ## Control Flow
 
 - `if` / `elif` / `else` (la `si` / `sin` / `secus`) — conditionals; `elif` takes its condition directly (`elif if b` and `else if b` are parse errors)
-- `then` (la `ergo`) introduces one statement; `∴ expr` means `then return expr` on control-flow arms and named callables. Reduce, sort and scan accept a block or `∴ expr`; a void return uses `then return`.
+- `then` (la `ergo`) introduces one statement; `∴ expr` means `then return expr` on control-flow arms, named callables and anonymous functions. Reduce, sort and scan accept a block or `∴ expr`; a void return uses `then return`.
 - `while` — loops
 - `for from` / `for ref` / `for range` — iteration (values / keys / range, `exclusive 10 step 2`); commas open nested loop clauses from outer to inner, with one comma-separated binder group per clause. Within a `from` clause, `with` (`cum`) joins lockstep sources and matching name binders; a `range` clause has one range, and `ref` stays unary. Every written binder opens with `let`/`mut` (`ref` is refused, `E0304`). The whole binder series may be omitted to discard values; if present, it covers the complete head. A single-source clause may use a name or an array/object pattern; lockstep binders are names only. `?` is the non-binding name hole; `_` is refused as a loop binder. `at [..]` on `from` clauses binds coordinates clause-by-clause outer-first and shares one coordinate set across a lockstep clause; `let mut` applies mutability to every binder in the head.
 - `switch` / `case` / `default` — switch-like dispatch; alternatives use commas: `case a, b { ... }` (la `casu a, b { ... }`)

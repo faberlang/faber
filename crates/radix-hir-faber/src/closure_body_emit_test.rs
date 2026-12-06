@@ -1,8 +1,6 @@
 //! Closure body emission must preserve lexical versus breakable scopes.
 //!
-//! The compact closure grammar requires `fac` for block bodies. A plain HIR
-//! block must instead use the still-live keyword form, without gaining a
-//! break target. Expression and explicit `fac` bodies remain compact.
+//! Breakable bodies retain an inner `fac` inside the closure lexical body.
 
 use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
@@ -11,7 +9,7 @@ use radix_hir::{
     HirBlock, HirBreakableKind, HirExpression, HirExpressionKind, HirId, HirLiteral, HirParam,
     HirParamMode,
 };
-use radix_lexer::{Interner, KeywordPack, Span, TokenKind, lex_with_locale_pack};
+use radix_lexer::{Interner, KeywordPack, Span, TokenKind};
 use radix_syntax::{ClosureBody, ExprKind, StmtKind};
 use radix_types::{CollectionKind, DefId, Primitive, TypeId, TypeTable, USER_DEF_ID_BASE};
 
@@ -20,7 +18,7 @@ struct LatinSurface;
 impl KeywordSurface for LatinSurface {
     fn keyword(&self, kind: TokenKind) -> &str {
         match kind {
-            TokenKind::Clausura => "clausura",
+            TokenKind::Functio => "functio",
             _ => panic!("unexpected keyword: {kind:?}"),
         }
     }
@@ -140,27 +138,36 @@ fn single_parameter_generic_compact_closure_is_parenthesized_for_roundtrip() {
     let body = expr(HirExpressionKind::Literal(HirLiteral::Int(0)));
 
     let code = render_with_parameter_types(&types, vec![list], body);
-    assert!(code.starts_with("(lista<numerus, [4]> p0) ∴ "), "{code}");
+    assert!(
+        code.starts_with("functio (lista<numerus, [4]> p0) ∴ "),
+        "{code}"
+    );
     parsed_body(&code, 1);
 
-    // A bare identifier parameter keeps the compact unparenthesized form.
+    // Even a single bare identifier parameter is parenthesized.
     let code = render(1, expr(HirExpressionKind::Literal(HirLiteral::Int(0))));
-    assert!(code.starts_with("numerus p0 ∴ "), "{code}");
+    assert!(code.starts_with("functio (numerus p0) ∴ "), "{code}");
 }
 
 #[test]
 fn fac_closure_blocks_keep_compact_form_and_marker() {
     for (kind, marker) in [
-        (HirBreakableKind::Do, "∴ fac {"),
-        (HirBreakableKind::DoAll, "∴ fac omnia {"),
-        (HirBreakableKind::DoBatch, "∴ fac gregatim {"),
-        (HirBreakableKind::DoDevice, "∴ fac machina {"),
-        (HirBreakableKind::DoEligible, "∴ fac idonea {"),
+        (HirBreakableKind::Do, "fac {"),
+        (HirBreakableKind::DoAll, "fac omnia {"),
+        (HirBreakableKind::DoBatch, "fac gregatim {"),
+        (HirBreakableKind::DoDevice, "fac machina {"),
+        (HirBreakableKind::DoEligible, "fac idonea {"),
     ] {
         let code = render(0, block_body(Some(kind)));
-        assert!(code.starts_with("() ") && code.contains(marker), "{code}");
-        let ClosureBody::Do(fac) = parsed_body(&code, 0) else {
-            panic!("expected explicit fac body: {code}");
+        assert!(
+            code.starts_with("functio () {") && code.contains(marker),
+            "{code}"
+        );
+        let ClosureBody::Block(block) = parsed_body(&code, 0) else {
+            panic!("expected lexical body: {code}");
+        };
+        let StmtKind::Do(fac) = &block.statements[0].kind else {
+            panic!("expected inner fac: {code}");
         };
         let expected = match kind {
             HirBreakableKind::DoAll => radix_syntax::DoModifier::All,
@@ -179,5 +186,5 @@ fn fac_closure_body_emits_discipline_header() {
     block.breakable = Some(HirBreakableKind::Do);
     block.discipline.pure = true;
     let code = render(0, expr(HirExpressionKind::Block(block)));
-    assert!(code.contains("∴ fac purus {"), "{code}");
+    assert!(code.contains("fac purus {"), "{code}");
 }

@@ -1378,6 +1378,13 @@ impl TypeChecker<'_> {
         // so narrowed optional bindings keep their slot-typed read semantics.
         // Qualified callable expressions likewise retain their authored signature
         // so source re-emission can recover its postfix modifiers.
+        // Statement-bodied closures need their actual return contract for
+        // fallthrough checking, even when their store widens to a union.
+        let statement_closure = matches!(
+            &expr.kind,
+            HirExpressionKind::Closure(_, _, _, body)
+                if matches!(body.kind, HirExpressionKind::Block(_) | HirExpressionKind::Handled { .. } | HirExpressionKind::Loop(_))
+        );
         if !matches!(expr.kind, HirExpressionKind::Path(_))
             && ty != self.error_type
             && resolved != synthesized_resolved
@@ -1389,11 +1396,17 @@ impl TypeChecker<'_> {
                 self.types
                     .get(self.peel_nominal_aliases(synthesized_resolved)),
                 Type::Matrix(..) | Type::Vector(..)
-            ) || matches!(
-                self.types.get(self.peel_nominal_aliases(synthesized_resolved)),
-                Type::Func(sig)
-                    if sig.is_capturing || sig.is_pure || sig.is_readonly || sig.is_static
-            ))
+            ) || statement_closure
+                && matches!(
+                    self.types
+                        .get(self.peel_nominal_aliases(synthesized_resolved)),
+                    Type::Func(_)
+                )
+                || matches!(
+                    self.types.get(self.peel_nominal_aliases(synthesized_resolved)),
+                    Type::Func(sig)
+                        if sig.is_capturing || sig.is_pure || sig.is_readonly || sig.is_static
+                ))
         {
             resolved = synthesized_resolved;
         }

@@ -24,9 +24,9 @@ typus Captura = (numerus) captura → numerus
 typus Purus = (numerus) purus → numerus
 typus Nudus = (numerus) → numerus
 incipit {
-    sit Captura ∪ nihil a ← (numerus x) captura → numerus ∴ x + 1
-    sit Purus ∪ textus b ← (numerus x) purus → numerus ∴ x + 2
-    sit Nudus ∪ nihil c ← (numerus x) → numerus ∴ x + 3
+    sit Captura ∪ nihil a ← functio (numerus x) captura → numerus ∴ x + 1
+    sit Purus ∪ textus b ← functio (numerus x) purus → numerus ∴ x + 2
+    sit Nudus ∪ nihil c ← functio (numerus x) → numerus ∴ x + 3
 }
 "#,
     );
@@ -59,8 +59,8 @@ fn clausura_qualifier_widen_preserves_authored_readonly_signature() {
 typus Immutata = (numerus) immutata → numerus
 typus Nudus = (numerus) → numerus
 incipit {
-    sit Immutata ∪ nihil a ← (numerus x) immutata → numerus ∴ x + 1
-    sit Nudus ∪ nihil c ← (numerus x) → numerus ∴ x + 3
+    sit Immutata ∪ nihil a ← functio (numerus x) immutata → numerus ∴ x + 1
+    sit Nudus ∪ nihil c ← functio (numerus x) → numerus ∴ x + 3
 }
 "#,
     );
@@ -95,7 +95,7 @@ fn readonly_closure_assigns_to_mutable_capable_target_but_not_reverse() {
 typus Immutata = (numerus) immutata → numerus
 typus Nudus = (numerus) → numerus
 incipit {
-    sit Nudus ∪ nihil a ← (numerus x) immutata → numerus ∴ x + 1
+    sit Nudus ∪ nihil a ← functio (numerus x) immutata → numerus ∴ x + 1
 }
 "#,
     );
@@ -104,7 +104,7 @@ incipit {
         r#"
 typus Immutata = (numerus) immutata → numerus
 incipit {
-    sit Immutata ∪ nihil a ← (numerus x) → numerus ∴ x + 1
+    sit Immutata ∪ nihil a ← functio (numerus x) → numerus ∴ x + 1
 }
 "#,
     );
@@ -122,8 +122,8 @@ fn clausura_qualifier_widen_preserves_authored_static_signature() {
 typus Statica = (numerus) generis → numerus
 typus Nudus = (numerus) → numerus
 incipit {
-    sit Statica ∪ nihil a ← (numerus x) generis → numerus ∴ x + 1
-    sit Nudus ∪ nihil b ← (numerus x) generis → numerus ∴ x + 2
+    sit Statica ∪ nihil a ← functio (numerus x) generis → numerus ∴ x + 1
+    sit Nudus ∪ nihil b ← functio (numerus x) generis → numerus ∴ x + 2
 }
 "#,
     );
@@ -145,7 +145,7 @@ incipit {
         r#"
 typus Statica = (numerus) generis → numerus
 incipit {
-    sit Statica ∪ nihil a ← (numerus x) → numerus ∴ x + 1
+    sit Statica ∪ nihil a ← functio (numerus x) → numerus ∴ x + 1
 }
 "#,
     );
@@ -153,5 +153,22 @@ incipit {
         inferred.is_ok(),
         "expected inferred static closure, got {:?}",
         inferred.diagnostics
+    );
+}
+
+#[test]
+fn clausura_qualifier_widen_parameter_reject_fixture_reaches_typecheck() {
+    let fixture = include_str!(
+        "../../../../../corpus/behavior/type-mismatch/closure-parameter-type-mismatch-uses-structured-issue-arg/main.fab"
+    );
+    let source = fixture.split_once("+++ faber\n").unwrap().1;
+    let result = analyze_source_la(source);
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ClosureParameterTypeMismatch)
+        }),
+        "{:?}",
+        result.diagnostics
     );
 }

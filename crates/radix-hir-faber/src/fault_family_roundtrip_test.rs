@@ -89,13 +89,13 @@ fn widened_closure_qualifiers_reemit_in_both_locales() {
     for (locale, source, capture, pure) in [
         (
             "la",
-            "typus F = (numerus) captura → numerus\ntypus P = (numerus) purus → numerus\nincipit {\n sit F ∪ nihil a ← (numerus x) captura → numerus ∴ x + 1\n sit P ∪ textus b ← (numerus x) purus → numerus ∴ x + 2\n}",
+            "typus F = (numerus) captura → numerus\ntypus P = (numerus) purus → numerus\nincipit {\n sit F ∪ nihil a ← functio (numerus x) captura → numerus ∴ x + 1\n sit P ∪ textus b ← functio (numerus x) purus → numerus ∴ x + 2\n}",
             "captura",
             "purus",
         ),
         (
             "en",
-            "type F = (int) capture → int\ntype P = (int) pure → int\nmain {\n let F ∪ none a ← (int x) capture → int ∴ x + 1\n let P ∪ string b ← (int x) pure → int ∴ x + 2\n}",
+            "type F = (int) capture → int\ntype P = (int) pure → int\nmain {\n let F ∪ none a ← fn (int x) capture → int ∴ x + 1\n let P ∪ string b ← fn (int x) pure → int ∴ x + 2\n}",
             "capture",
             "pure",
         ),
@@ -122,8 +122,8 @@ fn widened_closure_qualifiers_reemit_in_both_locales() {
             )
             .expect("emit")
             .code;
-        assert!(emitted.contains(&format!("x {capture} →")), "{emitted}");
-        assert!(emitted.contains(&format!("x {pure} →")), "{emitted}");
+        assert!(emitted.contains(&format!("x) {capture} →")), "{emitted}");
+        assert!(emitted.contains(&format!("x) {pure} →")), "{emitted}");
         let mut reparsed = parse(lex_with_locale_pack(
             &emitted,
             config.locale_pack.as_ref().unwrap(),
@@ -146,21 +146,21 @@ fn widened_closure_format_fixtures_reemit() {
             include_str!("../../../corpus/format/modifier-capture-pure.fab"),
             include_str!("../../../corpus/format/modifier-capture-pure.format.expected"),
             "en",
-            "x capture pure →",
+            "x) capture pure →",
             3,
         ),
         (
             include_str!("../../../corpus/format/modifier-captura.fab"),
             include_str!("../../../corpus/format/modifier-captura.format.expected"),
             "la",
-            "x captura →",
+            "x) captura →",
             3,
         ),
         (
             include_str!("../../../corpus/format/modifier-purus.fab"),
             include_str!("../../../corpus/format/modifier-purus.format.expected"),
             "la",
-            "n purus →",
+            "n) purus →",
             3,
         ),
     ] {
@@ -730,5 +730,250 @@ fn three_shape_corpus_round_trips_in_both_locales() {
         let first = emit(source);
         let second = emit(&first);
         assert_eq!(first, second, "{locale}");
+    }
+}
+
+#[test]
+fn closure_block_format_fixtures_reemit() {
+    for (fixture, expected) in [
+        (
+            include_str!("../../../corpus/format/reemit-closure-block-modifiers.fab"),
+            include_str!("../../../corpus/format/reemit-closure-block-modifiers.format.expected"),
+        ),
+        (
+            include_str!("../../../corpus/format/reemit-comment-and-blank-runs.fab"),
+            include_str!("../../../corpus/format/reemit-comment-and-blank-runs.format.expected"),
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let expected = expected.split_once("+++ faber\n").unwrap().1;
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path("en"),
+        )
+        .unwrap();
+        let mut config = PassConfig::base();
+        config.locale_pack = Some(pack);
+        let mut input = source.to_owned();
+        for _ in 0..2 {
+            let mut parsed = parse(lex_with_locale_pack(
+                &input,
+                config.locale_pack.as_ref().unwrap(),
+            ));
+            assert!(parsed.success(), "{:?}", parsed.errors);
+            let program = parsed.program.take().unwrap();
+            let analysis = radix_semantic::analyze(&program, &config, &mut parsed.interner);
+            assert!(analysis.success(), "{:?}", analysis.diagnostics);
+            let surface = EnSurface(radix_semantic::locale::KeywordSurface::locale(
+                config.locale_pack.as_ref().unwrap(),
+            ));
+            input = FaberCodegen::new(&analysis.types, &parsed.interner)
+                .generate(
+                    analysis.hir.as_ref().unwrap(),
+                    &analysis.presentation,
+                    &surface,
+                )
+                .unwrap()
+                .code;
+            assert_eq!(input.trim(), expected.trim());
+        }
+    }
+}
+
+#[test]
+fn closure_anonymous_fn_runtime_fixture_analyzes() {
+    let fixture = include_str!("../../../corpus/behavior/anonymous-fn/three-shapes/main.fab");
+    let source = fixture
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ text stdout")
+        .unwrap()
+        .0;
+    let pack = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("en"),
+    )
+    .unwrap();
+    let mut parsed = parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().unwrap();
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(&program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+}
+
+#[test]
+fn closure_reference_fixtures_analyze() {
+    for fixture in [
+        include_str!(
+            "../../../corpus/reference/concept/failable-in-closure/failable-in-closure.fab"
+        ),
+        include_str!("../../../corpus/reference/operator-group/therefore/do-block-no-arrow.fab"),
+        include_str!("../../../corpus/reference/operator-group/therefore/capture-self.fab"),
+        include_str!("../../../corpus/reference/keyword/clausura/error-channel.fab"),
+        include_str!("../../../corpus/reference/keyword/clausura/shared-capture.fab"),
+        include_str!("../../../corpus/reference/keyword/clausura/fac-block.fab"),
+        include_str!("../../../corpus/reference/keyword/clausura/capture-mut-argument.fab"),
+        include_str!("../../../corpus/reference/keyword/clausura/capture-field-write.fab"),
+        include_str!("../../../corpus/reference/keyword/clausura/capture-mut-binder.fab"),
+    ] {
+        let source = fixture
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path("en"),
+        )
+        .unwrap();
+        let mut parsed = parse(lex_with_locale_pack(source, &pack));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let program = parsed.program.take().unwrap();
+        let mut config = PassConfig::base();
+        config.locale_pack = Some(pack);
+        let analysis = radix_semantic::analyze(&program, &config, &mut parsed.interner);
+        assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    }
+}
+
+#[test]
+fn closure_retired_wrapper_fixtures_report_migration_id() {
+    for (locale, fixture) in [
+        (
+            "en",
+            include_str!("../../../corpus/behavior/anonymous-fn/retired-wrapper-en/main.fab"),
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/behavior/anonymous-fn/retired-wrapper-la/main.fab"),
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path(locale),
+        )
+        .unwrap();
+        let result = parse(lex_with_locale_pack(source, &pack));
+        assert!(
+            result.errors.iter().any(|error| error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ClosureDoWrapperRetired)),
+            "{:?}",
+            result.errors
+        );
+    }
+}
+
+#[test]
+fn closure_then_shape_roundtrips_in_both_locales() {
+    for (locale, source, expected) in [
+        (
+            "en",
+            "fn apply((int) → int f, int x) → int { return f(x) }\nmain {\n print apply(fn (int x) → int then return x, 3)\n let () → int a ← fn () → int then\n # kept comment\n return 3\n let () → int b ← fn () { return 4 }\n let () → int c ← fn () ∴ 5\n let () → void d ← fn () then return\n let () → void e ← fn () then do { return }\n let _ f ← fn () pure → int ⇥ int then return 7\n let () → void g ← fn () then print 8\n let _ h ← fn () ⇥ int then return\n}",
+            "then return",
+        ),
+        (
+            "la",
+            "functio applica((numerus) → numerus f, numerus x) → numerus { redde f(x) }\nincipit {\n scribe applica(functio (numerus x) → numerus ergo redde x, 3)\n sit () → numerus a ← functio () → numerus ergo\n # kept comment\n redde 3\n sit () → numerus b ← functio () { redde 4 }\n sit () → numerus c ← functio () ∴ 5\n sit () → vacuum d ← functio () ergo redde\n sit () → vacuum e ← functio () ergo fac { redde }\n sit _ f ← functio () purus → numerus ⇥ numerus ergo redde 7\n sit () → vacuum g ← functio () ergo scribe 8\n sit _ h ← functio () ⇥ numerus ergo redde\n}",
+            "ergo redde",
+        ),
+    ] {
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path(locale),
+        )
+        .unwrap();
+        let mut config = PassConfig::base();
+        config.locale_pack = Some(pack);
+        let mut input = source.to_owned();
+        let mut first = String::new();
+        for pass in 0..2 {
+            let mut parsed = parse(lex_with_locale_pack(
+                &input,
+                config.locale_pack.as_ref().unwrap(),
+            ));
+            assert!(parsed.success(), "{:?}\n{input}", parsed.errors);
+            let analysis = radix_semantic::analyze(
+                parsed.program.as_ref().unwrap(),
+                &config,
+                &mut parsed.interner,
+            );
+            assert!(analysis.success(), "{:?}\n{input}", analysis.diagnostics);
+            let surface = EnSurface(radix_semantic::locale::KeywordSurface::locale(
+                config.locale_pack.as_ref().unwrap(),
+            ));
+            let emitted = FaberCodegen::new(&analysis.types, &parsed.interner)
+                .generate(
+                    analysis.hir.as_ref().unwrap(),
+                    &analysis.presentation,
+                    &surface,
+                )
+                .unwrap()
+                .code;
+            assert!(emitted.contains(expected), "{emitted}");
+            assert!(
+                emitted.contains(if locale == "en" {
+                    "then\n    # kept comment\n    return 3"
+                } else {
+                    "ergo\n    # kept comment\n    redde 3"
+                }),
+                "{emitted}"
+            );
+            assert!(
+                emitted.contains(if locale == "en" {
+                    "fn () {"
+                } else {
+                    "functio () {"
+                }),
+                "{emitted}"
+            );
+            assert!(emitted.contains("∴ 5"), "{emitted}");
+            assert!(
+                emitted.contains(if locale == "en" {
+                    "then return x, 3)"
+                } else {
+                    "ergo redde x, 3)"
+                }),
+                "{emitted}"
+            );
+            assert!(
+                emitted.contains(if locale == "en" {
+                    "⇥ int then return"
+                } else {
+                    "⇥ numerus ergo redde"
+                }),
+                "{emitted}"
+            );
+            assert!(
+                emitted.contains(if locale == "en" {
+                    "then print 8"
+                } else {
+                    "ergo nota 8"
+                }),
+                "{emitted}"
+            );
+            assert!(
+                emitted.contains(if locale == "en" {
+                    "pure → int ⇥ int then return 7"
+                } else {
+                    "purus → numerus ⇥ numerus ergo redde 7"
+                }),
+                "{emitted}"
+            );
+            assert!(
+                emitted.contains(if locale == "en" {
+                    "then do {"
+                } else {
+                    "ergo fac {"
+                }),
+                "{emitted}"
+            );
+            if pass == 0 {
+                first = emitted.clone();
+            } else {
+                assert_eq!(first, emitted);
+            }
+            input = emitted;
+        }
     }
 }

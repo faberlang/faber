@@ -13,6 +13,7 @@ struct Surface;
 impl KeywordSurface for Surface {
     fn keyword(&self, kind: TokenKind) -> &str {
         match kind {
+            TokenKind::Functio => "fn",
             TokenKind::Captura => "capture",
             TokenKind::Purus => "pure",
             TokenKind::Immutata => "readonly",
@@ -188,7 +189,7 @@ fn closure_emits_purity_from_its_function_signature() {
     let codegen = crate::FaberCodegen::new(&types, &interner);
     let mut writer = CodeWriter::new();
     codegen.write_expr(&closure, &FxHashMap::default(), &Surface, &mut writer);
-    assert_eq!(writer.finish(), "() capture pure → int ∴ 1");
+    assert_eq!(writer.finish(), "fn () capture pure → int ∴ 1");
 }
 
 #[test]

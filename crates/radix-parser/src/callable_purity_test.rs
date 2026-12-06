@@ -22,6 +22,8 @@ impl KeywordPack for EnPurityPack {
             "class" => Some(TokenKind::Genus),
             "interface" => Some(TokenKind::Implendum),
             "return" => Some(TokenKind::Redde),
+            "then" => Some(TokenKind::Ergo),
+            "do" => Some(TokenKind::Fac),
             _ => None,
         }
     }
@@ -34,12 +36,22 @@ impl KeywordPack for EnPurityPack {
             "interface" => Some("implendum"),
             "type" => Some("typus"),
             "return" => Some("redde"),
+            "then" => Some("ergo"),
+            "do" => Some("fac"),
+            "all" => Some("omnia"),
+            "batch" => Some("gregatim"),
+            "device" => Some("machina"),
+            "eligible" => Some("idonea"),
             "capture" => Some("captura"),
             "pure" => Some("purus"),
             "readonly" => Some("immutata"),
             "static" => Some("generis"),
             _ => None,
         }
+    }
+
+    fn keyword_spelling(&self, key: &str) -> Option<&str> {
+        (key == "fac").then_some("do")
     }
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
@@ -443,4 +455,100 @@ fn rejects_duplicate_static_on_fn_closure_and_func_type() {
 fn static_remains_usable_as_identifier_in_en_and_la() {
     let _ = parse_ok_en("let int static ← 4\nlet int doubled ← static + static");
     let _ = parse_ok_la("sit numerus generis ← 4\nsit numerus duplex ← generis + generis");
+}
+
+#[test]
+fn closure_anonymous_fn_three_shapes_and_signatures() {
+    for source in [
+        "let _ f ← fn () ∴ 1",
+        "let _ f ← fn (int x) → int { return x }",
+        "let _ f ← fn (int x, int y) then return x + y",
+        "let _ f ← fn () ⇥ int then return",
+        "let _ f ← fn () → int ⇥ int ∴ 1",
+        "let _ f ← fn (int x) capture pure → int ∴ x",
+        "let _ f ← fn (int x) readonly → int then return x",
+        "let _ f ← fn (int x) static → int { return x }",
+        "let _ f ← fn () ∴ do(1)",
+        "let _ f ← fn () ∴ { \"x\": 1 }",
+    ] {
+        parse_ok_en(source);
+    }
+    for source in [
+        "sit _ f ← functio () ∴ 1",
+        "sit _ f ← functio (numerus x) → numerus { redde x }",
+        "sit _ f ← functio (numerus x, numerus y) ergo redde x + y",
+        "sit _ f ← functio () ⇥ numerus ergo redde",
+        "sit _ f ← functio () → numerus ⇥ numerus ∴ 1",
+        "sit _ f ← functio (numerus x) captura purus → numerus ∴ x",
+        "sit _ f ← functio (numerus x) immutata → numerus ergo redde x",
+        "sit _ f ← functio (numerus x) generis → numerus { redde x }",
+        "sit _ f ← functio () ∴ fac(1)",
+    ] {
+        parse_ok_la(source);
+    }
+}
+
+#[test]
+fn closure_anonymous_fn_rejects_statement_after_value_marker() {
+    for source in [
+        "let _ f ← fn () ∴ do { return 1 }",
+        "let _ f ← fn () ∴ do pure { return 1 }",
+        "let _ f ← fn () ∴ { return 1 }",
+        "let _ f ← fn () ∴",
+    ] {
+        assert!(!parse_en(source).success(), "accepted {source}");
+    }
+    for source in [
+        "sit _ f ← functio () ∴ fac { redde 1 }",
+        "sit _ f ← functio () ∴ fac purus { redde 1 }",
+        "sit _ f ← functio () ∴ { redde 1 }",
+        "sit _ f ← functio () ∴",
+    ] {
+        assert!(!parse_la(source).success(), "accepted {source}");
+    }
+}
+
+#[test]
+fn closure_anonymous_fn_wrapper_retirement_has_structured_diagnostic() {
+    for modifier in [
+        "",
+        "pure ",
+        "readonly ",
+        "static ",
+        "all ",
+        "batch ",
+        "device ",
+        "eligible ",
+    ] {
+        let source = format!("let _ f ← fn () ∴ do {modifier}{{ return 1 }}");
+        let result = parse_en(&source);
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(DiagnosticId::ClosureDoWrapperRetired))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(crate::test_support::has_arg(error, "do", "do"), "{error:?}");
+    }
+    for modifier in [
+        "",
+        "purus ",
+        "immutata ",
+        "generis ",
+        "omnia ",
+        "gregatim ",
+        "machina ",
+        "idonea ",
+    ] {
+        let source = format!("sit _ f ← functio () ∴ fac {modifier}{{ redde 1 }}");
+        let result = parse_la(&source);
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(DiagnosticId::ClosureDoWrapperRetired))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(
+            crate::test_support::has_arg(error, "do", "fac"),
+            "{error:?}"
+        );
+    }
 }

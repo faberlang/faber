@@ -350,25 +350,18 @@ impl TypeChecker<'_> {
         let expected_ret = explicit_ret.or_else(|| expected_sig.as_ref().map(|sig| sig.ret));
 
         // A closure must not inherit the enclosing function's exit, generator,
-        // trap, or suspension permissions: even a statement body with an
-        // expected signature needs its own authored channels. It runs where the
-        // enclosing body runs, so it keeps the device and shader context.
+        // trap, or suspension permissions. Its result is inferred or supplied by
+        // its own signature/context; only its authored error clause opens an
+        // error channel. It keeps the enclosing device and shader context.
         let body_uses_statement_returns = matches!(
             body.kind,
             HirExpressionKind::Block(_)
                 | HirExpressionKind::Handled { .. }
                 | HirExpressionKind::Loop(_)
         );
-        let return_channel = if body_uses_statement_returns {
-            match explicit_ret {
-                Some(ty) => ReturnChannel::Expected(ty),
-                None => ReturnChannel::Disallowed,
-            }
-        } else {
-            match expected_ret {
-                Some(ty) => ReturnChannel::Expected(ty),
-                None => ReturnChannel::Infer(None),
-            }
+        let return_channel = match expected_ret {
+            Some(ty) => ReturnChannel::Expected(ty),
+            None => ReturnChannel::Infer(None),
         };
         let (body_ty, inferred_return) = self.with_body_frame(
             self.nested_body_frame(return_channel, explicit_err.map(ErrorSink::Function)),
@@ -392,17 +385,6 @@ impl TypeChecker<'_> {
                     );
                 }
                 *ty
-            }
-            None if body_uses_statement_returns => {
-                if let Some(expected) = expected_ret {
-                    self.unify_assign_issue(
-                        body_ty,
-                        expected,
-                        body.span,
-                        radix_diagnostics::DiagnosticId::ClosureReturnTypeMismatch,
-                    );
-                }
-                body_ty
             }
             None => expected_ret.or(inferred_return).unwrap_or(body_ty),
         };

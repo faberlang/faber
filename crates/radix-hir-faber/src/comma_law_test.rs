@@ -404,7 +404,7 @@ fn expression_item_lists_emit_between_only() {
     };
     assert_eq!(
         render_expr(&FaberCodegen::new(&types, &interner), &closure),
-        "(numerus a, textus b) → numerus ∴ 0"
+        "kw (numerus a, textus b) → numerus ∴ 0"
     );
     let single_closure = HirExpression {
         id: radix_hir::HirId(17),
@@ -428,7 +428,7 @@ fn expression_item_lists_emit_between_only() {
     };
     assert_eq!(
         render_expr(&FaberCodegen::new(&types, &interner), &single_closure),
-        "numerus only ∴ 0"
+        "kw (numerus only) ∴ 0"
     );
 
     let tuple = HirExpression {

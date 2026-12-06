@@ -455,7 +455,9 @@ fn resolve_clausura_expr(
     }
     match &clausura.body {
         ClosureBody::Expr(expr) => resolve_expr(resolver, interner, expr, errors),
-        ClosureBody::Block(block) => resolve_block(resolver, interner, block, errors),
+        ClosureBody::Block(block) | ClosureBody::Then(block) => {
+            resolve_block(resolver, interner, block, errors)
+        }
         ClosureBody::Do(stmt) => {
             resolver.enter_scope(fac_scope_kind(stmt));
             resolve_block(resolver, interner, &stmt.body, errors);

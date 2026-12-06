@@ -32,16 +32,16 @@ the comma opens the next loop inward, so `i` is outer and `j` inner. For a
 zero-start single loop, prefer `for exclusive n` or `for inclusive n` over
 writing the explicit zero endpoint. Implied `exclusive`/`inclusive` ranges ascend from 0 and run zero times on negative bounds; explicit two-bound ranges remain bidirectional. Aligned
 lists use lockstep `for from a with b let x with y`. It folds through closure
-intrinsics, whose parameters are typed: `nums.reduce((int acc, int x) ∴ acc + x, 0)`.
+intrinsics, whose parameters are typed: `nums.reduce(fn (int acc, int x) ∴ acc + x, 0)`.
 Prefer the construct that states the operation's shape instead of reproducing
 its imperative scaffolding.
 
 | Hand-rolled habit | Faber construct |
 | --- | --- |
 | counter-`while` / managed counter walks | nested `for range` clauses (the first is outermost); aligned collections use lockstep `for from a with b let x with y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
-| accumulator variable + loop | `.reduce((int acc, int x) ∴ expr, init)` — no managed binding; closure parameters are typed |
-| transform loop building a new list | `.map(int x ∴ expr)` |
-| predicate loop with appends | `.filter(int x ∴ pred)` |
+| accumulator variable + loop | `.reduce(fn (int acc, int x) ∴ expr, init)` — no managed binding; closure parameters are typed |
+| transform loop building a new list | `.map(fn (int x) ∴ expr)` |
+| predicate loop with appends | `.filter(fn (int x) ∴ pred)` |
 | tensor reduction loops | `reduce via sum from t at [i] let s { return s }`, `reduce via max from scores at [i, j]` (one `at` name per axis) |
 | best-index scan loops | `.argmax() coalesce 0` / `.argmin() coalesce 0` twins (`int ∪ none`; empty yields null) |
 

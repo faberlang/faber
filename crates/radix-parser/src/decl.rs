@@ -31,6 +31,8 @@
 
 #[path = "decl_annotation.rs"]
 mod annotation;
+#[path = "decl_generic_errors.rs"]
+mod generic_errors;
 
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_diagnostics::DiagnosticId;
@@ -188,6 +190,9 @@ impl Parser {
                     // is diagnosed; any other use stays an ordinary identifier.
                     Some(TokenKind::Generis) if self.at_retired_static_decl() => {
                         self.parse_retired_static_decl()?
+                    }
+                    Some(TokenKind::Functio) if self.peek_at(1).kind == TokenKind::LParen => {
+                        self.parse_expr_stmt()?
                     }
                     Some(TokenKind::Functio) => self.parse_func_decl()?,
                     // The kernel declaration head:
@@ -5706,25 +5711,5 @@ impl Parser {
             Some(radix_types::BuiltinTypeHead::Decimal) => Some(NumericParamKind::Decimal),
             _ => None,
         }
-    }
-
-    /// Diagnose a type parameter after the list has entered its size-parameter suffix.
-    fn type_param_after_size_error(&self) -> ParseError {
-        ParseError::from_id(
-            DiagnosticId::TypeParamAfterSize,
-            ParseErrorKind::TypeParameterInvalid,
-            self.current_span(),
-        )
-        .with_arg("size_param", "magnitudo")
-    }
-
-    /// Diagnose a type or size parameter after the list has entered its policy-parameter suffix.
-    fn generic_param_after_via_error(&self) -> ParseError {
-        ParseError::from_id(
-            DiagnosticId::GenericParamAfterVia,
-            ParseErrorKind::TypeParameterInvalid,
-            self.current_span(),
-        )
-        .with_arg("policy_param", "via")
     }
 }

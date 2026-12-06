@@ -437,6 +437,8 @@ pub enum HirExprMarkKind {
     FieldConversionAssign,
     /// Authored construction fact (`field = expr`).
     FieldEquals,
+    /// Closure authored with a single `then` statement.
+    ClosureThen,
 }
 
 /// One boolean authored-surface mark attached to an expression [`HirId`].
@@ -465,6 +467,8 @@ pub enum HirExprMark {
     FieldConversionAssign(HirId),
     /// Authored construction fact (`field = expr`).
     FieldEquals(HirId),
+    /// Closure authored with a single `then` statement.
+    ClosureThen(HirId),
 }
 
 impl HirExprMark {
@@ -482,6 +486,7 @@ impl HirExprMark {
             HirExprMarkKind::InferredConstructor => Self::InferredConstructor(id),
             HirExprMarkKind::FieldConversionAssign => Self::FieldConversionAssign(id),
             HirExprMarkKind::FieldEquals => Self::FieldEquals(id),
+            HirExprMarkKind::ClosureThen => Self::ClosureThen(id),
         }
     }
 
@@ -498,7 +503,8 @@ impl HirExprMark {
             | Self::EmptyDense(id)
             | Self::InferredConstructor(id)
             | Self::FieldConversionAssign(id)
-            | Self::FieldEquals(id) => id,
+            | Self::FieldEquals(id)
+            | Self::ClosureThen(id) => id,
         }
     }
 
@@ -516,6 +522,7 @@ impl HirExprMark {
             Self::InferredConstructor(_) => HirExprMarkKind::InferredConstructor,
             Self::FieldConversionAssign(_) => HirExprMarkKind::FieldConversionAssign,
             Self::FieldEquals(_) => HirExprMarkKind::FieldEquals,
+            Self::ClosureThen(_) => HirExprMarkKind::ClosureThen,
         }
     }
 }

@@ -26,15 +26,15 @@ typus PurusCallback = (numerus) purus → numerus
 
 incipit {
     varia numerus x ← 10
-    sit (numerus) purus → numerus inc ← numerus n purus → numerus ∴ n + 1
+    sit (numerus) purus → numerus inc ← functio (numerus n) purus → numerus ∴ n + 1
     sit (numerus) → numerus nuda ← inc
-    sit PurusCallback ∪ nihil opt ← numerus n purus → numerus ∴ n + 2
+    sit PurusCallback ∪ nihil opt ← functio (numerus n) purus → numerus ∴ n + 2
 
     si opt non est nihil {
         nota opt(5)
     }
 
-    sit textus ∪ (numerus) purus → numerus mixta ← numerus n purus → numerus ∴ n + 2
+    sit textus ∪ (numerus) purus → numerus mixta ← functio (numerus n) purus → numerus ∴ n + 2
 
     si mixta est textus {
         nota mixta

@@ -104,10 +104,104 @@ fn rejects_loop_with_break_is_not_diverging() {
 }
 
 #[test]
+fn rejects_inferred_value_closure_fallthrough_in_callable_union() {
+    assert_rejects(
+        "typus A = (bivalens) → numerus
+         typus B = (bivalens) → textus
+         incipit {
+             sit A ∪ B f ← functio (bivalens b) {
+                 si b ergo redde 1
+             }
+         }",
+    );
+}
+
+#[test]
+fn accepts_inferred_value_closure_with_all_paths_returning_in_callable_union() {
+    assert_accepts(
+        "typus A = (bivalens) → numerus
+         typus B = (bivalens) → textus
+         incipit {
+             sit A ∪ B f ← functio (bivalens b) {
+                 si b ergo redde 1
+                 redde 2
+             }
+         }",
+    );
+}
+
+#[test]
+fn accepts_effect_only_closure_without_value_return() {
+    assert_accepts(
+        "incipit {
+             sit _ f ← functio () { nota 1 }
+         }",
+    );
+}
+
+#[test]
+fn accepts_inferred_closure_with_own_error_channel() {
+    assert_accepts(
+        "incipit {
+             sit _ f ← functio (bivalens b) ⇥ textus {
+                 si b ergo redde 1
+                 redde 2
+             }
+         }",
+    );
+}
+
+#[test]
+fn rejects_inferred_value_closure_without_context_when_it_falls_through() {
+    assert_rejects(
+        "incipit {
+             sit _ f ← functio (bivalens b) {
+                 si b ergo redde 1
+             }
+         }",
+    );
+}
+
+#[test]
+fn accepts_inferred_closure_returning_contextual_narrow_integer() {
+    assert_accepts(
+        "incipit {
+             sit () → u8 f ← functio () { redde 1 }
+         }",
+    );
+}
+
+#[test]
+fn accepts_inferred_void_return() {
+    assert_accepts("incipit { sit _ f ← functio () { redde } }");
+}
+
+#[test]
+fn nested_closure_return_does_not_give_outer_closure_a_value_result() {
+    assert_accepts(
+        "incipit {
+             sit _ outer ← functio () {
+                 sit _ inner ← functio () { redde 1 }
+                 nota inner()
+             }
+         }",
+    );
+}
+
+#[test]
+fn rejects_inferred_contextual_value_closure_without_return() {
+    assert_rejects(
+        "incipit {
+             sit () → numerus f ← functio () { nota 1 }
+         }",
+    );
+}
+
+#[test]
 fn rejects_statement_bodied_closure_with_missing_return() {
     assert_rejects(
         "incipit {
-            sit _ maybe ← (bivalens b) → numerus ∴ fac {
+            sit _ maybe ← functio (bivalens b) → numerus {
                 si b ergo redde 1
             }
         }",

@@ -28,7 +28,7 @@ fn generic_arg_type(arg: &radix_syntax::GenericArgExpr) -> &radix_syntax::TypeEx
 #[test]
 fn name_holes_parse_in_each_positional_binding_slot_without_binding_a_name() {
     let result = parse_ok_la(
-        "functio f(numerus ?) → numerus { redde 1 }\nfunctio g() → vacuum {\nsit numerus ? ← 3\nsit magnitudo ? ← 6\nsit _ closure ← numerus ? ∴ 2\nsit [?, medius, ?] ← [1, 2, 3]\nitera ex [4, 5] sit ? { nota 0 }\n}\n",
+        "functio f(numerus ?) → numerus { redde 1 }\nfunctio g() → vacuum {\nsit numerus ? ← 3\nsit magnitudo ? ← 6\nsit _ closure ← functio (numerus ?) ∴ 2\nsit [?, medius, ?] ← [1, 2, 3]\nitera ex [4, 5] sit ? { nota 0 }\n}\n",
     );
     assert!(
         result.errors.is_empty(),

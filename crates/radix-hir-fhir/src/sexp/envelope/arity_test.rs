@@ -89,3 +89,10 @@ fn sexp_fixed_arity_variant_matrix() {
         }
     }
 }
+
+#[test]
+fn closure_then_mark_roundtrips() {
+    let mark = HirExprMark::ClosureThen(radix_hir::HirId(7));
+    assert_eq!(read_expr_mark(&expr_mark(mark)).unwrap(), mark);
+    assert!(crate::SCHEMA_VERSION >= 152);
+}

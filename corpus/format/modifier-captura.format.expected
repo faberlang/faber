@@ -26,16 +26,16 @@ typus CapturaCallback = (numerus) captura → numerus
 
 incipit {
     sit numerus basis ← 0
-    sit (numerus) captura → numerus f ← numerus x captura → numerus ∴ adde_unum(x) + basis
+    sit (numerus) captura → numerus f ← functio (numerus x) captura → numerus ∴ adde_unum(x) + basis
     nota f(41)
     nota applica(f, 9)
-    sit CapturaCallback ∪ nihil opt ← numerus x captura → numerus ∴ x + 100 + basis
+    sit CapturaCallback ∪ nihil opt ← functio (numerus x) captura → numerus ∴ x + 100 + basis
 
     si opt non est nihil {
         nota opt(1)
     }
 
-    sit textus ∪ (numerus) captura → numerus mixta ← numerus x captura → numerus ∴ x + 200 + basis
+    sit textus ∪ (numerus) captura → numerus mixta ← functio (numerus x) captura → numerus ∴ x + 200 + basis
 
     si mixta est textus {
         nota mixta

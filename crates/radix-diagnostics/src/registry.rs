@@ -2040,6 +2040,7 @@ define_diagnostic_registry! {
     (CombinedBindingIntroducers, "E1858", Error),
     (ThreadOrderedLoopNoCombine, "E1859", Error),
     (ThreadOrderedCollectiveNotBuilt, "E1860", Error),
+    (ClosureDoWrapperRetired, "E1861", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

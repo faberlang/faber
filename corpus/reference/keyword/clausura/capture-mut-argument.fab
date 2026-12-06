@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "genus_decl", "genus_field_decl",
 category = "function"
 canonical = false
 summary = "A closure may pass a captured binding to a mut parameter; the callee's update is written back into the capture."
-syntax = "(<params>) → <type> ∴ do { <callee>(mut <captured>) }"
+syntax = "fn (<params>) → <type> { <callee>(mut <captured>) }"
 locale = "en"
 
 +++ faber
@@ -50,7 +50,7 @@ main {
     mut Counter c ← Counter { n = 0 }
     mut int total ← 10
     mut list<int> seen ← []
-    let () capture → int step ← () capture → int ∴ do {
+    let () capture → int step ← fn () capture → int {
         bump(mut c)
         add_one(mut total)
         note_length(mut seen)
