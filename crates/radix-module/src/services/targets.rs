@@ -20,7 +20,7 @@
 /// interpreter and retired FMIR CLI targets are not source-emission rows. The service test
 /// `discoverable_targets_equal_universe_minus_hidden` pins those exclusions against the
 /// target universe so a new variant cannot silently disappear from discovery.
-const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 21] = [
+const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 20] = [
     crate::codegen::Target::HirRust,
     crate::codegen::Target::HirFaber,
     crate::codegen::Target::HirFhir,
@@ -31,7 +31,6 @@ const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 21] = [
     crate::codegen::Target::HirPascal,
     crate::codegen::Target::HirCobol,
     crate::codegen::Target::HirFortran,
-    crate::codegen::Target::HirOdin,
     crate::codegen::Target::HirC,
     crate::codegen::Target::MirWasm,
     crate::codegen::Target::MirClif,
@@ -107,7 +106,6 @@ pub fn target_extension(target: crate::codegen::Target) -> &'static str {
         crate::codegen::Target::HirPascal => "pas",
         crate::codegen::Target::HirCobol => "cob",
         crate::codegen::Target::HirFortran => "f90",
-        crate::codegen::Target::HirOdin => "odin",
         crate::codegen::Target::HirC => "c",
         crate::codegen::Target::MirWasm => "wat",
         crate::codegen::Target::MirAmd => "ll",
@@ -248,13 +246,6 @@ fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             run: false,
             package: false,
             note: "novelty HIR-backed Fortran 2008 program (scalar subset plus rank-1 fixed-shape tensors; fail-closed); default-off `hir-fortran` feature",
-        },
-        crate::codegen::Target::HirOdin => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "novelty HIR-backed Odin program (scalar-and-print registration spike; fail-closed); default-off `hir-odin` feature",
         },
         crate::codegen::Target::HirC => TargetCapabilities {
             check: true,

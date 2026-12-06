@@ -73,9 +73,6 @@ pub enum Target {
     /// Fortran 2008 source from analyzed HIR (`fortran`).
     /// The `hir-fortran` feature is outside the consumer `full-targets` sets.
     HirFortran,
-    /// Odin source from analyzed HIR (`odin`).
-    /// The `hir-odin` feature is outside the consumer `full-targets` sets.
-    HirOdin,
     /// C translation unit from analyzed HIR (`c`), with unsupported constructs rejected by name.
     /// The default-off `hir-c` feature is outside the consumer `full-targets` sets.
     HirC,
@@ -209,7 +206,6 @@ impl Target {
             Target::HirPascal => "pascal",
             Target::HirCobol => "cobol",
             Target::HirFortran => "fortran",
-            Target::HirOdin => "odin",
             Target::HirC => "c",
             Target::HirFaber => "faber",
             Target::HirFhir => "fhir",
@@ -325,7 +321,6 @@ impl Target {
                 | Target::HirPascal
                 | Target::HirCobol
                 | Target::HirFortran
-                | Target::HirOdin
                 | Target::HirC
         )
     }
@@ -392,7 +387,6 @@ impl Target {
             Target::HirPascal => &["pascal", "pas"],
             Target::HirCobol => &["cobol", "cob"],
             Target::HirFortran => &["fortran", "f90"],
-            Target::HirOdin => &["odin"],
             Target::HirC => &["c"],
             Target::HirFhir => &["fhir"],
             Target::MirWasm => &["wasm", "wasm-text", "wat"],
@@ -426,7 +420,6 @@ impl Target {
         Target::HirPascal,
         Target::HirCobol,
         Target::HirFortran,
-        Target::HirOdin,
         Target::HirC,
         Target::HirFaber,
         Target::HirFhir,
@@ -593,7 +586,6 @@ impl Target {
             | Self::HirGo
             | Self::HirSwift
             | Self::HirPython
-            | Self::HirOdin
             | Self::HirC
             | Self::MirEvm => IntWidthAdmission::NativeAndInferredWide,
             Self::HirCobol | Self::HirFortran | Self::HirPascal => {
@@ -673,7 +665,6 @@ impl Target {
             Target::HirPascal => Some("hir-pascal"),
             Target::HirCobol => Some("hir-cobol"),
             Target::HirFortran => Some("hir-fortran"),
-            Target::HirOdin => Some("hir-odin"),
             Target::HirC => Some("hir-c"),
             Target::HirFaber => Some("hir-faber"),
             Target::HirFhir => Some("hir-fhir"),
@@ -715,7 +706,6 @@ impl Target {
             Target::HirPascal => cfg!(feature = "hir-pascal"),
             Target::HirCobol => cfg!(feature = "hir-cobol"),
             Target::HirFortran => cfg!(feature = "hir-fortran"),
-            Target::HirOdin => cfg!(feature = "hir-odin"),
             Target::HirC => cfg!(feature = "hir-c"),
             Target::HirFaber => cfg!(feature = "hir-faber"),
             Target::HirFhir => cfg!(feature = "hir-fhir"),
@@ -761,7 +751,6 @@ impl Target {
             | Target::HirPascal
             | Target::HirCobol
             | Target::HirFortran
-            | Target::HirOdin
             | Target::HirFaber
             | Target::HirFhir
             | Target::MirAmd
@@ -856,7 +845,6 @@ impl Target {
             | Target::HirPascal
             | Target::HirCobol
             | Target::HirFortran
-            | Target::HirOdin
             | Target::HirC
             | Target::MirAmd
             | Target::MirMetal

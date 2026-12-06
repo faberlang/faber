@@ -285,7 +285,6 @@ fn build_target_accepts_the_cli_vocabulary() {
         ("pascal", Target::HirPascal),
         ("cobol", Target::HirCobol),
         ("fortran", Target::HirFortran),
-        ("odin", Target::HirOdin),
         ("c", Target::HirC),
     ] {
         assert_eq!(

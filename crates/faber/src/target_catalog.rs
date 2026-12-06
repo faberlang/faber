@@ -55,9 +55,6 @@ pub enum FaberCliTarget {
     /// Novelty Fortran 2008 program (default-off `hir-fortran` feature).
     #[value(name = "fortran", alias = "f90")]
     HirFortran,
-    /// Novelty Odin program (default-off `hir-odin` feature).
-    #[value(name = "odin")]
-    HirOdin,
     /// C source emission through the HIR backend (default-off `hir-c` feature).
     #[value(name = "c")]
     HirC,
@@ -177,7 +174,6 @@ impl FaberCliTarget {
             FaberCliTarget::HirPascal => Target::HirPascal,
             FaberCliTarget::HirCobol => Target::HirCobol,
             FaberCliTarget::HirFortran => Target::HirFortran,
-            FaberCliTarget::HirOdin => Target::HirOdin,
             FaberCliTarget::HirC => Target::HirC,
             FaberCliTarget::MirWasm => Target::MirWasm,
             FaberCliTarget::MirMetal => Target::MirMetal,
@@ -322,9 +318,6 @@ pub fn compiled_features() -> BTreeSet<&'static str> {
     }
     if cfg!(feature = "hir-fortran") {
         compiled.insert("hir-fortran");
-    }
-    if cfg!(feature = "hir-odin") {
-        compiled.insert("hir-odin");
     }
     if cfg!(feature = "hir-c") {
         compiled.insert("hir-c");

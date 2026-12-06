@@ -192,7 +192,6 @@ fn checked_carrier_text_emitters_admit_inferred_wide_and_refuse_authored_wide() 
         Target::HirCobol,
         Target::HirGo,
         Target::HirFortran,
-        Target::HirOdin,
         Target::HirPascal,
         Target::HirPython,
         Target::HirSwift,
@@ -274,7 +273,6 @@ fn inferred_over_128_refused_only_on_three_carrier_targets_after_authored() {
         Target::HirSwift,
         Target::HirPython,
         Target::HirTypeScript,
-        Target::HirOdin,
     ] {
         assert!(reject_wide_int_type(&types, target).is_ok(), "{target:?}");
     }

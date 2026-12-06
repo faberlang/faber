@@ -36,7 +36,6 @@ radix-semantic = { path = "../radix-semantic" }
 # Consumerless leaves, gated out of default builds (U7, removal-delivery-spec).
 # Novelty Pascal leaf: default-off, NOT in full-targets.
 # Novelty Fortran leaf: default-off, NOT in full-targets.
-# Novelty Odin leaf: default-off, NOT in full-targets.
 # Novelty C leaf: default-off, NOT in full-targets.
 radix-hir-c = { path = "../radix-hir-c", optional = true }
 radix-hir-faber = { path = "../radix-hir-faber", optional = true }

@@ -266,7 +266,7 @@ fn go_qualifies_range_led_lockstep_reductions_and_refuses_other_identities() {
 
 #[test]
 fn range_lockstep_is_refused_by_compiling_targets() {
-    for target in [Target::HirOdin, Target::HirRust, Target::MirClif] {
+    for target in [Target::HirFortran, Target::HirRust, Target::MirClif] {
         let mut unit = analyzed(target);
         let HirStatementKind::Expr(reduction) = &mut unit.hir.entry.as_mut().unwrap().statements[0].kind else {
             panic!()
@@ -306,7 +306,7 @@ fn range_lockstep_is_refused_by_compiling_targets() {
 
 #[test]
 fn joined_range_after_tensor_is_refused_by_compiling_targets() {
-    for target in [Target::HirOdin, Target::HirRust, Target::MirClif] {
+    for target in [Target::HirFortran, Target::HirRust, Target::MirClif] {
         let mut unit = analyzed(target);
         let HirStatementKind::Expr(reduction) = &mut unit.hir.entry.as_mut().unwrap().statements[0].kind else {
             panic!()
@@ -339,8 +339,7 @@ fn joined_range_after_tensor_is_refused_by_compiling_targets() {
     }
 }
 
-const COMPILING_TARGETS: [Target; 21] = [
-    Target::HirOdin,
+const COMPILING_TARGETS: [Target; 20] = [
     Target::HirRust,
     Target::HirTypeScript,
     Target::HirGo,

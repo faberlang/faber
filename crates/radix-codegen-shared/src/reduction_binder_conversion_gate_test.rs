@@ -106,7 +106,6 @@ fn gate_refuses_six_source_emitters_for_every_conversion_shape() {
         Target::HirSwift,
         Target::HirTypeScript,
         Target::HirPython,
-        Target::HirOdin,
     ] {
         for carried in [
             Carried::Prelude,

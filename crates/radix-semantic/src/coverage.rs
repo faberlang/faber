@@ -92,7 +92,6 @@ pub fn from_target(target: Target) -> Option<HirCoverageTarget> {
         | Target::HirPascal
         | Target::HirCobol
         | Target::HirFortran
-        | Target::HirOdin
         | Target::HirC
         | Target::MirWasm
         | Target::MirClif

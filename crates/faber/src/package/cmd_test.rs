@@ -767,7 +767,6 @@ fn package_build_route_selects_each_package_backend_and_defers_every_other_targe
         (Target::HirPascal, None),
         (Target::HirCobol, None),
         (Target::HirFortran, None),
-        (Target::HirOdin, None),
         (Target::HirFaber, None),
         (Target::MirClif, None),
         (Target::MirAmd, None),
@@ -776,7 +775,7 @@ fn package_build_route_selects_each_package_backend_and_defers_every_other_targe
         (Target::MirBasic, None),
         (Target::MirEvm, None),
     ];
-    assert_eq!(table.len(), 23, "every target identity has a route row");
+    assert_eq!(table.len(), 22, "every target identity has a route row");
     for (target, expected) in table {
         assert_eq!(
             package_build_route(true, target),
@@ -858,11 +857,6 @@ fn output_build_route_selects_dedicated_outputs_and_emits_every_other_target() {
             OutputBuildRoute::EmittedFile,
         ),
         (
-            Target::HirOdin,
-            OutputBuildRoute::EmittedFile,
-            OutputBuildRoute::EmittedFile,
-        ),
-        (
             Target::HirC,
             OutputBuildRoute::EmittedFile,
             OutputBuildRoute::EmittedFile,
@@ -913,7 +907,7 @@ fn output_build_route_selects_dedicated_outputs_and_emits_every_other_target() {
             OutputBuildRoute::EmittedFile,
         ),
     ];
-    assert_eq!(table.len(), 23, "every target identity has a route row");
+    assert_eq!(table.len(), 22, "every target identity has a route row");
     for (target, package, single_file) in table {
         assert_eq!(
             output_build_route(true, target),

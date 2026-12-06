@@ -848,5 +848,35 @@ fn route_advertising_observes_tier_preparation_features() {
     }
 }
 
+#[test]
+fn odin_is_routed_to_external_emitter_plugin() {
+    assert!(!is_builtin_target("odin"));
+}
+
+#[cfg(unix)]
+#[test]
+fn odin_external_plugin_receives_sexp_hir_and_returns_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let descriptor = schema_fixture(
+        r#"{"protocol_version":1,"target":"odin","description":"Pure-Faber Odin emitter plugin","output_extension":"odin","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["hir"],"schema_versions":{"hir":HIR_SCHEMA_FIXTURE}}"#,
+    );
+    let received = run_mock_emit(dir.path(), "odin", &descriptor, &canned_prepare, None)
+        .expect("odin external emit should succeed");
+    assert!(received.contains("+++ sexp hir"), "{received}");
+    assert!(received.contains("(hir body)"), "{received}");
+
+    let refusal_dir = tempfile::tempdir().unwrap();
+    let refusal = r#"{"kind":"refusal","category":"not_yet","issue":"odin_target_unsupported_not_yet","target":"odin","shape":"printing a boolean","message":"unsupported on target odin: printing a boolean"}"#;
+    let error = run_mock_emit(
+        refusal_dir.path(),
+        "odin",
+        &descriptor,
+        &canned_prepare,
+        Some(refusal),
+    )
+    .expect_err("odin refusal must fail emit");
+    assert!(error.contains("plugin refusal"), "{error}");
+}
+
 #[path = "emitter_package_test.rs"]
 mod package_tests;

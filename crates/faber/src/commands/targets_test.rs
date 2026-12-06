@@ -9,16 +9,15 @@ fn small_compiled() -> BTreeSet<&'static str> {
 }
 
 /// Features of the experimental, default-off novelty targets (EVM, BASIC,
-/// Pascal, COBOL, Fortran, Odin). They are outside `full-targets`, so the
+/// Pascal, COBOL, Fortran). They are outside `full-targets`, so the
 /// full-targets test build lists their rows as `available=no` unless requested.
 #[cfg(all(feature = "full-targets", feature = "hir-rust"))]
-const EXPERIMENTAL_DEFAULT_OFF: [&str; 6] = [
+const EXPERIMENTAL_DEFAULT_OFF: [&str; 5] = [
     "mir-evm",
     "mir-basic",
     "hir-pascal",
     "hir-cobol",
     "hir-fortran",
-    "hir-odin",
 ];
 
 #[cfg(feature = "hir-rust")]

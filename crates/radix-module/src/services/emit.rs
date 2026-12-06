@@ -65,8 +65,6 @@ pub fn output_code(output: crate::Output) -> String {
         crate::Output::Cobol(out) => out.code,
         #[cfg(feature = "hir-fortran")]
         crate::Output::Fortran(out) => out.code,
-        #[cfg(feature = "hir-odin")]
-        crate::Output::Odin(out) => out.code,
         #[cfg(feature = "hir-c")]
         crate::Output::C(out) => out.code,
         crate::Output::Faber(out) => out.code,

@@ -1192,7 +1192,6 @@ fn generate_output(
         | Target::HirPascal
         | Target::HirCobol
         | Target::HirFortran
-        | Target::HirOdin
         | Target::HirC
         | Target::HirTypeScript
         | Target::HirGo
@@ -3850,7 +3849,6 @@ fn collect_target_policy_diagnostics(target: Target, program: &Program, name: &s
         | Target::HirPascal
         | Target::HirCobol
         | Target::HirFortran
-        | Target::HirOdin
         | Target::HirC
         | Target::HirTypeScript
         | Target::MirWasm

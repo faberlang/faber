@@ -190,10 +190,6 @@ pub enum Output {
     #[cfg(feature = "hir-fortran")]
     Fortran(FortranOutput),
 
-    /// Novelty Odin backend output (default-off `hir-odin` feature).
-    #[cfg(feature = "hir-odin")]
-    Odin(OdinOutput),
-
     /// Novelty C backend output (default-off `hir-c` feature).
     #[cfg(feature = "hir-c")]
     C(COutput),
@@ -281,13 +277,6 @@ pub struct PythonOutput {
 #[cfg(feature = "hir-fortran")]
 pub struct FortranOutput {
     /// Complete generated Fortran 2008 program.
-    pub code: String,
-}
-
-/// Novelty Odin backend output.
-#[cfg(feature = "hir-odin")]
-pub struct OdinOutput {
-    /// Complete generated Odin program.
     pub code: String,
 }
 

@@ -59,9 +59,6 @@ pub mod input;
 mod names;
 /// Feature-gated structural import/helper/runtime requirement collectors.
 pub mod needs;
-#[cfg(feature = "hir-odin")]
-/// Odin source-emitter facade, compiled only with `hir-odin`.
-pub mod odin;
 #[cfg(feature = "hir-pascal")]
 /// Free Pascal source-emitter facade, compiled only with `hir-pascal`.
 pub mod pascal;
@@ -596,7 +593,6 @@ pub fn generate_from_analyzed_with_host(
         Target::HirPascal => generate_pascal_from_analyzed(analysis, hir),
         Target::HirCobol => generate_cobol_from_analyzed(analysis, hir),
         Target::HirFortran => generate_fortran_from_analyzed(analysis, hir),
-        Target::HirOdin => generate_odin_from_analyzed(analysis, hir),
         Target::HirC => generate_c_from_analyzed(analysis, hir, host_worker_count),
         #[cfg(feature = "hir-faber")]
         Target::HirFaber => faber::generate_from_analyzed(analysis, surface),
@@ -2675,24 +2671,6 @@ fn generate_fortran_from_analyzed(
     _hir: &HirModule,
 ) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirFortran))
-}
-
-/// Supply module display tokens and wrap the Odin leaf's source carrier.
-#[cfg(feature = "hir-odin")]
-fn generate_odin_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) -> Result<crate::Output, CodegenError> {
-    let mut r#gen = odin::OdinCodegen::new(hir, analysis.interner());
-    r#gen.set_display_tokens(analysis.display_tokens().clone());
-    let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
-    Ok(crate::Output::Odin(crate::OdinOutput { code: output.code }))
-}
-
-/// Preserve the dispatch signature in builds without this emitter; always reject.
-#[cfg(not(feature = "hir-odin"))]
-fn generate_odin_from_analyzed(
-    _analysis: &dyn CodegenAnalysis,
-    _hir: &HirModule,
-) -> Result<crate::Output, CodegenError> {
-    Err(unavailable_target_error(Target::HirOdin))
 }
 
 /// Supply module display tokens and wrap the C leaf's translation-unit source.
