@@ -498,3 +498,31 @@ fn channel_integer_clif_executes_success_and_recovery_in_process() {
         assert_eq!(status, expected, "{source}");
     }
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn channel_integer_clif_refuses_unsigned_channel_targets_before_any_trap() {
+    use radix_module::driver::{Config, ModuleCompileRequest, Session, compile};
+    use radix_module::{ClifEngine, Target};
+    faber_cli::package::register_clif_runtime();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_dev_locale_root()
+            .with_clif_engine(ClifEngine::Jit(radix_module::installed_clif_runtime().unwrap().clone())),
+    );
+    // A narrow unsigned destination is a compile-time refusal on CLIF, not a class-65 runtime trap.
+    for ty in ["u8", "u16", "u32", "u64"] {
+        let source = format!("main {{ let {ty} result ← call 'runtime:echo' (\"256\") ↦ {ty} ⊥ 7\n print result }}");
+        let result = compile(&session, "channel-unsigned.fab", &source, ModuleCompileRequest::default());
+        assert!(result.output.is_none(), "{ty}: {:?}", result.output.map(|_| "compiled"));
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == Some("E1765")),
+            "{ty}: {:?}",
+            result.diagnostics
+        );
+    }
+}
