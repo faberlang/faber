@@ -973,7 +973,7 @@ impl CCodegen<'_> {
             captured_values: radix_hir::capture::CaptureFacts::for_module(hir).captured,
             text_literals: Vec::new(),
             text_literal_index: FxHashMap::default(),
-            modular_mode: crate::expr::ModularMode::CheckBounds,
+            modular_mode: crate::expr::ModularMode::Plain,
             closure_seq: 0,
             channels: Vec::new(),
             channel_types: FxHashMap::default(),

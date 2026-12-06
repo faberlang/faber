@@ -18,9 +18,12 @@
 //!
 //! Ordinary integer operations use runtime helpers rather than overflowing signed C
 //! arithmetic: the usual path computes in `faber_i128` within `[-2^63, 2^64 - 1]`, and
-//! constant folds enforce the same cap. Provably safe floor operations can stay `int64_t`.
-//! Stores apply the destination width. Modular arithmetic uses separate wide helpers
-//! before reduction at a store. The helpers live in `runtime/c/faber.h`.
+//! constant folds enforce the same cap. A value with a wrapping-word origin is the
+//! exception the runner makes: its plain result and its `+ - ×` store tree stay exact
+//! past the cap, and only a destination store applies a width. Provably safe floor
+//! operations can stay `int64_t`. Stores apply the destination width. Modular arithmetic
+//! uses separate wide helpers before reduction at a store. The helpers live in
+//! `runtime/c/faber.h`.
 //! A pure expression may also carry a speculative `int64_t` form; only a consumer with an
 //! overflow flag and an exact fallback may use it. Sequencing temporaries compensate for
 //! C's unspecified operand order when the operand effect metadata requires it.
@@ -62,10 +65,15 @@ type Fold = fn(i128, i128) -> Option<i128>;
 /// Whether a wrapping expression may carry a wider intermediate toward its store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModularMode {
-    /// A later wrapping store may reduce the exact wide result.
+    /// A later wrapping store reduces this `+ - ×` tree itself, so every node keeps the
+    /// ring and no intermediate is cap-checked.
     PreserveWide,
-    /// An unstored value must obey the bounded exact-integer carrier.
-    CheckBounds,
+    /// An ordinary result value. A wrapping-word origin keeps its exact wide value past
+    /// the 64-bit cap; only the consumer's store applies a width.
+    Plain,
+    /// A wrapping store the store cannot reduce itself (`⊻`, a shift, `/`, `%`, a call
+    /// boundary): every node is read for its exact value and obeys the cap.
+    CapCheck,
 }
 
 /// Runtime representation of an emitted value, distinct from its destination cell type.
@@ -300,22 +308,25 @@ pub(crate) const AT_OUT_OF_RANGE: &str = "at: index out of range or key missing"
 impl Emitter<'_> {
     /// Emit one expression using this emitter's analyzed IDs, types, and binding tables.
     ///
-    /// Emit a child expression under the ordinary exact-integer bounds. Wrapping stores
-    /// deliberately leave their source in modular-wide mode, but a comparison or display
-    /// consumes an un-stored value and must preserve the runtime's carrier-overflow traps.
-    /// Restore the enclosing mode even if recursive emission rejects the expression.
+    /// Emit one expression under the ordinary exact-integer bounds. A wrapping-word origin
+    /// keeps its exact wide value here (a comparison, display or divisor reads it, and only
+    /// a store applies a width). Restore the enclosing mode even if recursive emission
+    /// rejects the expression.
     pub(crate) fn checked_expr(&mut self, expr: &HirExpression) -> Result<Operand, CodegenError> {
         let previous = self.modular_mode;
-        self.modular_mode = ModularMode::CheckBounds;
+        if previous != ModularMode::CapCheck {
+            self.modular_mode = ModularMode::Plain;
+        }
         let result = self.expr(expr);
         self.modular_mode = previous;
         result
     }
 
     /// Emit a store source in the arithmetic mode appropriate for its destination.
-    /// Wrapping destinations preserve modular-wide intermediates through the source and
-    /// reduce only when the caller emits the store. Other destinations inherit the current
-    /// mode. The enclosing mode is restored on both success and recursive failure.
+    /// A wrapping destination keeps the ring through a tree the store reduces itself
+    /// (`+ - ×`); a tree it cannot reduce is read exactly and obeys the cap. Other
+    /// destinations inherit the ordinary result mode. The enclosing mode is restored on
+    /// both success and recursive failure.
     pub(crate) fn store_source(
         &mut self,
         expr: &HirExpression,
@@ -329,10 +340,33 @@ impl Emitter<'_> {
             return self.checked_expr(expr);
         }
         let previous = self.modular_mode;
-        self.modular_mode = ModularMode::PreserveWide;
+        self.modular_mode = if Self::reducing_tree(expr) {
+            ModularMode::PreserveWide
+        } else {
+            ModularMode::CapCheck
+        };
         let result = self.expr(expr);
         self.modular_mode = previous;
         result
+    }
+
+    /// Whether a wrapping store can apply its own width reduction to the whole value.
+    /// Reduction is a ring homomorphism for `+ - ×` (and negation), so a tree built only
+    /// from them keeps the ring and lets the store reduce once. Any other operator
+    /// (`⊻`, a shift, `/`, `%`) is not a ring homomorphism at the store width, so the
+    /// store must read that tree's exact value, which ruling 17a caps at
+    /// `[-2^63, 2^64 - 1]`. Leaves are read for their value, whichever form they take.
+    pub(crate) fn reducing_tree(expr: &HirExpression) -> bool {
+        match &expr.kind {
+            HirExpressionKind::Binary(op, left, right) => {
+                matches!(op, HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul)
+                    && Self::reducing_tree(left)
+                    && Self::reducing_tree(right)
+            }
+            HirExpressionKind::Unary(HirUnOp::Neg, operand) => Self::reducing_tree(operand),
+            HirExpressionKind::Unary(..) => false,
+            _ => true,
+        }
     }
 
     /// Returns source and metadata for the enclosing consumer, not a C statement or
@@ -3487,10 +3521,7 @@ impl Emitter<'_> {
         // Negation remains refused: raw bits have no arithmetic, and the
         // existing construct name is retained for every unsupported unary op.
         crate::ty::refuse_bits_operand(self.types, operand.ty, "bitwise operator on raw bits")?;
-        let wide = operand.ty.is_some_and(|ty| {
-            self.modular_mode == ModularMode::PreserveWide
-                && matches!(classify(self.type_view(), ty), Ok(Ty::Modular(_)))
-        });
+        let wide = self.modular_mode != ModularMode::CapCheck && self.has_modular_origin(operand);
         let inner = self.expr(operand)?;
         if matches!(inner.value, Value::Tensor(_)) {
             return self.tensor_unary(op, operand, inner, result_ty);
@@ -3518,7 +3549,15 @@ impl Emitter<'_> {
                 if wide {
                     self.support.need(Helper::Wide);
                     return Ok(Operand::new(
-                        format!("faber_sub_wide(0, {})", inner.text),
+                        format!(
+                            "{}(0, {})",
+                            if self.modular_mode == ModularMode::Plain {
+                                "faber_sub_exact_wide"
+                            } else {
+                                "faber_sub_wide"
+                            },
+                            inner.text
+                        ),
                         Value::Exact,
                     )
                     .with_effect(inner.effect));
@@ -3751,7 +3790,10 @@ impl Emitter<'_> {
                         || self.has_modular_origin(right)
                 }
             };
-        let wide = self.modular_mode == ModularMode::PreserveWide && modular_origin;
+        // A wrapping-word origin keeps its exact wide value in an ordinary result and in a
+        // reduce-admitted store tree; only a wrapping store the store cannot reduce asks
+        // the exact helpers and their cap.
+        let wide = self.modular_mode != ModularMode::CapCheck && modular_origin;
         match op {
             HirBinOp::Add if l.value == Value::Text && r.value == Value::Text => self.concat(l, r),
             HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul => self.arithmetic(op, l, r, wide),
@@ -4018,6 +4060,9 @@ impl Emitter<'_> {
         };
         let (helper, name) = if wide {
             let name = match op {
+                HirBinOp::Add if self.modular_mode == ModularMode::Plain => "faber_add_exact_wide",
+                HirBinOp::Sub if self.modular_mode == ModularMode::Plain => "faber_sub_exact_wide",
+                HirBinOp::Mul if self.modular_mode == ModularMode::Plain => "faber_mul_exact_wide",
                 HirBinOp::Add => "faber_add_wide",
                 HirBinOp::Sub => "faber_sub_wide",
                 HirBinOp::Mul => "faber_mul_wide",
@@ -4195,6 +4240,9 @@ impl Emitter<'_> {
             HirBinOp::BitAnd => "faber_bit_and",
             HirBinOp::BitOr => "faber_bit_or",
             HirBinOp::BitXor => "faber_bit_xor",
+            HirBinOp::Shl if wide && self.modular_mode == ModularMode::Plain => {
+                "faber_shl_exact_wide"
+            }
             HirBinOp::Shl if wide => "faber_shl_wide",
             HirBinOp::Shr if wide => "faber_shr_wide",
             HirBinOp::Shl => "faber_shl",

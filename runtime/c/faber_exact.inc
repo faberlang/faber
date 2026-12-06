@@ -108,12 +108,35 @@ static inline faber_i128 faber_mul_wide(faber_i128 a, faber_i128 b) {
     return (faber_i128)((faber_u128)a * (faber_u128)b);
 }
 
+/* Plain consumers must never observe the modulo-2^128 ring as an exact
+ * result. Trap when the signed carrier cannot represent an intermediate. */
+static inline faber_i128 faber_add_exact_wide(faber_i128 a, faber_i128 b) {
+    faber_i128 result;
+    if (__builtin_add_overflow(a, b, &result)) faber_trap("integer overflow");
+    return result;
+}
+
+static inline faber_i128 faber_sub_exact_wide(faber_i128 a, faber_i128 b) {
+    faber_i128 result;
+    if (__builtin_sub_overflow(a, b, &result)) faber_trap("integer overflow");
+    return result;
+}
+
+static inline faber_i128 faber_mul_exact_wide(faber_i128 a, faber_i128 b) {
+    faber_i128 result;
+    if (__builtin_mul_overflow(a, b, &result)) faber_trap("integer overflow");
+    return result;
+}
+
 static inline faber_i128 faber_div_wide(faber_i128 a, faber_i128 b) {
     faber_i128 quotient;
     if (b == 0) {
         /* A word division by zero is a modular failure, never the checked
          * numerus one: the runner's single wrapping-divisor text. */
         faber_trap("modular division failed");
+    }
+    if (a == (faber_i128)((faber_u128)1 << 127) && b == -1) {
+        faber_trap("integer overflow");
     }
     quotient = a / b;
     if (a % b != 0 && ((a < 0) != (b < 0))) {
@@ -150,6 +173,17 @@ static inline faber_i128 faber_shl_wide(faber_i128 value, faber_i128 count) {
         return 0;
     }
     return (faber_i128)((faber_u128)value << (int)count);
+}
+
+static inline faber_i128 faber_shl_exact_wide(faber_i128 value, faber_i128 count) {
+    if (count < 0) faber_trap("negative shift count");
+    if (count >= 128) {
+        if (value != 0) faber_trap("integer overflow");
+        return 0;
+    }
+    faber_i128 result = (faber_i128)((faber_u128)value << (int)count);
+    if ((result >> (int)count) != value) faber_trap("integer overflow");
+    return result;
 }
 
 static inline faber_i128 faber_shr_wide(faber_i128 value, faber_i128 count) {
