@@ -195,3 +195,43 @@ fn d64_constant_helpers_scale_normalize_and_detect_overflow() {
         D64Constant::Value(12_300, 8)
     );
 }
+
+#[test]
+fn division_widens_symbolic_divisor_endpoints_soundly() {
+    let bounded = minimum(
+        KernelRangeExpr::Shape(IndexId(0)),
+        KernelRangeExpr::Constant(3),
+    );
+    let positive = AbstractRange(Some(KernelValueRange {
+        minimum: KernelRangeExpr::Constant(1),
+        maximum: bounded.clone(),
+    }));
+    assert_eq!(
+        binary_range(HirBinOp::Div, interval(-7, 7), positive),
+        interval(-7, 7)
+    );
+    let negative = AbstractRange(Some(KernelValueRange {
+        minimum: negate(bounded.clone()),
+        maximum: KernelRangeExpr::Constant(-1),
+    }));
+    assert_eq!(
+        binary_range(HirBinOp::Div, interval(-7, 7), negative),
+        interval(-7, 7)
+    );
+    let maybe_zero = AbstractRange(Some(KernelValueRange {
+        minimum: KernelRangeExpr::Constant(0),
+        maximum: bounded,
+    }));
+    assert_eq!(
+        binary_range(HirBinOp::Div, interval(-7, 7), maybe_zero),
+        AbstractRange::unknown()
+    );
+    let unbounded = AbstractRange(Some(KernelValueRange {
+        minimum: KernelRangeExpr::Constant(1),
+        maximum: KernelRangeExpr::Shape(IndexId(0)),
+    }));
+    assert_eq!(
+        binary_range(HirBinOp::Div, interval(-7, 7), unbounded),
+        AbstractRange::unknown()
+    );
+}

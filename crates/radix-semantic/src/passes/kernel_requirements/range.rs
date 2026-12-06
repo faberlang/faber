@@ -130,9 +130,10 @@ pub(super) fn unary_range(op: HirUnOp, value: AbstractRange) -> AbstractRange {
 }
 
 /// Interval transfer for the modeled binary operators; unhandled forms or
-/// missing input bounds return unknown. Division and ordinary remainder need
-/// constant divisor endpoints excluding zero. A symbolic nonnegative extent
-/// divisor also bounds remainder, with the zero guard checked separately.
+/// missing input bounds return unknown. Division needs bounded divisor endpoints
+/// excluding zero; ordinary remainder needs constant divisor endpoints excluding
+/// zero. A symbolic nonnegative extent divisor also bounds remainder, with the
+/// zero guard checked separately.
 /// Shifts require a singleton constant count in `0..127`. Bitwise AND uses a
 /// nonnegative constant upper endpoint for the right operand; OR/XOR reuse
 /// the interval when the two abstract intervals compare equal, and otherwise
@@ -219,7 +220,10 @@ pub(super) fn fold_quotient_endpoints(
 }
 
 fn binary_div_range(lhs: KernelValueRange, rhs: &KernelValueRange) -> Option<KernelValueRange> {
-    let (divisor_min, divisor_max) = (constant(&rhs.minimum)?, constant(&rhs.maximum)?);
+    // A symbolic endpoint can be widened to its concrete outer bound.
+    // This preserves soundness and lets the quotient use constant divisors.
+    let divisor_min = symbolic_bounds(&rhs.minimum).minimum?;
+    let divisor_max = symbolic_bounds(&rhs.maximum).maximum?;
     if divisor_min <= 0 && divisor_max >= 0 {
         return None;
     }
