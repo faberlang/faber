@@ -36,9 +36,10 @@ impl TypeChecker<'_> {
         step_fact: &mut radix_hir::HirRangeStepFact,
         implied_start: bool,
         kind: radix_hir::HirRangeKind,
+        expected: Option<TypeId>,
         span: radix_lexer::Span,
     ) -> TypeId {
-        let ty = self.check_intervallum_expr(start, end, step, implied_start, kind, span);
+        let ty = self.check_intervallum_expr(start, end, step, implied_start, kind, expected, span);
         *step_fact = match step.as_deref() {
             None => radix_hir::HirRangeStepFact::Absent,
             Some(expr) => match crate::passes::const_int_value(expr) {
@@ -208,7 +209,9 @@ impl TypeChecker<'_> {
     /// defers them to its `RangeStep` entry trap (a direct walk source) or an
     /// implied-zero direct range validates at runtime.
     /// Integer endpoints first use the range join; other pairs, including two integer
-    /// constants that both fold into `i128`, require exact type equality. Stored steps
+    /// constants that both fold into `i128`, require exact type equality. A concrete
+    /// integer range expectation checks each endpoint as a store into its bound type,
+    /// retaining checked narrowing for arithmetic. Stored steps
     /// additionally pass `stored_intervallum_step`; direct-consumer steps do not enter
     /// type identity.
     /// The caller supplies children and spans from this analysis; no ordering or
@@ -225,6 +228,7 @@ impl TypeChecker<'_> {
         step: &mut Option<Box<HirExpression>>,
         implied_start: bool,
         kind: radix_hir::HirRangeKind,
+        expected: Option<TypeId>,
         span: radix_lexer::Span,
     ) -> TypeId {
         // Consume root loop-head admission immediately so nested intervals in
@@ -241,8 +245,28 @@ impl TypeChecker<'_> {
                 allow_unbounded,
             );
         }
-        let mut start_ty = self.check_expr(start);
-        let mut end_ty = self.check_expr(end);
+        // A concrete integer range slot is also a store for each endpoint. In
+        // particular, widened arithmetic must be checked before constructing
+        // the range rather than narrowed by changing its inferred type.
+        let expected_bound = expected.and_then(|ty| {
+            let mut ty = self.resolve_inferred_type(ty);
+            while let Type::Alias(_, inner) = self.types.get(ty) {
+                ty = self.resolve_inferred_type(*inner);
+            }
+            match self.types.get(ty) {
+                Type::Range(bound, _) if self.store_int_slot(*bound).is_some() => Some(*bound),
+                _ => None,
+            }
+        });
+        let (mut start_ty, mut end_ty) = if let Some(bound) = expected_bound {
+            let site = super::store::StoreSite::new(radix_hir::HirStoreKind::Element);
+            (
+                self.check_store_expr(start, bound, site),
+                self.check_store_expr(end, bound, site),
+            )
+        } else {
+            (self.check_expr(start), self.check_expr(end))
+        };
         // A constant endpoint beside a `signed I` / `unsigned U` endpoint adopts the
         // parameter (`0 ‥ n`), as a constant beside any integer peer does.
         if self.is_integer_param_type(end_ty)

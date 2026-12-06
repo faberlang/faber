@@ -1093,6 +1093,8 @@ struct FunctionLower<'f, 'a> {
     state: &'f mut ModuleState<'a>,
     /// Immutable function-level ABI contract and entry bindings (arena, generator sink, exit types).
     abi: FunctionAbi<Value>,
+    /// Semantic return type selects the payload tag when boxing a plain return value.
+    return_ty: MirType,
     /// Mapped MIR blocks, detached recovery regions, and defined MIR SSA values.
     cfg: FunctionCfg<Block, Value>,
     /// Physical frontend variables, semantic slot types, unit sentinels, and by-address writebacks.
@@ -1190,6 +1192,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             builder,
             state,
             abi,
+            return_ty: function.return_ty,
             cfg,
             slots: SlotStorage::default(),
             int_carriers: IntCarrierState::new(wrapping_temps),
@@ -1840,7 +1843,14 @@ impl FunctionLower<'_, '_> {
                 if let Some(operand) = value
                     && let (Some(value), have) = self.returned_value(operand)?
                 {
-                    let value = self.coerce(value, have, self.abi.ret_rep())?;
+                    let value = if self.abi.ret_rep() == Rep::Opt
+                        && have != Rep::Opt
+                        && have != Rep::Unit
+                    {
+                        self.wrap_some_operand(operand, value, have, None, Some(self.return_ty))?
+                    } else {
+                        self.coerce(value, have, self.abi.ret_rep())?
+                    };
                     if let Some(sret) = self.abi.wide_sret() {
                         let bits = wide_limbs::wide_rep_bits(self.abi.ret_rep()).unwrap_or(128);
                         self.copy_wide_to_addr(sret, value, bits)?;

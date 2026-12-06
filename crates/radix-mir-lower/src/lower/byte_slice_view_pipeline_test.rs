@@ -540,6 +540,25 @@ fn conditional_bounded_ref_place_sources_lower_without_duplicate() {
 }
 
 #[test]
+fn annotated_range_endpoint_arithmetic_lowers_through_pipeline() {
+    let case = include_str!("../../../../corpus/reference/type/intervallum/range-inclusion.fab");
+    with_lowered_case(case_body(case), "en", true, |_, _| {});
+    for case in [
+        include_str!("../../../../corpus/behavior/store-policy/range-endpoint-underflow/main.fab"),
+        include_str!("../../../../corpus/behavior/store-policy/range-endpoint-overflow/main.fab"),
+    ] {
+        let source = case.split_once("+++ faber\n").unwrap().1;
+        with_lowered_case(source, "en", true, |_, _| {});
+    }
+}
+
+#[test]
+fn optional_f32_return_tag_lowers_through_pipeline() {
+    let case = include_str!("../../../../corpus/behavior/store-policy/optional-f32-return-tag/main.fab");
+    with_lowered_case(case_body(case), "en", true, |_, _| {});
+}
+
+#[test]
 fn optional_f32_range_payload_pipeline() {
     let case = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/optional-f32-payload.fab");
     let source = case_body(case);

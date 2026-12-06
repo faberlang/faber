@@ -496,6 +496,7 @@ impl TypeChecker<'_> {
                 step_fact,
                 *implied_start,
                 *kind,
+                expected,
                 expr.span,
             ),
             HirExpressionKind::Assign(target, value) => self.check_assign(target, value),
