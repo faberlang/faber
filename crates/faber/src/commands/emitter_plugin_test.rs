@@ -168,6 +168,15 @@ fn tier_requests_require_an_explicit_schema_version() {
     assert!(serde_json::from_str::<Capabilities>(
         r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"hir","schema_version":146}],"schema_versions":{"hir":2}}"#,
     ).is_err());
+    assert!(serde_json::from_str::<Capabilities>(
+        r#"{"protocol_version":1,"target":"web","input_tiers":["hir"],"schema_versions":{"hir":2,"hir":146}}"#,
+    ).is_err());
+    assert!(serde_json::from_str::<Capabilities>(
+        r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"mir","schema_version":2}],"mir_options":{"range_guard_i64_edges":"false"}}"#,
+    ).is_err());
+    assert!(serde_json::from_str::<Capabilities>(
+        r#"{"protocol_version":1,"target":"web","input_tiers":[{"tier":"mir","schema_version":2}],"mir_options":{"range_guard_i64_edges":true,"range_guard_i64_edges":false}}"#,
+    ).is_err());
     // The descriptor requests KIR without a profile, which fails closed.
     assert!(caps.check_profiles().is_err());
 }
@@ -196,8 +205,21 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
         tier: Tier::Mir,
         schema_version: MIR_SCHEMA,
     }];
-    caps.mir_options = Some(vec!["range_guard_i64_edges".to_owned()]);
-    assert!(caps.check_profiles().is_err());
+    caps.mir_options = Some(MirOptions::Names(vec!["range_guard_i64_edges".to_owned()]));
+    caps.check_profiles()
+        .expect("default MIR edge guard is supported");
+    caps.mir_options = Some(MirOptions::Names(vec![
+        "range_guard_i64_edges".to_owned(),
+        "unknown".to_owned(),
+    ]));
+    assert!(caps.check_profiles().unwrap_err().contains("unknown"));
+    caps.mir_options = Some(MirOptions::Settings(
+        [("range_guard_i64_edges".to_owned(), false)].into(),
+    ));
+    caps.check_profiles().unwrap();
+    assert!(caps.omit_mir_edge_guard());
+    caps.mir_options = Some(MirOptions::Settings([("unknown".to_owned(), false)].into()));
+    assert!(caps.check_profiles().unwrap_err().contains("unknown"));
     caps.mir_options = None;
     caps.input_tiers = vec![TierRequest {
         tier: Tier::Kir,
@@ -246,7 +268,7 @@ fn plugin_refusals_render_with_category_and_location() {
 #[test]
 fn refusal_kind_gates_recognition_and_shape_renders() {
     // A JSON record whose kind is not `refusal` passes through verbatim.
-    let stderr = "{\"kind\":\"progress\",\"category\":\"E_X\",\"message\":\"stepping\"}\n{\"category\":\"E_PLUGIN\",\"shape\":\"spanned\",\"message\":\"boom\"}\n";
+    let stderr = "{\"kind\":\"progress\",\"category\":\"E_X\",\"message\":\"stepping\"}\n{\"kind\":\"refusal\",\"category\":\"E_PLUGIN\",\"shape\":\"spanned\",\"message\":\"boom\"}\n";
     let (refusals, other) = parse_refusals(stderr);
     assert_eq!(refusals.len(), 1);
     let rendered = refusals[0].render();

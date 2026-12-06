@@ -239,7 +239,8 @@ pub mod services {
     /// has no reflection data and an error if serialization fails. Neither executes the program.
     #[cfg(feature = "mir-core")]
     pub use radix_module::services::{
-        mir_output_for_source, mir_output_for_source_with_config, output_reflection_json,
+        mir_output_for_source, mir_output_for_source_with_config,
+        mir_output_for_source_with_options, output_reflection_json,
     };
 }
 

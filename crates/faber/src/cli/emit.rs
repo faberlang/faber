@@ -88,6 +88,10 @@ pub struct EmitArgs {
     #[arg(long = "kir-target", value_enum)]
     pub kir_target: Option<KirTargetProfile>,
 
+    /// Internal transport for a negotiated external MIR lowering profile.
+    #[arg(long, hide = true)]
+    pub internal_mir_omit_i64_edge_guard: bool,
+
     /// Explicit opt-in in-place portable HIR cache refresh (`--target hir` only).
     /// Forces fresh source analysis and appends or replaces the file's
     /// freshness-stamped `+++ sexp hir sha256:<digest>` section without modifying

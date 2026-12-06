@@ -672,6 +672,12 @@ fn dispatch(command: Command) {
             };
             reject_in_memory_engine(Some(target));
             let diagnostic_policy = args.diagnostics.diagnostic_policy();
+            if args.internal_mir_omit_i64_edge_guard
+                && target != crate::cli::FaberCliTarget::MirDocument
+            {
+                eprintln!("error: internal MIR lowering option requires `--target mir`");
+                exit_status::exit_usage();
+            }
             if args.cache && target != crate::cli::FaberCliTarget::HirDocument {
                 eprintln!("error: `--cache` is only supported with `emit --target hir`");
                 exit_status::exit_usage();
@@ -748,11 +754,12 @@ fn dispatch(command: Command) {
                         }
                     }
                     let config = kernel.apply(config, path);
-                    match faber_cli::postprocess::emit_mir_document(
+                    match faber_cli::postprocess::emit_mir_document_with_options(
                         &name,
                         &source,
                         config,
                         args.output.as_deref(),
+                        args.internal_mir_omit_i64_edge_guard,
                         &mut std::io::stdout().lock(),
                     ) {
                         Ok(()) => {}

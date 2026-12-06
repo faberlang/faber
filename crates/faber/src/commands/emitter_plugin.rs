@@ -117,10 +117,52 @@ pub(crate) struct Capabilities {
     pub host_float_widen: bool,
     /// Optional MIR lowering profile spellings (for example `range_guard_i64_edges`).
     #[serde(default)]
-    pub mir_options: Option<Vec<String>>,
+    pub mir_options: Option<MirOptions>,
     /// Optional KIR target profile for KIR tier preparation.
     #[serde(default)]
     pub kir_target: Option<String>,
+}
+
+/// MIR profile, accepting legacy option names or a map of explicit boolean settings.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum MirOptions {
+    Names(Vec<String>),
+    Settings(
+        #[serde(deserialize_with = "deserialize_unique_map")]
+        std::collections::BTreeMap<String, bool>,
+    ),
+}
+
+fn deserialize_unique_map<'de, D, T>(
+    deserializer: D,
+) -> Result<std::collections::BTreeMap<String, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    struct UniqueMapVisitor<T>(std::marker::PhantomData<T>);
+    impl<'de, T: serde::Deserialize<'de>> serde::de::Visitor<'de> for UniqueMapVisitor<T> {
+        type Value = std::collections::BTreeMap<String, T>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a map with unique keys")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut values = std::collections::BTreeMap::new();
+            while let Some((name, value)) = map.next_entry::<String, T>()? {
+                if values.insert(name.clone(), value).is_some() {
+                    return Err(serde::de::Error::custom(format!("duplicate key `{name}`")));
+                }
+            }
+            Ok(values)
+        }
+    }
+    deserializer.deserialize_map(UniqueMapVisitor(std::marker::PhantomData))
 }
 
 #[derive(Deserialize)]
@@ -138,12 +180,12 @@ struct RawCapabilities {
     #[serde(default)]
     supports_run: bool,
     input_tiers: Vec<RawTierRequest>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_unique_map")]
     schema_versions: std::collections::BTreeMap<String, u32>,
     #[serde(default)]
     host_float_widen: bool,
     #[serde(default)]
-    mir_options: Option<Vec<String>>,
+    mir_options: Option<MirOptions>,
     #[serde(default)]
     kir_target: Option<String>,
 }
@@ -221,10 +263,9 @@ impl Capabilities {
 
     /// Refuse negotiated lowering profiles this host cannot prepare.
     ///
-    /// `host_float_widen` and `mir_options` describe lowering this binary has no preparation
-    /// route for yet, so a plugin requesting them fails closed instead of receiving IR that
-    /// differs from what it negotiated. `kir_target` is honored for the KIR tier and required
-    /// with it, because the builtin KIR route refuses to run without a profile.
+    /// MIR's `range_guard_i64_edges` defaults to enabled; an explicit setting selects either
+    /// policy. Unknown MIR options and HIR widening fail closed.
+    /// `kir_target` is honored for the KIR tier and required with it.
     fn check_profiles(&self) -> Result<(), String> {
         let requests = |tier: Tier| self.input_tiers.iter().any(|r| r.tier == tier);
         if requests(Tier::Hir) && self.host_float_widen {
@@ -235,16 +276,19 @@ impl Capabilities {
             );
         }
         if requests(Tier::Mir)
-            && self
-                .mir_options
-                .as_ref()
-                .is_some_and(|options| !options.is_empty())
+            && let Some(options) = &self.mir_options
         {
-            return Err(
-                "plugin negotiates `mir_options` for the mir tier; this faber has no MIR \
-                 lowering profile route for an external emitter"
-                    .to_owned(),
-            );
+            let unknown = match options {
+                MirOptions::Names(names) => names
+                    .iter()
+                    .find(|name| name.as_str() != "range_guard_i64_edges"),
+                MirOptions::Settings(settings) => settings
+                    .keys()
+                    .find(|name| name.as_str() != "range_guard_i64_edges"),
+            };
+            if let Some(option) = unknown {
+                return Err(format!("unsupported MIR lowering option `{option}`"));
+            }
         }
         if requests(Tier::Kir) && self.kir_target.is_none() {
             return Err(
@@ -253,6 +297,10 @@ impl Capabilities {
             );
         }
         Ok(())
+    }
+
+    fn omit_mir_edge_guard(&self) -> bool {
+        matches!(&self.mir_options, Some(MirOptions::Settings(options)) if options.get("range_guard_i64_edges") == Some(&false))
     }
 
     /// KIR target profile to request, only meaningful when the descriptor asks for KIR.
@@ -278,7 +326,6 @@ impl Capabilities {
 /// One structured refusal record written by a plugin to stderr.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Refusal {
-    #[serde(default)]
     pub kind: String,
     pub category: String,
     #[serde(default)]
@@ -324,7 +371,7 @@ impl Refusal {
     ///
     /// A JSON record with another `kind` is not a refusal; it passes through stderr verbatim.
     pub(crate) fn is_refusal(&self) -> bool {
-        self.kind.is_empty() || self.kind == "refusal"
+        self.kind == "refusal"
     }
 }
 
@@ -605,6 +652,8 @@ pub(crate) struct TierInput<'a> {
     pub stdin: Option<&'a [u8]>,
     /// KIR target profile spelling; only ever set for the KIR tier.
     pub kir_profile: Option<&'a str>,
+    /// Whether MIR's i64 edge guard is explicitly disabled by the plugin.
+    pub omit_mir_edge_guard: bool,
 }
 
 /// Hook that produces one tier's `+++ sexp <tier>` document.
@@ -637,6 +686,9 @@ fn spawn_prepare(
         .map_err(|error| format!("cannot locate the faber executable: {error}"))?;
     let mut command = Command::new(exe);
     command.args(["emit", "--target", tier.document_target()]);
+    if tier == Tier::Mir && request.omit_mir_edge_guard {
+        command.arg("--internal-mir-omit-i64-edge-guard");
+    }
     if tier == Tier::Kir {
         let Some(profile) = request.kir_profile else {
             return Err(format!(
@@ -704,7 +756,7 @@ fn spawn_prepare(
 
 /// Parse refusal records from plugin stderr.
 ///
-/// Each line that is a JSON object with a `category` and `message` and a refusal `kind` is a
+/// Each line with nonempty JSON `category` and `message` fields and a refusal `kind` is a
 /// refusal; the remaining lines are returned verbatim so their text is never swallowed.
 pub(crate) fn parse_refusals(stderr: &str) -> (Vec<Refusal>, Vec<String>) {
     let mut refusals = Vec::new();
@@ -715,7 +767,11 @@ pub(crate) fn parse_refusals(stderr: &str) -> (Vec<Refusal>, Vec<String>) {
             continue;
         }
         match serde_json::from_str::<Refusal>(trimmed) {
-            Ok(refusal) if refusal.is_refusal() && !refusal.message.is_empty() => {
+            Ok(refusal)
+                if refusal.is_refusal()
+                    && !refusal.category.trim().is_empty()
+                    && !refusal.message.trim().is_empty() =>
+            {
                 refusals.push(refusal)
             }
             _ => other.push(line.to_owned()),
@@ -735,8 +791,13 @@ fn render_plugin_stderr(stderr: &[u8]) -> std::io::Result<bool> {
             // required fields were malformed or missing.
             let malformed_refusal = serde_json::from_str::<serde_json::Value>(text.trim())
                 .ok()
-                .and_then(|value| value.get("kind")?.as_str().map(|kind| kind == "refusal"))
-                .unwrap_or(false);
+                .is_some_and(|value| match value.get("kind") {
+                    Some(kind) => match kind.as_str() {
+                        Some(kind) => kind.is_empty() || kind == "refusal",
+                        None => value.get("category").is_some() && value.get("message").is_some(),
+                    },
+                    None => value.get("category").is_some() && value.get("message").is_some(),
+                });
             if malformed_refusal {
                 refused = true;
                 eprintln!("error: malformed plugin refusal record");
@@ -787,6 +848,7 @@ pub(crate) fn emit_with(
         let tier_input = TierInput {
             input,
             stdin,
+            omit_mir_edge_guard: request.tier == Tier::Mir && caps.omit_mir_edge_guard(),
             kir_profile: if request.tier == Tier::Kir {
                 kir_profile
             } else {
@@ -900,6 +962,9 @@ fn refuse(message: &str) -> ! {
 /// asked for.
 pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
     let target = &args.target;
+    if args.internal_mir_omit_i64_edge_guard {
+        refuse("MIR lowering options are negotiated by the plugin descriptor");
+    }
     if args.cache {
         refuse("`--cache` is only supported with `emit --target hir`, not an external target");
     }

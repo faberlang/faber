@@ -1671,6 +1671,27 @@ fn mir_output_for_source_returns_deterministic_text() {
 }
 
 #[test]
+fn mir_document_guards_default_integer_range_edges() {
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { for range 0 ‥ 4 let i { print i } }\n";
+    let output = mir_output_for_source("main.fab", source).expect("MIR output");
+    let split = crate::driver::split_frontmatter(&output).unwrap();
+    let program = radix_mir::sexp::serde_codec::decode_document(split.mir_section().unwrap().content).unwrap();
+    let dump = crate::mir::dump_program(&program);
+    assert!(dump.contains("9223372036854775807"), "missing range edge guard: {dump}");
+    let unguarded = mir_output_for_source_with_options(
+        "main.fab",
+        source,
+        crate::driver::Config::default().with_dev_locale_root(),
+        true,
+    )
+    .expect("MIR without edge guard");
+    let split = crate::driver::split_frontmatter(&unguarded).unwrap();
+    let program = radix_mir::sexp::serde_codec::decode_document(split.mir_section().unwrap().content).unwrap();
+    let dump = crate::mir::dump_program(&program);
+    assert!(!dump.contains("9223372036854775807"), "unexpected range edge guard: {dump}");
+}
+
+#[test]
 fn mir_document_target_catalog_keeps_racket_separate() {
     use faber_cli::target_catalog::{FaberCliTarget, faber_target_row_specs};
     assert_ne!(FaberCliTarget::MirDocument.to_radix(), FaberCliTarget::MirSexp.to_radix());

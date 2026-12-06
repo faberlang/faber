@@ -46,7 +46,7 @@ fn real_pipeline_prepares_single_and_hybrid_tiers() {
         (
             "mockmir",
             r#"{"tier":"mir","schema_version":2}"#,
-            "",
+            r#", "mir_options":["range_guard_i64_edges"]"#,
             vec!["mir"],
         ),
         (
@@ -105,6 +105,70 @@ fn real_pipeline_prepares_single_and_hybrid_tiers() {
                 .any(|line| line.starts_with(&format!("{name} available=yes")))
         );
     }
+}
+
+#[test]
+fn negotiated_mir_edge_guard_reaches_real_lowering() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("range.fab");
+    std::fs::write(
+        &source,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { for range 0 ‥ 4 let i { print i } }\n",
+    )
+    .unwrap();
+    for (name, enabled) in [("guarded", true), ("unguarded", false)] {
+        plugin(
+            dir.path(),
+            name,
+            r#"{"tier":"hir","schema_version":146},{"tier":"mir","schema_version":2}"#,
+            &format!(r#", "mir_options":{{"range_guard_i64_edges":{enabled}}}"#),
+        );
+        let output = command(dir.path())
+            .args(["emit", "--target", name])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        let split = radix::module::driver::split_frontmatter(&text).unwrap();
+        radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).expect("neutral HIR");
+        let mir =
+            radix_mir::sexp::serde_codec::decode_document(split.mir_section().unwrap().content)
+                .unwrap();
+        let dump = radix::module::mir::dump_program(&mir);
+        assert_eq!(dump.contains("9223372036854775807"), enabled, "{dump}");
+    }
+    plugin(
+        dir.path(),
+        "unknownprofile",
+        r#"{"tier":"mir","schema_version":2}"#,
+        r#", "mir_options":{"unknown":false}"#,
+    );
+    let output = command(dir.path())
+        .args(["emit", "--target", "unknownprofile"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown"));
+    plugin(
+        dir.path(),
+        "duplicateprofile",
+        r#"{"tier":"mir","schema_version":2}"#,
+        r#", "mir_options":{"range_guard_i64_edges":true,"range_guard_i64_edges":false}"#,
+    );
+    let output = command(dir.path())
+        .args(["emit", "--target", "duplicateprofile"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(output.stdout.is_empty());
 }
 
 #[test]
@@ -181,6 +245,16 @@ fn unsupported_schema_and_plugin_refusal_fail_closed() {
     assert_eq!(output.status.code(), Some(70));
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("protocol version"));
+    let duplicate_schema = dir.path().join("faber-emit-dupschema");
+    std::fs::write(&duplicate_schema, "#!/bin/sh\necho '{\"protocol_version\":1,\"target\":\"dupschema\",\"input_tiers\":[\"hir\"],\"schema_versions\":{\"hir\":99,\"hir\":146}}'\n").unwrap();
+    std::fs::set_permissions(&duplicate_schema, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = command(dir.path())
+        .args(["emit", "--target", "dupschema"])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(output.stdout.is_empty());
     let path = dir.path().join("faber-emit-refuses");
     std::fs::write(&path, "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{\"protocol_version\":1,\"target\":\"refuses\",\"input_tiers\":[{\"tier\":\"hir\",\"schema_version\":146}]}'; else echo '{\"kind\":\"refusal\",\"category\":\"E_PLUGIN\",\"message\":\"no output\",\"file\":\"input.fab\",\"span\":{\"start\":1,\"end\":2}}' >&2; exit 1; fi\n").unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -309,6 +383,30 @@ fn successful_stderr_and_refusal_are_not_lost() {
         std::fs::read_to_string(&destination).unwrap(),
         "previous artifact"
     );
+
+    for record in [
+        r#"{"category":"E_PLUGIN","message":""}"#,
+        r#"{"category":"E_PLUGIN","message":"missing kind"}"#,
+        r#"{"kind":42,"category":"E_PLUGIN","message":"wrong kind"}"#,
+        r#"{"kind":"","category":"E_PLUGIN","message":""}"#,
+    ] {
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{caps}'; else cat >/dev/null; echo '{record}' >&2; echo artifact; fi\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        let output = command(dir.path())
+            .args(["emit", "--target", "diagnosticmock", "-o"])
+            .arg(&destination)
+            .arg(&fixture)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(70));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("malformed plugin refusal"));
+        assert_eq!(
+            std::fs::read_to_string(&destination).unwrap(),
+            "previous artifact"
+        );
+    }
 }
 
 #[test]

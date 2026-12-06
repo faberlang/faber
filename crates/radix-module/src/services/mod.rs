@@ -54,7 +54,7 @@ pub use inspect::{
 };
 /// Analyzed, validated MIR documents from `inspect`; no execution is requested.
 #[cfg(feature = "mir-core")]
-pub use inspect::{mir_output_for_source, mir_output_for_source_with_config};
+pub use inspect::{mir_output_for_source, mir_output_for_source_with_config, mir_output_for_source_with_options};
 /// Unified two-tier migration runner (`TextEdit` + HIR normalizers) from `migrate`.
 pub use migrate::{
     MigrateOptions, MigrateResult, MigrationEntry, MigrationPassFn, MigrationSectionContext, MigrationSelection,
