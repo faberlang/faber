@@ -366,7 +366,11 @@ pub(super) fn cmd_test(args: &TestArgs) {
     };
 
     if report.results.is_empty() {
-        let detail = empty_run_detail(unmatched_include);
+        let detail = empty_run_detail(
+            unmatched_include,
+            options.diagnostics_locale_pack.as_ref(),
+            config.locale_pack.as_ref(),
+        );
         let code = empty_run_exit_code(args.allow_no_tests);
         if code == 0 {
             eprintln!("warning: {detail}");
@@ -414,11 +418,51 @@ fn device_selection_refusal(selection: DeviceSelection) -> Option<String> {
 /// Zero selected cases after discovery/filtering. `--include` that matched no
 /// `*.proba` sources is a distinct error so inline `.fab` tests cannot silently
 /// widen the run.
-fn empty_run_detail(unmatched_include: bool) -> &'static str {
+fn empty_run_detail(
+    unmatched_include: bool,
+    message_pack: Option<&radix::module::locale::LocalePack>,
+    source_pack: Option<&radix::module::locale::LocalePack>,
+) -> String {
     if unmatched_include {
-        "--include matched no *.proba sources"
+        "--include matched no *.proba sources".to_owned()
     } else {
-        "no proba cases discovered"
+        let keyword =
+            |pack: Option<&radix::module::locale::LocalePack>, key: &str, fallback: &str| {
+                pack.and_then(|p| p.keywords.get(key))
+                    .map_or_else(|| fallback.to_owned(), |binding| binding.canonical.clone())
+            };
+        let noun = keyword(
+            message_pack,
+            radix::lexer::KeywordId::Proba.canonical_key(),
+            "test",
+        );
+        let test = keyword(
+            source_pack,
+            radix::lexer::KeywordId::Proba.canonical_key(),
+            "test",
+        );
+        let assert = keyword(
+            source_pack,
+            radix::lexer::KeywordId::Adfirma.canonical_key(),
+            "assert",
+        );
+        let fallback = format!(
+            "no {noun} cases discovered\n  hint: write {test} \"name\" {{ {assert} ... }}\n  hint: test files are discovered in src/*.proba"
+        );
+        let diagnostic = radix::diagnostics::Diagnostic::from_id(
+            radix::diagnostics::DiagnosticId::NoTestCasesDiscovered,
+            "no test cases discovered",
+        )
+        .with_arg("case", noun)
+        .with_arg("test", test)
+        .with_arg("assertion", assert)
+        .with_arg("discovery", "src/*.proba");
+        message_pack
+            .and_then(|pack| pack.render_diagnostic_text(&diagnostic).ok().flatten())
+            .map_or(fallback, |text| match text.help {
+                Some(help) => format!("{}\n{help}", text.message),
+                None => text.message,
+            })
     }
 }
 

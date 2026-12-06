@@ -8190,3 +8190,7 @@ help = "utere `lane` aut praeceptum remove donec executio ordinata sustineatur"
 [diagnostics.E1861]
 message = "Involucrum ∴ fac clausurae abolitum est"
 help = "Utere corpore directo, aut pone {do} intra corpus ut effectus serventur."
+
+[diagnostics.E1862]
+message = "nullae probationes {case} inventae sunt"
+help = "  consilium: scribe {test} \"nomen\" {{ {assertion} ... }\n  consilium: fasciculi probationum in {discovery} quaeruntur"

@@ -1502,6 +1502,7 @@ pub struct CheckArgs {
 
 /// Arguments for `faber init`.
 #[derive(clap::Args, Debug)]
+#[command(after_help = "Examples:\n  faber init hello\n  faber init .")]
 pub struct InitArgs {
     /// Target directory for the new package
     #[arg(default_value = ".", value_name = "PATH")]

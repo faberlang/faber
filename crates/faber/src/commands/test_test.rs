@@ -216,10 +216,21 @@ fn empty_run_is_nonzero_without_allow_no_tests() {
 #[test]
 fn empty_run_messages_name_the_filter_vs_discovery_case() {
     assert_eq!(
-        super::empty_run_detail(true),
+        super::empty_run_detail(true, None, None),
         "--include matched no *.proba sources"
     );
-    assert_eq!(super::empty_run_detail(false), "no proba cases discovered");
+    assert_eq!(
+        super::empty_run_detail(false, None, None),
+        "no test cases discovered\n  hint: write test \"name\" { assert ... }\n  hint: test files are discovered in src/*.proba"
+    );
+    let pack = radix::module::locale::LocalePack::from_toml_path(
+        radix::module::locale::workspace_locale_pack_path("la"),
+    )
+    .expect("Latin pack");
+    assert!(
+        super::empty_run_detail(false, Some(&pack), Some(&pack))
+            .contains("nullae probationes proba inventae sunt\n  consilium: scribe proba \"nomen\" { adfirma ... }")
+    );
 }
 
 #[test]
@@ -794,4 +805,30 @@ test "standalone fab ignores unreadable sibling" {
     let report = run_standalone_package(&input);
     assert_eq!(report.passed(), 1, "{report:?}");
     drop(guard);
+}
+
+#[test]
+fn initialized_package_discovers_and_runs_starter_test() {
+    let dir = tempfile::tempdir().expect("temp directory");
+    crate::commands::init::scaffold(dir.path(), "demo").expect("scaffold");
+    faber_cli::library::configure_embedded_library_home_if_unset();
+    let target = faber_cli::package::executed_lane_analysis_target(
+        &faber_cli::package::product_locale_base(),
+        dir.path(),
+    )
+    .expect("target");
+    let (config, _) =
+        faber_cli::package::config_with_locale(target, dir.path(), None, None).expect("locale");
+    let (report, unmatched, _) = super::run_package_with_options(
+        &config,
+        dir.path(),
+        &super::TestRunOptions::default(),
+        None,
+        false,
+        false,
+    )
+    .expect("test package");
+    assert!(!unmatched);
+    assert_eq!(report.passed(), 1, "{report:?}");
+    assert!(report.success(), "{report:?}");
 }

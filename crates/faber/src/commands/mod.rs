@@ -1067,6 +1067,55 @@ pub(crate) fn resolve_cli_edition(
         })
 }
 
+/// Advise only when package loading confirms the root file is outside the import graph.
+fn ignored_root_main(input: &std::path::Path, locale: Option<&str>) -> bool {
+    let Ok(spec) = package::discover_package(input) else {
+        return false;
+    };
+    let root_main = spec.package_root.join("main.fab");
+    if !spec.manifest_backed
+        || spec.explicit_file_input
+        || spec.source_root != spec.package_root.join("src")
+        || spec.entry != spec.source_root.join("main.fab")
+        || !root_main.is_file()
+    {
+        return false;
+    }
+    let Ok(target) = package::executed_lane_analysis_target(&package::product_locale_base(), input)
+    else {
+        return false;
+    };
+    let Ok((config, _)) = package::config_with_locale(target, input, locale, None) else {
+        return false;
+    };
+    let Ok(resolver) = package::library_resolver_for_package(&config, &spec.package_root) else {
+        return false;
+    };
+    let Ok(files) = radix::program::analyze::load_package_with_config(
+        &spec,
+        &resolver,
+        &config,
+        false,
+        None,
+        &package::faber_analysis_seams(),
+    ) else {
+        return false;
+    };
+    let root_identity = root_main.canonicalize().ok();
+    !files.iter().any(|file| {
+        file.path == root_main
+            || root_identity
+                .as_ref()
+                .is_some_and(|identity| file.path.canonicalize().ok().as_ref() == Some(identity))
+    })
+}
+
+fn warn_ignored_root_main(input: &std::path::Path, locale: Option<&str>) {
+    if ignored_root_main(input, locale) {
+        eprintln!("note: ./main.fab is ignored; the package entry is src/main.fab");
+    }
+}
+
 fn cmd_check(args: crate::cli::CheckArgs) {
     reject_mixed_stdin(&args.input, "check");
     reject_reader_locale_without_package(
@@ -1180,6 +1229,12 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             args.routing.no_package,
         );
     } else if package_shaped || args.lower || args.device.is_some() {
+        if package_shaped && !args.routing.no_package && args.input.len() == 1 {
+            warn_ignored_root_main(
+                std::path::Path::new(&args.input[0]),
+                args.source.locale.as_deref(),
+            );
+        }
         let refusal_step: package::CheckTargetRefusalStep = if args.routing.no_package {
             check_target_refusals_no_package
         } else {

@@ -798,3 +798,23 @@ fn check_target_refuses_a_target_this_build_lacks() {
         "refusal identity is flat code, never prose:\n{stderr}"
     );
 }
+
+#[test]
+fn ignored_root_main_advice_respects_package_layout_and_explicit_file() {
+    let dir = tempfile::tempdir().expect("temp directory");
+    crate::commands::init::scaffold(dir.path(), "demo").expect("scaffold");
+    faber_cli::library::configure_embedded_library_home_if_unset();
+    assert!(!super::ignored_root_main(dir.path(), None));
+    std::fs::write(dir.path().join("main.fab"), "main {}\n").unwrap();
+    assert!(super::ignored_root_main(dir.path(), None));
+    assert!(!super::ignored_root_main(
+        &dir.path().join("main.fab"),
+        None
+    ));
+    let manifest = dir.path().join("faber.toml");
+    let text = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("source = \"src\"", "source = \".\"");
+    std::fs::write(manifest, text).unwrap();
+    assert!(!super::ignored_root_main(dir.path(), None));
+}

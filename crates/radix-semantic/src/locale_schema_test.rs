@@ -1015,3 +1015,27 @@ fn three_shape_wrong_context_diagnostic_has_localized_rows() {
         assert!(!row.message.contains("{clausura}"), "{locale}");
     }
 }
+
+#[test]
+fn no_test_cases_diagnostic_renders_in_every_installed_pack() {
+    let diagnostic = radix_diagnostics::Diagnostic::from_id(
+        radix_diagnostics::DiagnosticId::NoTestCasesDiscovered,
+        "no test cases discovered",
+    )
+    .with_arg("case", "test")
+    .with_arg("test", "test")
+    .with_arg("assertion", "assert")
+    .with_arg("discovery", "src/*.proba");
+    for locale in super::installed_locale_registry().all_ids() {
+        let pack = LocalePack::from_toml_path(super::workspace_locale_pack_path(locale)).unwrap();
+        let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
+        let help = rendered.help.unwrap();
+        assert_eq!(help.lines().count(), 2, "{locale}: {help}");
+        assert!(help.contains("{ assert ... }"), "{locale}: {help}");
+        assert!(help.contains("src/*.proba"), "{locale}: {help}");
+        assert!(!rendered.message.is_empty());
+        if locale == "en" {
+            assert_eq!(rendered.message, "no test cases discovered");
+        }
+    }
+}

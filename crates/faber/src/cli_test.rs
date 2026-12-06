@@ -2507,3 +2507,25 @@ fn cli_external_emit_preserves_option_values_and_stdin() {
     assert_eq!(args.source.locale.as_deref(), Some("en"));
     assert_eq!(args.input, ["-"]);
 }
+
+#[test]
+fn init_help_shows_in_place_and_named_examples() {
+    let mut command = Cli::command();
+    let init = command.find_subcommand_mut("init").expect("init command");
+    let help = init.render_long_help().to_string();
+    assert!(help.contains("faber init hello"), "{help}");
+    assert!(help.contains("faber init ."), "{help}");
+}
+
+#[test]
+fn init_refuses_to_overwrite_starter_test() {
+    let dir = tempfile::tempdir().expect("temp directory");
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/main.proba"), "existing").unwrap();
+    assert!(crate::commands::init::scaffold(dir.path(), "demo").is_err());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("src/main.proba")).unwrap(),
+        "existing"
+    );
+    assert!(!dir.path().join("faber.toml").exists());
+}

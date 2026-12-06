@@ -2041,6 +2041,7 @@ define_diagnostic_registry! {
     (ThreadOrderedLoopNoCombine, "E1859", Error),
     (ThreadOrderedCollectiveNotBuilt, "E1860", Error),
     (ClosureDoWrapperRetired, "E1861", Error),
+    (NoTestCasesDiscovered, "E1862", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

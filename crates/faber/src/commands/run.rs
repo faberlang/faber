@@ -134,6 +134,9 @@ pub(super) fn cmd_run(args: &RunArgs) {
         eprintln!("error: {message}");
         exit_status::exit_usage();
     }
+    if !args.routing.no_package {
+        super::warn_ignored_root_main(&input_path, args.source.locale.as_deref());
+    }
     // Resolve and validate the package's transfer policy at the CLI boundary. Under `--no-package`,
     // skip manifest discovery and use only the CLI value.
     let stream_chunk_bytes = if args.routing.no_package {

@@ -8381,3 +8381,7 @@ help = "use `lane` or remove the directive until ordered execution is available"
 [diagnostics.E1861]
 message = "closure body wrapper after `∴` is retired"
 help = "write a direct closure block, or place `{do}` inside it to preserve its behavior"
+
+[diagnostics.E1862]
+message = "ไม่พบกรณี {case}"
+help = "  คำแนะนำ: เขียน {test} \"ชื่อ\" {{ {assertion} ... }\n  คำแนะนำ: ค้นหาไฟล์ทดสอบใน {discovery}"

@@ -51,6 +51,8 @@ mod format_integration_test;
 mod format_kernel_modules;
 mod hir_inspect_test;
 mod host_copy_into_device_route_test;
+#[cfg(feature = "run")]
+mod init_cold_start_test;
 #[cfg(feature = "device")]
 mod kernel_clusters;
 mod kernel_complexity_test;
