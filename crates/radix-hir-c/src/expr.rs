@@ -68,6 +68,8 @@ pub(crate) enum ModularMode {
     /// A later wrapping store reduces this `+ - ×` tree itself, so every node keeps the
     /// ring and no intermediate is cap-checked.
     PreserveWide,
+    /// A proven i128 exact subtree consumed by a remainder or wide fold.
+    ExactWide,
     /// An ordinary result value. A wrapping-word origin keeps its exact wide value past
     /// the 64-bit cap; only the consumer's store applies a width.
     Plain,
@@ -314,7 +316,7 @@ impl Emitter<'_> {
     /// rejects the expression.
     pub(crate) fn checked_expr(&mut self, expr: &HirExpression) -> Result<Operand, CodegenError> {
         let previous = self.modular_mode;
-        if previous != ModularMode::CapCheck {
+        if previous != ModularMode::CapCheck && previous != ModularMode::ExactWide {
             self.modular_mode = ModularMode::Plain;
         }
         let result = self.expr(expr);
@@ -717,6 +719,14 @@ impl Emitter<'_> {
                 || lockstep.iter().any(|extra| extra.raw_binding.is_some()) =>
             {
                 Err(crate::error::reduction_binder_conversion_refusal())
+            }
+            HirExpressionKind::Reduction {
+                op: radix_hir::HirReductionOp::Product,
+                source,
+                filter: Some(_),
+                ..
+            } if matches!(source.kind, HirExpressionKind::Range { .. }) => {
+                self.range_sum_reduction(expr)
             }
             HirExpressionKind::Reduction {
                 filter: Some(_), ..
@@ -3524,7 +3534,8 @@ impl Emitter<'_> {
         // Negation remains refused: raw bits have no arithmetic, and the
         // existing construct name is retained for every unsupported unary op.
         crate::ty::refuse_bits_operand(self.types, operand.ty, "bitwise operator on raw bits")?;
-        let wide = self.modular_mode != ModularMode::CapCheck && self.has_modular_origin(operand);
+        let wide = self.modular_mode == ModularMode::ExactWide
+            || (self.modular_mode != ModularMode::CapCheck && self.has_modular_origin(operand));
         let inner = self.expr(operand)?;
         if matches!(inner.value, Value::Tensor(_)) {
             return self.tensor_unary(op, operand, inner, result_ty);
@@ -3546,7 +3557,10 @@ impl Emitter<'_> {
             }
             HirUnOp::Neg if !inner.is_integer() => Err(unsupported("negation of a non-integer")),
             HirUnOp::Neg => {
-                if let Some(value) = inner.constant {
+                if let Some(value) = inner.constant
+                    && (self.modular_mode != ModularMode::ExactWide
+                        || (CAP_MIN..=CAP_MAX).contains(&-value))
+                {
                     return self.int(-value);
                 }
                 if wide {
@@ -3554,7 +3568,10 @@ impl Emitter<'_> {
                     return Ok(Operand::new(
                         format!(
                             "{}(0, {})",
-                            if self.modular_mode == ModularMode::Plain {
+                            if matches!(
+                                self.modular_mode,
+                                ModularMode::Plain | ModularMode::ExactWide
+                            ) {
                                 "faber_sub_exact_wide"
                             } else {
                                 "faber_sub_wide"
@@ -3697,7 +3714,16 @@ impl Emitter<'_> {
                 | HirBinOp::StrictEq
                 | HirBinOp::StrictNotEq
         );
-        let l = if checked_operands {
+        let l = if op == HirBinOp::Mod
+            && self.modular_mode == ModularMode::Plain
+            && self.exact_i128_interval(left).is_some()
+        {
+            let previous = self.modular_mode;
+            self.modular_mode = ModularMode::ExactWide;
+            let result = self.expr(left);
+            self.modular_mode = previous;
+            result?
+        } else if checked_operands {
             self.checked_expr(left)?
         } else {
             self.expr(left)?
@@ -3796,7 +3822,8 @@ impl Emitter<'_> {
         // A wrapping-word origin keeps its exact wide value in an ordinary result and in a
         // reduce-admitted store tree; only a wrapping store the store cannot reduce asks
         // the exact helpers and their cap.
-        let wide = self.modular_mode != ModularMode::CapCheck && modular_origin;
+        let wide = self.modular_mode == ModularMode::ExactWide
+            || (self.modular_mode != ModularMode::CapCheck && modular_origin);
         match op {
             HirBinOp::Add if l.value == Value::Text && r.value == Value::Text => self.concat(l, r),
             HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul => self.arithmetic(op, l, r, wide),
@@ -4003,6 +4030,63 @@ impl Emitter<'_> {
         Ok(Operand::new(wrap(&prelude, &body), value).with_effect(effect))
     }
 
+    /// Prove every node of a simple integer tree fits the signed i128 carrier.
+    /// Calls and stores deliberately do not inherit this wider evaluation mode.
+    fn exact_i128_interval(&self, expr: &HirExpression) -> Option<(i128, i128)> {
+        self.exact_i128_interval_bounded(expr, &mut 128)
+    }
+
+    fn exact_i128_interval_bounded(
+        &self,
+        expr: &HirExpression,
+        budget: &mut usize,
+    ) -> Option<(i128, i128)> {
+        *budget = budget.checked_sub(1)?;
+        match &expr.kind {
+            HirExpressionKind::Literal(HirLiteral::Int(n)) => {
+                Some((i128::from(*n), i128::from(*n)))
+            }
+            HirExpressionKind::Literal(HirLiteral::BigInt(n)) => n.parse().ok().map(|n| (n, n)),
+            HirExpressionKind::Path(id) => {
+                if let Some(bounds) = self.range_bounds.get(id) {
+                    return Some(*bounds);
+                }
+                let local = self.locals.get(id)?;
+                if let Some(n) = local.constant {
+                    return Some((n, n));
+                }
+                match local.ty {
+                    Ty::Int => Some((i64::MIN as i128, i64::MAX as i128)),
+                    Ty::Sized(width) => Some(width.range()),
+                    _ => None,
+                }
+            }
+            HirExpressionKind::Binary(op, l, r) => {
+                let (a, b) = self.exact_i128_interval_bounded(l, budget)?;
+                let (c, d) = self.exact_i128_interval_bounded(r, budget)?;
+                match op {
+                    HirBinOp::Add => Some((a.checked_add(c)?, b.checked_add(d)?)),
+                    HirBinOp::Sub => Some((a.checked_sub(d)?, b.checked_sub(c)?)),
+                    HirBinOp::Mul => {
+                        let products = [
+                            a.checked_mul(c)?,
+                            a.checked_mul(d)?,
+                            b.checked_mul(c)?,
+                            b.checked_mul(d)?,
+                        ];
+                        Some((*products.iter().min()?, *products.iter().max()?))
+                    }
+                    _ => None,
+                }
+            }
+            HirExpressionKind::Unary(HirUnOp::Neg, inner) => {
+                let (lo, hi) = self.exact_i128_interval_bounded(inner, budget)?;
+                Some((hi.checked_neg()?, lo.checked_neg()?))
+            }
+            _ => None,
+        }
+    }
+
     /// Probe the 8- and 16-bit sized integer classes refused by true-division dispatch.
     /// Missing types and classification errors give `false`, not a diagnostic; this
     /// probe is not a general validation of either operand's numeric class.
@@ -4038,6 +4122,8 @@ impl Emitter<'_> {
                 HirBinOp::Add => "faber_magnus_add",
                 HirBinOp::Sub => "faber_magnus_sub",
                 HirBinOp::Mul => "faber_magnus_mul",
+                HirBinOp::Div => "faber_magnus_div",
+                HirBinOp::Mod => "faber_magnus_rem",
                 other => return Err(not_yet(binary_name(other))),
             };
             let effect = l.effect || r.effect;
@@ -4063,9 +4149,30 @@ impl Emitter<'_> {
         };
         let (helper, name) = if wide {
             let name = match op {
-                HirBinOp::Add if self.modular_mode == ModularMode::Plain => "faber_add_exact_wide",
-                HirBinOp::Sub if self.modular_mode == ModularMode::Plain => "faber_sub_exact_wide",
-                HirBinOp::Mul if self.modular_mode == ModularMode::Plain => "faber_mul_exact_wide",
+                HirBinOp::Add
+                    if matches!(
+                        self.modular_mode,
+                        ModularMode::Plain | ModularMode::ExactWide
+                    ) =>
+                {
+                    "faber_add_exact_wide"
+                }
+                HirBinOp::Sub
+                    if matches!(
+                        self.modular_mode,
+                        ModularMode::Plain | ModularMode::ExactWide
+                    ) =>
+                {
+                    "faber_sub_exact_wide"
+                }
+                HirBinOp::Mul
+                    if matches!(
+                        self.modular_mode,
+                        ModularMode::Plain | ModularMode::ExactWide
+                    ) =>
+                {
+                    "faber_mul_exact_wide"
+                }
                 HirBinOp::Add => "faber_add_wide",
                 HirBinOp::Sub => "faber_sub_wide",
                 HirBinOp::Mul => "faber_mul_wide",

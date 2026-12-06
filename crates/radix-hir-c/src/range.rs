@@ -635,7 +635,19 @@ impl Emitter<'_> {
         body: impl FnOnce(&mut Self, &mut String) -> Result<(), CodegenError>,
     ) -> Result<(), CodegenError> {
         if lockstep.is_empty() {
-            return self.range_loop_with_body(out, binding, source, mutable, body);
+            return self.range_loop_with_body(out, binding, source, mutable, |emitter, out| {
+                for statement in prelude {
+                    emitter.statement(out, statement)?;
+                }
+                if let Some(filter) = filter {
+                    let predicate = emitter.expr(filter)?;
+                    if predicate.value != Value::Truth {
+                        return Err(unsupported("reduction filter that is not boolean"));
+                    }
+                    emitter.line(out, &format!("if (!({})) continue;", predicate.text));
+                }
+                body(emitter, out)
+            });
         }
         let sources = std::iter::once((source, Some(raw_binding.unwrap_or(binding))))
             .chain(lockstep.iter().map(|extra| {

@@ -89,6 +89,151 @@ fn wrapping_u64_plain_sum_keeps_its_exact_wide_value() {
 }
 
 #[test]
+fn wide_remainder_chain_keeps_its_intermediate() {
+    let source = include_str!(
+        "../../../corpus/reference/operator-group/numerus/wide-chain-store-i64-slot.fab"
+    );
+    let body = source
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("+++ text stdout\n")
+        .next()
+        .unwrap();
+    assert_eq!(
+        run_c(body),
+        "-20\n0\n-13\n1\n-14\n25\n0\n4611686014132420609\n-7\n4611686012498861097\n-12\n1\n"
+    );
+}
+
+#[test]
+fn exact_range_product_keeps_its_wide_accumulator() {
+    let source = include_str!(
+        "../../../corpus/reference/concept/range-head-sugar-en/invalid-exact-product-overflow.fab"
+    );
+    let body = source
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("+++ text stdout\n")
+        .next()
+        .unwrap();
+    assert_eq!(
+        run_c(body),
+        "4707826301540010571345571416261526726657601546568454897658\n"
+    );
+}
+
+#[test]
+fn wide_range_product_retains_negative_sign() {
+    let stdout = run_c(
+        "main { print reduce via product inclusive 2 let k { return -9223372036854775807 * (k + 1) } }",
+    );
+    assert_eq!(
+        stdout,
+        "-4707826301540010571345571416261526726657601546568454897658\n"
+    );
+}
+
+#[test]
+fn dynamic_range_product_keeps_its_existing_bounded_consumers() {
+    let stdout = run_c(
+        "fn show(int n, string s) → void { let string t ← s + \"!\"\n let int r ← (reduce via product inclusive 2 let k { return n * (k + 1) }) / 2\n print t\n print r }\nmain { show(0, \"x\") }",
+    );
+    assert_eq!(stdout, "x!\n0\n");
+}
+
+#[test]
+fn wide_range_product_supports_division_and_remainder() {
+    let stdout = run_c(
+        "main { print 0 + (reduce via product inclusive 2 let k { return 9223372036854775807 * (k + 1) }) / 2 }",
+    );
+    assert_eq!(
+        stdout,
+        "2353913150770005285672785708130763363328800773284227448829\n"
+    );
+}
+
+#[test]
+fn wide_product_divrem_obeys_floor_signs_and_zero_traps() {
+    let product = "(reduce via product inclusive 2 let k { return 9223372036854775807 * (k + 1) })";
+    let source = format!(
+        "main {{ print 0 + {product} / 5\n print 0 + {product} % 5\n print 0 + -{product} / 5\n print 0 + -{product} % 5\n print 0 + {product} / -5\n print 0 + {product} % -5\n print 0 + -{product} / -5\n print 0 + -{product} % -5\n print 0 + 1 / {product}\n print 0 + 1 % {product}\n print 0 + {product} / {product}\n print 0 + {product} % {product}\n print 0 + {product} / ({product} - 1)\n print 0 + {product} % ({product} - 1)\n print 0 + 1 / -{product}\n print 0 + 1 % -{product} }}"
+    );
+    assert_eq!(
+        run_c(&source),
+        concat!(
+            "941565260308002114269114283252305345331520309313690979531\n3\n",
+            "-941565260308002114269114283252305345331520309313690979532\n2\n",
+            "-941565260308002114269114283252305345331520309313690979532\n-2\n",
+            "941565260308002114269114283252305345331520309313690979531\n-3\n",
+            "0\n1\n1\n0\n1\n1\n-1\n",
+            "-4707826301540010571345571416261526726657601546568454897657\n"
+        )
+    );
+    for op in ["/", "%"] {
+        let source = format!("main {{ print 0 + {product} {op} 0 }}");
+        assert!(run_c_failure(&source).contains("integer division failed"));
+    }
+}
+
+#[test]
+fn filtered_wide_product_supports_bounded_consumers() {
+    let stdout = run_c(
+        "main { let int a ← (reduce via product inclusive 2 let k if k ≡ 0 { return 9223372036854775807 * (k + 1) }) / 2\n let int b ← (reduce via product inclusive 2 let k if k ≡ 0 { return 9223372036854775807 * (k + 1) }) % 2\n print a\n print b }",
+    );
+    assert_eq!(stdout, "4611686018427387903\n1\n");
+    let stdout = run_c(
+        "main { let int x ← (reduce via product inclusive 2 let k if k ≺ 0 { return 9223372036854775807 * (k + 1) }) % 2\n print x }",
+    );
+    assert_eq!(stdout, "1\n");
+}
+
+#[test]
+fn wrapping_range_product_keeps_its_cap() {
+    let stderr = run_c_failure(
+        "main { let wrapping<u64> result ← reduce via product inclusive 2 let k { return 9223372036854775807 * (k + 1) }\n print result }",
+    );
+    assert!(stderr.contains("integer overflow"), "{stderr}");
+}
+
+#[test]
+fn wide_range_product_still_checks_explicit_store() {
+    let stderr = run_c_failure(
+        "main { let i64 result ← reduce via product inclusive 2 let k { return 9223372036854775807 * (k + 1) }\n print result }",
+    );
+    assert!(stderr.contains("does not fit in `i64`"), "{stderr}");
+}
+
+#[test]
+fn wide_remainder_keeps_floor_sign_and_store_checks() {
+    let stdout = run_c(
+        "fn show(int n) → void { let i64 x ← (n * n) % -41\n print x }\nmain { show(9223372036854775807) }",
+    );
+    assert_eq!(stdout, "-33\n");
+    let stdout = run_c(
+        "fn show(int n) → void { let i64 x ← (-n * n) % 41\n print x }\nmain { show(9223372036854775807) }",
+    );
+    assert_eq!(stdout, "33\n");
+    let stdout = run_c(
+        "main { let i64 x ← ((-9223372036854775808 * 9223372036854775808) * 2) % -1\n print x }",
+    );
+    assert_eq!(stdout, "0\n");
+    let stdout = run_c(
+        "main { let i64 x ← ((-9223372036854775808 * 9223372036854775808) * 2) % 3\n print x }",
+    );
+    assert_eq!(stdout, "1\n");
+    let stderr = run_c_failure(
+        "fn show(int n) → void { let i8 x ← (n * n) % 1000\n print x }\nmain { show(9223372036854775807) }",
+    );
+    assert!(stderr.contains("does not fit in `i8`"), "{stderr}");
+    let stderr = run_c_failure(
+        "fn show(int n, int d) → void { let i64 x ← (n * n) % d\n print x }\nmain { show(9223372036854775807, 0) }",
+    );
+    assert!(stderr.contains("integer division failed"), "{stderr}");
+}
+
+#[test]
 fn wrapping_plain_negation_preserves_the_wide_sum() {
     let stdout = run_c(
         "fn show(wrapping<u64> a, wrapping<u64> b) → void { print -(a + b) }\nmain { show(18446744073709551600, 32) }",

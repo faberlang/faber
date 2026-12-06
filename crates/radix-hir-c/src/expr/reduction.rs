@@ -40,9 +40,6 @@ impl Emitter<'_> {
             {
                 return Err(error);
             }
-            if filter.is_some() {
-                return Err(not_yet("filtered reduction"));
-            }
         }
         if !lockstep.is_empty() && range_led {
             let conversions = raw_binding.iter().map(|raw| (*raw, *binding)).chain(
@@ -99,6 +96,26 @@ impl Emitter<'_> {
             return Err(not_yet(
                 "range reduction conversion or filter without a term body",
             ));
+        }
+
+        // Filtered ordinary folds remain refused, except for the proven-wide
+        // product path below, which already emits the filter inside its loop.
+        if filter.is_some() && (lockstep.is_empty() || !range_led) {
+            let wide = if *op == radix_hir::HirReductionOp::Product
+                && self.modular_mode == ModularMode::Plain
+                && lockstep.is_empty()
+                && !*mutable
+                && !self.current_is_static_body()
+                && let (Some(term), Some(binding)) = (term, *binding)
+                && self.proven_wide_range_product(source, binding.0, term)
+            {
+                true
+            } else {
+                false
+            };
+            if !wide {
+                return Err(not_yet("filtered reduction"));
+            }
         }
 
         use radix_hir::HirReductionOp;
@@ -425,6 +442,50 @@ impl Emitter<'_> {
             return Ok(Operand::new(text, value_type).with_effect(true));
         }
 
+        if *op == HirReductionOp::Product
+            && self.modular_mode == ModularMode::Plain
+            && lockstep.is_empty()
+            && !*mutable
+            && !self.current_is_static_body()
+            && let (Some(term), Some(binding)) = (term, *binding)
+            && self.proven_wide_range_product(source, binding.0, term)
+        {
+            self.support.need(Helper::BigInt);
+            let accumulator = format!("faber_t{}", self.temps);
+            self.temps += 1;
+            let mut text = format!(
+                "(__extension__ ({{ faber_magnus {accumulator} = faber_magnus_from_u64(faber_a, 1); "
+            );
+            self.range_reduction_with_body(
+                &mut text,
+                binding,
+                source,
+                lockstep,
+                *raw_binding,
+                prelude,
+                filter.as_deref(),
+                walk_coordinates,
+                *mutable,
+                |emitter, out| {
+                    let previous = emitter.modular_mode;
+                    emitter.modular_mode = ModularMode::ExactWide;
+                    let value = emitter.expr(term);
+                    emitter.modular_mode = previous;
+                    let value = value?;
+                    let value = emitter.magnus_value(&value);
+                    emitter.line(
+                        out,
+                        &format!(
+                            "{accumulator} = faber_magnus_mul(faber_a, {accumulator}, {value});"
+                        ),
+                    );
+                    Ok(())
+                },
+            )?;
+            text.push_str(&format!("{accumulator}; }}))"));
+            return Ok(Operand::new(text, Value::BigInt).with_effect(true));
+        }
+
         let (identity, helper) = if *op == radix_hir::HirReductionOp::Product {
             self.support.need(Helper::Mul);
             (1, "faber_mul")
@@ -483,5 +544,65 @@ impl Emitter<'_> {
         text.push_str(&accumulator);
         text.push_str("; }))");
         Ok(Operand::new(text, Value::Exact).with_effect(true))
+    }
+
+    /// Select the arena carrier only when a constant implied range and every
+    /// intermediate prove the product fits a signed 256-bit inferred carrier.
+    fn proven_wide_range_product(
+        &mut self,
+        source: &HirExpression,
+        binding: DefId,
+        term: &HirExpression,
+    ) -> bool {
+        let HirExpressionKind::Range {
+            end,
+            step: None,
+            implied_start: true,
+            kind,
+            ..
+        } = &source.kind
+        else {
+            return false;
+        };
+        let Some((end, same)) = self.exact_i128_interval(end) else {
+            return false;
+        };
+        if end != same || end < 0 {
+            return false;
+        }
+        let inclusive = matches!(kind, radix_hir::HirRangeKind::Inclusive);
+        let Some(count) = end.checked_add(i128::from(inclusive)) else {
+            return false;
+        };
+        if !(2..=255).contains(&count) {
+            return false;
+        }
+        let old = self.range_bounds.insert(binding, (0, count - 1));
+        let interval = self.exact_i128_interval(term);
+        // Only select the wide path when an unfiltered term can exceed the old cap.
+        // A filter may omit that term, so its consumers must accept either result.
+        let necessarily_wide = (0..count).any(|index| {
+            self.range_bounds.insert(binding, (index, index));
+            self.exact_i128_interval(term)
+                .is_some_and(|(lo, hi)| lo > CAP_MAX || hi < CAP_MIN)
+        });
+        if let Some(bounds) = old {
+            self.range_bounds.insert(binding, bounds);
+        } else {
+            self.range_bounds.remove(&binding);
+        }
+        let Some((lo, hi)) = interval else {
+            return false;
+        };
+        if !necessarily_wide {
+            return false;
+        }
+        if lo >= CAP_MIN && hi <= CAP_MAX {
+            return false;
+        }
+        let magnitude = lo.unsigned_abs().max(hi.unsigned_abs());
+        let bits = u128::BITS - magnitude.leading_zeros();
+        let total = u128::from(bits) * count as u128;
+        total > 128 && total <= 255
     }
 }

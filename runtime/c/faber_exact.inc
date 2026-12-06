@@ -76,9 +76,20 @@ static inline faber_i128 faber_div(faber_i128 a, faber_i128 b) {
     return quotient;
 }
 
-/* Floor remainder: the divisor's sign. */
+/* Floor remainder: the divisor's sign, including wide exact dividends. */
 static inline faber_i128 faber_rem(faber_i128 a, faber_i128 b) {
-    return a - b * faber_div(a, b);
+    if (b == 0) {
+        faber_trap("integer division failed");
+    }
+    /* Avoid both MIN / -1 and the rounded quotient's product overflowing. */
+    if (a == (faber_i128)((faber_u128)1 << 127) && b == -1) {
+        return 0;
+    }
+    faber_i128 remainder = a % b;
+    if (remainder != 0 && ((a < 0) != (b < 0))) {
+        remainder += b;
+    }
+    return remainder;
 }
 
 /* Integer comparisons over the exact window. A helper rather than a bare C
