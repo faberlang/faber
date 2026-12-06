@@ -1518,3 +1518,147 @@ fn foreign_operand_rest_marker_does_not_reserve_type_names() {
         .success()
     );
 }
+
+struct LocalizedLaneValues;
+impl KeywordPack for LocalizedLaneValues {
+    fn pack_id(&self) -> &'static str {
+        "test"
+    }
+    fn keyword_token_kind(&self, _: &str) -> Option<TokenKind> {
+        None
+    }
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        match text {
+            "flight" => Some("air"),
+            "middle" => Some("mir"),
+            "direct" => Some("hir-direct"),
+            _ => EnAnnotationPack.keyword_latin_key(text),
+        }
+    }
+    fn keyword_spelling(&self, key: &str) -> Option<&str> {
+        match key {
+            "air" => Some("flight"),
+            "mir" => Some("middle"),
+            "hir-direct" => Some("direct"),
+            _ => EnAnnotationPack.keyword_spelling(key),
+        }
+    }
+    fn keyword_suggestion(&self, _: &str) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn lane_values_are_sealed_and_normalized_in_both_forms() {
+    use radix_syntax::{ExprKind, Literal};
+    for (local, canonical) in [
+        ("flight", "air"),
+        ("middle", "mir"),
+        ("direct", "hir-direct"),
+    ] {
+        for braced in [false, true] {
+            let source = if braced {
+                format!("@ faber {{ lane = \"{local}\" }}\nfn probe() {{}}\n")
+            } else {
+                format!("@ faber lane \"{local}\"\nfn probe() {{}}\n")
+            };
+            let result = parse(lex_with_locale_pack(&source, &LocalizedLaneValues));
+            assert!(result.success(), "{source}: {:?}", result.errors);
+            let annotation = &result.program.as_ref().unwrap().statements[0].annotations[0].kind;
+            let symbol = match annotation {
+                AnnotationKind::RadixLane(lane) => lane.lane,
+                AnnotationKind::Braced(record) => match &record.fields[0].value {
+                    AnnotationFieldValue::Expr(expr) => match expr.kind {
+                        ExprKind::Literal(Literal::String(sym)) => sym,
+                        _ => panic!("expected string"),
+                    },
+                    _ => panic!("expected expression"),
+                },
+                _ => panic!("expected lane annotation"),
+            };
+            assert_eq!(result.interner.resolve(symbol), canonical);
+            let foreign = source.replace(local, canonical);
+            let result = parse(lex_with_locale_pack(&foreign, &LocalizedLaneValues));
+            let error = result
+                .errors
+                .iter()
+                .find(|e| {
+                    e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword)
+                })
+                .unwrap_or_else(|| panic!("{foreign}: {:?}", result.errors));
+            assert!(
+                error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "keyword" && arg.value == canonical)
+            );
+            assert!(
+                error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "expected" && arg.value == local)
+            );
+        }
+    }
+    for source in [
+        "@ custom \"air\"\nfn probe() {}\n",
+        "@ faber { lane = \"air\" + suffix }\nfn probe() {}\n",
+        "@ faber { lane = air() }\nfn probe() {}\n",
+    ] {
+        let result = parse(lex_with_locale_pack(source, &LocalizedLaneValues));
+        assert!(result.success(), "{source}: {:?}", result.errors);
+    }
+    let local = parse(lex_with_locale_pack(
+        "@ faber lane flight\nfn probe() {}\n",
+        &LocalizedLaneValues,
+    ));
+    assert!(local.success(), "{:?}", local.errors);
+    let foreign = parse(lex_with_locale_pack(
+        "@ faber lane air\nfn probe() {}\n",
+        &LocalizedLaneValues,
+    ));
+    assert!(
+        foreign.errors.iter().any(|error| error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword))
+    );
+}
+
+#[test]
+fn availability_reason_after_target_seals_foreign_literals() {
+    for (source, keyword, expected) in [
+        ("@ unstable rust verum\nfn probe() {}\n", "verum", "true"),
+        ("@ nondum rs false\nfunctio probe() {}\n", "false", "falsum"),
+    ] {
+        let result = if keyword == "verum" {
+            parse_en(source)
+        } else {
+            parse(radix_lexer::lex(source))
+        };
+        let error = result
+            .errors
+            .iter()
+            .find(|error| {
+                error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword)
+            })
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "keyword" && arg.value == keyword)
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "expected" && arg.value == expected)
+        );
+    }
+    assert!(parse_en("@ unstable rust \"later\"\nfn probe() {}\n").success());
+    assert!(
+        parse(radix_lexer::lex(
+            "@ nondum rs \"postea\"\nfunctio probe() {}\n"
+        ))
+        .success()
+    );
+}

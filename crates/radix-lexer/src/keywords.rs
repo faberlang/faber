@@ -1341,6 +1341,12 @@ pub enum KeywordId {
     ShaderContract,
     /// Canonical registry key `meta`.
     Meta,
+    /// Canonical lane value `air`.
+    Air,
+    /// Canonical lane value `mir`.
+    Mir,
+    /// Canonical lane value `hir-direct`.
+    HirDirect,
     /// Canonical registry key `backward`.
     Backward,
     /// Canonical registry key `ordering`.
@@ -1421,7 +1427,7 @@ pub enum KeywordId {
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 227] = [
+    pub const ALL: [Self; 230] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -1611,6 +1617,9 @@ impl KeywordId {
         Self::Contract,
         Self::ShaderContract,
         Self::Meta,
+        Self::Air,
+        Self::Mir,
+        Self::HirDirect,
         Self::Backward,
         Self::Ordering,
         Self::Closing,
@@ -1684,6 +1693,9 @@ impl KeywordId {
             Self::Contract => "contract",
             Self::ShaderContract => "shader_contract",
             Self::Meta => "meta",
+            Self::Air => "air",
+            Self::Mir => "mir",
+            Self::HirDirect => "hir-direct",
             Self::Backward => "backward",
             Self::Ordering => "ordering",
             Self::Closing => "closing",
@@ -3568,6 +3580,27 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "meta",
         token_kind: None,
         scope: KeywordScope::Contextual(ANNOTATION_NAME),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Air,
+        text: "air",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Mir,
+        text: "mir",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::HirDirect,
+        text: "hir-direct",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ANNOTATION_MODIFIER),
         category: KeywordKind::Annotation,
     },
     KeywordSpec {

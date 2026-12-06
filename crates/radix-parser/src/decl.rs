@@ -4053,7 +4053,29 @@ impl Parser {
                 ) {
                     self.seal_annotation_value_word()?;
                 }
-                AnnotationFieldValue::Expr(Box::new(self.parse_expression()?))
+                let mut expr = self.parse_expression()?;
+                if matches!(
+                    (family, field_key),
+                    (
+                        Some(AnnotationFamily::Faber | AnnotationFamily::Radix),
+                        Some(AnnotationFieldKey::Lane)
+                    )
+                ) && let ExprKind::Literal(Literal::String(sym)) = &mut expr.kind
+                {
+                    let source = self.interner.resolve(*sym);
+                    if let Some(id) = self.annotation_enum_identity_for_text(
+                        source,
+                        expr.span,
+                        &[
+                            radix_lexer::KeywordId::Air,
+                            radix_lexer::KeywordId::Mir,
+                            radix_lexer::KeywordId::HirDirect,
+                        ],
+                    )? {
+                        *sym = self.interner.intern(id.canonical_key());
+                    }
+                }
+                AnnotationFieldValue::Expr(Box::new(expr))
             };
 
             let span = field_start.merge(self.previous_span());
@@ -4365,7 +4387,13 @@ impl Parser {
     fn parse_radix_lane_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         self.advance(); // The dispatch already matched the lane keyword identity.
         self.seal_annotation_value_word()?;
+        let identity = self.annotation_enum_identity(&[
+            radix_lexer::KeywordId::Air,
+            radix_lexer::KeywordId::Mir,
+            radix_lexer::KeywordId::HirDirect,
+        ])?;
         let lane = self.parse_lane_value()?;
+        let lane = identity.map_or(lane, |id| self.interner.intern(id.canonical_key()));
         self.expect_annotation_end("unexpected token after @ faber lane value")?;
         Ok(AnnotationKind::RadixLane(RadixLaneAnnotation { lane }))
     }
@@ -4714,7 +4742,19 @@ impl Parser {
             TokenKind::Ident(sym) | TokenKind::String(sym) => sym,
             _ => return Ok(None),
         };
-        let source = self.interner.resolve(sym);
+        self.annotation_enum_identity_for_text(
+            self.interner.resolve(sym),
+            self.current_span(),
+            allowed,
+        )
+    }
+
+    fn annotation_enum_identity_for_text(
+        &self,
+        source: &str,
+        span: Span,
+        allowed: &[radix_lexer::KeywordId],
+    ) -> Result<Option<radix_lexer::KeywordId>, ParseError> {
         let active = allowed
             .iter()
             .copied()
@@ -4725,7 +4765,11 @@ impl Parser {
         let foreign = radix_lexer::KeywordId::from_canonical_key(source)
             .filter(|id| allowed.contains(id))
             .or_else(|| {
-                lookup_foreign_annotation_value_surface(source).filter(|id| allowed.contains(id))
+                radix_lexer::FOREIGN_ANNOTATION_VALUE_SURFACES
+                    .iter()
+                    .find_map(|&(surface, id)| {
+                        (surface == source && allowed.contains(&id)).then_some(id)
+                    })
             });
         if let Some(id) = foreign {
             let expected = self.keyword_surface(id);
@@ -4733,7 +4777,7 @@ impl Parser {
                 return Err(ParseError::from_id(
                     DiagnosticId::WrongLocaleKeyword,
                     ParseErrorKind::AnnotationInvalid,
-                    self.current_span(),
+                    span,
                 )
                 .with_arg("keyword", source)
                 .with_arg("expected", expected));

@@ -3,6 +3,9 @@ id = "zh-Hant"
 schema_version = 2
 
 [keywords]
+air = "air"
+mir = "mir"
+"hir-direct" = "hir-direct"
 backward = "backward"
 ordering = "ordering"
 closing = "closing"

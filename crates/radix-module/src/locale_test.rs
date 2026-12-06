@@ -5121,6 +5121,9 @@ fn annotation_foreign_family_and_value_surfaces_match_installed_packs() {
         KeywordId::Nega,
         KeywordId::Lane,
         KeywordId::Typus,
+        KeywordId::Air,
+        KeywordId::Mir,
+        KeywordId::HirDirect,
         KeywordId::Backward,
         KeywordId::Contract,
         KeywordId::Ordering,
@@ -5288,6 +5291,7 @@ fn annotation_target_and_deprecation_sugar_seals_use_installed_packs() {
             [
                 ("@ unstable verum \"later\"", "verum", "true", "@ unstable rs \"later\""),
                 ("@ unstable \"later\" verum", "verum", "true", "@ unstable \"later\" rs"),
+                ("@ unstable rs verum", "verum", "true", "@ unstable rs \"later\""),
                 ("@ unstable { target = nulla }", "nulla", "null", "@ unstable { target = rs }"),
                 ("@ rename verum \"name\"", "verum", "true", "@ rename rs \"name\""),
                 (
@@ -5305,6 +5309,7 @@ fn annotation_target_and_deprecation_sugar_seals_use_installed_packs() {
             [
                 ("@ nondum true \"later\"", "true", "verum", "@ nondum rs \"later\""),
                 ("@ nondum \"later\" true", "true", "verum", "@ nondum \"later\" rs"),
+                ("@ nondum rs false", "false", "falsum", "@ nondum rs \"later\""),
                 ("@ nondum { target = null }", "null", "nulla", "@ nondum { target = rs }"),
                 ("@ verte true \"name\"", "true", "verum", "@ verte rs \"name\""),
                 (
@@ -5705,5 +5710,105 @@ fn retired_sink_glyph_help_renders_replacement_in_en_and_la() {
         let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
         let help = rendered.help.expect("migration help");
         assert!(help.contains("⇜") && help.contains("⇇"), "{locale}: {help}");
+    }
+}
+
+#[test]
+fn lane_values_use_pack_spelling_before_semantic_lane_selection() {
+    let path = crate::locale::workspace_locale_pack_path("en");
+    let source = std::fs::read_to_string(path)
+        .unwrap()
+        .replace("mir = \"mir\"", "mir = \"middle\"");
+    let pack = LocalePack::from_toml_str(&source).unwrap();
+    let compiler = crate::Compiler::new(
+        crate::Config::default()
+            .with_target(Target::HirRust)
+            .with_locale_pack(pack),
+    );
+    for braced in [false, true] {
+        let annotation = |word| {
+            if braced {
+                format!("@ faber {{ lane = \"{word}\" }}\nfn probe() {{}}\n")
+            } else {
+                format!("@ faber lane \"{word}\"\nfn probe() {{}}\n")
+            }
+        };
+        let local = compiler.compile_str("lane.fab", &annotation("middle"));
+        assert!(
+            local
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::LaneRequiresMirBackedTarget)),
+            "{:?}",
+            local.diagnostics
+        );
+        let foreign = compiler.compile_str("lane.fab", &annotation("mir"));
+        let error = foreign
+            .diagnostics
+            .iter()
+            .find(|d| d.diagnostic_id == Some(DiagnosticId::WrongLocaleKeyword))
+            .unwrap_or_else(|| panic!("{:?}", foreign.diagnostics));
+        for (name, value) in [("keyword", "mir"), ("expected", "middle")] {
+            assert!(
+                error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == name && arg.value == value)
+            );
+        }
+    }
+}
+
+#[test]
+fn shared_lane_values_and_identifiers_use_installed_packs() {
+    for (locale, function) in [("en", "fn"), ("la", "functio")] {
+        let compiler = crate::Compiler::new(
+            crate::Config::default()
+                .with_target(Target::HirRust)
+                .with_locale_pack(installed_pack(locale)),
+        );
+        for lane in ["air", "mir", "hir-direct"] {
+            for annotation in [
+                format!("@ faber lane \"{lane}\""),
+                format!("@ faber {{ lane = \"{lane}\" }}"),
+            ] {
+                let source = format!("{annotation}\n{function} probe() {{}}\n");
+                let result = compiler.compile_str("lane.fab", &source);
+                if lane == "hir-direct" {
+                    assert!(result.success(), "{locale}: {:?}", result.diagnostics);
+                } else {
+                    assert!(
+                        result
+                            .diagnostics
+                            .iter()
+                            .any(|d| d.diagnostic_id == Some(DiagnosticId::LaneRequiresMirBackedTarget)),
+                        "{locale}: {:?}",
+                        result.diagnostics
+                    );
+                }
+            }
+        }
+        for name in ["air", "mir"] {
+            let result = compiler.compile_str("identifier.fab", &format!("{function} {name}() {{}}\n"));
+            assert!(result.success(), "{locale}: {:?}", result.diagnostics);
+        }
+    }
+}
+
+#[test]
+fn shared_lane_value_corpus_sources_compile_on_mir_clif() {
+    for locale in ["en", "la"] {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/annotation-locale-seal");
+        let path = root.join(format!("{locale}-accepts-shared-lane-values/main.fab"));
+        let contents = std::fs::read_to_string(path).unwrap();
+        let source = contents.split_once("+++ faber\n").unwrap().1;
+        let compiler = crate::Compiler::new(
+            crate::Config::default()
+                .with_target(Target::MirClif)
+                .with_locale_pack(installed_pack(locale)),
+        );
+        let result = compiler.compile_str("lane.fab", source);
+        assert!(result.success(), "{locale}: {:?}", result.diagnostics);
     }
 }

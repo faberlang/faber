@@ -282,13 +282,16 @@ impl Parser {
         let family = AnnotationFamily::from_symbol(name.name, &self.interner);
 
         while self.is_annotation_arg() {
-            // Availability sugar permits the reason before the target. Seal the
-            // target wherever it occurs, without inspecting translation templates.
+            // Availability sugar permits the reason before or after the target.
+            // Seal both unfilled slots, without inspecting translation templates.
             if (family == Some(AnnotationFamily::Translate) && args.is_empty())
                 || (family == Some(AnnotationFamily::Unimplemented)
-                    && !args
+                    && (!args
                         .iter()
-                        .any(|arg: &radix_lexer::Token| matches!(arg.kind, TokenKind::Ident(_))))
+                        .any(|arg: &radix_lexer::Token| matches!(arg.kind, TokenKind::Ident(_)))
+                        || !args.iter().any(|arg: &radix_lexer::Token| {
+                            matches!(arg.kind, TokenKind::String(_))
+                        })))
             {
                 self.seal_annotation_value_word()?;
             }
