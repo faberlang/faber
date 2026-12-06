@@ -860,12 +860,22 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
             HirExpressionKind::MapFields {
                 source,
                 binder,
+                additional,
+                name_binding,
                 steps,
                 ..
             } => {
                 self.visit_expr(source);
-                self.track_binding(*binder);
-                self.mark_assigned(*binder);
+                for (source, _, _) in additional {
+                    self.visit_expr(source);
+                }
+                for binding in std::iter::once(*binder)
+                    .chain(additional.iter().map(|(_, def, _)| *def))
+                    .chain(name_binding.iter().map(|(def, _)| *def))
+                {
+                    self.track_binding(binding);
+                    self.mark_assigned(binding);
+                }
                 for step in steps {
                     self.visit_block(&step.body);
                 }

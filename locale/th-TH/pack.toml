@@ -8385,3 +8385,7 @@ help = "write a direct closure block, or place `{do}` inside it to preserve its 
 [diagnostics.E1862]
 message = "ไม่พบกรณี {case}"
 help = "  คำแนะนำ: เขียน {test} \"ชื่อ\" {{ {assertion} ... }\n  คำแนะนำ: ค้นหาไฟล์ทดสอบใน {discovery}"
+
+[diagnostics.E1863]
+message = "แหล่งข้อมูล map ต้องมีชื่อฟิลด์ตรงกัน"
+help = "ใช้แหล่งข้อมูลที่มีชื่อฟิลด์ตรงกัน"

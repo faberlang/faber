@@ -455,6 +455,7 @@ impl AirPurityChecker<'_> {
             }
             HirExpressionKind::MapFields {
                 source,
+                additional,
                 authored_body,
                 steps,
                 ..
@@ -464,6 +465,9 @@ impl AirPurityChecker<'_> {
                 // the lowering lands, while nested effects still walk.
                 self.reject(expr.span, DiagnosticId::UnapprovedEffect);
                 self.check_expr(source);
+                for (source, _, _) in additional {
+                    self.check_expr(source);
+                }
                 self.check_block(authored_body);
                 for step in steps {
                     self.check_block(&step.body);

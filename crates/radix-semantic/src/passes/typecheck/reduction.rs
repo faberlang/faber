@@ -2517,10 +2517,11 @@ pub(super) fn check_reducta_body_laws(
 /// Apply the shared term return and control laws to a pure field map.
 pub(super) fn check_map_body_laws(
     checker: &mut TypeChecker<'_>,
+    coordinates: &[(DefId, Symbol)],
     binding: (DefId, Symbol),
     body: &HirBlock,
 ) {
-    check_term_body_laws(checker, &[], binding, body, true);
+    check_term_body_laws(checker, coordinates, binding, body, true);
 }
 
 fn check_term_body_laws(
@@ -2826,9 +2827,14 @@ impl ReductionBodyState {
             // A nested field map owns per-field term bodies: its `redde`
             // statements are that map's field values, so an enclosing term body
             // refuses the nested map itself instead of counting its returns.
-            HirExpressionKind::MapFields { source, .. } => {
+            HirExpressionKind::MapFields {
+                source, additional, ..
+            } => {
                 effect(checker, expr.span, "unapproved_effect");
                 self.walk_expr(checker, source);
+                for (source, _, _) in additional {
+                    self.walk_expr(checker, source);
+                }
             }
             HirExpressionKind::ForRange { ranges, body, .. } => {
                 for range in ranges {

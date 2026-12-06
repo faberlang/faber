@@ -7,13 +7,10 @@
 //! Static (`fixum`) class fields are excluded, and no union or erased carrier
 //! is introduced.
 //!
-//! The authored head refused before lowering (multiple sources, coordinates,
-//! a `→` conversion, a binder count other than one, an escaping `stop`) never
-//! reaches this module; a node that carries a conversion is malformed
-//! metadata and is refused here by name as well.
+//! Lockstep sources must have equal labels; their field types may differ.
+//! The optional name binding receives the field spelling as text. A conversion
+//! produces a structural record whose fields all have the requested type.
 //!
-//! With no `→`, every field keeps its own type, so the map's result type is
-//! the source's type and each step's term must return that field's type.
 //! Each checked step clone is marked pure, so the purity machinery refuses
 //! impure bodies without a map-specific walk.
 //!
@@ -30,31 +27,24 @@ use super::*;
 use radix_hir::HirFieldStep;
 use radix_hir::visit::{HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut};
 
-/// Unroll a field map over one source into one checked body clone per field.
+/// Unroll a field map into one checked body clone per field.
 ///
 /// `source` is checked here; an empty field set checks a clone without a field type.
 /// The binder is installed in a temporary scope around each step, and every
 /// definition inside the clone is remapped first. Returns the map's result
-/// type: the source's type, since no `→` conversion survives lowering.
+/// type: the source type, or a record of the requested conversion type.
 pub(super) fn check_map_fields_expr(
     checker: &mut TypeChecker<'_>,
     source: &mut HirExpression,
     binder: DefId,
     binder_name: Symbol,
+    additional: &mut [(HirExpression, DefId, Symbol)],
+    name_binding: Option<(DefId, Symbol)>,
     conversion: Option<TypeId>,
     authored_body: &mut HirBlock,
     steps: &mut Vec<HirFieldStep>,
-    span: Span,
+    _span: Span,
 ) -> TypeId {
-    // The lowering refuses an authored `→` conversion; a node that carries
-    // one anyway is refused here rather than silently dropping the head.
-    if conversion.is_some() {
-        checker.error_id(
-            SemanticErrorKind::TypeMismatch,
-            radix_diagnostics::DiagnosticId::MapFieldsConversionUnsupported,
-            span,
-        );
-    }
     let source_ty = checker.check_expr(source);
     let dispatch_ty = checker
         .types
@@ -88,15 +78,75 @@ pub(super) fn check_map_fields_expr(
             return checker.error_type;
         }
     };
+    let mut extra_fields = Vec::with_capacity(additional.len());
+    for (extra, _, _) in additional.iter_mut() {
+        let ty = checker.check_expr(extra);
+        let ty = checker
+            .types
+            .peel_access_marker(checker.resolve_inferred_type(ty))
+            .1;
+        if ty == checker.error_type {
+            return ty;
+        }
+        if matches!(checker.types.get(ty), Type::Param(_)) {
+            let ty_name = checker.format_type_for_diagnostic(ty);
+            checker.error_id_with_args(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::ForLoopCampiStructureUnresolved,
+                extra.span,
+                &[("type", ty_name)],
+            );
+            return checker.error_type;
+        }
+        let Some(slots) = super::for_fields::field_slots(checker, ty, extra.span) else {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::ForLoopCampiRequiresRecordOrClass,
+                extra.span,
+            );
+            return checker.error_type;
+        };
+        if slots.len() != fields.len()
+            || fields
+                .iter()
+                .any(|(name, _)| !slots.iter().any(|(other, _)| name == other))
+        {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::MapFieldsLabelMismatch,
+                extra.span,
+            );
+            return checker.error_type;
+        }
+        extra_fields.push(slots);
+    }
+    let mut bindings: Vec<_> = additional
+        .iter()
+        .map(|(_, def, name)| (*def, *name))
+        .collect();
+    if let Some(name) = name_binding {
+        bindings.push(name);
+    }
+    let text = checker.types.primitive(Primitive::String);
     // No field type exists for an empty class, but its body still needs
     // ordinary checking and the map return and purity laws.
     if fields.is_empty() {
         let mut checked_body = authored_body.clone();
         checker.push_scope();
         checker.insert_binding_with_scalar(binder, checker.error_type, false, false);
+        for (def, _) in &bindings {
+            checker.insert_binding_with_scalar(*def, checker.error_type, false, false);
+        }
         checker.with_inferred_return(|tc| tc.check_block(&mut checked_body, None));
-        super::reduction::check_map_body_laws(checker, (binder, binder_name), &checked_body);
-        checker.release_range_binders([binder]);
+        super::reduction::check_map_body_laws(
+            checker,
+            &bindings,
+            (binder, binder_name),
+            &checked_body,
+        );
+        checker.release_range_binders(
+            std::iter::once(binder).chain(bindings.iter().map(|(def, _)| *def)),
+        );
         checker.pop_scope();
         // Preserve the authored tree, including any expressions rewritten by
         // checking, while giving the later purity pass the receiver/callee
@@ -105,6 +155,11 @@ pub(super) fn check_map_fields_expr(
         types.visit_block(&checked_body);
         types.visit_block_mut(authored_body);
     }
+    let result_type = conversion.map(|ty| {
+        checker
+            .types
+            .record(fields.iter().map(|(name, _)| (*name, ty)))
+    });
     let mut checked_steps = Vec::with_capacity(fields.len());
     for (name, field_ty) in fields {
         let mut step_body = authored_body.clone();
@@ -120,11 +175,28 @@ pub(super) fn check_map_fields_expr(
             binder,
             &mut step_body,
         );
+        for ((_, def, _), slots) in additional.iter().zip(&extra_fields) {
+            let Some((_, ty)) = slots.iter().find(|(label, _)| *label == name) else {
+                return checker.error_type;
+            };
+            let ty = *ty;
+            super::for_fields::prune_field_walk_matches(checker, name, ty, *def, &mut step_body);
+        }
         // A map body is a pure term body; marking the clone lets the purity
         // pass refuse impure bodies without a map-specific walk.
         step_body.discipline.pure = true;
         checker.push_scope();
         checker.insert_binding_with_scalar(binder, field_ty, false, false);
+        for ((_, def, _), slots) in additional.iter().zip(&extra_fields) {
+            let Some((_, ty)) = slots.iter().find(|(label, _)| *label == name) else {
+                return checker.error_type;
+            };
+            let ty = *ty;
+            checker.insert_binding_with_scalar(*def, ty, false, false);
+        }
+        if let Some((def, _)) = name_binding {
+            checker.insert_binding_with_scalar(def, text, false, false);
+        }
         // A step's `redde` infers that field's new value, not the enclosing
         // function's return type.
         let (_, inferred) = checker.with_inferred_return(|tc| tc.check_block(&mut step_body, None));
@@ -132,7 +204,10 @@ pub(super) fn check_map_fields_expr(
         // With no `→`, the field keeps its own type: the term must return it.
         let error_start = checker.errors.len();
         let term_carrier = checker.types.peel_access_marker(term).1;
-        let field_carrier = checker.types.peel_access_marker(field_ty).1;
+        let field_carrier = checker
+            .types
+            .peel_access_marker(conversion.unwrap_or(field_ty))
+            .1;
         checker.unify_invariant_issue(
             term_carrier,
             field_carrier,
@@ -153,8 +228,15 @@ pub(super) fn check_map_fields_expr(
                 ));
             }
         }
-        super::reduction::check_map_body_laws(checker, (binder, binder_name), &step_body);
-        checker.release_range_binders([binder]);
+        super::reduction::check_map_body_laws(
+            checker,
+            &bindings,
+            (binder, binder_name),
+            &step_body,
+        );
+        checker.release_range_binders(
+            std::iter::once(binder).chain(bindings.iter().map(|(def, _)| *def)),
+        );
         checker.pop_scope();
         checked_steps.push(HirFieldStep {
             name,
@@ -162,9 +244,8 @@ pub(super) fn check_map_fields_expr(
         });
     }
     *steps = checked_steps;
-    // With no `→`, each field keeps its type, so the result is the source's
-    // own record type.
-    checker.resolve_inferred_type(source_ty)
+    // Without conversion, preserve the first source type.
+    result_type.unwrap_or_else(|| checker.resolve_inferred_type(source_ty))
 }
 
 /// Copy only type annotations back to the empty map's original syntax.

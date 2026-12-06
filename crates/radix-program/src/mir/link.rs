@@ -2475,6 +2475,7 @@ pub(super) fn rewrite_expr(
         // each contain a linked call, exactly like the walk above.
         HirExpressionKind::MapFields {
             source,
+            additional,
             authored_body,
             steps,
             ..
@@ -2488,6 +2489,17 @@ pub(super) fn rewrite_expr(
                 namespaces,
                 diagnostics,
             );
+            for (source, _, _) in additional {
+                rewrite_expr(
+                    unit_path,
+                    source,
+                    interner,
+                    targets,
+                    data_member_targets,
+                    namespaces,
+                    diagnostics,
+                );
+            }
             rewrite_block(
                 unit_path,
                 authored_body,

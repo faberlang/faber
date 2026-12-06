@@ -8350,3 +8350,7 @@ help = "write a direct closure block, or place `{do}` inside it to preserve its 
 [diagnostics.E1862]
 message = "keine {case}-Fälle gefunden"
 help = "  Hinweis: schreibe {test} \"Name\" {{ {assertion} ... }\n  Hinweis: Testdateien werden in {discovery} gesucht"
+
+[diagnostics.E1863]
+message = "map-Quellen müssen dieselben Feldnamen haben"
+help = "verwende Quellen mit übereinstimmenden Feldnamen"

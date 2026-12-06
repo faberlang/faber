@@ -8385,3 +8385,7 @@ help = "write a direct closure block, or place `{do}` inside it to preserve its 
 [diagnostics.E1862]
 message = "không tìm thấy trường hợp {case}"
 help = "  gợi ý: viết {test} \"tên\" {{ {assertion} ... }\n  gợi ý: các tệp kiểm thử được tìm trong {discovery}"
+
+[diagnostics.E1863]
+message = "các nguồn map phải có cùng tên trường"
+help = "dùng các nguồn có tên trường khớp nhau"

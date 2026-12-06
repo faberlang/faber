@@ -57,3 +57,13 @@ fn map_fields_keeps_authored_body_on_both_format_passes() {
         assert!(formatted.contains(term), "{formatted}");
     }
 }
+
+#[test]
+fn map_fields_lockstep_conversion_roundtrips() {
+    let source = include_str!("../../../../../corpus/behavior/map-fields/lockstep-name/main.fab");
+    let formatted = assert_canonical_idempotent("map-lockstep.fab", source).expect("format twice");
+    assert!(
+        formatted.contains("map from a and b at [name] let x and y → string"),
+        "{formatted}"
+    );
+}

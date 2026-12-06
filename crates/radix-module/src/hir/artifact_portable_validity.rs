@@ -58,11 +58,19 @@ impl HirVisitor for ExecutableCheck<'_> {
             }
             return;
         }
+        if let HirExpressionKind::MapFields { source, additional, steps, .. } = &expr.kind {
+            self.visit_expr(source);
+            for (source, _, _) in additional {
+                self.visit_expr(source);
+            }
+            for step in steps {
+                self.visit_block(&step.body);
+            }
+            return;
+        }
         // Concrete field walks/maps execute the checked step clones. The
         // original body and guard spellings describe pre-specialization source.
-        if let HirExpressionKind::ForFields { source, steps, .. } | HirExpressionKind::MapFields { source, steps, .. } =
-            &expr.kind
-        {
+        if let HirExpressionKind::ForFields { source, steps, .. } = &expr.kind {
             self.visit_expr(source);
             for step in steps {
                 self.visit_block(&step.body);

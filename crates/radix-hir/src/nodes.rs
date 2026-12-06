@@ -2515,8 +2515,7 @@ pub enum HirExpressionKind {
     /// map's result type is the source's type. `authored_body` is the source
     /// body before unrolling; `steps` holds the checked per-field clones,
     /// each marked pure. `conversion` preserves an authored `→ <type>` head
-    /// for re-emission; it is refused until field-map conversion lowering
-    /// lands.
+    /// and typechecking the uniform result record.
     MapFields {
         /// Source expression whose record or genus fields are mapped.
         source: Box<HirExpression>,
@@ -2524,6 +2523,12 @@ pub enum HirExpressionKind {
         binder: DefId,
         /// Source spelling of the value binder.
         binder_name: Symbol,
+        /// Additional lockstep source, binder identity, and spelling.
+        #[serde(default)]
+        additional: Vec<(HirExpression, DefId, Symbol)>,
+        /// Optional field-name binder and its spelling.
+        #[serde(default)]
+        name_binding: Option<(DefId, Symbol)>,
         /// Authored `→ <type>` result conversion, when written.
         #[serde(default)]
         conversion: Option<TypeId>,

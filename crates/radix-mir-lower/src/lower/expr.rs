@@ -167,8 +167,8 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::ForFields { source, name_binding, value_binding, steps, .. } => {
                 self.visit_itera_campi_expr(source, *name_binding, *value_binding, steps, expr)
             }
-            HirExpressionKind::MapFields { source, binder, steps, .. } => {
-                self.visit_map_fields_expr(source, *binder, steps, expr)
+            HirExpressionKind::MapFields { source, binder, additional, name_binding, steps, .. } => {
+                self.visit_map_fields_expr(source, *binder, additional, *name_binding, steps, expr)
             }
             HirExpressionKind::Reduction {
                 op,
@@ -584,6 +584,8 @@ pub trait HirExpressionLoweringVisitor {
         &mut self,
         source: &HirExpression,
         binder: DefId,
+        additional: &[(HirExpression, DefId, Symbol)],
+        name_binding: Option<(DefId, Symbol)>,
         steps: &[radix_hir::HirFieldStep],
         expr: &HirExpression,
     ) -> Option<MirOperand>;
@@ -1173,10 +1175,12 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         &mut self,
         source: &HirExpression,
         binder: DefId,
+        additional: &[(HirExpression, DefId, Symbol)],
+        name_binding: Option<(DefId, Symbol)>,
         steps: &[radix_hir::HirFieldStep],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        self.lower_map_fields_expr(source, binder, steps, expr)
+        self.lower_map_fields_expr(source, binder, additional, name_binding, steps, expr)
     }
 
     fn visit_handled_expr(&mut self, body: &HirBlock, catch: &HirCatch, expr: &HirExpression) -> Option<MirOperand> {

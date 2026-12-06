@@ -8350,3 +8350,7 @@ help = "write a direct closure block, or place `{do}` inside it to preserve its 
 [diagnostics.E1862]
 message = "случаи {case} не найдены"
 help = "  подсказка: напишите {test} \"имя\" {{ {assertion} ... }\n  подсказка: файлы тестов ищутся в {discovery}"
+
+[diagnostics.E1863]
+message = "источники map должны иметь одинаковые имена полей"
+help = "используйте источники с совпадающими именами полей"

@@ -8385,3 +8385,7 @@ help = "write a direct closure block, or place `{do}` inside it to preserve its 
 [diagnostics.E1862]
 message = "لم يُعثر على حالات {case}"
 help = "  تلميح: اكتب {test} \"الاسم\" {{ {assertion} ... }\n  تلميح: يُبحث عن ملفات الاختبار في {discovery}"
+
+[diagnostics.E1863]
+message = "يجب أن تتطابق أسماء الحقول في مصادر map"
+help = "استخدم مصادر ذات أسماء حقول متطابقة"

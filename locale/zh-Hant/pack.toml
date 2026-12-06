@@ -8385,3 +8385,7 @@ help = "write a direct closure block, or place `{do}` inside it to preserve its 
 [diagnostics.E1862]
 message = "未發現 {case} 案例"
 help = "  提示：撰寫 {test} \"名稱\" {{ {assertion} ... }\n  提示：在 {discovery} 中尋找測試檔案"
+
+[diagnostics.E1863]
+message = "map 來源必須具有相同的欄位名稱"
+help = "使用欄位名稱相同的來源"

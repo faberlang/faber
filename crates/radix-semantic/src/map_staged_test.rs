@@ -228,14 +228,12 @@ fn map_resolution_checks_sources_and_result_type_before_lowering() {
     let fixture = crate::test_support::analyze_source_la(
         "functio f(numerus a, numerus b) → numerus { redde mapa ex a et b apud [i] sit x et y → numerus { redde x + y + i } }",
     );
-    assert_eq!(
+    assert!(
         fixture
             .result
             .diagnostics
             .iter()
-            .filter_map(|e| e.diagnostic_id)
-            .collect::<Vec<_>>(),
-        [DiagnosticId::MapFieldsMultipleSources],
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::ForLoopCampiRequiresRecordOrClass)),
         "{:?}",
         fixture.result.diagnostics
     );
@@ -245,8 +243,8 @@ fn map_resolution_checks_sources_and_result_type_before_lowering() {
 fn map_unsupported_head_shapes_are_named() {
     for (source, expected) in [
         (
-            "functio f(ratio<n: numerus> a, ratio<n: numerus> b) → numerus { redde mapa ex a et b sit x et y { redde x } }",
-            DiagnosticId::MapFieldsMultipleSources,
+            "functio f(ratio<n: numerus> a, ratio<n: numerus> b) → numerus { redde mapa ex a et b sit x { redde x } }",
+            DiagnosticId::MapFieldsRequiresSingleBinder,
         ),
         (
             "functio f(ratio<n: numerus> a) → numerus { redde mapa ex a { redde a } }",
@@ -257,12 +255,8 @@ fn map_unsupported_head_shapes_are_named() {
             DiagnosticId::MapFieldsRequiresSingleBinder,
         ),
         (
-            "functio f(ratio<n: numerus> a) → numerus { redde mapa ex a apud [i] sit x { redde x } }",
+            "functio f(ratio<n: numerus> a) → numerus { redde mapa ex a apud [i, j] sit x { redde x } }",
             DiagnosticId::MapFieldsCoordinatesUnsupported,
-        ),
-        (
-            "functio f(ratio<n: numerus> a) → numerus { redde mapa ex a sit x → numerus { redde x } }",
-            DiagnosticId::MapFieldsConversionUnsupported,
         ),
     ] {
         let fixture = crate::test_support::analyze_source_la(source);

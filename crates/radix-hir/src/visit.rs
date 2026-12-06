@@ -594,12 +594,23 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             source,
             binder,
             binder_name,
+            additional,
+            name_binding,
             conversion: _,
             authored_body,
             steps,
         } => {
             visitor.visit_expr(source);
+            for (source, _, _) in additional {
+                visitor.visit_expr(source);
+            }
             visitor.visit_def(*binder, *binder_name);
+            for (_, def, name) in additional {
+                visitor.visit_def(*def, *name);
+            }
+            if let Some((def, name)) = name_binding {
+                visitor.visit_def(*def, *name);
+            }
             visitor.visit_block(authored_body);
             for step in steps {
                 visitor.visit_block(&step.body);
@@ -1482,12 +1493,23 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             source,
             binder,
             binder_name,
+            additional,
+            name_binding,
             conversion: _,
             authored_body,
             steps,
         } => {
             visitor.visit_expr_mut(source);
+            for (source, _, _) in additional.iter_mut() {
+                visitor.visit_expr_mut(source);
+            }
             visitor.visit_def(*binder, *binder_name);
+            for (_, def, name) in additional {
+                visitor.visit_def(*def, *name);
+            }
+            if let Some((def, name)) = name_binding {
+                visitor.visit_def(*def, *name);
+            }
             visitor.visit_block_mut(authored_body);
             for step in steps {
                 visitor.visit_block_mut(&mut step.body);

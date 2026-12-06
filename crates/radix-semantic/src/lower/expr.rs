@@ -300,18 +300,11 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::CarriedReduce(reduction) => lower_carried_reducta(lowerer, reduction, span),
         ExprKind::Scan(scan_expr) => lower_scan(lowerer, scan_expr, id),
         ExprKind::Map(map) => {
-            // Refuse unsupported head shapes before the staged lowering refusal.
-            // Field-map lowering handles exactly one source, no coordinate
-            // clause, no result-type conversion, and one value binder; every
-            // other head shape keeps its named staged refusal.
-            let head_refusal = if map.sources.len() != 1 {
-                Some(radix_diagnostics::DiagnosticId::MapFieldsMultipleSources)
-            } else if map.apud.is_some() {
-                Some(radix_diagnostics::DiagnosticId::MapFieldsCoordinatesUnsupported)
-            } else if map.conversion.is_some() {
-                Some(radix_diagnostics::DiagnosticId::MapFieldsConversionUnsupported)
-            } else if map.binders.len() != 1 {
+            // Each source has one value binder; a field name has one coordinate.
+            let head_refusal = if map.binders.len() != map.sources.len() {
                 Some(radix_diagnostics::DiagnosticId::MapFieldsRequiresSingleBinder)
+            } else if map.apud.as_ref().is_some_and(|names| names.len() != 1) {
+                Some(radix_diagnostics::DiagnosticId::MapFieldsCoordinatesUnsupported)
             } else {
                 None
             };
@@ -335,9 +328,28 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
             // binder. The term body keeps its control-flow boundary: `stop`
             // must not escape into an enclosing carried reduction.
             let source = Box::new(lower_expr(lowerer, &map.sources[0]));
+            let conversion = map.conversion.as_ref().map(|ty| lowerer.lower_type(ty));
+            let extra_sources: Vec<_> = map.sources[1..]
+                .iter()
+                .map(|source| lower_expr(lowerer, source))
+                .collect();
             lowerer.push_scope();
             let binder = lowerer.next_def_id();
             lowerer.bind_local(map.binders[0].name, binder);
+            let additional = extra_sources
+                .into_iter()
+                .zip(&map.binders[1..])
+                .map(|(source, name)| {
+                    let def = lowerer.next_def_id();
+                    lowerer.bind_local(name.name, def);
+                    (source, def, name.name)
+                })
+                .collect();
+            let name_binding = map.apud.as_ref().map(|names| {
+                let def = lowerer.next_def_id();
+                lowerer.bind_local(names[0].name, def);
+                (def, names[0].name)
+            });
             lowerer.body_frames.push(super::BodyFrame::TermBody);
             let before = lowerer.errors.len();
             let body = lowerer.lower_block(&map.body);
@@ -357,7 +369,9 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                 source,
                 binder,
                 binder_name: map.binders[0].name,
-                conversion: None,
+                additional,
+                name_binding,
+                conversion,
                 authored_body: Box::new(body),
                 steps: Vec::new(),
             }

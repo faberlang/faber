@@ -824,8 +824,15 @@ impl Builder {
             }
             // A concrete field map runs one checked step body per field after
             // the source is evaluated, with the same authored-body exclusion.
-            HirExpressionKind::MapFields { source, steps, .. } => {
-                let operands = [Some(&**source)];
+            HirExpressionKind::MapFields {
+                source,
+                additional,
+                steps,
+                ..
+            } => {
+                let operands: Vec<_> = std::iter::once(Some(&**source))
+                    .chain(additional.iter().map(|(source, _, _)| Some(source)))
+                    .collect();
                 let mut fragment = self.build_operand_chain(&operands)?;
                 for step in steps {
                     self.add_block_component(&step.body)?;

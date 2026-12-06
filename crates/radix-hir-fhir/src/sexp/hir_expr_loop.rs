@@ -276,6 +276,8 @@ pub(super) fn encode_loop(v: &HirExpressionKind, i: &Interner) -> Result<Sexp, H
             source,
             binder,
             binder_name,
+            additional,
+            name_binding,
             conversion,
             authored_body,
             steps,
@@ -288,6 +290,28 @@ pub(super) fn encode_loop(v: &HirExpressionKind, i: &Interner) -> Result<Sexp, H
                 conversion.map_or(Sexp::Nil, |ty| encode_u64(ty.0.into())),
                 block(authored_body, i)?,
                 field_steps(steps, i)?,
+                node(
+                    "map-sources",
+                    additional
+                        .iter()
+                        .map(|(source, def, name)| {
+                            Ok(node(
+                                "map-source",
+                                [
+                                    encode_hir_expression(source, i)?,
+                                    encode_def_id(*def)?,
+                                    encode_symbol(*name, i),
+                                ],
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, HirArtifactError>>()?,
+                ),
+                match name_binding {
+                    Some((def, name)) => {
+                        node("binding", [encode_def_id(*def)?, encode_symbol(*name, i)])
+                    }
+                    None => Sexp::Nil,
+                },
             ],
         )),
         _ => Err(invalid("expected iteration expression")),
@@ -406,10 +430,62 @@ pub(super) fn decode_loop(
             authored_body: Box::new(read_block(authored, i, types)?),
             steps: read_field_steps(steps, i, types)?,
         },
-        ("map-fields", [source, binder, spelling, conversion, authored, steps]) => K::MapFields {
+        ("map-fields", [source, binder, spelling, conversion, authored, steps]) => {
+            return decode_loop(
+                tag,
+                &[
+                    source.clone(),
+                    binder.clone(),
+                    spelling.clone(),
+                    conversion.clone(),
+                    authored.clone(),
+                    steps.clone(),
+                    node("map-sources", []),
+                    Sexp::Nil,
+                ],
+                i,
+                types,
+            );
+        }
+        (
+            "map-fields",
+            [
+                source,
+                binder,
+                spelling,
+                conversion,
+                authored,
+                steps,
+                additional,
+                name_binding,
+            ],
+        ) => K::MapFields {
             source: Box::new(decode_hir_expression(source, i, types)?),
             binder: decode_def_id(binder)?,
             binder_name: decode_symbol(spelling, i)?,
+            additional: {
+                let (tag, values) = index_tag(additional)?;
+                if tag != "map-sources" {
+                    return Err(invalid("expected map sources"));
+                }
+                values
+                    .iter()
+                    .map(|v| {
+                        let a = children(v, "map-source", 3)?;
+                        Ok((
+                            decode_hir_expression(&a[0], i, types)?,
+                            decode_def_id(&a[1])?,
+                            decode_symbol(&a[2], i)?,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, HirArtifactError>>()?
+            },
+            name_binding: if matches!(name_binding, Sexp::Nil) {
+                None
+            } else {
+                let a = children(name_binding, "binding", 2)?;
+                Some((decode_def_id(&a[0])?, decode_symbol(&a[1], i)?))
+            },
             conversion: if matches!(conversion, Sexp::Nil) {
                 None
             } else {

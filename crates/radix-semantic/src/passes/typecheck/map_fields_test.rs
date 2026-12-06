@@ -466,3 +466,63 @@ functio f(ratio<a: numerus> r) → ratio<a: numerus> {
     );
     assert!(result.is_ok(), "{:?}", result.result.diagnostics);
 }
+
+#[test]
+fn map_fields_conversion_returns_record_of_requested_type() {
+    let result = test_support::analyze_source_la(
+        r#"
+genus Mixtura { sit numerus a sit bivalens b }
+functio f(Mixtura r) → ratio<a: textus, b: textus> {
+    redde mapa ex r sit x → textus { redde "ok" }
+}
+"#,
+    );
+    assert!(result.is_ok(), "{:?}", result.result.diagnostics);
+}
+
+#[test]
+fn map_fields_lockstep_name_and_label_mismatch() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio f(ratio<a: numerus, b: textus> a, ratio<b: bivalens, a: textus> b) → ratio<a: textus, b: textus> {
+    redde mapa ex a et b apud [n] sit x et y → textus { redde n }
+}
+"#,
+    );
+    assert!(result.is_ok(), "{:?}", result.result.diagnostics);
+    let mismatch = test_support::analyze_source_la(
+        r#"
+functio f(ratio<a: numerus> a, ratio<b: numerus> b) → ratio<a: numerus> {
+    redde mapa ex a et b sit x et y { redde x }
+}
+"#,
+    );
+    assert!(
+        mismatch
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::MapFieldsLabelMismatch)),
+        "{:?}",
+        mismatch.result.diagnostics
+    );
+}
+
+#[test]
+fn map_fields_conversion_wrong_return_identifies_field() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio f(ratio<a: numerus> a) → ratio<a: textus> {
+    redde mapa ex a sit x → textus { redde x }
+}
+"#,
+    );
+    assert!(
+        result.result.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::MapFieldsReturnTypeMismatch)
+            && d.args.iter().any(|a| a.name == "field" && a.value == "a")),
+        "{:?}",
+        result.result.diagnostics
+    );
+}

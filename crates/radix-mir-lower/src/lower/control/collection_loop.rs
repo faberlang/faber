@@ -1826,6 +1826,8 @@ impl FunctionBuilder<'_> {
         &mut self,
         source: &HirExpression,
         binder: DefId,
+        additional: &[(HirExpression, DefId, Symbol)],
+        name_binding: Option<(DefId, Symbol)>,
         steps: &[radix_hir::HirFieldStep],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
@@ -1834,30 +1836,35 @@ impl FunctionBuilder<'_> {
                 .push(MirError::missing_type(source.span, "field map source"));
             return None;
         };
-        self.expr_ty(expr)?;
-        let (kind, fields): (NamedAggregateKind, FxHashMap<Symbol, TypeId>) = match self.normalized_type(source_ty) {
-            Type::Record(fields) => (NamedAggregateKind::Record, fields.iter().map(|(n, t)| (*n, *t)).collect()),
-            Type::Struct(def) => {
-                let def = *def;
-                let Some(declared) = self.context.body_tables.structs.get(&def) else {
+        let result_ty = self.expr_ty(expr)?;
+        let (source_kind, fields): (NamedAggregateKind, FxHashMap<Symbol, TypeId>) =
+            match self.normalized_type(source_ty) {
+                Type::Record(fields) => (NamedAggregateKind::Record, fields.iter().map(|(n, t)| (*n, *t)).collect()),
+                Type::Struct(def) => {
+                    let def = *def;
+                    let Some(declared) = self.context.body_tables.structs.get(&def) else {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "field map source cannot be rebuilt"));
+                        return None;
+                    };
+                    (
+                        NamedAggregateKind::Struct(def),
+                        declared
+                            .iter()
+                            .filter(|f| !f.is_static())
+                            .map(|f| (f.name, f.ty))
+                            .collect(),
+                    )
+                }
+                _ => {
                     self.errors
                         .push(MirError::not_yet(expr.span, "field map source cannot be rebuilt"));
                     return None;
-                };
-                (
-                    NamedAggregateKind::Struct(def),
-                    declared
-                        .iter()
-                        .filter(|f| !f.is_static())
-                        .map(|f| (f.name, f.ty))
-                        .collect(),
-                )
-            }
-            _ => {
-                self.errors
-                    .push(MirError::not_yet(expr.span, "field map source cannot be rebuilt"));
-                return None;
-            }
+                }
+            };
+        let (kind, result_fields) = match self.normalized_type(result_ty.semantic_id()) {
+            Type::Record(fields) => (NamedAggregateKind::Record, fields.clone()),
+            _ => (source_kind, fields.clone()),
         };
         let mut seen = handroll::FxHashSet::default();
         if steps.len() != fields.len()
@@ -1871,45 +1878,98 @@ impl FunctionBuilder<'_> {
         }
         let source_value = self.lower_expr_value(source)?;
         let subject = self.materialize_operand_place(source_value, MirType::semantic(source_ty), source.span);
-        let previous_binding = self.bindings.remove(&binder);
+        let mut subjects = vec![(subject, fields, binder)];
+        for (source, binder, _) in additional {
+            let ty = source.ty?;
+            let fields: FxHashMap<Symbol, TypeId> = match self.normalized_type(ty) {
+                Type::Record(fields) => fields.iter().map(|(n, t)| (*n, *t)).collect(),
+                Type::Struct(def) => self
+                    .context
+                    .body_tables
+                    .structs
+                    .get(def)?
+                    .iter()
+                    .filter(|f| !f.is_static())
+                    .map(|f| (f.name, f.ty))
+                    .collect(),
+                _ => return None,
+            };
+            if steps.iter().any(|step| !fields.contains_key(&step.name)) {
+                return None;
+            }
+            let value = self.lower_expr_value(source)?;
+            let subject = self.materialize_operand_place(value, MirType::semantic(ty), source.span);
+            subjects.push((subject, fields, *binder));
+        }
+        let mut saved = Vec::new();
+        for (_, _, binder) in &subjects {
+            saved.push((*binder, self.bindings.remove(binder)));
+        }
+        if let Some((binder, _)) = name_binding {
+            saved.push((binder, self.bindings.remove(&binder)));
+        }
         let mut values = Vec::with_capacity(steps.len());
         for step in steps {
-            let field_ty = MirType::semantic(fields[&step.name]);
-            let input = self.next_local_id();
-            self.storage.locals.push(MirLocalDecl {
-                id: input,
-                name: Some(step.name),
-                ty: field_ty,
-                mutable: false,
-                span: expr.span,
-            });
-            self.bindings
-                .insert(binder, LocalBinding { local: input, ty: field_ty });
-            let mut field = subject.clone();
-            field.projections.push(MirProjection::Field(step.name));
-            self.assign(MirPlace::local(input), MirOperand::Place(field), field_ty, expr.span);
+            for (subject, fields, binder) in &subjects {
+                let field_ty = MirType::semantic(fields[&step.name]);
+                let input = self.next_local_id();
+                self.storage.locals.push(MirLocalDecl {
+                    id: input,
+                    name: Some(step.name),
+                    ty: field_ty,
+                    mutable: false,
+                    span: expr.span,
+                });
+                self.bindings
+                    .insert(*binder, LocalBinding { local: input, ty: field_ty });
+                let mut field = subject.clone();
+                field.projections.push(MirProjection::Field(step.name));
+                self.assign(MirPlace::local(input), MirOperand::Place(field), field_ty, expr.span);
+            }
+            if let Some((binder, _)) = name_binding {
+                let text = MirType::semantic(self.types.primitive(Primitive::String));
+                let local = self.next_local_id();
+                self.storage.locals.push(MirLocalDecl {
+                    id: local,
+                    name: None,
+                    ty: text,
+                    mutable: false,
+                    span: expr.span,
+                });
+                self.bindings
+                    .insert(binder, LocalBinding { local, ty: text });
+                self.assign(
+                    MirPlace::local(local),
+                    MirOperand::Constant(MirConstant::String(step.name)),
+                    text,
+                    expr.span,
+                );
+            }
+            let result_ty = MirType::semantic(result_fields[&step.name]);
             let result = self.next_local_id();
             self.storage.locals.push(MirLocalDecl {
                 id: result,
                 name: None,
-                ty: field_ty,
+                ty: result_ty,
                 mutable: true,
                 span: expr.span,
             });
             let exit = self.fresh_block(expr.span);
             self.with_breakable(Some(exit), exit, None, |builder| {
                 builder.with_return_target(
-                    super::super::ReturnTarget::ThreadCapture(FilumCapture { term_result: result, ty: field_ty }),
+                    super::super::ReturnTarget::ThreadCapture(FilumCapture { term_result: result, ty: result_ty }),
                     |builder| builder.visit_block(&step.body),
                 );
             });
             self.terminate_open_current(MirTerminatorKind::Goto(exit), expr.span);
             self.switch_to(exit);
-            values.push((step.name, result, field_ty));
+            values.push((step.name, result, result_ty));
         }
-        self.bindings.remove(&binder);
-        if let Some(binding) = previous_binding {
-            self.bindings.insert(binder, binding);
+        for (binder, previous) in saved {
+            self.bindings.remove(&binder);
+            if let Some(binding) = previous {
+                self.bindings.insert(binder, binding);
+            }
         }
         let fields = values
             .into_iter()

@@ -8385,3 +8385,7 @@ help = "write a direct closure block, or place `{do}` inside it to preserve its 
 [diagnostics.E1862]
 message = "कोई {case} केस नहीं मिला"
 help = "  संकेत: लिखें {test} \"नाम\" {{ {assertion} ... }\n  संकेत: परीक्षण फ़ाइलें {discovery} में खोजी जाती हैं"
+
+[diagnostics.E1863]
+message = "map स्रोतों के फ़ील्ड नाम समान होने चाहिए"
+help = "समान फ़ील्ड नाम वाले स्रोतों का उपयोग करें"

@@ -569,7 +569,20 @@ impl HirVisitorMut for DefRewriter<'_> {
                 self.def(name_binding);
                 self.def(value_binding);
             }
-            HirExpressionKind::MapFields { binder, .. } => self.def(binder),
+            HirExpressionKind::MapFields {
+                binder,
+                additional,
+                name_binding,
+                ..
+            } => {
+                self.def(binder);
+                for (_, def, _) in additional {
+                    self.def(def);
+                }
+                if let Some((def, _)) = name_binding {
+                    self.def(def);
+                }
+            }
             HirExpressionKind::Reduction {
                 coordinates,
                 walk_coordinates,

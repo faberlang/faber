@@ -14,7 +14,8 @@ use radix_hir::visit::{
 };
 use radix_hir::{
     DefId, HirBlock, HirExpression, HirExpressionKind, HirFieldStep, HirForMode, HirLocal,
-    HirLoopGuard, HirLoopGuardPolarity, HirRangeKind, HirStatement, HirStatementKind,
+    HirLoopGuard, HirLoopGuardPolarity, HirOwnerRef, HirRangeKind, HirStatement, HirStatementKind,
+    HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Span, Symbol, TokenKind};
 use radix_types::TypeId;
@@ -596,8 +597,7 @@ impl crate::FaberCodegen<'_> {
 
     /// Emit a field map `mapa ex source sit binder { ... }` expression.
     ///
-    /// The printed head and body are the authored ones. A `→` conversion head cannot
-    /// reach re-emission while lowering refuses it, so it is never printed.
+    /// The printed head and body are the authored ones.
     pub(super) fn write_mapa_expr<S: KeywordSurface>(
         &self,
         expr: &HirExpression,
@@ -607,7 +607,9 @@ impl crate::FaberCodegen<'_> {
         let HirExpressionKind::MapFields {
             source,
             binder_name,
-            conversion: _,
+            additional,
+            name_binding,
+            conversion,
             authored_body,
             ..
         } = &expr.kind
@@ -620,10 +622,37 @@ impl crate::FaberCodegen<'_> {
         writer.write(env.surface.keyword(TokenKind::Ex));
         writer.write(" ");
         self.write_expr_env(source, env, writer);
+        for (source, _, _) in additional {
+            writer.write(" ");
+            writer.write(env.surface.keyword(TokenKind::Et));
+            writer.write(" ");
+            self.write_expr_env(source, env, writer);
+        }
+        if let Some((_, name)) = name_binding {
+            writer.write(" ");
+            writer.write(env.surface.keyword(TokenKind::Apud));
+            writer.write(" [");
+            writer.write(&self.symbol_to_string(*name));
+            writer.write("]");
+        }
         writer.write(" ");
         write_loop_binder_marker(writer, false, env.surface);
         writer.write(" ");
         writer.write(&self.symbol_to_string(*binder_name));
+        for (_, _, name) in additional {
+            writer.write(" ");
+            writer.write(env.surface.keyword(TokenKind::Et));
+            writer.write(" ");
+            writer.write(&self.symbol_to_string(*name));
+        }
+        if let Some(ty) = conversion {
+            let site = HirTypeSite {
+                owner: HirOwnerRef::Hir(expr.id),
+                slot: HirTypeSlot::ConversionTarget,
+            };
+            writer.write(" → ");
+            writer.write(&self.render_type_at(&site, *ty, env.names, env.surface));
+        }
         writer.writeln(" {");
         writer.indented(|writer| {
             self.write_block(body, env.names, env.surface, writer);

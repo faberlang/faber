@@ -8511,3 +8511,7 @@ help = "write a direct closure block, or place `{do}` inside it to preserve its 
 [diagnostics.E1862]
 message = "no {case} cases discovered"
 help = "  hint: write {test} \"name\" {{ {assertion} ... }\n  hint: test files are discovered in {discovery}"
+
+[diagnostics.E1863]
+message = "map sources must have the same field labels"
+help = "use sources with matching field labels"

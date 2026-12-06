@@ -904,11 +904,20 @@ fn collect_expr_defs(
         HirExpressionKind::MapFields {
             source,
             binder,
+            additional,
+            name_binding,
             authored_body,
             steps,
             ..
         } => {
             registry.insert(*binder);
+            for (source, def, _) in additional {
+                registry.insert(*def);
+                collect_expr_defs(source, registry);
+            }
+            if let Some((def, _)) = name_binding {
+                registry.insert(*def);
+            }
             collect_expr_defs(source, registry);
             collect_block_defs(authored_body, registry);
             for step in steps {
@@ -1502,11 +1511,15 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
             }
             HirExpressionKind::MapFields {
                 source,
+                additional,
                 authored_body,
                 steps,
                 ..
             } => {
                 collect_expr(source, registry);
+                for (source, _, _) in additional {
+                    collect_expr(source, registry);
+                }
                 collect_block(authored_body, registry);
                 for step in steps {
                     collect_block(&step.body, registry);
@@ -3118,10 +3131,21 @@ pub(crate) fn validate_referential_integrity(
                 source,
                 binder,
                 binder_name,
+                additional,
+                name_binding,
                 conversion,
                 authored_body,
                 steps,
             } => {
+                for (source, def, name) in additional {
+                    checks.check_def(*def)?;
+                    checks.check_symbol(*name)?;
+                    validate_expr(source, checks)?;
+                }
+                if let Some((def, name)) = name_binding {
+                    checks.check_def(*def)?;
+                    checks.check_symbol(*name)?;
+                }
                 checks.check_def(*binder)?;
                 checks.check_symbol(*binder_name)?;
                 if let Some(ty) = conversion {

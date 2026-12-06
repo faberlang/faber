@@ -691,6 +691,8 @@ impl HirVisitor for PurityChecker<'_> {
         // types, as pure without changing syntax the formatter must re-emit.
         if let HirExpressionKind::MapFields {
             source,
+            additional,
+            name_binding,
             binder,
             binder_name,
             authored_body,
@@ -706,7 +708,16 @@ impl HirVisitor for PurityChecker<'_> {
             })
         {
             self.visit_expr(source);
+            for (source, _, _) in additional {
+                self.visit_expr(source);
+            }
             self.visit_def(*binder, *binder_name);
+            for (_, def, name) in additional {
+                self.visit_def(*def, *name);
+            }
+            if let Some((def, name)) = name_binding {
+                self.visit_def(*def, *name);
+            }
             let mut body = (**authored_body).clone();
             body.discipline.pure = true;
             self.visit_block(&body);
