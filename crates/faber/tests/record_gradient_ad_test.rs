@@ -1,6 +1,7 @@
 //! End-to-end record-gradient corpus regressions.
+//! These exercise CPU device execution and the device-gated AIR backward pass.
 
-#![cfg(all(feature = "run", feature = "mir-clif"))]
+#![cfg(all(feature = "run", feature = "mir-clif", feature = "device-runtime"))]
 
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};

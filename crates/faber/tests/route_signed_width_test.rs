@@ -14,10 +14,9 @@ fn corpus_route_signed_width_replies_execute() {
     };
     use radix_target::Target;
 
-    let case = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../corpus/behavior/ad-serve/a-prelaunch-throw-in-a-launched-kernel-is-the-handlers-error/main.fab"
-    ));
+    let case = include_str!(
+        "fixtures/route-signed-width/a-prelaunch-throw-in-a-launched-kernel-is-the-handlers-error/main.fab"
+    );
     let source = case
         .split_once("+++ faber\n")
         .unwrap()
@@ -25,10 +24,8 @@ fn corpus_route_signed_width_replies_execute() {
         .split_once("\n+++ ")
         .unwrap()
         .0;
-    let neighbors = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../corpus/behavior/ad-serve/signed-width-reply-materialization/main.fab"
-    ));
+    let neighbors =
+        include_str!("fixtures/route-signed-width/signed-width-reply-materialization/main.fab");
     let helpers = neighbors
         .split_once("# helper-begin\n")
         .unwrap()

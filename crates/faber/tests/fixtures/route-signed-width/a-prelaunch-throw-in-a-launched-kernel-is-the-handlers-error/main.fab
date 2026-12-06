@@ -1,0 +1,33 @@
++++ toml
+locale = "la"
+
++++ faber
+@ nucleum
+@ publica
+functio verifica(i32 n) → i32 ⇥ textus {
+    requirit n ≻ 0 iace "praerequitur"
+
+    redde n
+}
+
+@ ad 'numeri:verifica'
+functio tracta(i32 n) → i32 ⇥ textus {
+    redde verifica(n)
+}
+
+incipit {
+    nota ad 'numeri:verifica' (2) ↦ i32
+    nota ad 'numeri:verifica' (0) ↦ i32 ⊥ (-1)
+
+    fac {
+        nota ad 'numeri:verifica' (0) ↦ i32
+    }
+    cape err {
+        nota err
+    }
+}
+
++++ text stdout
+2
+-1
+praerequitur
