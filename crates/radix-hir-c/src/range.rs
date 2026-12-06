@@ -1303,7 +1303,7 @@ impl Emitter<'_> {
             .map(|ty| classify(self.type_view(), ty))
             .transpose()?;
         if class != Some(Ty::Range) {
-            return Err(unsupported("range loop over a value that is not a range"));
+            return Err(not_yet("range loop over a value that is not a range"));
         }
         self.support.need(Helper::Types);
         self.support.need_bool();

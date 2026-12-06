@@ -419,7 +419,7 @@ impl Emitter<'_> {
             return Err(unsupported("tensor-to-list source carrier mismatch"));
         };
         if element.ty() != list_element.ty() {
-            return Err(unsupported("tensor-to-list element class mismatch"));
+            return Err(not_yet("tensor-to-list element class mismatch"));
         }
         let list_elem = list_element;
         self.support
@@ -3079,9 +3079,7 @@ impl Emitter<'_> {
                 let coordinate = self.fit(coordinate)?;
                 Ok(TensorCoordinates::Tuple(vec![coordinate]))
             }
-            _ => Err(unsupported(
-                "tensor coordinate that is not an integer tuple",
-            )),
+            _ => Err(not_yet("tensor coordinate that is not an integer tuple")),
         }
     }
 

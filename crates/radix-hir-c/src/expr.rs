@@ -1786,7 +1786,7 @@ impl Emitter<'_> {
             if self.generics.contains(&def_id) {
                 return Err(not_yet("generic function"));
             }
-            return Err(unsupported("call to a function outside the program"));
+            return Err(not_yet("call to a function outside the program"));
         };
         if !Self::is_identity_generic(&function, self.types) {
             return self.generic_function_instance(&function, def_id, type_args, args);
@@ -2187,7 +2187,7 @@ impl Emitter<'_> {
             if self.generics.contains(&def_id) {
                 return Err(not_yet("generic function"));
             }
-            return Err(unsupported("call to a function outside the program"));
+            return Err(not_yet("call to a function outside the program"));
         };
         let (name, takes_arena) = {
             let (name, takes_arena) = function.direct_call_target();
@@ -4198,9 +4198,7 @@ impl Emitter<'_> {
                 "faber_approx_f64"
             }
         } else {
-            return Err(unsupported(
-                "approximate equality between different classes",
-            ));
+            return Err(not_yet("approximate equality between different classes"));
         };
         self.support.need(Helper::Approx);
         let effect = l.effect || r.effect;
@@ -4423,7 +4421,7 @@ impl Emitter<'_> {
         let text_pair = l.value == Value::Text && r.value == Value::Text;
         let truth_pair = l.value == Value::Truth && r.value == Value::Truth;
         if !text_pair && !truth_pair && (!l.is_integer() || !r.is_integer()) {
-            return Err(unsupported("comparison of values of different classes"));
+            return Err(not_yet("comparison of values of different classes"));
         }
         let glyph = match op {
             HirBinOp::Lt => "<",

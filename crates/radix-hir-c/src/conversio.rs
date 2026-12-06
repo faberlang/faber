@@ -471,7 +471,7 @@ impl Emitter<'_> {
                 return Err(not_yet("conversion to a bounded list from a non-list"));
             };
             if classify(self.type_view(), element)? != elem.ty() {
-                return Err(unsupported(
+                return Err(not_yet(
                     "conversion to a bounded list of another element class",
                 ));
             }

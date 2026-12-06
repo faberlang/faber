@@ -109,6 +109,8 @@ mod borrow_alias_call_test;
 #[cfg(test)]
 mod bytes_test;
 #[cfg(test)]
+mod capability_gap_test;
+#[cfg(test)]
 mod class_const_test;
 #[cfg(test)]
 mod closure_test;

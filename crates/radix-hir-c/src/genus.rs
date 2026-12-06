@@ -1026,7 +1026,7 @@ impl Emitter<'_> {
                 .ok_or_else(|| unsupported("field the record does not declare"));
         }
         let Value::Class(def_id) = base.value else {
-            return Err(unsupported(
+            return Err(not_yet(
                 "field access on a value that is not a genus or record",
             ));
         };
@@ -1277,7 +1277,7 @@ impl Emitter<'_> {
             .find(|(method_name, _)| method_name == name)
             .map(|(_, def)| *def)
         else {
-            return Err(unsupported("method the genus does not declare"));
+            return Err(not_yet("method the genus does not declare"));
         };
         // A concrete instance layout owns its own copy of every declared method.
         let method_def = self

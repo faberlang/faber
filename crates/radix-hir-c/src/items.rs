@@ -1121,7 +1121,7 @@ impl Emitter<'_> {
         let class = classify(self.type_view(), ty)?;
         let value = self.expr(&constant.value)?;
         if value.value != Value::from(class) || (class == Ty::Int && value.constant.is_none()) {
-            return Err(unsupported("module constant without a folded value"));
+            return Err(not_yet("module constant without a folded value"));
         }
         self.need_class(class);
         let raw = self.names.resolve_symbol(constant.name);
