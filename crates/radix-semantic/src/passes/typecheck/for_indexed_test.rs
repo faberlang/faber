@@ -670,6 +670,7 @@ functio inner_de(lista<numerus> xs) → vacuum {
             &mut tensor_edge_policies,
             &mut dead_call_defaults,
             &mut callable_coercions,
+            &mut Vec::new(),
         ) else {
             panic!("expected de comma head with apud to be rejected");
         };

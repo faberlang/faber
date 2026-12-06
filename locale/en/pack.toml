@@ -8465,3 +8465,15 @@ help = "return a value of the field's type"
 [diagnostics.E1854]
 message = "a tensor, vector, matrix, or sparse element cannot be `never`"
 help = "use an inhabited numeric element type"
+
+[diagnostics.E1855]
+message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
+help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+
+[diagnostics.E1856]
+message = "shaped conversion families do not match"
+help = "use a source and destination from the same family"
+
+[diagnostics.E1857]
+message = "shaped conversion shapes differ or cannot be proven equal"
+help = "use a source and destination with the same shape"

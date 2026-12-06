@@ -8304,3 +8304,15 @@ help = "gib einen Wert vom Typ des Felds zurück"
 [diagnostics.E1854]
 message = "Ein Tensor-, Vektor-, Matrix- oder Sparse-Element kann nicht `never` sein"
 help = "Einen bewohnten numerischen Elementtyp verwenden"
+
+[diagnostics.E1855]
+message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
+help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+
+[diagnostics.E1856]
+message = "shaped conversion families do not match"
+help = "use a source and destination from the same family"
+
+[diagnostics.E1857]
+message = "shaped conversion shapes differ or cannot be proven equal"
+help = "use a source and destination with the same shape"

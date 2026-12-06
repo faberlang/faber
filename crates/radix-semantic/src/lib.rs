@@ -912,7 +912,7 @@ pub fn analyze_with_cli(
         .iter()
         .any(|diag| diag.is_error() && !is_use_site_only_error(diag))
     {
-        complete_shaped_conversion_diagnostics(program, &mut diagnostics);
+        complete_shaped_conversion_diagnostics(program, &mut diagnostics, &[]);
         return early_semantic_result(
             types,
             resolver,
@@ -956,7 +956,7 @@ pub fn analyze_with_cli(
     // attachments; lowering diagnostics are therefore fatal for this pipeline.
     // Pre-existing warnings (file-interface skips, etc.) must not abort analysis.
     if diagnostics.iter().any(SemanticError::is_error) {
-        complete_shaped_conversion_diagnostics(program, &mut diagnostics);
+        complete_shaped_conversion_diagnostics(program, &mut diagnostics, &[]);
         return early_semantic_result(
             types,
             resolver,
@@ -989,6 +989,7 @@ pub fn analyze_with_cli(
     let mut tensor_edge_policies = TensorEdgePolicyTable::default();
     let mut dead_call_defaults = Vec::new();
     let mut callable_coercions = Vec::new();
+    let mut shaped_checked = Vec::new();
     match passes::typecheck::typecheck_with_config(
         &mut hir,
         &resolver,
@@ -1004,6 +1005,7 @@ pub fn analyze_with_cli(
         &mut tensor_edge_policies,
         &mut dead_call_defaults,
         &mut callable_coercions,
+        &mut shaped_checked,
     ) {
         Ok(()) => {
             // Embeds need the expected slot type to select text versus bytes;
@@ -1378,7 +1380,7 @@ pub fn analyze_with_cli(
     // AIR can synthesize new callable identities after the original-body scan.
     // Cover them with missing-proof rows instead of inheriting a template's proof.
     kernel_eligibility.cover_synthesized(&hir);
-    complete_shaped_conversion_diagnostics(program, &mut diagnostics);
+    complete_shaped_conversion_diagnostics(program, &mut diagnostics, &shaped_checked);
     SemanticResult {
         kernel_eligibility,
         callable_discipline: callable_discipline_report,
@@ -1439,7 +1441,11 @@ fn run_air_passes(
 
 /// Typecheck can be skipped, prune a subtree, or check one glyph more than once.
 /// Complete the refusal from the authored ledger, not a walk of rewritten HIR.
-fn complete_shaped_conversion_diagnostics(program: &Program, diagnostics: &mut Vec<SemanticError>) {
+fn complete_shaped_conversion_diagnostics(
+    program: &Program,
+    diagnostics: &mut Vec<SemanticError>,
+    checked: &[radix_lexer::Span],
+) {
     use radix_diagnostics::DiagnosticId;
 
     const ID: DiagnosticId = DiagnosticId::ShapedConversionExecutionUnsupported;
@@ -1454,8 +1460,9 @@ fn complete_shaped_conversion_diagnostics(program: &Program, diagnostics: &mut V
         let inserted = seen.insert((id, diag.span.start, diag.span.end));
         id != ID || inserted
     });
+    let checked: FxHashSet<_> = checked.iter().map(|span| (span.start, span.end)).collect();
     for &span in &program.shaped_operator_spans {
-        if seen.insert((ID, span.start, span.end)) {
+        if !checked.contains(&(span.start, span.end)) && seen.insert((ID, span.start, span.end)) {
             diagnostics.push(SemanticError::from_id(
                 ID,
                 SemanticErrorKind::TypeMismatch,

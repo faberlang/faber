@@ -8148,3 +8148,15 @@ help = "valorem generis agri redde"
 [diagnostics.E1854]
 message = "elementum tensoris, vectoris, matricis, vel sparsae `numquam` esse non potest"
 help = "typum numeralem habitatum elementi adhibe"
+
+[diagnostics.E1855]
+message = "conversio figurata requirit aggregatum numericum figurae certae et elementum numericum"
+help = "utere tensore, vectore, aut matrice figurae certae cum elementis numericis"
+
+[diagnostics.E1856]
+message = "familiae conversionis figuratae differunt"
+help = "utere fonte et destinatione eiusdem familiae"
+
+[diagnostics.E1857]
+message = "figurae conversionis figuratae differunt aut non probantur pares"
+help = "utere fonte et destinatione eiusdem figurae"

@@ -8304,3 +8304,15 @@ help = "devolva um valor do tipo do campo"
 [diagnostics.E1854]
 message = "um elemento de tensor, vetor, matriz ou estrutura esparsa não pode ser `never`"
 help = "use um tipo numérico habitado para o elemento"
+
+[diagnostics.E1855]
+message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
+help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+
+[diagnostics.E1856]
+message = "shaped conversion families do not match"
+help = "use a source and destination from the same family"
+
+[diagnostics.E1857]
+message = "shaped conversion shapes differ or cannot be proven equal"
+help = "use a source and destination with the same shape"

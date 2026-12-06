@@ -528,30 +528,103 @@ impl TypeChecker<'_> {
                 ty
             }
             HirExpressionKind::ShapedConversion(conversion) => {
-                self.check_expr(&mut conversion.source);
-                if let Some(recovery) = &mut conversion.recovery {
-                    self.check_expr(recovery);
-                }
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::ShapedConversionExecutionUnsupported,
+                let errors_before = self.errors.len();
+                self.shaped_checked.push(conversion.operator_span);
+                let source_ty = self.check_expr(&mut conversion.source);
+                let parts = self.validate_shaped_operands(
+                    source_ty,
+                    None,
+                    conversion.target_element,
                     conversion.operator_span,
                 );
-                self.error_type
-            }
-            HirExpressionKind::ShapedConversionAssign(assignment) => {
-                self.invalidate_assignment_target(&assignment.target);
-                self.check_lvalue(&mut assignment.target);
-                self.check_expr(&mut assignment.source);
-                if let Some(recovery) = &mut assignment.recovery {
+                if let Some((source_element, target_element, _)) = parts {
+                    self.check_shaped_elements(
+                        expr.id,
+                        &mut conversion.source,
+                        source_element,
+                        target_element,
+                        &conversion.params,
+                        conversion.recovery.as_deref_mut(),
+                        false,
+                        conversion.operator_span,
+                    );
+                }
+                if let Some(recovery) = &mut conversion.recovery
+                    && recovery.ty.is_none()
+                {
                     self.check_expr(recovery);
                 }
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::ShapedConversionExecutionUnsupported,
-                    assignment.operator_span,
-                );
-                self.error_type
+                if parts.is_some()
+                    && !self.errors[errors_before..]
+                        .iter()
+                        .any(|error| error.is_error() && error.diagnostic_id != Some(radix_diagnostics::DiagnosticId::ShapedConversionExecutionUnsupported))
+                {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::ShapedConversionExecutionUnsupported,
+                        conversion.operator_span,
+                    );
+                }
+                parts.map_or(self.error_type, |(_, _, result)| result)
+            }
+            HirExpressionKind::ShapedConversionAssign(assignment) => {
+                let errors_before = self.errors.len();
+                self.shaped_checked.push(assignment.operator_span);
+                self.invalidate_assignment_target(&assignment.target);
+                let target_ty = self.check_lvalue(&mut assignment.target);
+                let rejected_copy = self.reject_copy_into_value(&assignment.source);
+                let source_ty = self.check_expr(&mut assignment.source);
+                let parts =
+                    if rejected_copy {
+                        None
+                    } else if target_ty != self.error_type
+                        && self.destination_type_has_inference_hole(target_ty)
+                    {
+                        self.error_id(SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::ConversionAssignInferenceHoleDestination,
+                        assignment.target.span);
+                        None
+                    } else {
+                        self.validate_shaped_operands(
+                            source_ty,
+                            Some(target_ty),
+                            target_ty,
+                            assignment.operator_span,
+                        )
+                    };
+                if let Some((source_element, target_element, _)) = parts {
+                    self.check_shaped_elements(
+                        expr.id,
+                        &mut assignment.source,
+                        source_element,
+                        target_element,
+                        &assignment.params,
+                        assignment.recovery.as_deref_mut(),
+                        true,
+                        assignment.operator_span,
+                    );
+                }
+                if let Some(recovery) = &mut assignment.recovery
+                    && recovery.ty.is_none()
+                {
+                    self.check_expr(recovery);
+                }
+                if parts.is_some()
+                    && !self.errors[errors_before..]
+                        .iter()
+                        .any(|error| error.is_error() && error.diagnostic_id != Some(radix_diagnostics::DiagnosticId::ShapedConversionExecutionUnsupported))
+                {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::ShapedConversionExecutionUnsupported,
+                        assignment.operator_span,
+                    );
+                }
+                if parts.is_some() {
+                    target_ty
+                } else {
+                    self.error_type
+                }
             }
             HirExpressionKind::ConversionAssign {
                 target,

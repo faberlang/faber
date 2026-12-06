@@ -8339,3 +8339,15 @@ help = "回傳一個與欄位型別相同的值"
 [diagnostics.E1854]
 message = "張量、向量、矩陣或稀疏結構的元素不能是 `never`"
 help = "使用有值的數值元素型別"
+
+[diagnostics.E1855]
+message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
+help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+
+[diagnostics.E1856]
+message = "shaped conversion families do not match"
+help = "use a source and destination from the same family"
+
+[diagnostics.E1857]
+message = "shaped conversion shapes differ or cannot be proven equal"
+help = "use a source and destination with the same shape"

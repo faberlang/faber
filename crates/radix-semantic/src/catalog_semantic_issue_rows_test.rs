@@ -999,3 +999,25 @@ fn shadowed_builtin_help_prefers_console_then_rename() {
     );
     assert_eq!(super::semantic_help(kind, &[issue]), None);
 }
+
+#[test]
+fn shaped_conversion_admission_diagnostics_have_localized_rows() {
+    for lang in ["en", "la"] {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{lang}/pack.toml"));
+        let pack: toml::Table = fs::read_to_string(path).unwrap().parse().unwrap();
+        for id in [
+            DiagnosticId::ShapedConversionOperandInvalid,
+            DiagnosticId::ShapedConversionFamilyMismatch,
+            DiagnosticId::ShapedConversionShapeMismatch,
+        ] {
+            let row = &pack["diagnostics"][id.code()];
+            for field in ["message", "help"] {
+                assert!(
+                    row[field].as_str().is_some_and(|text| !text.is_empty()),
+                    "{lang} {id:?} {field}"
+                );
+            }
+        }
+    }
+}

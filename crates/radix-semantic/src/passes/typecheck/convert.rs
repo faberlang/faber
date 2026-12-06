@@ -1010,6 +1010,146 @@ pub(crate) fn conversion_registry_conflict_error(
 }
 
 impl TypeChecker<'_> {
+    /// Check the aggregate boundary independently of the scalar conversion row.
+    pub(super) fn validate_shaped_operands(
+        &mut self,
+        source: TypeId,
+        destination: Option<TypeId>,
+        element: TypeId,
+        span: radix_lexer::Span,
+    ) -> Option<(TypeId, TypeId, TypeId)> {
+        let source = self.value_carrier_type(self.resolve_inferred_type(source));
+        if source == self.error_type {
+            return None;
+        }
+        let (family, source_element, source_shape) = match *self.types.get(source) {
+            Type::Tensor(elem, shape) => (0, elem, shape),
+            Type::Vector(elem, shape) => (1, elem, shape),
+            Type::Matrix(elem, shape) => (2, elem, shape),
+            _ => {
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ShapedConversionOperandInvalid,
+                    span,
+                );
+                return None;
+            }
+        };
+        // A whole-shape tensor parameter does not establish a rank. A tuple
+        // does, even when its individual axes are symbolic.
+        let resolved_shape = self.resolve_index(source_shape);
+        if family == 0
+            && !matches!(
+                self.types.get_index(resolved_shape),
+                IndexExpr::Tuple(_) | IndexExpr::Literal(_)
+            )
+        {
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::ShapedConversionOperandInvalid,
+                span,
+            );
+            return None;
+        }
+        let target_element = if let Some(destination) = destination {
+            let destination = self.value_carrier_type(self.resolve_inferred_type(destination));
+            if destination == self.error_type {
+                return None;
+            }
+            let (target_family, elem, target_shape) = match *self.types.get(destination) {
+                Type::Tensor(elem, shape) => (0, elem, shape),
+                Type::Vector(elem, shape) => (1, elem, shape),
+                Type::Matrix(elem, shape) => (2, elem, shape),
+                _ => {
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::ShapedConversionOperandInvalid,
+                        span,
+                    );
+                    return None;
+                }
+            };
+            if family != target_family {
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ShapedConversionFamilyMismatch,
+                    span,
+                );
+                return None;
+            }
+            if super::lockstep_shape::prove_equal_shapes(self, source_shape, target_shape).is_err()
+            {
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ShapedConversionShapeMismatch,
+                    span,
+                );
+                return None;
+            }
+            elem
+        } else {
+            element
+        };
+        let source_element = self.value_carrier_type(self.resolve_inferred_type(source_element));
+        let target_carrier = self.value_carrier_type(self.resolve_inferred_type(target_element));
+        let numeric = |checker: &Self, ty| {
+            checker.is_numeric(ty)
+                || matches!(checker.types.get(ty), Type::Primitive(Primitive::Decimal))
+        };
+        if !numeric(self, source_element)
+            || !numeric(self, target_carrier)
+            || super::lockstep_shape::prove_equal_shapes(self, source_shape, source_shape).is_err()
+        {
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::ShapedConversionOperandInvalid,
+                span,
+            );
+            return None;
+        }
+        let result = match family {
+            0 => self.types.tensor_with_shape(target_element, source_shape),
+            1 => self.types.vector_with_width(target_element, source_shape),
+            _ => self.types.matrix_with_shape(target_element, source_shape),
+        };
+        Some((source_element, target_element, result))
+    }
+
+    /// Reuse the scalar conversion rows for each aggregate element.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn check_shaped_elements(
+        &mut self,
+        expr_id: radix_hir::HirId,
+        source: &mut HirExpression,
+        source_element: TypeId,
+        target_element: TypeId,
+        params: &[Symbol],
+        recovery: Option<&mut HirExpression>,
+        is_assign: bool,
+        span: radix_lexer::Span,
+    ) {
+        if self.conversion_has_symbolic_policy(params) {
+            self.check_symbolic_policy_conversion(
+                expr_id,
+                source,
+                source_element,
+                target_element,
+                target_element,
+                params,
+                recovery,
+                is_assign,
+                span,
+            );
+        } else {
+            let mut target = target_element;
+            let mut route = None;
+            self.check_conversion_rows(
+                source,
+                source_element,
+                &mut target,
+                target_element,
+                params,
+                recovery,
+                &mut route,
+                span,
+            );
+        }
+    }
+
     /// Check a dereference operand and return the referenced value's type.
     ///
     /// `expr` is the operand, not the enclosing `Deref` node; `span` anchors an
