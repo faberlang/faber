@@ -1,5 +1,5 @@
 use super::{c_abort_lit, c_trap_lit, dynamic_class_selector};
-use crate::test_support::{inline, program, run_c, run_c_failure};
+use crate::test_support::{inline, program, run_c, run_c_failure, run_c_output};
 use radix_runtime_contract::fault_codes::FAULT_CODES;
 use radix_runtime_contract::trap::{self, TRAP_TABLE, TrapKind};
 
@@ -127,6 +127,26 @@ fn wrapping_store_reduces_an_admitted_chain() {
         "main {\n    let wrapping<u64> full ← 18446744073709551615\n    let wrapping<u64> past ← full * full + 7\n    print past\n}",
     );
     assert_eq!(stdout, "8\n");
+}
+
+#[test]
+fn wrapping_loop_product_reassignment_traps_before_the_store() {
+    // corpus/reference/operator-group/modulus-u64/wrapping-loop-product-overflow.fab:
+    // exit 70, `integer overflow`, and `start` printed before the trap.
+    let code = program(
+        "wrapping-loop-product-overflow.fab",
+        &inline(
+            "main {\n    mut wrapping<u64> z ← 8027708234668681072\n    let wrapping<u64> m ← 13787848793156543929\n    print \"start\"\n\n    for exclusive 2 let i {\n        z ← (z ⊻ z ⇒ 30) * m\n        print z\n    }\n}",
+        ),
+    );
+    let run = run_c_output(&code);
+    assert_eq!(run.status.code(), Some(70), "exit class");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "start\n");
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("integer overflow"),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
 
 #[test]
