@@ -707,7 +707,12 @@ fn lower_shaped(
         ));
     }
     if matches!(shape, single::Shape::Cooperative { .. }) {
-        let program = build(KernelDomain::Cooperative, body, None);
+        let domain = if target.kind == TargetKind::Nvptx {
+            KernelDomain::CooperativeOuter
+        } else {
+            KernelDomain::Cooperative
+        };
+        let program = build(domain, body, None);
         if let Err(errors) = radix_kir::validate(&program, target)
             && let Some(refusal) = nested::barrier_uniformity_refusal(&errors)
         {

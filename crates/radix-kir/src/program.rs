@@ -461,6 +461,8 @@ pub struct Kernel {
 pub enum KernelDomain {
     #[default]
     Cooperative,
+    /// One workgroup represents one source-level outer lane.
+    CooperativeOuter,
     Lane,
 }
 
