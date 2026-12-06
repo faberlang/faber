@@ -278,7 +278,12 @@ impl Target {
     pub fn handles_reduction_binder_conversion(self) -> bool {
         matches!(
             self,
-            Self::HirRust | Self::HirGo | Self::HirC | Self::HirFortran | Self::HirPascal
+            Self::HirRust
+                | Self::HirGo
+                | Self::HirC
+                | Self::HirFortran
+                | Self::HirPascal
+                | Self::HirTypeScript
         )
     }
 

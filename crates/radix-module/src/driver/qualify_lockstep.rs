@@ -132,13 +132,14 @@ impl HirVisitor for LockstepScan<'_> {
                 || lockstep
                     .iter()
                     .any(|joined| matches!(joined.source.kind, HirExpressionKind::Range { .. }));
-            // C and clif native walks bind raw members and execute the ordered
+            // C, clif and TypeScript walks bind raw members and execute the ordered
             // conversion prelude; the other native walks still refuse it.
             let converted_survivor = lockstep.iter().any(|joined| {
                 prelude.iter().any(
                     |stmt| matches!(&stmt.kind, HirStatementKind::Local(local) if local.def_id == joined.binding.0),
                 )
             });
+            let mut converted_supported = false;
             let supported = match self.target {
                 // clif folds a written-range primary with aligned range or rank-one tensor extras.
                 Target::MirClif => {
@@ -240,10 +241,8 @@ impl HirVisitor for LockstepScan<'_> {
                         && !*mutable
                 }
                 Target::HirTypeScript => {
+                    converted_supported = true;
                     binding.is_some()
-                        && prelude.is_empty()
-                        && raw_binding.is_none()
-                        && lockstep.iter().all(|joined| joined.raw_binding.is_none())
                         && range_kinds
                         && ts_integer_range(self.types, source)
                         && lockstep
@@ -347,7 +346,9 @@ impl HirVisitor for LockstepScan<'_> {
                         )
                 }
                 _ => false,
-            } && (!converted_survivor || matches!(self.target, Target::MirClif | Target::HirC));
+            } && (!converted_survivor
+                || converted_supported
+                || matches!(self.target, Target::MirClif | Target::HirC));
             if !supported {
                 self.found = Some(SemanticError::from_id(
                     radix_diagnostics::DiagnosticId::ReductionLockstepUnsupported,

@@ -99,12 +99,11 @@ fn assert_refused(target: Target, carried: Carried) {
 }
 
 #[test]
-fn gate_refuses_six_source_emitters_for_every_conversion_shape() {
+fn gate_refuses_unimplemented_source_emitters_for_every_conversion_shape() {
     for target in [
         Target::HirHaskell,
         Target::HirCobol,
         Target::HirSwift,
-        Target::HirTypeScript,
         Target::HirPython,
     ] {
         for carried in [
@@ -125,6 +124,7 @@ fn gate_refuses_six_source_emitters_for_every_conversion_shape() {
 #[test]
 fn gate_admits_executing_and_non_source_targets() {
     for target in [
+        Target::HirTypeScript,
         Target::HirRust,
         Target::HirGo,
         Target::HirC,

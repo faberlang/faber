@@ -51,46 +51,26 @@ fn assert_named_refusal(err: &crate::codegen::CodegenError) {
 
 #[cfg(feature = "hir-ts")]
 #[test]
-fn analyzed_dispatch_refuses_converted_reduction_on_typescript() {
-    use crate::diagnostics::DiagnosticId;
-
+fn analyzed_dispatch_emits_converted_reduction_on_typescript() {
     let result = compile(
         &session(Target::HirTypeScript),
         "converted.fab",
         CONVERTED_FILTER_SOURCE,
         ModuleCompileRequest::default(),
     );
-    assert!(result.output.is_none(), "expected refusal");
-    assert!(
-        result.diagnostics.iter().any(|diag| {
-            diag.is_error()
-                && diag.diagnostic_id == Some(DiagnosticId::ReductionBinderConversionTargetUnsupportedNotYet)
-        }),
-        "expected ReductionBinderConversionTargetUnsupportedNotYet: {:?}",
-        result.diagnostics
-    );
+    assert!(result.output.is_some(), "conversion must compile: {:?}", result.diagnostics);
 }
 
 #[cfg(feature = "hir-ts")]
 #[test]
-fn typescript_cli_dispatch_refuses_converted_reduction_by_name() {
-    use crate::diagnostics::DiagnosticId;
-
+fn typescript_cli_dispatch_emits_converted_reduction() {
     let result = compile(
         &latin_session(Target::HirTypeScript),
         "cli.fab",
         CLI_CONVERTED_FILTER_SOURCE,
         ModuleCompileRequest::default(),
     );
-    assert!(result.output.is_none(), "expected refusal");
-    assert!(
-        result.diagnostics.iter().any(|diag| {
-            diag.is_error()
-                && diag.diagnostic_id == Some(DiagnosticId::ReductionBinderConversionTargetUnsupportedNotYet)
-        }),
-        "expected ReductionBinderConversionTargetUnsupportedNotYet: {:?}",
-        result.diagnostics
-    );
+    assert!(result.output.is_some(), "conversion must compile: {:?}", result.diagnostics);
 }
 
 #[cfg(feature = "hir-fhir")]
