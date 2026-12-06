@@ -95,6 +95,10 @@ pub enum FaberCliTarget {
     #[value(name = "swift")]
     HirSwift,
 
+    /// Canonical portable HIR `.fab` document (`+++ toml` + `+++ sexp hir`, emit only).
+    #[value(name = "hir")]
+    HirDocument,
+
     /// HIR artifact serialization target.
     #[value(name = "fhir")]
     HirFhir,
@@ -183,7 +187,7 @@ impl FaberCliTarget {
             FaberCliTarget::MirBasic => Target::MirBasic,
             FaberCliTarget::MirEvm => Target::MirEvm,
             FaberCliTarget::HirSwift => Target::HirSwift,
-            FaberCliTarget::HirFhir => Target::HirFhir,
+            FaberCliTarget::HirDocument | FaberCliTarget::HirFhir => Target::HirFhir,
             FaberCliTarget::MirClif | FaberCliTarget::ClifJit => Target::MirClif,
             // Artifact commands reject engine spellings before this total mapping. Keep the
             // interpreter identity distinct from the compiled Cranelift target above.
@@ -231,6 +235,7 @@ pub fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
             FaberCliTarget::MirScena
                 | FaberCliTarget::ClifJit
                 | FaberCliTarget::Interpreter
+                | FaberCliTarget::HirDocument
                 | FaberCliTarget::Kir
                 | FaberCliTarget::MirDocument
         ) {

@@ -47,6 +47,7 @@ fn selectable_cli_targets() -> Vec<Target> {
                 FaberCliTarget::MirScena
                     | FaberCliTarget::ClifJit
                     | FaberCliTarget::Interpreter
+                    | FaberCliTarget::HirDocument
                     | FaberCliTarget::Kir
                     | FaberCliTarget::MirDocument
             )
@@ -67,6 +68,7 @@ fn selectable_cli_names() -> BTreeSet<String> {
                 FaberCliTarget::MirScena
                     | FaberCliTarget::ClifJit
                     | FaberCliTarget::Interpreter
+                    | FaberCliTarget::HirDocument
                     | FaberCliTarget::Kir
                     | FaberCliTarget::MirDocument
             )

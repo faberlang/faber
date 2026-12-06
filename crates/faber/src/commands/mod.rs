@@ -46,6 +46,7 @@ mod doctor;
 #[path = "doctor_test.rs"]
 mod doctor_test;
 mod emit;
+mod emit_hir;
 #[cfg(test)]
 #[path = "emit_kir_test.rs"]
 mod emit_kir_test;
@@ -512,6 +513,12 @@ fn cmd_device_kernels(args: &crate::cli::DeviceKernelsArgs) {
 ///
 /// MIR and KIR documents are not build or check products.
 fn reject_emit_only_target(target: Option<crate::cli::FaberCliTarget>) {
+    if target == Some(crate::cli::FaberCliTarget::HirDocument) {
+        eprintln!(
+            "error: `hir` emits a portable HIR document through `faber emit`; it has no build or check artifact"
+        );
+        exit_status::exit_usage();
+    }
     if target == Some(crate::cli::FaberCliTarget::MirDocument) {
         eprintln!(
             "error: `mir` emits a MIR document through `faber emit`; it has no build or check artifact"
@@ -661,6 +668,20 @@ fn dispatch(command: Command) {
                 && !args.routing.no_package
                 && is_fhir_package_input(&args.input, args.routing.package);
             let diagnostic_policy = args.diagnostics.diagnostic_policy();
+            if args.cache && args.target != crate::cli::FaberCliTarget::HirDocument {
+                eprintln!("error: `--cache` is only supported with `emit --target hir`");
+                exit_status::exit_usage();
+            }
+            if args.target == crate::cli::FaberCliTarget::HirDocument {
+                let kernel = package::KernelPolicy {
+                    device_mode: args.kernel.device_mode.to_compiler(),
+                    safe: args.kernel.safe,
+                    deterministic: args.kernel.deterministic,
+                    providers: args.kernel.providers.map(crate::cli::Providers::choice),
+                };
+                emit_hir::cmd_emit_portable_hir(&args, &diagnostic_policy, kernel);
+                return;
+            }
             if args.target == crate::cli::FaberCliTarget::MirDocument {
                 if args.kir_target.is_some()
                     || args.format
@@ -1049,6 +1070,16 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         }
     };
     reject_emit_only_target(args.target);
+    if args.verify_hir {
+        let kernel = package::KernelPolicy {
+            device_mode: args.kernel.device_mode.to_compiler(),
+            safe: args.kernel.safe,
+            deterministic: args.kernel.deterministic,
+            providers: args.kernel.providers.map(crate::cli::Providers::choice),
+        };
+        emit_hir::cmd_verify_portable_hir(&args, &diagnostic_policy, cli_edition, kernel);
+        return;
+    }
     let check_target = args.target.map(crate::cli::FaberCliTarget::to_radix);
     if check_target.is_some() {
         // The target-refusal step compiles what a build would compile, so it
@@ -1613,12 +1644,7 @@ fn cmd_inspect_hir(input: &[String], load: Option<std::path::PathBuf>) {
         cmd_inspect_hir_load_fhir(&path);
         return;
     }
-    let (name, source) = read_source(input);
-    print_inspection(&radix::services::hir_inspection_for_source_with_config(
-        &name,
-        &source,
-        &single_file_locale_config(input),
-    ));
+    emit_hir::cmd_debug_portable_hir(input);
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -1850,6 +1876,12 @@ pub(super) fn emit_corpus_target(
     locale: Option<String>,
 ) {
     reject_in_memory_engine(Some(target));
+    if target == crate::cli::FaberCliTarget::HirDocument {
+        eprintln!(
+            "error: `faber corpus emit` does not emit portable HIR documents; use `faber emit --target hir` with a source file"
+        );
+        exit_status::exit_usage();
+    }
     if target == crate::cli::FaberCliTarget::MirDocument {
         eprintln!(
             "error: `faber corpus emit` does not emit MIR documents; use `faber emit --target mir` with a source file"

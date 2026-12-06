@@ -1462,6 +1462,14 @@ pub struct CheckArgs {
     )]
     pub partitions: Option<u32>,
 
+    /// Independently verify a dual `.fab` file's cached `+++ sexp hir` section
+    /// against fresh source analysis and exact canonical serialization (read-only).
+    #[arg(
+        long = "verify-hir",
+        conflicts_with_all = ["air", "lower", "check_device", "target", "permissive"]
+    )]
+    pub verify_hir: bool,
+
     /// Package vs single-file routing override; neither flag keeps automatic detection.
     #[command(flatten)]
     pub routing: PackageRoutingArgs,

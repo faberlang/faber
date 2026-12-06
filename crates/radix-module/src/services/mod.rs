@@ -30,6 +30,8 @@ mod inspect;
 /// Internal formatting fragments shared by inspection routes.
 pub(crate) mod json;
 mod migrate;
+#[cfg(feature = "hir-fhir")]
+mod portable_hir;
 #[cfg(feature = "mir-core")]
 mod reflection;
 mod targets;
@@ -58,6 +60,13 @@ pub use migrate::{
     MigrateOptions, MigrateResult, MigrationEntry, MigrationPassFn, MigrationSectionContext, MigrationSelection,
     MigrationTier, REGISTERED_MIGRATIONS, lookup_migration, migrate_source, migrations_for_edition,
     registered_migrations, splice_text_edits,
+};
+/// Portable S-expression HIR document emission, explicit cache refresh,
+/// independent read-only verification, and source-mode debug payload services.
+#[cfg(feature = "hir-fhir")]
+pub use portable_hir::{
+    PortableHirOutput, PortableHirVerifyFailure, debug_portable_hir_payload, emit_portable_hir_document,
+    refresh_portable_hir_cache, verify_portable_hir_cache,
 };
 /// Optional GPU reflection JSON projection; requires `mir-core` and an enabled Metal/WGSL output.
 /// Unsupported outputs return no payload rather than producing an empty reflection object.

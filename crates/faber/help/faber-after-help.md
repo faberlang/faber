@@ -152,7 +152,7 @@ Output contract:
   - `run` / `test`: program or test output on stdout (`test --json` for JSON); forwards exit status
   - `init`: manifest path on stdout
   - `explain`: human text on stdout; `--json` for one term or `--list`
-  - `debug lex|parse|hir|cli-ir`: JSON on stdout; `debug mir`: deterministic MIR text
+  - `debug lex|parse|cli-ir`: JSON on stdout; `debug hir|mir`: canonical S-expression IR
   - `targets`: capability rows on stdout
   - `doctor`: resolved library home and per-library availability as key=value on stdout
   - `library check`: selected home/root as key=value on stdout; diagnostics on stderr

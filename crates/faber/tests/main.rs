@@ -65,6 +65,7 @@ mod metal_tensor_kernel_kir_test;
 mod norma_examples_check_test;
 mod norma_integration_check_test;
 mod norma_module_check_test;
+mod portable_hir_cli_test;
 mod public_cut_target_gate_test;
 mod record_gradient_ad_test;
 mod reduction_jit_test;

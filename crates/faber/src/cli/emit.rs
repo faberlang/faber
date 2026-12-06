@@ -86,6 +86,13 @@ pub struct EmitArgs {
     #[arg(long = "kir-target", value_enum)]
     pub kir_target: Option<KirTargetProfile>,
 
+    /// Explicit opt-in in-place portable HIR cache refresh (`--target hir` only).
+    /// Forces fresh source analysis and appends or replaces the file's
+    /// freshness-stamped `+++ sexp hir sha256:<digest>` section without modifying
+    /// any other section. Rejects `-o` / `--output`.
+    #[arg(long)]
+    pub cache: bool,
+
     /// Package vs single-file routing override; neither flag keeps automatic detection.
     #[command(flatten)]
     pub routing: super::PackageRoutingArgs,

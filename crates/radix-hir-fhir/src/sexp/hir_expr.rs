@@ -303,6 +303,26 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
                 ),
             ],
         ),
+        K::Ascribe {
+            source,
+            target,
+            entries,
+        } => node(
+            "ascribe",
+            [
+                encode_hir_expression(source, i)?,
+                encode_u64(target.0.into()),
+                entries.as_ref().map_or(Ok(Sexp::Nil), |entries| {
+                    Ok(node(
+                        "entries",
+                        entries
+                            .iter()
+                            .map(|field| encode_object_field(field, i))
+                            .collect::<Result<Vec<_>, HirArtifactError>>()?,
+                    ))
+                })?,
+            ],
+        ),
         K::Gradient { .. }
         | K::OptionalChain(..)
         | K::NonNull(..)
@@ -310,7 +330,6 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
         | K::MapFields { .. }
         | K::Marked { .. }
         | K::ConversionAssign { .. }
-        | K::Ascribe { .. }
         | K::Route { .. }
         | K::Ref(..)
         | K::CopyInto { .. }
@@ -631,6 +650,30 @@ pub fn decode_hir_expression(
                 exhaustive,
             }
         }
+        ("ascribe", [source, target, entries]) => {
+            let target = TypeId(index_number(target)?);
+            if target.0 as usize >= types.type_count() {
+                return Err(invalid("ascribe target type outside table"));
+            }
+            let entries = if matches!(entries, Sexp::Nil) {
+                None
+            } else {
+                let ("entries", items) = index_tag(entries)? else {
+                    return Err(invalid("expected entries node"));
+                };
+                Some(
+                    items
+                        .iter()
+                        .map(|field| decode_object_field(field, i, types))
+                        .collect::<Result<Vec<_>, _>>()?,
+                )
+            };
+            K::Ascribe {
+                source: Box::new(decode_hir_expression(source, i, types)?),
+                target,
+                entries,
+            }
+        }
         _ => return Err(invalid("unknown expression or arity")),
     };
     Ok(HirExpression {
@@ -689,4 +732,48 @@ fn decode_range(
             _ => return Err(invalid("unknown range kind")),
         },
     })
+}
+
+fn encode_object_field(
+    field: &radix_hir::HirObjectField,
+    i: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    let key = match &field.key {
+        radix_hir::HirObjectKey::Ident(symbol) => node("ident", [encode_symbol(*symbol, i)]),
+        radix_hir::HirObjectKey::String(symbol) => node("string", [encode_symbol(*symbol, i)]),
+        radix_hir::HirObjectKey::Computed(expr) => {
+            node("computed", [encode_hir_expression(expr, i)?])
+        }
+        radix_hir::HirObjectKey::Spread(expr) => node("spread", [encode_hir_expression(expr, i)?]),
+    };
+    let value = field
+        .value
+        .as_ref()
+        .map_or(Ok(Sexp::Nil), |expr| encode_hir_expression(expr, i))?;
+    Ok(node("object-field", [key, value]))
+}
+
+fn decode_object_field(
+    s: &Sexp,
+    i: &mut Interner,
+    types: &TypeTable,
+) -> Result<radix_hir::HirObjectField, HirArtifactError> {
+    let args = children(s, "object-field", 2)?;
+    let key = match index_tag(&args[0])? {
+        ("ident", [symbol]) => radix_hir::HirObjectKey::Ident(decode_symbol(symbol, i)?),
+        ("string", [symbol]) => radix_hir::HirObjectKey::String(decode_symbol(symbol, i)?),
+        ("computed", [expr]) => {
+            radix_hir::HirObjectKey::Computed(decode_hir_expression(expr, i, types)?)
+        }
+        ("spread", [expr]) => {
+            radix_hir::HirObjectKey::Spread(decode_hir_expression(expr, i, types)?)
+        }
+        _ => return Err(invalid("unknown object field key")),
+    };
+    let value = if matches!(args[1], Sexp::Nil) {
+        None
+    } else {
+        Some(decode_hir_expression(&args[1], i, types)?)
+    };
+    Ok(radix_hir::HirObjectField { key, value })
 }

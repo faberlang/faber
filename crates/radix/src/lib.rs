@@ -225,6 +225,14 @@ pub mod services {
         target_capabilities_for_surface, target_extension, target_leaves, target_leaves_label,
         target_name,
     };
+    /// Portable S-expression HIR document emission, cache refresh, verification,
+    /// and debug payload services from [`radix_module::services`], available
+    /// with `hir-fhir`.
+    #[cfg(feature = "hir-fhir")]
+    pub use radix_module::services::{
+        PortableHirOutput, PortableHirVerifyFailure, debug_portable_hir_payload,
+        emit_portable_hir_document, refresh_portable_hir_cache, verify_portable_hir_cache,
+    };
     /// Analyzed-source MIR inspection and output reflection serialization from
     /// [`radix_module::services`], available with `mir-core`. MIR inspection returns text or
     /// error strings after analysis/lowering; reflection returns `Ok(None)` when the output

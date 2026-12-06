@@ -104,13 +104,32 @@ fn hir_inspect_source_path_includes_presentation_field() {
     let (stdout, stderr, code) = run_hir_source(path.to_str().expect("valid utf-8 path"));
     assert_eq!(code, Some(0), "faber hir on source failed: {stderr}");
 
-    // The presentation key is always part of the inspect payload; its value is
-    // the sidecar object once U-3 lowering supplies presentation data, and
-    // `null` while the data is absent.
-    assert!(
-        stdout.contains("\"presentation\""),
-        "expected a presentation field in inspect output:\n{stdout}"
-    );
+    #[cfg(feature = "hir-fhir")]
+    {
+        // Source-mode `faber debug hir` emits canonical S-expression HIR including
+        // the presentation sidecar section and preserved trivia comments.
+        assert!(
+            stdout.starts_with("(\n  artifact\n"),
+            "expected canonical S-expression HIR payload:\n{stdout}"
+        );
+        assert!(
+            stdout.contains("(\n    presentation\n") || stdout.contains("(presentation"),
+            "expected a presentation section in canonical S-expression HIR output:\n{stdout}"
+        );
+        assert!(
+            stdout.contains("item: comment before a genus declaration"),
+            "expected preserved trivia comment in canonical S-expression HIR output:\n{stdout}"
+        );
+    }
+
+    #[cfg(not(feature = "hir-fhir"))]
+    {
+        // Builds without `hir-fhir` retain the shallow JSON source inspection fallback.
+        assert!(
+            stdout.contains("\"presentation\""),
+            "expected a presentation field in inspect output:\n{stdout}"
+        );
+    }
 
     let _ = std::fs::remove_file(&path);
 }

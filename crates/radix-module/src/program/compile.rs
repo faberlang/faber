@@ -1283,6 +1283,49 @@ pub fn analyze_prepared_program_name_forced_source(
     }
 }
 
+/// Analyze `source` using the shared preparation path and return both the
+/// analyzed unit and the resolved direct-import contract used for portable
+/// HIR freshness stamps.
+pub(crate) fn analyze_prepared_program_with_contract(
+    session: &crate::driver::Session,
+    name: &str,
+    source: &str,
+    force_source: bool,
+) -> Result<(crate::driver::AnalyzedModule, crate::driver::ModuleImportContract), Vec<crate::Diagnostic>> {
+    let path = Path::new(name);
+    if path.is_file() {
+        let prepared = if force_source {
+            prepare_program_module_with_bindings(path, source, session, None, false)
+        } else {
+            prepare_program_module(path, source, session)
+        }
+        .map_err(|diagnostic| vec![*diagnostic])?;
+        let PreparedProgramModule { session: analysis_session, contract, package_identities: _, provider_units } =
+            prepared;
+        let contract_for_digest = contract.clone();
+        let request = crate::driver::AnalyzeRequest { cli_program: None, contract };
+        let display_name = path.display().to_string();
+        let mut unit = if force_source {
+            crate::driver::analyze_source_forced(&analysis_session, &display_name, source, request)?
+        } else {
+            crate::driver::analyze_source(&analysis_session, &display_name, source, request)?
+        };
+        if !provider_units.is_empty() || unit.provider_units.is_empty() {
+            unit.provider_units = provider_units;
+        }
+        Ok((unit, contract_for_digest))
+    } else {
+        let contract = crate::driver::ModuleImportContract::default();
+        let request = crate::driver::AnalyzeRequest { cli_program: None, contract: contract.clone() };
+        let unit = if force_source {
+            crate::driver::analyze_source_forced(session, name, source, request)?
+        } else {
+            crate::driver::analyze_source(session, name, source, request)?
+        };
+        Ok((unit, contract))
+    }
+}
+
 /// Resolve, parse, snapshot, and analyze an import target through a shared session memo.
 ///
 /// Callers must apply the appropriate path-policy guard before this helper. `pack_key` namespaces
