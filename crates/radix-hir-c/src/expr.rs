@@ -710,6 +710,9 @@ impl Emitter<'_> {
                 && group.is_none()
                 && !filum
                 && (matches!(source.kind, HirExpressionKind::Range { .. })
+                    || (prelude.is_empty() && raw_binding.is_none()
+                        && lockstep.is_empty()
+                        && source.ty.is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if elem.ty() == Ty::Int)))
                     || lockstep.iter().any(|extra| {
                         matches!(extra.source.kind, HirExpressionKind::Range { .. })
                     })) =>

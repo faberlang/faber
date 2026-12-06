@@ -1,10 +1,10 @@
-//! C emission for range reductions.
+//! C emission for scalar range and integer-tensor reductions.
 
 use super::*;
 
 impl Emitter<'_> {
     /// Emit range folds, optional first matches, and boolean count/all/any.
-    /// Converted range extrema and lockstep sums and products also support floating terms.
+    /// Range extrema, sums and products also support floating terms.
     /// Other reduction shapes keep a named refusal.
     pub(crate) fn range_sum_reduction(
         &mut self,
@@ -135,34 +135,6 @@ impl Emitter<'_> {
             ));
         }
 
-        // Other filtered ordinary folds remain refused except for the proven-wide
-        // product path below, which already emits the filter inside its loop.
-        if filter.is_some()
-            && (lockstep.is_empty() || !range_led)
-            && !matches!(
-                op,
-                radix_hir::HirReductionOp::First
-                    | radix_hir::HirReductionOp::Max
-                    | radix_hir::HirReductionOp::Min
-            )
-        {
-            let wide = if *op == radix_hir::HirReductionOp::Product
-                && self.modular_mode == ModularMode::Plain
-                && lockstep.is_empty()
-                && !*mutable
-                && !self.current_is_static_body()
-                && let (Some(term), Some(binding)) = (term, *binding)
-                && self.proven_wide_range_product(source, binding.0, term)
-            {
-                true
-            } else {
-                false
-            };
-            if !wide {
-                return Err(not_yet("filtered reduction"));
-            }
-        }
-
         use radix_hir::HirReductionOp;
         if *op == HirReductionOp::First {
             let Some(binding) = *binding else {
@@ -268,13 +240,9 @@ impl Emitter<'_> {
                 .ty
                 .map(|ty| classify(self.type_view(), ty))
                 .transpose()?;
-            if !prelude.is_empty()
-                && let Some(
-                    class @ (Ty::Float
-                    | Ty::Float32
-                    | Ty::Opt(Inner::Float)
-                    | Ty::Opt(Inner::Float32)),
-                ) = result
+            if let Some(
+                class @ (Ty::Float | Ty::Float32 | Ty::Opt(Inner::Float) | Ty::Opt(Inner::Float32)),
+            ) = result
             {
                 let Some(term) = term else {
                     return Err(not_yet("floating range extremum without a body"));
@@ -321,6 +289,9 @@ impl Emitter<'_> {
             let optional = match result {
                 Some(Ty::Int) => false,
                 Some(Ty::Opt(Inner::Int)) => true,
+                // Narrow integer terms fit the i64 result carrier. U64 does not;
+                // it needs a separate unsigned result path rather than narrowing.
+                Some(Ty::Sized(width)) if width != crate::ty::IntWidth::U64 => false,
                 _ => return Err(not_yet("range extremum outside plain integer result")),
             };
             let n = self.temps;
@@ -486,7 +457,7 @@ impl Emitter<'_> {
             return Ok(Operand::new(text, value_type).with_effect(true));
         }
 
-        let result_class = if !lockstep.is_empty() && !prelude.is_empty() {
+        let result_class = if range_led {
             expression
                 .ty
                 .and_then(|ty| classify(self.type_view(), ty).ok())

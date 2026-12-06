@@ -317,7 +317,7 @@ fn interval_sub(a: (i128, i128), b: (i128, i128)) -> Option<(i128, i128)> {
 }
 
 impl Emitter<'_> {
-    /// Emit aligned finite integer-range sources for one reduction fold or statement walk.
+    /// Emit an integer tensor fold or aligned range-led sources for a reduction or statement walk.
     /// All source expressions are held before exact lengths are compared; mismatches
     /// trap before the body.
     /// Each range step is checked while its axis is prepared, before emptiness can skip the walk. A missing binding is used for bodyless folds; the primary
@@ -334,8 +334,8 @@ impl Emitter<'_> {
         statement: bool,
         body: impl FnOnce(&mut Self, &mut String, &str) -> Result<(), CodegenError>,
     ) -> Result<(), CodegenError> {
-        if sources.len() < 2 {
-            return Err(not_yet("range lockstep reduction without companions"));
+        if sources.is_empty() {
+            return Err(not_yet("reduction without a source"));
         }
         if coordinates.len() > 1 {
             return Err(not_yet("range lockstep reduction with several coordinates"));
@@ -348,9 +348,8 @@ impl Emitter<'_> {
         let base = self.depth;
         self.line(out, "{");
         self.depth = base + 1;
-        // A companion may be an aligned integer list or tensor instead of a
-        // range; the walk still needs one range axis to drive the shared member
-        // index, and list/tensor members are taken in flat order.
+        // Range-led walks may have aligned list or tensor companions. A single
+        // integer tensor fold also uses this indexed, flat-order walk.
         enum Walk {
             Range(Axis),
             List { name: String, class: Ty },
@@ -570,8 +569,8 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Reduction counterpart of `range_loop_with_body`, adding aligned range binders when
-    /// lockstep companions are present while retaining the single-axis path unchanged.
+    /// Reduction counterpart of `range_loop_with_body`, adding aligned range binders
+    /// for lockstep and an indexed flat walk for a single integer tensor.
     pub(crate) fn range_reduction_with_body(
         &mut self,
         out: &mut String,
@@ -585,7 +584,9 @@ impl Emitter<'_> {
         mutable: bool,
         body: impl FnOnce(&mut Self, &mut String) -> Result<(), CodegenError>,
     ) -> Result<(), CodegenError> {
-        if lockstep.is_empty() {
+        if lockstep.is_empty()
+            && (matches!(source.kind, HirExpressionKind::Range { .. }) || !source.ty.is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if elem.ty() == Ty::Int)))
+        {
             return self.range_loop_with_body(
                 out,
                 raw_binding.unwrap_or(binding),
@@ -647,7 +648,9 @@ impl Emitter<'_> {
         mutable: bool,
         body: impl FnOnce(&mut Self, &mut String, &str) -> Result<(), CodegenError>,
     ) -> Result<(), CodegenError> {
-        if lockstep.is_empty() {
+        if lockstep.is_empty()
+            && (matches!(source.kind, HirExpressionKind::Range { .. }) || !source.ty.is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if elem.ty() == Ty::Int)))
+        {
             return self.range_loop_with_value(out, source, body);
         }
         let sources = std::iter::once((source, None))

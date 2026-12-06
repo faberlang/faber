@@ -509,12 +509,12 @@ fn presentation_free_integer_range_product() {
 }
 
 #[test]
-fn filtered_range_product_stays_refused() {
+fn filtered_range_product_skips_excluded_terms() {
     assert_eq!(
-        crate::test_support::rejected(
+        crate::test_support::run_c(
             "main { print reduce via product from 1 … 3 let i if i ≻ 1 { return i } }"
         ),
-        "filtered reduction"
+        "6\n"
     );
 }
 
@@ -617,16 +617,16 @@ fn integer_range_extrema_honor_implied_and_explicit_direction() {
 }
 
 #[test]
-fn integer_range_extrema_evaluate_every_term_and_refuse_float_terms() {
+fn range_extrema_evaluate_every_term_and_support_float_terms() {
     let stderr = crate::test_support::run_c_failure(
         "main { print reduce via max from 0 … 2 let i { return i * (10 / (1 - i)) } }",
     );
     assert!(stderr.contains("integer division failed"), "{stderr}");
     assert_eq!(
-        crate::test_support::rejected(
+        crate::test_support::run_c(
             "main { print reduce via min inclusive 2 let i { return 1.5 } }"
         ),
-        "range extremum outside plain integer result"
+        "1.5\n"
     );
 }
 
@@ -1292,13 +1292,9 @@ fn range_product_evaluates_every_term_and_traps_exact_overflow() {
 }
 
 #[test]
-fn floating_range_product_stays_refused() {
-    assert_eq!(
-        crate::test_support::rejected(
-            "main { print reduce via product inclusive 2 let i { return 1.5 } }"
-        ),
-        "range-sum term that is not a finite integer"
-    );
+fn floating_range_folds_and_extrema() {
+    let source = "main {\n print reduce via product inclusive 2 let i { return 1.5 }\n print reduce via sum from 0 ‥ 4 let i { return (i ↦ f64) * 0.5 }\n print reduce via max from 0 ‥ 2 let i { return i ≡ 0 ✓ NaN ✗ 1.0 }\n print reduce via min from 0 ‥ 2 let i { return i ≡ 0 ✓ NaN ✗ 1.0 }\n}";
+    assert_eq!(crate::test_support::run_c(source), "3.375\n3.0\n1.0\n1.0\n");
 }
 
 #[test]
@@ -1331,16 +1327,16 @@ fn empty_implied_boolean_reductions_keep_identities_and_skip_terms() {
 }
 
 #[test]
-fn boolean_range_reductions_do_not_skip_terms_and_refuse_filters() {
+fn boolean_range_reductions_do_not_skip_terms_and_apply_filters() {
     let stderr = crate::test_support::run_c_failure(
         "main { print reduce via any inclusive 2 let i { return 1 / (1 - i) ≻ 0 } }",
     );
     assert!(stderr.contains("integer division failed"), "{stderr}");
     assert_eq!(
-        crate::test_support::rejected(
+        crate::test_support::run_c(
             "main { print reduce via count inclusive 2 let i if i ≻ 0 { return true } }"
         ),
-        "filtered reduction"
+        "2\n"
     );
 }
 
@@ -1794,4 +1790,96 @@ fn each_specialization_entry_refuses_carried_binder_conversions() {
             }
         }
     }
+}
+
+#[test]
+fn filtered_integer_tensor_reductions_walk_flat_elements() {
+    let source = "main {\n let list<int> values ← [-3, 2, -1, 4, 6]\n let tensor<int, [5]> t ← values ↦ tensor<int, [5]>\n print reduce via sum from t let x if x ≻ 0 { return 2 * x }\n print reduce via product from t let x if x ≻ 0 if x ≺ 5 { return x }\n print reduce via count from t let x if x ≻ 0 { return x ≺ 5 }\n print reduce via all from t let x if x ≻ 0 { return x ≻ 1 }\n print reduce via any from t let x if x ≻ 0 { return x ≻ 10 }\n}";
+    assert_eq!(
+        crate::test_support::run_c(source),
+        "24\n8\n2\ntrue\nfalse\n"
+    );
+}
+
+#[test]
+fn filtered_reduction_reference_cases_run_on_c() {
+    for (name, source, expected) in [
+        (
+            "reducta-filter-en.fab",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-filter-en/reducta-filter-en.fab"
+            ),
+            "24\n8\ntrue\nfalse\n2\n6\n-99\n12\n12\n",
+        ),
+        (
+            "reducta-filter-la.fab",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-filter-la/reducta-filter-la.fab"
+            ),
+            "24\n8\nverum\nfalsum\n2\n6\n-99\n12\n",
+        ),
+    ] {
+        let code = crate::test_support::program(name, source);
+        let output =
+            crate::test_support::run_c_output_with(&code, &["-Wall", "-Wextra", "-Werror"]);
+        assert!(output.status.success(), "{name}: {:?}", output.stderr);
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn filtered_tensor_fold_handles_empty_source() {
+    let source = "main {\n let tensor<int, [0]> empty ← ti64[0] {}\n print reduce via sum from empty let x if x ≻ 0 { return x }\n print reduce via product from empty let x if x ≻ 0 { return x }\n print reduce via all from empty let x if x ≻ 0 { return false }\n print reduce via any from empty let x if x ≻ 0 { return true }\n print reduce via count from empty let x if x ≻ 0 { return true }\n}";
+    assert_eq!(crate::test_support::run_c(source), "0\n1\ntrue\nfalse\n0\n");
+}
+
+#[test]
+fn filtered_range_folds_skip_terms_and_keep_empty_identities() {
+    let source = "main {\n print reduce via sum from 0 … 3 let x if x ≻ 0 { return 12 / x }\n print reduce via count from 0 … 3 let x if x ≻ 9 { return 1 / x ≻ 0 }\n print reduce via all from 0 … 3 let x if x ≻ 9 { return false }\n print reduce via any from 0 … 3 let x if x ≻ 9 { return true }\n}";
+    assert_eq!(crate::test_support::run_c(source), "22\n0\ntrue\nfalse\n");
+}
+
+#[test]
+fn range_reduction_reference_runs_on_c() {
+    let source =
+        include_str!("../../../corpus/reference/concept/reducta-range-en/reducta-range-en.fab");
+    let code = crate::test_support::program("reducta-range-en.fab", source);
+    assert_eq!(
+        crate::test_support::run_c_code(&code),
+        "14\n14\n10\n120\n4\ntrue\nfalse\n4\n8\n1.0\n1.0\nnone\n0\n3.0\n"
+    );
+}
+
+#[test]
+fn filtered_floating_range_reductions_preserve_empty_results() {
+    let source = "main {\n let int n ← 0\n print reduce via sum from n ‥ n let i if i ≻ 0 { return 1.5 }\n print reduce via product from n ‥ n let i if i ≻ 0 { return 1.5 }\n print reduce via max from n ‥ n let i if i ≻ 0 { return 1.5 }\n print reduce via min from n ‥ n let i if i ≻ 0 { return 1.5 }\n}";
+    assert_eq!(crate::test_support::run_c(source), "0.0\n1.0\nnone\nnone\n");
+}
+
+#[test]
+fn filtered_tensor_fold_evaluates_source_once_and_skips_terms() {
+    let source = "fn source() → tensor<int, [3]> {\n print 10\n return [0, 2, 4] ↦ tensor<int, [3]>\n}\nmain {\n print reduce via sum from source() let x if x ≻ 0 { return 8 / x }\n}";
+    assert_eq!(crate::test_support::run_c(source), "10\n6\n");
+}
+
+#[test]
+fn bodyless_integer_tensor_folds_use_flat_members() {
+    let source = "main {\n let tensor<int, [3]> t ← [2, 3, 4] ↦ tensor<int, [3]>\n print reduce via sum from t\n print reduce via product from t\n}";
+    assert_eq!(crate::test_support::run_c(source), "9\n24\n");
+}
+
+#[test]
+fn filtered_tensor_fold_respects_strided_views() {
+    let source = "main {\n let tensor<int, [4]> source ← [2, 100, 4, 200] ↦ tensor<int, [4]>\n let tensor<int, [2]> view ← source.slice(0, 4, 2)\n print reduce via sum from view let x if x ≻ 0 { return x }\n}";
+    assert_eq!(crate::test_support::run_c(source), "6\n");
+}
+
+#[test]
+fn floating_range_folds_keep_f32_width() {
+    let source = "main {\n let f32 factor ← 1.5\n let f32 p ← reduce via product inclusive 2 let i { return factor }\n let f32 s ← reduce via sum inclusive 2 let i { return factor }\n let f32 m ← reduce via max inclusive 2 let i { return factor }\n print p\n print s\n print m\n}";
+    assert_eq!(crate::test_support::run_c(source), "3.375\n4.5\n1.5\n");
 }
