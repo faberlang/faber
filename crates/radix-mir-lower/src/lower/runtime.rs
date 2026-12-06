@@ -2449,6 +2449,10 @@ mod indexed_gather_layout_test;
 mod byte_slice_view_pipeline_test;
 
 #[cfg(test)]
+#[path = "coalesce_reference_pipeline_test.rs"]
+mod coalesce_reference_pipeline_test;
+
+#[cfg(test)]
 #[path = "extremum_width_test.rs"]
 mod extremum_width_test;
 

@@ -143,7 +143,17 @@ impl TypeChecker<'_> {
                 tc.warn_union_annotation_guardrails(param.ty, param.span);
                 tc.check_hashable_keys(param.ty, param.span);
                 tc.record_binding_name(param.def_id, param.name);
-                tc.insert_binding_with_scalar(param.def_id, param.ty, scalar_text, mutable);
+                // A bare optional parameter receives none when omitted. A defaulted
+                // parameter instead receives its default and keeps the declared type.
+                let binding_ty = if param.optional
+                    && param.default.is_none()
+                    && tc.types.nullable_inner(param.ty).is_none()
+                {
+                    tc.types.option(param.ty)
+                } else {
+                    param.ty
+                };
+                tc.insert_binding_with_scalar(param.def_id, binding_ty, scalar_text, mutable);
             }
             if let Some(param) = &func.cli_args {
                 tc.record_binding_name(param.def_id, param.name);

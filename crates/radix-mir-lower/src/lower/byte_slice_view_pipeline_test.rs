@@ -12,7 +12,7 @@ use radix_semantic::{
 use radix_target::Target;
 
 /// The `+++ faber` section of a behavior case.
-fn case_body(source: &str) -> &str {
+pub(super) fn case_body(source: &str) -> &str {
     source
         .split_once("+++ faber\n")
         .and_then(|(_, body)| body.split_once("\n+++ "))
@@ -82,7 +82,7 @@ fn lowered_view_windows(program: &MirProgram, types: &TypeTable) -> Vec<Option<u
 /// Parse, analyze, lower and validate one case body, then hand the validated MIR
 /// and the type table to `inspect`. Requires an analysis success and no lowering
 /// errors, and requires the CLIF capability walk to find no gap.
-fn with_lowered_case<R>(
+pub(super) fn with_lowered_case<R>(
     source: &str,
     locale: &str,
     emit: bool,

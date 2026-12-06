@@ -48,3 +48,33 @@ fn optional_left_operand_still_coalesces() {
     let source = "fn pick() → f32 ∪ none {\n    return 1.0\n}\nmain {\n    let f32 fallback ← 0.0\n    let f32 ∪ none highest ← pick()\n    let f32 maximum ← highest coalesce fallback\n}\n";
     assert!(error_ids(source).is_empty());
 }
+
+#[test]
+fn bare_optional_parameter_is_nullable_but_defaulted_parameter_is_plain() {
+    let source = r#"
+fn choose(int n optional) → int {
+    return n coalesce 10
+}
+fn already_optional(int ∪ none n optional) → int {
+    return n coalesce 11
+}
+fn defaulted(int n optional coalesce 12) → int {
+    return n + 1
+}
+main {
+    print choose()
+    print choose(2)
+    print already_optional()
+    print defaulted()
+}
+"#;
+    assert_eq!(error_ids(source), []);
+    assert_eq!(
+        error_ids("fn f(int n optional coalesce 1) → int { return n coalesce 2 }"),
+        [Some(DiagnosticId::ExpressionTypeMismatch)],
+    );
+    assert_eq!(
+        error_ids("fn f(int n optional) → int { return n }"),
+        [Some(DiagnosticId::OptionalIntoPlainCell)],
+    );
+}
