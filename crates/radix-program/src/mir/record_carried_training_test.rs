@@ -217,6 +217,270 @@ fn nil()"#).replace("let _ gradients ← backward[0]", "let _ unused ← other_b
     });
 }
 
+/// Two carried records in one state. `loss_backward` selects `state.weights` and `other_backward`
+/// selects `state.extra`; each companion's gradient drives its own step function, which rewrites
+/// that companion's selected leaves. Both selections are complete.
+const SIBLING_SOURCE: &str = r#"+++ toml
+locale = "en"
+
++++ faber
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+kernel loss(record<a: tf32[2], b: tf32[2]> weights) → f32 {
+    return weights.a.sum() + weights.b.sum()
+}
+
+@ radix { lane = "air" }
+@ radix backward "other_backward"
+kernel other_loss(record<a: tf32[2], b: tf32[2]> other) → f32 {
+    return other.a.sum() + other.b.sum()
+}
+
+fn nil() → void {
+    pass
+}
+
+fn step(record<a: tf32[2], b: tf32[2]> weights, f32 rate, record<x: tf32[2], y: tf32[2]> gradients) → record<left: tf32[2], right: tf32[2]> {
+    let tf32[2] a ← weights.a - gradients.x * rate
+    let tf32[2] b ← weights.b - gradients.y * rate
+    return { left = a, right = b }
+}
+
+fn other_step(record<a: tf32[2], b: tf32[2]> weights, f32 rate, record<x: tf32[2], y: tf32[2]> gradients) → record<left: tf32[2], right: tf32[2]> {
+    let tf32[2] a ← weights.a - gradients.x * rate
+    let tf32[2] b ← weights.b - gradients.y * rate
+    return { left = a, right = b }
+}
+
+main {
+    let tf32[2] a ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    let tf32[2] b ← [3.0, 4.0] ↦ tensor<f32, [2]>
+    let record<a: tf32[2], b: tf32[2]> weights ← { a = a, b = b }
+    let record<a: tf32[2], b: tf32[2]> extra ← { a = a, b = b }
+    let record<weights: record<a: tf32[2], b: tf32[2]>, extra: record<a: tf32[2], b: tf32[2]>, history: list<int, [1 … 4]>> initial ← { weights = weights, extra = extra, history = [0] }
+    let _ result ← reduce exclusive 3 carry initial as state let i {
+        let _ backward ← loss_backward(state.weights, nil(), 1.0)
+        let _ gradients ← backward[0]
+        let _ other ← other_backward(state.extra, nil(), 1.0)
+        let _ other_gradients ← other[0]
+        let f32 rate ← i ↦ f32
+        let _ next ← step(state.weights, rate, { x = gradients.a, y = gradients.b })
+        let _ other_next ← other_step(state.extra, rate, { x = other_gradients.a, y = other_gradients.b })
+        return { weights = { a = next.left, b = next.right }, extra = { a = other_next.left, b = other_next.right }, history = [i] }
+    }
+}
+"#;
+
+/// The second repeated call, unused, that leaves its selection without a single producer.
+const REPEATED_CALL: &str = "let _ repeated ← other_backward(state.extra, nil(), 1.0)\n        let _ other_gradients ← other[0]";
+
+fn named<'a>(lowered: &'a super::LoweredMirUnit<'a>, name: &str) -> &'a radix_mir::MirFunction {
+    lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| {
+            function
+                .name
+                .is_some_and(|symbol| lowered.interner.resolve(symbol) == name)
+        })
+        .unwrap()
+}
+
+fn companion_relation<'a>(
+    lowered: &'a super::LoweredMirUnit<'a>,
+    companion: &radix_mir::MirFunction,
+) -> &'a radix_mir::device::LosslessMirCompanionEntry {
+    lowered
+        .companions
+        .iter()
+        .find(|relation| Some(relation.companion) == companion.source)
+        .unwrap()
+}
+
+fn record_selection(
+    lowered: &super::LoweredMirUnit<'_>,
+) -> Result<
+    Option<radix_kir_lower::device_program::training_facts::TrainingPlanFacts>,
+    radix_kir_lower::device_program::training_facts::RecordSelection,
+> {
+    let mir = &lowered.validated;
+    let names = radix_mir::names::MirNames::new(
+        mir.program(),
+        mir.validation().types.as_table(),
+        &lowered.interner,
+    );
+    record_carried_training(
+        names.entry_function().unwrap(),
+        mir,
+        &lowered.interner,
+        &lowered.companions,
+    )
+}
+
+/// Control for the repeated-call refusal: with one call, the second selection is complete and is
+/// admitted next to the first companion's selection, each with its own step and carried leaves.
+#[test]
+fn record_carried_fold_admits_a_mapped_sibling_selection() {
+    with_fixture(SIBLING_SOURCE, |lowered| {
+        let facts = record_selection(&lowered)
+            .expect("both selections are complete")
+            .expect("record training");
+        let path = |labels: &[&str]| {
+            TrainingLeafPath(
+                labels
+                    .iter()
+                    .map(|label| lowered.interner.lookup(label).unwrap())
+                    .collect(),
+            )
+        };
+        let other = named(&lowered, "other_backward");
+        let relation = companion_relation(&lowered, other);
+        let other_step = named(&lowered, "other_step").id;
+        let loss = named(&lowered, "loss_backward");
+        let loss_selection = radix_kir_lower::device_program::training_facts::RecordSelection {
+            companion: loss.source.unwrap(),
+            param: companion_relation(&lowered, loss).selected_inputs[0].param,
+            slot: 0,
+        };
+        let other_selection = radix_kir_lower::device_program::training_facts::RecordSelection {
+            companion: relation.companion,
+            param: relation.selected_inputs[0].param,
+            slot: 0,
+        };
+        assert_eq!(facts.record_selections, [loss_selection, other_selection]);
+        let by_path = |carried: &[&str], update: &[&str]| {
+            let mut rows = facts
+                .trainable
+                .iter()
+                .filter(|row| row.carried_path == path(carried))
+                .collect::<Vec<_>>();
+            assert_eq!(rows.len(), 1, "one row for {carried:?}");
+            let row = rows.remove(0);
+            assert_eq!(row.update_path, path(update));
+            assert_eq!(row.param_path, path(&[carried[1]]));
+            assert_eq!(row.param_position, 0);
+            assert_eq!(row.companion_input, Some((0, path(&[carried[1]]))));
+            (row.step_function, row.selected_by)
+        };
+        assert_eq!(
+            by_path(&["weights", "a"], &["left"]),
+            (named(&lowered, "step").id, Some(loss_selection))
+        );
+        assert_eq!(
+            by_path(&["weights", "b"], &["right"]),
+            (named(&lowered, "step").id, Some(loss_selection))
+        );
+        assert_eq!(
+            by_path(&["extra", "a"], &["left"]),
+            (other_step, Some(other_selection))
+        );
+        assert_eq!(
+            by_path(&["extra", "b"], &["right"]),
+            (other_step, Some(other_selection))
+        );
+        assert_eq!(
+            facts
+                .gradients
+                .iter()
+                .map(|row| (
+                    row.step_function,
+                    row.gradient_position,
+                    row.gradient_slot,
+                    row.producer_path.clone(),
+                    row.consumer_path.clone(),
+                    row.companion,
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    named(&lowered, "step").id,
+                    2,
+                    0,
+                    path(&["a"]),
+                    path(&["x"]),
+                    loss_selection.companion
+                ),
+                (
+                    named(&lowered, "step").id,
+                    2,
+                    0,
+                    path(&["b"]),
+                    path(&["y"]),
+                    loss_selection.companion
+                ),
+                (
+                    other_step,
+                    2,
+                    0,
+                    path(&["a"]),
+                    path(&["x"]),
+                    relation.companion
+                ),
+                (
+                    other_step,
+                    2,
+                    0,
+                    path(&["b"]),
+                    path(&["y"]),
+                    relation.companion
+                ),
+            ]
+        );
+        let rate = radix_mir::names::MirNames::new(
+            lowered.validated.program(),
+            lowered.validated.validation().types.as_table(),
+            &lowered.interner,
+        )
+        .entry_function()
+        .unwrap()
+        .locals
+        .iter()
+        .find(|local| {
+            local
+                .name
+                .is_some_and(|name| lowered.interner.resolve(name) == "rate")
+        })
+        .unwrap()
+        .id;
+        assert_eq!(
+            facts
+                .sources
+                .iter()
+                .map(|row| (row.step_function, row.source_position, row.entry_local))
+                .collect::<Vec<_>>(),
+            [(named(&lowered, "step").id, 1, rate), (other_step, 1, rate)]
+        );
+    });
+}
+
+/// A selected record companion called twice has no single gradient producer for its slot. The
+/// second call is the only difference from the admitted control, so the refusal is the repeated
+/// call's doing: the second selection is refused by name while the first companion's selection,
+/// resolved before it, stays mapped.
+#[test]
+fn record_carried_fold_names_an_ambiguous_selection() {
+    let source = SIBLING_SOURCE.replace("let _ other_gradients ← other[0]", REPEATED_CALL);
+    with_fixture(&source, |lowered| {
+        let other = named(&lowered, "other_backward");
+        let relation = companion_relation(&lowered, other);
+        let error = record_selection(&lowered)
+            .expect_err("two calls leave the selected slot's producer ambiguous");
+        assert_eq!(error.companion, relation.companion);
+        assert_eq!(error.param, relation.selected_inputs[0].param);
+        assert_eq!(error.slot, 0);
+        let diagnostic = error.diagnostic();
+        assert_eq!(diagnostic.code.as_deref(), Some("E1750"));
+        assert!(
+            diagnostic
+                .args
+                .iter()
+                .any(|arg| arg.name == "parameter" && arg.value == error.param.0.to_string())
+        );
+    });
+}
+
 /// One entry holding both the carried record fold and a plain tensor training loop. The record
 /// route still recognizes the fold beside the second identity: admitting the record alone would
 /// select a repeating program without the tensor loop's parameter and gradient links, so the
