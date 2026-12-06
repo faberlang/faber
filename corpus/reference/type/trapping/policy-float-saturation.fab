@@ -14,8 +14,11 @@ main {
     let f64 large ← 1.0e300
     let saturating<f32> positive ← large ↦ saturating<f32>
     let saturating<f32> negative ← -large ↦ saturating<f32>
-    print 3.4028235e38 ≡ (positive ↦ f32)
-    print -3.4028235e38 ≡ (negative ↦ f32)
+    # Exact comparisons do not round literal operands to f32.
+    let f32 maximum ← 3.4028235e38
+    let f32 minimum ← -maximum
+    print maximum ≡ (positive ↦ f32)
+    print minimum ≡ (negative ↦ f32)
     let f32 fraction ← 0.1
     let saturating<f32> small ← fraction ↦ saturating<f32>
     print fraction ≡ (small ↦ f32)

@@ -199,3 +199,26 @@ fn float_literal_stores_keep_the_rounding_cell() {
         );
     });
 }
+
+/// Saturation bounds must be stored at f32 width before exact comparison.
+#[test]
+fn saturation_fixture_compares_width_rounded_bounds() {
+    const CASE: &str = include_str!("../../../../corpus/reference/type/trapping/policy-float-saturation.fab");
+    with_lowered_case(CASE, |program, _| {
+        let unrounded_bound = 3.4028235e38_f64;
+        assert_ne!(unrounded_bound, f64::from(f32::MAX));
+        let mut comparisons = 0;
+        for (op, lhs, rhs) in binary_operands(program) {
+            if op == MirBinOp::Eq {
+                comparisons += 1;
+                for operand in [lhs, rhs] {
+                    assert!(
+                        !matches!(operand, MirOperand::Constant(MirConstant::Float(value)) if value.abs() == unrounded_bound),
+                        "the decimal bound must be stored at f32 width, not compared as an exact literal"
+                    );
+                }
+            }
+        }
+        assert_eq!(comparisons, 6, "all saturation checks reach MIR");
+    });
+}
