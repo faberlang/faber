@@ -76,7 +76,10 @@ fn update_alias_is_scoped_to_step_function() {
             step_function: MirFunctionId(FORWARD_FN),
             param_position: 1,
             update_output: 0,
-            leaf_path: TrainingLeafPath::default(),
+            param_path: TrainingLeafPath::default(),
+            update_path: TrainingLeafPath::default(),
+            selected_by: None,
+            companion_input: None,
         });
         let (program, _) = build_device_program(
             validated,
@@ -131,7 +134,8 @@ fn record_carried_fold() {
         // a valid whole-tensor link.
         let mut facts = training_facts();
         facts.gradients.push(DeviceGradientLink {
-            leaf_path: w_leaf.clone(),
+            producer_path: w_leaf.clone(),
+            consumer_path: w_leaf.clone(),
             gradient_slot: 0,
             ..facts.gradients[0].clone()
         });
@@ -146,7 +150,8 @@ fn record_carried_fold() {
         ));
 
         // Two nonempty siblings in one gradient slot are also refused rather than joined.
-        facts.gradients[0].leaf_path = m_leaf.clone();
+        facts.gradients[0].producer_path = m_leaf.clone();
+        facts.gradients[0].consumer_path = m_leaf.clone();
         assert!(matches!(
             build(&facts),
             Err(
@@ -160,7 +165,8 @@ fn record_carried_fold() {
         // The same (position, leaf) endpoint claimed by two producers is still ambiguous,
         // by name, even for a nonempty leaf path.
         let mut facts = training_facts();
-        facts.gradients[0].leaf_path = w_leaf.clone();
+        facts.gradients[0].producer_path = w_leaf.clone();
+        facts.gradients[0].consumer_path = w_leaf.clone();
         facts.gradients.push(DeviceGradientLink {
             gradient_slot: 0,
             ..facts.gradients[0].clone()
@@ -180,9 +186,11 @@ fn record_carried_fold() {
         // leaf matching a flattened field resource, the parameter-input endpoint is the
         // first unresolved one named by the build.
         let mut facts = training_facts();
-        facts.trainable[0].leaf_path = w_leaf.clone();
+        facts.trainable[0].param_path = w_leaf.clone();
+        facts.trainable[0].update_path = w_leaf.clone();
         facts.trainable.push(DeviceTrainableParam {
-            leaf_path: m_leaf.clone(),
+            param_path: m_leaf.clone(),
+            update_path: m_leaf.clone(),
             ..facts.trainable[0].clone()
         });
         assert!(matches!(
@@ -196,7 +204,8 @@ fn record_carried_fold() {
         ));
 
         let mut facts = training_facts();
-        facts.trainable[0].leaf_path = w_leaf.clone();
+        facts.trainable[0].param_path = w_leaf.clone();
+        facts.trainable[0].update_path = w_leaf.clone();
         facts.trainable.push(DeviceTrainableParam {
             update_output: 1,
             ..facts.trainable[0].clone()
@@ -220,7 +229,8 @@ fn record_carried_fold() {
             let mut facts = training_facts();
             facts.trainable[0].step_function = function;
             facts.trainable[0].param_position = position;
-            facts.trainable[0].leaf_path = w_leaf.clone();
+            facts.trainable[0].param_path = w_leaf.clone();
+            facts.trainable[0].update_path = w_leaf.clone();
             assert!(matches!(
                 build(&facts),
                 Err(super::super::DeviceProgramBuildError::UnsupportedTrainingLeaf {
@@ -251,7 +261,8 @@ fn record_carried_fold() {
         // buffer is allocated, with the same named endpoint as an unresolved one-label leaf.
         let mut facts = training_facts();
         facts.gradients.push(DeviceGradientLink {
-            leaf_path: TrainingLeafPath(vec![Symbol(0), Symbol(1)]),
+            producer_path: TrainingLeafPath(vec![Symbol(0), Symbol(1)]),
+            consumer_path: TrainingLeafPath(vec![Symbol(0), Symbol(1)]),
             gradient_slot: 0,
             ..facts.gradients[0].clone()
         });

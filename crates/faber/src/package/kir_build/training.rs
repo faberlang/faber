@@ -23,6 +23,7 @@ use super::training_provenance::{FlowTrace, Origin, Origins, tuple_flow};
 use radix::module::diagnostics::Diagnostic;
 use radix::module::hir::DefId;
 use radix::module::lexer::Interner;
+use radix_kir_lower::device_program::TrainingLeafPath;
 use radix_mir::names::MirNames;
 use radix_mir::{
     MirCallee, MirConstant, MirFunction, MirFunctionId, MirKernelShaderStage, MirLocalId,
@@ -30,87 +31,13 @@ use radix_mir::{
     MirValueKind, ValidatedMir,
 };
 use radix_types::Type;
+
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Identity connecting a pre-update entry local to a step input and updated tuple output.
-///
-/// Recognition requires the entry local both to be selected by a device-resident backward
-/// companion and to be rebound from a step result while also being passed into a step call.
-/// Names and equal shapes do not establish this identity. `program` translates these positions
-/// into persistent input/output aliases for the device-program constructor; this row itself
-/// neither allocates storage nor proves arbitrary control-flow data dependence.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TrainableParam {
-    /// The training-step MIR function that updates this parameter.
-    pub(crate) step_function: MirFunctionId,
-    /// Zero-based position in the step signature, preserving the original call-argument index.
-    /// Nonlocal arguments are ignored for identity matching, not removed from positional indexing.
-    /// Conversion overflow uses `u32::MAX`.
-    pub(crate) param_position: u32,
-    /// Zero-based result-tuple slot carrying the updated parameter. The constructor uses this
-    /// position to alias an output to persistent input storage; this row does not create the alias.
-    pub(crate) update_output: u32,
-    /// Pre-update local in the entry function, not a package-wide definition or source identity.
-    pub(crate) entry_local: MirLocalId,
-}
-
-/// Recognized training identities and gradient edges.
-///
-/// Produced from one validated package and its companion map. A successful row set has at least
-/// one trainable identity and passes the limited step-write check. It does not prove
-/// that every gradient edge was found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TrainingPlanFacts {
-    /// Nonempty identities sorted by step-function ID and parameter position; exact adjacent
-    /// duplicates are removed. All entry locals belong to the selected entry function.
-    pub(crate) trainable: Vec<TrainableParam>,
-    /// The gradient-flow links: which companion result-tuple slot carries
-    /// each trainable param's gradient and which `train_step` input position
-    /// consumes it (the backward-to-step data flow). Sorted by step function and input position;
-    /// may be empty or incomplete when the restricted tuple/local trace finds no connection.
-    pub(crate) gradients: Vec<GradientLink>,
-    /// Per-step source inputs: plain step-call args that are neither trainable parameters,
-    /// gradient consumers, nor locals rebound from a step result. Sorted by step function and
-    /// argument position, adjacent duplicates removed. May be empty: a pure-parameter loop
-    /// stays legal.
-    pub(crate) sources: Vec<StepSource>,
-}
-
-/// One per-step source input of the training step: a plain entry local the entry loop
-/// re-supplies to its step call each iteration (each carried fold element).
-///
-/// Recognition is deliberately conservative: any unselected, non-gradient, non-rebound
-/// plain-local step arg is a source, so a loop-invariant local is re-uploaded per step.
-/// Invariance pruning is later optimization, not part of this recognition.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StepSource {
-    /// Package-local step function consuming the source.
-    pub(crate) step_function: MirFunctionId,
-    /// Zero-based position in the step call's original argument list; nonlocal operands retain
-    /// their positions. Overflow is `u32::MAX`.
-    pub(crate) source_position: u32,
-    /// Entry local holding the current source element, not a package-wide definition.
-    pub(crate) entry_local: MirLocalId,
-}
-
-/// Recognized data-flow edge from a backward companion's gradient tuple slot to a step input.
-///
-/// The slot comes from companion selected-input metadata; the consumer is found by matching the
-/// entry local holding that tuple extraction. IDs belong to the same package as the training
-/// facts. The device constructor uses these rows to connect buffers rather than guessing by name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GradientLink {
-    /// The training-step MIR function consuming the gradient.
-    pub(crate) step_function: MirFunctionId,
-    /// Zero-based position in the step call's original argument list; nonlocal operands retain
-    /// their positions. Overflow is `u32::MAX`.
-    pub(crate) gradient_position: u32,
-    /// Package-local definition identity of the companion producing the gradient.
-    pub(crate) companion: DefId,
-    /// Zero-based companion result-tuple slot carrying this gradient, copied from selected-input
-    /// metadata rather than inferred from the gradient's name or shape.
-    pub(crate) gradient_slot: u32,
-}
+use radix_kir_lower::device_program::training_facts::record_carried_training;
+pub(crate) use radix_kir_lower::device_program::training_facts::{
+    GradientLink, RecordSelection, StepSource, TrainableParam, TrainingPlanFacts, admit_training,
+};
 
 /// Find the package entry according to `MirNames`, or return `None` if none is selected.
 ///
@@ -299,7 +226,9 @@ struct StepCall {
 /// # Errors
 /// Returns device descriptor diagnostics if a recognized identity's function/parameter/update
 /// slot is missing or untraceable, its first recognized update does not read the pre-update local
-/// directly or through one temp producer, or if its gradient edge is ambiguous.
+/// directly or through one temp producer, or if its gradient edge is ambiguous. An entry
+/// holding both an admitted record selection and a tensor identity is refused by name rather
+/// than admitting either alone.
 /// Unsupported calls that never become identities do not themselves cause an error.
 pub(crate) fn training_plan_facts(
     validated: &ValidatedMir<'_>,
@@ -316,6 +245,27 @@ pub(crate) fn training_plan_facts(
     let Some(entry) = entry_function(validated, interner) else {
         return Ok(None);
     };
+    let record = record_carried_training(entry, validated, interner, companions);
+    // The tuple route runs even after a record admission: its selected tensor locals are
+    // distinct training identities in the same entry, and admitting the record alone would
+    // select a repeating program that silently drops their parameter and gradient links.
+    admit_training(
+        record.map_err(RecordSelection::diagnostic),
+        tuple_training(entry, program, companions, validated),
+    )
+}
+
+/// Recognize whole-tensor training identities bound for a `RepeatingStep` device program.
+///
+/// # Errors
+/// Returns device descriptor diagnostics for an identity whose tuple provenance, call
+/// destination, or gradient edge is ambiguous, or whose update does not read its parameter.
+fn tuple_training(
+    entry: &MirFunction,
+    program: &radix::module::mir::MirProgram,
+    companions: &radix_mir::device::MirCompanionMap,
+    validated: &ValidatedMir<'_>,
+) -> Result<Option<TrainingPlanFacts>, Vec<Diagnostic>> {
     // Companion selection supplies gradient-to-primal identity. Equal names or shapes would
     // conflate distinct parameters, so only these selected locals can become persistent inputs.
     let flow = tuple_flow(entry);
@@ -324,12 +274,6 @@ pub(crate) fn training_plan_facts(
         return Ok(None);
     }
 
-    // A record gradient slot is one result field carrying a record aggregate, not a buffer. The
-    // device constructor allocates one buffer per selected input leaf and has no record ABI, so a
-    // recognized training identity whose companion selects a record parameter is refused by name
-    // rather than linked at a slot position the constructor would misread. Tensor-carrying records
-    // run on the host and CPU routes only.
-    refuse_record_gradient_slots(companions, validated, &companion_calls.selected_calls)?;
     if companion_calls.selected_locals.is_empty() {
         return Ok(None);
     }
@@ -421,6 +365,11 @@ pub(crate) fn training_plan_facts(
                 param_position: u32::try_from(*position).unwrap_or(u32::MAX),
                 update_output,
                 entry_local: *entry_local,
+                carried_path: TrainingLeafPath::default(),
+                param_path: TrainingLeafPath::default(),
+                update_path: TrainingLeafPath::default(),
+                selected_by: None,
+                companion_input: None,
             });
         }
     }
@@ -532,41 +481,10 @@ pub(crate) fn training_plan_facts(
         trainable,
         gradients,
         sources,
+        range: None,
+        traces: Vec::new(),
+        record_selections: Vec::new(),
     }))
-}
-
-/// Refuse a called device-resident companion whose selected input is a record parameter.
-///
-/// `training_record_gradient_slot_not_yet` is the named refusal: the companion result slot is a
-/// record aggregate with no device buffer, and the constructor links one buffer per selected
-/// leaf only. Aliases and one access marker are peeled, matching the companion ABI's slot
-/// classification. Reads `types` and `companions`; emits no other effect.
-///
-/// # Errors
-/// Returns one device diagnostic for the first record slot, in companion/input order.
-fn refuse_record_gradient_slots(
-    companions: &radix_mir::device::MirCompanionMap,
-    validated: &ValidatedMir<'_>,
-    selected_calls: &BTreeSet<u32>,
-) -> Result<(), Vec<Diagnostic>> {
-    let types = validated.validation().types.as_table();
-    for companion in companions.iter().filter(|companion| {
-        companion.device_resident && selected_calls.contains(&companion.companion.0)
-    }) {
-        for selected in &companion.selected_inputs {
-            let (_, payload) = types.peel_access_marker(selected.ty);
-            if matches!(types.get(payload), Type::Record(_)) {
-                return Err(vec![Diagnostic::from_id_bridged_with_message(
-                    radix::module::diagnostics::DiagnosticId::TrainingRecordGradientSlotNotYet,
-                    format!(
-                        "device program record gradient slot: companion DefId({}) selects primal parameter DefId({}) whose gradient slot is a record aggregate; the device constructor allocates one buffer per tensor leaf and has no record gradient ABI yet, so run this training shape on the host or CPU route",
-                        companion.companion.0, selected.param.0
-                    ),
-                )]);
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Collect package-local, non-compute, non-companion calls with nonempty tuple returns.
@@ -810,6 +728,8 @@ fn gradient_links(
                 gradient_position: u32::try_from(position).unwrap_or(u32::MAX),
                 companion: DefId(companion),
                 gradient_slot,
+                producer_path: TrainingLeafPath::default(),
+                consumer_path: TrainingLeafPath::default(),
             });
         }
     }

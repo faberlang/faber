@@ -367,6 +367,7 @@ impl<'a> LoweringContextCollector<'a> {
                 interner: radix_mir::MirInterner::Borrowed(unit.interner),
                 functions: FxHashMap::default(),
                 grid_reduce_helper_indexes: FxHashMap::default(),
+                carried_ranges: Vec::new(),
                 method_defs: FxHashSet::default(),
                 contract_method_defs: FxHashSet::default(),
                 external_function_identities: FxHashMap::default(),

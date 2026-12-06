@@ -113,6 +113,7 @@ fn detached_fields_are_send(context: &MirValidationContext<'static>, program: &M
         contract_method_defs,
         external_function_identities,
         package_product,
+        carried_ranges,
         struct_fields,
         struct_field_order,
         variant_field_order,
@@ -145,6 +146,7 @@ fn detached_fields_are_send(context: &MirValidationContext<'static>, program: &M
     assert_send(contract_method_defs);
     assert_send(external_function_identities);
     assert_send(package_product);
+    assert_send(carried_ranges);
     assert_send(struct_fields);
     assert_send(struct_field_order);
     assert_send(variant_field_order);

@@ -3081,16 +3081,20 @@ fn training_facts() -> DeviceTrainingFacts {
             step_function: MirFunctionId(STEP_FN),
             param_position: 0,
             update_output: 0,
-            leaf_path: TrainingLeafPath::default(),
+            param_path: TrainingLeafPath::default(),
+            update_path: TrainingLeafPath::default(),
+            selected_by: None,
+            companion_input: None,
         }],
         gradients: vec![DeviceGradientLink {
             step_function: MirFunctionId(STEP_FN),
             gradient_position: 1,
             companion: COMPANION_DEF,
             gradient_slot: 1,
-            leaf_path: TrainingLeafPath::default(),
+            producer_path: TrainingLeafPath::default(),
+            consumer_path: TrainingLeafPath::default(),
         }],
-        sources: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -5929,3 +5933,6 @@ mod permute_product_test;
 
 #[path = "constructor_rk_loop_test.rs"]
 mod constructor_rk_loop_test;
+
+#[path = "constructor_record_training_test.rs"]
+mod record_training_tests;

@@ -714,6 +714,7 @@ pub fn lower_analyzed_unit(
         carried_seeds: FxHashMap::default(),
         closure_environments: Vec::new(),
         device_function_metadata: MirDeviceFunctionMetadataMap::default(),
+        carried_ranges: Vec::new(),
         kernel_eligibility_rejections: Vec::new(),
         grid_reduction_launch_bodies: Vec::new(),
         pending_tensor_limes: Arc::new(Mutex::new(Vec::new())),
@@ -751,6 +752,7 @@ pub fn lower_analyzed_unit(
         let closure_environments = std::mem::take(&mut lowerer.closure_environments);
         let mut device_function_metadata = std::mem::take(&mut lowerer.device_function_metadata);
         let mut kernel_eligibility_rejections = std::mem::take(&mut lowerer.kernel_eligibility_rejections);
+        let carried_ranges = std::mem::take(&mut lowerer.carried_ranges);
         let lowering_interner = interner.clone();
         drop(lowerer);
         let mut program = MirProgram { functions };
@@ -815,8 +817,15 @@ pub fn lower_analyzed_unit(
         attach_backend_refusals(unit, &program, &mut device_function_metadata);
         // The display tokens the file holding the unit prints through: its own locale pack's words.
         let display_tokens = unit.display_tokens.clone();
-        let (validated, imported_device_routes, tensor_edge_policy_providers) =
-            build_lowering_validation(unit, program, types, &interner, &display_tokens, &closure_environments)?;
+        let (validated, imported_device_routes, tensor_edge_policy_providers) = build_lowering_validation(
+            unit,
+            program,
+            types,
+            &interner,
+            &display_tokens,
+            &closure_environments,
+            carried_ranges,
+        )?;
         Ok(LoweredMirUnit {
             interner: lowering_interner,
             monomorphizations,
@@ -1142,6 +1151,7 @@ fn build_lowering_validation<'a>(
     interner: &Interner,
     display_tokens: &radix_runtime_contract::display_tokens::DisplayTokens,
     closure_environments: &[MirClosureEnvironment],
+    carried_ranges: Vec<radix_mir::validate::MirCarriedRange>,
 ) -> Result<LoweringValidation<'a>, Vec<MirError>> {
     let mut maps = LoweringContextMaps::collect(unit);
     // Specialized applied parameters retain their arguments, while field declarations remain
@@ -1164,6 +1174,7 @@ fn build_lowering_validation<'a>(
     // walk.
     let imported_device_routes = maps.take_imported_device_routes();
     let mut validation = maps.validation;
+    validation.carried_ranges = carried_ranges;
     align_function_signatures_with_mir_params(&mut validation, &program.functions);
     record_function_display_tokens(&mut validation, &program, &types, interner, display_tokens);
     validation.layouts = MirLayoutTable::from_types(&types);
@@ -1901,6 +1912,7 @@ struct MirLowerer<'a> {
     errors: Vec<MirError>,
     functions: Vec<MirFunction>,
     carried_seeds: FxHashMap<DefId, FxHashMap<MirFunctionId, FxHashSet<MirValueId>>>,
+    carried_ranges: Vec<radix_mir::validate::MirCarriedRange>,
     closure_environments: Vec<MirClosureEnvironment>,
     device_function_metadata: MirDeviceFunctionMetadataMap,
     kernel_eligibility_rejections: Vec<KernelEligibilityRejection>,
@@ -3001,6 +3013,7 @@ impl<'a> MirLowerer<'a> {
                     builder.terminate_open_current(MirTerminatorKind::Return(None), entry.span);
                 }
             }
+            self.carried_ranges = std::mem::take(&mut builder.scopes.carried_ranges);
             let blocks = builder.finish_blocks();
             let synthetics = builder.take_synthetic_functions();
             let closure_environments = builder.take_closure_environments();
@@ -3258,6 +3271,7 @@ struct CarriedReduceContext {
     innermost_loop_ids: Vec<HirId>,
     /// Whether any `ReduceStop` actually jumped to `exit_block`.
     stop_used: bool,
+    range: Option<radix_mir::validate::MirCarriedRange>,
 }
 
 /// Exact temporaries for one reduction bucket; no per-operation store policy applies. A valued

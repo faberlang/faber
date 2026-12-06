@@ -35,14 +35,19 @@
 //!   geometry is carried on [`KernelUnit`]. Consumers still apply their own capability checks.
 
 mod constructor;
+mod constructor_record;
 mod error;
 mod helpers;
 mod host_wiring;
 /// Runtime-shape geometry and companion entry naming for supported kernel plans.
 pub mod launch_geometry;
+/// Projection-sensitive aggregate value tracing for training adapters.
+pub mod leaf_trace;
 mod loop_carry;
 mod program;
 mod registry;
+/// Typed package training facts, including carried-record recognition.
+pub mod training_facts;
 mod types;
 
 /// Typed MIR materialization and the metadata supplied to its construction boundary.

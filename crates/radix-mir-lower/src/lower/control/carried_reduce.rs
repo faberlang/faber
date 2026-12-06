@@ -131,6 +131,7 @@ impl FunctionBuilder<'_> {
             entry_resource_depth,
             innermost_loop_ids,
             stop_used: false,
+            range: None,
         });
         let nest_result = self.lower_expr_value(nest);
         let context = self.scopes.carried_reduces.pop();
@@ -143,6 +144,9 @@ impl FunctionBuilder<'_> {
             return None;
         };
 
+        if let Some(range) = context.range {
+            self.scopes.carried_ranges.push(range);
+        }
         let normal_reaches = self.terminate_open_current(MirTerminatorKind::Goto(exit_block), span);
         if normal_reaches || context.stop_used {
             self.switch_to(exit_block);
@@ -187,6 +191,16 @@ impl FunctionBuilder<'_> {
         }
         if !self.current_is_open() {
             return;
+        }
+        if let Some(block) = self.storage.frontier.current()
+            && let Some(range) = self
+                .scopes
+                .carried_reduces
+                .last_mut()
+                .and_then(|frame| frame.range.as_mut())
+            && range.latch == perge_target
+        {
+            range.replacements.push(block);
         }
         self.emit_inner_resource_scope_releases(loop_ctx.resource_depth, span);
         self.emit_device_exits_to(loop_index + 1, span);

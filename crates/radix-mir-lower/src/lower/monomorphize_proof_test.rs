@@ -548,6 +548,7 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
         functions: vec![helper, template.clone()],
         closure_environments: vec![],
         device_function_metadata: Default::default(),
+        carried_ranges: Vec::new(),
         carried_seeds: Default::default(),
         kernel_eligibility_rejections: vec![],
         grid_reduction_launch_bodies: vec![],

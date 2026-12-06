@@ -968,3 +968,7 @@ mod release_smoke_consumer_test;
 #[cfg(all(test, feature = "mir-clif"))]
 #[path = "deque_link_test.rs"]
 mod deque_link_tests;
+
+#[cfg(test)]
+#[path = "record_carried_training_test.rs"]
+mod record_carried_training_tests;

@@ -210,6 +210,27 @@ impl FunctionBuilder<'_> {
             range.span,
         );
 
+        if range.extras.is_empty()
+            && let Some(hir_id) = range.hir_id
+            && let Some(frame) = self.scopes.carried_reduces.last_mut()
+            && frame.innermost_loop_ids.as_slice() == [hir_id]
+            && self.scopes.breakables.len() == frame.entry_breakables_len
+        {
+            frame.range = Some(radix_mir::validate::MirCarriedRange {
+                entry: self.signature.parent_function_id,
+                state: frame.state_local,
+                start: index,
+                bound: end_local,
+                stride: step_local,
+                inclusive: matches!(range.kind, HirRangeKind::Inclusive),
+                counter: index,
+                body: body_id,
+                latch: increment_id,
+                exit: frame.exit_block,
+                replacements: Vec::new(),
+            });
+        }
+
         let (lowered_body, _) = self.with_breakable(Some(increment_id), after_id, range.hir_id, |builder| {
             builder.switch_to(body_id);
             builder.with_first_reduction_element(index, |builder| match (binder, range.body) {
@@ -730,6 +751,28 @@ impl FunctionBuilder<'_> {
             bivalens,
             span,
         );
+
+        // Only a single authored range belonging to this carried fold is a
+        // training range. In particular, a `from` loop's hidden index is not one.
+        if axes.len() == 1
+            && let Some(frame) = self.scopes.carried_reduces.last_mut()
+            && frame.innermost_loop_ids.as_slice() == [hir_id]
+            && self.scopes.breakables.len() == frame.entry_breakables_len
+        {
+            frame.range = Some(radix_mir::validate::MirCarriedRange {
+                entry: self.signature.parent_function_id,
+                state: frame.state_local,
+                start: range_axis.start,
+                bound: range_axis.bound,
+                stride: range_axis.step,
+                inclusive: matches!(range_axis.kind, HirRangeKind::Inclusive),
+                counter: range_axis.index,
+                body: then_target,
+                latch: increment_id,
+                exit: frame.exit_block,
+                replacements: Vec::new(),
+            });
+        }
 
         self.switch_to(then_target);
         self.copy_range_binder(range_axis.binder, range_axis.index, numerus, span);

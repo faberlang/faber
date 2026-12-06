@@ -357,6 +357,7 @@ impl<Fold, Capture> ReturnTarget<Fold, Capture> {
 pub(super) struct ControlScopeState {
     pub(super) breakables: Vec<BreakableContext>,
     pub(super) carried_reduces: Vec<CarriedReduceContext>,
+    pub(super) carried_ranges: Vec<radix_mir::validate::MirCarriedRange>,
     pub(super) handlers: Vec<HandlerContext>,
     pub(super) traps: Vec<TrapContext>,
     capture_depth: usize,

@@ -1522,6 +1522,7 @@ name = "radix-kir-lower"
 version = "0.84.0"
 dependencies = [
  "handroll",
+ "radix-diagnostics",
  "radix-hir",
  "radix-kir",
  "radix-lexer",

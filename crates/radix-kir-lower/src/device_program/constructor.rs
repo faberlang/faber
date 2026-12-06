@@ -23,7 +23,9 @@
 //! remain unchanged and construction performs no file or process I/O. Host partitioning consumes the scheduling view; `crate::device_program::launch_geometry` resolves call-site
 //! geometry, and target consumers remain responsible for emission and execution.
 
+use super::constructor_record::{InputEndpoint, OutputEndpoint, RecordEmission, structural_result};
 use super::host_wiring::{HostWiring, Slot, SlotKey, collect_host_wiring};
+use super::training_facts::RecordSelection;
 use super::{
     Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, CycleCallSite,
     DependencyCycleWitness, DeviceProgram, DeviceProgramError, DeviceProgramLifetime,
@@ -129,6 +131,8 @@ pub enum DeviceProgramBuildError {
         /// The kind of endpoint that cannot be resolved.
         endpoint: &'static str,
     },
+    /// A selected record slot has no complete device resource mapping.
+    UnresolvedRecordSelection { selection: RecordSelection },
     /// A multi-recipe body could not be decomposed at recipe boundaries.
     Decomposition {
         /// The offending MIR function.
@@ -180,6 +184,14 @@ pub enum DeviceProgramBuildError {
     Program(DeviceProgramError),
 }
 
+impl DeviceProgramBuildError {
+    fn for_record(self, selection: Option<RecordSelection>) -> Self {
+        selection.map_or(self, |selection| Self::UnresolvedRecordSelection {
+            selection,
+        })
+    }
+}
+
 impl fmt::Display for DeviceProgramBuildError {
     /// Render construction context without emitting a diagnostic or exposing partial output.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -217,6 +229,11 @@ impl fmt::Display for DeviceProgramBuildError {
                 f,
                 "training step {} has conflicting links for {endpoint} {position}",
                 function.0
+            ),
+            Self::UnresolvedRecordSelection { selection } => write!(
+                f,
+                "companion DefId({}) record gradient slot {} lacks a complete device leaf mapping",
+                selection.companion.0, selection.slot,
             ),
             Self::UnsupportedTrainingLeaf { function, endpoint } => write!(
                 f,
@@ -504,6 +521,19 @@ pub struct DeviceTrainingFacts {
     /// input. Unresolved parameter positions are skipped by the translator, not reported. These
     /// rows do not select functions, do not join the persistent buffers, and take no update alias.
     pub sources: Vec<DeviceStepSource>,
+    /// The original MIR range setup determines the count of a carried fold.
+    pub range: Option<radix_mir::validate::MirCarriedRange>,
+    /// Bounded history is state, not a source binding or an observation request.
+    pub traces: Vec<DeviceCarriedTrace>,
+    /// Record selections requiring strict resolution of every linked leaf.
+    pub record_selections: Vec<RecordSelection>,
+}
+
+/// A bounded history leaf in the incoming and replacement state of a range fold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceCarriedTrace {
+    pub state: MirLocalId,
+    pub path: TrainingLeafPath,
 }
 
 /// A per-step source input of the optimizer-step function: a parameter whose value the entry
@@ -542,7 +572,13 @@ pub struct DeviceTrainableParam {
     /// path is the ordinary whole-tensor parameter. A one-label leaf resolves against the
     /// flattened field resources of the parameter and its update output; deeper paths and
     /// unresolved leaves are refused by name.
-    pub leaf_path: TrainingLeafPath,
+    pub param_path: TrainingLeafPath,
+    /// Field path within the original update result slot.
+    pub update_path: TrainingLeafPath,
+    /// Record selection requiring this update, if any.
+    pub selected_by: Option<RecordSelection>,
+    /// Original parameter position and field path on the companion reading this leaf.
+    pub companion_input: Option<(u32, TrainingLeafPath)>,
 }
 
 /// An explicit device-to-device gradient edge from a companion result to an optimizer input.
@@ -564,7 +600,9 @@ pub struct DeviceGradientLink {
     /// an empty path is the ordinary whole-tensor gradient. A one-label leaf resolves against
     /// the flattened field resource of the step input and its registered producer buffer;
     /// deeper paths and unresolved leaves are refused by name.
-    pub leaf_path: TrainingLeafPath,
+    pub producer_path: TrainingLeafPath,
+    /// Field path within the original consuming parameter.
+    pub consumer_path: TrainingLeafPath,
 }
 
 /// The direct function a call edge names, when it names one: a `Function`
@@ -909,9 +947,13 @@ pub fn build_device_program_with_emissions(
             let key = (
                 link.step_function,
                 link.gradient_position,
-                link.leaf_path.clone(),
+                link.consumer_path.clone(),
             );
-            let producer = (link.companion, link.gradient_slot, link.leaf_path.clone());
+            let producer = (
+                link.companion,
+                link.gradient_slot,
+                link.producer_path.clone(),
+            );
             if consumers
                 .insert(key.clone(), producer.clone())
                 .is_some_and(|old| old != producer)
@@ -925,20 +967,36 @@ pub fn build_device_program_with_emissions(
         }
         let mut parameters = BTreeMap::new();
         let mut updates = BTreeMap::new();
+        let mut reads = BTreeMap::new();
         for param in &training.trainable {
             let input = (
                 param.step_function,
                 param.param_position,
-                param.leaf_path.clone(),
+                param.param_path.clone(),
             );
             let output = (
                 param.step_function,
                 param.update_output,
-                param.leaf_path.clone(),
+                param.update_path.clone(),
             );
+            if let Some(selection) = param.selected_by
+                && let Some((position, path)) = &param.companion_input
+                && reads
+                    .insert(
+                        (selection.companion.0, *position, path.clone()),
+                        input.clone(),
+                    )
+                    .is_some_and(|old| old != input)
+            {
+                return Err(DeviceProgramBuildError::AmbiguousTrainingLink {
+                    function: input.0,
+                    position: *position,
+                    endpoint: "persistent input",
+                });
+            }
             if parameters
-                .insert(input.clone(), param.update_output)
-                .is_some_and(|old| old != param.update_output)
+                .insert(input.clone(), output.clone())
+                .is_some_and(|old| old != output)
             {
                 return Err(DeviceProgramBuildError::AmbiguousTrainingLink {
                     function: input.0,
@@ -947,8 +1005,8 @@ pub fn build_device_program_with_emissions(
                 });
             }
             if updates
-                .insert(output.clone(), param.param_position)
-                .is_some_and(|old| old != param.param_position)
+                .insert(output.clone(), input.clone())
+                .is_some_and(|old| old != input)
             {
                 return Err(DeviceProgramBuildError::AmbiguousTrainingLink {
                     function: output.0,
@@ -966,7 +1024,7 @@ pub fn build_device_program_with_emissions(
         if let Some(link) = training
             .gradients
             .iter()
-            .find(|link| link.leaf_path.0.len() > 1)
+            .find(|link| link.consumer_path.0.len() > 1 || link.producer_path.0.len() > 1)
         {
             return Err(DeviceProgramBuildError::UnsupportedTrainingLeaf {
                 function: link.step_function,
@@ -976,7 +1034,7 @@ pub fn build_device_program_with_emissions(
         if let Some(param) = training
             .trainable
             .iter()
-            .find(|param| param.leaf_path.0.len() > 1)
+            .find(|param| param.param_path.0.len() > 1 || param.update_path.0.len() > 1)
         {
             return Err(DeviceProgramBuildError::UnsupportedTrainingLeaf {
                 function: param.step_function,
@@ -997,7 +1055,7 @@ pub fn build_device_program_with_emissions(
     let program = validated.program();
     if let Some(training) = training {
         for param in &training.trainable {
-            if !param.leaf_path.0.is_empty()
+            if (!param.param_path.0.is_empty() || !param.update_path.0.is_empty())
                 && !program.functions.iter().any(|function| {
                     function.id == param.step_function
                         && function.params.get(param.param_position as usize).is_some()
@@ -1062,12 +1120,21 @@ pub fn build_device_program_with_emissions(
         .map_err(DeviceProgramBuildError::ShapeFold)?;
     let folded_program = folded.program();
 
+    let record_step = |id| {
+        training.is_some_and(|facts| {
+            facts
+                .trainable
+                .iter()
+                .any(|row| row.step_function == id && row.selected_by.is_some())
+        })
+    };
     let mut ordered_ids: Vec<MirFunctionId> = folded_program
         .functions
         .iter()
         .filter(|function| {
             function.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute)
                 && selected_ids.contains(&function.id)
+                && !record_step(function.id)
         })
         .map(|function| function.id)
         .collect();
@@ -1111,8 +1178,10 @@ pub fn build_device_program_with_emissions(
     // (step function, param local, selected leaf path) → update output slot for the
     // trainable params of the training loop — resolved once from the folded program so
     // the per-slot aliasing can key on locals and leaves.
-    let mut param_updates: BTreeMap<(MirFunctionId, MirLocalId, TrainingLeafPath), u32> =
-        BTreeMap::new();
+    let mut param_updates: BTreeMap<
+        (MirFunctionId, MirLocalId, TrainingLeafPath),
+        (u32, TrainingLeafPath),
+    > = BTreeMap::new();
     if let Some(training) = training {
         for param in &training.trainable {
             if let Some(function) = folded_program
@@ -1125,8 +1194,8 @@ pub fn build_device_program_with_emissions(
                     .map(|param| param.local)
             {
                 param_updates.insert(
-                    (param.step_function, param_local, param.leaf_path.clone()),
-                    param.update_output,
+                    (param.step_function, param_local, param.param_path.clone()),
+                    (param.update_output, param.update_path.clone()),
                 );
             }
         }
@@ -1183,7 +1252,7 @@ pub fn build_device_program_with_emissions(
     // that position; no scalar-shape or buffer-name heuristic identifies it. No matching
     // build or slot leaves the per-step observation absent.
     let per_step_observation: Option<BufferId> = training
-        .is_some()
+        .is_some_and(|facts| facts.range.is_none())
         .then(|| {
             builder
                 .builds
@@ -1215,7 +1284,11 @@ pub fn build_device_program_with_emissions(
                 .filter_map(|link| {
                     builder
                         .gradient_buffers
-                        .get(&(link.companion.0, link.gradient_slot, link.leaf_path.clone()))
+                        .get(&(
+                            link.companion.0,
+                            link.gradient_slot,
+                            link.producer_path.clone(),
+                        ))
                         .copied()
                 })
                 .collect()
@@ -1401,6 +1474,8 @@ pub fn build_device_program_with_emissions(
 // Per-kernel construction (whole-function path + decomposition fallback)
 // ---------------------------------------------------------------------------
 
+type ParameterEndpoint = (MirFunctionId, MirLocalId, TrainingLeafPath);
+
 /// Construction state shared across all selected functions, not reset between decompositions.
 /// This persistence lets later training consumers find already-registered gradient producers and
 /// lets source-local, name-policy, and host-storage joins reuse buffers from earlier builds.
@@ -1417,9 +1492,15 @@ struct KernelBuilder<'a> {
     /// `(function, local, leaf path)` origins that persist across repeating steps; the leaf
     /// path names the selected record leaf (empty for a whole-tensor parameter).
     persistent_locals: BTreeSet<(MirFunctionId, MirLocalId, TrainingLeafPath)>,
+    projected_inputs: BTreeMap<MirLocalId, InputEndpoint>,
+    persistent_readers: BTreeMap<ParameterEndpoint, ParameterEndpoint>,
+    persistent_bindings: BTreeMap<ParameterEndpoint, BufferId>,
+    projected_outputs: BTreeMap<MirLocalId, OutputEndpoint>,
+    record_slots: BTreeMap<(u32, u32), RecordSelection>,
+    record_parameters: BTreeMap<(MirFunctionId, MirLocalId, TrainingLeafPath), RecordSelection>,
     /// `(step function, parameter local, leaf path)` to full-result update slot.
     /// Lookup of the local has already discarded unresolved caller positions.
-    param_updates: BTreeMap<(MirFunctionId, MirLocalId, TrainingLeafPath), u32>,
+    param_updates: BTreeMap<(MirFunctionId, MirLocalId, TrainingLeafPath), (u32, TrainingLeafPath)>,
     /// (step function, param position, leaf path) → (companion `DefId`, gradient slot, leaf
     /// path) for the gradient-flow links.
     gradient_links: BTreeMap<(MirFunctionId, u32, TrainingLeafPath), (u32, u32, TrainingLeafPath)>,
@@ -1486,10 +1567,16 @@ impl<'a> KernelBuilder<'a> {
         validation: &'a radix_mir::MirValidationContext<'a>,
         companions: &MirCompanionMap,
         training: Option<&DeviceTrainingFacts>,
-        param_updates: BTreeMap<(MirFunctionId, MirLocalId, TrainingLeafPath), u32>,
+        param_updates: BTreeMap<
+            (MirFunctionId, MirLocalId, TrainingLeafPath),
+            (u32, TrainingLeafPath),
+        >,
         wiring: HostWiring,
     ) -> Self {
         let mut gradient_links = BTreeMap::new();
+        let mut record_slots = BTreeMap::new();
+        let mut record_parameters = BTreeMap::new();
+        let mut persistent_readers = BTreeMap::new();
         let persistent_locals = training
             .map(|facts| facts.persistent_buffers.clone())
             .unwrap_or_default();
@@ -1503,11 +1590,24 @@ impl<'a> KernelBuilder<'a> {
             })
             .unwrap_or_default();
         if let Some(training) = training {
+            record_slots.extend(
+                training
+                    .record_selections
+                    .iter()
+                    .map(|row| ((row.companion.0, row.slot), *row)),
+            );
             for link in &training.gradients {
-                let leaf = link.leaf_path.clone();
                 gradient_links.insert(
-                    (link.step_function, link.gradient_position, leaf.clone()),
-                    (link.companion.0, link.gradient_slot, leaf),
+                    (
+                        link.step_function,
+                        link.gradient_position,
+                        link.consumer_path.clone(),
+                    ),
+                    (
+                        link.companion.0,
+                        link.gradient_slot,
+                        link.producer_path.clone(),
+                    ),
                 );
             }
         }
@@ -1518,16 +1618,19 @@ impl<'a> KernelBuilder<'a> {
         let mut expected_persistent_leaves = BTreeSet::new();
         if let Some(training) = training {
             for link in &training.gradients {
-                if !link.leaf_path.0.is_empty() {
+                if !link.consumer_path.0.is_empty() || !link.producer_path.0.is_empty() {
                     expected_gradient_leaves.insert((
                         link.step_function,
                         link.gradient_position,
-                        link.leaf_path.clone(),
+                        link.consumer_path.clone(),
                     ));
                 }
             }
             for param in &training.trainable {
-                if param.leaf_path.0.is_empty() {
+                if param.param_path.0.is_empty()
+                    && param.update_path.0.is_empty()
+                    && param.selected_by.is_none()
+                {
                     continue;
                 }
                 if let Some(local) = program
@@ -1541,10 +1644,29 @@ impl<'a> KernelBuilder<'a> {
                             .map(|p| p.local)
                     })
                 {
+                    if let Some(selection) = param.selected_by {
+                        record_parameters.insert(
+                            (param.step_function, local, param.param_path.clone()),
+                            selection,
+                        );
+                    }
+                    if let Some(selection) = param.selected_by
+                        && let Some((position, path)) = &param.companion_input
+                        && let Some(function) = program
+                            .functions
+                            .iter()
+                            .find(|f| f.source == Some(selection.companion))
+                        && let Some(formal) = function.params.get(*position as usize)
+                    {
+                        let reader = (function.id, formal.local, path.clone());
+                        let param = (param.step_function, local, param.param_path.clone());
+                        persistent_readers.insert(reader.clone(), param.clone());
+                        persistent_readers.insert(param.clone(), param);
+                    }
                     expected_param_leaves.insert((
                         param.step_function,
                         local,
-                        param.leaf_path.clone(),
+                        param.param_path.clone(),
                     ));
                 }
             }
@@ -1571,6 +1693,12 @@ impl<'a> KernelBuilder<'a> {
             device_function_metadata,
             validation,
             persistent_locals,
+            projected_inputs: BTreeMap::new(),
+            persistent_readers,
+            persistent_bindings: BTreeMap::new(),
+            projected_outputs: BTreeMap::new(),
+            record_slots,
+            record_parameters,
             param_updates,
             gradient_links,
             companion_gradient_slots,
@@ -1610,6 +1738,12 @@ impl<'a> KernelBuilder<'a> {
     /// endpoint of the first unresolved leaf.
     fn check_leaf_resolution(&self) -> Result<(), DeviceProgramBuildError> {
         for (function, position, leaf) in &self.expected_gradient_leaves {
+            let selection = self
+                .gradient_links
+                .get(&(*function, *position, leaf.clone()))
+                .and_then(|(companion, slot, _)| {
+                    self.record_slots.get(&(*companion, *slot)).copied()
+                });
             if !self
                 .resolved_gradient_leaves
                 .contains(&(*function, *position, leaf.clone()))
@@ -1617,10 +1751,15 @@ impl<'a> KernelBuilder<'a> {
                 return Err(DeviceProgramBuildError::UnsupportedTrainingLeaf {
                     function: *function,
                     endpoint: "gradient input",
-                });
+                }
+                .for_record(selection));
             }
         }
         for (function, local, leaf) in &self.expected_param_leaves {
+            let selection = self
+                .record_parameters
+                .get(&(*function, *local, leaf.clone()))
+                .copied();
             if !self
                 .resolved_param_leaves
                 .contains(&(*function, *local, leaf.clone()))
@@ -1628,7 +1767,8 @@ impl<'a> KernelBuilder<'a> {
                 return Err(DeviceProgramBuildError::UnsupportedTrainingLeaf {
                     function: *function,
                     endpoint: "parameter input",
-                });
+                }
+                .for_record(selection));
             }
             if !self
                 .resolved_update_leaves
@@ -1637,7 +1777,8 @@ impl<'a> KernelBuilder<'a> {
                 return Err(DeviceProgramBuildError::UnsupportedTrainingLeaf {
                     function: *function,
                     endpoint: "update output",
-                });
+                }
+                .for_record(selection));
             }
         }
         for (function, local, leaf) in &self.expected_persistent_leaves {
@@ -1689,6 +1830,94 @@ impl<'a> KernelBuilder<'a> {
         Ok(())
     }
 
+    fn build_function(
+        &mut self,
+        function: &MirFunction,
+        options: DeviceProgramBuildOptions,
+    ) -> Result<(), DeviceProgramBuildError> {
+        let mut outputs = BTreeSet::new();
+        let types = self.validation.types.as_table();
+        if structural_result(function, types) {
+            if let Some(source) = function.source {
+                outputs.extend(self.gradient_links.values().filter_map(
+                    |(companion, slot, path)| {
+                        (*companion == source.0).then_some((*slot, path.clone()))
+                    },
+                ));
+            }
+            outputs.extend(
+                self.param_updates
+                    .iter()
+                    .filter_map(|((id, _, _), output)| {
+                        (*id == function.id).then_some(output.clone())
+                    }),
+            );
+        }
+        let structural_input = function.params.iter().any(|param| {
+            matches!(
+                types.get(types.peel_access_marker(param.ty.semantic_id()).1),
+                Type::Record(_)
+            )
+        }) && (self
+            .gradient_links
+            .keys()
+            .any(|(id, _, leaf)| *id == function.id && !leaf.0.is_empty())
+            || self
+                .param_updates
+                .keys()
+                .any(|(id, _, leaf)| *id == function.id && !leaf.0.is_empty()));
+        // A record-carried leaf may be replaced by a direct tensor-return call.
+        // Use its real producer even when it has no output tuple or record path.
+        let record_update = self
+            .record_parameters
+            .keys()
+            .any(|(id, _, _)| *id == function.id);
+        if record_update {
+            outputs.extend(
+                self.param_updates
+                    .iter()
+                    .filter_map(|((id, _, _), output)| {
+                        (*id == function.id).then_some(output.clone())
+                    }),
+            );
+        }
+        if outputs.is_empty() && !structural_input {
+            return self.build_emission_function(function, options, self.validation);
+        }
+        let selection = function
+            .source
+            .and_then(|source| {
+                outputs
+                    .iter()
+                    .find_map(|(slot, _)| self.record_slots.get(&(source.0, *slot)).copied())
+            })
+            .or_else(|| {
+                self.record_parameters
+                    .iter()
+                    .find_map(|((id, _, _), selection)| (*id == function.id).then_some(*selection))
+            });
+        let projected = RecordEmission::project(function, types, self.interner, &outputs)
+            .ok_or_else(|| {
+                DeviceProgramBuildError::UnsupportedTrainingLeaf {
+                    function: function.id,
+                    endpoint: "structural record emission",
+                }
+                .for_record(selection)
+            })?;
+        let validation = self.validation.with_types(&projected.types);
+        self.projected_inputs = projected.inputs;
+        self.projected_outputs = projected.outputs;
+        self.subchain_types = Some(projected.types.snapshot());
+        let result = self.build_emission_function(&projected.function, options, &validation);
+        self.projected_inputs.clear();
+        self.projected_outputs.clear();
+        self.subchain_types = None;
+        result.map_err(|error| match error {
+            DeviceProgramBuildError::UnresolvedRecordSelection { .. } => error,
+            _ => error.for_record(selection),
+        })
+    }
+
     /// Build a whole function when its ABI and plan resolve, otherwise try recipe decomposition.
     /// Static recipe loops force decomposition even with a valid whole-function signature. An
     /// elementwise-only body keeps the original ABI order rather than synthetic read order.
@@ -1699,10 +1928,11 @@ impl<'a> KernelBuilder<'a> {
     /// refusals after choosing a whole-function ABI are final, as is a lane-form ABI failure;
     /// other whole-function ABI/recipe failures may be superseded by the fallback. State already
     /// appended on error is not rolled back; the outer constructor discards the builder.
-    fn build_function(
+    fn build_emission_function(
         &mut self,
         function: &MirFunction,
         options: DeviceProgramBuildOptions,
+        validation: &radix_mir::MirValidationContext<'_>,
     ) -> Result<(), DeviceProgramBuildError> {
         let base_entry =
             radix_mir::names::unique_kernel_entry_name(self.program, function, self.interner);
@@ -1710,7 +1940,7 @@ impl<'a> KernelBuilder<'a> {
         // order) distinguish full-result updates from intermediate subchain outputs.
         let return_tuple_locals = tuple_return_locals(function).unwrap_or_default();
         let computed_resident =
-            radix_mir::resident_transpose::resident_transposes(function, self.validation)
+            radix_mir::resident_transpose::resident_transposes(function, validation)
                 .iter()
                 .any(|resident| {
                     !function
@@ -1725,7 +1955,7 @@ impl<'a> KernelBuilder<'a> {
         let whole_signature =
             MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
                 function,
-                self.validation,
+                validation,
                 self.interner,
             )
             .map_err(|error| DeviceProgramBuildError::KernelAbi {
@@ -1755,7 +1985,7 @@ impl<'a> KernelBuilder<'a> {
             && !crate::kernel_decomposition::requires_static_expansion(function)
             // Computed resident sources need a preceding materialization kernel.
             && !computed_resident
-            && let Ok(plan) = if group_region { Ok(None) } else { kernel_plan_for_function(function, signature, self.validation) }
+            && let Ok(plan) = if group_region { Ok(None) } else { kernel_plan_for_function(function, signature, validation) }
             && (options.shared_input_gemv || !matches!(plan, Some(CollectionKernelPlan::SharedInputGemv(_))))
             && !matches!(plan, Some(CollectionKernelPlan::Permute(_) | CollectionKernelPlan::Indexed(_)))
             // A scalar reduction recipe only emits its result, not stores to caller buffers.
@@ -1789,14 +2019,14 @@ impl<'a> KernelBuilder<'a> {
                         // split so the recipe lowers alone.
                         | CollectionKernelPlan::ScatterAdd(_)
                 )
-            ) && self.splits_recipes(function))
+            ) && self.splits_recipes(function, validation))
         {
             let plan = match plan {
                 Some(plan) => plan,
                 None => match (if group_region {
                     Ok(None)
                 } else {
-                    scan_plan(function, signature, self.validation)
+                    scan_plan(function, signature, validation)
                 })
                 .map_err(|detail| DeviceProgramBuildError::KernelAbi {
                     function: function.id,
@@ -1806,7 +2036,7 @@ impl<'a> KernelBuilder<'a> {
                     None => lane_grid_plan(
                         function,
                         signature,
-                        self.validation,
+                        validation,
                         group_region,
                         self.device_function_metadata
                             .get(&function.id)
@@ -1824,7 +2054,7 @@ impl<'a> KernelBuilder<'a> {
                     })?
                     .or_else(|| {
                         (!group_region)
-                            .then(|| single_lane_plan(function, self.validation))
+                            .then(|| single_lane_plan(function, validation))
                             .flatten()
                     })
                     .or_else(|| (!group_region).then_some(CollectionKernelPlan::Elementwise))
@@ -1837,7 +2067,7 @@ impl<'a> KernelBuilder<'a> {
             return self.emit_subchain(
                 function,
                 function,
-                self.validation,
+                validation,
                 signature,
                 plan,
                 base_entry,
@@ -1871,10 +2101,10 @@ impl<'a> KernelBuilder<'a> {
         }
         let decomposition = decompose_kernel_function_split(
             function,
-            self.validation,
+            validation,
             radix_mir::abi::DEFAULT_STORAGE_BUFFER_LIMIT,
             self.resident_transposes,
-            computed_resident || self.splits_recipes(function),
+            computed_resident || self.splits_recipes(function, validation),
         )
         .map_err(|error| DeviceProgramBuildError::Decomposition {
             function: function.id,
@@ -1890,7 +2120,7 @@ impl<'a> KernelBuilder<'a> {
                 Ok(signature) => self.emit_subchain(
                     function,
                     function,
-                    self.validation,
+                    validation,
                     &signature,
                     CollectionKernelPlan::Elementwise,
                     base_entry,
@@ -1904,11 +2134,11 @@ impl<'a> KernelBuilder<'a> {
                 Err(error) => Err(error),
             };
         }
-        let mut subchain_types = TypeTable::from_snapshot(self.validation.types.snapshot())
+        let mut subchain_types = TypeTable::from_snapshot(validation.types.snapshot())
             .map_err(|error| DeviceProgramBuildError::SubchainTypes { detail: error })?;
         decomposition.intern_output_tuple_types(function, &mut subchain_types);
         self.subchain_types = Some(subchain_types.snapshot());
-        let subchain_validation = self.validation.with_types(&subchain_types);
+        let subchain_validation = validation.with_types(&subchain_types);
 
         // The decomposed path records each subchain output slot's buffer id
         // (subchain index, output-slot index) while the subchains are built,
@@ -1926,11 +2156,13 @@ impl<'a> KernelBuilder<'a> {
         self.subchain_types = None;
         emitted?;
 
-        self.record_subchain_gradient_buffers(
-            function,
-            &decomposition,
-            &subchain_output_buffer_ids,
-        );
+        if self.projected_outputs.is_empty() {
+            self.record_subchain_gradient_buffers(
+                function,
+                &decomposition,
+                &subchain_output_buffer_ids,
+            );
+        }
         Ok(())
     }
 
@@ -1940,14 +2172,18 @@ impl<'a> KernelBuilder<'a> {
     /// express keeps its fused grouping. An elementwise group that broadcasts (a scalar tail
     /// `fill(z, dy / n)`) and one that stores into an explicit output parameter both have
     /// signatures, so neither keeps a body fused.
-    fn splits_recipes(&self, function: &MirFunction) -> bool {
+    fn splits_recipes(
+        &self,
+        function: &MirFunction,
+        validation: &radix_mir::MirValidationContext<'_>,
+    ) -> bool {
         if !self.split_recipes {
             return false;
         }
         let limit = radix_mir::abi::DEFAULT_STORAGE_BUFFER_LIMIT;
         let Ok(split) = decompose_kernel_function_split(
             function,
-            self.validation,
+            validation,
             limit,
             self.resident_transposes,
             true,
@@ -1956,7 +2192,7 @@ impl<'a> KernelBuilder<'a> {
         };
         let plain_count = decompose_kernel_function_split(
             function,
-            self.validation,
+            validation,
             limit,
             self.resident_transposes,
             false,
@@ -1966,11 +2202,11 @@ impl<'a> KernelBuilder<'a> {
         if plain_count == Some(split.subchains.len()) {
             return false;
         }
-        let Ok(mut types) = TypeTable::from_snapshot(self.validation.types.snapshot()) else {
+        let Ok(mut types) = TypeTable::from_snapshot(validation.types.snapshot()) else {
             return false;
         };
         split.intern_output_tuple_types(function, &mut types);
-        let validation = self.validation.with_types(&types);
+        let validation = validation.with_types(&types);
         let source = split.source_function(function);
         split.subchains.iter().enumerate().all(|(index, subchain)| {
             let synthetic = split.subchain_function(source, index, validation.types.as_table());
@@ -2267,18 +2503,30 @@ impl<'a> KernelBuilder<'a> {
             return None;
         }
         let local = resource.source_local?;
-        let position = function
-            .params
-            .iter()
-            .position(|param| param.local == local)?;
-        let position = u32::try_from(position).unwrap_or(u32::MAX);
+        let position = if let Some((position, _, _)) = self.projected_inputs.get(&local) {
+            *position
+        } else {
+            let original = self
+                .program
+                .functions
+                .iter()
+                .find(|original| original.id == function.id)
+                .unwrap_or(function);
+            u32::try_from(
+                original
+                    .params
+                    .iter()
+                    .position(|param| param.local == local)?,
+            )
+            .ok()?
+        };
         let (companion, slot, producer_leaf) =
             self.gradient_links
                 .get(&(function.id, position, leaf.clone()))?;
         let buffer = *self
             .gradient_buffers
             .get(&(*companion, *slot, producer_leaf.clone()))?;
-        if !leaf.0.is_empty() {
+        if !leaf.0.is_empty() || !producer_leaf.0.is_empty() {
             self.resolved_gradient_leaves
                 .insert((function.id, position, leaf.clone()));
         }
@@ -2372,28 +2620,29 @@ impl<'a> KernelBuilder<'a> {
             // claim: an empty path marks the ordinary whole-tensor parameter, a
             // flattened field resource matches its own leaf, and equal-shaped
             // sibling leaves stay distinct claims.
-            let resource_leaf = resource_leaf_path(resource);
+            let physical_leaf = resource_leaf_path(resource);
+            let (input_local, input_leaf) = resource
+                .source_local
+                .and_then(|local| self.projected_inputs.get(&local))
+                .map_or_else(
+                    || (resource.source_local, physical_leaf.clone()),
+                    |(_, local, leaf)| (Some(*local), leaf.clone()),
+                );
+            let input_key = input_local.map(|local| (kernel_source.id, local, input_leaf.clone()));
+            let persistent_key = (resource.role == MirKernelResourceRole::Input)
+                .then(|| self.persistent_readers.get(input_key.as_ref()?).cloned())
+                .flatten();
             let is_param_input = (resource.role == MirKernelResourceRole::Input
                 || resource.access == MirKernelResourceAccess::ReadWrite)
-                && resource.source_local.is_some_and(|local| {
-                    self.param_updates.contains_key(&(
-                        kernel_source.id,
-                        local,
-                        resource_leaf.clone(),
-                    )) || self.persistent_locals.contains(&(
-                        kernel_source.id,
-                        local,
-                        resource_leaf.clone(),
-                    ))
+                && input_local.is_some_and(|local| {
+                    let key = (kernel_source.id, local, input_leaf.clone());
+                    self.param_updates.contains_key(&key)
+                        || self.persistent_locals.contains(&key)
+                        || persistent_key.is_some()
                 });
-            // A matched nonempty leaf marks the parameter-input endpoint resolved: the
-            // flattened field resource is the actual consumer input for that leaf.
-            if is_param_input
-                && !resource_leaf.0.is_empty()
-                && let Some(local) = resource.source_local
-            {
+            if is_param_input && let Some(local) = input_local {
                 self.resolved_param_leaves
-                    .insert((kernel_source.id, local, resource_leaf.clone()));
+                    .insert((kernel_source.id, local, input_leaf.clone()));
             }
             // A per-step source carries the current element in step-scoped storage. Recognition
             // keeps it disjoint from persistent parameters and update aliases. Flattened
@@ -2451,62 +2700,113 @@ impl<'a> KernelBuilder<'a> {
             // intermediate subchain output does not overwrite a persistent parameter. The
             // matched parameter's leaf path selects its registered input buffer, so sibling
             // leaves of one selection alias their own buffers, never each other's.
-            let alias_param = match output_index {
-                Some(output_index) => {
-                    let full_tuple_slot = resource.source_local.is_some_and(|local| {
-                        return_tuple_locals.get(output_index as usize).copied() == Some(local)
-                    });
-                    if full_tuple_slot {
-                        let matched = self
-                            .param_updates
-                            .iter()
-                            .find(|((function, _, leaf), update_output)| {
-                                *function == kernel_source.id
-                                    && *leaf == resource_leaf
-                                    && **update_output == output_index
-                            })
-                            .map(|((_, param_local, leaf), _)| (*param_local, leaf.clone()));
-                        matched.and_then(|(param_local, leaf)| {
-                            let buffer = param_buffer_by_local
-                                .get(&(param_local, leaf_field(&leaf)))
-                                .copied();
-                            // An applied nonempty-leaf alias marks the update-output endpoint
-                            // resolved: this output resource is that leaf's actual producer
-                            // output and reused the parameter's own input buffer.
-                            if buffer.is_some() && !leaf.0.is_empty() {
-                                self.resolved_update_leaves.insert((
-                                    kernel_source.id,
-                                    param_local,
-                                    leaf,
-                                ));
-                            }
-                            buffer
-                        })
-                    } else {
-                        None
-                    }
-                }
-                None => None,
-            };
+            let projected_output = resource.source_local.and_then(|local| {
+                (output_index.is_some() && stage_writes_final(local))
+                    .then(|| self.projected_outputs.get(&local))
+                    .flatten()
+                    .cloned()
+            });
+            let update_endpoint = projected_output.clone().or_else(|| {
+                let index = output_index?;
+                (self.projected_outputs.is_empty()
+                    && resource.source_local.is_some_and(|local| {
+                        return_tuple_locals.get(index as usize).copied() == Some(local)
+                    }))
+                .then(|| (index, physical_leaf.clone()))
+            });
+            let mut alias_selection = None;
+            let alias_param = update_endpoint.and_then(|output| {
+                let ((_, local, leaf), _) = self
+                    .param_updates
+                    .iter()
+                    .find(|((id, _, _), target)| *id == kernel_source.id && **target == output)?;
+                alias_selection = self
+                    .record_parameters
+                    .get(&(kernel_source.id, *local, leaf.clone()))
+                    .copied();
+                let buffer = param_buffer_by_local
+                    .get(&(*local, leaf_field(leaf)))
+                    .copied()?;
+                self.resolved_update_leaves
+                    .insert((kernel_source.id, *local, leaf.clone()));
+                Some(buffer)
+            });
             // A gradient input slot of a train_step: the gradient buffer the
             // companion's result-tuple slot writes — the explicit backward →
             // train_step data-flow connection (the gradient identity rides
             // the companion relation, never a name). The link's selected leaf
             // path joins the lookup, so sibling leaves of one gradient slot
             // alias distinct registered buffers.
-            let gradient_alias = self.gradient_alias(kernel_source, resource, &resource_leaf);
+            let gradient_alias = self.gradient_alias(kernel_source, resource, &input_leaf);
+            let gradient_selection = if resource.role == MirKernelResourceRole::Input {
+                input_local.and_then(|local| {
+                    let original = self
+                        .program
+                        .functions
+                        .iter()
+                        .find(|f| f.id == kernel_source.id)?;
+                    let position = u32::try_from(
+                        original
+                            .params
+                            .iter()
+                            .position(|param| param.local == local)?,
+                    )
+                    .ok()?;
+                    let (companion, slot, _) = self.gradient_links.get(&(
+                        kernel_source.id,
+                        position,
+                        input_leaf.clone(),
+                    ))?;
+                    self.record_slots.get(&(*companion, *slot)).copied()
+                })
+            } else {
+                None
+            };
+            // A proven record endpoint must bind the actual compatible resource. Do not
+            // fall through to host-use aliases on missing or incompatible leaf bindings.
+            for (selection, alias) in [
+                (gradient_selection, gradient_alias),
+                (alias_selection, alias_param),
+            ] {
+                if let Some(selection) = selection
+                    && !alias
+                        .and_then(|id| self.buffers.iter().find(|buffer| buffer.id == id))
+                        .is_some_and(|buffer| {
+                            buffer.element_count == resource.element_count
+                                && shape_validation.types.equals(
+                                    buffer.element_ty.semantic_id(),
+                                    resource.element_ty.semantic_id(),
+                                )
+                                && buffer
+                                    .shape
+                                    .as_ref()
+                                    .zip(shape.as_ref())
+                                    .is_none_or(|(previous, current)| previous == current)
+                        })
+                {
+                    return Err(DeviceProgramBuildError::UnresolvedRecordSelection { selection });
+                }
+            }
             let name = buffer_slot_name(kernel_source, self.interner, resource);
             // The slot's host-value identity key: a parameter slot by its
             // parameter position, a plain-return output slot by the call
             // destination. Flattened class fields have no per-field host slot
             // identity here, preventing distinct fields of one struct argument
             // from collapsing via cross-kernel value joins.
-            let host_slot = if resource.source_field().is_some() {
+            let host_slot = if !input_leaf.0.is_empty() || projected_output.is_some() {
                 None
             } else {
                 resource
                     .source_local
-                    .and_then(|local| Slot::of_param_local(kernel_source, local))
+                    .and_then(|local| {
+                        let original = self
+                            .program
+                            .functions
+                            .iter()
+                            .find(|f| f.id == kernel_source.id)
+                            .unwrap_or(kernel_source);
+                        Slot::of_param_local(original, local)
+                    })
                     .or_else(|| {
                         let returned_permute = matches!(plan, CollectionKernelPlan::Permute(_))
                             && resource.source_local.is_some_and(|local| {
@@ -2543,7 +2843,13 @@ impl<'a> KernelBuilder<'a> {
             });
             // Explicit alias facts precede compatibility-based joins. Role compatibility is
             // only an access guard, not evidence that two logical values share storage.
+            let persistent_alias = persistent_key
+                .as_ref()
+                .and_then(|key| self.persistent_bindings.get(key))
+                .copied();
             let buffer_id = if let Some(alias) = alias_param {
+                alias
+            } else if let Some(alias) = persistent_alias {
                 alias
             } else if let Some(alias) = gradient_alias {
                 // The gradient input consumes the companion's gradient output
@@ -2650,6 +2956,9 @@ impl<'a> KernelBuilder<'a> {
                 });
                 id
             };
+            if let Some(key) = persistent_key {
+                self.persistent_bindings.entry(key).or_insert(buffer_id);
+            }
             if matches!(plan, CollectionKernelPlan::Permute(_))
                 && resource.access == MirKernelResourceAccess::Write
                 && resource.source_local.is_some_and(|local| {
@@ -2672,7 +2981,7 @@ impl<'a> KernelBuilder<'a> {
                         self.persistent_locals.contains(&(
                             kernel_source.id,
                             local,
-                            resource_leaf.clone(),
+                            input_leaf.clone(),
                         ))
                     }),
                 });
@@ -2686,11 +2995,8 @@ impl<'a> KernelBuilder<'a> {
                     ))
                     .or_insert(buffer_id);
             }
-            if is_param_input && let Some(local) = resource.source_local {
-                param_buffer_by_local.insert(
-                    (local, resource.source_field().map(|field| field.0)),
-                    buffer_id,
-                );
+            if is_param_input && let Some(local) = input_local {
+                param_buffer_by_local.insert((local, leaf_field(&input_leaf)), buffer_id);
             }
             // Record the companion's gradient output buffers as they are
             // minted (the train_step kernels built afterwards alias them);
@@ -2700,11 +3006,15 @@ impl<'a> KernelBuilder<'a> {
             // return-tuple field bindings — here only the produced
             // buffer id is recorded for that fill.
             if let (Some(source), Some(output_index)) = (kernel_source.source, output_index) {
-                if subchain_index.is_none()
+                let gradient_endpoint = projected_output.or_else(|| {
+                    (self.projected_outputs.is_empty() && subchain_index.is_none())
+                        .then(|| (output_index, physical_leaf.clone()))
+                });
+                if let Some((slot, path)) = gradient_endpoint
                     && self
                         .companion_gradient_slots
                         .get(&source.0)
-                        .is_some_and(|slots| slots.contains(&output_index))
+                        .is_some_and(|slots| slots.contains(&slot))
                 {
                     if let Some(entry) = self.buffers.iter_mut().find(|entry| entry.id == buffer_id)
                     {
@@ -2715,7 +3025,7 @@ impl<'a> KernelBuilder<'a> {
                     // tensor case), and a flattened per-field output registers its
                     // leaf so sibling gradient buffers stay distinct.
                     self.gradient_buffers
-                        .insert((source.0, output_index, resource_leaf.clone()), buffer_id);
+                        .insert((source.0, slot, path), buffer_id);
                 }
                 if let Some(subchain_index) = subchain_index {
                     subchain_output_buffer_ids.record(

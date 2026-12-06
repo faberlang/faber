@@ -275,6 +275,7 @@ fn monomorphization_runaway_local() {
             functions: vec![root, template.clone()],
             closure_environments: vec![],
             device_function_metadata: Default::default(),
+            carried_ranges: Vec::new(),
             carried_seeds: Default::default(),
             kernel_eligibility_rejections: vec![],
             grid_reduction_launch_bodies: vec![],
@@ -529,6 +530,7 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
         functions: vec![root, template.clone()],
         closure_environments: vec![],
         device_function_metadata: Default::default(),
+        carried_ranges: Vec::new(),
         carried_seeds: Default::default(),
         kernel_eligibility_rejections: vec![],
         grid_reduction_launch_bodies: vec![],
@@ -825,6 +827,7 @@ fn helper_clone_inherits_its_source_carrier_seeds() {
         functions: vec![helper.clone(), template.clone()],
         closure_environments: vec![],
         device_function_metadata: Default::default(),
+        carried_ranges: Vec::new(),
         carried_seeds: FxHashMap::from_iter([(
             source,
             FxHashMap::from_iter([(helper.id, FxHashSet::from_iter([wide_value]))]),

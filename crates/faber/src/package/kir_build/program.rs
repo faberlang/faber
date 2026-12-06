@@ -11,18 +11,16 @@
 use super::training::training_plan_facts;
 use radix::module::diagnostics::Diagnostic;
 use radix::module::lexer::Interner;
+use radix_kir_lower::device_program::training_facts::training_lifetime;
 use radix_kir_lower::device_program::{
-    CycleCallSite, DependencyCycleWitness, DeviceGradientLink, DeviceProgramBuildOptions,
-    DeviceStepSource, DeviceTrainableParam, DeviceTrainingFacts, TrainingLeafPath,
+    CycleCallSite, DependencyCycleWitness, DeviceProgramBuildOptions,
 };
-use radix_kir_lower::device_program::{DeviceProgram, DeviceProgramLifetime, LaunchId};
+use radix_kir_lower::device_program::{DeviceProgram, LaunchId};
 use radix_kir_lower::device_semantics::DeviceSemantics;
 use radix_mir::device::MirDeviceFunctionMetadataMap;
 use radix_mir::{
-    MirFunction, MirFunctionId, MirIntrinsic, MirKernelShaderStage, MirLocalId, MirStatementKind,
-    ValidatedMir,
+    MirFunction, MirFunctionId, MirIntrinsic, MirKernelShaderStage, MirStatementKind, ValidatedMir,
 };
-use std::collections::BTreeSet;
 // The device-effect legality record is a radix-owned surface: the
 // materializer populates and enforces it, never re-decides it.
 use radix_kir_lower::device_semantics::{
@@ -152,116 +150,53 @@ pub(crate) fn device_program_with_emissions(
 
     // The recognized step functions, in program order: the third result slot
     // and the constructor's additional selections.
-    let recognized_step_ids: Vec<MirFunctionId> = training
-        .as_ref()
-        .map(|facts| {
-            mir_program
-                .functions
-                .iter()
-                .filter(|function| {
-                    facts
-                        .trainable
-                        .iter()
-                        .any(|param| param.step_function == function.id)
-                })
-                .map(|function| function.id)
-                .collect()
-        })
-        .unwrap_or_default();
     let training_facts = training
         .as_ref()
-        .map(|facts| -> Result<_, Vec<Diagnostic>> {
-            let persistent_buffers: BTreeSet<(MirFunctionId, MirLocalId, TrainingLeafPath)> = facts
-                .trainable
-                .iter()
-                .filter_map(|param| {
-                    let function = mir_program
-                        .functions
-                        .iter()
-                        .find(|function| function.id == param.step_function)?;
-                    function
-                        .params
-                        .get(param.param_position as usize)
-                        .map(|signature| {
-                            (
-                                param.step_function,
-                                signature.local,
-                                TrainingLeafPath::default(),
-                            )
-                        })
+        .map(|facts| {
+            facts
+                .device_facts(mir_program)
+                .map_err(|(function, position)| {
+                    vec![super::device_diag(
+                        "training endpoint",
+                        format!("unresolved step parameter {function:?} at position {position}"),
+                    )]
                 })
-                .collect();
-            Ok(DeviceTrainingFacts {
-                device_function_ids: recognized_step_ids.clone(),
-                persistent_buffers,
-                // Leaf paths stay empty on the tuple route: the projection-aware
-                // record-leaf recognizer that populates them is not admitted yet, so the
-                // translator never invents a leaf the analysis did not establish.
-                trainable: facts
-                    .trainable
-                    .iter()
-                    .map(|param| DeviceTrainableParam {
-                        step_function: param.step_function,
-                        param_position: param.param_position,
-                        update_output: param.update_output,
-                        leaf_path: TrainingLeafPath::default(),
-                    })
-                    .collect(),
-                gradients: facts
-                    .gradients
-                    .iter()
-                    .map(|link| DeviceGradientLink {
-                        step_function: link.step_function,
-                        gradient_position: link.gradient_position,
-                        companion: link.companion,
-                        gradient_slot: link.gradient_slot,
-                        leaf_path: TrainingLeafPath::default(),
-                    })
-                    .collect(),
-                sources: facts
-                    .sources
-                    .iter()
-                    .map(|source| {
-                        let signature = mir_program
-                            .functions
-                            .iter()
-                            .find(|function| function.id == source.step_function)
-                            .and_then(|function| {
-                                function.params.get(source.source_position as usize)
-                            })
-                            .ok_or_else(|| {
-                                let message = format!(
-                                    "device program: unresolved step source {:?} at position {}",
-                                    source.step_function, source.source_position
-                                );
-                                vec![
-                                    Diagnostic::from_id_bridged_with_message(
-                                        radix::module::diagnostics::DiagnosticId::DeviceDescriptorInvalid,
-                                        message,
-                                    ),
-                                ]
-                            })?;
-                        Ok(DeviceStepSource {
-                            step_function: source.step_function,
-                            source_position: source.source_position,
-                            source_local: signature.local,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?,
-            })
         })
         .transpose()?;
-    let lifetime = if training_facts.is_some() {
-        DeviceProgramLifetime::RepeatingStep
-    } else {
-        DeviceProgramLifetime::SingleRun
-    };
+    let recognized_step_ids = training_facts
+        .as_ref()
+        .map(|facts| facts.device_function_ids.clone())
+        .unwrap_or_default();
+    let lifetime = training_lifetime(training_facts.as_ref());
 
+    // Record companions are selected by actual calls, not merely by the presence of
+    // their annotations. An uncalled record ABI must not obstruct unrelated training.
+    let mut called_companions = radix_mir::device::MirCompanionMap::default();
+    let types = validated.validation().types.as_table();
+    for relation in companions.iter() {
+        let record = relation.selected_inputs.iter().any(|input| {
+            matches!(
+                types.get(types.peel_access_marker(input.ty).1),
+                radix_types::Type::Record(_),
+            )
+        });
+        if !relation.device_resident
+            || !record
+            || training_facts.as_ref().is_some_and(|facts| {
+                facts
+                    .record_selections
+                    .iter()
+                    .any(|row| row.companion == relation.companion)
+            })
+        {
+            called_companions.insert(relation.clone());
+        }
+    }
     let (program, semantics, emissions) =
         radix_kir_lower::device_program::build_device_program_with_emissions(
             validated,
             interner,
-            companions,
+            &called_companions,
             training_facts.as_ref(),
             lifetime,
             device_function_metadata,
@@ -281,6 +216,11 @@ fn constructor_diag(
     error: radix_kir_lower::device_program::DeviceProgramBuildError,
 ) -> Vec<Diagnostic> {
     match error {
+        radix_kir_lower::device_program::DeviceProgramBuildError::UnresolvedRecordSelection {
+            selection,
+        } => {
+            vec![selection.diagnostic()]
+        }
         radix_kir_lower::device_program::DeviceProgramBuildError::LaunchOrder { witness } => {
             vec![dependency_cycle_diag(&witness)]
         }

@@ -231,6 +231,24 @@ impl MirInterner<'_> {
 /// itself is not a validation proof; use [`crate::ValidatedMir`] to retain a program with the
 /// context that passed validation. Display, JSON, route, and external-identity facts also travel
 /// here for consumers and are not all checked by structural validation.
+/// A single bounded range driving an entry-function carried reduction.
+/// The bound and stride locals are evaluated by the original range setup, not by
+/// device policy. Blocks and locals belong to the named entry function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirCarriedRange {
+    pub entry: crate::MirFunctionId,
+    pub state: crate::MirLocalId,
+    pub start: crate::MirLocalId,
+    pub bound: crate::MirLocalId,
+    pub stride: crate::MirLocalId,
+    pub inclusive: bool,
+    pub counter: crate::MirLocalId,
+    pub body: crate::MirBlockId,
+    pub latch: crate::MirBlockId,
+    pub exit: crate::MirBlockId,
+    pub replacements: Vec<crate::MirBlockId>,
+}
+
 #[derive(Clone)]
 pub struct MirValidationContext<'a> {
     /// Arena interpreting every semantic `TypeId` in the program and these side tables.
@@ -277,6 +295,8 @@ pub struct MirValidationContext<'a> {
     /// from library or host identities by comparing their `product` to this value. `None`
     /// means no package product was supplied, as in a plain single-file compilation.
     pub package_product: Option<String>,
+    /// Range provenance from the entry lowering; absent for term folds and `from` sources.
+    pub carried_ranges: Vec<MirCarriedRange>,
     /// Struct instance-field schemas; static fields are excluded by lowering.
     /// An empty inner map describes a fieldless struct; no entry means missing metadata.
     pub struct_fields: FxHashMap<DefId, FxHashMap<Symbol, MirType>>,
@@ -395,6 +415,7 @@ impl<'a> MirValidationContext<'a> {
             contract_method_defs: FxHashSet::default(),
             external_function_identities: FxHashMap::default(),
             package_product: None,
+            carried_ranges: Vec::new(),
             struct_fields: FxHashMap::default(),
             struct_field_order: FxHashMap::default(),
             variant_field_order: FxHashMap::default(),
@@ -468,6 +489,7 @@ impl<'a> MirValidationContext<'a> {
             .external_function_identities
             .clone_from(&self.external_function_identities);
         context.package_product.clone_from(&self.package_product);
+        context.carried_ranges.clone_from(&self.carried_ranges);
         context.struct_fields.clone_from(&self.struct_fields);
         context
             .struct_field_order
@@ -535,6 +557,7 @@ impl<'a> MirValidationContext<'a> {
             contract_method_defs,
             external_function_identities,
             package_product,
+            carried_ranges,
             struct_fields,
             struct_field_order,
             variant_field_order,
@@ -571,6 +594,7 @@ impl<'a> MirValidationContext<'a> {
             contract_method_defs,
             external_function_identities,
             package_product,
+            carried_ranges,
             struct_fields,
             struct_field_order,
             variant_field_order,
