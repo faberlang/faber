@@ -173,6 +173,10 @@ mod kernel_assert_test;
 #[path = "literal_row_guard_test.rs"]
 mod literal_row_guard_test;
 
+#[cfg(test)]
+#[path = "f16_const_lut_print_test.rs"]
+mod f16_const_lut_print_test;
+
 #[cfg(all(
     test,
     feature = "mir-sexp",
