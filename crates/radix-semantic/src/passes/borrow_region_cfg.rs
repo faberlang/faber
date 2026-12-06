@@ -25,11 +25,14 @@
 //! coordinator maps failures through `borrow_region::fail_closed_diagnostic` before borrow checking
 //! continues.
 
+use handroll::FxHashMap;
+use radix_hir::visit::HirVisitor;
 use radix_hir::{
     DefId, HirBlock, HirCatch, HirExpression, HirExpressionKind, HirId, HirItemKind, HirModule,
     HirStatement, HirStatementKind,
 };
-use radix_lexer::Span;
+use radix_lexer::{Span, Symbol};
+use std::ops::Range;
 
 /// Dense zero-based index of a node in one `HirCfg`, stable only for that graph's lifetime.
 ///
@@ -178,6 +181,8 @@ pub struct HirCfg {
     entries: Vec<CfgNodeId>,
     /// Synthetic normal endpoints, including unreachable ones, paired with `entries`.
     exits: Vec<CfgNodeId>,
+    /// Allocation intervals for local storage scopes, independent of source spans.
+    local_scopes: FxHashMap<DefId, Range<usize>>,
 }
 
 /// Short alias for callers that use the generic CFG vocabulary.
@@ -222,6 +227,11 @@ impl HirCfg {
             .iter()
             .find(|node| node.location.hir_id == Some(hir_id))
             .map(|node| node.id)
+    }
+
+    /// CFG nodes allocated inside the local's lexical storage scope.
+    pub(super) fn local_scope(&self, local: DefId) -> Option<&Range<usize>> {
+        self.local_scopes.get(&local)
     }
 
     /// Scan all edges for outgoing transfers in insertion order.
@@ -382,6 +392,18 @@ struct Builder {
     scopes: Vec<Scope>,
 }
 
+/// Associate pattern-bound storage with its match arm, including nested bindings.
+struct PatternScopes<'a> {
+    locals: &'a mut FxHashMap<DefId, Range<usize>>,
+    scope: Range<usize>,
+}
+
+impl HirVisitor for PatternScopes<'_> {
+    fn visit_def(&mut self, def_id: DefId, _name: Symbol) {
+        self.locals.insert(def_id, self.scope.clone());
+    }
+}
+
 impl Builder {
     /// One disconnected component whose body is a block (a function, a
     /// method, the module entry).
@@ -463,6 +485,7 @@ impl Builder {
 
     /// Sequence statements and the optional tail; a preceding terminated fragment stays terminated.
     fn build_block_inner(&mut self, block: &HirBlock) -> Result<Fragment, CfgError> {
+        let scope_start = self.cfg.nodes.len();
         let mut result = Fragment::empty();
         for statement in &block.statements {
             let next = self.build_statement(statement)?;
@@ -472,7 +495,17 @@ impl Builder {
             let next = self.build_expression(expr)?;
             self.sequence(&mut result, next);
         }
+        self.record_local_scopes(&block.statements, scope_start);
         Ok(result)
+    }
+
+    fn record_local_scopes(&mut self, statements: &[HirStatement], start: usize) {
+        let end = self.cfg.nodes.len();
+        for statement in statements {
+            if let HirStatementKind::Local(local) = &statement.kind {
+                self.cfg.local_scopes.insert(local.def_id, start..end);
+            }
+        }
     }
 
     /// Preserve statement identities for borrow sites even when their values have separate nodes.
@@ -888,7 +921,7 @@ impl Builder {
             // join. The catch interval below covers the then arm, not the condition operands.
             self.connect_branch(condition, &then_fragment, join, CfgEdgeKind::BranchTrue);
             self.connect_normals(&then_fragment, join, CfgEdgeKind::Next);
-            let catch_fragment = self.build_block(&catch.body)?;
+            let catch_fragment = self.build_catch(catch)?;
             self.connect_error_edges(
                 then_watermark,
                 then_end,
@@ -1025,6 +1058,7 @@ impl Builder {
             break_to: exit,
             continue_to: Some(header),
         });
+        let body_start = self.cfg.nodes.len();
         let body_fragment = if guard_cond.is_none() && filter.is_none() {
             self.build_block(body)
         } else {
@@ -1084,10 +1118,23 @@ impl Builder {
                     Err(err) => ok = Err(err),
                 }
             }
+            self.record_local_scopes(&body.statements, body_start);
             ok.map(|()| combined)
         };
         self.scopes.pop();
         let body_fragment = body_fragment?;
+        let body_scope = body_start..self.cfg.nodes.len();
+        match &expression.kind {
+            HirExpressionKind::For { binding, .. } => {
+                self.cfg.local_scopes.insert(*binding, body_scope);
+            }
+            HirExpressionKind::ForLockstep { bindings, .. } => {
+                for (binding, _) in bindings {
+                    self.cfg.local_scopes.insert(*binding, body_scope.clone());
+                }
+            }
+            _ => {}
+        }
         self.connect_normals(&source_fragment, header, CfgEdgeKind::Next);
         if let Some(body_entry) = body_fragment.entry {
             self.cfg
@@ -1125,7 +1172,15 @@ impl Builder {
         self.connect_normals(&scrutinee_fragment, dispatch, CfgEdgeKind::Next);
         let mut arm_fragments = Vec::with_capacity(arms.len());
         for arm in arms {
+            let start = self.cfg.nodes.len();
             arm_fragments.push(self.build_expression(&arm.body)?);
+            let mut scopes = PatternScopes {
+                scope: start..self.cfg.nodes.len(),
+                locals: &mut self.cfg.local_scopes,
+            };
+            for pattern in &arm.patterns {
+                scopes.visit_pattern(pattern);
+            }
         }
         let join = self.cfg.add_node(
             CfgNodeKind::Join,
@@ -1185,7 +1240,7 @@ impl Builder {
             CfgNodeKind::Join,
             location(Some(expression.id), None, expression.span),
         );
-        let catch_fragment = self.build_block(&catch.body)?;
+        let catch_fragment = self.build_catch(catch)?;
         self.connect_error_edges(watermark, body_end, catch_fragment.entry.unwrap_or(join));
         self.connect_normals(&body_fragment, join, CfgEdgeKind::Next);
         self.connect_normals(&catch_fragment, join, CfgEdgeKind::Next);
@@ -1193,6 +1248,15 @@ impl Builder {
             body_fragment.entry.unwrap_or(join),
             join,
         ))
+    }
+
+    fn build_catch(&mut self, catch: &HirCatch) -> Result<Fragment, CfgError> {
+        let start = self.cfg.nodes.len();
+        let fragment = self.build_block(&catch.body)?;
+        self.cfg
+            .local_scopes
+            .insert(catch.binding_def_id, start..self.cfg.nodes.len());
+        Ok(fragment)
     }
 
     /// Model a `capta` capture boundary as its sequential body followed by one value join.
@@ -1285,6 +1349,7 @@ impl Builder {
         statements: &[HirStatement],
         test: &HirStatement,
     ) -> Result<Fragment, CfgError> {
+        let scope_start = self.cfg.nodes.len();
         let test_fragment = self.build_statement(test)?;
         let test_entry = test_fragment.entry.ok_or(CfgError::UnsupportedShape {
             construct: "fac dum test without a condition entry",
@@ -1299,6 +1364,7 @@ impl Builder {
             let next = self.build_statement(statement)?;
             self.sequence(&mut body_fragment, next);
         }
+        self.record_local_scopes(statements, scope_start);
         let body_entry = body_fragment.entry.unwrap_or(test_entry);
         self.cfg.add_edge(header, body_entry, CfgEdgeKind::Next);
         self.connect_normals(&body_fragment, test_entry, CfgEdgeKind::Next);

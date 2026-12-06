@@ -1362,6 +1362,11 @@ fn capability_provenance_round_trips_through_postcard() {
     for returned_borrow in [
         ReturnedBorrowWire::Parameter(DefId(0)),
         ReturnedBorrowWire::Parameters(vec![DefId(0), DefId(1)]),
+        ReturnedBorrowWire::Receiver(DefId(0)),
+        ReturnedBorrowWire::ReceiverAndParameters {
+            receiver: DefId(0),
+            parameters: vec![DefId(1)],
+        },
     ] {
         let mut original = stub_artifact();
         original.capability_provenance = FunctionProvenanceTableWire {

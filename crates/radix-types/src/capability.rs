@@ -20,7 +20,7 @@ use std::fmt;
 /// Increment this when the meaning or wire shape of a capability value changes.
 /// Adding a new capability kind is also a vocabulary change because consumers
 /// must handle it explicitly.
-pub const CAPABILITY_VOCABULARY_VERSION: u16 = 1;
+pub const CAPABILITY_VOCABULARY_VERSION: u16 = 2;
 
 /// Broad subject family for a capability query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -465,6 +465,13 @@ pub enum ReturnedBorrowProvenance {
     Parameters(Vec<DefId>),
     /// The borrow originates from another existing definition.
     Definition(DefId),
+    /// The borrow originates from the implicit receiver, identified by its owner type.
+    Receiver(DefId),
+    /// The borrow may originate from the receiver or any of the listed parameters.
+    ReceiverAndParameters {
+        receiver: DefId,
+        parameters: Vec<DefId>,
+    },
 }
 
 /// One required relationship between existing boundary definitions.

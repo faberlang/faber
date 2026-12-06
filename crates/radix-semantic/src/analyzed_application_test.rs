@@ -435,3 +435,37 @@ fn bounded_ref_conditional_return_keeps_both_parameter_origins() {
         radix_types::ReturnedBorrowProvenance::Parameters(expected)
     );
 }
+
+#[test]
+fn bounded_return_provenance_retains_receiver_and_parameter() {
+    let source = r#"
+genus Holder {
+    varia lista<numerus, magnitudo 4> values
+    functio choose(de lista<numerus, magnitudo 4> other, bivalens flag) → de lista<numerus, magnitudo 4> {
+        si flag { redde ego.values }
+        redde other
+    }
+}
+incipit {}
+"#;
+    let (parts, interner) = analyze_parts(source);
+    let app = AnalyzedApplication::build(parts, &interner)
+        .expect("receiver and parameter are both retained");
+    let item = app
+        .hir()
+        .items
+        .iter()
+        .find(|item| matches!(item.kind, radix_hir::HirItemKind::Struct(_)))
+        .unwrap();
+    let radix_hir::HirItemKind::Struct(holder) = &item.kind else {
+        unreachable!()
+    };
+    let method = &holder.methods[0];
+    assert_eq!(
+        app.provenance().get(method.def_id).unwrap().returned_borrow,
+        radix_types::ReturnedBorrowProvenance::ReceiverAndParameters {
+            receiver: item.def_id,
+            parameters: vec![method.func.params[0].def_id]
+        }
+    );
+}

@@ -8,13 +8,24 @@
 use super::BorrowChecker;
 use super::ISSUE_USE_WHILE_MUTABLY_BORROWED;
 use super::state::{
-    BindingFlags, BorrowKind, BorrowState, FieldProvenance, FieldRow, NonMutAlias, PlaceKey, Rebind,
+    BindingFlags, BorrowKind, BorrowState, FieldProvenance, FieldRow, NonMutAlias, PlaceKey,
+    Rebind, TrackedRegionBorrow,
 };
 use crate::{SemanticParamMode, Type, TypeId};
 use handroll::FxHashSet;
 use radix_hir::{DefId, HirExpression, HirExpressionKind, HirForMode};
 use radix_intrinsics::lookup_method_for_type_id;
 use radix_lexer::Symbol;
+
+#[derive(Clone, Copy)]
+pub(super) enum StorageAccess {
+    Read,
+    Mutate,
+    /// Replacing a handle does not write through other names for that handle's old storage.
+    RebindSlot,
+    /// Query only immutable bounded views when mutating or moving their backing storage.
+    MutateBoundedBacking,
+}
 
 impl BorrowChecker<'_> {
     /// The binding and field path of a named storage place (`out`, `self.buf`).
@@ -853,9 +864,9 @@ impl BorrowChecker<'_> {
         &self,
         def_id: DefId,
         acting: DefId,
-        mutable_only: bool,
+        access: StorageAccess,
     ) -> Option<DefId> {
-        self.conflicting_borrow_on_place(&(def_id, Vec::new()), acting, mutable_only)
+        self.conflicting_borrow_on_place(&(def_id, Vec::new()), acting, access)
     }
 
     /// Field-path-aware variant of [`Self::conflicting_borrow_on_storage`].
@@ -863,7 +874,7 @@ impl BorrowChecker<'_> {
         &self,
         place: &PlaceKey,
         acting: DefId,
-        mutable_only: bool,
+        access: StorageAccess,
     ) -> Option<DefId> {
         let target_places = self.storage_places(place);
         for (name, _) in &target_places {
@@ -871,7 +882,7 @@ impl BorrowChecker<'_> {
                 continue;
             };
             if let Some(conflict) =
-                self.state_conflicts_with_places(*name, state, &target_places, acting, mutable_only)
+                self.state_conflicts_with_places(*name, state, &target_places, acting, access)
             {
                 return Some(conflict);
             }
@@ -882,18 +893,14 @@ impl BorrowChecker<'_> {
             let Some(state) = self.body.ledger.get(*rec_root) else {
                 continue;
             };
-            if state.has_no_borrows(mutable_only)
+            if state.has_no_borrows(matches!(access, StorageAccess::Read))
                 || !self.record_rows_overlap_targets(*rec_root, rows, &target_places)
             {
                 continue;
             }
-            if let Some(conflict) = self.state_conflicts_with_places(
-                *rec_root,
-                state,
-                &target_places,
-                acting,
-                mutable_only,
-            ) {
+            if let Some(conflict) =
+                self.state_conflicts_with_places(*rec_root, state, &target_places, acting, access)
+            {
                 return Some(conflict);
             }
         }
@@ -915,44 +922,71 @@ impl BorrowChecker<'_> {
         })
     }
 
-    /// Check whether `state` (owned by `root`) carries a whole-root, field, or
-    /// live mutable region borrow that conflicts with `target_places`.
+    /// Check whether `state` carries a conflicting whole-root, field, or live
+    /// region borrow, including immutable bounded views of aliased storage.
     fn state_conflicts_with_places(
         &self,
         root: DefId,
         state: &BorrowState,
         target_places: &FxHashSet<PlaceKey>,
         acting: DefId,
-        mutable_only: bool,
+        access: StorageAccess,
     ) -> Option<DefId> {
-        if state.whole.is_mutable() || (!mutable_only && state.whole.is_shared()) {
-            return Some(root);
-        }
-        let field_conflict = state.field_borrows.iter().any(|(fb_path, fb_kind)| {
-            (!mutable_only || matches!(fb_kind, BorrowKind::Mutable))
-                && self.place_sets_overlap(
-                    target_places,
-                    &self.storage_places(&(root, fb_path.clone())),
-                )
-        });
-        if field_conflict {
-            return Some(root);
-        }
-        for tracked in &state.region_borrows {
-            if tracked.borrower == acting
-                || !matches!(tracked.kind, BorrowKind::Mutable)
-                || !self.tracked_region_live(tracked.source, &tracked.source_path, tracked.borrower)
-            {
-                continue;
+        if !matches!(access, StorageAccess::MutateBoundedBacking) {
+            let mutable_only = matches!(access, StorageAccess::Read);
+            if state.whole.is_mutable() || (!mutable_only && state.whole.is_shared()) {
+                return Some(root);
             }
-            if self.place_sets_overlap(
+            let field_conflict = state.field_borrows.iter().any(|(fb_path, fb_kind)| {
+                (!mutable_only || matches!(fb_kind, BorrowKind::Mutable))
+                    && self.place_sets_overlap(
+                        target_places,
+                        &self.storage_places(&(root, fb_path.clone())),
+                    )
+            });
+            if field_conflict {
+                return Some(root);
+            }
+        }
+        state.region_borrows.iter().find_map(|tracked| {
+            let conflicts = match (tracked.kind, access) {
+                (BorrowKind::Mutable, StorageAccess::MutateBoundedBacking) => false,
+                (BorrowKind::Mutable, _) => true,
+                (
+                    BorrowKind::Shared,
+                    StorageAccess::Mutate | StorageAccess::MutateBoundedBacking,
+                ) => self
+                    .body
+                    .aliases
+                    .bounded_view_roots
+                    .contains_key(&tracked.borrower),
+                (BorrowKind::Shared, _) => false,
+            };
+            (tracked.borrower != acting
+                && conflicts
+                && self.region_overlaps_storage(tracked, target_places))
+            .then_some(tracked.source)
+        })
+    }
+
+    fn region_overlaps_storage(
+        &self,
+        tracked: &TrackedRegionBorrow,
+        target_places: &FxHashSet<PlaceKey>,
+    ) -> bool {
+        self.tracked_region_live(tracked.source, &tracked.source_path, tracked.borrower)
+            && self.place_sets_overlap(
                 target_places,
                 &self.storage_places(&(tracked.source, tracked.source_path.clone())),
-            ) {
-                return Some(tracked.source);
-            }
+            )
+    }
+
+    /// Find a live immutable view whose backing storage overlaps the place, including aliases.
+    pub(super) fn bounded_backing_conflict(&self, place: &PlaceKey) -> Option<DefId> {
+        if self.body.aliases.bounded_view_roots.is_empty() {
+            return None;
         }
-        None
+        self.conflicting_borrow_on_place(place, place.0, StorageAccess::MutateBoundedBacking)
     }
 
     /// The storage names of a set of view-origin roots: every root plus the

@@ -723,6 +723,10 @@ fn returned_borrow_to_wire(p: crate::semantic::ReturnedBorrowProvenance) -> Retu
         crate::semantic::ReturnedBorrowProvenance::Parameter(def_id) => ReturnedBorrowWire::Parameter(def_id),
         crate::semantic::ReturnedBorrowProvenance::Parameters(def_ids) => ReturnedBorrowWire::Parameters(def_ids),
         crate::semantic::ReturnedBorrowProvenance::Definition(def_id) => ReturnedBorrowWire::Definition(def_id),
+        crate::semantic::ReturnedBorrowProvenance::Receiver(def_id) => ReturnedBorrowWire::Receiver(def_id),
+        crate::semantic::ReturnedBorrowProvenance::ReceiverAndParameters { receiver, parameters } => {
+            ReturnedBorrowWire::ReceiverAndParameters { receiver, parameters }
+        }
     }
 }
 

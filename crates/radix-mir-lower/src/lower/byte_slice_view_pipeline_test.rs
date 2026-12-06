@@ -540,6 +540,42 @@ fn conditional_bounded_ref_place_sources_lower_without_duplicate() {
 }
 
 #[test]
+fn scoped_bounded_ref_repoint_lowers_from_the_inner_place() {
+    let source = "main {
+    let list<int, size 4> a ← [1]
+    ref list<int, size 4> view ← a
+    if true {
+        let list<int, size 4> inner ← [2]
+        view ← inner
+        print view[0]
+    }
+}
+";
+    with_lowered_case(source, "en", true, |program, _| {
+        let repoint_at = source.find("view ← inner").unwrap();
+        let inner_at = source.find("inner\n        print").unwrap();
+        let statements = || {
+            program
+                .functions
+                .iter()
+                .flat_map(|f| &f.blocks)
+                .flat_map(|b| &b.statements)
+        };
+        assert!(
+            statements().any(|stmt| {
+                (repoint_at..=inner_at).contains(&(stmt.span.start as usize))
+                    && matches!(&stmt.kind, MirStatementKind::Assign { place, value }
+                    if matches!(&value.kind, radix_mir::MirValueKind::Operand(MirOperand::Place(inner))
+                        if place.base != inner.base))
+            }),
+            "the re-point must use the inner place directly"
+        );
+        assert!(!statements().any(|stmt| matches!(&stmt.kind,
+            MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Duplicate)));
+    });
+}
+
+#[test]
 fn annotated_range_endpoint_arithmetic_lowers_through_pipeline() {
     let case = include_str!("../../../../corpus/reference/type/intervallum/range-inclusion.fab");
     with_lowered_case(case_body(case), "en", true, |_, _| {});
@@ -619,5 +655,56 @@ fn optional_copy_argument_snapshot_precedes_later_effect() {
                 })
             })
         }), "an absent optional receiver must skip copying its argument");
+    });
+}
+
+#[test]
+fn receiver_derived_bounded_ref_call_lowers_without_duplicate() {
+    let case = include_str!("../../../../corpus/behavior/ref-bounded-view-receiver-en/main.fab");
+    with_lowered_case(case_body(case), "en", true, |program, _| {
+        let calls: Vec<_> = program
+            .functions
+            .iter()
+            .flat_map(|function| &function.blocks)
+            .flat_map(|block| &block.statements)
+            .filter_map(|stmt| match &stmt.kind {
+                MirStatementKind::RuntimeCall { call, .. } => Some(&call.intrinsic),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !calls
+                .iter()
+                .any(|call| matches!(call, MirIntrinsic::Duplicate)),
+            "receiver-derived views must not duplicate the bounded buffer: {calls:?}"
+        );
+        assert!(
+            program
+                .functions
+                .iter()
+                .flat_map(|function| &function.blocks)
+                .any(|block| matches!(block.terminator.kind, MirTerminatorKind::Branch { .. })),
+            "the receiver/parameter alternatives must both be lowered"
+        );
+    });
+}
+
+#[test]
+fn interface_bounded_ref_call_lowers_without_duplicate() {
+    let case = include_str!("../../../../corpus/behavior/ref-bounded-view-interface-en/main.fab");
+    with_lowered_case(case_body(case), "en", true, |program, _| {
+        assert!(program.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).all(|stmt| {
+            !matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Duplicate))
+        }));
+    });
+}
+
+#[test]
+fn conditional_bounded_ref_calls_lower_without_duplicate() {
+    let case = include_str!("../../../../corpus/behavior/ref-bounded-view-conditional-calls-en/main.fab");
+    with_lowered_case(case_body(case), "en", true, |program, _| {
+        assert!(program.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).all(|stmt| {
+            !matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Duplicate))
+        }));
     });
 }

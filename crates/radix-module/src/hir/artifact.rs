@@ -174,6 +174,13 @@ fn map_provenance_table(wire: radix_hir_fhir::FunctionProvenanceTableWire) -> Fu
                 ReturnedBorrowWire::Parameter(def_id) => ReturnedBorrowProvenance::Parameter(*def_id),
                 ReturnedBorrowWire::Parameters(def_ids) => ReturnedBorrowProvenance::Parameters(def_ids.clone()),
                 ReturnedBorrowWire::Definition(def_id) => ReturnedBorrowProvenance::Definition(*def_id),
+                ReturnedBorrowWire::Receiver(def_id) => ReturnedBorrowProvenance::Receiver(*def_id),
+                ReturnedBorrowWire::ReceiverAndParameters { receiver, parameters } => {
+                    ReturnedBorrowProvenance::ReceiverAndParameters {
+                        receiver: *receiver,
+                        parameters: parameters.clone(),
+                    }
+                }
             },
             required_regions: row
                 .required_regions
@@ -785,3 +792,7 @@ mod load_fhir_sexp_tests;
 #[cfg(test)]
 #[path = "discard_test.rs"]
 mod discard_tests;
+
+#[cfg(test)]
+#[path = "receiver_provenance_test.rs"]
+mod receiver_provenance_tests;

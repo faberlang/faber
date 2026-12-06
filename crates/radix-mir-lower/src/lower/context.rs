@@ -1338,6 +1338,8 @@ impl<'a> LoweringContextCollector<'a> {
             );
         }
         if let Some(return_ty) = method.func.ret_ty {
+            // Method signatures use the same payload storage as assembled MIR functions.
+            let return_ty = self.validation.types.peel_access_marker(return_ty).1;
             let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false }).chain(
                 method
                     .func

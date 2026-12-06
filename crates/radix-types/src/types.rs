@@ -1499,19 +1499,18 @@ impl TypeTable {
         }
     }
 
-    /// Whether `ty` is a fixed-capacity buffer or collection: a bounded list
-    /// or length-range list, a bounded byte buffer, a bounded
-    /// `textus`/`ascii` buffer, or a bounded `queue`/`stack`. Aliases and one
-    /// access marker peel ([`Self::peel_access_marker`]), so a `ref`-marked
-    /// bounded buffer is still one. Unbounded collections, scalars,
-    /// register-class `vector`/`matrix` values and maps are not.
+    /// Whether `ty` is a bounded buffer: a fixed-capacity list, an upper-bounded
+    /// length-range list, a bounded byte/text buffer, a bounded `queue`/`stack`,
+    /// or a `pages[N]` buffer. Aliases and one access marker peel
+    /// ([`Self::peel_access_marker`]); an open upper bound is not fixed storage.
+    /// Unbounded collections, scalars, register-class `vector`/`matrix` values
+    /// and maps are not bounded buffers.
     #[must_use]
     pub fn is_bounded_buffer(&self, ty: TypeId) -> bool {
         let (_, carrier) = self.peel_access_marker(ty);
         match self.get(carrier) {
             Type::Alias(_, inner) => self.is_bounded_buffer(*inner),
-            Type::BoundedArray { .. } => true,
-            Type::RangedArray { .. } => true,
+            Type::BoundedArray { .. } | Type::RangedArray { max: Some(_), .. } => true,
             Type::BoundedBytes { .. } => true,
             Type::BoundedString { .. } => true,
             Type::BoundedAscii { .. } => true,

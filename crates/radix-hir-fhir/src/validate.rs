@@ -4875,7 +4875,17 @@ pub(crate) fn validate_referential_integrity(
                     checks.check_def(def_id)?;
                 }
             }
+            crate::artifact::ReturnedBorrowWire::ReceiverAndParameters {
+                receiver,
+                parameters,
+            } => {
+                checks.check_def(*receiver)?;
+                for &def_id in parameters {
+                    checks.check_def(def_id)?;
+                }
+            }
             crate::artifact::ReturnedBorrowWire::Parameter(def_id)
+            | crate::artifact::ReturnedBorrowWire::Receiver(def_id)
             | crate::artifact::ReturnedBorrowWire::Definition(def_id) => {
                 checks.check_def(*def_id)?;
             }

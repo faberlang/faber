@@ -1547,20 +1547,19 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   through it is `SEM056` `assign_through_ref`, a scalar type takes no marker
   (`SEM008` `scalar_access_marker`), and `kopie`/`eigen` do not belong on it
   (`PARSE010` `ref_local_value_marker`). Over a bounded buffer —
-  `lista<T, [N]>` (en `list<T, [N]>`), the byte buffer
-  `lista<b8, [N]>`, `textus[N]` (en `string[N]`),
-  `ascii[N]`, or a bounded `queue<T, [N]>` /
-  `stack<T, [N]>` — a `verweis` view is read-only, and the buffer is
-  frozen while the view is live: a write to the source is `SEM052`
-  `write_while_borrowed` and an `eigen` move of it is `SEM053`
-  `cannot_move_while_borrowed`. The source is released after the view's last
-  use. A bounded view cannot escape its source: return is `E1539`
-  `ref_view_escape_return` unless all roots are parameters and the return is
-  `ref`-marked; escaping storage is `E1832` `ref_view_escape_store`. Closure
-  capture is always refused (`E1538` `ref_view_escape_closure`); closure escape
-  is not analyzed. An immutable inferred binding `sei _ c ← b` inherits the
-  view's roots and freezes them until its last use. Re-pointing an existing
-  `ref` view slot (`cur ← other`) is allowed.
+  `lista<T, [N]>` (en `list<T, [N]>`), upper-bounded ranged lists,
+  `lista<b8, [N]>`, `textus[N]` (en `string[N]`), `ascii[N]`, and bounded
+  `queue<T, [N]>` / `stack<T, [N]>` — `verweis` is read-only and borrows
+  without copying. Until its last use, a source write is `E1535`
+  `write_while_borrowed` and an `eigen` move is `E1537`
+  `cannot_move_while_borrowed`. The source unfreezes
+  after last use, even in the same block. Return requires a `ref` type
+  rooted in borrowed parameters or the borrowed receiver (`E1539`
+  `ref_view_escape_return`). Escaping stores are `E1832`
+  `ref_view_escape_store`. Closure capture is refused (`E1538`
+  `ref_view_escape_closure`); closure escape is not analyzed.
+  `sei _ c ← b` inherits and freezes the roots until `c`'s last use.
+  Re-pointing (`cur ← other`) requires a source at least as long-lived as the slot.
 - `↢` is the await-directed initializer for an ordinary run-time declaration:
   `änderbar T name ↢ future` or `sei T name ↢ future`. It awaits a `promissum<T>`
   or `promissum<T ⇥ E>`, binds the resolved `T`, and propagates a compatible

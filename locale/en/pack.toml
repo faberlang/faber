@@ -6749,7 +6749,7 @@ help = "pass the source to the closure instead of capturing the view"
 
 [diagnostics.E1539]
 message = "bounded ref view{?name| `|`} cannot be returned beyond its source"
-help = "return a ref view only when its roots are parameters"
+help = "return a ref view only when its roots are borrowed inputs"
 
 [diagnostics.E1540]
 message = "shadowed variable"

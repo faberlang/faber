@@ -3471,6 +3471,7 @@ fn bounded_buffer_variants_are_classified() {
     // sugar for one of the other heads.
     let ranged_min = types.ranged_array(int, 2, None);
     assert!(matches!(types.get(ranged_min), Type::RangedArray { .. }));
+    assert!(!types.is_bounded_buffer(ranged_min));
 }
 
 #[test]

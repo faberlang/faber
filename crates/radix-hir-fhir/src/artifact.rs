@@ -879,6 +879,13 @@ pub enum ReturnedBorrowWire {
     Parameters(Vec<DefId>),
     /// Borrow originates in another existing definition.
     Definition(DefId),
+    /// Borrow originates in the implicit receiver's owner.
+    Receiver(DefId),
+    /// Borrow may originate in the receiver or the listed parameters.
+    ReceiverAndParameters {
+        receiver: DefId,
+        parameters: Vec<DefId>,
+    },
 }
 
 /// Required outlives relation between existing boundary definitions.
@@ -986,7 +993,8 @@ pub struct FunctionProvenanceTableWire {
 /// authored over-128-bit integer provenance in type snapshots, range step facts, and
 /// settled callable discipline and authored wide-integer provenance, and carried provider lane
 /// and kernel eligibility facts, and generic conversion policy verdicts.
-pub const SCHEMA_VERSION: u32 = 149;
+/// Version 150 adds returned-borrow receiver origins.
+pub const SCHEMA_VERSION: u32 = 150;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+term = "ref-bounded-view-escape-repoint"
+kind = "reject"
+category = "binding"
+grammar = ["incipit_stmt", "binding_decl", "ref_decl", "si_stmt", "assignment"]
+summary = "A bounded ref view cannot be re-pointed to storage in a shorter-lived block."
+no_expected = "rejects"
+diagnostics = ["E1832"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int, [4]> a ← [1]
+    ref list<int, [4]> view ← a
+
+    if a[0] ≺ 2 {
+        let list<int, [4]> inner ← [2]
+        view ← inner
+    }
+
+    print view[0]
+}

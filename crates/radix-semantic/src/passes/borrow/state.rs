@@ -312,6 +312,15 @@ impl BorrowLedger {
             .or_insert_with(|| self.scopes.len().checked_sub(1));
     }
 
+    /// Whether a local source is declared inside the destination's scope. Function
+    /// parameters share the outermost body scope for this comparison.
+    pub(super) fn source_scope_is_shorter(&self, source: DefId, destination: DefId) -> bool {
+        matches!(
+            (self.decl_scopes.get(&source), self.decl_scopes.get(&destination)),
+            (Some(Some(source)), Some(destination)) if *source > destination.unwrap_or(0)
+        )
+    }
+
     /// Borrow state for `def_id`, if any has been recorded.
     pub(super) fn get(&self, def_id: DefId) -> Option<&BorrowState> {
         self.states.get(&def_id)
@@ -846,7 +855,7 @@ pub(in super::super) struct BodyControl {
     expr_position: ExprPosition,
     /// Declared return type of the enclosing function.
     pub(in super::super) ret_ty: Option<TypeId>,
-    /// Parameters belonging to the current function or closure.
+    /// Callable inputs that may supply a returned bounded view: borrowed parameters and receiver.
     pub(in super::super) return_params: FxHashSet<DefId>,
     /// Host vs kernel execution domain of the current body.
     pub(in super::super) body_kind: BodyKind,

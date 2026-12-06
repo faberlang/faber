@@ -6434,7 +6434,7 @@ help = "fontem clausurae trade pro visu capiendo"
 
 [diagnostics.E1539]
 message = "visus referentiae finitus{?name| `|`} ultra fontem suum reddi non potest"
-help = "visum referentiae redde tantum cum radices eius parametra sunt"
+help = "visum referentiae redde tantum cum radices eius ad parametra mutuo accepta vel ad receptorem mutuo acceptum pertinent"
 
 [diagnostics.E1540]
 message = "variabilis obumbrata"
