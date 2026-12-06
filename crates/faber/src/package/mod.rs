@@ -49,7 +49,7 @@ pub(crate) mod clif_build;
 mod clif_cases;
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_device;
-#[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
+#[cfg(all(feature = "mir-clif", feature = "run", feature = "test-device"))]
 /// Per-case JIT image routing for `faber test`, owned by `clif_device`.
 pub use clif_device::{CaseDeviceSession, run_test_case};
 #[cfg(all(feature = "mir-clif", feature = "run", not(feature = "test-device")))]

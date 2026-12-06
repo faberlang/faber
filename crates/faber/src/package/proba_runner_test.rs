@@ -1261,10 +1261,11 @@ test "cpu" {
         test_units.push((unit.path.clone(), cases));
     }
     let scope = radix::program::mir::TestPackageScope::for_program(&package, functions);
-    crate::package::mir::cpu_proba::with_linked_test_package_lowered_mir(
+    radix::program::mir::with_linked_test_package_lowered_mir(
         package,
         &scope,
         &config,
+        &crate::package::mir::faber_mir_seams(),
         |lowered, function_ids| {
             let validated = &lowered.validated;
             let interner = validated
@@ -1272,6 +1273,7 @@ test "cpu" {
                 .interner
                 .as_interner()
                 .expect("validated MIR carries its interner");
+            #[cfg(feature = "test-device")]
             let session = if cpu_session {
                 CaseDeviceSession::Cpu {
                     input: dir.path(),
@@ -1282,6 +1284,11 @@ test "cpu" {
                     partitions: std::num::NonZeroU32::MIN,
                 }
             } else {
+                CaseDeviceSession::Absent
+            };
+            #[cfg(not(feature = "test-device"))]
+            let session = {
+                assert!(!cpu_session, "CPU device sessions require device-runtime");
                 CaseDeviceSession::Absent
             };
             let mut report = proba::ProbaReport::default();
@@ -1313,6 +1320,7 @@ test "cpu" {
 }
 
 #[test]
+#[cfg(feature = "test-device")]
 fn test_case_calling_a_kernel_runs_on_the_cpu_device_session() {
     let report = run_kernel_test_package(true);
     assert_eq!(report.passed(), 1, "{report:?}");
