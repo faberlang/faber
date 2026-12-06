@@ -102,7 +102,15 @@ pub fn build_package_fhir(
     let package_path = root.join(BUNDLE_MANIFEST_FILE);
     write_bundle_file(&root.join(crate::MANIFEST_FILE), &manifest_text)?;
     for (mut record, source, unit) in modules.into_values() {
-        let document = bundle_document(unit, &mut record, &source)?;
+        let policy =
+            if bundle_producer_is_neutral(config) && unit.analysis.embedded_inputs.is_empty() {
+                unit.locale_pack
+                    .as_ref()
+                    .and_then(|reader| bundle_reader_policy(reader, &manifest_text))
+            } else {
+                None
+            };
+        let document = bundle_document(unit, &mut record, &source, policy.as_deref())?;
         write_bundle_file(&root.join(&record.path), document.as_bytes())?;
         index.modules.push(record);
     }
@@ -339,6 +347,46 @@ fn module_record(
     ))
 }
 
+// Bundle admission needs a target-neutral producer, not merely a matching source hash.
+fn bundle_producer_is_neutral(config: &Config) -> bool {
+    config.target == radix_module::codegen::Target::HirFhir
+        && bundle_analysis_policy_is_neutral(config)
+}
+
+// Target qualification is reapplied at admission; the remaining analysis policy is not.
+pub(crate) fn bundle_analysis_policy_is_neutral(config: &Config) -> bool {
+    !config.edition_explicit
+        && config.edition == radix_module::diagnostics::Edition::DEFAULT
+        && config.diagnostic_policy == radix_module::driver::DiagnosticPolicy::default()
+        && !config.identity_library_member_surfaces
+        && !config.allow_bodyless_functions
+        && config.import_path_templates.is_none()
+        && config.complexity_budget.is_none()
+        && config.kernel_complexity_budget.is_none()
+        && !config.deny_kernel_tiers
+        && !config.deterministic_kernels
+        && !config.providers_none
+        && !config.defer_imported_praefixum
+        && config.preserve_imported_param_access_markers
+        && !config.keep_authored_constants
+        && config.cross_module_numeric_specialize == Default::default()
+        && config.device_mode == radix_module::driver::DeviceMode::Explicit
+        && !config.has_explicit_target_bindings()
+        && config.lint_annotation_bindings.is_empty()
+}
+
+pub(crate) fn bundle_reader_policy(
+    reader: &radix_module::locale::LocalePack,
+    manifest: &[u8],
+) -> Option<String> {
+    let image = postcard::to_allocvec(&reader.to_image()).ok()?;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&(image.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(&image);
+    bytes.extend_from_slice(manifest);
+    Some(format!("bundle-v1:{}", handroll::sha256_hex(&bytes)))
+}
+
 /// Hash the exact authored prefix that precedes the HIR marker in the resulting bundle.
 fn bundle_prefix_hash(source: &str) -> Result<String, String> {
     let document = splice_hir_cache_section(source, None, "(placeholder)")
@@ -357,6 +405,7 @@ fn bundle_document(
     unit: &AnalyzedProgramNode,
     record: &mut BundleModule,
     source: &str,
+    policy: Option<&str>,
 ) -> Result<String, Vec<Diagnostic>> {
     let encode_error =
         |message: String| vec![fhir_issue_diag(&unit.path, "fhir_encode_failed", message)];
@@ -366,6 +415,9 @@ fn bundle_document(
         &record.path,
     );
     artifact.analysis_stamp = 0;
+    if let Some(policy) = policy {
+        artifact.portable_policy = policy.to_owned();
+    }
     // Package loads do not rerun import resolution; retain the analyzed provider units.
     let payload = encode_sexp(&artifact).map_err(|error| encode_error(error.to_string()))?;
     // Preserve the binary writer's unit-integrity gate on the actual portable representation.

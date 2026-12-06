@@ -447,10 +447,41 @@ fn library_cache_compilation_mode_is_forwarded_and_prevents_reuse() {
         radix_types::DeviceMode::Eligible
     );
     assert!(!explicit.analyzes_like(&eligible));
+    let safe = LibraryInterfaceCache::with_config(&Config::default().with_safe_kernels());
+    assert!(!explicit.analyzes_like(&safe));
+    assert!(safe.analysis_config.deny_kernel_tiers);
     assert!(!eligible.analyzes_like(&explicit));
     assert!(eligible.analyzes_like(&LibraryInterfaceCache::with_config(
         &Config::default().with_device_mode(radix_types::DeviceMode::Eligible)
     )));
+}
+
+#[test]
+fn library_cache_numeric_specialization_policy_prevents_reuse() {
+    use radix_module::driver::CrossModuleNumericSpecializePolicy::{
+        DeferToPackage, RefuseAndKeepTemplates, RefuseAndPrune,
+    };
+
+    let policies = [RefuseAndPrune, RefuseAndKeepTemplates, DeferToPackage];
+    for (i, policy) in policies.iter().enumerate() {
+        let cache = LibraryInterfaceCache::with_config(
+            &Config::default()
+                .with_safe_kernels()
+                .with_cross_module_numeric_specialize_policy(*policy),
+        );
+        assert_eq!(
+            cache.analysis_config.cross_module_numeric_specialize,
+            *policy
+        );
+        for (j, other_policy) in policies.iter().enumerate() {
+            let other = LibraryInterfaceCache::with_config(
+                &Config::default()
+                    .with_safe_kernels()
+                    .with_cross_module_numeric_specialize_policy(*other_policy),
+            );
+            assert_eq!(cache.analyzes_like(&other), i == j);
+        }
+    }
 }
 
 // ── undeclared reader on a library interface ───────────────────────────────

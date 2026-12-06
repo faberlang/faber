@@ -776,8 +776,8 @@ pub type LocaleLoader =
 /// Entries use provider/module identity, not source path, version, consumer alias, or file
 /// timestamps. Keep the resolver mapping, source/manifest/pack contents, and loader behavior
 /// stable for the entire compilation; there is no invalidation or automatic freshness check.
-/// The cache retains a syntax parse and its interner separately from the driver analysis,
-/// which reparses the same body and carries its own coherent HIR, arenas, and side tables.
+/// The cache retains a syntax parse and its interner separately from the analyzed unit,
+/// which comes from a validated bundle or a driver reparse and owns its HIR and arenas.
 /// Reading syntax or an export surface alone does not establish typechecked input.
 ///
 /// Analysis uses the selected target/device mode and each library's reader pack, allowing
@@ -792,9 +792,12 @@ pub type LocaleLoader =
 pub struct LibraryInterfaceCache {
     /// Loaded interfaces by identity key.
     entries: BTreeMap<LibraryIdentityKey, CachedLibraryInterface>,
-    /// Default driver config with the caller's target/device mode and bodyless functions.
+    /// Consumer analysis config with provider diagnostics capped and bodyless interfaces enabled.
     /// Reader packs are installed per module rather than inherited from the consumer.
     analysis_config: Config,
+    /// Whether the consumer policy permits reuse of producer-neutral HIR.
+    #[cfg(feature = "hir-fhir")]
+    bundle_policy_neutral: bool,
     /// Product reader loader; absence rejects a declared locale but still permits default `en`.
     locale_loader: Option<LocaleLoader>,
     /// Modules whose `analyze_cached_library_interface` frame is live.
@@ -812,29 +815,22 @@ impl Default for LibraryInterfaceCache {
 }
 
 impl LibraryInterfaceCache {
-    /// Build an empty cache using `config`'s target and device-compilation policy.
-    ///
-    /// All other settings come from `Config::default()`, with bodyless functions enabled for
-    /// interface signatures. In particular, consumer reader packs, locale loaders/roots,
-    /// warning policy, and analysis tuning are not copied. The selected target need not have
-    /// an available backend at construction time. Attach a product locale callback with
-    /// [`Self::with_locale_loader`]; each interface's resolved pack is reused by analysis.
+    /// Build an empty cache using the consumer's analysis policy. Library readers are
+    /// resolved per module and provider diagnostics remain capped.
     #[must_use]
     pub fn with_config(config: &Config) -> Self {
-        let mut analysis_config = Config::default()
-            .with_target(config.target)
-            .with_device_mode(config.device_mode)
+        let mut analysis_config = config
+            .clone()
             .with_bodyless_functions()
             .with_diagnostic_policy(radix_module::driver::DiagnosticPolicy::capped(
                 radix_module::driver::CapLevel::Allow,
             ));
-        analysis_config.keep_authored_constants = config.keep_authored_constants;
-        analysis_config.locale_root.clone_from(&config.locale_root);
-        analysis_config
-            .locale_pack_loader
-            .clone_from(&config.locale_pack_loader);
+        analysis_config.locale_pack = None;
+        analysis_config.locale_pack_explicit = false;
         Self {
             entries: BTreeMap::new(),
+            #[cfg(feature = "hir-fhir")]
+            bundle_policy_neutral: crate::fhir::bundle_analysis_policy_is_neutral(config),
             analysis_config,
             locale_loader: None,
             analyzing: BTreeSet::new(),
@@ -857,14 +853,48 @@ impl LibraryInterfaceCache {
         &self.analysis_config
     }
 
-    /// Whether target, device mode, and locale-callback address match for preparation reuse.
+    /// Whether the relevant analysis policy and locale-callback address match for reuse.
     ///
     /// This checks analysis policy only, not entries, resolver roots, source freshness, or the
     /// callback's external state. Equal callback addresses are not proof of byte-identical
     /// results. Callers must also preserve the cache's stable-input assumptions.
     pub(crate) fn analyzes_like(&self, other: &Self) -> bool {
+        #[cfg(feature = "hir-fhir")]
+        if self.bundle_policy_neutral != other.bundle_policy_neutral {
+            return false;
+        }
         self.analysis_config.target == other.analysis_config.target
             && self.analysis_config.device_mode == other.analysis_config.device_mode
+            && self.analysis_config.target_explicit == other.analysis_config.target_explicit
+            && self.analysis_config.cross_module_numeric_specialize
+                == other.analysis_config.cross_module_numeric_specialize
+            && self.analysis_config.locale_root == other.analysis_config.locale_root
+            && self.analysis_config.library_home == other.analysis_config.library_home
+            && self.analysis_config.locale_pack_loader.is_none()
+            && other.analysis_config.locale_pack_loader.is_none()
+            && self.analysis_config.edition == other.analysis_config.edition
+            && self.analysis_config.edition_explicit == other.analysis_config.edition_explicit
+            && self.analysis_config.complexity_budget == other.analysis_config.complexity_budget
+            && self.analysis_config.kernel_complexity_budget
+                == other.analysis_config.kernel_complexity_budget
+            && self.analysis_config.deny_kernel_tiers == other.analysis_config.deny_kernel_tiers
+            && self.analysis_config.deterministic_kernels
+                == other.analysis_config.deterministic_kernels
+            && self.analysis_config.providers_none == other.analysis_config.providers_none
+            && self.analysis_config.keep_authored_constants
+                == other.analysis_config.keep_authored_constants
+            && self.analysis_config.import_path_templates
+                == other.analysis_config.import_path_templates
+            && self.analysis_config.identity_library_member_surfaces
+                == other.analysis_config.identity_library_member_surfaces
+            && self.analysis_config.defer_imported_praefixum
+                == other.analysis_config.defer_imported_praefixum
+            && self.analysis_config.preserve_imported_param_access_markers
+                == other.analysis_config.preserve_imported_param_access_markers
+            && self.analysis_config.lint_annotation_bindings
+                == other.analysis_config.lint_annotation_bindings
+            && !self.analysis_config.has_explicit_target_bindings()
+            && !other.analysis_config.has_explicit_target_bindings()
             && match (self.locale_loader, other.locale_loader) {
                 (Some(left), Some(right)) => std::ptr::fn_addr_eq(left, right),
                 (None, None) => true,
@@ -1687,8 +1717,8 @@ fn library_analysis_reentry_diagnostic(import: &LibraryImportBinding) -> Diagnos
 /// Expand and reject errors before querying recursive export surfaces; every dependency then
 /// receives a finished typed interface before this module's contract is built. Direct imports
 /// supply visible namespaces, seam/declaration facts, and default `regio` names; transitive
-/// interfaces additionally supply nominal types needed by exported signatures. The driver
-/// reparses the peeled body using its saved reader pack and the cache's target/device policy.
+/// interfaces additionally supply nominal types needed by exported signatures. A matching
+/// bundle unit is reused; otherwise the driver reparses with the saved reader and target policy.
 ///
 /// Provenance and interface extraction must succeed before any of this module's three semantic
 /// fields are installed. On failure, return the first error diagnostic (or an invariant error
@@ -1749,41 +1779,74 @@ fn analyze_cached_library_interface_body(
 
     let (session, namespace_seams, namespace_declarations, kernel_template_admissions) =
         library_analysis_session(import, &direct_imports, library_resolver, library_cache)?;
-    let mut analysis = match analyze_source_with_kernel_template_admissions(
-        &session,
-        &import.module.interface_path.display().to_string(),
-        &analysis_source,
-        AnalyzeRequest {
-            cli_program: None,
-            contract: ModuleImportContract {
-                namespace_exports,
-                file_interfaces,
-                namespace_seams,
-                namespace_declarations,
-                default_import_names,
-                self_test_import: None,
-            },
-        },
-        &kernel_template_admissions,
-    ) {
-        Ok(mut analysis) => {
-            // Cap dependency-internal non-error diagnostics (`CapLevel::Allow`) so library
-            // internals never spam or fail a consumer build.
+    let contract = ModuleImportContract {
+        namespace_exports,
+        file_interfaces,
+        namespace_seams,
+        namespace_declarations,
+        default_import_names,
+        self_test_import: None,
+    };
+    #[cfg(feature = "hir-fhir")]
+    let reader = load_cached_library_interface(&import.module, library_cache)?
+        .locale_pack
+        .clone();
+    #[cfg(feature = "hir-fhir")]
+    let cached_unit = reader
+        .as_ref()
+        .filter(|_| library_cache.bundle_policy_neutral)
+        .and_then(|reader| load_bundle_library_unit(&import.module, &contract, reader))
+        .and_then(|unit| {
+            radix_module::driver::admit_bundle_library_unit(
+                &session,
+                &import.module.interface_path.display().to_string(),
+                &analysis_source,
+                &AnalyzeRequest {
+                    cli_program: None,
+                    contract: contract.clone(),
+                },
+                &kernel_template_admissions,
+                unit,
+            )
+            .ok()
+        });
+    #[cfg(not(feature = "hir-fhir"))]
+    let cached_unit: Option<AnalyzedModule> = None;
+    let mut analysis = match cached_unit {
+        Some(mut analysis) => {
             let _provider_summary =
                 radix_module::cap_provider_diagnostics(&mut analysis.diagnostics);
             analysis
         }
-        Err(diagnostics) => {
-            return Err(diagnostics
-                .into_iter()
-                .find(Diagnostic::is_error)
-                .unwrap_or_else(|| {
-                    crate::package_diagnostic_error(
-                        "library interface analysis failed without diagnostics",
-                    )
-                    .with_file(import.module.interface_path.display().to_string())
-                }));
-        }
+        None => match analyze_source_with_kernel_template_admissions(
+            &session,
+            &import.module.interface_path.display().to_string(),
+            &analysis_source,
+            AnalyzeRequest {
+                cli_program: None,
+                contract,
+            },
+            &kernel_template_admissions,
+        ) {
+            Ok(mut analysis) => {
+                // Cap dependency-internal non-error diagnostics (`CapLevel::Allow`) so library
+                // internals never spam or fail a consumer build.
+                let _provider_summary =
+                    radix_module::cap_provider_diagnostics(&mut analysis.diagnostics);
+                analysis
+            }
+            Err(diagnostics) => {
+                return Err(diagnostics
+                    .into_iter()
+                    .find(Diagnostic::is_error)
+                    .unwrap_or_else(|| {
+                        crate::package_diagnostic_error(
+                            "library interface analysis failed without diagnostics",
+                        )
+                        .with_file(import.module.interface_path.display().to_string())
+                    }));
+            }
+        },
     };
     attach_library_provenance(
         &mut analysis,
@@ -1799,6 +1862,59 @@ fn analyze_cached_library_interface_body(
         library_resolver,
         library_cache,
     )
+}
+
+/// Validate the bundle and, for imported units, compare its marker against the
+/// currently resolved import contracts. An unstamped unit is usable only when
+/// it has no imports, so no external freshness claim is needed.
+#[cfg(feature = "hir-fhir")]
+fn load_bundle_library_unit(
+    module: &ResolvedLibraryModule,
+    contract: &ModuleImportContract,
+    reader: &radix_module::locale::LocalePack,
+) -> Option<AnalyzedModule> {
+    let path = module.interface_path.canonicalize().ok()?;
+    for root in module.interface_path.ancestors().skip(1) {
+        if !root.join(crate::fhir::BUNDLE_MANIFEST_FILE).is_file() {
+            continue;
+        }
+        let package = crate::fhir::load_bundle(root).ok()?;
+        let root = root.canonicalize().ok()?;
+        let unit = package
+            .modules
+            .into_iter()
+            .find(|unit| root.join(&unit.relative_path) == path)?;
+        let document = fs::read_to_string(&path).ok()?;
+        let split = radix_module::driver::split_frontmatter(&document).ok()?;
+        let section = split.hir_section()?;
+        let artifact = radix_hir_fhir::decode_sexp(section.content).ok()?;
+        let manifest = fs::read(root.join(crate::MANIFEST_FILE)).ok()?;
+        if artifact.portable_policy != crate::fhir::bundle_reader_policy(reader, &manifest)? {
+            return None;
+        }
+        let digests = radix_module::driver::portable_hir_imported_interface_digests(
+            &unit.unit.hir,
+            &unit.unit.interner,
+            contract,
+        )?;
+        match section.digest {
+            Some(stamp) => {
+                let body = radix_module::driver::body_after_hir_splice(&document, &split);
+                if stamp != radix_module::driver::portable_hir_freshness_stamp(&body, &digests) {
+                    return None;
+                }
+            }
+            None if !digests.is_empty()
+                || !unit.local_links.is_empty()
+                || !unit.library_imports.is_empty() =>
+            {
+                return None;
+            }
+            None => {}
+        }
+        return Some(unit.unit);
+    }
+    None
 }
 
 /// Store the analysis results computed above.
@@ -2636,3 +2752,7 @@ mod air_import_boundary_tests;
 #[cfg(test)]
 #[path = "ad_finder_budget_test.rs"]
 mod ad_finder_budget_test;
+
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "library_bundle_test.rs"]
+mod bundle_tests;

@@ -201,6 +201,36 @@ pub(super) fn load_ir_only(
     admit_loaded(session, name, peeled, request, admissions, unit, CarriageSource::Carried)
 }
 
+/// Apply ordinary target admission to a previously validated package bundle unit.
+///
+/// The caller must establish source, reader, producer-policy and import freshness.
+/// Carried providers are discarded in favor of the caller's current import closure.
+///
+/// # Errors
+/// Returns diagnostics when source peeling or target admission fails.
+pub fn admit_bundle_library_unit(
+    session: &Session,
+    name: &str,
+    source: &str,
+    request: &AnalyzeRequest,
+    admissions: &PackageKernelTemplateAdmissions,
+    mut unit: AnalyzedModule,
+) -> Result<AnalyzedModule, Vec<Diagnostic>> {
+    let peeled =
+        super::peel_raw_source(name, source).map_err(|error| vec![super::source_load_diagnostic(name, &error)])?;
+    unit.provider_units = ProviderUnitView::default();
+    unit.package_import_identities = None;
+    admit_loaded(
+        session,
+        name,
+        &peeled,
+        request,
+        admissions,
+        unit,
+        CarriageSource::CallerSupplied,
+    )
+}
+
 /// Select a dual cache when both producer policy and freshness stamp match the
 /// authored body and current resolved direct imports. Invalid, stale, or
 /// unproven caches fall back to source; target admission failures do not.
