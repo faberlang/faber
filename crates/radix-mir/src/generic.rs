@@ -1539,6 +1539,19 @@ fn resolve_type<W: InstantiateWalk>(
     types.resolve(candidate, span, index)
 }
 
+// Alias cycles are not bottom; do not loop on malformed arena input.
+fn instantiated_is_never<W: InstantiateWalk>(types: &W, mut id: TypeId) -> bool {
+    let mut seen = FxHashSet::default();
+    while seen.insert(id) {
+        match types.get(id) {
+            Type::Alias(_, inner) => id = inner,
+            Type::Primitive(radix_types::Primitive::Never) => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// Rebuild structural children before resolving their parent under the chosen arena policy.
 ///
 /// Type bindings are terminal replacements. Nominal definition IDs, inference/error leaves, and
@@ -1618,7 +1631,19 @@ fn instantiate_type_id<W: InstantiateWalk>(
             let step = types.substitute_index(step, env.shape, span)?;
             resolve_type(types, &Type::Range(inner, step), span, index)
         }
-        Type::Option(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Option),
+        Type::Option(inner) => {
+            let inner = instantiate_type_id(types, inner, env, span, index)?;
+            if instantiated_is_never(types, inner) {
+                resolve_type(
+                    types,
+                    &Type::Primitive(radix_types::Primitive::None),
+                    span,
+                    index,
+                )
+            } else {
+                resolve_type(types, &Type::Option(inner), span, index)
+            }
+        }
         Type::Ref(mode, inner) => {
             let inner = instantiate_type_id(types, inner, env, span, index)?;
             resolve_type(types, &Type::Ref(mode, inner), span, index)
@@ -1850,7 +1875,20 @@ fn instantiate_type_id<W: InstantiateWalk>(
                 .iter()
                 .map(|member| instantiate_type_id(types, *member, env, span, index))
                 .collect::<Result<Vec<_>, _>>()?;
-            resolve_type(types, &Type::Union(members), span, index)
+            let mut members = members;
+            if members
+                .iter()
+                .any(|&member| !instantiated_is_never(types, member))
+            {
+                members.retain(|&member| !instantiated_is_never(types, member));
+            }
+            if members.len() == 1
+                || (!members.is_empty() && members.iter().all(|&m| instantiated_is_never(types, m)))
+            {
+                Ok(members[0])
+            } else {
+                resolve_type(types, &Type::Union(members), span, index)
+            }
         }
         Type::Intersection(members) => {
             let members = members

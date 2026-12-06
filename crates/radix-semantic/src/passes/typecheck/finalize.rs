@@ -342,7 +342,14 @@ impl TypeChecker<'_> {
             }
             Type::Option(inner) => {
                 let inner = self.canonicalize_type(inner);
-                self.types.option(inner)
+                if self
+                    .types
+                    .equals(inner, self.types.primitive(Primitive::Never))
+                {
+                    self.types.primitive(Primitive::None)
+                } else {
+                    self.types.option(inner)
+                }
             }
             Type::Ref(mutability, inner) => {
                 let inner = self.canonicalize_type(inner);
@@ -367,7 +374,7 @@ impl TypeChecker<'_> {
                     .into_iter()
                     .map(|member| self.canonicalize_type(member))
                     .collect();
-                self.types.intern(Type::Union(canonical))
+                self.types.union_absorb_never(canonical)
             }
             Type::Func(sig) => {
                 let params = sig
@@ -532,6 +539,13 @@ impl TypeChecker<'_> {
             {
                 canonical.push(c);
             }
+        }
+        let never = self.types.primitive(Primitive::Never);
+        if canonical
+            .iter()
+            .any(|&member| !self.types.equals(member, never))
+        {
+            canonical.retain(|&member| !self.types.equals(member, never));
         }
         canonical
     }

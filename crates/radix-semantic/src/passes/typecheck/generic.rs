@@ -1874,7 +1874,14 @@ impl TypeChecker<'_> {
             Type::Option(inner) => {
                 let inner =
                     self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
-                self.types.option(inner)
+                if self
+                    .types
+                    .equals(inner, self.types.primitive(Primitive::Never))
+                {
+                    self.types.primitive(Primitive::None)
+                } else {
+                    self.types.option(inner)
+                }
             }
             Type::Promise(inner) => {
                 let inner =
@@ -2152,7 +2159,7 @@ impl TypeChecker<'_> {
                         )
                     })
                     .collect();
-                self.types.intern(Type::Union(types))
+                self.types.union_absorb_never(types)
             }
             Type::Intersection(types) => {
                 let types = types

@@ -767,6 +767,13 @@ impl Lowerer<'_> {
             true
         });
 
+        // `never` contributes no inhabitants to a union. Keep one representative
+        // when every non-none member is bottom, including for an optional bottom.
+        let never = self.types.primitive(Primitive::Never);
+        if cleaned.iter().any(|&id| !self.types.equals(id, never)) {
+            cleaned.retain(|&id| !self.types.equals(id, never));
+        }
+
         if cleaned.is_empty() {
             self.error(radix_diagnostics::DiagnosticId::UnionOnlyNone);
             return (self.types.intern(Type::Error), None);
@@ -777,7 +784,9 @@ impl Lowerer<'_> {
             many => self.types.intern(Type::Union(many.to_vec())),
         };
 
-        let union_id = if had_nihil {
+        let union_id = if had_nihil && self.types.equals(base, never) {
+            self.types.primitive(Primitive::None)
+        } else if had_nihil {
             self.types.option(base)
         } else {
             base

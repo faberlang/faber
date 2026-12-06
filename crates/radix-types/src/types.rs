@@ -1255,6 +1255,24 @@ impl TypeTable {
             .unwrap_or_else(|| self.array(element))
     }
 
+    /// Rebuild a resolved union, removing its uninhabited members.
+    ///
+    /// Call only after union diagnostics have been checked. An empty input is
+    /// preserved for callers that use it as an unresolved or erroneous shape.
+    pub fn union_absorb_never(&mut self, mut members: Vec<TypeId>) -> TypeId {
+        let never = self.primitive(Primitive::Never);
+        if members.iter().any(|&member| !self.equals(member, never)) {
+            members.retain(|&member| !self.equals(member, never));
+        }
+        if members.len() == 1
+            || (!members.is_empty() && members.iter().all(|&m| self.equals(m, never)))
+        {
+            members[0]
+        } else {
+            self.intern(Type::Union(members))
+        }
+    }
+
     /// Allocate `T ∪ nihil` as an optional type.
     pub fn option(&mut self, inner: TypeId) -> TypeId {
         self.intern(Type::Option(inner))

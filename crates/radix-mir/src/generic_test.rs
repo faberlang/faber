@@ -2261,3 +2261,23 @@ fn intersection_witness_refuses_invalid_member_sets() {
         assert!(bindings.is_empty());
     }
 }
+
+#[test]
+fn instantiate_union_absorbs_bottom() {
+    let mut types = TypeTable::new();
+    let param = types.intern(Type::Param(Symbol(81)));
+    let int = types.primitive(Primitive::Int);
+    let never = types.primitive(Primitive::Never);
+    let alias = types.intern(Type::Alias(DefId(810), never));
+    let union = types.intern(Type::Union(vec![param, int]));
+    let optional = types.option(param);
+    let mut bindings = MirGenericBindings::default();
+    bindings.insert(Symbol(81), MirType::semantic(alias));
+    let resolve = |id| {
+        instantiate_existing_generic_type(&types, MirType::semantic(id), &bindings, Span::default())
+            .unwrap()
+            .semantic_id()
+    };
+    assert_eq!(resolve(union), int);
+    assert_eq!(resolve(optional), types.primitive(Primitive::None));
+}
