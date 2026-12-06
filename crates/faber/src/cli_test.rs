@@ -1516,6 +1516,21 @@ fn init_scaffold_is_en_surface_so_fresh_package_checks() {
         !entry.contains("print \""),
         "scaffold must not use the deprecated print statement (W0064), got: {entry}"
     );
+    #[cfg(feature = "mir-clif")]
+    {
+        faber_cli::library::configure_embedded_library_home_if_unset();
+        let result = faber_cli::package::compile_clif_package_input(&project);
+        assert!(
+            result.output.is_some(),
+            "fresh package must compile for a native build: {:?}",
+            result.diagnostics
+        );
+        assert!(
+            result.diagnostics.is_empty(),
+            "fresh package must compile without diagnostics: {:?}",
+            result.diagnostics
+        );
+    }
     std::fs::remove_dir_all(&dir).ok();
 }
 
