@@ -466,3 +466,11 @@ fn en_builtin_types_preserve_authored_identifiers_alongside_typed_head() {
     assert_eq!(result.interner.resolve(none_name.name), "none");
     assert_eq!(members[1].builtin_head, Some(SyntaxBuiltinTypeHead::Null));
 }
+
+#[test]
+fn function_generic_shadows_latin_type_only_in_its_scope() {
+    let result = parse_en(
+        "fn identity<numerus>(numerus x) → numerus { return x }\nfn other(numerus x) {}\n",
+    );
+    assert_eq!(wrong_locale_types(&result), vec!["numerus"]);
+}

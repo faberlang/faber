@@ -2766,3 +2766,29 @@ fn ranged_integer_width_converts_to_non_latin_locales() {
         assert!(back.success(), "{locale}: {:?}", back.diagnostics);
     }
 }
+
+#[test]
+fn bits_param_converts_and_returns() {
+    let en = english_pack();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/concept/bits-param/bits-param.fab");
+    let source = fs::read_to_string(&path).unwrap();
+    let body = crate::driver::split_frontmatter(&source).unwrap().body;
+    for locale in ["ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let target =
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).unwrap();
+        let en_session = Session::new(
+            Config::default()
+                .with_target(Target::HirFaber)
+                .with_resolved_locale_pack(en.clone()),
+        );
+        let target_session = Session::new(
+            Config::default()
+                .with_target(Target::HirFaber)
+                .with_resolved_locale_pack(target.clone()),
+        );
+        let out = reemit_faber(&en_session, &target, path.to_str().unwrap(), body);
+        assert!(out.success(), "{locale} outbound: {:?}", out.diagnostics);
+        let back = reemit_faber(&target_session, &en, path.to_str().unwrap(), &out.output.unwrap().code);
+        assert!(back.success(), "{locale} return: {:?}", back.diagnostics);
+    }
+}

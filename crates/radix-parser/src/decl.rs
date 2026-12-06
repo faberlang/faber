@@ -1523,9 +1523,31 @@ impl Parser {
         nondum_declared: bool,
         kernel_head: bool,
     ) -> Result<(FuncDecl, ParsedKernelMode), ParseError> {
+        let mut added = Vec::new();
+        let result = self.parse_func_decl_scoped(nondum_declared, kernel_head, &mut added);
+        for name in added {
+            self.declared_type_names.remove(&name);
+        }
+        result
+    }
+
+    fn parse_func_decl_scoped(
+        &mut self,
+        nondum_declared: bool,
+        kernel_head: bool,
+        added: &mut Vec<String>,
+    ) -> Result<(FuncDecl, ParsedKernelMode), ParseError> {
         let name = self.parse_function_name()?;
         let type_params = self.parse_generic_params()?;
-
+        // Generic names shadow foreign type spellings only within this function.
+        for param in &type_params {
+            if param.kind == GenericParamKind::Type {
+                let name = self.interner.resolve(param.name.name).to_owned();
+                if self.declared_type_names.insert(name.clone()) {
+                    added.push(name);
+                }
+            }
+        }
         self.expect_issue(
             &TokenKind::LParen,
             DiagnosticId::FunctionDeclarationParametersStart,
