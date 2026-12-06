@@ -433,6 +433,7 @@ fn authored_range_lockstep_reaches_qualification() {
             if matches!(
                 target,
                 Target::HirHaskell
+                    | Target::HirSwift
                     | Target::HirTypeScript
                     | Target::HirCobol
                     | Target::HirC
@@ -448,7 +449,7 @@ fn authored_range_lockstep_reaches_qualification() {
                     | Target::MirEvm
                     | Target::MirScena
             ) {
-                // Haskell, TypeScript, COBOL, C, Go, and MIR use plain range
+                // Haskell, Swift, TypeScript, COBOL, C, Go, and MIR use plain range
                 // walks; COBOL's and C's qualification checks additionally
                 // verify the emitter's result/operator subset.
                 qualify_for_target(&mut unit, &cfg, "ranges.fab", source)

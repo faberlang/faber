@@ -282,10 +282,19 @@ impl Target {
         )
     }
 
+    /// Whether this target lowers scalar written-range lockstep reductions.
+    #[must_use]
+    pub const fn supports_swift_range_reduction_lockstep(self) -> bool {
+        matches!(self, Self::HirSwift)
+    }
+
     /// Whether carried aligned range emitters check dynamic lengths before walking.
     #[must_use]
     pub const fn guards_carried_range_lockstep(self) -> bool {
-        matches!(self, Self::HirRust | Self::HirTypeScript | Self::HirGo)
+        matches!(
+            self,
+            Self::HirRust | Self::HirTypeScript | Self::HirGo | Self::HirSwift
+        )
     }
 
     /// Whether literal range lockstep admits a zero-length implied axis even

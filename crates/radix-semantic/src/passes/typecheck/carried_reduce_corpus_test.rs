@@ -129,6 +129,8 @@ fn carried_dynamic_range_proof_is_target_specific() {
     };
     let mir = analyze(source, Target::MirClif);
     assert!(mir.success(), "{:?}", mir.diagnostics);
+    let swift = analyze(source, Target::HirSwift);
+    assert!(swift.success(), "{:?}", swift.diagnostics);
     let go = analyze(source, Target::HirGo);
     assert!(go.success(), "{:?}", go.diagnostics);
     let c = analyze(source, Target::HirC);
@@ -140,6 +142,13 @@ fn carried_dynamic_range_proof_is_target_specific() {
     let mismatch = source
         .replace("bound(9) step 2", "9 step 2")
         .replace("bound(2) carry", "2 carry");
+    let swift = analyze(&mismatch, Target::HirSwift);
+    assert!(
+        swift
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch))
+    );
     let go = analyze(&mismatch, Target::HirGo);
     assert!(
         go.diagnostics

@@ -3,7 +3,7 @@
 //! Authored `et` clauses can join sources onto a reduction head, and the analyzed HIR keeps
 //! them as `lockstep` entries. Supported tensor heads are desugared before this scan;
 //! remaining heads are refused by name except plain range forms supported by TypeScript,
-//! Haskell and COBOL, the range-led heads C folds, the range-led heads Go folds over its
+//! Swift, Haskell and COBOL, the range-led heads C folds, the range-led heads Go folds over its
 //! shared machine-index walk, and MIR range walks. Faber re-emission and
 //! the FHIR artifact return before this check. The visitor
 //! reads the module without mutation, loading, or I/O and reports the first offending
@@ -220,6 +220,24 @@ impl HirVisitor for LockstepScan<'_> {
                                 | radix_hir::HirReductionOp::Any
                                 | radix_hir::HirReductionOp::First
                         )
+                }
+                target if target.supports_swift_range_reduction_lockstep() => {
+                    binding.is_some()
+                        && body.is_some()
+                        && prelude.is_empty()
+                        && raw_binding.is_none()
+                        && lockstep.iter().all(|joined| joined.raw_binding.is_none())
+                        && range_kinds
+                        && ts_integer_range(self.types, source)
+                        && lockstep
+                            .iter()
+                            .all(|joined| ts_integer_range(self.types, &joined.source))
+                        && coordinates.is_empty()
+                        && walk_coordinates.is_empty()
+                        && group.is_none()
+                        && !*filum
+                        && filter.is_none()
+                        && !*mutable
                 }
                 Target::HirTypeScript => {
                     binding.is_some()
