@@ -21,8 +21,9 @@ impl Emitter<'_> {
     /// Emit `(prototypes, definitions)` for requested arena-backed genus copy helpers.
     ///
     /// Each helper allocates an object from `faber_a` and copies the recorded fields
-    /// through `copy_field`. Nested genus requests extend the worklist and duplicate
-    /// definition IDs are emitted once; no requests yield empty strings.
+    /// through `copy_field`. A per-copy source map preserves aliases and terminates cycles.
+    /// Nested genus requests extend the worklist and duplicate definition IDs are emitted once;
+    /// no requests yield empty strings.
     pub(crate) fn copy_functions(&mut self) -> Result<(String, String), CodegenError> {
         let mut prototypes = String::new();
         let mut definitions = String::new();
@@ -40,10 +41,15 @@ impl Emitter<'_> {
                 (genus.c_name.clone(), genus.fields.clone())
             };
             let signature = format!(
-                "static {c_name} *{c_name}_copy(faber_arena *faber_a, const {c_name} *faber_self)"
+                "static {c_name} *{c_name}_copy_ctx(faber_arena *faber_a, const {c_name} *faber_self, faber_copy_entry **faber_seen)"
             );
             prototypes.push_str(&signature);
             prototypes.push_str(";\n");
+            writeln!(
+                prototypes,
+                "static inline {c_name} *{c_name}_copy(faber_arena *, const {c_name} *);"
+            )
+            .ok();
             self.support.need(Helper::Arena);
             let mut body = String::new();
             if fields.is_empty() {
@@ -56,9 +62,12 @@ impl Emitter<'_> {
             }
             write!(
                 definitions,
-                "{signature} {{\n    {c_name} *faber_copy = faber_alloc(faber_a, sizeof *faber_copy);\n{body}    return faber_copy;\n}}\n\n"
+                "{signature} {{\n    if (faber_self == NULL) return NULL;\n    for (faber_copy_entry *e = *faber_seen; e != NULL; e = e->next) if (e->source == faber_self) return ({c_name} *)e->copy;\n    {c_name} *faber_copy = faber_alloc(faber_a, sizeof *faber_copy);\n    faber_copy_entry *entry = faber_alloc(faber_a, sizeof *entry);\n    *entry = (faber_copy_entry){{ faber_self, faber_copy, *faber_seen }};\n    *faber_seen = entry;\n{body}    return faber_copy;\n}}\nstatic inline {c_name} *{c_name}_copy(faber_arena *faber_a, const {c_name} *faber_self) {{\n    faber_copy_entry *seen = NULL;\n    return {c_name}_copy_ctx(faber_a, faber_self, &seen);\n}}\n\n"
             )
             .ok();
+        }
+        if !prototypes.is_empty() {
+            prototypes.insert_str(0, "typedef struct faber_copy_entry { const void *source; void *copy; struct faber_copy_entry *next; } faber_copy_entry;\n");
         }
         Ok((prototypes, definitions))
     }
@@ -137,7 +146,7 @@ impl Emitter<'_> {
     fn genus_copy_call(&mut self, def_id: DefId, read: &str) -> Result<String, CodegenError> {
         let c_name = self.genus(def_id)?.c_name.clone();
         self.copies.push(def_id);
-        Ok(format!("{c_name}_copy(faber_a, {read})"))
+        Ok(format!("{c_name}_copy_ctx(faber_a, {read}, faber_seen)"))
     }
 
     /// Emit aggregate duplication for a value-side `copy` marker.
@@ -188,10 +197,12 @@ impl Emitter<'_> {
                         self.copies.push(def_id);
                         self.support.need(Helper::List(elem, ListOp::New));
                         let new_call = format!("faber_list_{suffix}_new(faber_a, {source}->len)");
-                        let item_copy = format!("{c_name}_copy(faber_a, {source}->items[{index}])");
+                        let item_copy = format!(
+                            "{c_name}_copy_ctx(faber_a, {source}->items[{index}], &faber_seen)"
+                        );
                         let text = format!(
                             "(__extension__ ({{ {list_ptr} {source} = ({}); \\
-                         {list_ptr} {duplicate} = {new_call}; \\
+                         {list_ptr} {duplicate} = {new_call}; faber_copy_entry *faber_seen = NULL; \\
                          for (int64_t {index} = 0; {index} < {source}->len; {index}++) {{ \\
                          {duplicate}->items[{index}] = {item_copy}; }} \\
                          {duplicate}->len = {source}->len; {duplicate}; }}))",
@@ -231,6 +242,34 @@ impl Emitter<'_> {
                 self.copies.push(def_id);
                 let text = format!("{c_name}_copy(faber_a, {})", value.text);
                 Ok(Operand::new(text, Value::Class(def_id)).with_effect(effect))
+            }
+            Value::Opt(Inner::Class(def_id)) => {
+                if matches!(&self.genus(def_id)?.shape, Shape::Enum { .. }) {
+                    return Ok(value);
+                }
+                if static_body {
+                    if let Some(sret) =
+                        self.static_sret_for_type(copy_ty, Some(Ty::Opt(Inner::Class(def_id))))?
+                    {
+                        let slot = self.alloc_static_stack_slot(
+                            sret.c_type(),
+                            "escaping optional class copy in an arena-elided static function",
+                        )?;
+                        let text = self.sret_store_expr(&sret, &format!("&{slot}"), &value.text)?;
+                        return Ok(Operand::new(text, value.value).with_effect(effect));
+                    }
+                    return Err(not_yet(
+                        "optional class copy in an arena-elided static function",
+                    ));
+                }
+                self.support.need(Helper::Arena);
+                let c_name = self.genus(def_id)?.c_name.clone();
+                self.copies.push(def_id);
+                Ok(Operand::new(
+                    format!("{c_name}_copy(faber_a, {})", value.text),
+                    value.value,
+                )
+                .with_effect(effect))
             }
             Value::Record(id) => {
                 if static_body

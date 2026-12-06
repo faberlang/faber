@@ -1667,6 +1667,44 @@ impl Emitter<'_> {
             params.push("faber_chan *faber_e".to_owned());
         }
         let mut body = String::new();
+        // Snapshot the complete caller-owned graph before parameters can be rebound.
+        if body_sret.is_some() {
+            let mut inputs = Vec::new();
+            if let Some(id) = receiver.map(|id| instance.unwrap_or(id)) {
+                inputs.push((Ty::Class(id), "faber_self".to_owned()));
+            }
+            for ((param, ty), pointee) in function.params.iter().zip(&param_types).zip(&pointees) {
+                let name = &self.locals[&param.def_id].name;
+                let value = if *pointee {
+                    format!("(*{name})")
+                } else {
+                    name.clone()
+                };
+                inputs.push((*ty, value));
+            }
+            writeln!(
+                body,
+                "    const void **faber_borrows __attribute__((cleanup(faber_borrow_free))) = NULL;"
+            )
+            .ok();
+            writeln!(
+                body,
+                "    size_t faber_borrow_used = 0, faber_borrow_capacity = 0;"
+            )
+            .ok();
+            for (ty, name) in &inputs {
+                if let Some(call) = self.borrow_visit_call(
+                    *ty,
+                    name,
+                    "&faber_borrows",
+                    "&faber_borrow_used",
+                    "&faber_borrow_capacity",
+                )? {
+                    writeln!(body, "    {call};").ok();
+                }
+            }
+            writeln!(body, "    (void)faber_borrows; (void)faber_borrow_used;").ok();
+        }
         let Some(block) = &function.body else {
             return Err(not_yet("function without a body"));
         };

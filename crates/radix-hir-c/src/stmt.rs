@@ -450,8 +450,29 @@ impl Emitter<'_> {
                 let result_expr = if let Some(sret) = self.current_sret.clone() {
                     if self.in_static_closure {
                         self.sret_closure_return_expr(&sret, &operand.text)?
+                    } else if matches!(class, Ty::Class(_) | Ty::Opt(crate::ty::Inner::Class(_))) {
+                        let name = format!("faber_t{}", self.temps);
+                        self.temps += 1;
+                        let c_type = self.c_type(class)?;
+                        let stored = self.sret_store_borrowed_expr(
+                            &sret,
+                            "faber_sret",
+                            &name,
+                            "faber_borrows",
+                            "faber_borrow_used",
+                        )?;
+                        format!(
+                            "(__extension__ ({{ {c_type} {name} = ({}); faber_sret_is_borrowed({name}, faber_borrows, faber_borrow_used) ? {name} : {stored}; }}))",
+                            operand.text
+                        )
                     } else {
-                        self.sret_store_expr(&sret, "faber_sret", &operand.text)?
+                        self.sret_store_borrowed_expr(
+                            &sret,
+                            "faber_sret",
+                            &operand.text,
+                            "faber_borrows",
+                            "faber_borrow_used",
+                        )?
                     }
                 } else {
                     operand.text

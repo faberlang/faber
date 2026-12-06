@@ -47,6 +47,7 @@
 //! declarations; `expr` and `stmt` own executable text. All emitter state is in memory and fresh
 //! for each emission pass.
 
+mod borrow;
 mod cli;
 mod closure;
 mod conversio;
@@ -1748,3 +1749,6 @@ pub(crate) fn mentions_name(text: &str, name: &str) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+mod stdout_regression_test;

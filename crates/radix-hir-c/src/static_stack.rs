@@ -4,8 +4,9 @@
 //! Local classes, payload unions, value records with pointer-backed fields, and fixed-capacity
 //! bounded lists live in block-scoped automatic storage. When a settled-static function returns
 //! a pointer-backed aggregate (or a value record containing one), its C ABI receives a caller-owned
-//! `faber_sret` out-storage pointer instead of `faber_a`, and every `return` deep-copies the
-//! pointer-backed payload into `*faber_sret` before the frame exits.
+//! `faber_sret` out-storage pointer instead of `faber_a`. Returns preserve pointers to the
+//! receiver and aggregate arguments, including reachable objects; other payloads are copied into `*faber_sret`
+//! before the frame exits.
 
 use crate::Emitter;
 use crate::error::{not_yet, unsupported};
@@ -295,10 +296,11 @@ impl Emitter<'_> {
     /// Emit `faber_sret_*` storage typedefs and inline deep-copy helpers needed by this unit,
     /// in strict topological post-order so every nested child precedes its parent.
     pub(crate) fn sret_declarations(&self) -> Result<String, CodegenError> {
-        if self.sret_decls.is_empty() {
-            return Ok(String::new());
-        }
-        let mut out = String::new();
+        let mut out = String::from(
+            "typedef struct { const void *src; void *dst; } faber_sret_entry;
+static inline __attribute__((unused)) void *faber_sret_find(faber_sret_entry *entries, size_t count, const void *src) { for (size_t i = 0; i < count; ++i) if (entries[i].src == src) return entries[i].dst; return NULL; }
+static inline __attribute__((unused)) int faber_sret_is_borrowed(const void *value, const void *const *borrowed, size_t count) { for (size_t i = 0; i < count; ++i) if (value == borrowed[i]) return 1; return 0; }\n",
+        );
         for &decl in &self.sret_decls {
             match decl {
                 SretDecl::BoundedList(elem, capacity) => {
@@ -312,6 +314,7 @@ impl Emitter<'_> {
                 }
             }
         }
+        out.push_str(&self.borrow_declarations()?);
         Ok(out)
     }
 
@@ -343,14 +346,18 @@ impl Emitter<'_> {
             let store_name = format!("faber_sret_store_list_{suffix}_{capacity}");
             writeln!(
                 out,
-                "static inline {list_ptr}{store_name}({sret_type} *dst, const faber_list_{suffix} *src) {{"
+                "static inline {list_ptr}{store_name}({sret_type} *dst, const faber_list_{suffix} *src, const void *const *borrowed, size_t count, faber_sret_entry *entries, size_t *used) {{"
             )
             .ok();
             if capacity == 0 {
                 writeln!(out, "    dst->hdr.items = NULL;").ok();
                 writeln!(out, "    dst->hdr.len = 0;").ok();
                 writeln!(out, "    dst->hdr.cap = 0;").ok();
-                writeln!(out, "    (void)src;").ok();
+                writeln!(
+                    out,
+                    "    (void)src; (void)borrowed; (void)count; (void)entries; (void)used;"
+                )
+                .ok();
             } else {
                 writeln!(out, "    dst->hdr.items = dst->data;").ok();
                 writeln!(out, "    dst->hdr.len = src->len;").ok();
@@ -362,19 +369,25 @@ impl Emitter<'_> {
                 .ok();
                 if let Elem::Class(def_id) = elem {
                     let c_name = &self.genus(def_id)?.c_name;
-                    if elem_is_nested {
-                        writeln!(
-                            out,
-                            "        dst->data[faber_i] = faber_sret_store_{c_name}(&dst->elems[faber_i], src->items[faber_i]);"
-                        )
-                        .ok();
+                    let elem_sret = if elem_is_nested {
+                        StaticSret::NestedNominal {
+                            c_name: c_name.clone(),
+                            sret_type: format!("faber_sret_{c_name}"),
+                            nullable: true,
+                        }
                     } else {
-                        writeln!(
-                            out,
-                            "        dst->elems[faber_i] = *(src->items[faber_i]); dst->data[faber_i] = &dst->elems[faber_i];"
-                        )
-                        .ok();
-                    }
+                        StaticSret::FlatNominal {
+                            c_name: c_name.clone(),
+                            nullable: true,
+                        }
+                    };
+                    let assign = self.sret_inline_store_stmt(
+                        &elem_sret,
+                        "dst->data[faber_i]",
+                        "&dst->elems[faber_i]",
+                        "src->items[faber_i]",
+                    )?;
+                    writeln!(out, "        {assign}").ok();
                 }
                 writeln!(out, "    }}").ok();
             }
@@ -414,7 +427,7 @@ impl Emitter<'_> {
         writeln!(out, "}} {sret_type};\n").ok();
         writeln!(
             out,
-            "static inline {c_name} *faber_sret_store_{c_name}({sret_type} *dst, const {c_name} *src) {{"
+            "static inline {c_name} *faber_sret_store_{c_name}({sret_type} *dst, const {c_name} *src, const void *const *borrowed, size_t count, faber_sret_entry *entries, size_t *used) {{"
         )
         .ok();
         writeln!(out, "    dst->val = *src;").ok();
@@ -454,7 +467,7 @@ impl Emitter<'_> {
         writeln!(out, "}} {sret_type};\n").ok();
         writeln!(
             out,
-            "static inline {record_ty} faber_sret_store_record_{id}({sret_type} *dst, {record_ty} src) {{"
+            "static inline {record_ty} faber_sret_store_record_{id}({sret_type} *dst, {record_ty} src, const void *const *borrowed, size_t count, faber_sret_entry *entries, size_t *used) {{"
         )
         .ok();
         writeln!(out, "    {record_ty} out = src;").ok();
@@ -592,7 +605,15 @@ impl Emitter<'_> {
         dst_ptr: &str,
         src_expr: &str,
     ) -> Result<String, CodegenError> {
-        let store = self.sret_direct_store_call(sret, dst_ptr, src_expr)?;
+        let store = self.sret_direct_store_call(sret, dst_ptr, src_expr, "borrowed", "count")?;
+        let store = if matches!(sret, StaticSret::NestedRecord { .. }) {
+            store
+        } else {
+            let ty = self.sret_result_c_type(sret)?;
+            format!(
+                "faber_sret_is_borrowed({src_expr}, borrowed, count) ? ({src_expr}) : (__extension__ ({{ {ty}faber_found = faber_sret_find(entries, *used, {src_expr}); if (!faber_found) {{ entries[(*used)++] = (faber_sret_entry){{ {src_expr}, (void *)({dst_ptr}) }}; faber_found = {store}; }} faber_found; }}))"
+            )
+        };
         if sret.nullable() {
             Ok(format!("{lhs} = ({src_expr}) != NULL ? ({store}) : NULL;"))
         } else {
@@ -605,16 +626,18 @@ impl Emitter<'_> {
         sret: &StaticSret,
         dst_ptr: &str,
         src_expr: &str,
+        borrowed: &str,
+        count: &str,
     ) -> Result<String, CodegenError> {
         match sret {
             StaticSret::FlatNominal { .. } => {
                 Ok(format!("(*({dst_ptr}) = *({src_expr}), ({dst_ptr}))"))
             }
-            StaticSret::NestedNominal { c_name, .. } => {
-                Ok(format!("faber_sret_store_{c_name}({dst_ptr}, {src_expr})"))
-            }
+            StaticSret::NestedNominal { c_name, .. } => Ok(format!(
+                "faber_sret_store_{c_name}({dst_ptr}, {src_expr}, {borrowed}, {count}, entries, used)"
+            )),
             StaticSret::NestedRecord { id, .. } => Ok(format!(
-                "faber_sret_store_record_{id}({dst_ptr}, {src_expr})"
+                "faber_sret_store_record_{id}({dst_ptr}, {src_expr}, {borrowed}, {count}, entries, used)"
             )),
             StaticSret::BoundedList { elem, capacity, .. } => {
                 let suffix = self.elem_suffix(*elem)?;
@@ -625,7 +648,7 @@ impl Emitter<'_> {
                 };
                 if has_genus_store {
                     Ok(format!(
-                        "faber_sret_store_list_{suffix}_{capacity}({dst_ptr}, {src_expr})"
+                        "faber_sret_store_list_{suffix}_{capacity}({dst_ptr}, {src_expr}, {borrowed}, {count}, entries, used)"
                     ))
                 } else {
                     let data = if *capacity == 0 {
@@ -649,17 +672,34 @@ impl Emitter<'_> {
         dst_ptr: &str,
         src_expr: &str,
     ) -> Result<String, CodegenError> {
+        self.sret_store_borrowed_expr(sret, dst_ptr, src_expr, "NULL", "0")
+    }
+
+    /// Emit a return store, preserving nested pointers present in the caller-owned inputs.
+    pub(crate) fn sret_store_borrowed_expr(
+        &mut self,
+        sret: &StaticSret,
+        dst_ptr: &str,
+        src_expr: &str,
+        borrowed: &str,
+        count: &str,
+    ) -> Result<String, CodegenError> {
         let ret_ty = self.sret_result_c_type(sret)?;
         let rv = format!("faber_rv{}", self.temps);
         self.temps += 1;
-        let store = self.sret_direct_store_call(sret, dst_ptr, &rv)?;
+        let store = self.sret_direct_store_call(sret, dst_ptr, &rv, borrowed, count)?;
+        // Each mapped identity has a distinct, nonempty destination within this layout.
+        let context = format!(
+            "faber_sret_entry faber_entries[sizeof({}) + 1]; faber_sret_entry *entries = faber_entries; size_t faber_used = 0; size_t *used = &faber_used; (void)entries; (void)used;",
+            sret.c_type()
+        );
         if sret.nullable() {
             Ok(format!(
-                "(__extension__ ({{ {ret_ty}{rv} = ({src_expr}); {rv} != NULL ? ({store}) : NULL; }}))"
+                "(__extension__ ({{ {ret_ty}{rv} = ({src_expr}); {context} {rv} != NULL ? ({store}) : NULL; }}))"
             ))
         } else {
             Ok(format!(
-                "(__extension__ ({{ {ret_ty}{rv} = ({src_expr}); {store}; }}))"
+                "(__extension__ ({{ {ret_ty}{rv} = ({src_expr}); {context} {store}; }}))"
             ))
         }
     }
@@ -678,14 +718,17 @@ impl Emitter<'_> {
         self.temps += 1;
         let dst = format!("faber_sd{}", self.temps);
         self.temps += 1;
-        let store = self.sret_direct_store_call(sret, &dst, &rv)?;
+        let store = self.sret_direct_store_call(sret, &dst, &rv, "NULL", "0")?;
+        let context = format!(
+            "faber_sret_entry faber_entries[sizeof({sret_ty}) + 1]; faber_sret_entry *entries = faber_entries; size_t faber_used = 0; size_t *used = &faber_used; (void)entries; (void)used;"
+        );
         if sret.nullable() {
             Ok(format!(
-                "(__extension__ ({{ {ret_ty}{rv} = ({src_expr}); {rv} != NULL ? (__extension__ ({{ {sret_ty} *{dst} = faber_alloc(faber_a, sizeof *{dst}); {store}; }})) : NULL; }}))"
+                "(__extension__ ({{ {ret_ty}{rv} = ({src_expr}); {rv} != NULL ? (__extension__ ({{ {sret_ty} *{dst} = faber_alloc(faber_a, sizeof *{dst}); {context} {store}; }})) : NULL; }}))"
             ))
         } else {
             Ok(format!(
-                "(__extension__ ({{ {ret_ty}{rv} = ({src_expr}); {sret_ty} *{dst} = faber_alloc(faber_a, sizeof *{dst}); {store}; }}))"
+                "(__extension__ ({{ {ret_ty}{rv} = ({src_expr}); {sret_ty} *{dst} = faber_alloc(faber_a, sizeof *{dst}); {context} {store}; }}))"
             ))
         }
     }
