@@ -4683,3 +4683,7 @@ mod portable_hir_policy_tests;
 #[cfg(test)]
 #[path = "faber_annotation_test.rs"]
 mod faber_annotation_tests;
+
+#[cfg(all(test, feature = "hir-rust"))]
+#[path = "rust_carried_range_test.rs"]
+mod rust_carried_range_tests;
