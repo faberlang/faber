@@ -395,7 +395,6 @@ pub(crate) fn load_portable_standalone(
     path: &Path,
     session: &radix_module::driver::Session,
     locale_loader: LocaleLoader,
-    diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<
     Option<(
         LoadedPackageSource,
@@ -498,7 +497,11 @@ pub(crate) fn load_portable_standalone(
     } else {
         None
     };
-    diagnostics.extend(section_warning_diagnostics(&name, &peeled.warnings));
+    // Section warnings are not appended here. A selected portable file always
+    // reaches the package list through its analyzed unit: an IR-only preload
+    // carries them from `admit_loaded`, and a dual document's own analysis
+    // reports them. Loader diagnostics are also discarded when loading succeeds,
+    // so appending them here would only duplicate the analyzed unit's copy.
     let body = peeled.body.to_owned();
     let body_byte_offset = peeled.body_byte_offset;
     let frontmatter = peeled.frontmatter;

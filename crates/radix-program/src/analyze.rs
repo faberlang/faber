@@ -1947,7 +1947,6 @@ fn load_package_with_session(
                     &canonical,
                     session,
                     seams.locale_loader,
-                    &mut diagnostics,
                 )?
             } else {
                 None

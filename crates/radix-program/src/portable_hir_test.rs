@@ -597,3 +597,68 @@ fn portable_hir_package_loads_carried_providers_into_hir_and_mir_without_source(
     )
     .expect("checked-in portable-hir-carried-provider corpus case must link on MIR route");
 }
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_section_warnings_are_reported_once() {
+    use radix_module::codegen::Target;
+    use radix_module::driver::{
+        AnalyzeRequest, Session, analyze_source_forced, portable_hir_freshness_stamp,
+        portable_hir_payload_digest,
+    };
+
+    let dir = temp_root("portable-hir-section-warning");
+    let entry = dir.join("main.fab");
+    let config = Config::default().with_target(Target::HirFhir);
+    let neutral = Session::new(config.clone());
+    // A standalone unit: an entry and no exported surface, so the package may
+    // select its portable artifact before parsing the authored body.
+    let body = "fn square(int x) → int { return x * x }\nmain { square(7) }\n";
+    let original = analyze_source_forced(&neutral, "main.fab", body, AnalyzeRequest::default())
+        .expect("analyze standalone unit");
+    assert!(radix_module::driver::portable_hir_has_standalone_graph(
+        &original
+    ));
+    let payload = radix_hir_fhir::encode_sexp(&radix_module::hir::serialize::from_analyzed(
+        &original, "", "main.fab",
+    ))
+    .expect("encode HIR payload");
+    // A base64 stream section whose single line is wider than the MIME width:
+    // a PARSE052 `base64_line_too_long` warning carried by the document itself.
+    let bytes = vec![b'x'; 60];
+    let encoded = handroll::base64::encode_wrapped(&bytes).replace('\n', "");
+    assert!(encoded.len() > handroll::base64::MIME_LINE_WIDTH);
+    let stream = format!(
+        "+++ base64 stdout sha256:{}\n{encoded}\n\n",
+        handroll::sha256_hex(&bytes)
+    );
+    let warning_count = |package: &AnalyzedProgram| {
+        package
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::Base64LineTooLong))
+            .count()
+    };
+
+    // A dual document selects its cached HIR; the warning belongs to the peeled
+    // document, not to the artifact.
+    let dual = format!(
+        "+++ faber\n{body}{stream}+++ sexp hir sha256:{}\n{payload}",
+        portable_hir_freshness_stamp(body, &[])
+    );
+    fs::write(&entry, &dual).unwrap();
+    let package = analyze_package(&config, &entry, &test_seams()).expect("dual document analyzes");
+    assert_eq!(warning_count(&package), 1, "{:?}", package.diagnostics);
+
+    // A source-less IR-only entry carries the same warning through admission.
+    let ir_only = format!(
+        "{stream}+++ sexp hir sha256:{}\n{payload}",
+        portable_hir_payload_digest(&payload)
+    );
+    fs::write(&entry, &ir_only).unwrap();
+    let package =
+        analyze_package(&config, &entry, &test_seams()).expect("IR-only document analyzes");
+    assert_eq!(warning_count(&package), 1, "{:?}", package.diagnostics);
+
+    fs::remove_dir_all(&dir).unwrap();
+}
