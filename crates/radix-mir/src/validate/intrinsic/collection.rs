@@ -818,15 +818,23 @@ impl Validator<'_, '_> {
         let Some(collection_ty) = first_arg_ty else {
             return;
         };
-        let inner = match self.type_kind(collection_ty) {
-            Type::Array(inner) | Type::Tensor(inner, _) => *inner,
+        let (inner, tensor_receiver) = match self.type_kind(collection_ty) {
+            Type::Array(inner) => (*inner, false),
+            Type::Tensor(inner, _) => (*inner, true),
             _ => {
                 self.error(span, "collection sum receiver is not a lista or tensor");
                 return;
             }
         };
         let element_ty = MirType::semantic(inner);
-        if !self.is_numeric_type(element_ty) {
+        // A complex tensor cell is a numeric sum element, matching the checker's
+        // admission: the bridge sums its component pair and re-rounds the result
+        // to the declared component format, so the result type is the cell type.
+        // A flat lista keeps numeric-only elements, matching the checker and
+        // the list-sum lowering.
+        let complex_tensor_cell =
+            tensor_receiver && self.context.types.complex_component(inner).is_some();
+        if !self.is_numeric_type(element_ty) && !complex_tensor_cell {
             self.error(span, "collection sum element is not numeric");
             return;
         }

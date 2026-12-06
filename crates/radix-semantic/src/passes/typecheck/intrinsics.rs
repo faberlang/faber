@@ -3100,8 +3100,9 @@ fn resolve_return_type(
             let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
-            // A tensor sum over complex cells has no dense bridge route, so the
-            // target declines it by name after typing; it is still a numeric sum.
+            // A tensor sum over complex cells is still a numeric sum: the dense
+            // bridge sums its component pair and re-rounds to the declared
+            // component format. A flat list keeps numeric-only elements.
             let complex_tensor_sum = matches!(entry.return_kind, IntrinsicReturnKind::NumericSum)
                 && matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor)
                 && checker.complex_component_of(inner).is_some();
