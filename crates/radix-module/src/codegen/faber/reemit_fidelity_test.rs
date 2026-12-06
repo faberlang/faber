@@ -2658,6 +2658,84 @@ fn reported_reference_roundtrips() {
     }
 }
 
+/// `ranged-witness-caller-callable.fab` was reported as a format `E0049`. Its
+/// callable parameter's range head binds the enclosing `size N` witness, so the
+/// regression drives the whole frontmatter-carrying document from its real path,
+/// the input the formatter saw, and requires re-analysis plus a byte-stable
+/// fixed point with both range-witness spellings intact.
+#[test]
+fn ranged_witness_callable_argument_formats_the_full_document() {
+    use crate::driver::faber_format::test_gate::assert_canonical_idempotent;
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/operator-group/range/ranged-witness-caller-callable.fab");
+    let source = fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+    let name = path.display().to_string();
+
+    // The format gate resolves the `locale = "en"` frontmatter itself, re-emits
+    // the frontmatter-carrying document, and requires a byte-identical second pass.
+    let canonical =
+        assert_canonical_idempotent(&name, &source).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    assert!(
+        canonical.contains("(trapping<i32, 0 ‥ N>) → i32 check"),
+        "callable range witness was not preserved:\n{canonical}"
+    );
+    assert!(
+        canonical.contains("fn (trapping<i32, 0 ‥ N> x) ∴ x"),
+        "range witness closure was not preserved:\n{canonical}"
+    );
+
+    // The same document through the explicit English reader must re-analyze and
+    // re-emit to a fixed point as well, without the frontmatter peel.
+    let pack = english_pack();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(pack.clone()),
+    );
+    let result = reemit_faber(&session, &pack, &name, &source);
+    assert!(result.success(), "{}: {:?}", path.display(), result.diagnostics);
+    let output = result.output.unwrap().code;
+    let second = reemit_faber(&session, &pack, &name, &output);
+    assert!(second.success(), "second pass {}: {:?}", path.display(), second.diagnostics);
+    assert_eq!(output, second.output.unwrap().code, "{}", path.display());
+}
+
+/// The reported `format` failures that were neither `E0049` nor `E0046` (`E0002`,
+/// `E0877` and `E0925`): each whole document has to format from its real path to a
+/// byte-stable fixed point with its authored optional or reduction spelling intact.
+#[test]
+fn format_other_reported_reference_documents_reach_a_fixed_point() {
+    use crate::driver::faber_format::test_gate::assert_canonical_idempotent;
+
+    for (relative, retained) in [
+        (
+            "concept/range-head-sugar-en/optional-nested-direct-shared.fab",
+            "let Outer outer ← held coalesce fallback\n",
+        ),
+        (
+            "concept/reducta-range-optional-en/reducta-range-optional-en.fab",
+            "return reduce via min from n ‥ 3 let k ∴ 10 - k\n",
+        ),
+        (
+            "concept/range-head-sugar-en/invalid-carried-aligned-length.fab",
+            "reduce exclusive bound(9) step 2 with exclusive bound(2) carry 1 as acc let i with j {\n",
+        ),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference")
+            .join(relative);
+        let source = fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+        let canonical = assert_canonical_idempotent(&path.display().to_string(), &source)
+            .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        assert!(
+            canonical.contains(retained),
+            "{}: authored spelling not retained:\n{canonical}",
+            path.display()
+        );
+    }
+}
+
 #[test]
 fn range_witness_and_reduction_convert_and_return() {
     let en = english_pack();
