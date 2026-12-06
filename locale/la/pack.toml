@@ -4730,7 +4730,7 @@ help = "utere forma `attention` trium argumentorum"
 
 [diagnostics.E1104]
 message = "`attention` elementa tensoris `f32` et scalam `f32` requirit"
-help = "utere `f32` pro `Q`, `K`, `V`, et scala"
+help = "utere `f32` pro `Q`, `K`, `V`, et scala; utere `i32` pro `valid_len` et `query_pos` in forma condita"
 
 [diagnostics.E1105]
 message = "consilium larvae `attention` `{full}` aut `{causal}` esse debet"

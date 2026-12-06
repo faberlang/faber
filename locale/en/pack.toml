@@ -5045,7 +5045,7 @@ help = "use the three-argument attention form"
 
 [diagnostics.E1104]
 message = "attention requires f32 tensor elements and an f32 scale"
-help = "use f32 Q, K, V, and scale"
+help = "use f32 Q, K, V, and scale; use i32 valid_len and query_pos in the cached form"
 
 [diagnostics.E1105]
 message = "attention mask policy must be `{full}` or `{causal}`"

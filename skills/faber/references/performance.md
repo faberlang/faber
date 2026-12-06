@@ -335,8 +335,15 @@ copy it into a buffer allocated once (`out ⇇ x.softmax()` in the kernel, a
 For uncached causal GQA, use `q.attention<via causal>(k, v, 0.5)` in a
 return-form kernel. Q has shape `[kv_heads, q_per_kv, seq, head_dim]`, K and
 V `[kv_heads, seq, head_dim]`; the fused result is `[seq, hidden]`. The
-scale is explicit and currently must be a literal. Omitted policy and
-`<via full>` fail closed until the non-causal kernel is available.
+scale is explicit and currently must be a literal in the uncached form.
+
+For cached attention, use
+`q.attention<via causal>(k, v, scale, valid_len, query_pos)`. K and V
+have shape `[kv_heads, capacity, head_dim]`. The scale can be a runtime
+`f32` parameter, and both `valid_len` and `query_pos` are runtime `i32`
+arguments. For single-token decode, `valid_len = query_pos + 1`. In both
+forms, omitted policy and `<via full>` fail closed at lowering until the
+non-causal kernel is available.
 
 ### GEMV and GEMM are the `⇇ ⋅` glyph
 
