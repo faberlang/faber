@@ -43,23 +43,16 @@ fn packed_image_layout(arena: &Arena, shape: &[i64], bits: u8) -> (Vec<u64>, u64
     (dims, words)
 }
 
-/// The logical word image of a tensor snapshot: the dense whole-tensor backing directly, or a
-/// repack of its logical cells at the snapshot's own shape, so a view never leaks the base's
-/// padding rows.
+/// The logical word image of a tensor snapshot: a synchronized contiguous window, or a
+/// repack of logical cells at the snapshot's own shape, never the base's extra rows.
 fn packed_image_words(arena: &Arena, snapshot: &TensorValue) -> Vec<u32> {
     let Some(facts) = snapshot.data.packed_facts() else {
         trap(arena, "packed tensor word export met non-packed storage");
     };
-    if snapshot.is_dense_row_major()
-        && snapshot
-            .logical_len()
-            .is_some_and(|len| len == snapshot.data.len())
-    {
-        return snapshot
-            .data
-            .with_words_b32(|words| words.to_vec())
-            .unwrap_or_else(|| trap(arena, "packed tensor word export met non-packed storage"));
+    if let Some(words) = snapshot.with_words_b32(|words| words.to_vec()) {
+        return words;
     }
+    packed_image_check_residency(arena, snapshot);
     let values = packed_image_values(arena, snapshot);
     let dims = packed_image_snapshot_dims(arena, snapshot);
     let storage = DenseStorage::packed_from_values(facts.bits, facts.signed, &dims, values)
@@ -70,20 +63,16 @@ fn packed_image_words(arena: &Arena, snapshot: &TensorValue) -> Vec<u32> {
         .to_vec()
 }
 
-/// The logical byte image of a tensor snapshot: the dense whole-tensor backing directly, or a
-/// repack of its logical cells at the snapshot's own shape in the hinted per-word byte order.
+/// The synchronized logical byte window, or a repack of logical cells at the snapshot's
+/// own shape in the hinted per-word byte order.
 fn packed_image_bytes(arena: &Arena, snapshot: &TensorValue, big_endian: bool) -> Vec<u8> {
     let Some(facts) = snapshot.data.packed_facts() else {
         trap(arena, "packed tensor byte export met non-packed storage");
     };
-    if snapshot.is_dense_row_major()
-        && snapshot
-            .logical_len()
-            .is_some_and(|len| len == snapshot.data.len())
-        && let Some(bytes) = snapshot.data.to_bytes_le_be(big_endian)
-    {
+    if let Some(bytes) = snapshot.to_bytes_le_be(big_endian) {
         return bytes;
     }
+    packed_image_check_residency(arena, snapshot);
     let values = packed_image_values(arena, snapshot);
     let dims = packed_image_snapshot_dims(arena, snapshot);
     let storage = DenseStorage::packed_from_values(facts.bits, facts.signed, &dims, values)
@@ -91,6 +80,13 @@ fn packed_image_bytes(arena: &Arena, snapshot: &TensorValue, big_endian: bool) -
     storage
         .to_bytes_le_be(big_endian)
         .unwrap_or_else(|| trap(arena, "packed tensor byte export met non-packed storage"))
+}
+
+/// A codec miss may be a failed download rather than a non-contiguous view.
+fn packed_image_check_residency(arena: &Arena, snapshot: &TensorValue) {
+    if let Some(error) = snapshot.take_residency_error() {
+        with_bridge(arena, |state| fail_run(arena, state, &error));
+    }
 }
 
 /// The snapshot shape as packed-storage dims, or the unrepresentable-shape trap.

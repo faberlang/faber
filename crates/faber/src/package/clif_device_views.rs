@@ -717,6 +717,9 @@ pub(super) unsafe extern "C" fn tensor_slice(
         if rank == 0 {
             trap(arena, "tensor slice requires rank at least one");
         }
+        if rank == 1 && borrow.data.packed_facts().is_some() {
+            trap(arena, "tensor slice view crosses packed row padding");
+        }
         let (start, end) = if start == end { (0, 0) } else { (start, end) };
         let mut starts = vec![0; rank];
         let mut ends = borrow.shape.clone();

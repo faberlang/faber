@@ -2944,3 +2944,7 @@ mod softmax_jit_test;
 #[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_stats_test.rs"]
 mod stats_test;
+
+#[cfg(all(test, feature = "test-device"))]
+#[path = "clif_device_packed_residency_test.rs"]
+mod packed_residency_test;
