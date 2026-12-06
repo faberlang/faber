@@ -43,6 +43,7 @@ mod emit_kir_integration_test;
 mod emit_wgsl_bindings_test;
 #[cfg(feature = "mir-wgsl")]
 mod emit_wgsl_stage_contracts_test;
+mod emitter_cuda_cli_test;
 mod emitter_plugin_integration_test;
 mod emitter_route_integration_test;
 mod exit_status_test;
