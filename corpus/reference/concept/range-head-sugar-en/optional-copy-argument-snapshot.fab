@@ -23,6 +23,10 @@ class Inspector {
     fn read(copy Item item) → int {
         return item.value
     }
+
+    fn read_with(copy Item item, int ignored) → int {
+        return item.value
+    }
 }
 
 type MaybeItem = Item ∪ none
@@ -35,6 +39,19 @@ fn view(Item item, int ignored) → int {
     return item.value
 }
 
+fn apply((copy Item, int) → int reader, mut Item item) → int {
+    return reader(copy item, bump(mut item))
+}
+
+fn bump_list(mut list<int> values) → int {
+    values[0] ← 8
+    return 0
+}
+
+fn read_list(copy list<int> values, int ignored) → int {
+    return values[0]
+}
+
 fn clone_optional(copy MaybeItem item) → MaybeItem {
     return item
 }
@@ -45,10 +62,21 @@ main {
     print original.value
     original.value ← 3
     print view(original, bump(mut original))
+    original.value ← 3
+    print apply(inspect, mut original)
+    print original.value
+    mut list<int> numbers ← [3]
+    print read_list(copy numbers, bump_list(mut numbers))
+    print numbers[0]
     let Inspector ∪ none missing ← null
     let Inspector ∪ none present ← Inspector {}
     print missing?.read(copy original)
     print present?.read(copy original)
+    original.value ← 3
+    print missing?.read_with(copy original, bump(mut original))
+    print original.value
+    print present?.read_with(copy original, bump(mut original))
+    print original.value
     let Item ∪ none absent ← null
     print clone_optional(copy absent) is none
     let f32 ∪ none negative ← -16777217.0
@@ -67,7 +95,15 @@ main {
 3
 8
 8
+3
+8
+3
+8
 none
+8
+none
+3
+3
 8
 true
 -16777216.0
