@@ -166,6 +166,12 @@ impl FunctionLower<'_, '_> {
                     "byte view as text"
                 ));
             }
+            Rep::ByteRef => {
+                return Err(crate::lower::decline_not_yet!(
+                    "byte_list_carrier_as_text",
+                    "byte-list carrier as text"
+                ));
+            }
             Rep::Tuple => {
                 return Err(crate::lower::decline_not_yet!(
                     "tuple_as_text",
@@ -455,6 +461,16 @@ impl FunctionLower<'_, '_> {
         );
         let mut rendered: Vec<Value> = Vec::with_capacity(args.len());
         for arg in args {
+            if self.operand_rep(arg).is_ok_and(|rep| rep == Rep::ByteRef) {
+                let handle = self.byte_ref_list_handle(arg)?;
+                let dynamic = self.dynamic_display(arg);
+                let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
+                let text = self
+                    .call_runtime(&abi::TEXT_FROM_LIST, &[handle, mode])?
+                    .ok_or_else(|| Decline::new("byte-list carrier display"))?;
+                rendered.push(text);
+                continue;
+            }
             let (value, rep) = self.scalar_wide(arg)?;
             self.refuse_nested_tuple_display(arg)?;
             let narrow = self.float_narrow(arg);
@@ -563,6 +579,19 @@ impl FunctionLower<'_, '_> {
             MirDiagnosticKind::Debug | MirDiagnosticKind::Warn => 1,
         };
         let stream = self.builder.ins().iconst(types::I32, stream);
+        if self
+            .operand_rep(argument)
+            .is_ok_and(|rep| rep == Rep::ByteRef)
+        {
+            let handle = self.byte_ref_list_handle(argument)?;
+            let dynamic = self.dynamic_display(argument);
+            let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
+            let text = self
+                .call_runtime(&abi::TEXT_FROM_LIST, &[handle, mode])?
+                .ok_or_else(|| Decline::new("byte-list carrier display"))?;
+            self.call_runtime(&abi::PRINT_TEXT, &[stream, text])?;
+            return Ok(());
+        }
         let (value, rep) = self.scalar_wide(argument)?;
         self.refuse_nested_tuple_display(argument)?;
         let dynamic = self.dynamic_display(argument);
@@ -706,6 +735,12 @@ impl FunctionLower<'_, '_> {
                 return Err(crate::lower::decline_not_yet!(
                     "byte_view_print",
                     "byte view print"
+                ));
+            }
+            Rep::ByteRef => {
+                return Err(crate::lower::decline_not_yet!(
+                    "byte_list_carrier_print",
+                    "byte-list carrier print"
                 ));
             }
             Rep::Unit => return Err(crate::lower::decline_not_yet!("unit_print", "unit print")),

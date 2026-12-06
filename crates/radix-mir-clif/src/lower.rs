@@ -51,6 +51,7 @@ pub(crate) use stepped::{STEPPED_SHAPE_GAP, stepped_producer_refusal, stepped_wa
 pub(crate) use wide::{PatternFacts, bit_pattern_admitted};
 
 mod arith;
+mod byte_ref;
 mod closure;
 mod collections;
 pub(crate) mod complex;
@@ -248,6 +249,11 @@ pub(crate) enum Rep {
     /// Arena-backed checked byte-view descriptor for `ref list<b8, size N>`; the static
     /// length stays in the type, so the carrier is one word.
     ByteView,
+    /// Non-owning two-word `(kind, handle)` carrier for an immutable unbounded
+    /// `ref list<b8>`; `kind` distinguishes list (`0`), text (`1`) and window (`2`)
+    /// backings. Neither word alone represents the value: reads, assignments and
+    /// call ABI sites always move both words.
+    ByteRef,
     /// Record/environment handle.
     Record,
     /// Runtime map/ledger handle with tagged keys and values.
@@ -304,6 +310,7 @@ impl Rep {
             | Self::Complex
             | Self::List
             | Self::ByteView
+            | Self::ByteRef
             | Self::Record
             | Self::Opt
             | Self::Map
@@ -388,8 +395,13 @@ fn byte_view_size(table: &TypeTable, id: TypeId) -> Option<u64> {
     }
 }
 
-/// Strip one reference wrapper for function-value signatures.
+/// Strip one reference wrapper for function-value signatures, but keep the reference
+/// itself when it is an immutable byte-list reference: the carrier ABI for a function
+/// value must see the borrowed `(kind, handle)` parameter instead of its referent.
 fn param_value_type(table: &TypeTable, id: TypeId) -> TypeId {
+    if is_immutable_byte_list_ref(table, id) {
+        return id;
+    }
     match table.get(id) {
         Type::Ref(_, inner) => *inner,
         _ => id,
@@ -407,8 +419,8 @@ fn resolve(table: &TypeTable, mut id: TypeId) -> &Type {
 }
 
 /// Identify the immutable byte-list reference requiring a distinct borrowed carrier.
-/// This is intentionally not used for ABI selection until all carrier paths support it.
-#[allow(dead_code)]
+/// Selected by formal type and mode through [`carrier_param_rep`]; never inferred
+/// from an actual argument.
 fn is_immutable_byte_list_ref(table: &TypeTable, id: TypeId) -> bool {
     let Type::Ref(SemanticMutability::Immutable, inner) = resolve(table, id) else {
         return false;
@@ -417,6 +429,35 @@ fn is_immutable_byte_list_ref(table: &TypeTable, id: TypeId) -> bool {
         return false;
     };
     matches!(resolve(table, *element), Type::Bits(BitsWidth::B8))
+}
+
+/// Select the representation for one MIR parameter from its formal type and mode.
+///
+/// `MirParamMode::Ref` over an unbounded byte-list referent selects the two-word
+/// non-owning [`Rep::ByteRef`] carrier: the callee borrows the backing in O(1)
+/// without copying or acquiring ownership. Every other mode or referent falls back
+/// to [`rep_of`], so owned lists, mutable references and bounded buffers keep their
+/// existing representations (`List`, `List`, `ByteView`).
+pub(crate) fn carrier_param_rep(
+    table: &TypeTable,
+    mode: MirParamMode,
+    ty: MirType,
+) -> Lowered<Rep> {
+    if mode == MirParamMode::Ref {
+        let id = ty.semantic_id();
+        let referent = match resolve(table, id) {
+            Type::Ref(SemanticMutability::Immutable, inner) => Some(*inner),
+            Type::Ref(SemanticMutability::Mutable, _) => None,
+            _ => Some(id),
+        };
+        if let Some(id) = referent
+            && let Type::Array(element) = resolve(table, id)
+            && matches!(resolve(table, *element), Type::Bits(BitsWidth::B8))
+        {
+            return Ok(Rep::ByteRef);
+        }
+    }
+    rep_of(table, ty)
 }
 
 /// Select the physical CLIF type for a valid non-native integer scalar.
@@ -469,8 +510,47 @@ pub(crate) fn direct_slot_rep(
     }
 }
 
+/// Select the carrier from a function-value formal, including its passing mode.
+fn function_param_rep(table: &TypeTable, param: &radix_types::ParamType) -> Lowered<Rep> {
+    let mode = match param.mode {
+        radix_types::SemanticParamMode::Ref => MirParamMode::Ref,
+        radix_types::SemanticParamMode::MutRef => MirParamMode::MutRef,
+        radix_types::SemanticParamMode::Move => MirParamMode::Move,
+        radix_types::SemanticParamMode::Owned => MirParamMode::Owned,
+    };
+    // Keep reference identity when stripping it would change the formal ABI: bounded byte
+    // views and mutable references passed in ref mode must agree with direct calls.
+    let ty = if is_byte_view_ref(table, param.ty)
+        || (mode == MirParamMode::Ref
+            && matches!(
+                resolve(table, param.ty),
+                Type::Ref(SemanticMutability::Mutable, _)
+            )) {
+        param.ty
+    } else {
+        param_value_type(table, param.ty)
+    };
+    carrier_param_rep(table, mode, MirType::semantic(ty))
+}
+
+/// Select an ABI parameter while retaining the proven opaque-map slot exception.
+fn direct_param_rep(
+    table: &TypeTable,
+    mode: MirParamMode,
+    ty: MirType,
+    opaque_maps_safe: bool,
+) -> Lowered<Rep> {
+    match carrier_param_rep(table, mode, ty) {
+        Ok(Rep::ByteRef) => Ok(Rep::ByteRef),
+        _ => direct_slot_rep(table, ty, opaque_maps_safe),
+    }
+}
+
 /// Choose a carrier, refusing unsupported nested types; IDs must belong to `table`.
 pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
+    if is_immutable_byte_list_ref(table, ty.semantic_id()) {
+        return Ok(Rep::ByteRef);
+    }
     match resolve(table, ty.semantic_id()) {
         Type::Primitive(primitive) if bare_integer(*primitive).is_some() => Ok(Rep::Int),
         Type::Primitive(Primitive::Float) => Ok(Rep::Float),
@@ -1285,14 +1365,25 @@ impl FunctionLower<'_, '_> {
     fn assign(&mut self, place: &MirPlace, value: &MirValue) -> Lowered<()> {
         let target_ty = self.place_type(place)?;
         let target_rep = if place.projections.is_empty() {
-            direct_slot_rep(
-                self.state.input.types,
-                target_ty,
-                self.state.opaque_maps_safe,
-            )?
+            self.place_slot(place)?.1
         } else {
             rep_of(self.state.input.types, target_ty)?
         };
+        if target_rep == Rep::ByteRef {
+            let MirValueKind::Operand(operand) = &value.kind else {
+                return Err(Decline::new("byte-list carrier assignment"));
+            };
+            let (kind, handle) = self.byte_ref_operand(operand)?;
+            let (kind_var, handle_var, _) = self
+                .slots
+                .pair(Self::base_slot(place))
+                .ok_or_else(|| Decline::new("byte-list carrier slot"))?;
+            self.builder.def_var(kind_var, kind);
+            self.builder.def_var(handle_var, handle);
+            self.cfg
+                .define_value_pair(value.id, Some(kind), Some(handle), Rep::ByteRef, value.ty);
+            return Ok(());
+        }
         // Typed zero matrix initializers arrive as a retyped nested list operand,
         // not an explicit conversion. Normalize that boundary before storing its carrier.
         if place.projections.is_empty()
@@ -1840,7 +1931,13 @@ impl FunctionLower<'_, '_> {
                 if self.abi.is_failable() {
                     results.push(self.builder.ins().iconst(types::I8, 0));
                 }
-                if let Some(operand) = value
+                if self.abi.ret_rep() == Rep::ByteRef {
+                    let operand = value
+                        .as_ref()
+                        .ok_or_else(|| Decline::new("byte-list carrier return"))?;
+                    let (kind, handle) = self.byte_ref_operand(operand)?;
+                    results.extend([kind, handle]);
+                } else if let Some(operand) = value
                     && let (Some(value), have) = self.returned_value(operand)?
                 {
                     let value = if self.abi.ret_rep() == Rep::Opt
@@ -1880,7 +1977,7 @@ impl FunctionLower<'_, '_> {
                 };
                 let (value, have) = self.scalar(operand)?;
                 let value = self.coerce(value, have, error_rep)?;
-                let payload = self.element_bits(value, error_rep);
+                let payload = self.element_bits(value, error_rep)?;
                 self.error_return_bits(payload)
             }
             MirTerminatorKind::TryCall {
@@ -2083,3 +2180,7 @@ mod set_relation_dispatch_test;
 #[cfg(test)]
 #[path = "lower/union_rep_test.rs"]
 mod union_rep_test;
+
+#[cfg(test)]
+#[path = "lower/byte_list_carrier_test.rs"]
+mod byte_list_carrier_test;

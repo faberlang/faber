@@ -567,7 +567,7 @@ impl FunctionLower<'_, '_> {
             }
         };
         let tag = self.builder.ins().iconst(types::I32, tag_code);
-        let bits = self.element_bits_unpinned(value, rep);
+        let bits = self.element_bits_unpinned(value, rep)?;
         Ok((tag, bits))
     }
 
@@ -1022,7 +1022,7 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .iconst(types::I32, Self::element_tag(mask_rep)?);
-        let mask_bits = self.element_bits_unpinned(mask_value, mask_rep);
+        let mask_bits = self.element_bits_unpinned(mask_value, mask_rep)?;
         let (then_tag, then_bits) = self.tensor_lift_cell(then_value, true)?;
         let (else_tag, else_bits) = self.tensor_lift_cell(else_value, true)?;
         let kind = self.builder.ins().iconst(types::I64, kind);
@@ -1058,7 +1058,7 @@ impl FunctionLower<'_, '_> {
             Self::element_tag(rep)?
         };
         let tag = self.builder.ins().iconst(types::I32, tag_code);
-        let bits = self.element_bits_unpinned(value, rep);
+        let bits = self.element_bits_unpinned(value, rep)?;
         Ok((tag, bits))
     }
 

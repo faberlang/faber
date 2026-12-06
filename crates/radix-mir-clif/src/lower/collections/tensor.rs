@@ -242,7 +242,7 @@ impl FunctionLower<'_, '_> {
             return Ok((tag, raw));
         }
         let tag = self.cell_tag_value(rep, element)?;
-        let bits = self.element_bits(value, rep);
+        let bits = self.element_bits(value, rep)?;
         Ok((tag, bits))
     }
 
@@ -1084,7 +1084,7 @@ impl FunctionLower<'_, '_> {
         let element_ty = MirType::semantic(element);
         let (value, rep) = self.element_operand(fill, element_ty)?;
         let tag = self.cell_tag_value(rep, element_ty)?;
-        let bits = self.element_bits_unpinned(value, rep);
+        let bits = self.element_bits_unpinned(value, rep)?;
         Ok((tag, bits, 1))
     }
 

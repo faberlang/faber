@@ -730,7 +730,7 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().jump(after, &[]);
 
         self.builder.switch_to_block(hand_off);
-        let bits = self.element_bits(item, rep);
+        let bits = self.element_bits(item, rep)?;
         self.call_runtime(&abi::PRODUCER_YIELD, &[bits])?;
         self.builder.ins().jump(after, &[]);
 

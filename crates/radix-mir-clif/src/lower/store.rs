@@ -81,6 +81,17 @@ impl FunctionLower<'_, '_> {
             }
             _ => return Err(Decline::new("conversion arity")),
         };
+        if self
+            .operand_rep(argument)
+            .is_ok_and(|rep| rep == Rep::ByteRef)
+        {
+            if shape.is_some() || witness_bounds.is_some() {
+                return Err(Decline::new("byte-list carrier conversion shape"));
+            }
+            let destination = destination
+                .ok_or_else(|| Decline::new("byte-list carrier conversion destination"))?;
+            return self.byte_ref_convert(destination, conversion, argument);
+        }
         if super::matrix::matrix_conversion(
             self.state.input.types,
             conversion.source_ty.semantic_id(),
@@ -751,7 +762,7 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .iconst(types::I32, Self::element_tag(rep)?);
-            let bits = self.element_bits_unpinned(value, rep);
+            let bits = self.element_bits_unpinned(value, rep)?;
             let boxed = self
                 .call_runtime(&abi::DYN_BOX, &[tag, bits])?
                 .ok_or_else(|| Decline::new("open data result"))?;

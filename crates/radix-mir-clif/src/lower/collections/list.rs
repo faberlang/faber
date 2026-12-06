@@ -62,7 +62,7 @@ impl FunctionLower<'_, '_> {
             (Rep::Float, false) => 3,
             _ => return Err(Decline::new("list extremum over a non-number list")),
         };
-        let bound = self.element_bits(bound, element_rep);
+        let bound = self.element_bits(bound, element_rep)?;
         let mode = self.builder.ins().iconst(types::I32, mode);
         let result = self.call_runtime(&abi::LIST_EXTREMUM, &[handle, bound, mode])?;
         self.finish_collection(destination, (result, Rep::List))
@@ -247,7 +247,7 @@ impl FunctionLower<'_, '_> {
         let element = self.element_type(self.operand_type(receiver)?)?;
         let (value, item_rep) = self.element_operand(item, element)?;
         let tag = self.cell_tag_value(item_rep, element)?;
-        let bits = self.element_bits_unpinned(value, item_rep);
+        let bits = self.element_bits_unpinned(value, item_rep)?;
         let found = self.call_runtime(&abi::LIST_CONTAINS, &[handle, tag, bits])?;
         self.finish_collection(destination, (found, Rep::Bool))
     }
@@ -326,10 +326,15 @@ impl FunctionLower<'_, '_> {
         let [_, keys] = args else {
             return Err(Decline::new("sort by keys arity"));
         };
-        let (keys, keys_rep) = self.scalar(keys)?;
-        if keys_rep != Rep::List {
-            return Err(Decline::new("sort keys representation"));
-        }
+        let keys = if self.operand_rep(keys).is_ok_and(|rep| rep == Rep::ByteRef) {
+            self.byte_ref_list_handle(keys)?
+        } else {
+            let (keys, keys_rep) = self.scalar(keys)?;
+            if keys_rep != Rep::List {
+                return Err(Decline::new("sort keys representation"));
+            }
+            keys
+        };
         let sorted = self.call_runtime(&abi::LIST_SORTED_BY_KEYS, &[handle, keys])?;
         self.finish_collection(destination, (sorted, Rep::List))
     }
@@ -349,7 +354,7 @@ impl FunctionLower<'_, '_> {
         let element = self.element_type(self.operand_type(receiver)?)?;
         let (value, item_rep) = self.element_operand(item, element)?;
         let tag = self.cell_tag_value(item_rep, element)?;
-        let bits = self.element_bits_unpinned(value, item_rep);
+        let bits = self.element_bits_unpinned(value, item_rep)?;
         let appended = self.call_runtime(&abi::LIST_APPENDED, &[handle, tag, bits])?;
         self.finish_collection(destination, (appended, Rep::List))
     }

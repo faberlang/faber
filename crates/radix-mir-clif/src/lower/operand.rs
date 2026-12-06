@@ -202,6 +202,28 @@ impl FunctionLower<'_, '_> {
         let mut current = self.builder.use_var(variable);
         let mut current_rep = rep;
         for projection in &place.projections {
+            if current_rep == Rep::ByteRef {
+                let (MirProjection::Index(index) | MirProjection::ProvenIndex(index)) = projection
+                else {
+                    return Err(Decline::new("byte-list carrier projection"));
+                };
+                let (_, handle_var, _) = self
+                    .slots
+                    .pair(slot)
+                    .ok_or_else(|| Decline::new("byte-list carrier projection slot"))?;
+                let handle = self.builder.use_var(handle_var);
+                let (index_value, index_rep) = self.scalar(index)?;
+                if index_rep == Rep::Tuple {
+                    return Err(Decline::new("byte-list carrier range index"));
+                }
+                let index = self.integer_index_for_operand(index, index_value, index_rep)?;
+                current = self
+                    .call_runtime(&abi::BYTE_LIST_GET, &[current, handle, index])?
+                    .ok_or_else(|| Decline::new("byte-list carrier index result"))?;
+                ty = self.projected_type(ty, projection)?;
+                current_rep = Rep::Bits(radix_types::BitsWidth::B8);
+                continue;
+            }
             if let (MirProjection::Index(index) | MirProjection::ProvenIndex(index), Rep::Text) =
                 (projection, current_rep)
             {
@@ -795,6 +817,50 @@ impl FunctionLower<'_, '_> {
         self.operand_word_width(operand) == Some(NumericWidth::U64)
     }
 
+    /// Physical representation of an operand, including parameter slot overrides.
+    pub(super) fn operand_rep(&self, operand: &MirOperand) -> Lowered<Rep> {
+        match operand {
+            MirOperand::Place(place) if place.projections.is_empty() => {
+                Ok(self.place_slot(place)?.1)
+            }
+            MirOperand::Temp(id) => Ok(self.slot(Slot::Temp(*id))?.1),
+            MirOperand::Value(id) => self
+                .cfg
+                .value_pair(*id)
+                .map(|(_, _, rep)| rep)
+                .ok_or_else(|| Decline::new("value used before definition")),
+            _ => rep_of(self.state.input.types, self.operand_type(operand)?),
+        }
+    }
+
+    /// Read or construct the two words of a non-owning byte-list carrier.
+    /// Scalar lists and text are borrowed; they are never copied or retained here.
+    pub(super) fn byte_ref_operand(&mut self, operand: &MirOperand) -> Lowered<(Value, Value)> {
+        let pair = match operand {
+            MirOperand::Place(place) if place.projections.is_empty() => {
+                self.slots.pair(Self::base_slot(place))
+            }
+            MirOperand::Temp(id) => self.slots.pair(Slot::Temp(*id)),
+            _ => None,
+        };
+        if let Some((kind, handle, Rep::ByteRef)) = pair {
+            return Ok((self.builder.use_var(kind), self.builder.use_var(handle)));
+        }
+        if let MirOperand::Value(id) = operand
+            && let Some((Some(kind), Some(handle), Rep::ByteRef)) = self.cfg.value_pair(*id)
+        {
+            return Ok((kind, handle));
+        }
+        let (handle, rep) = self.scalar(operand)?;
+        let kind = match rep {
+            Rep::List => 0,
+            Rep::Text => 1,
+            _ => return Err(Decline::new("byte-list carrier source")),
+        };
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        Ok((kind, handle))
+    }
+
     /// Read storage/constants/prior values; unit gives `None`.
     pub(super) fn operand(&mut self, operand: &MirOperand) -> Lowered<(Option<Value>, Rep)> {
         match operand {
@@ -805,6 +871,9 @@ impl FunctionLower<'_, '_> {
             }
             MirOperand::Place(place) => {
                 let (variable, rep) = self.place_slot(place)?;
+                if rep == Rep::ByteRef {
+                    return Err(Decline::new("byte-list carrier in scalar operand"));
+                }
                 if rep == Rep::Unit {
                     return Ok((None, Rep::Unit));
                 }
@@ -823,15 +892,26 @@ impl FunctionLower<'_, '_> {
             }
             MirOperand::Temp(id) => {
                 let (variable, rep) = self.slot(Slot::Temp(*id))?;
+                if rep == Rep::ByteRef {
+                    return Err(Decline::new("byte-list carrier in scalar operand"));
+                }
                 if rep == Rep::Unit {
                     return Ok((None, Rep::Unit));
                 }
                 Ok((Some(self.builder.use_var(variable)), rep))
             }
-            MirOperand::Value(id) => self
-                .cfg
-                .value(*id)
-                .ok_or_else(|| Decline::new("value used before definition")),
+            MirOperand::Value(id) => {
+                if self
+                    .cfg
+                    .value_pair(*id)
+                    .is_some_and(|(_, _, rep)| rep == Rep::ByteRef)
+                {
+                    return Err(Decline::new("byte-list carrier in scalar operand"));
+                }
+                self.cfg
+                    .value(*id)
+                    .ok_or_else(|| Decline::new("value used before definition"))
+            }
         }
     }
 }

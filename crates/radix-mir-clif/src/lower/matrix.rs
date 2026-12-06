@@ -452,7 +452,7 @@ impl FunctionLower<'_, '_> {
             .expect("matrix float");
         let value = self.element_value(bits, Rep::Float);
         let value = self.round_float_cell(value, element)?;
-        let bits = self.element_bits(value, Rep::Float);
+        let bits = self.element_bits(value, Rep::Float)?;
         self.call_runtime(&abi::LIST_PUSH, &[result, tag, bits])?;
         let next = self.builder.ins().iadd_imm_s(index, 1);
         self.builder.ins().jump(header, &[BlockArg::Value(next)]);

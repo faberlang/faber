@@ -994,6 +994,7 @@ pub(crate) fn tensor_store_kind_code(table: &TypeTable, element: TypeId) -> Opti
 /// Whether `source ↦ u64` reads a byte list as one 64-bit unsigned integer: the exact value spans
 /// the full unsigned interval, so like a raw-pattern read it needs an exact (`I128`) destination.
 pub(crate) fn bytes_u64_read(table: &TypeTable, source: TypeId, target: TypeId) -> bool {
+    let source = super::byte_ref::referent(table, source);
     super::is_trapping_u64(resolve(table, target))
         && list_element(table, source).is_some_and(|element| is_byte_scalar(table, element))
 }
@@ -2742,7 +2743,7 @@ impl FunctionLower<'_, '_> {
         let not_map = self.builder.ins().icmp(IntCC::Equal, is_map, zero_i8);
         let not_record = self.builder.ins().icmp(IntCC::Equal, is_record, zero_i8);
         let mut failed = self.builder.ins().band(not_map, not_record);
-        let empty_source_bits = self.element_bits(empty_source, Rep::Map);
+        let empty_source_bits = self.element_bits(empty_source, Rep::Map)?;
         let map_bits = self
             .call_runtime(&abi::OPT_BITS_OR, &[value, empty_source_bits])?
             .ok_or_else(|| Decline::new("valor source payload result"))?;
@@ -2822,7 +2823,7 @@ impl FunctionLower<'_, '_> {
                 .cloned()
                 .unwrap_or_else(|| self.state.input.interner.resolve(*field).to_owned());
             let key = self.text_literal(wire_key.as_bytes())?;
-            let key_bits = self.element_bits(key, Rep::Text);
+            let key_bits = self.element_bits(key, Rep::Text)?;
             let found = self
                 .call_runtime(&abi::MAP_HAS, &[source_map, text_tag, key_bits])?
                 .ok_or_else(|| Decline::new("valor genus field presence result"))?;
@@ -2976,7 +2977,7 @@ impl FunctionLower<'_, '_> {
         };
         let list = self.dense_tensor_list(tensor, *element)?;
         let tag = self.builder.ins().iconst(types::I32, abi::TAG_TENSOR_VALUE);
-        let bits = self.element_bits(list, Rep::List);
+        let bits = self.element_bits(list, Rep::List)?;
         let boxed = self
             .call_runtime(&abi::OPT_SOME, &[tag, bits])?
             .ok_or_else(|| Decline::new("valor tensor box result"))?;
@@ -3270,7 +3271,7 @@ impl FunctionLower<'_, '_> {
                 .unwrap_or_else(|| self.state.input.interner.resolve(*field).to_owned());
             let key = self.text_literal(key.as_bytes())?;
             let key_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
-            let key_bits = self.element_bits_unpinned(key, Rep::Text);
+            let key_bits = self.element_bits_unpinned(key, Rep::Text)?;
             // The open-data lookup hands back the entry's own box whether the map stored it
             // as an optional cell (a parsed document's values) or raw, so the payload tag
             // stays visible to the per-kind tests below.
@@ -3299,9 +3300,9 @@ impl FunctionLower<'_, '_> {
                 let default_value = self.coerce(default_value, default_rep, target_rep)?;
                 let default_bits = if crate::lower::wide_limbs::wide_rep_bits(target_rep).is_some()
                 {
-                    self.element_bits_unpinned(default_value, target_rep)
+                    self.element_bits_unpinned(default_value, target_rep)?
                 } else {
-                    self.element_bits(default_value, target_rep)
+                    self.element_bits(default_value, target_rep)?
                 };
                 let default_tag = self.cell_tag_value(target_rep, field_ty)?;
                 let bits = self
@@ -3394,7 +3395,7 @@ impl FunctionLower<'_, '_> {
             let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
             let (present, bits) = payload(self, text_tag)?;
             let empty = self.text_literal(b"")?;
-            let empty_bits = self.element_bits_unpinned(empty, Rep::Text);
+            let empty_bits = self.element_bits_unpinned(empty, Rep::Text)?;
             let text = self.builder.ins().select(present, bits, empty_bits);
             let precision = match resolve(self.state.input.types, field_ty) {
                 Type::SizedInstant(radix_types::InstansPrecision::Millis) => 1,
@@ -3484,12 +3485,12 @@ impl FunctionLower<'_, '_> {
                 let float_tag = self.builder.ins().iconst(types::I32, abi::TAG_FLOAT);
                 let (float_present, float_bits) = payload(self, float_tag)?;
                 let from_int = self.builder.ins().fcvt_from_sint(types::F64, int_bits);
-                let from_int = self.element_bits_unpinned(from_int, Rep::Float);
+                let from_int = self.element_bits_unpinned(from_int, Rep::Float)?;
                 let bits = self.builder.ins().select(int_present, from_int, float_bits);
                 let float_value = self.element_value(bits, Rep::Float);
                 let float_value =
                     self.round_float_cell(float_value, MirType::semantic(field_ty))?;
-                let bits = self.element_bits_unpinned(float_value, Rep::Float);
+                let bits = self.element_bits_unpinned(float_value, Rep::Float)?;
                 let any_present = self.builder.ins().bor(int_present, float_present);
                 let failure = scalar_failure(self, any_present);
                 Ok((bits, float_tag, failure))
@@ -3506,7 +3507,7 @@ impl FunctionLower<'_, '_> {
                 let (present, bits) = payload(self, text_tag)?;
                 // A missing text takes an empty default under the valor policy.
                 let empty = self.text_literal(b"")?;
-                let empty = self.element_bits_unpinned(empty, Rep::Text);
+                let empty = self.element_bits_unpinned(empty, Rep::Text)?;
                 let bits = if json_origin {
                     bits
                 } else {
@@ -3522,7 +3523,7 @@ impl FunctionLower<'_, '_> {
                 let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
                 let (present, payload_bits) = payload(self, text_tag)?;
                 let empty = self.text_literal(b"")?;
-                let empty = self.element_bits_unpinned(empty, Rep::Text);
+                let empty = self.element_bits_unpinned(empty, Rep::Text)?;
                 // Runtime text handles are valid UTF-8. Encoding then requesting strict ASCII
                 // decoding rejects every non-ASCII scalar without inspecting only the first one.
                 // Substitute a valid empty handle before the calls on absent/wrong-kind fields.
@@ -3548,7 +3549,7 @@ impl FunctionLower<'_, '_> {
                 let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
                 let (present, payload_bits) = payload(self, text_tag)?;
                 let empty = self.text_literal(b"")?;
-                let empty = self.element_bits_unpinned(empty, Rep::Text);
+                let empty = self.element_bits_unpinned(empty, Rep::Text)?;
                 // `char_from_text` dereferences its argument, so never pass the null payload from
                 // an absent entry or the payload bits of a wrong-kind box.
                 let bits = self.builder.ins().select(present, payload_bits, empty);
@@ -3576,7 +3577,7 @@ impl FunctionLower<'_, '_> {
                 let map = self.builder.ins().select(map_present, map, empty_map);
                 let (record, inner_failed) =
                     self.struct_decode_fields(inner, map, json_origin, depth + 1, defaults)?;
-                let record_bits = self.element_bits_unpinned(record, Rep::Record);
+                let record_bits = self.element_bits_unpinned(record, Rep::Record)?;
                 // A missing nested struct fails under both policies, as the interpreter's
                 // missing-field default has no struct row.
                 let wrong = wrong_kind(self, map_present);
@@ -3813,7 +3814,7 @@ impl FunctionLower<'_, '_> {
     ///
     /// Unrecognized hints are skipped. No recognized hint declines with the caller's shape text;
     /// byte-oriented conversions deliberately have no implicit host-endian default.
-    fn byte_order_flag(
+    pub(super) fn byte_order_flag(
         &self,
         conversion: &MirConversion,
         missing_hint: &'static str,
@@ -5601,7 +5602,7 @@ impl FunctionLower<'_, '_> {
                 Some(Rep::Opt) => {
                     // The `ignotum` channel carries the same failure text, as an open-data value.
                     let tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
-                    let bits = self.element_bits(message, Rep::Text);
+                    let bits = self.element_bits(message, Rep::Text)?;
                     let boxed = self
                         .call_runtime(&abi::DYN_BOX, &[tag, bits])?
                         .ok_or_else(|| Decline::new("open data failure payload"))?;
