@@ -34,9 +34,10 @@ use super::{
 };
 use crate::device_plan_compiler::LibraryOperation;
 use crate::device_program_plans::{
-    elementwise_only_subchain_signature, explicit_output_subchain_signature,
-    explicit_transpose_subchain_signature, is_transformer_recipe_op, kernel_plan_for_function,
-    scan_plan, transformer_subchain_signature_for_emission_with_source,
+    elementwise_only_subchain_signature, empty_cross_entropy_tail_signature,
+    explicit_output_subchain_signature, explicit_transpose_subchain_signature,
+    is_transformer_recipe_op, kernel_plan_for_function, scan_plan,
+    transformer_subchain_signature_for_emission_with_source,
 };
 use crate::device_semantics::{
     DependencyEdge, DeviceSemantics, InitializationFact, InitializationPolicy,
@@ -2344,6 +2345,15 @@ impl<'a> KernelBuilder<'a> {
                         // Only a consumer that splits recipes lowers broadcasting groups.
                         self.split_recipes,
                     )
+                    .or_else(|error| {
+                        empty_cross_entropy_tail_signature(
+                            function,
+                            synthetic,
+                            subchain_validation,
+                            &subchain.outputs,
+                        )
+                        .unwrap_or(Err(error))
+                    })
                     .map_err(|detail| DeviceProgramBuildError::KernelAbi {
                         function: function.id,
                         detail,

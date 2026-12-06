@@ -31,7 +31,7 @@ use crate::tensor_type_directed::{
 use crate::{
     FuncSig, GenericParamDescriptor, IndexExpr, IndexId, NumericWidth, ParamType, Primitive,
     SemanticErrorKind, SemanticGenericParamDefault, SemanticParamMode, Type, TypeId,
-    TypeParamConstraint,
+    TypeParamConstraint, TypeTable,
 };
 use radix_hir::{HirArrayElement, HirCallArg, HirExpression, HirExpressionKind};
 use radix_intrinsics::{
@@ -4044,36 +4044,20 @@ fn check_integer_cross_entropy_weights(
     );
     let receiver_shape = checker.resolve_index(receiver_shape);
     let weight_shape = checker.resolve_index(weight_shape);
-    let receiver_dims = checker.types.get_index(receiver_shape).clone();
-    let weight_dims = checker.types.get_index(weight_shape).clone();
-    match (receiver_dims, weight_dims) {
-        (IndexExpr::Tuple(receiver_dims), IndexExpr::Tuple(weight_dims)) => {
-            if let ([batch, _], [weight_batch]) = (receiver_dims.as_slice(), weight_dims.as_slice())
-            {
-                if super::tensor_index::unify_tensor_shape_indices(
-                    checker,
-                    *batch,
-                    *weight_batch,
-                    span,
-                )
-                .is_err()
-                {
-                    return;
-                }
-            } else {
-                checker.invalid_operand_types(
-                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
-                    span,
-                );
-            }
-        }
-        (_, IndexExpr::Tuple(weight_dims)) if weight_dims.len() != 1 => {
+    let Some(weight_batch) = cross_entropy_row_extent(checker.types, weight_shape) else {
+        if super::expr::tensor_shape_rank(checker.types, weight_shape).is_some() {
             checker.invalid_operand_types(
                 radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
                 span,
             );
         }
-        _ => {}
+        return;
+    };
+    if let IndexExpr::Tuple(dims) = checker.types.get_index(receiver_shape)
+        && let [batch, _] = dims.as_slice()
+    {
+        let _batch_relation =
+            super::tensor_index::unify_tensor_shape_indices(checker, *batch, weight_batch, span);
     }
 }
 
@@ -4100,30 +4084,35 @@ fn check_integer_cross_entropy_batch(
         );
     }
     let receiver_shape = checker.resolve_index(receiver_shape);
-    let IndexExpr::Tuple(receiver_dims) = checker.types.get_index(receiver_shape).clone() else {
-        return;
-    };
-    let [batch, _] = receiver_dims.as_slice() else {
-        checker.invalid_operand_types(
-            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
-            receiver_span,
-        );
-        return;
+    let batch = match checker.types.get_index(receiver_shape) {
+        IndexExpr::Tuple(dims) if dims.len() == 2 => dims[0],
+        _ => {
+            if super::expr::tensor_shape_rank(checker.types, receiver_shape).is_some() {
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+                    receiver_span,
+                );
+            }
+            return;
+        }
     };
     let ids_ty = cross_entropy_carrier(checker, ids_ty);
     let Type::Tensor(_, ids_shape) = checker.types.get(ids_ty).clone() else {
         return;
     };
     let ids_shape = checker.resolve_index(ids_shape);
-    let IndexExpr::Tuple(ids_dims) = checker.types.get_index(ids_shape).clone() else {
-        return;
-    };
-    if let [id_batch] = ids_dims.as_slice() {
-        if super::tensor_index::unify_tensor_shape_indices(checker, *batch, *id_batch, ids_span)
-            .is_err()
-        {
-            return;
-        }
+    if let Some(id_batch) = cross_entropy_row_extent(checker.types, ids_shape) {
+        let _batch_relation =
+            super::tensor_index::unify_tensor_shape_indices(checker, batch, id_batch, ids_span);
+    }
+}
+
+/// Read a rank-one row extent, stored as either `[B]` or the bare index `B`.
+fn cross_entropy_row_extent(types: &TypeTable, shape: IndexId) -> Option<IndexId> {
+    match types.get_index(shape) {
+        IndexExpr::Tuple(dims) if dims.len() == 1 => Some(dims[0]),
+        _ if super::expr::tensor_shape_rank(types, shape) == Some(1) => Some(shape),
+        _ => None,
     }
 }
 
@@ -4141,7 +4130,7 @@ fn tensor_integer_class_ids(checker: &mut TypeChecker<'_>, ty: TypeId) -> bool {
             matches!(
                 checker.types.get(element),
                 Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32)
-            ) && matches!(checker.types.get_index(shape), IndexExpr::Tuple(dims) if dims.len() == 1)
+            ) && cross_entropy_row_extent(checker.types, shape).is_some()
         }
         _ => false,
     }

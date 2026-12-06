@@ -188,6 +188,14 @@ pub(crate) fn data_flow_element_ty_and_count_or_runtime(
     ty: MirType,
     validation: &MirValidationContext<'_>,
 ) -> Result<(MirType, u64), PlanMappingError> {
+    data_flow_count(ty, validation, false)
+}
+
+fn data_flow_count(
+    ty: MirType,
+    validation: &MirValidationContext<'_>,
+    allow_empty: bool,
+) -> Result<(MirType, u64), PlanMappingError> {
     if crate::elementwise_plan::is_complex_element(ty, validation) {
         return Err(PlanMappingError::mapping(
             "complex tensor elements are not supported in KIR device plans yet",
@@ -208,7 +216,12 @@ pub(crate) fn data_flow_element_ty_and_count_or_runtime(
             let element_ty = tensor_element_ty(ty, validation)?;
             let dims = radix_mir::tensor_type::tensor_dims(ty, validation)
                 .map_err(PlanMappingError::mapping)?;
-            let count = match radix_mir::tensor_type::dims_product_checked(&dims) {
+            let count = if allow_empty {
+                radix_mir::tensor_type::dims_product_allow_empty(&dims)
+            } else {
+                radix_mir::tensor_type::dims_product_checked(&dims)
+            };
+            let count = match count {
                 Ok(count) => count,
                 Err(radix_mir::tensor_type::NON_LITERAL_DIM_MESSAGE) => {
                     radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT
@@ -1852,6 +1865,44 @@ pub fn elementwise_subchain_signature_for_emission(
     validation: &MirValidationContext<'_>,
     outputs: &[MirLocalId],
 ) -> Result<MirKernelSignature, PlanMappingError> {
+    elementwise_data_flow_signature(function, validation, outputs, false)
+}
+
+/// Empty disconnected tuple slots in the integer-loss companion still need buffer
+/// identities, but their fills do no work. Do not let this tail refuse the entire
+/// companion before the fused recipe can report its zero-total or bounds fault.
+pub(crate) fn empty_cross_entropy_tail_signature(
+    source: &MirFunction,
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    outputs: &[MirLocalId],
+) -> Option<Result<MirKernelSignature, String>> {
+    if outputs.is_empty()
+        || !outputs.iter().all(|&local| {
+            function_local_ty(function, local)
+                .ok()
+                .and_then(|ty| radix_mir::tensor_type::tensor_literal_dims(ty, validation).ok())
+                .is_some_and(|dims| dims.contains(&0))
+        })
+        || first_collection_call(function, |op| op == MirCollectionOp::TensorFill).is_none()
+        || first_collection_call(source, |op| {
+            op == MirCollectionOp::TensorCruxEntropiaIntegerVjp
+        })
+        .is_none()
+    {
+        return None;
+    }
+    Some(
+        elementwise_data_flow_signature(function, validation, outputs, true).map_err(|e| e.message),
+    )
+}
+
+fn elementwise_data_flow_signature(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    outputs: &[MirLocalId],
+    allow_empty: bool,
+) -> Result<MirKernelSignature, PlanMappingError> {
     if outputs.is_empty() {
         return Err(PlanMappingError::mapping(
             "elementwise subchain signature requires at least one output local",
@@ -1876,7 +1927,7 @@ pub fn elementwise_subchain_signature_for_emission(
         if radix_mir::abi::is_vacuum(param.ty, validation) {
             continue;
         }
-        let (element_ty, count) = data_flow_element_ty_and_count_or_runtime(param.ty, validation)?;
+        let (element_ty, count) = data_flow_count(param.ty, validation, allow_empty)?;
         runtime_shaped |= count == radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
         let resource = storage_input_with_local(next_binding, element_ty, count, param.local);
         if bound_primary_input {
@@ -1889,7 +1940,7 @@ pub fn elementwise_subchain_signature_for_emission(
     }
     for (index, &local) in outputs.iter().enumerate() {
         let local_ty = function_local_ty(function, local)?;
-        let (element_ty, count) = data_flow_element_ty_and_count_or_runtime(local_ty, validation)?;
+        let (element_ty, count) = data_flow_count(local_ty, validation, allow_empty)?;
         runtime_shaped |= count == radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
         let resource = storage_output_with_local(next_binding, element_ty, count, local);
         if index == 0 {

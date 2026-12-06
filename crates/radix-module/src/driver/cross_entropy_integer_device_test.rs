@@ -44,6 +44,7 @@ const EN_WEIGHTED: &str = fixture!("en-weighted-ids");
 const LA_UNWEIGHTED: &str = fixture!("la-integer-ids");
 const LA_WEIGHTED: &str = fixture!("la-weighted-ids");
 const EMPTY: &str = fixture!("empty-batch");
+const EMPTY_VJP: &str = fixture!("empty-batch-vjp");
 
 #[test]
 fn integer_cross_entropy_sources_build_fused_device_recipes() {
@@ -57,6 +58,7 @@ fn integer_cross_entropy_sources_build_fused_device_recipes() {
         (LA_UNWEIGHTED, "la", ScalarType::U32, false, true, ScalarType::F32),
         (LA_WEIGHTED, "la", ScalarType::U32, true, false, ScalarType::F32),
         (EMPTY, "en", ScalarType::U32, false, false, ScalarType::F32),
+        (EMPTY_VJP, "en", ScalarType::U32, true, true, ScalarType::F32),
         (wide.as_str(), "en", ScalarType::I32, false, false, ScalarType::F64),
     ] {
         let session = session(locale);
@@ -181,6 +183,7 @@ fn integer_cross_entropy_corpus_executes_on_cpu() {
         ("la-integer-ids", LA_UNWEIGHTED, "la", None),
         ("la-weighted-ids", LA_WEIGHTED, "la", None),
         ("empty-batch", EMPTY, "en", Some(ZERO_WEIGHT)),
+        ("empty-batch-vjp", EMPTY_VJP, "en", Some(ZERO_WEIGHT)),
         (
             "zero-classes-active-id",
             fixture!("zero-classes-active-id"),

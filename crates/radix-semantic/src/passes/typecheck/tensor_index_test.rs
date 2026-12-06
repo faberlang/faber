@@ -299,7 +299,12 @@ fn integer_target_cross_entropy_typechecks_into_the_integer_overload() {
     // i32/u32 tensor. The dense peer row must keep rejecting it, so the
     // recognized spelling is checked by the overload's own rules and
     // accepted; the dense peer mismatch must not fire for it.
-    for ids in ["tensor<i32, [2]>", "tensor<u32, [2]>"] {
+    for ids in [
+        "tensor<i32, [2]>",
+        "tensor<u32, [2]>",
+        "tensor<i32, 2>",
+        "tensor<u32, 2>",
+    ] {
         let source = format!(
             "functio amittit(tf32[2, 3] logits, {ids} ids) → f32 {{
     redde logits.cross_entropy(ids)
@@ -341,6 +346,20 @@ incipit {}",
         ),
         (
             r"functio amittit(tf32[3, 4] logits, tensor<i32, [2]> ids) → f32 {
+    redde logits.cross_entropy(ids)
+}
+incipit {}",
+            DiagnosticId::IncompatibleTensorIndex,
+        ),
+        (
+            r"functio amittit(tensor<f32, 2> logits, tensor<u32, [2]> ids) → f32 {
+    redde logits.cross_entropy(ids)
+}
+incipit {}",
+            DiagnosticId::SemanticArgumentTypeMismatch,
+        ),
+        (
+            r"functio amittit(tf32[3, 4] logits, tensor<i32, 2> ids) → f32 {
     redde logits.cross_entropy(ids)
 }
 incipit {}",
@@ -435,6 +454,7 @@ incipit {}",
     );
     for (weights, expected) in [
         ("tf32[3]", DiagnosticId::IncompatibleTensorIndex),
+        ("tensor<f32, 3>", DiagnosticId::IncompatibleTensorIndex),
         ("tf32[2, 1]", DiagnosticId::SemanticArgumentTypeMismatch),
         (
             "tensor<i32, [2]>",
@@ -501,10 +521,17 @@ fn weighted_integer_cross_entropy_symbolic_and_alias_shapes() {
     let result = crate::test_support::analyze_source_la(
         r"typus Classes = tensor<u32, [2]>
 typus Pondera = tf32[2]
+typus Nuda<magnitudo B> = tensor<u32, B>
 functio fixa(tf32[2, 4] logits, Classes ids, Pondera weights) → f32 {
     redde logits.cross_entropy(ids, weights)
 }
 functio generica<magnitudo B>(tf32[B, 4] logits, tensor<i32, [B]> ids, tf32[B] weights) → f32 {
+    redde logits.cross_entropy(ids, weights)
+}
+functio generica_nuda<magnitudo B>(tf32[B, 4] logits, tensor<i32, B> ids, tensor<f32, B> weights) → f32 {
+    redde logits.cross_entropy(ids, weights)
+}
+functio nuda(de tf32[2, 4] logits, de Nuda<magnitudo 2> ids, de tensor<f32, 2> weights) → f32 {
     redde logits.cross_entropy(ids, weights)
 }
 incipit {}",
