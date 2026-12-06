@@ -1,5 +1,8 @@
 //! Provider-import contract tests (Triga SEM002 residual).
 
+#[path = "corpus_cpu_imports_test.rs"]
+mod corpus_cpu_imports_test;
+
 #[path = "compile_policy_identity_test.rs"]
 mod policy_identity_test;
 

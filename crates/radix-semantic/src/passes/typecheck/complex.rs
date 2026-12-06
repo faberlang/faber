@@ -493,12 +493,14 @@ impl TypeChecker<'_> {
         }
 
         // 4. Byte-buffer ↔ dense complex tensor via component-wise endianness.
-        // Only the unbounded `lista<b8>` and `octeti` buffers have a tensor
-        // codec: a bounded or ranged buffer target would take a generic
-        // element conversion instead of the `[re, im]` byte image.
         let tensor_component = if self.is_unbounded_byte_buffer_type(source_ty) {
             dst_complex_tensor
-        } else if self.is_unbounded_byte_buffer_type(target_ty) {
+        } else if self.is_byte_buffer_type(target_ty)
+            && !matches!(
+                self.types.get(self.peel_type(target_ty)),
+                Type::RangedArray { .. }
+            )
+        {
             src_complex_tensor
         } else {
             None
@@ -518,7 +520,17 @@ impl TypeChecker<'_> {
                 );
                 return Some(self.error_type);
             }
-            return Some(self.finish_words_conversion(source_ty, target_ty, false, recovery, span));
+            let bounded_target = matches!(
+                self.types.get(self.peel_type(target_ty)),
+                Type::BoundedBytes { .. } | Type::BoundedArray { .. }
+            );
+            return Some(self.finish_words_conversion(
+                source_ty,
+                target_ty,
+                bounded_target,
+                recovery,
+                span,
+            ));
         }
 
         // 5. Non-byte-buffer collection conversions (`list<complex<T>> ↔ tensor<complex<T>, S>`,
