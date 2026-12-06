@@ -49,10 +49,12 @@ fn embedded_writing_skill_examples_check_with_same_binary() {
             .to_str()
             .unwrap();
         let file = components.as_path().to_str().unwrap();
-        let read = Command::new(binary)
-            .args(["skill", "read", skill, file])
-            .output()
-            .expect("read");
+        let mut command = Command::new(binary);
+        command.args(["skill", "read", skill]);
+        if file != "SKILL.md" {
+            command.arg(file);
+        }
+        let read = command.output().expect("read");
         assert!(read.status.success(), "{}", path.display());
         assert_eq!(
             read.stdout,
