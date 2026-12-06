@@ -301,8 +301,21 @@ pub(crate) fn numeric_conversion(
         (Type::SizedNumeric(Primitive::Int, width), Type::Primitive(Primitive::Value))
             if width.is_wide_int()
     );
-    let source = num_of(table, source)?;
     let target = num_of(table, target)?;
+    // Character literals have the semantic type ascii<1>, but use the same text handle
+    // and digit/code conversion as a char. Keep other bounded ASCII conversions unchanged.
+    let source = match resolve(table, source) {
+        Type::BoundedAscii { capacity }
+            if matches!(target, Num::Int(_))
+                && matches!(
+                    table.get_index(*capacity),
+                    radix_types::IndexExpr::Literal(1)
+                ) =>
+        {
+            Num::Char
+        }
+        _ => num_of(table, source)?,
+    };
     let supported = match (source.bare_float(), target.bare_float()) {
         (Num::WideInt(..), Num::Dyn) if wide_to_value => true,
         // A `wrapping<u64>` is a bit pattern in the `i64` carrier. It is read zero-extended,
