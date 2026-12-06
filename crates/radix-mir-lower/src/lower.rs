@@ -4230,3 +4230,7 @@ mod record_policy_pipeline_test;
 #[cfg(test)]
 #[path = "lower/assoc_size_test.rs"]
 mod assoc_size_test;
+
+#[cfg(test)]
+#[path = "lower/ref_view_return_pipeline_test.rs"]
+mod ref_view_return_pipeline_test;
