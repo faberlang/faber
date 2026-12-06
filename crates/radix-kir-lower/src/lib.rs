@@ -115,6 +115,7 @@ pub mod gemv_recipe;
 pub mod grid_recipe;
 pub mod grid_reduce;
 pub mod host_partition;
+pub mod indexed;
 pub mod kernel_decomposition;
 pub mod kernel_plan;
 pub mod lane;

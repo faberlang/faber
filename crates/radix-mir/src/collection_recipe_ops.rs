@@ -111,8 +111,6 @@ pub fn is_recipe_op(op: MirCollectionOp) -> bool {
             | MirCollectionOp::TensorBatchedAttention
             | MirCollectionOp::TensorSsmConv1d
             | MirCollectionOp::TensorSsmScan
-            // Scatter-add is a recipe boundary so it cannot silently fall through to
-            // elementwise lowering. Typed facts are constructible, but dispatch is absent.
             | MirCollectionOp::TensorScatterAdd
     )
 }

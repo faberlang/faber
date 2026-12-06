@@ -211,6 +211,8 @@ pub enum MirTensorPolicyOp {
     SoftmaxMask,
     /// `.attention<via Mask>`: only causal has a fused kernel.
     AttentionMask,
+    /// `.scatter<via Policy>`: specialize the trailing policy operand.
+    Scatter,
 }
 
 /// Function-local destination identifying a deferred tensor policy call.
@@ -429,6 +431,9 @@ pub(super) fn resolve_deferred_tensor_policy_op(
             super::runtime::softmax_mask_op(word, radix_mir::MirCollectionOp::TensorSoftmax)
                 .ok_or_else(|| super::MirError::not_yet(span, format!("unknown softmax mask policy `{word}`")))
         }
+        MirTensorPolicyOp::Scatter => super::runtime::scatter_policy_code(word)
+            .map(|_| radix_mir::MirCollectionOp::TensorIndexedScatter)
+            .ok_or_else(|| super::MirError::not_yet(span, format!("unknown scatter policy `{word}`"))),
         MirTensorPolicyOp::AttentionMask => match radix_lexer::KeywordId::from_canonical_key(word) {
             Some(radix_lexer::KeywordId::Causal) => Ok(radix_mir::MirCollectionOp::TensorBatchedAttention),
             Some(radix_lexer::KeywordId::Full) => {
@@ -453,10 +458,50 @@ pub(super) fn apply_deferred_tensor_policy(
     target_op: radix_mir::MirCollectionOp,
     span: radix_lexer::Span,
 ) -> Result<(), super::MirError> {
+    deferred_tensor_call(function, destination, op, span)?.intrinsic = radix_mir::MirIntrinsic::Collection(target_op);
+    Ok(())
+}
+
+/// Resolve the policy and rewrite either the collection op or scatter's policy operand.
+pub(super) fn specialize_deferred_tensor_policy(
+    function: &mut radix_mir::MirFunction,
+    destination: MirTensorPolicyDestination,
+    op: MirTensorPolicyOp,
+    word: &str,
+    span: radix_lexer::Span,
+) -> Result<(), super::MirError> {
+    let target_op = resolve_deferred_tensor_policy_op(op, word, span)?;
+    if op != MirTensorPolicyOp::Scatter {
+        return apply_deferred_tensor_policy(function, destination, op, target_op, span);
+    }
+    let call = deferred_tensor_call(function, destination, op, span)?;
+    let code = super::runtime::scatter_policy_code(word)
+        .ok_or_else(|| super::MirError::validation(span, "deferred scatter policy is not concrete"))?;
+    let [
+        _,
+        _,
+        _,
+        _,
+        policy @ radix_mir::MirOperand::Constant(radix_mir::MirConstant::Int(0)),
+    ] = call.args.as_mut_slice()
+    else {
+        return Err(super::MirError::validation(span, "invalid deferred scatter policy placeholder"));
+    };
+    *policy = radix_mir::MirOperand::Constant(radix_mir::MirConstant::Int(code));
+    Ok(())
+}
+
+fn deferred_tensor_call(
+    function: &mut radix_mir::MirFunction,
+    destination: MirTensorPolicyDestination,
+    op: MirTensorPolicyOp,
+    span: radix_lexer::Span,
+) -> Result<&mut radix_mir::MirRuntimeCall, super::MirError> {
     let expected_placeholder = match op {
         MirTensorPolicyOp::RopeLayout => radix_mir::MirCollectionOp::TensorRope,
         MirTensorPolicyOp::SoftmaxMask => radix_mir::MirCollectionOp::TensorSoftmax,
         MirTensorPolicyOp::AttentionMask => radix_mir::MirCollectionOp::TensorBatchedAttention,
+        MirTensorPolicyOp::Scatter => radix_mir::MirCollectionOp::TensorIndexedScatter,
     };
     for block in &mut function.blocks {
         for statement in &mut block.statements {
@@ -468,8 +513,7 @@ pub(super) fn apply_deferred_tensor_policy(
                 && place.projections.is_empty()
                 && call.intrinsic == radix_mir::MirIntrinsic::Collection(expected_placeholder)
             {
-                call.intrinsic = radix_mir::MirIntrinsic::Collection(target_op);
-                return Ok(());
+                return Ok(call);
             }
         }
     }

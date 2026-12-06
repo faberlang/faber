@@ -29,6 +29,7 @@
 //! `device_program/launch_geometry.rs` binds concrete call-site shapes.
 
 mod build;
+mod indexed;
 mod packed;
 mod packed_dequant;
 mod permute;
@@ -41,6 +42,8 @@ mod validate;
 /// Includes output-tuple extent checks and operand-fact readers; construction alone is not
 /// validation. Recipe payload definitions are re-exported separately from `plan.rs`.
 pub use build::*;
+pub(crate) use indexed::IndexedCall;
+pub use indexed::{IndexedMode, IndexedPlan, ScatterPolicy};
 /// Packed-layout admission and reference arithmetic from `packed.rs`.
 pub use packed::*;
 /// Additional packed block decoders and arithmetic probes from `packed_dequant.rs`.

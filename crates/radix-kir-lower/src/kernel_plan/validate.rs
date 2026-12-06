@@ -926,6 +926,8 @@ pub enum PlanValidationError {
     },
     /// A retained scatter-add fact violates its shape or element-carrier laws.
     ScatterAddInvalid,
+    /// Indexed axis, operand shapes or carriers disagree.
+    IndexedInvalid,
     /// Literal normalization width is zero. `width` is the invalid row/gamma extent.
     RmsNormalizationZeroWidth { width: u64 },
     /// A required rotation extent is zero; per-row mode also requires positive rows.
@@ -1175,6 +1177,7 @@ impl fmt::Display for PlanValidationError {
                 f,
                 "batched attention requires positive axes, coherent strides, and a sequence-major context width"
             ),
+            Self::IndexedInvalid => write!(f, "invalid indexed gather or scatter plan"),
             Self::ScatterAddInvalid => write!(
                 f,
                 "scatter-add requires paired extents, a positive result shape, unsigned u32 ids, and a supported floating-point update carrier"

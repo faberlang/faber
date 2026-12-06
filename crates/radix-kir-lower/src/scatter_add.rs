@@ -287,40 +287,7 @@ fn build_validate_ids_stage(
     let live = kernel.bind(lt(idx.clone(), count_u));
 
     kernel.if_then(live, |kb| {
-        let id = kb.bind(ids.load(idx));
-        let negative = if signed_ids {
-            kb.bind(lt(id.clone(), lit_i32(0)))
-        } else {
-            kb.bind(lt(lit_i32(0), lit_i32(0)))
-        };
-        let safe_id = if signed_ids {
-            kb.bind(select(negative.clone(), lit_i32(0), id.clone()))
-        } else {
-            id.clone()
-        };
-        let id_u = kb.bind(convert(safe_id, ScalarType::U64));
-        let out_of_bounds = kb.bind(or(negative, ge(id_u, rows_u.clone())));
-        kb.if_then(out_of_bounds, |kb| {
-            let biased = kb.bind(add(rows_u, lit_u64(1)));
-            let high = kb.bind(mul(biased, lit_u64(4_294_967_296)));
-            let id_low = if signed_ids {
-                let id_wide = kb.bind(convert(id.clone(), ScalarType::I64));
-                let masked = kb.bind(bit_and(
-                    id_wide,
-                    convert(lit_u64(4_294_967_295), ScalarType::I64),
-                ));
-                kb.bind(convert(masked, ScalarType::U64))
-            } else {
-                kb.bind(convert(id, ScalarType::U64))
-            };
-            let packed = kb.bind(bit_or(high, id_low));
-            let fault_code = if signed_ids {
-                FAULT_FATAL_GATHER_SIGNED_BOUNDS
-            } else {
-                FAULT_FATAL_GATHER_BOUNDS
-            };
-            kb.fault(fault_code, Some(packed));
-        });
+        validate_id(kb, ids.load(idx), signed_ids, rows_u);
     });
 
     Ok(kernel.finish())
@@ -378,31 +345,16 @@ fn build_accumulate_stage(
         let row = kb.bind(div(element.clone(), cols_u.clone()));
         let col = kb.bind(rem(element.clone(), cols_u.clone()));
         let acc = kb.var(acc_scalar, lit_float(acc_scalar, 0.0));
-        kb.for_range(lit_u32(0), count, Size::lit(1), |kb, t| {
-            let t_u = kb.bind(convert(t, ScalarType::U64));
-            let id = kb.bind(ids.load(t_u.clone()));
-            let matches_row = if signed_ids {
-                // Guard signed conversion so a negative id cannot obscure phase 1's
-                // named bounds fault if an executor continues into phase 2.
-                let non_negative = kb.bind(ge(id.clone(), lit_i32(0)));
-                let safe_id = kb.bind(select(non_negative.clone(), id, lit_i32(0)));
-                let id_u = kb.bind(convert(safe_id, ScalarType::U64));
-                kb.bind(and(non_negative, eq(id_u, row.clone())))
+        scan_updates(kb, &ids, signed_ids, count, row, |kb, t| {
+            let src = kb.bind(add(mul(t, cols_u.clone()), col.clone()));
+            let loaded = kb.bind(updates.load(src));
+            let term = if acc_scalar == spec.elem {
+                loaded
             } else {
-                let id_u = kb.bind(convert(id, ScalarType::U64));
-                kb.bind(eq(id_u, row.clone()))
+                kb.bind(convert(loaded, acc_scalar))
             };
-            kb.if_then(matches_row, |kb| {
-                let src = kb.bind(add(mul(t_u, cols_u.clone()), col.clone()));
-                let loaded = kb.bind(updates.load(src));
-                let term = if acc_scalar == spec.elem {
-                    loaded
-                } else {
-                    kb.bind(convert(loaded, acc_scalar))
-                };
-                let next = kb.bind(add(acc.get(), term));
-                kb.assign(acc, next);
-            });
+            let next = kb.bind(add(acc.get(), term));
+            kb.assign(acc, next);
         });
         let final_val = if acc_scalar == spec.elem {
             acc.get()
@@ -413,6 +365,83 @@ fn build_accumulate_stage(
     });
 
     Ok(kernel.finish())
+}
+
+/// Widen only a nonnegative signed id. The predicate retains whether the original was negative.
+pub(crate) fn widen_id(
+    kb: &mut KernelBuilder,
+    id: radix_kir::Expr,
+    signed: bool,
+) -> (radix_kir::Expr, radix_kir::Expr) {
+    let negative = kb.bind(if signed {
+        lt(id.clone(), lit_i32(0))
+    } else {
+        lt(lit_i32(0), lit_i32(0))
+    });
+    let safe = if signed {
+        kb.bind(select(negative.clone(), lit_i32(0), id))
+    } else {
+        id
+    };
+    (kb.bind(convert(safe, ScalarType::U64)), negative)
+}
+
+pub(crate) fn validate_id(
+    kb: &mut KernelBuilder,
+    id: radix_kir::Expr,
+    signed: bool,
+    extent: radix_kir::Expr,
+) {
+    let id = kb.bind(id);
+    let (wide, negative) = widen_id(kb, id.clone(), signed);
+    let out_of_bounds = kb.bind(or(negative, ge(wide, extent.clone())));
+    kb.if_then(out_of_bounds, |kb| {
+        let biased = kb.bind(add(extent, lit_u64(1)));
+        let high = kb.bind(mul(biased, lit_u64(4_294_967_296)));
+        let low = if signed {
+            let wide = kb.bind(convert(id, ScalarType::I64));
+            let masked = kb.bind(bit_and(
+                wide,
+                convert(lit_u64(4_294_967_295), ScalarType::I64),
+            ));
+            kb.bind(convert(masked, ScalarType::U64))
+        } else {
+            kb.bind(convert(id, ScalarType::U64))
+        };
+        let packed = kb.bind(bit_or(high, low));
+        let code = if signed {
+            FAULT_FATAL_GATHER_SIGNED_BOUNDS
+        } else {
+            FAULT_FATAL_GATHER_BOUNDS
+        };
+        kb.fault(code, Some(packed));
+    });
+}
+
+/// Both scatter recipes scan the original ID lane order, with no atomics or reassociation.
+pub(crate) fn scan_updates(
+    kb: &mut KernelBuilder,
+    ids: &radix_kir::build::BufferRef,
+    signed: bool,
+    count: radix_kir::Expr,
+    row: radix_kir::Expr,
+    mut update: impl FnMut(&mut KernelBuilder, radix_kir::Expr),
+) {
+    kb.for_range(lit_u32(0), count, Size::lit(1), |kb, t| {
+        let t = kb.bind(convert(t, ScalarType::U64));
+        let id = kb.bind(ids.load(t.clone()));
+        // A target may launch the data stage before delivering the validation fault.
+        let matches_row = if signed {
+            let non_negative = kb.bind(ge(id.clone(), lit_i32(0)));
+            let safe_id = kb.bind(select(non_negative.clone(), id, lit_i32(0)));
+            let id_u = kb.bind(convert(safe_id, ScalarType::U64));
+            kb.bind(and(non_negative, eq(id_u, row.clone())))
+        } else {
+            let id_u = kb.bind(convert(id, ScalarType::U64));
+            kb.bind(eq(id_u, row.clone()))
+        };
+        kb.if_then(matches_row, |kb| update(kb, t));
+    });
 }
 
 fn size_references_extent(size: &Size, buffer: &str, axis: u8) -> bool {

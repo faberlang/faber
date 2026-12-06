@@ -93,6 +93,8 @@ pub enum CollectionKernelPlan {
     /// Accumulate update rows into a result by table-row id: IDs `[T]`, updates `[T, D]`, result
     /// `[V, D]`. The typed facts drive the two-stage scatter-add recipe; see [`ScatterAddPlan`].
     ScatterAdd(ScatterAddPlan),
+    /// Gather or deterministic scatter along a static axis.
+    Indexed(super::IndexedPlan),
     /// Normalize by root mean square and multiply by gamma; see [`RmsNormalizationPlan`].
     RmsNormalization(RmsNormalizationPlan),
     /// Rotary position embedding with an explicit angle-table operand; see [`RopePlan`].

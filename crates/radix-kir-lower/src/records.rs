@@ -23,7 +23,7 @@ use radix_mir::{
 };
 
 /// The KIR scalar for a MIR scalar layout, or the reason there is none.
-fn scalar(layout: MirScalarLayout) -> Result<ScalarType, &'static str> {
+pub(crate) fn scalar(layout: MirScalarLayout) -> Result<ScalarType, &'static str> {
     match layout {
         MirScalarLayout::F32 => Ok(ScalarType::F32),
         MirScalarLayout::F16 => Ok(ScalarType::F16),

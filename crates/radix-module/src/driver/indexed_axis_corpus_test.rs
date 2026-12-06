@@ -200,3 +200,74 @@ fn axis_one_corpus_cases_execute_on_clif() {
         }
     }
 }
+
+#[test]
+fn axis_one_device_corpus_builds_primal_and_vjp_recipes() {
+    use radix_kir_lower::device_program::{
+        DeviceProgramBuildOptions, DeviceProgramLifetime, build_device_program_with_emissions,
+    };
+    use radix_kir_lower::kernel_plan::{CollectionKernelPlan, IndexedMode, ScatterPolicy};
+
+    let session = crate::driver::Session::new(
+        crate::driver::Config::default()
+            .with_target(crate::codegen::Target::MirClif)
+            .with_resolved_locale_pack(en_locale_pack()),
+    );
+    let case = include_str!("../../../../corpus/behavior/indexed-tensor/device-axis-one-clif/main.fab");
+    let mut analysis = analyze_source(&session, "device_axis_one.fab", case_body(case), AnalyzeRequest::default())
+        .unwrap_or_else(|diagnostics| panic!("indexed device case: {diagnostics:?}"));
+    super::prepare_mir_lowering_interner(&mut analysis);
+    let lowered = super::lower_mir_with_context_for_target(&mut analysis, false, DeviceMode::default())
+        .unwrap_or_else(|error| panic!("indexed device MIR: {}", error.message));
+    let (program, _, emissions) = build_device_program_with_emissions(
+        &lowered.validated,
+        &lowered.interner,
+        &lowered.companions,
+        None,
+        DeviceProgramLifetime::SingleRun,
+        &lowered.device_function_metadata,
+        &DeviceProgramBuildOptions { split_recipes: true, ..Default::default() },
+        None,
+    )
+    .unwrap_or_else(|error| panic!("indexed device program: {error:?}"));
+    let mut gather = false;
+    let mut overwrite = false;
+    let mut product = false;
+    let mut vjp_sum = false;
+    for (unit, emission) in program.kernels.iter().zip(emissions) {
+        if let CollectionKernelPlan::Indexed(plan) = &unit.plan {
+            assert_eq!(plan.axis, 1);
+            match plan.mode {
+                IndexedMode::Gather => gather = true,
+                IndexedMode::Scatter { policy: ScatterPolicy::Overwrite, .. } => overwrite = true,
+                IndexedMode::Scatter { policy: ScatterPolicy::Sum, .. } => vjp_sum = true,
+                IndexedMode::Scatter { policy: ScatterPolicy::Product, .. } => product = true,
+                ref other => panic!("unexpected mode: {other:?}"),
+            }
+            let elems = unit
+                .resources
+                .iter()
+                .map(|resource| {
+                    let binding = resource.binding.binding;
+                    (binding, if binding == 1 { plan.ids } else { plan.elem })
+                })
+                .collect();
+            let target = radix_kir::Target::cranelift();
+            let programs = radix_kir_lower::indexed::lower_kernel(
+                &unit.entry,
+                plan,
+                &emission,
+                &elems,
+                &target,
+                radix_kir::KernelTier::Default,
+                radix_kir::Determinism::Deterministic,
+            )
+            .unwrap_or_else(|error| panic!("{}: {error:?}", unit.entry));
+            radix_kir::validate(&programs[0], &target).expect("source case emits valid KIR");
+        }
+    }
+    assert!(
+        gather && overwrite && product && vjp_sum,
+        "missing indexed recipes: {gather} {overwrite} {product} {vjp_sum}"
+    );
+}

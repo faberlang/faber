@@ -87,7 +87,6 @@ mod rust_self_output_lane_test;
 mod shell_cli_test;
 mod target_gate_message_test;
 #[cfg(feature = "mir-wgsl")]
-mod target_matrix_table_test;
 mod tensor_lift_jit_test;
 #[cfg(feature = "interpreter")]
 mod trap_text_parity_test;

@@ -1755,7 +1755,7 @@ impl<'a> KernelBuilder<'a> {
             && !computed_resident
             && let Ok(plan) = if group_region { Ok(None) } else { kernel_plan_for_function(function, signature, self.validation) }
             && (options.shared_input_gemv || !matches!(plan, Some(CollectionKernelPlan::SharedInputGemv(_))))
-            && !matches!(plan, Some(CollectionKernelPlan::Permute(_)))
+            && !matches!(plan, Some(CollectionKernelPlan::Permute(_) | CollectionKernelPlan::Indexed(_)))
             // A scalar reduction recipe only emits its result, not stores to caller buffers.
             // Let decomposition give those stores their own kernels rather than dropping them.
             && !(matches!(plan, Some(CollectionKernelPlan::TreeReduction(_) | CollectionKernelPlan::DistributedSum(_)))
@@ -2014,8 +2014,10 @@ impl<'a> KernelBuilder<'a> {
         // transpose slice needs the recipe contract: whole-function ABI synthesis rejects
         // recipe-bearing void bodies; fused tails use the same contract. Other forms retain
         // their existing ABI selection.
+        let indexed = transformer_recipe_op(synthetic).is_some_and(crate::indexed::is_indexed_op);
         let explicit_signature = subchain
             .output_param
+            .filter(|_| !indexed)
             .map(|output_param| {
                 if let Some(
                     contract @ (radix_mir::abi::CollectionOpContract::Transpose { .. }

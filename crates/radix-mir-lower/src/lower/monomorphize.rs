@@ -2855,6 +2855,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                     super::MirTensorPolicyOp::RopeLayout => "rope layout",
                     super::MirTensorPolicyOp::SoftmaxMask => "softmax mask",
                     super::MirTensorPolicyOp::AttentionMask => "attention mask",
+                    super::MirTensorPolicyOp::Scatter => "scatter",
                 };
                 self.lowerer.errors.push(MirError::not_yet(
                     site.span,
@@ -2866,15 +2867,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 return false;
             };
             let word = self.lowerer.interner.resolve(policy_sym);
-            let target_op = match super::tensor_edge::resolve_deferred_tensor_policy_op(site.op, word, site.span) {
-                Ok(op) => op,
-                Err(error) => {
-                    self.lowerer.errors.push(error);
-                    return false;
-                }
-            };
             if let Err(error) =
-                super::tensor_edge::apply_deferred_tensor_policy(function, site.destination, site.op, target_op, span)
+                super::tensor_edge::specialize_deferred_tensor_policy(function, site.destination, site.op, word, span)
             {
                 self.lowerer.errors.push(error);
                 return false;
@@ -2903,6 +2897,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                     super::MirTensorPolicyOp::RopeLayout => "rope layout",
                     super::MirTensorPolicyOp::SoftmaxMask => "softmax mask",
                     super::MirTensorPolicyOp::AttentionMask => "attention mask",
+                    super::MirTensorPolicyOp::Scatter => "scatter",
                 };
                 self.lowerer.errors.push(MirError::not_yet(
                     site.span,
@@ -2914,15 +2909,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 return false;
             };
             let word = self.lowerer.interner.resolve(policy_sym);
-            let target_op = match super::tensor_edge::resolve_deferred_tensor_policy_op(site.op, word, site.span) {
-                Ok(op) => op,
-                Err(error) => {
-                    self.lowerer.errors.push(error);
-                    return false;
-                }
-            };
             if let Err(error) =
-                super::tensor_edge::apply_deferred_tensor_policy(function, site.destination, site.op, target_op, span)
+                super::tensor_edge::specialize_deferred_tensor_policy(function, site.destination, site.op, word, span)
             {
                 self.lowerer.errors.push(error);
                 return false;

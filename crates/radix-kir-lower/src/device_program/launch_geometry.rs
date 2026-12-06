@@ -1522,6 +1522,7 @@ fn plan_name(plan: &CollectionKernelPlan) -> &'static str {
         CollectionKernelPlan::LayerNormalization(_) => "LayerNormalization",
         CollectionKernelPlan::Gather(_) => "Gather",
         CollectionKernelPlan::ScatterAdd(_) => "ScatterAdd",
+        CollectionKernelPlan::Indexed(_) => "Indexed",
         CollectionKernelPlan::RmsNormalization(_) => "RmsNormalization",
         CollectionKernelPlan::Rope(_) => "Rope",
         CollectionKernelPlan::CausalMaskedSoftmax(_) => "CausalMaskedSoftmax",

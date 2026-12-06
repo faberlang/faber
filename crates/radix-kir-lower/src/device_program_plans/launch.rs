@@ -100,6 +100,8 @@ pub enum RecipeKind {
     GridReduce,
     /// Table-row scatter-add: ID-bounds validation then ordered accumulation.
     ScatterAdd,
+    /// Indexed gather or scatter with independent ID validation.
+    Indexed,
     /// Ordered three-stage prefix collective.
     Scan,
 }
@@ -131,6 +133,7 @@ impl RecipeKind {
             CollectionKernelPlan::Gather(_) => Self::Gather,
             // The scatter-add recipe states its own two-stage launch.
             CollectionKernelPlan::ScatterAdd(_) => Self::ScatterAdd,
+            CollectionKernelPlan::Indexed(_) => Self::Indexed,
             CollectionKernelPlan::RmsNormalization(_) => Self::RmsNormalization,
             CollectionKernelPlan::Rope(_) => Self::Rope,
             CollectionKernelPlan::CausalMaskedSoftmax(_) => Self::CausalMaskedSoftmax,
@@ -1748,6 +1751,7 @@ fn bind_dimensions(plan: &CollectionKernelPlan, output_extent: u64) -> (Vec<u64>
         | CollectionKernelPlan::Scan { .. }
         // Scatter-add writes the flat result extent.
         | CollectionKernelPlan::DistributedSum(_)
+        | CollectionKernelPlan::Indexed(_)
         | CollectionKernelPlan::ScatterAdd(_) => (vec![output_extent.max(1)], BindLayout::Flat),
     }
 }
@@ -2119,6 +2123,7 @@ pub(super) fn plan_shared_memory_bytes(plan: &CollectionKernelPlan) -> u64 {
         // The inference recipes are likewise row-wise serial passes
         // with no shared-memory layout.
         | CollectionKernelPlan::Gather(_)
+        | CollectionKernelPlan::Indexed(_)
         | CollectionKernelPlan::ScatterAdd(_)
         | CollectionKernelPlan::RmsNormalization(_)
         | CollectionKernelPlan::Rope(_)

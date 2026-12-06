@@ -258,4 +258,24 @@ pub fn build(
     Ok(vec![program.build()])
 }
 
+/// Copy one indexed cell only after checking its ID, even if a device has
+/// queued this stage before delivering the independent validation stage's fault.
+pub(crate) fn copy_indexed(
+    kernel: &mut KernelBuilder,
+    id: radix_kir::Expr,
+    signed: bool,
+    extent: radix_kir::Expr,
+    copy: impl FnOnce(&mut KernelBuilder, radix_kir::Expr),
+) {
+    let id = kernel.bind(id);
+    let (wide, negative) = crate::scatter_add::widen_id(kernel, id, signed);
+    kernel.if_then(
+        and(
+            radix_kir::build::expr::not(negative),
+            lt(wide.clone(), extent),
+        ),
+        |kb| copy(kb, wide),
+    );
+}
+
 

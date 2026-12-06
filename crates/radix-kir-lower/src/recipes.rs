@@ -27,6 +27,8 @@ pub enum Recipe {
     /// Table-row scatter-add ([`ScatterAddSpec`](crate::scatter_add::ScatterAddSpec)):
     /// independent ID-bounds validation followed by ordered accumulation.
     ScatterAdd,
+    /// Indexed gather and deterministic scatter at a static axis.
+    Indexed,
     /// Isolated cross-entropy ([`CruxRowsSpec`](crate::crux_rows::CruxRowsSpec)).
     CruxRows,
     /// Direct and shared-input GEMV ([`GemvSpec`](crate::gemv::GemvSpec)).
@@ -70,6 +72,7 @@ pub fn recipe_of_plan(plan: &CollectionKernelPlan) -> Result<Recipe, LowerError>
         CollectionKernelPlan::Rope(_) => Recipe::Rope,
         CollectionKernelPlan::Gather(_) => Recipe::Gather,
         CollectionKernelPlan::ScatterAdd(_) => Recipe::ScatterAdd,
+        CollectionKernelPlan::Indexed(_) => Recipe::Indexed,
         CollectionKernelPlan::CruxEntropia(_) => Recipe::CruxRows,
         CollectionKernelPlan::SharedInputGemv(_) => Recipe::Gemv,
         CollectionKernelPlan::TiledMatMul(mm) if crate::gemv_recipe::admit_plan(mm).is_ok() => {
@@ -119,6 +122,7 @@ pub fn recipe_name(plan: &CollectionKernelPlan) -> &'static str {
         CollectionKernelPlan::QuantizedMatMul(_) => "quantized matmul",
         CollectionKernelPlan::GroupedMatMul(_) => "grouped matmul",
         CollectionKernelPlan::ScatterAdd(_) => "scatter add",
+        CollectionKernelPlan::Indexed(_) => "indexed gather or scatter",
         CollectionKernelPlan::BatchedAttention(_) => "batched attention",
         CollectionKernelPlan::SsmConv1d(_) => "ssm conv1d",
         CollectionKernelPlan::SsmScan(_) => "ssm scan",

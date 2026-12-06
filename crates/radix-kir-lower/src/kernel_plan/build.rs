@@ -646,6 +646,16 @@ impl CollectionKernelPlan {
             MirCollectionOp::TensorRope | MirCollectionOp::TensorRopeHalf => {
                 rope_plan(signature, function, validation, op)
             }
+            MirCollectionOp::TensorIndexedGather | MirCollectionOp::TensorIndexedScatter => {
+                let (call, _) =
+                    crate::device_program_plans::first_collection_call(function, |candidate| {
+                        candidate == op
+                    })?;
+                super::IndexedCall::read(call)?
+                    .plan(function, call.return_ty, validation)
+                    .filter(|plan| plan.matches_signature(signature))
+                    .map(CollectionKernelPlan::Indexed)
+            }
             MirCollectionOp::TensorScatterAdd => {
                 // The scatter-add recipe resolves the ID carrier, the update and
                 // result extents, and the paired-shape laws from typed facts; the
@@ -842,6 +852,13 @@ impl CollectionKernelPlan {
             // These plans retain extent floors, not all source operands. Validation
             // cannot repeat the axis, epsilon, affine, or table-compatibility checks.
             CollectionKernelPlan::Gather(plan) => validate_gather_plan(plan),
+            CollectionKernelPlan::Indexed(plan) => {
+                if plan.valid() {
+                    Ok(())
+                } else {
+                    Err(PlanValidationError::IndexedInvalid)
+                }
+            }
             // Scatter-add retains its extent pairings and carriers only: the operand resources are
             // checked during construction and re-derived by recipe admission.
             CollectionKernelPlan::ScatterAdd(plan) => {

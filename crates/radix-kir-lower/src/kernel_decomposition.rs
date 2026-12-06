@@ -1005,6 +1005,7 @@ pub fn decompose_kernel_function_split(
                     || !current_lineage.is_empty()
                     || row_stages_prefix
                     || scatter_stages_prefix
+                    || (crate::indexed::is_indexed_op(op) && group_computes(&current))
                     || (split_recipes
                         && group_computes(&current)
                         && matches!(
@@ -1064,6 +1065,8 @@ pub fn decompose_kernel_function_split(
                 Some(crate::device_program_plans::RecipeStatement::Permute(_))
             )
         });
+        let isolated_group =
+            permute_group || group_recipe(&current).is_some_and(crate::indexed::is_indexed_op);
         let forwards_current = if let MirStatementKind::Assign { place, value } = &statement.kind {
             let source = match &value.kind {
                 MirValueKind::Operand(MirOperand::Place(source))
@@ -1085,14 +1088,9 @@ pub fn decompose_kernel_function_split(
             false
         };
         if current_has_recipe
-            && (!is_plain_move(statement) || (permute_group && !forwards_current))
+            && (!is_plain_move(statement) || (isolated_group && !forwards_current))
             && ((split_recipes && group_recipe(&current).is_some_and(is_splittable_recipe))
-                || current.iter().any(|&at| {
-                    matches!(
-                        crate::device_program_plans::recipe_statement(&block.statements[at]),
-                        Some(crate::device_program_plans::RecipeStatement::Permute(_))
-                    )
-                }))
+                || isolated_group)
         {
             close_current(
                 &mut slices,

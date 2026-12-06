@@ -851,7 +851,48 @@ fn unrelated_array_param_still_fails_target_entry_gate() {
 }
 
 #[test]
-fn indexed_recipe_ops_remain_device_unsafe() {
+fn scatter_add_recipe_passes_device_entry_gate() {
+    for width in [NumericWidth::U32, NumericWidth::I32] {
+        let mut types = TypeTable::new();
+        let mut function = gi3_gather_kernel_function(&mut types, 0);
+        // Reuse the table as the result shape and the gathered rows as updates.
+        let result_ty = function.params[0].ty;
+        let updates_ty = function.locals[2].ty;
+        let id_element = types.sized_numeric(Primitive::Int, width);
+        let extent = types.intern_index(IndexExpr::Literal(9));
+        let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
+        let ids_ty = MirType::semantic(types.intern(Type::Tensor(id_element, shape)));
+        function.params[0].ty = updates_ty;
+        function.locals[0].ty = updates_ty;
+        function.params[1].ty = ids_ty;
+        function.locals[1].ty = ids_ty;
+        function.locals[2].ty = result_ty;
+        function.return_ty = result_ty;
+        let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
+        else {
+            unreachable!()
+        };
+        call.intrinsic = MirIntrinsic::Collection(MirCollectionOp::TensorScatterAdd);
+        call.args.swap(0, 1);
+        call.return_ty = result_ty;
+        let validated = ValidatedMir::new(
+            crate::MirProgram {
+                functions: vec![function],
+            },
+            MirValidationContext::new(&types),
+        )
+        .unwrap();
+        let device = kernel_device_context();
+        let verdict = classify_device_safe_for_target_entry(&validated, &device);
+        assert!(
+            verdict.is_capable(),
+            "scatter-add {width:?} must pass the device gate: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn indexed_recipe_ops_are_device_safe() {
     for op in [
         MirCollectionOp::TensorIndexedGather,
         MirCollectionOp::TensorIndexedScatter,
@@ -881,6 +922,6 @@ fn indexed_recipe_ops_remain_device_unsafe() {
         };
         assert!(crate::collection_recipe_ops::is_recipe_op(op));
         assert!(crate::collection_recipe_ops::is_transformer_recipe_op(op));
-        assert!(!classify_device_safe_for_target_entry(&validated, &device).is_capable());
+        assert!(classify_device_safe_for_target_entry(&validated, &device).is_capable());
     }
 }

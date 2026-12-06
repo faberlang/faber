@@ -1751,6 +1751,9 @@ fn is_admitted_recipe_intrinsic(intrinsic: &MirIntrinsic) -> bool {
                 | MirCollectionOp::TensorRope
                 | MirCollectionOp::TensorRopeHalf
                 | MirCollectionOp::TensorGather
+                | MirCollectionOp::TensorIndexedGather
+                | MirCollectionOp::TensorIndexedScatter
+                | MirCollectionOp::TensorScatterAdd
                 | MirCollectionOp::TensorCausalMaskedSoftmax
                 | MirCollectionOp::TensorAdd
                 | MirCollectionOp::TensorSub

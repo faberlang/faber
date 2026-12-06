@@ -88,7 +88,7 @@ fn find_collection_call<'a, T>(
 /// `None` means no matching statement; a matched call can itself have no destination. Scanning
 /// uses block/statement vector order and does not filter dead results or inspect terminators.
 /// Callers must already know the relevant recipe is unique and its operands are well formed.
-pub(super) fn first_collection_call(
+pub(crate) fn first_collection_call(
     function: &MirFunction,
     pred: impl Fn(MirCollectionOp) -> bool,
 ) -> Option<(&MirRuntimeCall, Option<&radix_mir::MirPlace>)> {
@@ -944,6 +944,9 @@ pub fn transformer_shape_signature(
     op: MirCollectionOp,
     validation: &MirValidationContext<'_>,
 ) -> Result<MirKernelSignature, PlanMappingError> {
+    if crate::indexed::is_indexed_op(op) {
+        return indexed_signature(function, op, validation, None);
+    }
     // Scatter-add is the one transformer-shaped recipe with two read operands:
     // its ids input, updates extra input and result output are all resolved
     // from the call's own typed shapes.
@@ -1181,6 +1184,94 @@ fn runtime_capable_dim_product(
         }
         Err(message) => Err(PlanMappingError::mapping(message)),
     }
+}
+
+/// Bind the explicit operands in contract order; the result has its own write binding.
+fn indexed_signature(
+    function: &MirFunction,
+    op: MirCollectionOp,
+    validation: &MirValidationContext<'_>,
+    emission_outputs: Option<&[MirLocalId]>,
+) -> Result<MirKernelSignature, PlanMappingError> {
+    use crate::kernel_plan::IndexedCall;
+    let bad_call = || PlanMappingError::mapping("invalid indexed gather or scatter operands");
+    let (call, _) = first_collection_call(function, |found| found == op).ok_or_else(bad_call)?;
+    let indexed = IndexedCall::read(call).ok_or_else(bad_call)?;
+    indexed
+        .plan(function, call.return_ty, validation)
+        .ok_or_else(bad_call)?;
+    let describe = |ty| {
+        use radix_mir::tensor_type::{
+            NON_LITERAL_DIM_MESSAGE, dims_product_allow_empty, tensor_dims,
+        };
+        let dims = tensor_dims(ty, validation).map_err(PlanMappingError::mapping)?;
+        let count = match dims_product_allow_empty(&dims) {
+            Ok(n) => n,
+            Err(NON_LITERAL_DIM_MESSAGE) => radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT,
+            Err(message) => return Err(PlanMappingError::mapping(message)),
+        };
+        Ok((tensor_element_ty(ty, validation)?, dims, count))
+    };
+    let mut resources = Vec::new();
+    let mut extents = Vec::new();
+    for (binding, operand) in indexed.operands().enumerate() {
+        let MirOperand::Place(place) = operand else {
+            return Err(bad_call());
+        };
+        let MirPlaceBase::Local(local) = place.base else {
+            return Err(bad_call());
+        };
+        if !place.projections.is_empty() {
+            return Err(bad_call());
+        }
+        let (elem, dims, count) = describe(function_local_ty(function, local)?)?;
+        let binding = binding as u32;
+        if binding < 2 {
+            extents.push((binding, dims));
+        }
+        resources.push(storage_input_with_local(binding, elem, count, local));
+    }
+    let (elem, _, count) = describe(call.return_ty)?;
+    let mut output = storage_output(resources.len() as u32, elem, count);
+    output.source_local = recipe_destination_local_for(function, op);
+    if let Some(outputs) = emission_outputs
+        && (outputs.len() > 1
+            || outputs
+                .first()
+                .is_some_and(|local| Some(*local) != output.source_local))
+    {
+        return Err(PlanMappingError::mapping(
+            "indexed recipe must expose exactly its own result",
+        ));
+    }
+    let mut resources = resources.into_iter();
+    let mut signature = MirKernelSignature {
+        function: function.id,
+        input: resources.next().ok_or_else(bad_call)?,
+        extra_inputs: resources.collect(),
+        output,
+        extra_outputs: Vec::new(),
+        accumulation_buffers: Vec::new(),
+        builtin_inputs: Vec::new(),
+        called_builtins: Vec::new(),
+        workgroup: MirWorkgroupSize { x: 1, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize {
+            x: count,
+            y: 1,
+            z: 1,
+        },
+    };
+    if emission_outputs.is_some() {
+        for (binding, dims) in extents {
+            radix_mir::abi::append_tensor_axis_extent_resources(
+                &mut signature,
+                &dims,
+                binding,
+                validation,
+            )?;
+        }
+    }
+    Ok(signature)
 }
 
 /// Build the recipe-only signature of an isolated scatter-add slice.
@@ -1961,6 +2052,9 @@ pub fn transformer_subchain_signature_for_emission_with_source(
     outputs: &[MirLocalId],
     source: Option<&MirFunction>,
 ) -> Result<MirKernelSignature, PlanMappingError> {
+    if crate::indexed::is_indexed_op(op) {
+        return indexed_signature(function, op, validation, Some(outputs));
+    }
     let mut signature = transformer_shape_signature(function, op, validation)?;
     let mut bound: Vec<MirLocalId> = Vec::new();
     if let Some(operand) = transformer_operand_local(function, op) {

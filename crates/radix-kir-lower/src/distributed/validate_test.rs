@@ -1082,7 +1082,7 @@ fn collection_kernel_plan_carries_no_communication_variant() {
             // surface) — still no communication variant.
             CollectionKernelPlan::Gather(_) => true,
             // Scatter-add is an in-kernel row recipe plan too.
-            CollectionKernelPlan::ScatterAdd(_) => true,
+            CollectionKernelPlan::ScatterAdd(_) | CollectionKernelPlan::Indexed(_) => true,
             CollectionKernelPlan::RmsNormalization(_) => true,
             CollectionKernelPlan::Rope(_) => true,
             CollectionKernelPlan::CausalMaskedSoftmax(_) => true,

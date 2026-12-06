@@ -895,6 +895,12 @@ impl FunctionBuilder<'_> {
             ));
         }
 
+        // Plain device kernels can emit the explicit indexed contract without
+        // opting into AIR/reverse AD. Host forward scatter still uses the AIR bridge.
+        if self.device.role.is_some() && receiver_entry.is_some_and(|entry| entry.faber_name == "scatter") {
+            return self.lower_device_scatter(receiver, generic_args, args, expr);
+        }
+
         let Some(mut op) = self.collection_method_op(receiver, method, args, expr.id, expr.span) else {
             self.errors
                 .push(MirError::not_yet(expr.span, "method call before runtime/provider MIR lowering"));
@@ -1793,6 +1799,86 @@ impl FunctionBuilder<'_> {
         Some(result)
     }
 
+    /// A checked scatter call spells the axis first; MIR carries it after the
+    /// destination, IDs and updates, followed by the concrete policy.
+    fn lower_device_scatter(
+        &mut self,
+        receiver: &HirExpression,
+        generic_args: &[TypeId],
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let [axis, ids, updates] = args else {
+            return None;
+        };
+        let axis = match &axis.expr.kind {
+            HirExpressionKind::Literal(HirLiteral::Int(axis)) => i64::try_from(*axis).ok(),
+            _ => None,
+        };
+        let Some(axis) = axis else {
+            self.errors.push(MirError::validation(
+                expr.span,
+                "scatter axis must be a nonnegative int constant",
+            ));
+            return None;
+        };
+        let word = match generic_args {
+            [] => Some("overwrite"),
+            [arg] => self.context.interner.and_then(|interner| {
+                let Type::Param(symbol) = self.types.get(*arg) else {
+                    return None;
+                };
+                radix_types::parse_explicit_policy(interner.resolve(*symbol))
+            }),
+            _ => None,
+        };
+        let (policy, forwarded) = match word {
+            Some("overwrite") if generic_args.is_empty() => (0, None),
+            Some(word) => match scatter_policy_code(word) {
+                Some(code) => (code, None),
+                None => {
+                    let Some(symbol) = self
+                        .context
+                        .interner
+                        .and_then(|interner| interner.lookup(word))
+                    else {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "device scatter requires a resolved policy"));
+                        return None;
+                    };
+                    // The semantic checker has already verified this is a policy
+                    // parameter whose domain is a subset of scatter's policies.
+                    (0, Some(symbol))
+                }
+            },
+            None => {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "device scatter requires a resolved policy"));
+                return None;
+            }
+        };
+        let ty = self.expr_ty(expr)?;
+        let dst = self.lower_expr_value(receiver)?;
+        let ids = self.lower_expr_value(&ids.expr)?;
+        let updates = self.lower_expr_value(&updates.expr)?;
+        let result = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::TensorIndexedScatter),
+            vec![
+                dst,
+                ids,
+                updates,
+                MirOperand::Constant(MirConstant::Int(axis)),
+                MirOperand::Constant(MirConstant::Int(policy)),
+            ],
+            ty,
+            expr.span,
+        );
+        if let Some(param) = forwarded {
+            self.record_deferred_tensor_policy(&result, super::MirTensorPolicyOp::Scatter, param, expr.span)?;
+        }
+        Some(result)
+    }
+
     /// Resolve the layout policy for `.rope<size D[, via Layout]>`, allowing a
     /// forwarded enclosing `via Layout` parameter inside a generic template to
     /// defer collection-op dispatch until monomorphization or package instantiation.
@@ -2456,3 +2542,15 @@ mod extremum_width_test;
 #[cfg(test)]
 #[path = "runtime/imaginary_postfix_test.rs"]
 mod imaginary_postfix_test;
+
+/// MIR policy codes shared by direct and specialized device scatter calls.
+pub(super) fn scatter_policy_code(word: &str) -> Option<i64> {
+    use radix_lexer::KeywordId;
+    match KeywordId::from_canonical_key(word)? {
+        KeywordId::Summa => Some(1),
+        KeywordId::Factum => Some(2),
+        KeywordId::Maxima => Some(3),
+        KeywordId::Minima => Some(4),
+        _ => None,
+    }
+}

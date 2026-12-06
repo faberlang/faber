@@ -2287,15 +2287,8 @@ impl PackageInstantiate<'_> {
                 return false;
             };
             let word = self.interner.resolve(policy_sym);
-            let target_op = match super::tensor_edge::resolve_deferred_tensor_policy_op(site.op, word, span) {
-                Ok(op) => op,
-                Err(error) => {
-                    self.errors.push(error);
-                    return false;
-                }
-            };
             if let Err(error) =
-                super::tensor_edge::apply_deferred_tensor_policy(function, site.destination, site.op, target_op, span)
+                super::tensor_edge::specialize_deferred_tensor_policy(function, site.destination, site.op, word, span)
             {
                 self.errors.push(error);
                 return false;
@@ -2327,6 +2320,7 @@ impl PackageInstantiate<'_> {
                     MirTensorPolicyOp::RopeLayout => "rope layout",
                     MirTensorPolicyOp::SoftmaxMask => "softmax mask",
                     MirTensorPolicyOp::AttentionMask => "attention mask",
+                    MirTensorPolicyOp::Scatter => "scatter",
                 };
                 self.errors.push(MirError::not_yet(
                     span,
@@ -2335,15 +2329,8 @@ impl PackageInstantiate<'_> {
                 return false;
             };
             let word = self.interner.resolve(policy_sym);
-            let target_op = match super::tensor_edge::resolve_deferred_tensor_policy_op(site.op, word, span) {
-                Ok(op) => op,
-                Err(error) => {
-                    self.errors.push(error);
-                    return false;
-                }
-            };
             if let Err(error) =
-                super::tensor_edge::apply_deferred_tensor_policy(function, site.destination, site.op, target_op, span)
+                super::tensor_edge::specialize_deferred_tensor_policy(function, site.destination, site.op, word, span)
             {
                 self.errors.push(error);
                 return false;
