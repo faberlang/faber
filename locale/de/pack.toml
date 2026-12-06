@@ -8082,7 +8082,7 @@ help = "schreibe `i32` (oder eine andere explizite Ganzzahlbreite)"
 
 [diagnostics.W0064]
 message = "diese E/A-Form ist veraltet"
-help = "Verwende `{replacement}` aus `norma:console`; `console.out` fügt keinen Zeilenumbruch hinzu, `console.print` schon."
+help = "Importiere den Konsolen-Namensraum (`{importa} {ex} \"norma:console\"`) und verwende dann `{replacement}` oder `{each}` je Argument, wenn das Schlüsselwort sie einzeln schreibt"
 
 [diagnostics.W0065]
 message = "bevorzuge `≡`, wenn beide Operandentypen bereits übereinstimmen"

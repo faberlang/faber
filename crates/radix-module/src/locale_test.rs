@@ -72,26 +72,35 @@ fn installed_packs_render_io_deprecation_replacements() {
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_pack(locale);
         assert_diagnostic_template(&pack, DiagnosticId::IoFormDeprecated);
-        let diagnostic = diagnostic_with_id(DiagnosticId::IoFormDeprecated, vec![]);
-        let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
-        // Each named form must write or read on its own; `console.out` alone is
-        // a sink value, so the help must not offer it (#8596).
-        for replacement in [
-            "console.print(\"…\")",
-            "console.warn_line(\"…\")",
-            "console.read_line()",
-            "norma:console",
-        ] {
-            assert!(
-                rendered.help.as_deref().unwrap().contains(replacement),
-                "{locale}: {rendered:?}"
-            );
-        }
-        assert!(
-            !rendered.help.as_deref().unwrap().contains("`console.out`"),
-            "{locale}: {rendered:?}"
+        let import = format!(
+            "`{} {} \"norma:console\"`",
+            pack.template_placeholder_spelling("importa").unwrap(),
+            pack.template_placeholder_spelling("ex").unwrap(),
         );
-        assert!(!rendered.message.contains("locale pack missing row"), "{locale}: {rendered:?}");
+        for (replacement, each) in [
+            ("console.out ⇇ \"§ §\\n\"(…, …)", "console.out ⇇ \"§\\n\"(…)"),
+            ("console.out ⇇ \"§\"(…)", "console.out ⇇ \"§\"(…)"),
+            ("console.err ⇇ \"§\\n\"(…)", "console.err ⇇ \"§\\n\"(…)"),
+            ("console.err ⇇ \"§ §\\n\"(…, …)", "console.err ⇇ \"§\\n\"(…)"),
+            ("console.read_line()", "console.read_line()"),
+        ] {
+            let diagnostic = diagnostic_with_id(
+                DiagnosticId::IoFormDeprecated,
+                vec![
+                    DiagnosticArg::new("replacement", replacement),
+                    DiagnosticArg::new("each", each),
+                ],
+            );
+            let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
+            let help = rendered.help.as_deref().unwrap();
+            assert!(help.contains(&format!("`{replacement}`")), "{locale}: {rendered:?}");
+            // The per-argument form is rendered too, so a user whose statement the
+            // keyword writes one call per argument keeps those bytes.
+            assert!(help.contains(&format!("`{each}`")), "{locale}: {rendered:?}");
+            assert!(help.contains(&import), "{locale}: {rendered:?}");
+            assert!(!help.contains("`console.out`"), "{locale}: {rendered:?}");
+            assert!(!rendered.message.contains("locale pack missing row"), "{locale}: {rendered:?}");
+        }
     }
 }
 

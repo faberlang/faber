@@ -7900,7 +7900,7 @@ help = "viết `i32` (hoặc một độ rộng số nguyên tường minh khác
 
 [diagnostics.W0064]
 message = "dạng vào/ra này đã lỗi thời"
-help = "Dùng `{replacement}` từ `norma:console`; `console.out` không thêm dòng mới, còn `console.print` có."
+help = "Nhập không gian tên console (`{importa} {ex} \"norma:console\"`), rồi dùng `{replacement}`, hoặc `{each}` mỗi lần cho một đối số khi từ khóa viết chúng riêng"
 
 [diagnostics.W0065]
 message = "nên dùng `≡` khi kiểu của cả hai toán hạng đã khớp nhau"

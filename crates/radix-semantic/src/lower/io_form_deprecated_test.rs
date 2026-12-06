@@ -62,19 +62,73 @@ fn shadowed_read_heads_lower_to_bindings() {
 }
 
 #[test]
-fn io_form_deprecated_warning_identity_and_replacement() {
-    for (statement, replacement) in [
-        ("nota 1, 2", "console.print(\"§ §\"(…, …))"),
-        ("nota \"hello\"", "console.print(…)"),
-        ("scribe \"hello\"", "console.out ⇇ …"),
-        ("mone \"hello\"", "console.warn_line(…)"),
-        ("vide 1, 2", "console.warn_line(\"§ §\"(…, …))"),
-        ("nota 1, 2, 3", "console.print(\"§ § §\"(…, …, …))"),
-        ("scribe 1, 2", "console.out ⇇ \"§ §\"(…, …)"),
-        ("scribe 1", "console.out ⇇ \"§\"(…)"),
-        ("mone 1", "console.warn_line(\"§\"(…))"),
-        ("vide 1", "console.warn_line(\"§\"(…))"),
-        ("sit _ x ← lege lineam", "console.read_line()"),
+fn deprecated_io_rewrite_warning_identity_and_replacement() {
+    for (statement, replacement, each) in [
+        (
+            "nota \"literal §\", 42",
+            "console.out ⇇ \"§ §\\n\"(…, …)",
+            Some("console.out ⇇ \"§\\n\"(…)"),
+        ),
+        (
+            "mone 1, 2",
+            "console.err ⇇ \"§ §\\n\"(…, …)",
+            Some("console.err ⇇ \"§\\n\"(…)"),
+        ),
+        (
+            "nota 1, 2",
+            "console.out ⇇ \"§ §\\n\"(…, …)",
+            Some("console.out ⇇ \"§\\n\"(…)"),
+        ),
+        (
+            "nota \"hello\"",
+            "console.out ⇇ \"§\\n\"(…)",
+            Some("console.out ⇇ \"§\\n\"(…)"),
+        ),
+        (
+            "scribe \"hello\"",
+            "console.out ⇇ \"§\"(…)",
+            Some("console.out ⇇ \"§\"(…)"),
+        ),
+        (
+            "mone \"hello\"",
+            "console.err ⇇ \"§\\n\"(…)",
+            Some("console.err ⇇ \"§\\n\"(…)"),
+        ),
+        (
+            "vide 1, 2",
+            "console.err ⇇ \"§ §\\n\"(…, …)",
+            Some("console.err ⇇ \"§\\n\"(…)"),
+        ),
+        (
+            "nota 1, 2, 3",
+            "console.out ⇇ \"§ § §\\n\"(…, …, …)",
+            Some("console.out ⇇ \"§\\n\"(…)"),
+        ),
+        (
+            "scribe 1, 2",
+            "console.out ⇇ \"§ §\"(…, …)",
+            Some("console.out ⇇ \"§\"(…)"),
+        ),
+        (
+            "scribe 1",
+            "console.out ⇇ \"§\"(…)",
+            Some("console.out ⇇ \"§\"(…)"),
+        ),
+        (
+            "mone 1",
+            "console.err ⇇ \"§\\n\"(…)",
+            Some("console.err ⇇ \"§\\n\"(…)"),
+        ),
+        (
+            "vide 1",
+            "console.err ⇇ \"§\\n\"(…)",
+            Some("console.err ⇇ \"§\\n\"(…)"),
+        ),
+        (
+            "sit _ x ← lege lineam",
+            "console.read_line()",
+            Some("console.read_line()"),
+        ),
     ] {
         let source = format!("incipit {{ {statement} }}");
         let diagnostics = analyze_and_get_diagnostics_la(&source);
@@ -97,12 +151,92 @@ fn io_form_deprecated_warning_identity_and_replacement() {
             crate::catalog_semantic::semantic_spec(warnings[0].kind).code,
             "WARN041"
         );
-        assert!(
+        assert_eq!(
             warnings[0]
                 .args
                 .iter()
-                .any(|a| a.name == "replacement" && a.value == replacement)
+                .find(|a| a.name == "replacement")
+                .map(|a| a.value.as_str()),
+            Some(replacement),
+            "{source}: {:?}",
+            warnings[0].args
         );
+        // Output statements carry the one-write-per-argument form as well.
+        assert_eq!(
+            warnings[0]
+                .args
+                .iter()
+                .filter(|a| a.name == "each")
+                .map(|a| a.value.as_str())
+                .collect::<Vec<_>>(),
+            each.into_iter().collect::<Vec<_>>(),
+            "{source}: {:?}",
+            warnings[0].args
+        );
+    }
+}
+
+/// The keyword's grouping is decided in MIR. Keep both forms in the guidance:
+/// the per-argument form is a single-slot write with the same newline policy.
+#[test]
+fn deprecated_io_rewrite_multi_argument_output_keeps_per_argument_form() {
+    for (statement, grouped, each) in [
+        (
+            "nota 1, 2",
+            "console.out ⇇ \"§ §\\n\"(…, …)",
+            "console.out ⇇ \"§\\n\"(…)",
+        ),
+        (
+            "scribe 1, 2",
+            "console.out ⇇ \"§ §\"(…, …)",
+            "console.out ⇇ \"§\"(…)",
+        ),
+        (
+            "mone 1, 2",
+            "console.err ⇇ \"§ §\\n\"(…, …)",
+            "console.err ⇇ \"§\\n\"(…)",
+        ),
+        (
+            "vide 1, 2, 3",
+            "console.err ⇇ \"§ § §\\n\"(…, …, …)",
+            "console.err ⇇ \"§\\n\"(…)",
+        ),
+    ] {
+        let source = format!("incipit {{ {statement} }}");
+        let diagnostics = analyze_and_get_diagnostics_la(&source);
+        assert!(
+            !diagnostics.iter().any(|d| d.is_error()),
+            "{source}: {diagnostics:?}"
+        );
+        let [warning] = diagnostics
+            .iter()
+            .filter(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::IoFormDeprecated))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("{source}: {diagnostics:?}")
+        };
+        let arg = |name: &str| {
+            warning
+                .args
+                .iter()
+                .find(|a| a.name == name)
+                .map(|a| a.value.as_str())
+        };
+        assert_eq!(
+            arg("replacement"),
+            Some(grouped),
+            "{source}: {:?}",
+            warning.args
+        );
+        assert_eq!(arg("each"), Some(each), "{source}: {:?}", warning.args);
+        assert_ne!(grouped, each, "{source}: the two forms must differ");
+        // Collapsing the slot list to one slot yields exactly the per-argument write.
+        let (head, rest) = grouped.split_once(" ⇇ \"").unwrap();
+        let (template, _) = rest.split_once("\"(").unwrap();
+        let trailing = template.trim_start_matches("§ ").trim_start_matches('§');
+        let expected = format!("{head} ⇇ \"§{trailing}\"(…)");
+        assert_eq!(each, expected, "{source}: {each:?} vs {expected:?}");
+        assert!(!trailing.contains(' '), "{source}: {each}");
     }
 }
 
@@ -152,10 +286,10 @@ fn repeated_io_forms_each_report_their_own_replacement() {
     assert_eq!(
         replacements,
         [
-            "console.print(\"§\"(…))",
+            "console.out ⇇ \"§\\n\"(…)",
             "console.out ⇇ \"§\"(…)",
-            "console.warn_line(\"§\"(…))",
-            "console.warn_line(\"§\"(…))",
+            "console.err ⇇ \"§\\n\"(…)",
+            "console.err ⇇ \"§\\n\"(…)",
             "console.read_line()"
         ]
     );
@@ -252,6 +386,45 @@ fn io_form_deprecated_replacements_in_each_locale() {
             "อ่าน",
             "บรรทัด",
         ),
+        (
+            "de", "start", "drucke", "schreibe", "warne", "diagnose", "sei", "lies", "zeile",
+        ),
+        (
+            "es", "inicio", "imprimir", "escribir", "advertir", "depurar", "sea", "leer", "línea",
+        ),
+        (
+            "fr",
+            "principal",
+            "afficher",
+            "écrire",
+            "avertir",
+            "déboguer",
+            "soit",
+            "lire",
+            "ligne",
+        ),
+        (
+            "pt-BR",
+            "principal",
+            "imprima",
+            "escreva",
+            "alerte",
+            "depure",
+            "seja",
+            "leia",
+            "linha",
+        ),
+        (
+            "ru",
+            "начало",
+            "печатай",
+            "пиши",
+            "предупреди",
+            "отладь",
+            "пусть",
+            "читай",
+            "строка",
+        ),
     ] {
         let mut config = PassConfig::for_target(radix_target::Target::HirRust);
         config.locale_pack = Some(
@@ -289,10 +462,10 @@ fn io_form_deprecated_replacements_in_each_locale() {
             .collect();
         assert_eq!(warnings.len(), 5, "{locale}");
         for (warning, expected) in warnings.iter().zip([
-            "console.print(\"§ §\"(…, …))",
+            "console.out ⇇ \"§ §\\n\"(…, …)",
             "console.out ⇇ \"§\"(…)",
-            "console.warn_line(\"§\"(…))",
-            "console.warn_line(\"§\"(…))",
+            "console.err ⇇ \"§\\n\"(…)",
+            "console.err ⇇ \"§\\n\"(…)",
             "console.read_line()",
         ]) {
             assert_eq!(
@@ -329,7 +502,7 @@ fn io_form_deprecated_warning_with_local_console_binding() {
         .collect();
     assert_eq!(
         replacements,
-        ["console.print(\"§\"(…))", "console.read_line()"]
+        ["console.out ⇇ \"§\\n\"(…)", "console.read_line()"]
     );
 }
 

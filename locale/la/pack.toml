@@ -7855,7 +7855,7 @@ help = "scribe `i32` (vel aliam latitudinem integram expressam)"
 
 [diagnostics.W0064]
 message = "haec forma introitus vel exitus obsoleta est"
-help = "Adhibe `{replacement}` ex `norma:console`; `console.out` lineam novam non addit, `console.print` addit."
+help = "Spatium nominum console importa (`{importa} {ex} \"norma:console\"`), deinde adhibe `{replacement}`, vel `{each}` semel pro quaque re cum verbum res separatas scribit"
 
 [diagnostics.W0065]
 message = "praefer `≡` cum ambo typi operandorum iam congruunt"

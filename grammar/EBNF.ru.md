@@ -1460,14 +1460,15 @@ lists, `перечисление` members, `объединение` variant list
 elements, annotation / import / nucleum fields, output statement lists) —
 require a comma between adjacent items and forbid one after the last.
 
-**Output words** are not reserved. A same-named value binding warns at its
-declaration and refuses the statement form (`print x`); an ordinary call
-(`print(x)`) resolves to the binding. FABER-2-SUNSET: `print`, `write`, `warn`,
-`debug`, and `read line` are deprecated compatibility forms. Use an explicit
-`import from "norma:console"` and `console.out ⇇ "§\n"(value)` or
-`console.err ⇇ "§\n"(value)` for output, and `console.read_line()` for line
-input. Omit `\n` for output without a newline. Bare `read` retains its
-whole-input behavior.
+**Output words** may be bound (with a warning). If bound, `print(x)` calls
+the binding and `print x` is refused.
+FABER-2-SUNSET: `print`, `write`, `warn`, `debug`, `read line` are deprecated
+legacy forms.
+Use `import from "norma:console"`: `console.out ⇇ "§\n"(x)` (`console.err` for
+`warn`/`debug`; omit `\n` for `write`), `console.read_line()` for line input.
+Bare `read` reads all input. MIR joins with single spaces if all types
+support grouped display or the first of two or three is a string literal
+(data, not a template). Otherwise it writes each separately.
 
 **Declaration blocks** — self-annotating declarations (statements, `класс`
 members, `интерфейс` methods, `объединение` payload fields) — contain no commas.

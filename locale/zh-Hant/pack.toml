@@ -7900,7 +7900,7 @@ help = "請寫為 `i32`（或其他明確的整數寬度）"
 
 [diagnostics.W0064]
 message = "此 I/O 形式已棄用"
-help = "使用 `norma:console` 的 `{replacement}`；`console.out` 不加入換行，而 `console.print` 會加入。"
+help = "匯入 console 命名空間（`{importa} {ex} \"norma:console\"`），再使用 `{replacement}`；當關鍵字逐個寫出引數時，改為每個引數使用一次 `{each}`"
 
 [diagnostics.W0065]
 message = "當兩個運算元的型別已相符時，建議使用 `≡`"

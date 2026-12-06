@@ -6,12 +6,13 @@ use std::path::PathBuf;
 use std::process::Command;
 
 #[test]
-fn behavior_read_line_passes_on_clif_jit_cpu() {
-    let case = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/behavior/deprecated-io/read-line/main.fab");
+fn deprecated_io_rewrite_read_line_corpus_oracle() {
+    let suite = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
+    let case = "deprecated-io/read-line/main.fab";
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["corpus", "--target", "clif-jit", "--device", "cpu"])
-        .arg(case)
+        .args(["corpus", "run"])
+        .arg(suite)
+        .args(["--target", "clif-jit", "--device", "cpu", "--case", case])
         .output()
         .expect("run read-line corpus case");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -22,7 +23,56 @@ fn behavior_read_line_passes_on_clif_jit_cpu() {
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .find(|record| record["type"] == "case")
         .unwrap_or_else(|| panic!("no case record\nstdout:\n{stdout}\nstderr:\n{stderr}"));
+    assert_eq!(record["case"], case, "{record}");
     assert_eq!(record["status"], "pass", "{record}\nstderr:\n{stderr}");
+}
+
+#[test]
+fn deprecated_io_rewrite_warn_and_debug_byte_oracles() {
+    let corpus =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/deprecated-io");
+    for (case, expected) in [
+        ("warn-multiple", b"42 73\n"),
+        ("debug-multiple", b"62 91\n"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+            .args([
+                "run",
+                "--target",
+                "clif-jit",
+                "--device",
+                "cpu",
+                "--no-diagnostics",
+            ])
+            .arg(corpus.join(case).join("main.fab"))
+            .output()
+            .expect("run stderr corpus case");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{case}: {stderr}");
+        assert!(output.stdout.is_empty(), "{case}: {:?}", output.stdout);
+
+        // Consume the CLI's engine announcement and sole compact I/O diagnostic
+        // before comparing every runtime byte, including the final newline.
+        let mut lines = output
+            .stderr
+            .split_inclusive(|&byte| byte == b'\n')
+            .peekable();
+        assert_eq!(
+            lines.next(),
+            Some(b"engine: clif-jit\n".as_slice()),
+            "{case}: {stderr}"
+        );
+        let diagnostic = lines.next().expect("missing compile diagnostic");
+        assert!(
+            diagnostic.starts_with(b"info[W0064]:") || diagnostic.starts_with(b"warning[W0064]:"),
+            "{case}: {stderr}"
+        );
+        if lines.peek().is_some_and(|line| line.starts_with(b"  | ")) {
+            lines.next();
+        }
+        let runtime = lines.flatten().copied().collect::<Vec<_>>();
+        assert_eq!(runtime.as_slice(), expected, "{case}: {stderr}");
+    }
 }
 
 #[test]

@@ -2058,7 +2058,7 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
         WarningKind::IoFormDeprecated => DiagnosticSpec {
             code: "WARN041",
             help: Some(
-                "use `console.print(\"…\")`, `console.warn_line(\"…\")`, or `console.read_line()` from `norma:console` instead",
+                "use `console.out ⇇ \"§\\n\"(…)`, `console.err ⇇ \"§\\n\"(…)`, or `console.read_line()` from `norma:console` instead",
             ),
         },
         WarningKind::NucleumUntypedIntLiteral => DiagnosticSpec {

@@ -2671,35 +2671,29 @@ impl Lowerer<'_> {
     /// Preserve diagnostic-output kind and argument order in a `Scribe` expression.
     /// `scribe`, `vide`, `mone`, and `nota` remain distinct HIR kinds. Lowering only
     /// constructs the call shape; it neither formats arguments nor writes output.
+    ///
+    /// The W0064 replacement carries two forms because the keyword's grouping is
+    /// decided in MIR: two or three arguments starting with a string literal
+    /// group regardless of type; otherwise all types must support grouped
+    /// display (`replacement`), or each argument is written separately (`each`).
     fn lower_scribe(&mut self, stmt: &radix_syntax::OutputStmt) -> HirStatementKind {
         let span = self.current_span;
-        // At this stage only a string literal is known to be a string. Other
-        // expressions may need formatting, including single identifiers.
-        let string_literal = matches!(
-            stmt.args.as_slice(),
-            [radix_syntax::Expr {
-                kind: radix_syntax::ExprKind::Literal(radix_syntax::Literal::String(_)),
-                ..
-            }]
-        );
-        let argument = if string_literal {
-            "…".to_owned()
-        } else {
-            let slots = vec!["§"; stmt.args.len()].join(" ");
-            let args = vec!["…"; stmt.args.len()].join(", ");
-            format!("\"{slots}\"({args})")
+        let (sink, newline) = match stmt.kind {
+            radix_syntax::OutputKind::Write => ("out", ""),
+            radix_syntax::OutputKind::Print => ("out", "\\n"),
+            radix_syntax::OutputKind::Debug | radix_syntax::OutputKind::Warn => ("err", "\\n"),
         };
-        let replacement = match stmt.kind {
-            radix_syntax::OutputKind::Write => format!("console.out ⇇ {argument}"),
-            radix_syntax::OutputKind::Print => format!("console.print({argument})"),
-            radix_syntax::OutputKind::Debug | radix_syntax::OutputKind::Warn => {
-                format!("console.warn_line({argument})")
-            }
-        };
+        let slots = vec!["§"; stmt.args.len()].join(" ");
+        let args = vec!["…"; stmt.args.len()].join(", ");
+        let replacement = format!("console.{sink} ⇇ \"{slots}{newline}\"({args})");
+        let each = format!("console.{sink} ⇇ \"§{newline}\"(…)");
         self.push_error(
             radix_diagnostics::DiagnosticId::IoFormDeprecated,
             SemanticErrorKind::Warning(crate::WarningKind::IoFormDeprecated),
-            vec![DiagnosticArg::new("replacement", replacement)],
+            vec![
+                DiagnosticArg::new("replacement", replacement),
+                DiagnosticArg::new("each", each),
+            ],
             self.current_span,
         );
         let args = stmt.args.iter().map(|arg| self.lower_expr(arg)).collect();

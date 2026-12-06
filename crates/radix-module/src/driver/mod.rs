@@ -4625,6 +4625,10 @@ mod default_code_locale_tests;
 mod type_hole_union_deny_tests;
 
 #[cfg(test)]
+#[path = "deprecated_io_test.rs"]
+mod deprecated_io_tests;
+
+#[cfg(test)]
 #[path = "member_visibility_deny_test.rs"]
 mod member_visibility_deny_tests;
 

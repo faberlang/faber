@@ -7900,7 +7900,7 @@ help = "เขียน `i32` (หรือความกว้างจำน�
 
 [diagnostics.W0064]
 message = "รูปแบบ I/O นี้เลิกใช้แล้ว"
-help = "ใช้ `{replacement}` จาก `norma:console`; `console.out` ไม่เพิ่มบรรทัดใหม่ แต่ `console.print` เพิ่ม"
+help = "นำเข้า namespace ของคอนโซล (`{importa} {ex} \"norma:console\"`) แล้วใช้ `{replacement}` หรือ `{each}` ครั้งต่อหนึ่งอาร์กิวเมนต์เมื่อคีย์เวิร์ดเขียนแยกกัน"
 
 [diagnostics.W0065]
 message = "ควรใช้ `≡` เมื่อชนิดของตัวถูกดำเนินการทั้งสองตรงกันอยู่แล้ว"

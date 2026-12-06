@@ -7900,7 +7900,7 @@ help = "اكتب `i32` (أو عرضًا صحيحًا صريحًا آخر)"
 
 [diagnostics.W0064]
 message = "صيغة الإدخال والإخراج هذه مهجورة"
-help = "استخدم `{replacement}` من `norma:console`؛ لا يضيف `console.out` سطرًا جديدًا، بينما يضيفه `console.print`."
+help = "استورد فضاء أسماء وحدة التحكم (`{importa} {ex} \"norma:console\"`) ثم استخدم `{replacement}`، أو `{each}` مرة لكل وسيط عندما تكتبهم الكلمة المفتاحية منفصلين"
 
 [diagnostics.W0065]
 message = "فضّل `≡` عندما يكون نوعا المعاملين متطابقين بالفعل"

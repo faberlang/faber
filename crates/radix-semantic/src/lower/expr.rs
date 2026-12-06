@@ -261,7 +261,10 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                     lowerer.push_error(
                         radix_diagnostics::DiagnosticId::IoFormDeprecated,
                         SemanticErrorKind::Warning(WarningKind::IoFormDeprecated),
-                        vec![DiagnosticArg::new("replacement", "console.read_line()")],
+                        vec![
+                            DiagnosticArg::new("replacement", "console.read_line()"),
+                            DiagnosticArg::new("each", "console.read_line()"),
+                        ],
                         expr.span,
                     );
                 }
