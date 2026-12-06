@@ -105,6 +105,25 @@ impl Emitter<'_> {
         None
     }
 
+    fn is_bounded_ref_return(&self, ret_ty: Option<TypeId>) -> bool {
+        ret_ty.is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
+    }
+
+    /// A bounded `ref` result returns its source pointer, never caller-owned copy storage.
+    /// Use this at both sides of the callable ABI; explicit copy and field storage still
+    /// request their layout with `static_sret_for_type`.
+    pub(crate) fn static_sret_for_return(
+        &mut self,
+        ret_ty: Option<TypeId>,
+        ret: Option<Ty>,
+    ) -> Result<Option<StaticSret>, CodegenError> {
+        if self.is_bounded_ref_return(ret_ty) {
+            Ok(None)
+        } else {
+            self.static_sret_for_type(ret_ty, ret)
+        }
+    }
+
     /// Determine and register the caller-owned `sret` layout for a static return type, if any.
     ///
     /// Returns `Ok(None)` for return carriers that need no caller-owned out-storage: scalars,
@@ -806,14 +825,19 @@ static inline __attribute__((unused)) int faber_sret_is_borrowed(const void *val
         has_sret: bool,
         non_cell_params: &[DefId],
     ) -> bool {
+        // A checked bounded borrow cannot refer to stack storage created in
+        // this body. Its result needs no deep-copy destination to escape safely.
+        let allows_pointer_return = has_sret || self.is_bounded_ref_return(ret_ty);
         let mut checker = EscapeChecker::new(
             self.types,
             self.type_view(),
             &self.genera,
-            has_sret,
+            allows_pointer_return,
             non_cell_params,
         );
-        if !has_sret && ret_ty.is_some_and(|ty| checker.type_id_has_pointer_carrier(ty)) {
+        if !allows_pointer_return
+            && ret_ty.is_some_and(|ty| checker.type_id_has_pointer_carrier(ty))
+        {
             return false;
         }
         checker.visit_block(block);
@@ -824,18 +848,20 @@ static inline __attribute__((unused)) int faber_sret_is_borrowed(const void *val
     pub(crate) fn closure_allows_static_stack(
         &self,
         body: &HirExpression,
+        ret_ty: Option<TypeId>,
         ret: Option<Ty>,
         has_sret: bool,
         non_cell_params: &[DefId],
     ) -> bool {
+        let allows_pointer_return = has_sret || self.is_bounded_ref_return(ret_ty);
         let mut checker = EscapeChecker::new(
             self.types,
             self.type_view(),
             &self.genera,
-            has_sret,
+            allows_pointer_return,
             non_cell_params,
         );
-        if !has_sret && ret.is_some_and(|ty| checker.ty_has_pointer_carrier(ty)) {
+        if !allows_pointer_return && ret.is_some_and(|ty| checker.ty_has_pointer_carrier(ty)) {
             return false;
         }
         if let HirExpressionKind::Block(block) = &body.kind {
@@ -909,7 +935,7 @@ struct EscapeChecker<'a> {
     types: &'a TypeTable,
     view: TypeView<'a>,
     genera: &'a FxHashMap<DefId, Class>,
-    has_sret: bool,
+    allows_pointer_return: bool,
     loop_depth: usize,
     local_loop_depth: FxHashMap<DefId, usize>,
     fresh_local_loop_depth: FxHashMap<DefId, usize>,
@@ -922,14 +948,14 @@ impl<'a> EscapeChecker<'a> {
         types: &'a TypeTable,
         view: TypeView<'a>,
         genera: &'a FxHashMap<DefId, Class>,
-        has_sret: bool,
+        allows_pointer_return: bool,
         non_cell_params: &[DefId],
     ) -> Self {
         Self {
             types,
             view,
             genera,
-            has_sret,
+            allows_pointer_return,
             loop_depth: 0,
             local_loop_depth: FxHashMap::default(),
             fresh_local_loop_depth: FxHashMap::default(),
@@ -1242,7 +1268,7 @@ impl HirVisitor for EscapeChecker<'_> {
                     .insert(local.def_id, self.loop_depth);
             }
         }
-        if !self.has_sret
+        if !self.allows_pointer_return
             && let HirStatementKind::Return(Some(expr)) = &stmt.kind
             && expr
                 .ty

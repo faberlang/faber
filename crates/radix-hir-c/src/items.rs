@@ -1348,7 +1348,7 @@ impl Emitter<'_> {
         };
         let is_static_body = inferred_static;
         let sret = if is_static_body && !function.is_generator {
-            self.static_sret_for_type(function.ret_ty, ret)?
+            self.static_sret_for_return(function.ret_ty, ret)?
         } else {
             None
         };

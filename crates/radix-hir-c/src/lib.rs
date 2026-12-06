@@ -108,6 +108,8 @@ mod bits_test;
 #[cfg(test)]
 mod borrow_alias_call_test;
 #[cfg(test)]
+mod bounded_ref_return_test;
+#[cfg(test)]
 mod bytes_test;
 #[cfg(test)]
 mod capability_gap_test;

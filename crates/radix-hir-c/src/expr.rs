@@ -2334,7 +2334,7 @@ impl Emitter<'_> {
         let omissions = vec![Omission::Required; params.len()];
         let takes_arena = self.arena && !import.is_static;
         let sret = if import.is_static {
-            self.static_sret_for_type(import.ret, ret)?
+            self.static_sret_for_return(import.ret, ret)?
         } else {
             None
         };
