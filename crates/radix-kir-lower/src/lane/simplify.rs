@@ -70,6 +70,23 @@ pub(super) fn simplify_with_rounded_reads_and_assumptions(
         open: HashSet::new(),
         rounded,
     };
+    // Keep a computed entry-evaluated bound in its original binding when a
+    // loop header reads it. Substituting it would repeat the computation and
+    // any fault checks the backend emits for it.
+    let mut loop_reads = HashSet::new();
+    collect_loop_reads(&body, &HashSet::new(), &mut loop_reads);
+    let keep: Vec<_> = loop_reads
+        .into_iter()
+        .filter(|var| {
+            subst
+                .resolve(*var)
+                .is_some_and(|value| has_arithmetic(&value))
+        })
+        .collect();
+    for var in keep {
+        subst.defs.remove(&var);
+    }
+    subst.memo.clear();
     let body = rewrite_block(body, &mut subst);
     // A fault's own range check must not prove the fault cannot happen.
     let mut facts =
@@ -87,6 +104,48 @@ pub(super) fn simplify_with_rounded_reads_and_assumptions(
         }
     }
     body
+}
+
+fn has_arithmetic(expr: &Expr) -> bool {
+    matches!(expr, Expr::Arith(..)) || expr.children().into_iter().any(has_arithmetic)
+}
+
+fn collect_loop_reads(block: &Block, inherited: &HashSet<VarId>, reads: &mut HashSet<VarId>) {
+    let mut available = inherited.clone();
+    for stmt in block {
+        match stmt {
+            Stmt::Let { var, .. } | Stmt::Assign { var, .. } => {
+                available.insert(*var);
+            }
+            Stmt::Loop { body } => {
+                let mut header_reads = HashSet::new();
+                for stmt in body {
+                    match stmt {
+                        Stmt::If { cond, .. } => {
+                            read_expr(cond, &mut header_reads);
+                            break;
+                        }
+                        Stmt::Let { value, .. } | Stmt::Assign { value, .. } => {
+                            read_expr(value, &mut header_reads);
+                        }
+                        _ => break,
+                    }
+                }
+                reads.extend(header_reads.intersection(&available).copied());
+                collect_loop_reads(body, &available, reads);
+            }
+            Stmt::For { body, .. } => collect_loop_reads(body, &available, reads),
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                collect_loop_reads(then_block, &available, reads);
+                collect_loop_reads(else_block, &available, reads);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Every variable a `Let` or `Assign` binds exactly once, with its value. A
