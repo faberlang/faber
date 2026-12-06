@@ -622,6 +622,13 @@ pub(super) fn collect_referenced_paths(
     out.extend(collector.0);
 }
 
+/// Collect every `DefId` referenced by a `Path` expression inside `expr`.
+pub(super) fn collect_referenced_expr_paths(expr: &HirExpression, out: &mut HashSet<DefId>) {
+    let mut collector = PathCollector(HashSet::new());
+    collector.visit_expr(expr);
+    out.extend(collector.0);
+}
+
 /// Remove unreferenced non-kernel numeric/policy host templates from `analysis`,
 /// returning the removed items paired with their original indices so library
 /// cache callers can restore them after MIR lowering.
