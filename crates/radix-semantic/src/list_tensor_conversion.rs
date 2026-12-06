@@ -25,7 +25,7 @@ use crate::passes::typecheck::convert::{static_float_magnitude, static_integer_m
 /// This is a construction-outcome message, not a semantic diagnostic code; the
 /// type-only queries below cannot check the length of a runtime buffer.
 pub const LISTA_TO_TENSOR_STRUCTA_COUNT_MSG: &str =
-    "tensor structa element count does not match shape";
+    radix_runtime_contract::trap::text::TENSOR_CONSTRUCTION_COUNT_MISMATCH;
 
 /// How a tensor target supplies the shape for a list conversion.
 ///

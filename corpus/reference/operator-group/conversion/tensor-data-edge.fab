@@ -21,7 +21,7 @@ locale = "en"
 #     `flat ↦ tensor<f32, [2, 8]>` (one runtime element-count check).
 #   • Fail-closed mismatch — a short lista recovers via a `⊥` default instead of
 #     producing a wrong-shaped tensor. The causa is
-#     `tensor structa element count does not match shape`.
+#     `tensor construction element count does not match shape`.
 #   • No static-world shape reads — `figura()` / `magnitudines()` stay on the
 #     conversion source. Dims come from the list<b8> header, not from a tensor.
 #

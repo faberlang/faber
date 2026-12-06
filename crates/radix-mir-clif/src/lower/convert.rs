@@ -2447,13 +2447,10 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("tensor from flat result"))?;
         let zero = self.builder.ins().iconst(types::I64, 0);
         let failed = self.builder.ins().icmp(IntCC::Equal, handle, zero);
-        let failure = if matches!(
-            resolve(self.state.input.types, conversion.source_ty.semantic_id()),
-            Type::Vector(..)
-        ) {
-            Failure::conversion("Failed", "vector", "tensor")
-        } else {
-            LIST_TO_TENSOR_FAILURE
+        let failure = match resolve(self.state.input.types, conversion.source_ty.semantic_id()) {
+            Type::Vector(..) => Failure::conversion("Failed", "vector", "tensor"),
+            Type::Matrix(..) => Failure::conversion("Failed", "matrix", "tensor"),
+            _ => LIST_TO_TENSOR_FAILURE,
         };
         let converted = self.finish_conversion(
             handle,

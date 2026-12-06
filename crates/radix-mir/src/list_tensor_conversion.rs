@@ -23,7 +23,7 @@ use radix_types::{IndexId, Primitive, Type, TypeId, TypeTable};
 /// the runtime failure by comparing the message text, so it must stay stable
 /// and is never localized.
 pub const LIST_TO_TENSOR_STRUCTA_COUNT_MSG: &str =
-    "tensor structa element count does not match shape";
+    radix_runtime_contract::trap::text::TENSOR_CONSTRUCTION_COUNT_MISMATCH;
 
 /// Shape evidence available from a tensor target, independent of its source list.
 ///

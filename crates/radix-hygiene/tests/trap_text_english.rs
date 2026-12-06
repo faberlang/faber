@@ -3211,3 +3211,33 @@ fn planted_intrinsic_words_are_detected() {
         );
     }
 }
+
+#[test]
+fn retired_tensor_construction_word_is_not_runtime_prose() {
+    let words = HashSet::from(["structa".to_owned()]);
+    assert_eq!(
+        literal_violations("tensor structa element count", &words),
+        ["structa"]
+    );
+    assert!(
+        literal_violations("tensor construction and structa_helper list<b8>", &words).is_empty()
+    );
+    let root = workspace_root();
+    for (file, language) in [
+        ("runtime/typescript/tensor.ts", Language::TypeScript),
+        (
+            "runtime/swift/Sources/FaberRuntime/Tensor.swift",
+            Language::Rust,
+        ),
+        ("crates/radix-hir-python/src/decl.rs", Language::Rust),
+        ("crates/radix-runtime-contract/src/trap.rs", Language::Rust),
+    ] {
+        let source = fs::read_to_string(root.join(file)).unwrap();
+        for (_, literal) in quoted_literals(&source, language) {
+            assert!(
+                literal_violations(&literal, &words).is_empty(),
+                "{file}: {literal}"
+            );
+        }
+    }
+}

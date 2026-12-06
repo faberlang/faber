@@ -307,6 +307,9 @@ pub fn runner_issue(message: &str) -> String {
         ERR_ACCIPE_INVALID_INDEX => return "runner_tensor_accipe_invalid_index".to_owned(),
         ERR_PONDE_INVALID_INDEX => return "runner_tensor_ponde_invalid_index".to_owned(),
         text::MAP_MISSING_KEY => return "runner_tabula_missing_key".to_owned(),
+        text::TENSOR_CONSTRUCTION_COUNT_MISMATCH => {
+            return "runner_tensor_structa_element_count_does_not_match_shape".to_owned();
+        }
         text::ASCII_PACK_NEGATIVE_SOURCE => return "runner_ascii_pack_negative_source".to_owned(),
         text::ASCII_PACK_WIDTH_OVERFLOW => return "runner_ascii_pack_width_overflow".to_owned(),
         text::FORMAT_VALUE_OPERAND => {

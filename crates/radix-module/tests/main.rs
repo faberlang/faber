@@ -45,6 +45,8 @@ mod hir_trivia;
 mod k8_filum_cross_row_test;
 mod locale002_explicit_pack;
 mod math_word_locale002;
+mod matrix_tensor_trap_test;
+
 #[cfg(feature = "hir-ts")]
 mod numeric_list_conversion_test;
 mod pipeline_smoke_test;

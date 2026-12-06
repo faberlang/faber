@@ -1156,3 +1156,11 @@ fn every_runtime_route_carries_the_english_arithmetic_and_index_texts() {
         }
     }
 }
+
+#[test]
+fn tensor_construction_count_text_is_english() {
+    assert_eq!(
+        text::TENSOR_CONSTRUCTION_COUNT_MISMATCH,
+        "tensor construction element count does not match shape"
+    );
+}

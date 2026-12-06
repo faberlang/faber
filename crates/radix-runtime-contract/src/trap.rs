@@ -512,6 +512,10 @@ pub mod text {
     /// A tensor conversion produced the wrong number of elements.
     pub const TENSOR_CONVERSION_COUNT: &str = "tensor conversion count";
 
+    /// Tensor construction received a different number of elements than its shape.
+    pub const TENSOR_CONSTRUCTION_COUNT_MISMATCH: &str =
+        "tensor construction element count does not match shape";
+
     /// A byte-list tensor conversion received a non-byte element.
     pub const BYTES_ELEMENT_NOT_A_BYTE: &str = "list<b8> element is not a byte";
 
