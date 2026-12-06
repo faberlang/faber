@@ -1454,6 +1454,54 @@ fn parse022_body_keyword_uses_the_source_reader_surface_in_message_and_help() {
 }
 
 #[test]
+fn parse022_body_keyword_corpus_cases_pin_the_retired_ascii_equality() {
+    // `==` in a condition is refused at the operator (E0381) and recovered as `≡`, so the
+    // braced body still parses and PARSE022 never fires for these corpus sources.
+    let retired = DiagnosticId::ComparisonAsciiRetired.code();
+    for (locale, fixture) in [
+        (
+            "en",
+            include_str!("../../../corpus/reference/reject/si/parse022-body-keyword-en.fab"),
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/reference/reject/si/parse022-body-keyword-la.fab"),
+        ),
+    ] {
+        let (header, source) = fixture.split_once("+++ faber").expect("faber body");
+        assert!(
+            header.contains(&format!("diagnostics = [\"{retired}\"]")),
+            "{locale} fixture header must declare only {retired}"
+        );
+
+        let pack = installed_pack(locale);
+        let parsed = parse(lex_with_locale_pack(source, &pack));
+        assert_eq!(parsed.errors.len(), 1, "{locale}: {:?}", parsed.errors);
+        let error = &parsed.errors[0];
+        assert_eq!(error.diagnostic_id, Some(DiagnosticId::ComparisonAsciiRetired), "{locale}");
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "operator" && arg.value == "==")
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "glyph" && arg.value == "≡")
+        );
+        assert!(
+            parsed
+                .errors
+                .iter()
+                .all(|error| error.kind != ParseErrorKind::BlockAbsent),
+            "{locale}: the recovered condition must not report a missing body"
+        );
+    }
+}
+
+#[test]
 fn normalized_diagnostics_render_against_installed_pack_rows_without_prose_assertions() {
     for locale in ["zh-Hans", "zh-Hant", "ar", "hi", "vi"] {
         let pack = installed_pack(locale);

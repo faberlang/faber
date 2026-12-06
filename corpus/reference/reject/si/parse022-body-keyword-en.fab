@@ -6,11 +6,11 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "si_stmt", "arm", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "unary_expr", "expression", "literal", "nota_stmt"]
 category = "branch"
 canonical = false
-summary = "The condition's equality typo ends at the condition and the compiler reports the missing body."
+summary = "The condition's ASCII `==` is refused as a retired equality spelling; the compiler recovers as `≡` so the block still parses."
 syntax = "if <condition> { … } with == — rejected"
 related = ["sin", "secus", "ergo"]
 no_expected = "rejects"
-diagnostics = ["E0366"]
+diagnostics = ["E0381"]
 
 [case.expect]
 check_only = true
