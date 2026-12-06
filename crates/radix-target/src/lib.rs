@@ -789,7 +789,8 @@ impl Target {
     /// (`for ∞` / `for range start ‥ ±∞`).
     ///
     /// Every MIR and host target walks the loop itself; of the HIR source emitters only the Rust,
-    /// C, Python and TypeScript backends have an unbounded walk. This is a static admission
+    /// C, Go, Python and TypeScript backends have an unbounded walk (Go admits only
+    /// the binderless, implied-zero form). This is a static admission
     /// policy: a positive result does not prove a particular loop or surrounding program can be
     /// emitted.
     #[must_use]
@@ -797,7 +798,11 @@ impl Target {
         !self.is_source_language()
             || matches!(
                 self,
-                Target::HirRust | Target::HirC | Target::HirPython | Target::HirTypeScript
+                Target::HirRust
+                    | Target::HirC
+                    | Target::HirGo
+                    | Target::HirPython
+                    | Target::HirTypeScript
             )
     }
 

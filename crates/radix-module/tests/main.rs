@@ -25,6 +25,8 @@ mod fhir_locale_roundtrip;
 mod fhir_malformed;
 mod for_until_guard_test;
 #[cfg(feature = "hir-go")]
+mod go_import_reference_test;
+#[cfg(feature = "hir-go")]
 mod go_lockstep_pipeline_test;
 mod hir_artifact_adversarial;
 mod hir_artifact_round_trip;

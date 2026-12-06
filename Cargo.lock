@@ -1682,6 +1682,7 @@ dependencies = [
  "radix-mir-lower",
  "radix-mir-values",
  "radix-parser",
+ "radix-program",
  "radix-runtime-contract",
  "radix-semantic",
  "radix-syntax",

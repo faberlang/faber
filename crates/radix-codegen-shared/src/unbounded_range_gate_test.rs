@@ -78,6 +78,7 @@ fn gate_admits_fhir_faber_rust_c_python_typescript_and_mir_targets() {
         Target::HirFaber,
         Target::HirRust,
         Target::HirC,
+        Target::HirGo,
         Target::HirPython,
         Target::HirTypeScript,
         Target::MirClif,
@@ -93,7 +94,7 @@ fn gate_admits_fhir_faber_rust_c_python_typescript_and_mir_targets() {
 #[test]
 fn gate_refuses_secondary_source_emitters() {
     let hir = module_with_unbounded_loop();
-    for target in [Target::HirGo, Target::HirSwift] {
+    for target in [Target::HirSwift] {
         let err = reject_unbounded_range_loop(&hir, target)
             .expect_err("secondary source emitter must refuse unbounded range loop by name");
         assert!(

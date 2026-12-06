@@ -1,6 +1,6 @@
 //! Unbounded range loop (`for ∞` / `for range start ‥ ±∞`) target admission gate.
 //!
-//! FHIR, Faber, Rust, C, Python, TypeScript, and the MIR targets natively
+//! FHIR, Faber, Rust, C, Go, Python, TypeScript, and the MIR targets natively
 //! support unbounded host range loops; [`Target::supports_unbounded_range_loop`]
 //! holds that admission policy. Remaining HIR source emitters fail closed by
 //! name until their emitters add native lowering.
