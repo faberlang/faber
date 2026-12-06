@@ -3774,7 +3774,7 @@ message = "command alias `{alias}` collides with a command path"
 help = "choose an alias that is not the name of any command path"
 
 [diagnostics.E0787]
-message = "@ cli may only annotate an {incipit} entry point"
+message = "@ cli may only annotate a {incipit} entry point"
 help = "put `@ cli` on a `{incipit}` entry point, not on a function"
 
 [diagnostics.E0788]
