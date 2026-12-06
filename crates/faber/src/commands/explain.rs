@@ -145,27 +145,25 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
     }
 
     let registry = load_registry(args.locale.as_deref());
-    // An identity is only a hint after a miss: silently retrying it would bypass the selected
-    // reader's authored spelling and make locale-specific lookup inconsistent with --list.
-    let Some(lookup) = registry.lookup(&term) else {
-        eprintln!("error: no explanation found for '{term}'");
-        if let Some(spelling) = registry.spelling_of_identity(&term) {
-            eprintln!("hint: in this reader locale '{term}' is spelled '{spelling}'");
-        }
-        eprintln!("hint: run `faber explain --list`");
-        faber_cli::exit_status::exit_usage();
-    };
-
-    if args.json {
-        match explain::render_json(&lookup) {
-            Ok(json) => println!("{json}"),
-            Err(err) => {
-                eprintln!("error: {err}");
-                faber_cli::exit_status::exit_software();
+    match registry.render_query(&term, args.json) {
+        Ok(Some(output)) => {
+            print!("{output}");
+            if args.json {
+                println!();
             }
         }
-    } else {
-        print!("{}", explain::render_plain(&lookup));
+        Ok(None) => {
+            eprintln!("error: no explanation found for '{term}'");
+            if let Some(spelling) = registry.spelling_of_identity(&term) {
+                eprintln!("hint: in this reader locale '{term}' is spelled '{spelling}'");
+            }
+            eprintln!("hint: run `faber explain --list`");
+            faber_cli::exit_status::exit_usage();
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            faber_cli::exit_status::exit_software();
+        }
     }
 }
 

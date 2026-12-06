@@ -196,6 +196,7 @@ pub struct Registry {
     /// Canonical identity to the spelling the reader locale shows for it, for each entry the locale
     /// renames. Empty for the identity registry.
     renamed: BTreeMap<String, String>,
+    locale: Option<String>,
 }
 
 /// Error type for corpus parsing, validation, and rendering failures.
@@ -294,8 +295,75 @@ impl Registry {
     }
 
     /// Install projection hints after index validation; this map does not affect lookup identity.
-    pub(crate) fn set_renamed(&mut self, renamed: BTreeMap<String, String>) {
+    pub(crate) fn set_renamed(&mut self, renamed: BTreeMap<String, String>, locale: &str) {
         self.renamed = renamed;
+        self.locale = Some(locale.to_owned());
+    }
+
+    /// Reader locale used for the projection.
+    pub fn locale(&self) -> Option<&str> {
+        self.locale.as_deref()
+    }
+
+    /// Resolve a missing spelling only when all embedded locale projections agree on its identity.
+    pub fn lookup_cross_locale(&self, query: &str) -> Result<Option<Lookup<'_>>, ExplainError> {
+        let identity = Self::load()?;
+        let mut identities = BTreeSet::new();
+        for locale in crate::package::EMBEDDED_LOCALE_IDS {
+            let pack = crate::package::load_embedded_locale_pack(locale).map_err(|err| {
+                ExplainError::new(format!("failed to load reader locale '{locale}': {err}"))
+            })?;
+            let projected = Self::load_for_pack(&pack)?;
+            for entry in identity.entries().iter().filter(|entry| entry.canonical) {
+                let spelling = projected
+                    .spelling_of_identity(&entry.term)
+                    .unwrap_or(&entry.term);
+                if spelling == query {
+                    identities.insert(entry.term.as_str());
+                }
+            }
+        }
+        if identities.len() != 1 {
+            return Ok(None);
+        }
+        let Some(identity) = identities.into_iter().next() else {
+            return Ok(None);
+        };
+        let spelling = self.spelling_of_identity(identity).unwrap_or(identity);
+        Ok(self.lookup(spelling))
+    }
+
+    /// Render a direct lookup, or a uniquely resolved cross-locale lookup on a miss.
+    pub fn render_query(&self, query: &str, json: bool) -> Result<Option<String>, ExplainError> {
+        let direct = self.lookup(query);
+        let cross = if direct.is_none() {
+            self.lookup_cross_locale(query)?
+        } else {
+            None
+        };
+        let is_cross = cross.is_some();
+        let Some(lookup) = direct.or(cross) else {
+            return Ok(None);
+        };
+        if !is_cross {
+            return if json {
+                render_json(&lookup).map(Some)
+            } else {
+                Ok(Some(render_plain(&lookup)))
+            };
+        }
+        let spelling = match &lookup {
+            Lookup::Exact(entry) | Lookup::Alias { entry, .. } => &entry.term,
+            Lookup::Legacy { canonical, .. } => &canonical.term,
+        };
+        let locale = self.locale().unwrap_or("unknown");
+        if json {
+            render_cross_locale_json(&lookup, query, locale, spelling).map(Some)
+        } else {
+            Ok(Some(render_cross_locale_plain(
+                &lookup, query, locale, spelling,
+            )))
+        }
     }
 
     /// Take ownership of parsed entries, retaining their order, and publish only after validation.
@@ -312,6 +380,7 @@ impl Registry {
             aliases: BTreeMap::new(),
             legacy: BTreeMap::new(),
             renamed: BTreeMap::new(),
+            locale: None,
         };
         registry.index()?;
         registry.validate_references()?;
@@ -565,6 +634,34 @@ impl Registry {
 /// Uses supplied lookup data without revalidation; detailed layout lives in the plain renderer.
 pub fn render_plain(lookup: &Lookup<'_>) -> String {
     crate::explain_render::render_lookup_plain(lookup)
+}
+
+/// Render a cross-locale result with its provenance, followed by the normal page.
+pub fn render_cross_locale_plain(
+    lookup: &Lookup<'_>,
+    query: &str,
+    locale: &str,
+    spelling: &str,
+) -> String {
+    format!(
+        "Note: in locale '{locale}', '{query}' is spelled '{spelling}'.\n{}",
+        render_plain(lookup)
+    )
+}
+
+/// Render a cross-locale result as JSON with its original query and active spelling.
+pub fn render_cross_locale_json(
+    lookup: &Lookup<'_>,
+    query: &str,
+    locale: &str,
+    spelling: &str,
+) -> Result<String, ExplainError> {
+    let entry: serde_json::Value = serde_json::from_str(&render_json(lookup)?)
+        .map_err(|err| ExplainError::new(format!("failed to render JSON: {err}")))?;
+    serde_json::to_string_pretty(&serde_json::json!({
+        "resolved_from": query, "locale": locale, "spelling": spelling, "entry": entry
+    }))
+    .map_err(|err| ExplainError::new(format!("failed to render JSON: {err}")))
 }
 
 /// Render search results in the supplied order as tab-separated rows, without I/O. Empty hits

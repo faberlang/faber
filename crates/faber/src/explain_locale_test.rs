@@ -220,3 +220,101 @@ fn article_follows_the_new_spelling() {
     assert_eq!(rewrite_words("a in", &words, 0), "a mut");
     assert_eq!(rewrite_words("an ab", &words, 0), "a range");
 }
+
+#[test]
+fn cross_locale_explanations_render_with_provenance() {
+    let registry = registry_for("en");
+    for (query, spelling) in [
+        ("argumenta", "args"),
+        ("textus", "string (type)"),
+        ("proba", "test"),
+        ("discretio", "union"),
+        ("imperium", "command"),
+        ("si", "if"),
+    ] {
+        assert!(
+            registry.lookup(query).is_none(),
+            "{query} must take the fallback path"
+        );
+        let lookup = registry
+            .lookup_cross_locale(query)
+            .expect("packs load")
+            .expect(query);
+        assert!(
+            matches!(&lookup, Lookup::Exact(entry) if entry.term == spelling),
+            "{query}: {lookup:?}"
+        );
+        let plain = registry.render_query(query, false).unwrap().unwrap();
+        assert!(plain.starts_with(&format!(
+            "Note: in locale 'en', '{query}' is spelled '{spelling}'.\n"
+        )));
+        assert_eq!(
+            plain.lines().skip(1).collect::<Vec<_>>(),
+            crate::explain::render_plain(&registry.lookup(spelling).unwrap())
+                .lines()
+                .collect::<Vec<_>>()
+        );
+        let json = registry.render_query(query, true).unwrap().unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["resolved_from"], query);
+        assert_eq!(value["locale"], "en");
+        assert_eq!(value["entry"]["term"], spelling);
+    }
+    assert!(
+        registry
+            .lookup_cross_locale("no_such_term_xyzzy")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn cross_locale_english_spelling_resolves_in_latin() {
+    let registry = registry_for("la");
+    let lookup = registry.lookup_cross_locale("fn").unwrap().unwrap();
+    assert!(matches!(lookup, Lookup::Exact(entry) if entry.term == "functio"));
+}
+
+#[test]
+fn ambiguous_foreign_spelling_is_not_guessed() {
+    use std::collections::BTreeSet;
+    let identity = Registry::load().unwrap();
+    let active = registry_for("en");
+    let mut candidates: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for locale in crate::package::EMBEDDED_LOCALE_IDS {
+        let projected = registry_for(locale);
+        for entry in identity.entries().iter().filter(|entry| entry.canonical) {
+            let spelling = projected
+                .spelling_of_identity(&entry.term)
+                .unwrap_or(&entry.term);
+            candidates
+                .entry(spelling.to_owned())
+                .or_default()
+                .insert(entry.term.clone());
+        }
+    }
+    let (query, _) = candidates
+        .iter()
+        .find(|(query, identities)| identities.len() > 1 && active.lookup(query).is_none())
+        .expect("embedded packs have an ambiguous foreign spelling");
+    assert!(
+        active.render_query(query, false).unwrap().is_none(),
+        "must not guess for {query}"
+    );
+}
+
+#[test]
+fn direct_queries_keep_existing_rendering() {
+    let registry = registry_for("en");
+    for query in ["fn", "function", "==="] {
+        let lookup = registry.lookup(query).unwrap();
+        assert_eq!(
+            registry.render_query(query, false).unwrap().unwrap(),
+            crate::explain::render_plain(&lookup)
+        );
+        assert_eq!(
+            registry.render_query(query, true).unwrap().unwrap(),
+            crate::explain::render_json(&lookup).unwrap()
+        );
+    }
+}

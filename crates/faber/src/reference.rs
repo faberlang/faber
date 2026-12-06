@@ -368,7 +368,7 @@ impl ReferencePack {
             .map(|(identity, term)| (identity.clone(), term.clone()))
             .collect();
         let mut registry = Registry::from_entries(entries)?;
-        registry.set_renamed(renamed);
+        registry.set_renamed(renamed, &pack.metadata.id);
         Ok(registry)
     }
 
