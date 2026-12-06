@@ -2399,6 +2399,12 @@ pub const SERMO_SET_HANDLER_REPLY: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I32, I64],
     ret: None,
 };
+/// Attach a lazy integer generator to a conversation, copying its environment into the arena.
+pub const SERMO_SET_HANDLER_PRODUCER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_conversation_set_handler_producer",
+    params: &[I64, Ptr, Ptr, I64, I64],
+    ret: Some(I64),
+};
 /// Store a Faber handler's textual alternate exit as the conversation's failure message.
 pub const SERMO_SET_HANDLER_ERROR: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_set_handler_error",
@@ -4216,6 +4222,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_TEXT,
     SERMO_SET_HANDLER_REPLY,
     SERMO_SET_HANDLER_ERROR,
+    SERMO_SET_HANDLER_PRODUCER,
     SERMO_SET_OPENER_NIL,
     SERMO_SET_OPENER_I64,
     SERMO_SET_OPENER_VALOR,

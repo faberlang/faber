@@ -372,6 +372,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(sermo, __faber_clif_v1_sermo_id),
         sym!(sermo, __faber_clif_v1_sermo_send),
         sym!(sermo, __faber_clif_v1_sermo_set_handler_error),
+        sym!(sermo, __faber_clif_v1_conversation_set_handler_producer),
         sym!(sermo, __faber_clif_v1_sermo_set_handler_reply),
         sym!(sermo, __faber_clif_v1_sermo_text),
         sym!(sermo, __faber_clif_v1_sermo_set_opener_bytes),

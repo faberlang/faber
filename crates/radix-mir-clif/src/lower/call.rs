@@ -2156,6 +2156,8 @@ impl FunctionLower<'_, '_> {
         if resolved_frame != frame {
             return Err(Decline::new("sermo receive frame definition mismatch"));
         }
+        // A receive can resume a handler that allocates or collects tensors.
+        self.publish_tensors();
         let received = self
             .call_runtime(&abi::SERMO_RECEIVE, &[handle])?
             .ok_or_else(|| Decline::new("sermo receive payload"))?;
@@ -2417,12 +2419,6 @@ impl FunctionLower<'_, '_> {
                 function.is_generator,
             )
         };
-        if is_generator {
-            return Err(crate::lower::decline_not_yet!(
-                "ad_handler_generator",
-                "ad handler generator"
-            ));
-        }
         if params.len() > 1 || params.len() != usize::from(opener.is_some()) {
             return Err(Decline::new("ad handler opener shape"));
         }
@@ -2448,6 +2444,25 @@ impl FunctionLower<'_, '_> {
             })
             .collect::<Lowered<Vec<_>>>()?;
         let args: Vec<MirOperand> = opener.into_iter().cloned().collect();
+        if is_generator {
+            if params
+                .iter()
+                .any(|param| matches!(param.mode, MirParamMode::Ref | MirParamMode::MutRef))
+            {
+                return Err(crate::lower::decline_not_yet!(
+                    "ad_handler_generator_reference",
+                    "ad handler generator reference parameter"
+                ));
+            }
+            return self.start_ad_handler_producer(
+                id,
+                handle,
+                &args,
+                &param_reps,
+                return_ty,
+                error_ty,
+            );
+        }
         let by_address = self.address_flags(id);
         let reference = self.function_ref(id)?;
         let mut values = vec![self.abi.arena()];
@@ -2500,6 +2515,84 @@ impl FunctionLower<'_, '_> {
                 .ok_or_else(|| Decline::new("ad handler result"))?;
             self.store_ad_handler_reply(handle, return_ty, Some(value), result_rep)?;
         }
+        Ok(())
+    }
+
+    /// Attach a parked producer whose environment outlives this caller's frame.
+    fn start_ad_handler_producer(
+        &mut self,
+        id: MirFunctionId,
+        handle: Value,
+        args: &[MirOperand],
+        params: &[Rep],
+        return_ty: MirType,
+        error_ty: Option<MirType>,
+    ) -> Lowered<()> {
+        if !matches!(
+            resolve(self.state.input.types, return_ty.semantic_id()),
+            Type::Primitive(radix_types::Primitive::Int)
+        ) || params
+            .iter()
+            .any(|rep| !matches!(rep, Rep::Int | Rep::Unit))
+            || self.state.closure_environment(id).is_some()
+            || error_ty
+                .is_some_and(|ty| !matches!(rep_of(self.state.input.types, ty), Ok(Rep::Text)))
+        {
+            return Err(crate::lower::decline_not_yet!(
+                "ad_handler_generator_shape",
+                "ad handler generator shape"
+            ));
+        }
+        let words = u32::try_from(args.len() + 2)
+            .ok()
+            .and_then(|n| n.checked_mul(16))
+            .ok_or_else(|| Decline::new("ad handler generator environment size"))?;
+        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            words,
+            4,
+        ));
+        let env = self.builder.ins().stack_addr(self.state.pointer, slot, 0);
+        let flags = MemFlagsData::new();
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        for offset in (0..words).step_by(8) {
+            self.builder.ins().store(flags, zero, env, offset as i32);
+        }
+        self.builder.ins().store(flags, self.abi.arena(), env, 0);
+        let mut position = 0usize;
+        for (arg, want) in args.iter().zip(params.iter().copied()) {
+            if want == Rep::Unit {
+                continue;
+            }
+            let (value, have) = self.scalar(arg)?;
+            let value = self.coerce(value, have, want)?;
+            let offset = i32::try_from((position + 1) * 16)
+                .map_err(|_| Decline::new("ad handler generator environment offset"))?;
+            self.builder.ins().store(flags, value, env, offset);
+            position += 1;
+        }
+        let body = self.state.producer_body(id)?;
+        let reference = self
+            .state
+            .module
+            .declare_func_in_func(body, self.builder.func);
+        let body = self.builder.ins().func_addr(self.state.pointer, reference);
+        let size = self.builder.ins().iconst(types::I64, i64::from(words));
+        let error_offset = if error_ty.is_some() {
+            ((position + 1) * 16) as i64
+        } else {
+            -1
+        };
+        let error_offset = self.builder.ins().iconst(types::I64, error_offset);
+        let started = self
+            .call_runtime(
+                &abi::SERMO_SET_HANDLER_PRODUCER,
+                &[handle, body, env, size, error_offset],
+            )?
+            .ok_or_else(|| Decline::new("ad handler producer start result"))?;
+        self.builder
+            .ins()
+            .trapz(started, cranelift_codegen::ir::TrapCode::unwrap_user(1));
         Ok(())
     }
 

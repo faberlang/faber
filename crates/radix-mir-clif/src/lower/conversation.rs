@@ -185,6 +185,8 @@ impl FunctionLower<'_, '_> {
                 )
             }
             Reply::Ints => {
+                // Materialization can resume a generator with collecting effects.
+                self.publish_tensors();
                 let default = self.builder.ins().iconst(types::I64, 0);
                 let fallback = self.sermo_fallback(conversion, default)?;
                 list_fallback = Some(fallback);

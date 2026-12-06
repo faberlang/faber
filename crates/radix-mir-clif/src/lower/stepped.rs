@@ -222,7 +222,7 @@ pub(super) struct SteppedCursor {
 impl ModuleState<'_> {
     /// Declare or reuse the producer trampoline of a generator; its body is defined by the
     /// module's pending-work loop through [`define_producer_body`].
-    fn producer_body(&mut self, generator: MirFunctionId) -> Lowered<FuncId> {
+    pub(super) fn producer_body(&mut self, generator: MirFunctionId) -> Lowered<FuncId> {
         if let Some(found) = self.producer_bodies.get(&generator) {
             return Ok(*found);
         }

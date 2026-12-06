@@ -162,13 +162,10 @@ fn bits_generic_kernel_reference_case_emits_on_clif_jit_with_device_dispatch() {
     .unwrap_or_else(|error| panic!("{case} clif-jit emission: {error:?}"));
 }
 
-/// The sermo-close reference case is refused on clif by the `ad` handler generator gap, a
-/// distinct cause from the `b64` flow above: its `numeri:numera` handler is a `fiunt`
-/// generator, and the clif `ad` boundary has no route to run a generator handler. This pins
-/// the refusal identity (not its prose) for the unresolved cause.
+/// The reference handler's generator route emits on CLIF; execution is checked separately.
 #[cfg(feature = "mir-clif")]
 #[test]
-fn sermo_close_reference_case_refuses_as_ad_handler_generator_on_clif_jit() {
+fn sermo_close_reference_case_emits_on_clif_jit() {
     let case = "corpus/reference/method/sermo/sermo-close.fab";
     let path = std::env::current_dir()
         .expect("current package directory")
@@ -188,21 +185,7 @@ fn sermo_close_reference_case_refuses_as_ad_handler_generator_on_clif_jit() {
     );
     let result = compile(&session, case, &source, ModuleCompileRequest::default());
     eprintln!("{case} diagnostics: {:#?}", result.diagnostics);
-    assert!(!result.success(), "{case} unexpectedly compiled on clif-jit");
-    let refusal = result
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code.as_deref() == Some("E1765"))
-        .unwrap_or_else(|| panic!("{case} refused without E1765: {:?}", result.diagnostics));
-    assert_eq!(
-        refusal
-            .args
-            .iter()
-            .find(|arg| arg.name == "issue")
-            .map(|arg| arg.value.as_str()),
-        Some("clif_ad_handler_generator_not_yet"),
-        "the refusal is the ad handler generator gap: {refusal:?}"
-    );
+    assert!(result.success(), "{case} failed: {:?}", result.diagnostics);
 }
 
 // ── faber roundtrip / annotation ──

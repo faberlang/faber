@@ -217,3 +217,91 @@ fn corpus_lockstep_cpu_jit_stdout() {
         }
     }
 }
+
+#[test]
+fn sermo_close_reference_case_runs_on_clif_jit() {
+    const CHILD: &str = "FABER_SERMO_CLOSE_JIT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["sermo_close_reference_case_runs_on_clif_jit", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .expect("spawn isolated JIT test");
+        assert!(
+            output.status.success(),
+            "JIT child failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+    static PRINTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    unsafe extern "C" fn print_int(_: *const c_void, _: i32, value: i64) {
+        PRINTED.lock().unwrap().push(value.to_string());
+    }
+    unsafe extern "C" fn print_bool(_: *const c_void, _: i32, value: i8) {
+        PRINTED
+            .lock()
+            .unwrap()
+            .push(if value == 0 { "falsum" } else { "verum" }.to_owned());
+    }
+    unsafe extern "C" fn print_text(_: *const c_void, _: i32, text: *const u8) {
+        // SAFETY: the JIT supplies a live CLIF text handle.
+        let len = unsafe { text.cast::<i64>().read_unaligned() } as usize;
+        let bytes = unsafe { std::slice::from_raw_parts(text.add(8), len) };
+        PRINTED
+            .lock()
+            .unwrap()
+            .push(std::str::from_utf8(bytes).unwrap().to_owned());
+    }
+    let fixture = include_str!("../../../../corpus/reference/method/sermo/sermo-close.fab");
+    let (source, expected) = fixture.split_once("+++ text stdout\n").unwrap();
+    let stream =
+        include_str!("../../../../corpus/behavior/ad-serve/cursor-handler-interleaves-with-its-consumer/main.fab");
+    let (stream, _) = stream.split_once("+++ text stdout\n").unwrap();
+    let stream = stream.replace("    nota \"finis\"", "    fac {\n        sit bivalens closed ← s.close()\n        nota closed\n    }\n    cape err { nota err }\n    nota \"finis\"");
+    assert!(stream.contains("s.close()"));
+    faber_cli::package::register_clif_runtime();
+    let mut symbols = crate::installed_clif_runtime().unwrap().symbols();
+    for (name, address) in &mut symbols {
+        match *name {
+            "__faber_clif_v1_print_i64" => *address = print_int as *const u8,
+            "__faber_clif_v1_print_bool" => *address = print_bool as *const u8,
+            "__faber_clif_v1_print_text" => *address = print_text as *const u8,
+            _ => {}
+        }
+    }
+    let session = Session::new(
+        config(Target::MirClif).with_clif_engine(crate::ClifEngine::Jit(crate::ClifRuntimeTable::new(symbols))),
+    );
+    let failing = include_str!("../../../../corpus/behavior/ad-serve/generator-close-error/main.fab");
+    let (failing, failing_expected) = failing.split_once("+++ text stdout\n").unwrap();
+    for (source, expected) in [
+        (source, expected.trim()),
+        (stream.as_str(), "produce 0\nconsume 0\nproduce 1\nconsume 1\nverum\nfinis"),
+        (failing, failing_expected.trim()),
+    ] {
+        let result = crate::driver::compile(
+            &session,
+            "sermo-close.fab",
+            source,
+            crate::driver::ModuleCompileRequest::default(),
+        );
+        assert!(result.success(), "compile: {:?}", result.diagnostics);
+        let Some(crate::Output::ClifJit(output)) = result.output else {
+            panic!("no JIT image")
+        };
+        PRINTED.lock().unwrap().clear();
+        let mut status = None;
+        // SAFETY: the installed runtime owns the arena and the image stays live throughout the call.
+        unsafe {
+            (crate::installed_clif_host_ops().unwrap().run_with_arena)(Vec::new(), &mut |arena| {
+                status = Some((output.program.incipit())(arena.cast_mut()));
+            });
+        }
+        assert_eq!(status, Some(0));
+        assert_eq!(PRINTED.lock().unwrap().join("\n"), expected);
+    }
+}
