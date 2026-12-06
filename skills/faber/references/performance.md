@@ -9,7 +9,7 @@ were re-measured for this file. Measurement rules (paired, interleaved, fresh
 processes; `faber perf` and `case.toml [perf]`) live in
 `corpus/bench-gpu/README.md`. Kernel tiers, device limits and launch syntax are
 cross-linked from `SKILL.md`, `references/idioms.md`, and
-`canonical-faber/references/patterns.md`; loop spelling is `grammar/EBNF.md`
+`references/patterns.md`; loop spelling is `grammar/EBNF.md`
 (`itera_stmt`, `itera_clause`, `apud_clause`, `filum_clause`, `reducta_expr`).
 
 ## The one-line model

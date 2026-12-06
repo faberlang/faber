@@ -611,11 +611,11 @@ The public website https://faberlang.dev holds the language guide, reference, ch
 ## References
 
 - `references/grammar.md` — compact construct map
-- `references/idioms.md` — writing natural Faber: style, naming, semantic tone, and the selective beyond-core construct highlights (including library/device seams)
+- `references/idioms.md` — writing natural Faber (style, naming, semantic tone, beyond-core highlights) and the canonical review pass: evidence ladder, severities, procedure, and the review-only pattern rules
 - `references/operators.md` — operator table, precedence, tensor glyphs, the error-conversion seam law. The rank-dispatched vector/matrix/tensor inner product is `a ⋅ b` (U+22C5).
 - `references/locales.md` — locale packs, precedence, pack schema, diagnosis
+- `references/patterns.md` — the good/bad pattern library the review pass walks, entry by entry
 - `references/examples.md` — corpus navigation and high-value exempla
-- `canonical-faber/SKILL.md` — style audit of existing `.fab` source
 
 Read only the reference needed for the task, then inspect live repo paths.
 

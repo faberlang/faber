@@ -2,6 +2,8 @@
 
 Use this file when the task is about writing Faber naturally rather than merely legally. Default to application code, especially command-line applications and packages, before compiler-internal concerns.
 
+The canonical review pass over existing source (evidence ladder, severities, procedure, library growth) is the last section of this file; the pattern library it walks is `patterns.md`.
+
 Locale convention: prose names constructs by their en spellings (`class`, `const`, `return`);
 the stable Latin key appears as a short `(la ...)` gloss where a reader will meet it in the corpus,
 in diagnostics, or in `faber explain`.
@@ -626,7 +628,8 @@ This rule is only for administrative alias/re-export boundaries. At a trust
 boundary, keep an explicit `match err` in the conversion-function body and
 account for the source variants deliberately. The lookup is direct and
 fail-closed: a missing pair reports `E1136`, never
-an auto-composed chain. One row per concrete pair; duplicates report both
+an auto-composed chain. Review severity: `canon-violation` of the
+error-conversion boundary rule in `operators.md`. One row per concrete pair; duplicates report both
 spans, builtin rows cannot be shadowed, the declaring module must own an end
 of the pair, and the body is a pure re-presentation. The live pair is
 exercised by `lib/norma/exempla/error-conversio/` (`faber check` on the directory).
@@ -640,7 +643,12 @@ from the thing it iterates. The stride math is mechanically
 unverifiable, and an out-of-bounds access stays writable when `get(...) coalesce …`
 turns a failed lookup into a fallback value.
 
-The anti-pattern has this shape (a hand-built extent plus stride indexing):
+The anti-pattern has this shape (a hand-built extent plus stride indexing).
+This review finding is specifically for range bounds that re-derive a container
+extent and manually index that same container; genuinely count-like ranges stay
+correct. This is a `canon-violation`: the lost static fact also blocks
+compile-time unrolling (unrolling refuses non-literal extents rather than
+guessing).
 
 **Bad — re-derived extent plus stride indexing:**
 
@@ -752,6 +760,25 @@ reminders, not a second EBNF.
 - **Wrong form:** Do not redeclare the shared field inside a variant, and do not
   put the annotation on an ordinary genus field (`E1463`). The current parser rejects
   the redeclaration with `E1670`.
+
+**Bad — repeated match wrapper:**
+
+```text
+fn message(ShapeError e) → string {
+    match e {
+        case Incompatible let message { return message }
+        case ElementMismatch let message, expected, actual { return message }
+    }
+}
+
+return message(error)
+```
+
+**Good — direct shared-field member:**
+
+```text
+return error.message
+```
 
 ### Generic class and call-site application
 
@@ -887,3 +914,160 @@ reminders, not a second EBNF.
 The tensor glyph table and the iteration/reduction section immediately above
 are existing highlights, not grammar to repeat here. Keep their cross-links
 when adding a library-specific example.
+
+# Canonical review pass
+
+This reference also owns the review pass over existing `.fab` source, used by
+`faber-idiom-review` and by any review of a package, exemplum, library or
+application. The pattern library in `patterns.md` grows with every review.
+The pass is prescriptive: it says which patterns to follow and which to avoid,
+and usage frequency alone is never why a pattern is preferred.
+
+## Say the shape, not the accumulator
+
+Language models have seen far more C and Python softmax, RoPE, matmul, and
+stride-walk code, written without language-level tensor or collection
+constructs, than Faber. That habit produces accumulator variables,
+counter-`while` loops, `while`+`for` pairs, nested counter walks, and folds
+through a hand-managed binding, because those languages have no streamlined
+forms. It is the wrong habit for Faber.
+Faber puts the fold into the expression itself:
+`reduce via sum from t at [i] let s { return term }` (the distributed
+`thread lane` clause is admitted only inside a kernel entry;
+`corpus/reference/concept/summa/summa-en.fab`). It
+`for exclusive m, exclusive n let i, j` nests two loops in one definition:
+the comma opens the next loop inward, so `i` is outer and `j` inner. For a
+zero-start single loop, prefer `for exclusive n` or `for inclusive n` over
+writing the explicit zero endpoint. Implied `exclusive`/`inclusive` ranges ascend from 0 and run zero times on negative bounds; explicit two-bound ranges remain bidirectional. Aligned
+lists use lockstep `for from a with b let x with y`. It folds through closure
+intrinsics, whose parameters are typed: `nums.reduce(fn (int acc, int x) ∴ acc + x, 0)`.
+Prefer the construct that states the operation's shape instead of reproducing
+its imperative scaffolding.
+
+| Hand-rolled habit | Faber construct |
+| --- | --- |
+| counter-`while` / managed counter walks | nested `for range` clauses (the first is outermost); aligned collections use lockstep `for from a with b let x with y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
+| accumulator variable + loop | `.reduce(fn (int acc, int x) ∴ expr, init)` — no managed binding; closure parameters are typed |
+| transform loop building a new list | `.map(fn (int x) ∴ expr)` |
+| predicate loop with appends | `.filter(fn (int x) ∴ pred)` |
+| tensor reduction loops | `reduce via sum from t at [i] let s { return s }`, `reduce via max from scores at [i, j]` (one `at` name per axis) |
+| best-index scan loops | `.argmax() coalesce 0` / `.argmin() coalesce 0` twins (`int ∪ none`; empty yields null) |
+
+**Convert or record.** Hunt these families in existing source and convert
+when a covering construct exists. If no construct covers the site, leave the
+implementation in place with an in-code reason. Do not invent semantics or
+force a conversion merely to remove a loop.
+
+The mechanism is compiler lowering, not aesthetic compression. Language-level
+constructs carry their shape into MIR (the compiler's mid-level intermediate representation) and per-target kernel plans; for
+example, tensor `⋅` is a `CollectionKernelPlan::TiledMatMul` in `radix-mir`
+(`crates/radix-mir/src/kernel_plan/`). A hand-rolled loop freezes one
+imperative shape and cannot reach those recipes, so the compiler can optimize
+the language construct for the target better than the hand can. A library may
+mark the sites it deliberately keeps with `# legacy-L2:` / `# legacy-L3:`
+comments stating the reason; those are recorded, not findings.
+
+## Scope
+
+- Input: existing `.fab` source — packages, exempla, library source, applications.
+- Output: findings naming the non-idiomatic pattern, the preferred form, and
+  the evidence behind it — plus a library note: patterns worth adding to the pattern library.
+- Not this skill: grammar/type errors (compile findings), writing new code from
+  scratch (the `faber` skill), compiler-source presentation (the `faberlang` skill, `../faberlang/SKILL.md`).
+
+## What counts as canonical
+
+Evidence ladder, strongest first:
+
+1. **Documented rules** — the **Hard Rules** section of the parent skill (`SKILL.md`) and `idioms.md`.
+2. **Corpus and library exemplars** — `corpus/` (find a term by its
+   frontmatter `explains`) plus named library files cited per entry
+   (`lib/norma/src/…`).
+3. **Library entries** — `patterns.md`, each with a severity and an
+   `Evidence:` line.
+
+A suspicion backed by none of these is an `observation`, never an asserted
+finding. The live tree always wins over this library.
+
+## Review procedure
+
+1. **Locale first.** Resolve the code locale (CLI `--locale`, `+++`
+   frontmatter, `faber.toml`, pack data) exactly as the `faber` skill requires. Never
+   flag a spelling as non-idiomatic before locale resolution — surface
+   spellings are pack facts, not style.
+2. **Separate law from style.** Run `faber check <path>` on the target (from
+   the repo root: `cargo run -p faber -- check <path>`; the default output carries the
+   message and help; `--no-diagnostics` gives the compact form). Compile errors are reported separately as compile findings. Common mainstream forms that do not match Faber's rules include `static` module/class declarations, `var` or run-time `const` bindings, `?:` conditionals, `T ∪ null`, and `T?`; use the parent skill's current forms and diagnostics. Violations of the parent skill's hard rules that still compile (banned or invented forms)
+   stay in scope.
+3. **Mechanical pass.** Walk every entry in `patterns.md` against
+   the target. Every entry is asserted at its stated severity.
+4. **Ground novel suspects.** For a construct not covered by the library, look
+   the term up by frontmatter `explains` in `corpus/`, read the nearby exemplar, and
+   compare. Flag `non-preferred` only with a corpus citation; otherwise record
+   an `observation`.
+5. **Report.** For each finding: severity, `path:line`, offending snippet,
+   preferred form rendered in the file's locale surface, and evidence (rule
+   citation or exemplar path). Close with the library note.
+
+## Severities
+
+- `canon-violation` — violates a documented rule the compiler still accepts:
+  banned or invented forms in library
+  source, …). A form the compiler rejects is a compile finding, not
+  a `canon-violation`.
+- `non-preferred` — legal, but a documented preference or corpus-dominant form
+  was not taken (block guard instead of the one-statement `then return`,
+  Allman braces, `∪ none` for an omittable parameter instead of `optional`,
+  a leading `_` on a private helper — `W0049`, …).
+- `observation` — suspected non-idiom with no backing yet; stated as a
+  question and queued for the pattern library.
+- `preferred` — used only on library entries that document an endorsed form
+  (for example the `⊺` glyph); a review reports the non-endorsed twin as
+  `non-preferred`, never `preferred`.
+
+## Construct-choice pairs
+
+`idioms.md` (Semantic Tone) owns the distinctions — `match`
+(la `discerne`) vs `switch` (la `elige`), `enum` (la `ordo`) vs `union` (la
+`discretio`), `ref` / `mut` / `from` (la `de` / `in` / `ex`), `let` / `mut` /
+`ref` / `const` (la `sit` / `varia` / `de` / `fixum`), and `async` /
+`generator` / `async generator` (la `fiet` / `fiunt` / `fiet fiunt`). When a review finds the wrong member of a pair in
+use, add the concrete code pair to the library rather than restating
+the tone list here. Two pairs the compiler now enforces or hints at:
+
+- `match` (la `discerne`) discriminates closed sets only — unions, enums, variant
+  types. Literal and range dispatch is `switch` (la `elige`) or an `si` test; the
+  pack help for `E0869` says "test values
+  with `elige`".
+- Module constants are `const T X = e` with `=` (compile-time value; a module-level `let`/`mut` binding there is `E1642`). A failable `↦` is covered by `⊥ default`, a local handler, or an enclosing `⇥ string` (`main` is exempt and traps): `E1138` otherwise.
+
+## Growing the library
+
+After each review, update `patterns.md`:
+
+- **Add** an entry when a pattern recurs, a maintainer confirms a taste, or a
+  documented rule backs it. One-off suspicions stay out.
+- **Prescriptions, not inventories** — an entry carries the preferred form,
+  the anti form, and its evidence. Usage counts and survey tables do not
+  belong in this skill.
+- **Entry shape**: `id`, one-line claim, severity, `Evidence:` line, bad/good
+  pair, optional scope. The evidence names only things a reader can check in
+  this repository: a diagnostic code, a `corpus/` file, `grammar/EBNF.md`, or a
+  plain sentence of reasoning.
+- **Retire or fix** entries the live tree contradicts — verify cited exemplar
+  paths still exist and still show the good form. Never keep a pattern the
+  corpus rejects.
+- **Do not add**: grammar facts (owned by `grammar/EBNF.md`), locale surface
+  differences (pack facts, not style), or rule prose already owned by parent
+  references (add only the new code pair).
+
+Keep library edits in a separate commit from any code under review.
+
+## Fast checks
+
+- Locale resolved before any finding?
+- Compile findings separated from style findings?
+- Every finding cites a rule or a live corpus path?
+- Preferred forms rendered in the file's locale surface?
+- Library updated for genuinely new recurring patterns — and left alone for
+  one-offs?

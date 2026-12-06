@@ -26,8 +26,6 @@ enum SkillCommand {
         file: String,
     },
     /// Install one skill or all skills into a skills directory
-    ///
-    /// canonical-faber also installs its faber dependency.
     Install {
         /// Skill name, or "all" for every skill
         name: String,
@@ -190,11 +188,6 @@ fn resolve_file(dir: &'static str, file: &str) -> Result<&'static [u8], String> 
 fn install(name: &str, dest: &Path) -> Result<(), String> {
     let selected: Vec<_> = if name == "all" {
         skill_dirs()
-    } else if name == "canonical-faber" {
-        vec![
-            ("faber", skill_dir("faber")?),
-            ("canonical-faber", skill_dir("canonical-faber")?),
-        ]
     } else {
         vec![(name, skill_dir(name)?)]
     };

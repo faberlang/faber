@@ -20,7 +20,7 @@ fn embedded_skills_install_complete_and_refuse_existing() {
             );
         }
     }
-    assert!(root.join("canonical-faber/SKILL.md").is_file());
+    assert!(!root.join("canonical-faber").exists());
     assert!(!root.join("faber/canonical-faber").exists());
     assert!(!root.join("faberlang").exists());
     assert!(!root.join("parallel").exists());
@@ -68,10 +68,10 @@ fn frontmatter_field_reads_quoted_and_bare_values() {
         frontmatter_field(source, "description").as_deref(),
         Some("Write: check, and run.")
     );
-    let single = "---\nname: 'canonical-faber'\n---\n";
+    let single = "---\nname: 'faber-types'\n---\n";
     assert_eq!(
         frontmatter_field(single, "name").as_deref(),
-        Some("canonical-faber")
+        Some("faber-types")
     );
     assert_eq!(frontmatter_field(single, "description"), None);
     assert_eq!(
@@ -135,9 +135,9 @@ fn embedded_skills_sorted_with_faber_first() {
     let mut rest = names[1..].to_vec();
     rest.sort();
     assert_eq!(&names[1..], rest.as_slice());
-    assert!(names.contains(&"canonical-faber".to_string()));
+    assert!(!names.contains(&"canonical-faber".to_string()));
     assert!(skill_dir("faber").is_ok());
-    assert!(skill_dir("canonical-faber").is_ok());
+    assert!(skill_dir("canonical-faber").is_err());
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn skill_read_resolves_bundled_files_and_hints_on_miss() {
     assert!(stderr.contains("unknown skill: missing"), "{stderr}");
     assert!(stderr.contains("available skills:"), "{stderr}");
     assert!(stderr.contains("faber"), "{stderr}");
-    assert!(stderr.contains("canonical-faber"), "{stderr}");
+    assert!(stderr.contains("faber-types"), "{stderr}");
 
     let missing_file = Command::new(&binary)
         .args(["skill", "read", "faber", "nope"])
@@ -338,28 +338,13 @@ fn resolve_file_prefers_exact_path_then_name_then_stem() {
 }
 
 #[test]
-fn canonical_install_includes_only_user_dependencies() {
-    let root = std::env::temp_dir().join(format!("faber-canonical-test-{}", std::process::id()));
+fn faber_install_is_a_single_self_contained_skill() {
+    let root = std::env::temp_dir().join(format!("faber-single-test-{}", std::process::id()));
     if root.exists() {
         std::fs::remove_dir_all(&root).expect("cleanup stale test directory");
     }
-    install("canonical-faber", &root).expect("install canonical");
+    install("faber", &root).expect("install faber");
     assert!(root.join("faber/SKILL.md").is_file());
-    assert!(root.join("canonical-faber/SKILL.md").is_file());
-    assert!(!root.join("faberlang").exists());
-    assert!(!root.join("parallel").exists());
-    std::fs::remove_dir_all(root).expect("cleanup");
-}
-
-#[test]
-fn canonical_install_refuses_dependency_conflict_before_writing() {
-    let root =
-        std::env::temp_dir().join(format!("faber-canonical-conflict-{}", std::process::id()));
-    if root.exists() {
-        std::fs::remove_dir_all(&root).expect("cleanup stale test directory");
-    }
-    std::fs::create_dir_all(root.join("faber")).expect("existing dependency");
-    assert!(install("canonical-faber", &root).is_err());
     assert!(!root.join("canonical-faber").exists());
     std::fs::remove_dir_all(root).expect("cleanup");
 }

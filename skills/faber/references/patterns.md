@@ -1,7 +1,7 @@
 # Canonical Faber — Pattern Library
 
-A growing collection of good/bad pairs used by the `canonical-faber` review
-pass: patterns to follow and patterns to avoid. "Canonical" means the
+A growing collection of good/bad pairs used by the canonical review pass in
+`idioms.md`: patterns to follow and patterns to avoid. "Canonical" means the
 preferred form. Entries cite their evidence; the live tree wins over this
 file. This file prescribes — it does not inventory current usage. Examples
 use the `en` surface unless noted — render through the reviewed file's locale.
@@ -33,7 +33,12 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | ---- | ---- | ---- |
 | type-first-decl | canon-violation | declarations are type-first `T name`, never `name: T` |
 | nullable-union | canon-violation | nullability is `T ∪ none`, never an invented suffix |
-| flat-norma-imports | canon-violation | `norma:*` imports are flat English module names |
+| flat-norma-imports | canon-violation | `norma:*` imports are flat English module names; the legacy `norma/` path is not the module id |
+| text-replace-over-char-loop | non-preferred | text surgery is `s.replace(from, to)` / `s.starts_with(p)` / `s.slice(a, b)`, not a per-character scan rebuilding a list |
+| window-copy-over-direct-index | non-preferred | a hot loop indexes its list carrier; it does not cut a fresh list window (`xs[i ‥ i + w]`, `xs.slice(i, i + w)`) per iteration — list slices copy, they are not views |
+| mut-class-receiver | canon-violation | a mutating call needs a writable receiver and a `mut` (la `varia`) field; a write-once `let` receiver cannot mutate |
+| two-collection-bound-hoist | non-preferred | a walk bounded by two collections hoists `min` once and takes one `for`, not a compound `while` predicate |
+| section-banner-gates | non-preferred | a multi-stage pipeline (training/inference forward passes) gates each stage with a fixed-width `# --- label ---…` banner, adding `(fail closed)` to `require` validation stages, instead of bare prose comments |
 | externa-subsidia-library-source | canon-violation | `@ externa` / `@ subsidia` are rejected (`E1451`); library source uses native Faber, `ad` templates, or explicit `panic` deferral |
 | anonymous-object-literal | non-preferred | construction states its destination: `Type { field ← expr }`, `_ { … }` or bare `{ field ← expr }` for a typed cell; quoted-key `{ "k": v }` is JSON, not a record |
 | empty-collection-type | canon-violation | empty collections carry a declared type with `empty`; the untyped `let x ← empty` is rejected |
@@ -138,15 +143,21 @@ fn divide(int a, int b) → int ∪ none {
 
 ## flat-norma-imports
 
-**`norma:*` module paths are flat and use the English module names.**
+**`norma:*` module paths are flat and use the English module names. The module id is `norma:<leaf>`; the legacy `norma/<leaf>` slash path is not a module and its siblings are not reachable through the facade.**
 
 canon-violation · Evidence: live `lib/norma/src/` module layout (`fs`, `text`, `json`, `console`, `process`, `time`, `math`, …); an unknown module name fails with `E1739`
 
 ```text
+# ✗ legacy slash path
+import from "norma/json"
+import from "norma/text"
+
 # ✓ flat English norma module path
 import from "norma:json"
 import from "norma:fs"
 ```
+
+Import the leaf that owns the concern (`leaf-module-imports`); the legacy slash spelling appears in ported packages and is a finding, not a supported alias.
 
 ## externa-subsidia-library-source
 
@@ -249,7 +260,7 @@ fn classify(int x) → string {
 
 **When the conversion is the point of the line and the destination is an assignable place with a known type, use `place ↤ value` (optionally `⊥ default`) instead of routing `↦` and storing `←` separately.**
 
-non-preferred · Evidence: `../../references/idioms.md` (Conversion-Directed Assignment); `corpus/reference/operator-group/conversion-assign/conversio-assign.fab`; `grammar/EBNF.md` `fixum_decl`, `assignment`, `inline_default` (`inline_default ::= '⊥' unary_expr`), and the Conversion-Directed Assignment prose. `↤` needs a concrete destination type: `let int total ↤ "7"` is legal, but an inferred slot (`let _ total ↤ "7"`) cannot supply the conversion target (`E0268`); `⊥` belongs to failable conversions (including the one `↤` performs) and failable calls, and is not a fallback on an ordinary `←` assignment. Apply `↤` only where its precondition genuinely holds — an assignable place with a known type where the conversion is the point of the line; otherwise explicit `↦` reads clearer.
+non-preferred · Evidence: `idioms.md` (Conversion-Directed Assignment); `corpus/reference/operator-group/conversion-assign/conversio-assign.fab`; `grammar/EBNF.md` `fixum_decl`, `assignment`, `inline_default` (`inline_default ::= '⊥' unary_expr`), and the Conversion-Directed Assignment prose. `↤` needs a concrete destination type: `let int total ↤ "7"` is legal, but an inferred slot (`let _ total ↤ "7"`) cannot supply the conversion target (`E0268`); `⊥` belongs to failable conversions (including the one `↤` performs) and failable calls, and is not a fallback on an ordinary `←` assignment. Apply `↤` only where its precondition genuinely holds — an assignable place with a known type where the conversion is the point of the line; otherwise explicit `↦` reads clearer.
 
 ```text
 # (in main — see the failable-conversion note in the preamble)
@@ -302,7 +313,7 @@ a ↤ b ↤ "x" ⊥ 7
 
 **Opening brace sits on the same line as its construct; one statement per line; four-space indent.**
 
-non-preferred · Evidence: `../../references/idioms.md` Formatting Patterns; corpus throughout. Style only — the Allman form below compiles.
+non-preferred · Evidence: `idioms.md` Formatting Patterns; corpus throughout. Style only — the Allman form below compiles.
 
 ```text
 # ✗ opening brace on its own line
@@ -515,7 +526,7 @@ no row/column distinction; matrices and tensors of known rank 3 or more transpos
 
 **Device (`kernel`) bodies spell tensor operations with the same glyphs as host code — `out ⇇ a ⋅ b` lowers through the tiled matmul recipe (a kernel `mut` tensor parameter is a device buffer, so the write is the copy-into `⇇`; a whole-tensor `←` there is `E1561`); method-call spellings in device bodies are non-preferred.**
 
-preferred · Evidence: the kernel kind dirs under `corpus/reference/kernel/` and the `corpus/reference/operator-group/*/glyph-*.fab` exemplars. Scope: device-library code; device execution is target-specific (see `../../references/idioms.md`), so cite exemplars for what a kernel may contain.
+preferred · Evidence: the kernel kind dirs under `corpus/reference/kernel/` and the `corpus/reference/operator-group/*/glyph-*.fab` exemplars. Scope: device-library code; device execution is target-specific (see `idioms.md`), so cite exemplars for what a kernel may contain.
 
 ```fab
 # ✓ glyph body (`corpus/reference/kernel/cuda/matmul-proof.fab`, shown in its accepted legacy annotation spelling)
@@ -621,7 +632,7 @@ Keep `∷` where the receiver is untyped or no auto-conversion exists (`0x80 ∷
 
 ## dimensional-types-when-fixed
 
-**Data whose size is a compile-time fact uses dimensional types — `vf32[3]`, `tf32[4]`, `matrix<f32, [3, 2]>` — or, for a capacity bound on a list or string, the bounded forms `list<T, [N]>` / `string[N]`; not un-sized collections. `vector` and `matrix` are register-class values on the semantic and MIR layers (every bind and store copies, and `ref`/`copy`/`own` are refused with `E0739`), while statically shaped `tensor` values are aliasing containers whose shape is a compile-time fact the compiler reads (unmarked bind shares storage; `copy`/`own`/`ref` apply). For the bounded list family, the size is a capacity/length contract, not a reserve hint: reservation removes reallocation (18-21 reallocations to zero in the counted list-append receipt) but its measured wall time was mixed — no-reservation/reserved medians of 1.023x and 0.659x, no consistent elapsed-time win — and a bound can add shape guards (the LLVM backend's emitted append enforces the capacity). Write the size where the bound is a real invariant; the reconciled guidance lives in [`../../references/performance.md`](../../references/performance.md).**
+**Data whose size is a compile-time fact uses dimensional types — `vf32[3]`, `tf32[4]`, `matrix<f32, [3, 2]>` — or, for a capacity bound on a list or string, the bounded forms `list<T, [N]>` / `string[N]`; not un-sized collections. `vector` and `matrix` are register-class values on the semantic and MIR layers (every bind and store copies, and `ref`/`copy`/`own` are refused with `E0739`), while statically shaped `tensor` values are aliasing containers whose shape is a compile-time fact the compiler reads (unmarked bind shares storage; `copy`/`own`/`ref` apply). For the bounded list family, the size is a capacity/length contract, not a reserve hint: reservation removes reallocation (18-21 reallocations to zero in the counted list-append receipt) but its measured wall time was mixed — no-reservation/reserved medians of 1.023x and 0.659x, no consistent elapsed-time win — and a bound can add shape guards (the LLVM backend's emitted append enforces the capacity). Write the size where the bound is a real invariant; the reconciled guidance lives in [`performance.md`](performance.md).**
 
 non-preferred · Evidence: `corpus/reference/type/tensor/bracket-access.fab` (`mut tf32[4] input ← tf32[4] {}`), `glyph-elementwise.fab` (`let vf32[3] a ← …`); sizing caveat (`matrix<T, [R,C]>` and `mf32[R,C]` are register types of the semantic and MIR layers; Rust/Go/TS package targets reject them until host representations exist)
 
@@ -744,6 +755,109 @@ fn sum_step(list<int> values) → int {
 
 `while` stays correct when the index advances by computed (data-dependent) strides or the bound is genuinely open (`lib/norma/src/text.fab` `count`) — that exception is accepted practice, not a violation.
 
+## two-collection-bound-hoist
+
+**When a walk stops at the shorter of two collections, compute that bound once and walk one range; a compound `while` predicate carries the same fact twice and hides the extent.**
+
+non-preferred · Evidence: `skills/faber/references/idioms.md` (iteration and reduction; `range-loop-over-open-while`) — a range states its extent so the compiler can see the trip count, while a compound counter predicate is an open condition. Owner: `range-loop-over-open-while`, `container-walk` rules in `idioms.md`.
+
+```text
+# ✗ compound predicate over two lengths
+mut int i ← 0
+while i ≺ target.length() and i ≺ candidate.length() {
+    if target[i] ≢ candidate[i] { return i }
+    i ← i + 1
+}
+
+# ✓ hoist the shared bound once, then walk it
+mut int bound ← target.length()
+if candidate.length() ≺ bound { bound ← candidate.length() }
+for exclusive bound let i {
+    if target[i] ≢ candidate[i] { return i }
+}
+```
+
+A genuinely open predicate (shrinking search, data-dependent stride) stays `while`; that is `range-loop-over-open-while`'s keep class.
+
+## text-replace-over-char-loop
+
+**Text surgery states the operation: `s.replace(from, to)`, `s.starts_with(prefix)`, `s.ends_with(suffix)`, `s.slice(a, b)`. A per-character walk that appends to a list, joins, and rebuilds the text is the anti form.**
+
+non-preferred · Evidence: `lib/norma/src/emitter.fab` escapes in one `replace` chain and tests a prefix with `starts_with`; `lib/norma/src/toml/solve.fab` takes one `slice` and one `replace` per token. A scalar text read returns `char`, so a 1-character window is the substring `x[i ‥ i + 1]` or `x.slice(i, i + 1)` — allocating one per character of a long text is the cliff.
+
+```text
+# ✗ per-character scan and rebuild
+mut list<char> out ← empty
+for from text let ch {
+    if ch ≡ "_" {
+        out.append("-")
+    } else {
+        out.append(ch)
+    }
+}
+let string cleaned ← out.join("")
+
+# ✓ one replace states the operation
+let string cleaned ← text.replace("_", "-")
+```
+
+Keep the loop when the body needs position, several lookaheads, or running state no method expresses; the finding is a hand-rolled scan whose whole job is one of the named methods.
+
+## window-copy-over-direct-index
+
+**Inside a loop over a list, index the carrier directly (`xs[i + k]`); do not cut a fresh list window (`xs[i ‥ i + w]`, `xs.slice(i, i + w)`) per iteration. Take the one window you actually need once, outside the loop, or keep one flat carrier and read it by computed offset.**
+
+non-preferred · Evidence: a list slice is a copied value, not a view — the Rust route lowers list slicing to `[start..end].to_vec()` (`crates/radix-hir-rust/src/expr/call/intrinsics.rs`), and the borrow-region tests pin list slices apart from tensor views (`crates/radix-semantic/src/passes/borrow_region_test.rs`, `list_slice_is_not_a_tensor_view`); `lib/norma/src/toml/solve.fab` takes `wire.slice(start, index)` once per token rather than per character. The cost of a per-iteration window is a fresh allocated and copied list every pass, and the compiler cannot turn a copied list window into the direct plain-slice lowering it applies to indexed reads (`skills/faber/references/performance.md`, plain-slice lowering).
+
+```text
+# ✗ a fresh copied list window per element
+for exclusive rows let row {
+    let list<f32> win ← samples[row ‥ row + 4]
+    total ← total + win[0]
+}
+
+# ✓ index the carrier; no list is built
+total ← total + samples[row]
+
+# ✓ arena form: one flat carrier, base-plus-offset reads
+#    data holds all rows back to back; row r starts at r * 4
+total ← total + data[row * 4]
+
+# ✓ when a window really is the value, take it once
+let list<f32> head ← samples[0 ‥ 4]
+```
+
+The allocation claim is list-slicing behavior: list slices copy into fresh storage, while statically shaped tensor slices are aliasing views whose unmarked bind shares storage — a tensor window is not a copying allocation, and rank-one tensor slices evaluated once are legitimate. The finding is a list or text window cut in the body of a per-element loop whose contents are read by index anyway.
+
+## mut-class-receiver
+
+**Mutation goes through a writable place: the field is declared `mut` (la `varia`), and the receiver binding is `mut` too. A write-once `let` receiver cannot be mutated, and an unmarked field is `E0295`.**
+
+canon-violation · Evidence: `skills/faber/SKILL.md` — `xs.insert(i, value)` and `xs.swap(i, j)` "need a mutable receiver"; `skills/faber/references/grammar.md` — instance fields are `let` (la `sit`, set once in the construction literal), `mut` (la `varia`, reassignable) or `const`, and an unmarked field is `E0295`. Field-modifier pair: `class-field-modifier`.
+
+```text
+# ✗ write-once receiver asked to mutate
+let Deque<int> queue ← Deque<int> { }
+queue.push(1)
+
+# ✓ writable receiver, writable field
+mut Deque<int> queue ← Deque<int> { }
+queue.push(1)
+```
+
+```fab
+class Counter {
+    mut int hits = 0
+
+    fn bump() → int {
+        self.hits ← self.hits + 1
+        return self.hits
+    }
+}
+```
+
+A read-only inspection of a `mut` field stays a read (`c.hits`); only the store needs the writable receiver. Report the binding when it is the write-once one, not the method that mutates.
+
 ## generics-when-shape-allows
 
 **Parameterize over the type instead of duplicating a function or shape per type: `fn identity<T>(T value) → T`, `union Result<T>`, `interface Responder<T>`, `class Something<A, B>`.**
@@ -763,7 +877,7 @@ Review direction: near-identical functions differing only in an element/field ty
 
 **Pin the package code locale once in `faber.toml [locale]`; per-file `+++` frontmatter only when a file deviates from the package default.**
 
-non-preferred · Evidence: repeating the package default in every file is boilerplate; `[locale]` is the canonical manifest section and `[reader]` the legacy alias (`../../references/locales.md`; `crates/faber/src/package/manifest.rs` keeps `[reader]` only as a serde alias).
+non-preferred · Evidence: repeating the package default in every file is boilerplate; `[locale]` is the canonical manifest section and `[reader]` the legacy alias (`locales.md`; `crates/faber/src/package/manifest.rs` keeps `[reader]` only as a serde alias).
 
 ```text
 # ✗ every src file repeating the package default
@@ -1322,7 +1436,7 @@ fn checked_scale(f32 x) → f32 ⇥ string {
 }
 ```
 
-Closures accept callable modifiers but not `kernel`: a one-off region is a private `kernel` function called from a kernel, a closure inside a kernel needs no kernel modifier, and host code uses `for … thread` (la `itera … filum`). For current host-loop versus kernel performance guidance and device/parallelism facts, see [`../../references/performance.md`](../../references/performance.md).
+Closures accept callable modifiers but not `kernel`: a one-off region is a private `kernel` function called from a kernel, a closure inside a kernel needs no kernel modifier, and host code uses `for … thread` (la `itera … filum`). For current host-loop versus kernel performance guidance and device/parallelism facts, see [`performance.md`](performance.md).
 
 Decision tree for a conversion unit:
 
@@ -1331,6 +1445,24 @@ Decision tree for a conversion unit:
 3. One illegal nested call (host-side containers, `list.append` head loop, `source()`) → that call becomes an *argument* or its own later unit. Do not drag it into the region.
 4. Bias presence is host policy: pass a zero tensor; the kernel always adds. No `if has_bias` in a kernel.
 5. Session drivers, loaders, cache admit, sampling → not kernels. Record and skip.
+
+Two device rulings the split must not get wrong:
+
+- **Staged carriers pin; they are not reimplemented.** A staged carrier is a
+  library type holding a flat `data` list plus a `shape`. A local flat-walk copy
+  of an operation a sibling module already exposes as a carrier (a hand-written
+  `transpose` over `shape`/`data`) is the finding: call the shared carrier and,
+  when a dimensional type is needed, pin it inside `do`/`catch conv` by
+  converting `t.data ↦ tensor<f32, [N]>` (`pin_rank1` / `pin_rank2`, throwing the
+  typed variant on failure; a `size`-generic pin is checked on a `⇥ DenseError`
+  function). `gather_carrier` and `transpose_carrier` stay ordinary functions —
+  a staged-carrier body that walks flat lists is not a kernel; only glyph bodies
+  qualify.
+- **A conversion that does not change the exported launch plan claims no
+  launch-count delta.** The launch plan is the set of device kernel launches;
+  replacing `fn` with `kernel` over host-only policy or a typed `⇥ E` channel is
+  a false fix, and so is a speedup claim from a refactor that leaves the launch
+  count unchanged.
 
 ## field-over-trivial-getter
 
@@ -1479,3 +1611,37 @@ main {
 ```
 
 Code ported from C, Java, Rust, or Go changes its results on negative operands: do not carry over truncating division.
+
+## section-banner-gates
+
+**A multi-stage pipeline function opens each stage with a fixed-width banner, `# --- <short stage label> ---…---`, rather than a bare prose comment; a stage whose body is `require` validation carries the `(fail closed)` suffix, legacy `# --` banners normalize to `# ---`, and stray inter-stage prose folds into the banner label.**
+
+non-preferred · Evidence: applied across a library's model pipelines (pre-LN, Q/K/V projections, attention, MLP, head, sampling stages).
+
+scope: long staged functions — training and inference forward passes especially. Mark
+validation stages fail-closed: they refuse bad input rather than guessing.
+
+```text
+# ✗ bare prose marks the stage
+    # Pre-LN
+    let _ ln1 ← x.layer_norm(axis 1, 0.00001, ln1_s, ln1_o)
+
+# ✗ prose again, with no gate
+    # Q/K/V projections (per-channel [8] biases)
+    let _ q ← ln1 ⋅ wq
+```
+
+```text
+# ✓ fixed-width banners gate each stage; validation says so
+    # --- pre-LN -----------------------------------------------------------
+    let _ ln1 ← x.layer_norm(axis 1, 0.00001, ln1_s, ln1_o)
+
+    # --- scalar invariants (fail closed) ----------------------------------
+    require ε ≻ 0.0 throw variant ShapeMismatch {message ← "epsilon"}
+
+    # --- Q/K/V projections (per-channel [8] biases) -----------------------
+    let _ q ← ln1 ⋅ wq
+```
+
+A long function with ungated stages is the finding; the fix is the banner, not a
+rewrite. Banner width stays identical within a file so stages line up.

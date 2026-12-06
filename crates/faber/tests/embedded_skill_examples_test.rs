@@ -104,7 +104,6 @@ fn release_skill_cli_installs_only_user_guides() {
     let menu = String::from_utf8_lossy(&list.stdout);
     let names = [
         "faber",
-        "canonical-faber",
         "faber-collections",
         "faber-errors",
         "faber-kernels",
@@ -130,12 +129,10 @@ fn release_skill_cli_installs_only_user_guides() {
     if root.exists() {
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
-    for (name, dest) in [
-        ("all", root.join("all")),
-        ("canonical-faber", root.join("canonical")),
-    ] {
+    {
+        let dest = root.join("all");
         let output = Command::new(binary)
-            .args(["skill", "install", name, "--dest"])
+            .args(["skill", "install", "all", "--dest"])
             .arg(&dest)
             .output()
             .expect("install");
@@ -145,18 +142,14 @@ fn release_skill_cli_installs_only_user_guides() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(dest.join("faber/SKILL.md").is_file());
-        assert!(dest.join("canonical-faber/SKILL.md").is_file());
-        if name == "all" {
-            for skill in names {
-                assert!(dest.join(skill).join("SKILL.md").is_file(), "{skill}");
-            }
+        assert!(!dest.join("canonical-faber").exists());
+        for skill in names {
+            assert!(dest.join(skill).join("SKILL.md").is_file(), "{skill}");
         }
         assert!(!dest.join("faberlang").exists());
         assert!(!dest.join("parallel").exists());
-        let canonical =
-            std::fs::read_to_string(dest.join("canonical-faber/SKILL.md")).expect("canonical");
-        assert!(canonical.contains("../faber/SKILL.md"));
-        assert!(dest.join("canonical-faber/../faber/SKILL.md").is_file());
+        let faber = std::fs::read_to_string(dest.join("faber/SKILL.md")).expect("faber");
+        assert!(faber.contains("## Reviewing existing source"));
     }
     for name in ["faberlang", "parallel"] {
         let output = Command::new(binary)
