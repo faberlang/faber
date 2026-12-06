@@ -4676,7 +4676,11 @@ pub fn is_intervallum_bound_type(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
         Type::Primitive(
-            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Instant
+            Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
+                | Primitive::Decimal
+                | Primitive::Instant
         ) | Type::SizedNumeric(Primitive::Int, _)
             | Type::RangedInt {
                 policy: IntPolicy::Trapping,

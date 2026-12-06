@@ -3360,6 +3360,7 @@ fn indexed_type_equality_compares_expression_structure_recursively() {
 fn type_family_predicates_accept_only_the_documented_shapes() {
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Int);
+    let decimal = types.primitive(Primitive::Decimal);
     let float = types.primitive(Primitive::Float);
     let instans = types.primitive(Primitive::Instant);
     let i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
@@ -3367,7 +3368,7 @@ fn type_family_predicates_accept_only_the_documented_shapes() {
     let i64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     let sized_instans = types.sized_instans(InstansPrecision::Millis);
 
-    for accepted in [number, instans, i32, u32, i64, sized_instans] {
+    for accepted in [number, decimal, instans, i32, u32, i64, sized_instans] {
         assert!(is_intervallum_bound_type(&types, accepted), "{accepted:?}");
     }
     for rejected in [float, types.primitive(Primitive::String)] {
