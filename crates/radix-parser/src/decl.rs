@@ -2970,15 +2970,11 @@ impl Parser {
         Ok(Some(word))
     }
 
-    /// Parse an import's string/visibility/binding tail, after any target word.
-    ///
-    /// Untargeted tails require `ex` and may infer a named binding from the path. The canonical
-    /// `sit` marker introduces either one explicit module binding or a braced selective pattern;
-    /// older unmarked and `fixum` tails remain accepted during migration and are reported as
-    /// their authored `ImportClause`. Targeted tails omit `ex` and require an explicit binding
-    /// shape. Empty source strings and the removed explicit-private marker fail here. Lookahead
-    /// keeps following declarations and expression continuations out of the binding slot unless
-    /// explicit public visibility selects it.
+    /// Parse an import tail, retaining its authored binding clause. Untargeted
+    /// tails start with `ex` and may infer the binding; targeted tails require one.
+    /// `sit` marks a named or braced binding. Bare and `fixum` tails are legacy.
+    /// A private same-line `sit fixum` at EOF is an incomplete legacy selector:
+    /// leave `fixum` for the list parser to diagnose the missing member.
     fn parse_import_sugar(
         &mut self,
         targeted: bool,
@@ -3005,6 +3001,16 @@ impl Parser {
         } else {
             Visibility::Private
         };
+
+        if !targeted
+            && !explicit_visibility
+            && self.check_keyword_ident(TokenKind::Sit)
+            && self.keyword_ident_at(1) == Some(TokenKind::Fixum)
+            && self.peek_at(2).kind == TokenKind::Eof
+            && !self.raw_newline_between_words(0, 1)
+        {
+            self.advance();
+        }
 
         let (kind, clause) =
             if self.check_keyword_ident(TokenKind::Sit) && self.import_let_starts_binding() {

@@ -399,3 +399,33 @@ fn braced_selective_import_reports_missing_separator_and_wildcard() {
         issue_error(&parse_en(source), id);
     }
 }
+
+#[test]
+fn unbraced_selective_import_requires_a_member_at_eof() {
+    let (_, source) = include_str!("../../../corpus/behavior/import-declaration/eot-selective-import-empty-list-rejected-1/main.fab")
+        .split_once("+++ faber\n")
+        .unwrap();
+    let result = parse_program_la(source);
+    let error = issue_error(
+        &result,
+        radix_diagnostics::DiagnosticId::ParseSelectiveImportMissingMember,
+    );
+    assert_eq!(error.span.start as usize, source.len());
+
+    issue_error(
+        &parse_en("import from \"./sample\" let const"),
+        radix_diagnostics::DiagnosticId::ParseSelectiveImportMissingMember,
+    );
+
+    // Nonterminal and explicitly exported keyword bindings are still valid.
+    for source in [
+        "importa ex \"./sample\" sit fixum\nincipit {}",
+        "importa ex \"./sample\" publica sit fixum",
+    ] {
+        let result = parse_ok_la(source);
+        let ImportKind::Named { name, .. } = &imports(&result)[0].kind else {
+            panic!("expected named import");
+        };
+        assert_eq!(result.interner.resolve(name.name), "fixum");
+    }
+}
