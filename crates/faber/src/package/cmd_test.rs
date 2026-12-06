@@ -346,10 +346,12 @@ fn an_import_declaring_entry_file_is_package_shaped_for_a_ts_build() {
 }
 
 #[test]
-fn a_norma_importing_file_is_package_shaped_for_a_ts_build() {
+fn a_norma_importing_file_is_package_shaped_for_a_ts_and_go_build() {
     // The ts package builder emits the provider module the consumer's
     // `./norma-fs.js` specifier names; the single-file emit route leaves it
-    // unresolved and tsc reports TS2307.
+    // unresolved and tsc reports TS2307. The go package builder carries the
+    // provider's Go file and the namespace binding the consumer spells
+    // (`math_`); a single-file emit declares neither.
     let dir = test_temp_dir("ts-build-routing-norma");
     let importa = dir.path().join("importa.fab");
     fs::write(
@@ -363,20 +365,39 @@ fn a_norma_importing_file_is_package_shaped_for_a_ts_build() {
         &importa,
         false,
     ));
-    // Emit keeps the single-file lane, and the widening is TypeScript only.
+    assert!(super::use_package_compiler_for_build(
+        Target::HirGo,
+        &importa,
+        false,
+    ));
+    // Emit keeps the single-file lane, and the widening is build-only.
     assert!(!super::use_package_compiler(
         Target::HirTypeScript,
         &importa,
         false,
     ));
-    assert!(!super::use_package_compiler_for_build(
-        Target::HirGo,
-        &importa,
-        false,
-    ));
+    assert!(!super::use_package_compiler(Target::HirGo, &importa, false,));
     assert!(!super::use_package_compiler_for_build(
         Target::HirC,
         &importa,
+        false,
+    ));
+}
+
+#[test]
+fn the_qualified_math_word_corpus_case_uses_a_go_package_build() {
+    let case = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/operator-group/math-word/math-word-qualified.fab");
+    assert!(case.is_file(), "missing corpus case {}", case.display());
+    assert!(super::use_package_compiler_for_build(
+        Target::HirGo,
+        &case,
+        false,
+    ));
+    // A prelude-only file without imports keeps the single-file lane.
+    assert!(!super::use_package_compiler_for_build(
+        Target::HirGo,
+        &case.with_file_name("math-word.fab"),
         false,
     ));
 }

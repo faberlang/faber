@@ -1445,8 +1445,10 @@ pub fn use_package_compiler_with_locale(
 /// sibling modules: a single translation unit or emitted file carries no
 /// sibling code. Emit and check keep the shared single-file route.
 ///
-/// A `norma:` import widens the TypeScript build too: its package builder
-/// carries provider modules that single-file emission does not supply.
+/// A `norma:` import widens the Go and TypeScript builds too: their package
+/// builders carry the provider module and its namespace binding, which
+/// single-file emission does not supply (a lone Go file imports `norma:math`
+/// whole but emits only an undeclared `math_` reference).
 ///
 /// The extra cases use the same source-reading import probe as `clif`: kernel
 /// imports alone do not widen the route, and probe failures do not become
@@ -1474,7 +1476,7 @@ pub fn use_package_compiler_for_build_with_locale(
     matches!(target, Target::HirC | Target::HirGo | Target::HirTypeScript)
         && path.extension().is_some_and(|ext| ext == "fab")
         && (super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
-            || (target == Target::HirTypeScript
+            || ((target == Target::HirTypeScript || target.as_str() == "go")
                 && super::manifestless_file_declares_norma_import_with_locale(path, locale)))
 }
 
