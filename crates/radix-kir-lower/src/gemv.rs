@@ -363,11 +363,13 @@ fn build_with_alignment(
                 convert(row.clone(), ScalarType::U64),
                 convert(width.clone(), ScalarType::U64),
             );
-            // The weight addresses partition-local rows: subtract the slab's
-            // origin word before the fold indexes it.
+            // Inactive subgroups still participate in the fold. Their weight
+            // address must be in the local slab, not global row zero, which
+            // can precede the partition's origin.
             let base = match &slab_origins {
                 Some((weight_origin, _)) => {
-                    sub(base, convert(origin_of(weight_origin), ScalarType::U64))
+                    let origin = convert(origin_of(weight_origin), ScalarType::U64);
+                    sub(select(live.clone(), base, origin.clone()), origin)
                 }
                 None => base,
             };
