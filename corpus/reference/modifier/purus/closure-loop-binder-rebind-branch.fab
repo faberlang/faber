@@ -1,0 +1,42 @@
++++ toml
+embed = true
+term = "purus"
+kind = "modifier"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A conditional loop binder rebind preserves the original element."
+syntax = "for from xs let mut x"
+related = ["purus"]
+locale = "en"
+
++++ faber
+class Holder {
+    mut int value
+}
+
+main {
+    mut Holder outer ← Holder { value = 10 }
+    let () capture pure → int read ← fn () capture pure → int {
+        mut list<Holder> xs ← [Holder { value = 1 }, Holder { value = 2 }]
+        mut int total ← 0
+
+        for from xs let mut x {
+            x.value ↑
+
+            if x.value ≡ 2 {
+                x ← outer
+            }
+
+            total ← total + x.value
+        }
+
+        return total + xs[0].value
+    }
+    print read()
+    print outer.value
+}
+
++++ text stdout
+15
+10

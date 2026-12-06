@@ -73,6 +73,7 @@ mod types_test;
 #[cfg(feature = "mir-clif")]
 mod wide_signed_promotion_test;
 
+mod loop_binder_rebind_emit_test;
 mod mask_equality_emit_test;
 
 mod intersection_map_test;
