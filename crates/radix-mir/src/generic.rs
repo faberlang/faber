@@ -1611,12 +1611,12 @@ fn instantiate_type_id<W: InstantiateWalk>(
         Type::PromiseFailable(success, alternate) => {
             let success = instantiate_type_id(types, success, env, span, index)?;
             let alternate = instantiate_type_id(types, alternate, env, span, index)?;
-            resolve_type(
-                types,
-                &Type::PromiseFailable(success, alternate),
-                span,
-                index,
-            )
+            let promise = if instantiated_is_never(types, alternate) {
+                Type::Promise(success)
+            } else {
+                Type::PromiseFailable(success, alternate)
+            };
+            resolve_type(types, &promise, span, index)
         }
         Type::Cursor(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Cursor),
         Type::Queue(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Queue),

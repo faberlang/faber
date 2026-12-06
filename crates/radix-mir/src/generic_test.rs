@@ -2281,3 +2281,42 @@ fn instantiate_union_absorbs_bottom() {
     assert_eq!(resolve(union), int);
     assert_eq!(resolve(optional), types.primitive(Primitive::None));
 }
+
+#[test]
+fn promise_with_empty_error_instantiates_to_infallible_promise() {
+    let mut types = TypeTable::new();
+    let success = types.primitive(Primitive::Int);
+    let never = types.primitive(Primitive::Never);
+    let alternate = types.intern(Type::Param(Symbol(51)));
+    let generic = types.promissum_failable(success, alternate);
+    let expected = types.promissum(success);
+    let mut bindings = MirGenericBindings::default();
+    bindings.insert(Symbol(51), MirType::semantic(never));
+    let actual = instantiate_existing_generic_type(
+        &types,
+        MirType::semantic(generic),
+        &bindings,
+        Span::default(),
+    )
+    .expect("infallible promise metadata exists");
+    assert_eq!(actual.semantic_id(), expected);
+
+    // The mutable specialization path must create the canonical shape even if
+    // no infallible promise was interned before specialization.
+    let mut fresh = TypeTable::new();
+    let success = fresh.primitive(Primitive::Never);
+    let never = fresh.primitive(Primitive::Never);
+    let alternate = fresh.intern(Type::Param(Symbol(51)));
+    let generic = fresh.promissum_failable(success, alternate);
+    let mut bindings = MirGenericBindings::default();
+    bindings.insert(Symbol(51), MirType::semantic(never));
+    let actual = instantiate_generic_type_with_shapes(
+        &mut fresh,
+        MirType::semantic(generic),
+        &bindings,
+        &MirShapeBindings::default(),
+        Span::default(),
+    )
+    .expect("mutable specialization succeeds");
+    assert!(matches!(fresh.get(actual.semantic_id()), Type::Promise(inner) if *inner == never));
+}

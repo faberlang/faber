@@ -1711,9 +1711,13 @@ impl TypeTable {
         self.intern(Type::Promise(inner))
     }
 
-    /// Allocate a `promissum<T ⇥ E>` failable promise (two channels).
+    /// Allocate a promise, canonicalizing an uninhabited alternate channel away.
     pub fn promissum_failable(&mut self, success: TypeId, alternate: TypeId) -> TypeId {
-        self.intern(Type::PromiseFailable(success, alternate))
+        if self.equals(alternate, self.primitive(Primitive::Never)) {
+            self.promissum(success)
+        } else {
+            self.intern(Type::PromiseFailable(success, alternate))
+        }
     }
 
     /// Allocate a `cursor<T>` semantic collection.

@@ -3681,3 +3681,21 @@ fn authored_over_128_int_provenance_survives_deduplication_and_snapshots() {
         serde_json::to_value(NumericWidth::SignedBits(128)).unwrap();
     assert!(TypeTable::from_snapshot(serde_json::from_value(corrupt).unwrap()).is_err());
 }
+
+#[test]
+fn promise_empty_error_is_canonical_but_empty_success_is_not() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let never = types.primitive(Primitive::Never);
+    let text = types.primitive(Primitive::String);
+    let alias = types.intern(Type::Alias(DefId(12345), never));
+    let infallible = types.promissum(number);
+    assert_eq!(types.promissum_failable(number, never), infallible);
+    assert_eq!(types.promissum_failable(number, alias), infallible);
+    let empty_success = types.promissum(never);
+    assert!(matches!(types.get(empty_success), Type::Promise(inner) if *inner == never));
+    let failable = types.promissum_failable(never, text);
+    assert!(
+        matches!(types.get(failable), Type::PromiseFailable(ok, err) if *ok == never && *err == text)
+    );
+}

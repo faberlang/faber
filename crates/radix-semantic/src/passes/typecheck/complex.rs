@@ -647,9 +647,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Revalidate every `Type::Complex` reachable from `ty` after generic substitution or
-    /// inference, including applied generic aliases and structs. Returns `true` if any
-    /// invalid concrete complex component was diagnosed.
+    /// Revalidate complex components and tensor-family elements reachable from `ty` after
+    /// generic substitution or inference, including applied aliases and structs.
+    /// Returns `true` if any invalid concrete type was diagnosed.
     pub(super) fn validate_complex_types_in(&mut self, ty: TypeId, span: Span) -> bool {
         let mut seen = FxHashSet::default();
         self.validate_complex_types_in_inner(ty, span, &mut seen)
@@ -721,6 +721,30 @@ impl TypeChecker<'_> {
                     false
                 }
             }
+            Type::Tensor(inner, _)
+            | Type::Vector(inner, _)
+            | Type::Matrix(inner, _)
+            | Type::Sparse(inner, _) => {
+                let element = self.normalize_applied_alias(self.resolve_inferred_type(inner));
+                let element = self.peel_nominal_aliases(element);
+                if matches!(self.types.get(element), Type::Primitive(Primitive::Never)) {
+                    let id = radix_diagnostics::DiagnosticId::TensorElementNever;
+                    if !self
+                        .errors
+                        .iter()
+                        .any(|error| error.diagnostic_id == Some(id) && error.span == span)
+                    {
+                        self.errors.push(SemanticError::from_id(
+                            id,
+                            SemanticErrorKind::LoweringError,
+                            span,
+                        ));
+                    }
+                    true
+                } else {
+                    self.validate_complex_types_in_inner(inner, span, seen)
+                }
+            }
             Type::Alias(_, inner)
             | Type::Array(inner)
             | Type::RangedArray { element: inner, .. }
@@ -735,11 +759,7 @@ impl TypeChecker<'_> {
             | Type::Promise(inner)
             | Type::Cursor(inner)
             | Type::Option(inner)
-            | Type::Ref(_, inner)
-            | Type::Tensor(inner, _)
-            | Type::Vector(inner, _)
-            | Type::Matrix(inner, _)
-            | Type::Sparse(inner, _) => self.validate_complex_types_in_inner(inner, span, seen),
+            | Type::Ref(_, inner) => self.validate_complex_types_in_inner(inner, span, seen),
             Type::Map(a, b)
             | Type::Ledger(a, b)
             | Type::PromiseFailable(a, b)
@@ -871,7 +891,7 @@ impl TypeChecker<'_> {
         err
     }
 
-    /// Revalidate every `Type::Complex` occurring in an instantiated generic call signature.
+    /// Revalidate complex components and tensor-family elements in an instantiated signature.
     pub(super) fn validate_complex_components_in_sig(&mut self, sig: &FuncSig, span: Span) -> bool {
         let mut err = false;
         for param in &sig.params {
@@ -884,8 +904,8 @@ impl TypeChecker<'_> {
         err
     }
 
-    /// Revalidate `Type::Complex` occurrences inside generic function bodies for every
-    /// recorded generic call site (covers body-only `complex<T>` not present in the signature).
+    /// Revalidate complex components and tensor elements inside generic bodies for every
+    /// recorded generic call site (including types absent from the signature).
     pub(super) fn validate_resolved_generic_call_bodies(&mut self, hir: &HirModule) {
         if self.types.resolved_generic_calls.is_empty() {
             return;
@@ -955,7 +975,7 @@ impl TypeChecker<'_> {
     }
 }
 
-/// Collect all `TypeId`s in `func` (signature + body) that contain a `Type::Complex`.
+/// Collect types whose concrete components must be revalidated after substitution.
 fn collect_function_complex_types(
     func: &HirFunction,
     types: &radix_types::TypeTable,
@@ -1021,7 +1041,12 @@ fn type_mentions_complex(
         return false;
     }
     match types.get(ty) {
-        Type::Complex(_) | Type::SymbolicDecimal { .. } => true,
+        Type::Complex(_)
+        | Type::SymbolicDecimal { .. }
+        | Type::Tensor(_, _)
+        | Type::Vector(_, _)
+        | Type::Matrix(_, _)
+        | Type::Sparse(_, _) => true,
         Type::Alias(_, inner)
         | Type::Array(inner)
         | Type::RangedArray { element: inner, .. }
@@ -1036,11 +1061,7 @@ fn type_mentions_complex(
         | Type::Promise(inner)
         | Type::Cursor(inner)
         | Type::Option(inner)
-        | Type::Ref(_, inner)
-        | Type::Tensor(inner, _)
-        | Type::Vector(inner, _)
-        | Type::Matrix(inner, _)
-        | Type::Sparse(inner, _) => type_mentions_complex(types, *inner, seen),
+        | Type::Ref(_, inner) => type_mentions_complex(types, *inner, seen),
         Type::Map(a, b)
         | Type::Ledger(a, b)
         | Type::PromiseFailable(a, b)

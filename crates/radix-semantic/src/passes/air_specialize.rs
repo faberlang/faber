@@ -2125,24 +2125,25 @@ fn substitute_type(
             substitute_type(key, type_map, index_map, policy_bindings, types, interner),
             substitute_type(value, type_map, index_map, policy_bindings, types, interner),
         ),
-        Type::PromiseFailable(success, alternate) => Type::PromiseFailable(
-            substitute_type(
+        Type::PromiseFailable(success, alternate) => {
+            let success = substitute_type(
                 success,
                 type_map,
                 index_map,
                 policy_bindings,
                 types,
                 interner,
-            ),
-            substitute_type(
+            );
+            let alternate = substitute_type(
                 alternate,
                 type_map,
                 index_map,
                 policy_bindings,
                 types,
                 interner,
-            ),
-        ),
+            );
+            return types.promissum_failable(success, alternate);
+        }
         Type::AsyncCursor(item, alternate) => Type::AsyncCursor(
             substitute_type(item, type_map, index_map, policy_bindings, types, interner),
             substitute_type(

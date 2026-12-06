@@ -1283,3 +1283,41 @@ incipit { sit _ x ← value<numquam>(1) nota x }"#,
         types.primitive(crate::Primitive::Int)
     ));
 }
+
+#[test]
+fn specialization_canonicalizes_empty_promise_error() {
+    let mut fixture = crate::test_support::analyze_source_la(
+        r#"@ radix lane "air"
+functio identity<E>(promissum<numerus ⇥ E> p) → promissum<numerus ⇥ E> { redde p }
+functio caller(promissum<numerus> p) → promissum<numerus> { redde identity<numquam>(p) }"#,
+    );
+    assert!(fixture.result.is_ok(), "{:?}", fixture.result.diagnostics);
+    let mut hir = fixture.result.hir.take().unwrap();
+    let mut lanes = fixture.result.radix_lanes.clone();
+    let mut types = fixture.result.types;
+    let mut interner = fixture.interner;
+    let report = specialize_requested_with_selector(
+        &mut hir,
+        &mut lanes,
+        &mut types,
+        &mut interner,
+        &[],
+        SpecializationSelector::AirLane,
+        false,
+    );
+    assert_eq!(report.instance_defs.len(), 1);
+    let instance = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(f) if item.def_id == report.instance_defs[0].1 => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    let ret = instance.ret_ty.unwrap();
+    assert!(
+        matches!(types.get(ret), Type::Promise(_)),
+        "{:?}",
+        types.get(ret)
+    );
+}

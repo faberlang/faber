@@ -93,3 +93,68 @@ fn omitted_and_empty_channel_reject_throw_with_same_diagnostic() {
         );
     }
 }
+
+#[test]
+fn generic_promise_with_empty_error_specializes_to_infallible() {
+    let result = analyze_source_la(
+        "typus Empty = numquam\n\
+         functio identity<E>(promissum<numerus ⇥ E> p) → promissum<numerus ⇥ E> { redde p }\n\
+         functio caller(promissum<numerus> p) → promissum<numerus> { redde identity<Empty>(p) }\n\
+         functio failable(promissum<numerus ⇥ textus> p) → promissum<numerus ⇥ textus> { redde identity<textus>(p) }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn generic_tensor_element_cannot_specialize_to_never() {
+    for call in ["mk<numquam>(xs)", "mk(xs)"] {
+        let source = format!(
+            "functio mk<T>(lista<T> xs) → tensor<T, [2]> ⇥ textus {{ redde xs ↦ tensor<T, [2]> }}\n\
+             functio caller(lista<numquam> xs) ⇥ textus {{ sit _ x ← {call} }}\n"
+        );
+        let result = analyze_source_la(&source);
+        assert!(
+            result.diagnostics.iter().any(|d| {
+                d.diagnostic_id == Some(DiagnosticId::TensorElementNever)
+                    && d.span.start as usize == source.rfind(call).unwrap()
+            }),
+            "{call}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn generic_body_tensor_element_cannot_specialize_to_never() {
+    for shape in [
+        "tensor<T, [2]>",
+        "vector<T, magnitudo 4>",
+        "matrix<T, [2, 2]>",
+    ] {
+        let source = format!(
+            "functio f<T>(lista<T> xs) {{ sit {shape} t }}\n\
+             functio caller(lista<numquam> xs) {{ f(xs) }}\n"
+        );
+        let result = analyze_source_la(&source);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::TensorElementNever)),
+            "{shape}: {:?}",
+            result.diagnostics
+        );
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .filter(|d| d.is_error())
+                .all(|d| d.diagnostic_id == Some(DiagnosticId::TensorElementNever)),
+            "{shape}: {:?}",
+            result.diagnostics
+        );
+        let valid = source.replace("lista<numquam>", "lista<f32>");
+        let result = analyze_source_la(&valid);
+        assert!(result.is_ok(), "{shape}: {:?}", result.diagnostics);
+    }
+}
