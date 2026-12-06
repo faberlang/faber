@@ -3265,3 +3265,6 @@ fn size_generic_lane_hash_proves_its_thread_lane_extent() {
         );
     }
 }
+
+#[path = "kernel_requirements_conversion_test.rs"]
+mod conversion_test;

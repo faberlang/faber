@@ -10,7 +10,8 @@ use super::call_graph::imported_int_const;
 use super::range::{
     AbstractRange, DEVICE_INTEGER_MAX, add, binary_range, constant, excludes_zero,
     fold_quotient_endpoints, maximum, merge_abstract_ranges, merge_loop_ranges, merge_ranges,
-    minimum, multiply, mutated_bindings_in_loop, proves_nonnegative, subtract, unary_range,
+    minimum, multiply, mutated_bindings_in_loop, proven_fits, proves_nonnegative, subtract,
+    unary_range,
 };
 use super::report::{
     KernelExtentCondition, KernelRangeExpr, KernelRequirementFailure, KernelValueRange,
@@ -479,6 +480,19 @@ impl BodyFacts<'_> {
                 self.record_narrowing_guard(expr.span, source.ty, *slot, &value, trapping_before);
             }
             return stored;
+        }
+        // Explicit integer conversions retain the interval only when every
+        // source value is representable by the actual target type.
+        if is_integer_value_type(source.ty, self.env.types)
+            && is_integer_value_type(expr.ty, self.env.types)
+            && let Some(ty) = expr.ty
+            && let Some(target_range) = AbstractRange::from_type(ty, self.env.types).0
+            && value
+                .0
+                .as_ref()
+                .is_some_and(|range| proven_fits(range, &target_range))
+        {
+            return value;
         }
         expr.ty
             .map_or(value, |ty| AbstractRange::from_type(ty, self.env.types))
