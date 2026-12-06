@@ -501,7 +501,7 @@ fn widened(ty: Type) -> Type {
 }
 
 fn widened_wide_access_elem(elem: ScalarType) -> ScalarType {
-    if elem == ScalarType::Bf16 {
+    if matches!(elem, ScalarType::F16 | ScalarType::Bf16) {
         ScalarType::F32
     } else {
         elem

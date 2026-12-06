@@ -5,10 +5,9 @@
 //! compiler has proven each of those reads in range (the checker's
 //! `ProvenIndex`), the walk is read four elements at a time: the loop is
 //! split into a **vector loop**, which runs while a whole group of four
-//! iterations is left, and the original loop, untouched, which runs the tail
-//! (and the whole walk when no group fits). Each group loads
-//! `Load { width: W4 }` once per walk, and its four copies of the body read
-//! the lanes with `Extract`.
+//! iterations is left. For the newly supported types a two-wide loop follows,
+//! then the original loop runs the tail. Each group loads once per walk and
+//! its copies of the body read the lanes with `Extract`.
 //!
 //! # What is proven, and what is never assumed
 //!
@@ -37,14 +36,14 @@
 //!   because a copy that broke would hand the rest of the walk to the tail
 //!   loop.
 //! * **Alignment.** A group's first element is aligned to the vector (an
-//!   [`AlignFact::Bytes`] of 16, the buffer base being the dispatcher's
-//!   allocation, as for the GEMV bodies) only when `base` is a multiple of
-//!   four by its form and the counter starts at a literal multiple of four.
+//!   [`AlignFact::Bytes`] of element size times group width, the buffer base
+//!   being the dispatcher's allocation, as for the GEMV bodies) only when
+//!   `base` and the counter start are multiples of the group width.
 //!   Otherwise the fact is `Element`, which a printer prints as it can prove:
 //!   Metal as a packed vector load, the others as one element load per lane.
 //!
-//! Only `f32` and `i32` cells are walked, in groups of four. Every other form
-//! is left exactly as the body lowering wrote it.
+//! Only `f32`, `i32`, `u32`, `u8`, `f16`, and `bf16` cells are walked.
+//! Other forms are left exactly as the body lowering wrote them.
 
 use radix_kir::build::expr;
 use radix_kir::ir::{ArithOp, CompareOp, Constant, Place, StorePolicy};
@@ -95,7 +94,16 @@ pub(super) fn vectorize(body: Block, facts: &ReadFacts, params: &[Param]) -> Blo
                 name,
                 elem: ElemType::Value(Type::Scalar(scalar)),
                 ..
-            } if matches!(scalar, ScalarType::F32 | ScalarType::I32) => {
+            } if matches!(
+                scalar,
+                ScalarType::F32
+                    | ScalarType::I32
+                    | ScalarType::U32
+                    | ScalarType::U8
+                    | ScalarType::F16
+                    | ScalarType::Bf16
+            ) =>
+            {
                 Some((name.clone(), *scalar))
             }
             _ => None,
@@ -114,7 +122,7 @@ pub(super) fn vectorize(body: Block, facts: &ReadFacts, params: &[Param]) -> Blo
 
 struct Cx<'a> {
     facts: &'a ReadFacts,
-    /// The `f32` and `i32` buffers.
+    /// The supported buffers.
     elems: HashMap<String, ScalarType>,
     /// The declared type of each mutable local.
     var_types: HashMap<VarId, Type>,
@@ -225,7 +233,12 @@ impl Cx<'_> {
         for stmt in block {
             match stmt {
                 Stmt::Loop { body } => {
-                    if let Some(vector) = self.vector_loop(&out, &body) {
+                    let wide = self.vector_loop(&out, &body, 4);
+                    let pair = self.vector_loop(&out, &body, 2);
+                    if let Some(vector) = wide {
+                        out.push(vector);
+                    }
+                    if let Some(vector) = pair {
                         out.push(vector);
                     }
                     let body = self.block(body);
@@ -277,7 +290,7 @@ impl Cx<'_> {
 
     /// The vector loop of the loop `body` that follows `before`, when it is a
     /// proven unit-stride walk.
-    fn vector_loop(&mut self, before: &[Stmt], body: &Block) -> Option<Stmt> {
+    fn vector_loop(&mut self, before: &[Stmt], body: &Block, group_size: i128) -> Option<Stmt> {
         // The shape the lane lowering writes: the condition's temporaries,
         // then `if cond { body; step } else { break }`.
         let (
@@ -364,7 +377,7 @@ impl Cx<'_> {
         }
         let start_aligned = matches!(
             last_assign(before, counter),
-            LastAssign::Top(Expr::Const(Constant::Int { value, .. })) if value % GROUP == 0
+            LastAssign::Top(Expr::Const(Constant::Int { value, .. })) if value % group_size == 0
         );
 
         // The walks: loads the iteration makes unconditionally.
@@ -403,7 +416,15 @@ impl Cx<'_> {
             exited |= may_exit(stmt);
             self.bind(&mut env, stmt, &summary, Some(counter))?;
         }
-        if walks.is_empty() {
+        if walks.is_empty()
+            || (group_size == 2
+                && !walks.iter().any(|walk| {
+                    matches!(
+                        self.elems[&walk.param],
+                        ScalarType::U32 | ScalarType::U8 | ScalarType::F16 | ScalarType::Bf16
+                    )
+                }))
+        {
             return None;
         }
         for walk in &mut walks {
@@ -422,11 +443,11 @@ impl Cx<'_> {
             })
             .collect();
 
-        // The group: one vector load per walk, then four copies of the body.
+        // The group: one vector load per walk, then one body copy per lane.
         let mut group: Block = Vec::new();
         for walk in &walks {
-            let aligned =
-                start_aligned && multiple_of_group(&walk.base, &defs, &types, &mut HashSet::new());
+            let aligned = start_aligned
+                && multiple_of(&walk.base, &defs, &types, &mut HashSet::new(), group_size);
             let index = if !walk.wrapping
                 && matches!(walk.base, Expr::Const(Constant::Int { value: 0, .. }))
             {
@@ -443,9 +464,13 @@ impl Cx<'_> {
                         param: walk.param.clone(),
                         index: Box::new(index),
                     },
-                    width: AccessWidth::W4,
+                    width: if group_size == 4 {
+                        AccessWidth::W4
+                    } else {
+                        AccessWidth::W2
+                    },
                     align: if aligned {
-                        AlignFact::Bytes(16)
+                        AlignFact::Bytes(group_size as u32 * self.elems[&walk.param].size_bytes())
                     } else {
                         AlignFact::Element
                     },
@@ -456,20 +481,19 @@ impl Cx<'_> {
         for stmt in pre {
             self.bind(&mut pre_env, stmt, &summary, None)?;
         }
-        for lane in 0..GROUP as u8 {
+        for lane in 0..group_size as u8 {
             group.extend(self.copy(then_block, lane, &walks, &pre_env, &summary, counter)?);
         }
-        // A whole group is left: `counter + 3 < end`, written `counter < end
-        // - 3` so the sum never overflows near the top of the range, behind
-        // `end > MIN + 3` so the difference never overflows at the bottom.
+        // A whole group is left: compare `counter < end - (group_size - 1)`
+        // behind a guard that prevents the subtraction overflowing.
         let min = i128::from(i64::MIN);
         let room = expr::gt(
             (*end).clone(),
-            expr::lit_int(ScalarType::I64, min + GROUP - 1),
+            expr::lit_int(ScalarType::I64, min + group_size - 1),
         );
         let fits = expr::lt(
             Expr::Var(counter),
-            expr::sub(*end, expr::lit_int(ScalarType::I64, GROUP - 1)),
+            expr::sub(*end, expr::lit_int(ScalarType::I64, group_size - 1)),
         );
         Some(Stmt::If {
             cond: room,
@@ -832,15 +856,25 @@ pub(super) fn multiple_of_group(
     types: &HashMap<VarId, ScalarType>,
     seen: &mut HashSet<VarId>,
 ) -> bool {
+    multiple_of(base, defs, types, seen, GROUP)
+}
+
+fn multiple_of(
+    base: &Expr,
+    defs: &HashMap<VarId, Expr>,
+    types: &HashMap<VarId, ScalarType>,
+    seen: &mut HashSet<VarId>,
+    group_size: i128,
+) -> bool {
     match base {
-        Expr::Const(Constant::Int { value, .. }) => value % GROUP == 0,
+        Expr::Const(Constant::Int { value, .. }) => value % group_size == 0,
         Expr::Var(var) => {
             if !seen.insert(*var) {
                 return false;
             }
             let result = defs
                 .get(var)
-                .is_some_and(|value| multiple_of_group(value, defs, types, seen));
+                .is_some_and(|value| multiple_of(value, defs, types, seen, group_size));
             seen.remove(var);
             result
         }
@@ -850,13 +884,15 @@ pub(super) fn multiple_of_group(
             policy: StorePolicy::Plain | StorePolicy::Wrapping | StorePolicy::Trapping,
             ..
         } if integer_type(*to) && integer_expr(value, defs, types, &mut HashSet::new()) => {
-            multiple_of_group(value, defs, types, seen)
+            multiple_of(value, defs, types, seen, group_size)
         }
         Expr::Arith(ArithOp::Mul, a, b) => {
-            multiple_of_group(a, defs, types, seen) || multiple_of_group(b, defs, types, seen)
+            multiple_of(a, defs, types, seen, group_size)
+                || multiple_of(b, defs, types, seen, group_size)
         }
         Expr::Arith(ArithOp::Add, a, b) => {
-            multiple_of_group(a, defs, types, seen) && multiple_of_group(b, defs, types, seen)
+            multiple_of(a, defs, types, seen, group_size)
+                && multiple_of(b, defs, types, seen, group_size)
         }
         _ => false,
     }

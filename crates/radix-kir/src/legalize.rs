@@ -325,12 +325,13 @@ impl<'a> State<'a> {
             Expr::Math { args, .. } => args.first().and_then(|a| self.infer(a)),
             Expr::Load { from, width, .. } => {
                 let elem = self.place_type(from)?;
+                let elem = if matches!(elem, S::Bf16 | S::F16) {
+                    S::F32
+                } else {
+                    elem
+                };
                 match width {
-                    crate::types::AccessWidth::W1 => scalar(if matches!(elem, S::Bf16 | S::F16) {
-                        S::F32
-                    } else {
-                        elem
-                    }),
+                    crate::types::AccessWidth::W1 => scalar(elem),
                     crate::types::AccessWidth::W2 => Some(Type::Vector {
                         elem,
                         width: VectorWidth::W2,
