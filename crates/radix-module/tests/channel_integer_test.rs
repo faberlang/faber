@@ -6,7 +6,12 @@ fn channel_integer_emits_destination_bounds_and_recovery() {
 main {
     let i8 narrow ← call 'runtime:echo' (128.5) ↦ i8 ⊥ 42
     let u8 unsigned ← call 'runtime:echo' ("256") ↦ u8 ⊥ 7
+    let float source ← 128.0
+    let i8 integral_float ← call 'runtime:echo' (source) ↦ i8 ⊥ 42
+    let i8 integral_literal ← call 'runtime:echo' (128.0) ↦ i8 ⊥ 42
     let int ordinary ← call 'runtime:echo' ("10") ↦ int
+    print integral_float
+    print integral_literal
     print narrow
     print unsigned
     print ordinary
@@ -20,6 +25,9 @@ main {
     let Some(radix_module::Output::TypeScript(output)) = result.output else {
         panic!("TypeScript compilation failed: {:?}", result.diagnostics);
     };
+    assert!(output.code.contains("128, dup.duplicate, true"), "{}", output.code);
+    assert!(output.code.contains("l_source, dup.duplicate, true"), "{}", output.code);
+    assert!(output.code.contains("\"256\", dup.duplicate)"), "{}", output.code);
     assert!(output.code.contains(".materializeInteger(-128n, 127n, 42)"), "{}", output.code);
     assert!(output.code.contains(".materializeInteger(0n, 255n, 7)"), "{}", output.code);
     assert!(
@@ -62,6 +70,24 @@ fn channel_integer_corpus_narrowing_compiles_to_clif() {
     assert!(matches!(result.output, Some(Output::ClifJit(_))), "{:?}", result.diagnostics);
 }
 
+#[cfg(feature = "mir-clif")]
+#[test]
+fn channel_integer_float_opener_compiles_to_clif() {
+    use radix_module::driver::{Config, ModuleCompileRequest, Session, compile};
+    use radix_module::{ClifEngine, Output, Target};
+    faber_cli::package::register_clif_runtime();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_dev_locale_root()
+            .with_clif_engine(ClifEngine::Jit(radix_module::installed_clif_runtime().unwrap().clone())),
+    );
+    let source =
+        "main { let float source ← 128.0\n let i8 result ← call 'runtime:echo' (source) ↦ i8 ⊥ 42\n print result }";
+    let result = compile(&session, "channel-float.fab", source, ModuleCompileRequest::default());
+    assert!(matches!(result.output, Some(Output::ClifJit(_))), "{:?}", result.diagnostics);
+}
+
 #[test]
 #[ignore = "toolchain test: spawns node; run with scripta/toolchain-tests"]
 fn channel_integer_typescript_traps_and_recovers() {
@@ -73,6 +99,9 @@ fn channel_integer_typescript_traps_and_recovers() {
     std::fs::create_dir_all(&dir).unwrap();
     let cases = [
         ("i8", "128.5", "", 65, "", "error: float to integer conversion out of range\n"),
+        ("i8", "128.0", "", 65, "", "error: float to integer conversion out of range\n"),
+        ("i8", "128.0", " ⊥ 42", 0, "42\n", ""),
+        ("i8", "127.0", "", 0, "127\n", ""),
         ("i8", "128", "", 65, "", "error: integer conversion out of range\n"),
         ("u8", "\"256\"", "", 65, "", "error: text to integer conversion out of range\n"),
         ("int", "\"invalid\"", "", 65, "", "error: text to integer conversion failed\n"),

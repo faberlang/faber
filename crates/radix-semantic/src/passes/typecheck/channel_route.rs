@@ -130,6 +130,20 @@ impl TypeChecker<'_> {
             if let Some(opener) = opener {
                 let value = self.types.primitive(Primitive::Value);
                 let opener_ty = self.check_expr_with_expected(opener, Some(value));
+                // The open-data expectation widens scalar expressions, but a channel
+                // must retain their source type when packaging its opener.
+                if self.expr_handoff.last_synthesized_expr == Some(opener.id)
+                    && let Some(source) = self.expr_handoff.last_synthesized_type
+                    && matches!(
+                        self.types
+                            .get(self.peel_nominal_aliases(self.resolve_inferred_type(source))),
+                        Type::Primitive(Primitive::Float)
+                            | Type::SizedNumeric(Primitive::Float, _)
+                            | Type::PolicyFloat(_, _)
+                    )
+                {
+                    opener.ty = Some(source);
+                }
                 self.unify_assign_issue(
                     opener_ty,
                     value,
