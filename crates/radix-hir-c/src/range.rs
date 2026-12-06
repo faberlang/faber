@@ -317,7 +317,7 @@ fn interval_sub(a: (i128, i128), b: (i128, i128)) -> Option<(i128, i128)> {
 }
 
 impl Emitter<'_> {
-    /// Emit an integer tensor fold or aligned range-led sources for a reduction or statement walk.
+    /// Emit a scalar tensor fold or aligned range-led sources for a reduction or statement walk.
     /// All source expressions are held before exact lengths are compared; mismatches
     /// trap before the body.
     /// Each range step is checked while its axis is prepared, before emptiness can skip the walk. A missing binding is used for bodyless folds; the primary
@@ -349,11 +349,18 @@ impl Emitter<'_> {
         self.line(out, "{");
         self.depth = base + 1;
         // Range-led walks may have aligned list or tensor companions. A single
-        // integer tensor fold also uses this indexed, flat-order walk.
+        // integer or single-source floating tensor fold also uses this indexed, flat-order walk.
         enum Walk {
             Range(Axis),
-            List { name: String, class: Ty },
-            Tensor { name: String, marker: String },
+            List {
+                name: String,
+                class: Ty,
+            },
+            Tensor {
+                name: String,
+                marker: String,
+                class: Ty,
+            },
         }
         let mut held = Vec::with_capacity(sources.len());
         for (source, _) in sources {
@@ -391,7 +398,12 @@ impl Emitter<'_> {
                         held.push(Walk::List { name, class });
                     }
                     Value::Tensor(elem) => {
-                        if elem.ty() != Ty::Int {
+                        let class = elem.ty();
+                        if class != Ty::Int
+                            && !(sources.len() == 1
+                                && !statement
+                                && matches!(class, Ty::Float | Ty::Float32))
+                        {
                             return Err(not_yet(
                                 "lockstep tensor reduction outside integer elements",
                             ));
@@ -404,7 +416,11 @@ impl Emitter<'_> {
                             out,
                             &format!("faber_tensor_{marker} {name} = {};", value.text),
                         );
-                        held.push(Walk::Tensor { name, marker });
+                        held.push(Walk::Tensor {
+                            name,
+                            marker,
+                            class,
+                        });
                     }
                     _ => {
                         return Err(not_yet("lockstep source that is not a list or range"));
@@ -420,7 +436,7 @@ impl Emitter<'_> {
                 let count = match walk {
                     Walk::Range(axis) => axis.lockstep_length()?,
                     Walk::List { name, .. } => format!("{name}->len"),
-                    Walk::Tensor { name, marker } => {
+                    Walk::Tensor { name, marker, .. } => {
                         format!("faber_tensor_{marker}_length({name})")
                     }
                 };
@@ -486,7 +502,11 @@ impl Emitter<'_> {
                         self.mutable_defs.insert(*id);
                     }
                 }
-                Walk::Tensor { name, marker } => {
+                Walk::Tensor {
+                    name,
+                    marker,
+                    class,
+                } => {
                     let Some((id, sym)) = binding else { continue };
                     let Some(kind) = self.names.binding_kind(*id) else {
                         return Err(unsupported(
@@ -495,8 +515,8 @@ impl Emitter<'_> {
                     };
                     let raw = self.names.resolve_symbol(*sym);
                     let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
-                    self.need_class(Ty::Int);
-                    let declaration = self.declare(Ty::Int, &c_name, mutable)?;
+                    self.need_class(*class);
+                    let declaration = self.declare(*class, &c_name, mutable)?;
                     self.line(
                         out,
                         &format!("{declaration} = faber_tensor_{marker}_flat_at({name}, {index});"),
@@ -505,7 +525,7 @@ impl Emitter<'_> {
                         *id,
                         Local {
                             name: c_name,
-                            ty: Ty::Int,
+                            ty: *class,
                             constant: None,
                         },
                     );
@@ -544,7 +564,7 @@ impl Emitter<'_> {
         } else {
             match &held[0] {
                 Walk::List { name, .. } => format!("{name}->items[{index}]"),
-                Walk::Tensor { name, marker } => {
+                Walk::Tensor { name, marker, .. } => {
                     format!("faber_tensor_{marker}_flat_at({name}, {index})")
                 }
                 Walk::Range(primary) => {
@@ -570,7 +590,7 @@ impl Emitter<'_> {
     }
 
     /// Reduction counterpart of `range_loop_with_body`, adding aligned range binders
-    /// for lockstep and an indexed flat walk for a single integer tensor.
+    /// for lockstep and an indexed flat walk for a single supported tensor.
     pub(crate) fn range_reduction_with_body(
         &mut self,
         out: &mut String,
@@ -585,7 +605,7 @@ impl Emitter<'_> {
         body: impl FnOnce(&mut Self, &mut String) -> Result<(), CodegenError>,
     ) -> Result<(), CodegenError> {
         if lockstep.is_empty()
-            && (matches!(source.kind, HirExpressionKind::Range { .. }) || !source.ty.is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if elem.ty() == Ty::Int)))
+            && (matches!(source.kind, HirExpressionKind::Range { .. }) || !source.ty.is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if matches!(elem.ty(), Ty::Int | Ty::Float | Ty::Float32))))
         {
             return self.range_loop_with_body(
                 out,
@@ -649,7 +669,7 @@ impl Emitter<'_> {
         body: impl FnOnce(&mut Self, &mut String, &str) -> Result<(), CodegenError>,
     ) -> Result<(), CodegenError> {
         if lockstep.is_empty()
-            && (matches!(source.kind, HirExpressionKind::Range { .. }) || !source.ty.is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if elem.ty() == Ty::Int)))
+            && (matches!(source.kind, HirExpressionKind::Range { .. }) || !source.ty.is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if matches!(elem.ty(), Ty::Int | Ty::Float | Ty::Float32))))
         {
             return self.range_loop_with_value(out, source, body);
         }

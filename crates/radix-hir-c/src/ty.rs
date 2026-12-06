@@ -888,6 +888,7 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
             NumericWidth::U16 => Ok(Ty::Sized(IntWidth::U16)),
             NumericWidth::U32 => Ok(Ty::Sized(IntWidth::U32)),
             NumericWidth::U64 => Ok(Ty::Sized(IntWidth::U64)),
+            NumericWidth::SignedBits(128) => Ok(Ty::WideInt),
             _ => Err(not_yet(describe(types.get(ty)))),
         },
         Type::ModularWord(NumericWidth::Inf) | Type::SaturatingWord(NumericWidth::Inf) => {

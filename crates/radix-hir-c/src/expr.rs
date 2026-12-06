@@ -712,7 +712,7 @@ impl Emitter<'_> {
                 && (matches!(source.kind, HirExpressionKind::Range { .. })
                     || (prelude.is_empty() && raw_binding.is_none()
                         && lockstep.is_empty()
-                        && source.ty.is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if elem.ty() == Ty::Int)))
+                        && source.ty.is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if elem.ty() == Ty::Int || (matches!(op, radix_hir::HirReductionOp::Sum | radix_hir::HirReductionOp::Product | radix_hir::HirReductionOp::Count | radix_hir::HirReductionOp::All | radix_hir::HirReductionOp::Any) && matches!(elem.ty(), Ty::Float | Ty::Float32)))))
                     || lockstep.iter().any(|extra| {
                         matches!(extra.source.kind, HirExpressionKind::Range { .. })
                     })) =>

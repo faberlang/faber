@@ -57,12 +57,9 @@ fn gap_of_case(name: &str, source: &str, expected: &str) {
 }
 
 #[test]
-fn a_reduction_expression_over_a_tensor_is_a_gap() {
-    let construct = gap_of_body(
-        "mean-sugar.fab",
-        "main {\n    let list<f32> flat ← [3.0, 1.0]\n    let tf32[2] a ← flat ↦ tensor<f32, [2]>\n    let f32 viaSum ← reduce via sum from a / 2.0\n    print viaSum\n}",
-    );
-    assert_eq!(construct, "range loop over a value that is not a range");
+fn a_reduction_expression_over_a_tensor_runs() {
+    let source = "main {\n    let list<f32> flat ← [3.0, 1.0]\n    let tf32[2] a ← flat ↦ tensor<f32, [2]>\n    let f32 viaSum ← reduce via sum from a / 2.0\n    print viaSum\n}";
+    assert_eq!(crate::test_support::run_c(source), "2.0\n");
 }
 
 #[test]

@@ -165,18 +165,6 @@ fn reference_reduction_first_refusals_are_named() {
             "range first outside optional integer result",
         ),
         (
-            "reference/concept/reducta-glyph-en/reducta-glyph-en.fab",
-            include_str!("../../../corpus/reference/concept/reducta-glyph-en/reducta-glyph-en.fab"),
-            "E1765",
-            "reduction outside the C range-sum subset",
-        ),
-        (
-            "reference/concept/reducta-glyph-la/reducta-glyph-la.fab",
-            include_str!("../../../corpus/reference/concept/reducta-glyph-la/reducta-glyph-la.fab"),
-            "E1765",
-            "reduction outside the C range-sum subset",
-        ),
-        (
             "reference/concept/reducta-lockstep-en/reducta-lockstep-en.fab",
             include_str!(
                 "../../../corpus/reference/concept/reducta-lockstep-en/reducta-lockstep-en.fab"
@@ -215,18 +203,6 @@ fn reference_reduction_first_refusals_are_named() {
             ),
             "E1765",
             "block expression outside the run-time tensor mean",
-        ),
-        (
-            "reference/concept/reducta-ops-en/reducta-ops-en.fab",
-            include_str!("../../../corpus/reference/concept/reducta-ops-en/reducta-ops-en.fab"),
-            "E1765",
-            "range loop over a value that is not a range",
-        ),
-        (
-            "reference/concept/reducta-ops/reducta-ops.fab",
-            include_str!("../../../corpus/reference/concept/reducta-ops/reducta-ops.fab"),
-            "E1765",
-            "range loop over a value that is not a range",
         ),
         (
             "reference/concept/reducta-pro-multikey-en/reducta-pro-multikey-en.fab",
@@ -273,30 +249,6 @@ fn reference_reduction_first_refusals_are_named() {
             ),
             "E0019",
             "",
-        ),
-        (
-            "reference/concept/summa/max-min.fab",
-            include_str!("../../../corpus/reference/concept/summa/max-min.fab"),
-            "E1765",
-            "reduction outside the C range-sum subset",
-        ),
-        (
-            "reference/concept/summa/no-apud.fab",
-            include_str!("../../../corpus/reference/concept/summa/no-apud.fab"),
-            "E1765",
-            "range loop over a value that is not a range",
-        ),
-        (
-            "reference/concept/summa/summa-en-no-thread.fab",
-            include_str!("../../../corpus/reference/concept/summa/summa-en-no-thread.fab"),
-            "E1765",
-            "reduction outside the C range-sum subset",
-        ),
-        (
-            "reference/concept/summa/summa.fab",
-            include_str!("../../../corpus/reference/concept/summa/summa.fab"),
-            "E1765",
-            "reduction outside the C range-sum subset",
         ),
     ];
     for (name, source, code, construct) in cases {

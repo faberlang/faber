@@ -60,6 +60,27 @@ impl Emitter<'_> {
                 return Err(crate::error::reduction_binder_conversion_refusal());
             }
         }
+        let float_tensor_source = !range_led && source.ty.is_some_and(|ty| {
+            matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if matches!(elem.ty(), Ty::Float | Ty::Float32))
+        });
+        let float_tensor = float_tensor_source
+            && lockstep.is_empty()
+            && source
+                .ty
+                .is_some_and(|ty| crate::tensor::tensor_shape_rank(self.types, ty) == Some(1));
+        if float_tensor_source && lockstep.is_empty() && !float_tensor {
+            return Err(not_yet("floating tensor reduction outside rank one"));
+        }
+        if float_tensor && !coordinates.is_empty() && !walk_coordinates.is_empty() {
+            return Err(not_yet(
+                "floating tensor reduction with multiple coordinate heads",
+            ));
+        }
+        let walk_coordinates = if float_tensor && walk_coordinates.is_empty() {
+            coordinates
+        } else {
+            walk_coordinates
+        };
         if !matches!(
             op,
             radix_hir::HirReductionOp::Sum
@@ -70,10 +91,10 @@ impl Emitter<'_> {
                 | radix_hir::HirReductionOp::All
                 | radix_hir::HirReductionOp::Any
                 | radix_hir::HirReductionOp::First
-        ) || !coordinates.is_empty()
+        ) || (!coordinates.is_empty() && !(float_tensor && coordinates.len() == 1))
             || (!lockstep.is_empty() && !range_led)
             || walk_coordinates.len() > 1
-            || (lockstep.is_empty() && !walk_coordinates.is_empty())
+            || (lockstep.is_empty() && !walk_coordinates.is_empty() && !float_tensor)
             || group.is_some()
             || *filum
             || identity.is_some()
@@ -119,6 +140,11 @@ impl Emitter<'_> {
             return Err(not_yet("range-sum term outside a single return"));
         }
         if !prefix.is_empty()
+            && !(float_tensor
+                && matches!(
+                    op,
+                    radix_hir::HirReductionOp::Sum | radix_hir::HirReductionOp::Product
+                ))
             && !matches!(
                 op,
                 radix_hir::HirReductionOp::First
@@ -286,12 +312,13 @@ impl Emitter<'_> {
                 text.push_str(&format!("{best}; }}))"));
                 return Ok(Operand::new(text, Value::from(inner.ty())).with_effect(true));
             }
-            let optional = match result {
-                Some(Ty::Int) => false,
-                Some(Ty::Opt(Inner::Int)) => true,
+            let (optional, wide) = match result {
+                Some(Ty::Int) => (false, false),
+                Some(Ty::WideInt) => (false, true),
+                Some(Ty::Opt(Inner::Int)) => (true, false),
                 // Narrow integer terms fit the i64 result carrier. U64 does not;
                 // it needs a separate unsigned result path rather than narrowing.
-                Some(Ty::Sized(width)) if width != crate::ty::IntWidth::U64 => false,
+                Some(Ty::Sized(width)) if width != crate::ty::IntWidth::U64 => (false, false),
                 _ => return Err(not_yet("range extremum outside plain integer result")),
             };
             let n = self.temps;
@@ -360,6 +387,10 @@ impl Emitter<'_> {
                     "((faber_opt_i64){{{seen}, faber_store_i64({best}, \"range extremum\")}}); }}))"
                 ));
                 return Ok(Operand::new(text, Value::Opt(Inner::Int)).with_effect(true));
+            }
+            if wide {
+                text.push_str(&format!("{best}; }}))"));
+                return Ok(Operand::new(text, Value::Exact).with_effect(true));
             }
             text.push_str(&format!(
                 "faber_store_i64({best}, \"range extremum\"); }}))"
@@ -457,7 +488,7 @@ impl Emitter<'_> {
             return Ok(Operand::new(text, value_type).with_effect(true));
         }
 
-        let result_class = if range_led {
+        let result_class = if range_led || float_tensor {
             expression
                 .ty
                 .and_then(|ty| classify(self.type_view(), ty).ok())
@@ -465,12 +496,6 @@ impl Emitter<'_> {
             None
         };
         if matches!(result_class, Some(Ty::Float32 | Ty::Float)) {
-            let Some(term) = term else {
-                return Err(not_yet("floating range reduction without a body"));
-            };
-            let Some(binding) = *binding else {
-                return Err(not_yet("range reduction without an element binding"));
-            };
             let (c_type, value_type) = if result_class == Some(Ty::Float32) {
                 ("float", Value::Float32)
             } else {
@@ -484,33 +509,63 @@ impl Emitter<'_> {
             let accumulator = format!("faber_t{}", self.temps);
             self.temps += 1;
             let mut text = format!("(__extension__ ({{ {c_type} {accumulator} = {initial}; ");
-            self.range_reduction_with_body(
-                &mut text,
-                binding,
-                source,
-                lockstep,
-                *raw_binding,
-                prelude,
-                filter.as_deref(),
-                walk_coordinates,
-                *mutable,
-                |emitter, out| {
-                    let value = emitter.expr(term)?;
-                    if !matches!(value.value, Value::Float32 | Value::Float) {
-                        return Err(unsupported(
-                            "floating range reduction term that is not float",
-                        ));
-                    }
-                    emitter.line(
-                        out,
-                        &format!(
-                            "{accumulator} = ({c_type})({accumulator} {operator} ({}));",
-                            value.text
-                        ),
-                    );
-                    Ok(())
-                },
-            )?;
+            if let Some(term) = term {
+                let Some(binding) = *binding else {
+                    return Err(not_yet("range reduction without an element binding"));
+                };
+                self.range_reduction_with_body(
+                    &mut text,
+                    binding,
+                    source,
+                    lockstep,
+                    *raw_binding,
+                    prelude,
+                    filter.as_deref(),
+                    walk_coordinates,
+                    *mutable,
+                    |emitter, out| {
+                        for statement in prefix {
+                            emitter.statement(out, statement)?;
+                        }
+                        let value = emitter.expr(term)?;
+                        if !matches!(value.value, Value::Float32 | Value::Float) {
+                            return Err(unsupported(
+                                "floating range reduction term that is not float",
+                            ));
+                        }
+                        emitter.line(
+                            out,
+                            &format!(
+                                "{accumulator} = ({c_type})({accumulator} {operator} ({}));",
+                                value.text
+                            ),
+                        );
+                        Ok(())
+                    },
+                )?;
+            } else {
+                if !float_tensor || binding.is_some() {
+                    return Err(not_yet(
+                        "floating reduction without a tensor body or source",
+                    ));
+                }
+                self.range_reduction_with_value(
+                    &mut text,
+                    source,
+                    lockstep,
+                    walk_coordinates,
+                    *mutable,
+                    |emitter, out, value| {
+                        emitter.line(
+                            out,
+                            &format!(
+                                "{accumulator} = ({c_type})({accumulator} {operator} ({value}));"
+                            ),
+                        );
+                        Ok(())
+                    },
+                )?;
+            }
             text.push_str(&format!("{accumulator}; }}))"));
             return Ok(Operand::new(text, value_type).with_effect(true));
         }
@@ -584,6 +639,9 @@ impl Emitter<'_> {
                 walk_coordinates,
                 *mutable,
                 |emitter, out| {
+                    for statement in prefix {
+                        emitter.statement(out, statement)?;
+                    }
                     let value = emitter.expr(term)?;
                     if !matches!(value.value, Value::Int | Value::Exact) {
                         return Err(unsupported("range-sum term that is not a finite integer"));

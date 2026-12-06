@@ -790,6 +790,146 @@ fn range_reductions_refuse_nonrange_lockstep() {
 }
 
 #[test]
+fn floating_tensor_scalar_reductions() {
+    let source = r#"
+fn sum(tensor<f32, [4]> xs) → f32 {
+    return reduce via sum from xs let x { return x }
+}
+fn product(tensor<f64, [4]> xs) → f64 {
+    return reduce via product from xs let x { return x }
+}
+main {
+    let tensor<f32, [4]> xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tensor<f64, [4]> ys ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f64, [4]>
+    print sum(xs)
+    print product(ys)
+}
+"#;
+    assert_eq!(crate::test_support::run_c(source), "10.0\n24.0\n");
+}
+
+#[test]
+fn floating_tensor_rank_two_fold_is_refused_by_name() {
+    let source = "main { let tensor<f32, [2, 2]> xs ← tf32[2, 2] {}\n print reduce via sum from xs at [i, j] let x { return x } }";
+    assert_eq!(
+        crate::test_support::rejected(source),
+        "floating tensor reduction outside rank one"
+    );
+}
+
+#[test]
+fn floating_tensor_fold_uses_strides_and_f32_rounding() {
+    let source = r#"
+main {
+    let tensor<f32, [6]> xs ← [100000000.0, 99.0, 1.0, 99.0, -100000000.0, 99.0] ↦ tensor<f32, [6]>
+    let tensor<f32, [3]> view ← xs.slice(0, 6, 2)
+    print reduce via sum from view let x { return x }
+}
+"#;
+    assert_eq!(crate::test_support::run_c(source), "0.0\n");
+}
+
+#[test]
+fn filtered_floating_tensor_reductions_use_coordinates_and_skip_terms() {
+    let source = r#"
+main {
+    let tensor<f32, [4]> xs ← [0.0, 1.0, 2.0, 3.0] ↦ tensor<f32, [4]>
+    let tensor<f32, [0]> empty ← tf32[0] {}
+    print reduce via sum from xs at [i] let x if i ≻ 0 { let f32 divisor ← x
+        return 12.0 / divisor }
+    print reduce via sum from empty
+    print reduce via product from empty
+    print reduce via product from empty let x if x ≻ 0.0 { return x }
+    print reduce via sum from xs at [i] let x { let int n ← i + 1
+        return n }
+    print reduce via count from xs at [i] let x if i ≻ 1 { return x ≻ 2.0 }
+    print reduce via all from empty let x if x ≻ 0.0 { return false }
+    print reduce via any from empty let x if x ≻ 0.0 { return true }
+}
+"#;
+    assert_eq!(
+        crate::test_support::run_c(source),
+        "22.0\n0.0\n1.0\n1.0\n10\n1\ntrue\nfalse\n"
+    );
+}
+
+#[test]
+fn floating_tensor_reference_cases_run_on_c() {
+    for (name, source, expected) in [
+        (
+            "no-apud.fab",
+            include_str!("../../../corpus/reference/concept/summa/no-apud.fab"),
+            "36.0\n",
+        ),
+        (
+            "max-min.fab",
+            include_str!("../../../corpus/reference/concept/summa/max-min.fab"),
+            "4.0\n1.0\n4.0\nnone\n",
+        ),
+        (
+            "summa-en-no-thread.fab",
+            include_str!("../../../corpus/reference/concept/summa/summa-en-no-thread.fab"),
+            "10.0\n",
+        ),
+        (
+            "summa.fab",
+            include_str!("../../../corpus/reference/concept/summa/summa.fab"),
+            "36.0\n36.0\n44.0\n",
+        ),
+        (
+            "reducta-glyph-en.fab",
+            include_str!("../../../corpus/reference/concept/reducta-glyph-en/reducta-glyph-en.fab"),
+            "20.0\n120.0\ntrue\ntrue\n14\n0\n0\n0\n1\n",
+        ),
+        (
+            "reducta-glyph-la.fab",
+            include_str!("../../../corpus/reference/concept/reducta-glyph-la/reducta-glyph-la.fab"),
+            "20.0\n120.0\nverum\nverum\n14\n0\n0\n0\n1\n",
+        ),
+        (
+            "reducta-ops-en.fab",
+            include_str!("../../../corpus/reference/concept/reducta-ops-en/reducta-ops-en.fab"),
+            "18.0\n2\ntrue\nfalse\n3.0\n",
+        ),
+        (
+            "reducta-ops.fab",
+            include_str!("../../../corpus/reference/concept/reducta-ops/reducta-ops.fab"),
+            "9.0\n18.0\n3.0\n1.0\nnihil\n2\nverum\nfalsum\nverum\nfalsum\n13.0\n",
+        ),
+    ] {
+        let code = crate::test_support::program(name, source);
+        assert_eq!(crate::test_support::run_c_code(&code), expected, "{name}");
+    }
+}
+
+#[test]
+fn range_extrema_preserve_wide_integer_results() {
+    let source = "main {\n print reduce via max from 9223372036854775805 … 9223372036854775807 with 10 … 12 let i with j { return i + j }\n print reduce via min from 9223372036854775805 … 9223372036854775807 with 10 … 12 let i with j { return i + j }\n}";
+    use radix_codegen_shared::Codegen;
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+    let session = Session::new(
+        Config::default()
+            .with_dev_locale_root()
+            .with_target(radix_module::codegen::Target::HirFaber),
+    );
+    let analyzed = analyze_source(
+        &session,
+        "wide-extrema.fab",
+        source,
+        AnalyzeRequest::default(),
+    )
+    .unwrap();
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    assert_eq!(
+        crate::test_support::run_c_code(&code),
+        "9223372036854775819\n9223372036854775815\n"
+    );
+}
+
+#[test]
 fn implied_lockstep_reductions() {
     use radix_codegen_shared::Codegen;
     use radix_hir::HirExpressionKind as E;
