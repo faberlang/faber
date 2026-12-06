@@ -32,10 +32,51 @@ use radix_module::{Output, Target};
 /// Simple Faber program: a function that adds two integers.
 #[cfg(any(feature = "mir-wasm", feature = "mir-sexp"))]
 const ADD_SOURCE: &str = r"
+functio adde(i32 a, i32 b) → i32 {
+    redde a + b
+}
+";
+
+/// The native-only backends refuse the inferred i128 intermediate of numerus addition.
+#[cfg(any(feature = "mir-wasm", feature = "mir-sexp"))]
+const WIDE_ADD_SOURCE: &str = r"
 functio adde(numerus a, numerus b) → numerus {
     redde a + b
 }
 ";
+
+#[cfg(any(feature = "mir-wasm", feature = "mir-sexp"))]
+fn assert_wide_add_refused(target: Target, target_name: &str) {
+    let session = Session::new(Config::default().with_target(target).with_latin_locale());
+    let result = compile(&session, "smoke.fab", WIDE_ADD_SOURCE, ModuleCompileRequest::default());
+    assert!(!result.success());
+    assert!(
+        result.diagnostics.iter().any(|d| {
+            d.code.as_deref() == Some("E1765")
+                && [
+                    ("issue", "wide_int_width_target_unsupported_not_yet"),
+                    ("type", "i128"),
+                    ("target", target_name),
+                ]
+                .iter()
+                .all(|(name, value)| d.args.iter().any(|a| a.name == *name && a.value == *value))
+        }),
+        "unexpected diagnostics: {:?}",
+        result.diagnostics
+    );
+}
+
+#[cfg(feature = "mir-wasm")]
+#[test]
+fn wasm_wide_add_refuses_without_a_carrier() {
+    assert_wide_add_refused(Target::MirWasm, "MirWasm");
+}
+
+#[cfg(feature = "mir-sexp")]
+#[test]
+fn sexp_wide_add_refuses_without_a_carrier() {
+    assert_wide_add_refused(Target::MirSexp, "MirSexp");
+}
 
 /// A Faber kernel function for GPU backends (requires @ kernel annotation).
 /// GPU kernels need either a single buffer parameter, or named input*/output* parameters.

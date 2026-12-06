@@ -28,8 +28,8 @@ fn emit_swift(source: &str) -> String {
 fn swift_range_max_and_min_replace_an_initial_nan_with_a_number() {
     let source = r#"
 main {
-    print reduce via max from 0 ‥ 2 let k { return k ≡ 0 ✓ nan ✗ 1.0 }
-    print reduce via min from 0 ‥ 2 let k { return k ≡ 0 ✓ nan ✗ 1.0 }
+    print reduce via max from 0 ‥ 2 let k { return k ≡ 0 ✓ NaN ✗ 1.0 }
+    print reduce via min from 0 ‥ 2 let k { return k ≡ 0 ✓ NaN ✗ 1.0 }
 }
 "#;
     let code = emit_swift(source);
