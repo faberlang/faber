@@ -47,7 +47,7 @@ use crate::ir::{
 use crate::param::Param;
 use crate::program::{INDEX_LIMIT, Launch};
 use crate::semantics::integer_range;
-use crate::types::{ElemType, ScalarType, Type};
+use crate::types::{AccessWidth, ElemType, ScalarType, Type};
 use defs::{Defs, VarDef, collect_assigned_vars};
 use flow::{FlowFacts, FlowPredicateLookup, FlowState, Guard, SymbolicGuard};
 use std::collections::{BTreeMap, BTreeSet};
@@ -681,7 +681,7 @@ impl Facts {
                 ..
             } if width.lanes() == 1 => self.load_range(param),
             Expr::Load { .. } => UNBOUNDED,
-            Expr::PackedLoad { .. } => (Some(0), Some(i128::from(u32::MAX))),
+            Expr::PackedLoad { width, .. } => (Some(0), Some(i128::from(packed_load_max(*width)))),
             Expr::FloatToBits { .. } => (Some(0), Some(i128::from(u16::MAX))),
             // The accumulator plus four lane products: an accumulator near
             // its type's end can be passed by the products, so the result
@@ -790,7 +790,8 @@ impl Facts {
                 ..
             } if width.lanes() == 1 => self.load_bound(param)?,
             Expr::Load { .. } => return None,
-            Expr::RangeOf(_) | Expr::PackedLoad { .. } => u128::from(u32::MAX),
+            Expr::RangeOf(_) => u128::from(u32::MAX),
+            Expr::PackedLoad { width, .. } => u128::from(packed_load_max(*width)),
             Expr::SlabOriginOf(_) => u128::from(u64::MAX),
             Expr::FloatToBits { .. } => u128::from(u16::MAX),
             Expr::IntDot { acc, .. } => {
@@ -2280,6 +2281,16 @@ fn non_negative_bitor_xor(a: Interval, b: Interval) -> Interval {
         (Some(0), top)
     } else {
         UNBOUNDED
+    }
+}
+
+/// The greatest value a packed load of `width` bytes can read: the bytes are
+/// little-endian and unsigned, so the result is a `u8`, `u16` or `u32`.
+fn packed_load_max(width: AccessWidth) -> u32 {
+    match width {
+        AccessWidth::W1 => u32::from(u8::MAX),
+        AccessWidth::W2 => u32::from(u16::MAX),
+        AccessWidth::W4 => u32::MAX,
     }
 }
 

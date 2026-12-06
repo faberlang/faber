@@ -2652,3 +2652,30 @@ fn right_shift_preserves_signed_interval_and_rejects_unknown_counts() {
         (Some(i128::from(i64::MIN)), Some(i128::from(i64::MAX)))
     );
 }
+
+#[test]
+fn a_packed_load_interval_follows_its_access_width() {
+    let packed = |width| expr::packed_load(expr::buffer_at("qs", i64_lit(0)), width);
+    let cases = [
+        (AccessWidth::W1, 0, i128::from(u8::MAX)),
+        (AccessWidth::W2, 0, i128::from(u16::MAX)),
+        (AccessWidth::W4, 0, i128::from(u32::MAX)),
+    ];
+    let mut facts = Facts::standalone();
+    for (width, low, high) in cases {
+        assert_eq!(facts.range(&packed(width)), (Some(low), Some(high)));
+        assert_eq!(facts.bound(&packed(width)), Some(high.unsigned_abs()));
+    }
+}
+
+#[test]
+fn a_single_byte_packed_load_proves_its_widening_and_quotient_index() {
+    let byte = || expr::packed_load(expr::buffer_at("qs", i64_lit(0)), AccessWidth::W1);
+    let mut facts = Facts::standalone();
+    let wide = expr::convert(byte(), ScalarType::I32);
+    assert_eq!(facts.range(&wide), (Some(0), Some(i128::from(u8::MAX))));
+    assert!(facts.proven_in(&wide, i128::from(i32::MIN), i128::from(i32::MAX)));
+    let quotient = expr::div(wide, i64_lit(16));
+    assert_eq!(facts.range(&quotient), (Some(0), Some(15)));
+    assert!(facts.proven_index(&quotient, &i64_lit(16)));
+}
