@@ -71,17 +71,41 @@ fn check_and_run_advise_about_ignored_root_entry() {
 }
 
 #[test]
+fn configured_root_entry_is_not_reported_as_ignored() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(faber(root.path(), &["init", "demo"]).status.success());
+    let manifest_path = root.path().join("demo/faber.toml");
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .unwrap()
+        .replace("source = \"src\"", "source = \".\"");
+    std::fs::write(&manifest_path, manifest).unwrap();
+    std::fs::write(
+        root.path().join("demo/main.fab"),
+        "import from \"norma:console\"\n\nmain {\n    console.print(\"from root\")\n}\n",
+    )
+    .unwrap();
+    for command in ["check", "run"] {
+        let output = faber(root.path(), &[command, "demo"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stderr.contains("main.fab is ignored"),
+            "{command}: {stderr}"
+        );
+        assert!(output.status.success(), "{command}: {stderr}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn referenced_root_file_is_not_reported_as_ignored() {
     let root = tempfile::tempdir().unwrap();
     assert!(faber(root.path(), &["init", "demo"]).status.success());
-    std::fs::write(
-        root.path().join("demo/main.fab"),
-        "+++\ngroup = \"helper\"\n+++\n\n@ public\nfn value() → int { return 1 }\n",
-    )
-    .unwrap();
+    let root_main = root.path().join("demo/main.fab");
+    std::fs::write(&root_main, "@ public\nfn value() → int { return 1 }\n").unwrap();
+    std::os::unix::fs::symlink(&root_main, root.path().join("demo/src/helper.fab")).unwrap();
     std::fs::write(
         root.path().join("demo/src/main.fab"),
-        "import from \"../main\" helper\n\nmain {\n    let int n ← helper.value()\n}\n",
+        "import from \"./helper\" let helper\n\nmain {\n    let int n ← helper.value()\n    assert n ≡ 1\n}\n",
     )
     .unwrap();
     for command in ["check", "run"] {
