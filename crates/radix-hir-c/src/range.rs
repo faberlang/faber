@@ -112,10 +112,6 @@ pub(crate) struct Axis {
     /// condition uses inclusive-style bounds and the advance helper receives this
     /// expression, so the stored struct's tag decides the endpoint at run time.
     inclusive_expr: Option<String>,
-    /// A literal implied range whose held bounds prove it holds no member. An
-    /// aligned walk over such a head visits nothing, so an unequal companion
-    /// length is not a mismatch there.
-    empty_implied: bool,
 }
 
 impl Axis {
@@ -320,29 +316,10 @@ fn interval_sub(a: (i128, i128), b: (i128, i128)) -> Option<(i128, i128)> {
     Some((a.0.checked_sub(b.1)?, a.1.checked_sub(b.0)?))
 }
 
-/// Whether a literal implied range provably holds no member. An implied zero start
-/// only ascends, so a far bound at or below the start holds nothing: equal bounds
-/// are empty when exclusive, and a lower far bound is empty either way. A known
-/// nonpositive stride is left to the entry abort instead of being folded in.
-fn implied_empty(
-    start: Option<i128>,
-    end: Option<i128>,
-    stride: Option<i128>,
-    inclusive: bool,
-) -> bool {
-    let (Some(start), Some(end)) = (start, end) else {
-        return false;
-    };
-    if stride.is_some_and(|stride| stride <= 0) {
-        return false;
-    }
-    end < start || (!inclusive && end == start)
-}
-
 impl Emitter<'_> {
     /// Emit aligned finite integer-range sources for one reduction fold or statement walk.
-    /// All source expressions are held before exact lengths are known; an all-range
-    /// statement walks to the shortest axis, while other mismatches trap before the body.
+    /// All source expressions are held before exact lengths are compared; mismatches
+    /// trap before the body.
     /// Each range step is checked while its axis is prepared, before emptiness can skip the walk. A missing binding is used for bodyless folds; the primary
     /// value is always supplied to the callback. Companions may be ranges, lists, or integer
     /// tensors; they share one index rather than forming a Cartesian product. A statement walk
@@ -436,21 +413,6 @@ impl Emitter<'_> {
                 }
             }
         }
-        // A statically empty implied range on an all-range head walks no member:
-        // the checker admits it and the MIR runner drops the walk, so an unequal
-        // companion length must not reach the runtime equal-length guard. Every
-        // source's bounds and written stride were still evaluated and validated
-        // above, including the entry stride abort on an empty axis.
-        if statement
-            && held.iter().all(|walk| matches!(walk, Walk::Range(_)))
-            && held
-                .iter()
-                .any(|walk| matches!(walk, Walk::Range(axis) if axis.empty_implied))
-        {
-            self.depth = base;
-            self.line(out, "}");
-            return Ok(());
-        }
         let lengths = held
             .iter()
             .map(|walk| {
@@ -467,31 +429,20 @@ impl Emitter<'_> {
                 Ok(name)
             })
             .collect::<Result<Vec<_>, CodegenError>>()?;
-        let all_ranges = held.iter().all(|walk| matches!(walk, Walk::Range(_)));
-        let trip_count = if statement && all_ranges {
-            let count = format!("faber_t{}", self.temps);
-            self.temps += 1;
-            self.line(out, &format!("faber_i128 {count} = {};", lengths[0]));
-            for length in &lengths[1..] {
-                self.line(out, &format!("if ({length} < {count}) {count} = {length};"));
-            }
-            count
-        } else {
-            for length in &lengths[1..] {
-                self.line(
-                    out,
-                    &format!(
-                        "if ({length} != {}) {{ {}; }}",
-                        lengths[0],
-                        crate::trap::c_abort_lit(
-                            "iteration sources must have equal length",
-                            radix_runtime_contract::trap::TrapKind::ProgramLogic
-                        ),
+        for length in &lengths[1..] {
+            self.line(
+                out,
+                &format!(
+                    "if ({length} != {}) {{ {}; }}",
+                    lengths[0],
+                    crate::trap::c_abort_lit(
+                        "iteration sources must have equal length",
+                        radix_runtime_contract::trap::TrapKind::ProgramLogic
                     ),
-                );
-            }
-            lengths[0].clone()
-        };
+                ),
+            );
+        }
+        let trip_count = &lengths[0];
         let index = format!("faber_i{}", self.temps);
         self.temps += 1;
         self.line(
@@ -1292,13 +1243,6 @@ impl Emitter<'_> {
                 Carrier::Exact
             },
             inclusive_expr: None,
-            empty_implied: implied
-                && implied_empty(
-                    start.constant,
-                    end.constant,
-                    stride,
-                    matches!(kind, HirRangeKind::Inclusive),
-                ),
         })
     }
 
@@ -1395,7 +1339,6 @@ impl Emitter<'_> {
             binder_bounds: None,
             carrier: Carrier::Exact,
             inclusive_expr: Some(format!("{name}.inclusive")),
-            empty_implied: false,
         })
     }
 

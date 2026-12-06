@@ -300,7 +300,11 @@ impl Target {
     /// Whether ordinary range lockstep heads check lengths before walking.
     #[must_use]
     pub const fn guards_range_lockstep(self) -> bool {
-        self.is_mir_backed() || matches!(self, Self::HirRust | Self::HirFortran | Self::HirPascal)
+        self.is_mir_backed()
+            || matches!(
+                self,
+                Self::HirRust | Self::HirFortran | Self::HirPascal | Self::HirC
+            )
     }
 
     /// Whether this target belongs to the source-language set allowed in native imports.
