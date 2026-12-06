@@ -13,11 +13,13 @@
 //! * divides in 32-bit unsigned arithmetic where both operands are proven in
 //!   `[0, u32::MAX]` and the divisor is proven nonzero (the lane's domain and
 //!   a tensor extent are both below the index limit);
+//! * if-converts cheap scalar diamonds whose arms can safely be evaluated eagerly;
 //! * removes definitions no surviving statement reads.
 //!
-//! Every decision is a language fact from [`radix_kir::range`], the one
-//! interval analysis over the body. The pass states no proof of its own, and
-//! it never weakens a check: a condition no fact proves false stays.
+//! Range decisions use [`radix_kir::range`], the interval analysis over the
+//! body; a condition no fact proves false stays. If-conversion additionally
+//! requires syntactically non-faulting operations and definitely initialized
+//! operands, without speculating loads or checks.
 
 use radix_kir::ir::{
     ArithOp, CompareOp, Constant, Rounding, StorePolicy, StorePolicyKind, UnaryOp,
@@ -93,6 +95,7 @@ pub(super) fn simplify_with_rounded_reads_and_assumptions(
         Facts::analyze_without_checks_with_assumptions(&body, params, launch, assumptions);
     let mut flow_bools = HashMap::new();
     let body = prune_block(body, &mut facts, &[], &mut flow_bools);
+    let body = if_convert::convert(body, &declared, &counts, params);
     let mut facts = Facts::analyze_with_assumptions(&body, params, launch, assumptions);
     let mut body = narrow_block(body, &mut facts, params);
     loop {
@@ -2309,3 +2312,6 @@ mod tests;
 #[cfg(test)]
 #[path = "simplify_bitwise_test.rs"]
 mod bitwise_tests;
+
+#[path = "simplify_if_convert.rs"]
+mod if_convert;
