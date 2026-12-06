@@ -5287,6 +5287,7 @@ fn annotation_target_and_deprecation_sugar_seals_use_installed_packs() {
             "fn",
             [
                 ("@ unstable verum \"later\"", "verum", "true", "@ unstable rs \"later\""),
+                ("@ unstable \"later\" verum", "verum", "true", "@ unstable \"later\" rs"),
                 ("@ unstable { target = nulla }", "nulla", "null", "@ unstable { target = rs }"),
                 ("@ rename verum \"name\"", "verum", "true", "@ rename rs \"name\""),
                 (
@@ -5303,6 +5304,7 @@ fn annotation_target_and_deprecation_sugar_seals_use_installed_packs() {
             "functio",
             [
                 ("@ nondum true \"later\"", "true", "verum", "@ nondum rs \"later\""),
+                ("@ nondum \"later\" true", "true", "verum", "@ nondum \"later\" rs"),
                 ("@ nondum { target = null }", "null", "nulla", "@ nondum { target = rs }"),
                 ("@ verte true \"name\"", "true", "verum", "@ verte rs \"name\""),
                 (
@@ -5352,6 +5354,13 @@ fn shared_annotation_roles_reach_installed_pack_compilers() {
             "@ faber contract \"ordering\"\n{interface} Orderable<T> {{ {function} compare(T other) → {int} }}\n@ shader_contract \"vertex_layout\"\n{function} vertex() {{}}\n"
         );
         let result = compiler.compile_str("roles.fab", &source);
+        assert!(result.success(), "{locale}: {:?}", result.diagnostics);
+        let source = if locale == "en" {
+            "@ command \"greet\"\n@ alias \"g\"\nfn greet() {}\n@ json\nclass Payload { @ meta { name = \"field\" } let string value }\n"
+        } else {
+            "@ imperium \"greet\"\n@ alias \"g\"\nfunctio greet() {}\n@ json\ngenus Payload { @ meta { nomen = \"field\" } varia textus value }\n"
+        };
+        let result = compiler.compile_str("families.fab", source);
         assert!(result.success(), "{locale}: {:?}", result.diagnostics);
     }
 }
@@ -5557,6 +5566,9 @@ fn compiler_annotation_directive_words_are_locale_sealed() {
             }
         }
         let source = format!("@ faber {}\n{function} probe() {{}}\n", pairs[0].1);
+        let result = compiler.compile_str("directive.fab", &source);
+        assert!(result.success(), "{source}: {:?}", result.diagnostics);
+        let source = format!("@ faber {}(deprecated)\n{function} probe() {{}}\n", pairs[1].1);
         let result = compiler.compile_str("directive.fab", &source);
         assert!(result.success(), "{source}: {:?}", result.diagnostics);
     }

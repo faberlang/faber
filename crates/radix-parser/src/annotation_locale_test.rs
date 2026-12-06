@@ -785,6 +785,18 @@ fn positional_and_braced_payload_words_are_locale_sealed() {
             false,
         ),
         (
+            "@ unstable \"later\" verum\nfn probe() {}\n",
+            "verum",
+            "true",
+            true,
+        ),
+        (
+            "@ nondum \"later\" false\nfunctio probe() {}\n",
+            "false",
+            "falsum",
+            false,
+        ),
+        (
             "@ rename { target = nulla }\nfn probe() {}\n",
             "nulla",
             "null",
@@ -828,6 +840,22 @@ fn positional_and_braced_payload_words_are_locale_sealed() {
         .success()
     );
     assert!(parse_en("@ faber deprecated \"note\"\nfn probe() {}\n").success());
+    // Translation templates and identifier expressions are not finite payload words.
+    for source in [
+        "@ unstable \"later\" verum()\nfn probe() {}\n",
+        "@ rename rs verum.member\nfn probe() {}\n",
+    ] {
+        let result = parse_en(source);
+        assert!(
+            result
+                .errors
+                .iter()
+                .all(|e| e.diagnostic_id
+                    != Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword)),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
 }
 
 #[test]
