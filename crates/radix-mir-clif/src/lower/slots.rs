@@ -373,9 +373,22 @@ impl FunctionLower<'_, '_> {
         }
     }
 
+    /// The type a collection operation acts on: reference wrappers (`mut mut list<int> x ← b`
+    /// carries its list behind one) and aliases stripped, so a borrowed local is lowered
+    /// by the shape of its referent.
+    pub(super) fn referent(&self, ty: MirType) -> &Type {
+        let mut id = ty.semantic_id();
+        loop {
+            match resolve(self.state.input.types, id) {
+                Type::Ref(_, inner) => id = *inner,
+                other => return other,
+            }
+        }
+    }
+
     /// List/vector/octet element type; unsupported types decline.
     pub(super) fn element_type(&self, list: MirType) -> Lowered<MirType> {
-        match resolve(self.state.input.types, list.semantic_id()) {
+        match self.referent(list) {
             Type::Array(element)
             | Type::BoundedArray { element, .. }
             | Type::RangedArray { element, .. }

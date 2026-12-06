@@ -191,10 +191,8 @@ impl FunctionLower<'_, '_> {
         if let Type::BoundedArray { capacity, .. }
         | Type::BoundedQueue { capacity, .. }
         | Type::BoundedStack { capacity, .. }
-        | Type::BoundedBytes { capacity } = resolve(
-            self.state.input.types,
-            self.operand_type(receiver)?.semantic_id(),
-        ) {
+        | Type::BoundedBytes { capacity } = self.referent(self.operand_type(receiver)?)
+        {
             let radix_types::IndexExpr::Literal(bound) =
                 self.state.input.types.get_index(*capacity)
             else {

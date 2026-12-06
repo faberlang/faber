@@ -20,6 +20,9 @@ mod complex_tensor_bytes_test;
 #[path = "lower_test/packed_words_test.rs"]
 mod packed_words_test;
 
+#[path = "lower_test/mut_ref_list_test.rs"]
+mod mut_ref_list_test;
+
 use crate::lower::{ProgramInput, Rep, lower_program};
 use crate::{StructMeta, emit_program};
 use radix_lexer::{Interner, Span};
