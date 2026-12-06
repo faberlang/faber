@@ -619,7 +619,7 @@ impl Lowerer<'_> {
     ///
     /// The witness is the base carrier before access and nullable wrappers; the head records
     /// how the author spelled that fact. `union_form_children: None` means no unambiguous nullable
-    /// child list survived normalization. Function types and intersections retain no child forms.
+    /// child list survived normalization. Intersections retain no child forms.
     /// Unions keep only the single non-`nihil` child of a nullable union when available; other
     /// union shapes re-emit canonically because sorting/deduplication loses positional matching.
     fn complete_type_form(
@@ -641,7 +641,7 @@ impl Lowerer<'_> {
             },
         };
         let mut args = match &expr.kind {
-            TypeExprKind::Func(_) | TypeExprKind::Intersection(_) => Vec::new(),
+            TypeExprKind::Intersection(_) => Vec::new(),
             TypeExprKind::Union(_) => union_form_children.unwrap_or_default(),
             _ => frame.args,
         };

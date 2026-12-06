@@ -2176,7 +2176,9 @@ pub fn lower_ranged_word_with_sizes(
     }
     let width = if let Some(width) = int_width {
         width
-    } else if matches!(marker, "numerus" | "int") {
+    } else if matches!(marker, "numerus" | "int")
+        || matches!(width_arg, GenericArgExpr::Type(ty) if ty.builtin_head == Some(radix_syntax::SyntaxBuiltinTypeHead::Integer))
+    {
         // `int` / `numerus` is admitted as a range width for ranged policy types only
         // (mapping to its `i64` carrier); bare `trapping<int>` and standalone sugar stay rejected.
         NumericWidth::I64

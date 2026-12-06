@@ -813,15 +813,7 @@ fn corpus_roundtrip_leg_stabilizes_the_union_and_optional_chain_repros() {
         assert!(!source.trim().is_empty(), "corpus {repro} must not be empty");
         let name = path.display().to_string();
         let first = reemit_faber(&first_session, &emit_pack, &name, &source);
-        assert!(
-            first.success(),
-            "{repro} first Faber compile failed: {:?}",
-            first
-                .diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.diagnostic_id)
-                .collect::<Vec<_>>()
-        );
+        assert!(first.success(), "{repro} first Faber compile failed: {:?}", first.diagnostics);
         let first_code = first
             .output
             .expect("successful first emit carries output")
@@ -2720,4 +2712,57 @@ print total
     assert!(output.contains("(n ↦ f64) + 1.0"), "{output}");
     let again = reemit_faber(&session, &pack, "conversion-precedence.fab", &output);
     assert!(again.success(), "{:?}", again.diagnostics);
+}
+
+#[test]
+fn function_type_children_preserve_aliases_across_locales() {
+    let en = english_pack();
+    let source = "type Op = (int) → int ∪ none\ntype Factory = (Op) → Op ∪ none\nmain {}\n";
+    for locale in ["la", "ar", "th-TH"] {
+        let target =
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).unwrap();
+        let en_session = Session::new(
+            Config::default()
+                .with_target(Target::HirFaber)
+                .with_resolved_locale_pack(en.clone()),
+        );
+        let target_session = Session::new(
+            Config::default()
+                .with_target(Target::HirFaber)
+                .with_resolved_locale_pack(target.clone()),
+        );
+        let out = reemit_faber(&en_session, &target, "function-alias.fab", source);
+        assert!(out.success(), "{locale}: {:?}", out.diagnostics);
+        let emitted = out.output.unwrap().code;
+        assert!(emitted.contains("(Op) → Op ∪"), "{locale}: {emitted}");
+        let back = reemit_faber(&target_session, &en, "function-alias.fab", &emitted);
+        assert!(back.success(), "{locale}: {:?}", back.diagnostics);
+        assert!(back.output.unwrap().code.contains("(Op) → Op ∪ none"));
+    }
+}
+
+#[test]
+fn ranged_integer_width_converts_to_non_latin_locales() {
+    let en = english_pack();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/itera/apud-proven-index.fab");
+    let source = fs::read_to_string(&path).unwrap();
+    let body = crate::driver::split_frontmatter(&source).unwrap().body;
+    let source_session = Session::new(
+        Config::default()
+            .with_target(Target::HirFaber)
+            .with_resolved_locale_pack(en.clone()),
+    );
+    for locale in ["ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let target =
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).unwrap();
+        let target_session = Session::new(
+            Config::default()
+                .with_target(Target::HirFaber)
+                .with_resolved_locale_pack(target.clone()),
+        );
+        let out = reemit_faber(&source_session, &target, path.to_str().unwrap(), body);
+        assert!(out.success(), "{locale}: {:?}", out.diagnostics);
+        let back = reemit_faber(&target_session, &en, path.to_str().unwrap(), &out.output.unwrap().code);
+        assert!(back.success(), "{locale}: {:?}", back.diagnostics);
+    }
 }

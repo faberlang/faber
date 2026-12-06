@@ -1125,7 +1125,7 @@ impl super::FaberCodegen<'_> {
     ///
     /// Explicit heads use the target surface; bare numeric/bit markers remain locale-independent.
     /// Labeled record/tuple children and authored ranges preserve order and spelling. Witness-only
-    /// constructors such as function/union forms use canonical emission. Some branches tolerate
+    /// constructors such as union forms use canonical emission. Some branches tolerate
     /// absent or unusual children for normalized/legacy forms; only the shapes checked by each
     /// branch produce malformed-form errors.
     fn semantic_long_form_to_faber(
@@ -1651,6 +1651,55 @@ impl super::FaberCodegen<'_> {
                 let head = self.type_to_faber(form.ty, names, surface);
                 let args = self.type_form_args_to_faber(&form.args, names, surface)?;
                 Ok(format!("{head}<{}>", args.join(", ")))
+            }
+            Type::Func(sig)
+                if form.args.len() == sig.params.len() + 1 + usize::from(sig.err.is_some()) =>
+            {
+                let mut parts = form.args.iter().map(|arg| match arg {
+                    HirTypeFormArg::Type(child) => self.type_form_to_faber(child, names, surface),
+                    _ => Err(malformed_type_form(
+                        "function form requires type children".to_owned(),
+                    )),
+                });
+                let mut params = Vec::new();
+                for param in &sig.params {
+                    let ty = parts.next().ok_or_else(|| {
+                        malformed_type_form("function parameter form missing".to_owned())
+                    })??;
+                    let carries_mode = matches!(self.types.get(param.ty), Type::Ref(..));
+                    params.push(match param.mode {
+                        SemanticParamMode::Ref if !carries_mode => {
+                            format!("{} {ty}", surface.keyword(TokenKind::De))
+                        }
+                        SemanticParamMode::MutRef if !carries_mode => {
+                            format!("{} {ty}", surface.keyword(TokenKind::In))
+                        }
+                        SemanticParamMode::Move => {
+                            format!("{} {ty}", surface.keyword(TokenKind::Own))
+                        }
+                        _ => ty,
+                    });
+                }
+                let ret = parts.next().ok_or_else(|| {
+                    malformed_type_form("function return form missing".to_owned())
+                })??;
+                let mut signature = format!("({})", params.join(", "));
+                for (enabled, keyword) in [
+                    (sig.is_readonly, TokenKind::Immutata),
+                    (sig.is_capturing, TokenKind::Captura),
+                    (sig.is_pure, TokenKind::Purus),
+                    (sig.is_static, TokenKind::Generis),
+                ] {
+                    if enabled {
+                        signature.push(' ');
+                        signature.push_str(surface.keyword(keyword));
+                    }
+                }
+                signature.push_str(&format!(" → {ret}"));
+                if let Some(err) = parts.next() {
+                    signature.push_str(&format!(" ⇥ {}", err?));
+                }
+                Ok(signature)
             }
             Type::Func(_)
             | Type::Union(_)
