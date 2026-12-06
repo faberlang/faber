@@ -82,7 +82,7 @@ pub(super) fn genus_struct_value(
                 arena as *const Arena,
                 record,
                 i64::try_from(position)
-                    .unwrap_or_else(|_| trap(arena, "device bridge genus field index")),
+                    .unwrap_or_else(|_| trap(arena, "record field index is out of range")),
             )
         };
         let value = decode_genus_field(arena, state, kind, bits);
@@ -102,13 +102,13 @@ fn decode_genus_field(
         GenusFieldKind::Vector { lane_tag, lanes } => {
             let cells = unsafe { list_cells(arena, bits as *mut List) };
             if cells.len() != *lanes {
-                trap(arena, "device bridge genus vector lane count");
+                trap(arena, "record vector has the wrong lane count");
             }
             let items = cells
                 .into_iter()
                 .map(|(cell_tag, cell_bits)| {
                     if cell_tag != *lane_tag {
-                        trap(arena, "device bridge genus vector lane tag");
+                        trap(arena, "record vector has an invalid lane type");
                     }
                     cell_value(arena, state, cell_tag, cell_bits)
                 })
@@ -118,13 +118,13 @@ fn decode_genus_field(
         GenusFieldKind::Array { lane_tag, len } => {
             let cells = unsafe { list_cells(arena, bits as *mut List) };
             if cells.len() != *len {
-                trap(arena, "device bridge genus array length");
+                trap(arena, "record list has the wrong length");
             }
             let items = cells
                 .into_iter()
                 .map(|(cell_tag, cell_bits)| {
                     if cell_tag != *lane_tag {
-                        trap(arena, "device bridge genus array lane tag");
+                        trap(arena, "record list has an invalid element type");
                     }
                     cell_value(arena, state, cell_tag, cell_bits)
                 })
@@ -133,7 +133,7 @@ fn decode_genus_field(
         }
         GenusFieldKind::Struct(ty) => {
             let Some(nested) = state.value_specs.genus_schemas.get(ty) else {
-                trap(arena, "device bridge nested genus metadata");
+                trap(arena, "device bridge is missing nested record metadata");
             };
             genus_struct_value(arena, state, nested, bits)
         }
@@ -169,7 +169,7 @@ pub(super) fn encode_struct_from_spec(
         .enumerate()
     {
         let Some(value) = fields.borrow().get(field).cloned() else {
-            trap(arena, "device bridge genus field");
+            trap(arena, "device bridge is missing a record field");
         };
         let (tag, bits) = encode_genus_field(arena, state, kind, &value);
         let field_text = text_cell(field_name.as_bytes()) as *const u8;
@@ -200,17 +200,17 @@ fn encode_genus_field(
         }
         GenusFieldKind::Vector { lane_tag, lanes } => {
             let Value::Vector(items) = value else {
-                trap(arena, "device bridge genus vector field");
+                trap(arena, "device bridge expected a vector field");
             };
             let items = items.borrow();
             if items.len() != *lanes {
-                trap(arena, "device bridge genus vector lane count");
+                trap(arena, "record vector has the wrong lane count");
             }
             let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
             for item in items.iter() {
                 let (tag, bits) = encode_scalar_with_tag(arena, state, *lane_tag, item);
                 if tag != *lane_tag {
-                    trap(arena, "device bridge genus vector lane tag");
+                    trap(arena, "record vector has an invalid lane type");
                 }
                 unsafe { push_cell(arena, list, tag, bits) };
             }
@@ -218,17 +218,17 @@ fn encode_genus_field(
         }
         GenusFieldKind::Array { lane_tag, len } => {
             let Value::Array(items) = value else {
-                trap(arena, "device bridge genus array field");
+                trap(arena, "device bridge expected a list field");
             };
             let items = items.borrow();
             if items.len() != *len {
-                trap(arena, "device bridge genus array length");
+                trap(arena, "record list has the wrong length");
             }
             let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
             for item in items.iter() {
                 let (tag, bits) = encode_scalar_with_tag(arena, state, *lane_tag, item);
                 if tag != *lane_tag {
-                    trap(arena, "device bridge genus array lane tag");
+                    trap(arena, "record list has an invalid element type");
                 }
                 unsafe { push_cell(arena, list, tag, bits) };
             }

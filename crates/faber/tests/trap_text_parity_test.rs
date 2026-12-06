@@ -1,12 +1,11 @@
 //! One Faber trap, one stderr line: the runner and the native clif lane print
 //! byte-identical trap text and exit with the same status.
 //!
-//! The words come from `radix_runtime_contract::trap::text`, shared by both
-//! lanes. Programs cover collection checks, arithmetic, checked stores,
-//! runtime shape checks and a package-raised trap. The test runs each on the
-//! runner (`faber run --device interpreter`) and as a clif native binary
-//! (`faber build -t clif`, which links the runtime archive embedded in Faber).
-//! It compares all program stderr bytes, removing only the runner's route receipt.
+//! The words come from `radix_runtime_contract::trap::text` and the corpus
+//! pins. The comparison covers a checked list store and integer division
+//! on the runner (`faber run --device interpreter`) and in a clif
+//! native binary (`faber build --target clif`). It compares program stderr
+//! byte for byte, removing only the runner's engine receipt.
 //!
 //! Every child runs in its own process group under a hard per-child budget,
 //! and the whole executable holds a self-budget just under the stage-4b
@@ -271,6 +270,78 @@ fn spawn_in_own_group(command: &mut Command) {
 
 #[cfg(not(unix))]
 fn spawn_in_own_group(_command: &mut Command) {}
+
+#[test]
+#[ignore = "toolchain test: spawns faber and the native linker; run with scripta/toolchain-tests"]
+fn the_runner_and_clif_print_the_same_trap_text_and_exit_with_the_same_status() {
+    let budget = Budget::start();
+    let _ = fs::remove_file(progress_log());
+    let dir = tempfile::tempdir().expect("trap parity scratch directory");
+    let faber = env!("CARGO_BIN_EXE_faber");
+    let cases: [(&str, &str, &[u8], &[u8]); 2] = [
+        (
+            "checked_store",
+            include_str!(
+                "../../../corpus/behavior/k11/k11-list-index-form-out-of-range-is-fatal-with-the-read-trap/main.fab"
+            ),
+            b"",
+            b"error: array index out of bounds\n",
+        ),
+        (
+            "division_by_zero",
+            include_str!(
+                "../../../corpus/behavior/exact-integer/integer-division-by-zero-is-a-named-failure/main.fab"
+            ),
+            b"a\n",
+            b"error: integer division failed\n",
+        ),
+    ];
+    for (case, source, stdout, stderr) in cases {
+        let path = dir.path().join(format!("{case}.fab"));
+        fs::write(&path, source).expect("write corpus source");
+        let built = run_bounded_with_limit(
+            Command::new(faber)
+                .args(["build", "--target", "clif", "--out-dir"])
+                .arg(dir.path())
+                .arg(&path),
+            case,
+            "native build",
+            &budget,
+            Duration::from_secs(120),
+        );
+        assert!(built.status.success(), "{case}: native build: {built:?}");
+        let native = run_bounded_with_limit(
+            &mut Command::new(dir.path().join(case)),
+            case,
+            "native run",
+            &budget,
+            Duration::from_secs(20),
+        );
+        let runner = run_bounded_with_limit(
+            Command::new(faber)
+                .args(["run", "--device", "interpreter"])
+                .arg(path),
+            case,
+            "interpreter run",
+            &budget,
+            Duration::from_secs(20),
+        );
+        assert_eq!(native.status.code(), Some(70), "{case}: {native:?}");
+        assert_eq!(
+            runner.status.code(),
+            native.status.code(),
+            "{case}: {runner:?}"
+        );
+        assert_eq!(native.stdout, stdout, "{case}: native stdout");
+        assert_eq!(runner.stdout, stdout, "{case}: interpreter stdout");
+        assert_eq!(native.stderr, stderr, "{case}: native stderr: {native:?}");
+        assert_eq!(
+            runner.stderr.strip_prefix(b"engine: interpreter\n"),
+            Some(native.stderr.as_slice()),
+            "{case}: interpreter stderr: {runner:?}"
+        );
+    }
+}
 
 #[cfg(unix)]
 #[test]

@@ -73,6 +73,83 @@ fn channel_integer_corpus_narrowing_emits_checked_materialization() {
     assert!(output.code.contains(".materializeInteger(-128n, 127n)"), "{}", output.code);
 }
 
+const FLOAT_REPLY_TRAP: &str = include_str!("../../../corpus/behavior/ad-serve/integral-float-reply-trap/main.fab");
+const FLOAT_REPLY_RECOVERY: &str =
+    include_str!("../../../corpus/behavior/ad-serve/integral-float-reply-recovery/main.fab");
+
+// CLIF does not materialize a scalar from a producer; test the cursor form on TS.
+fn channel_integer_cursor_reply_source(source: &str) -> String {
+    source
+        .replace("fn reply(int value) → float", "fn reply(int value) generator → float")
+        .replace("return value ↦ float", "yield value ↦ float")
+}
+
+#[test]
+fn channel_integer_typescript_marks_typed_float_replies() {
+    let cursor = channel_integer_cursor_reply_source(FLOAT_REPLY_RECOVERY);
+    for (source, kind) in [(FLOAT_REPLY_TRAP, "sync"), (cursor.as_str(), "cursor")] {
+        let result = radix_module::program::compile_cli_source(
+            "channel-float-reply.fab",
+            source,
+            radix_module::codegen::Target::HirTypeScript,
+        );
+        let Some(radix_module::Output::TypeScript(output)) = result.output else {
+            panic!("TypeScript compilation failed: {:?}", result.diagnostics);
+        };
+        assert!(
+            output
+                .code
+                .contains(&format!("kind: \"{kind}\", reply: true, replyIsFloat: true")),
+            "{}",
+            output.code
+        );
+    }
+}
+
+// The dynamic return erases the static float hint but the generated carrier retains its tag.
+fn channel_integer_dynamic_reply_trap_source() -> String {
+    FLOAT_REPLY_TRAP
+        .replace("→ float {", "→ value {")
+        .replace("return value ↦ float", "return (value ↦ float) ↦ value")
+}
+
+#[test]
+fn channel_integer_typescript_boxes_dynamic_float_replies() {
+    let result = radix_module::program::compile_cli_source(
+        "channel-dynamic-reply.fab",
+        &channel_integer_dynamic_reply_trap_source(),
+        radix_module::codegen::Target::HirTypeScript,
+    );
+    let Some(radix_module::Output::TypeScript(output)) = result.output else {
+        panic!("TypeScript compilation failed: {:?}", result.diagnostics);
+    };
+    assert!(output.code.contains("valor.box(\"Fractus\","), "{}", output.code);
+    assert!(!output.code.contains("replyIsFloat"), "{}", output.code);
+}
+
+#[cfg(feature = "mir-sexp")]
+#[test]
+fn channel_integer_sexp_dispatches_float_scalar_replies() {
+    // S-expression supports an ordinary integer receiver, not a narrow channel target.
+    let source = FLOAT_REPLY_TRAP
+        .replace("i8", "int")
+        .replace("return value ↦ float", "return (value ↦ float) * 72057594037927936.0");
+    let result =
+        radix_module::program::compile_cli_source("channel-float-reply.fab", &source, radix_module::Target::MirSexp);
+    let Some(radix_module::Output::Sexp(output)) = result.output else {
+        panic!("S-expression compilation failed: {:?}", result.diagnostics);
+    };
+    assert!(output.code.contains("[(flonum? v)"), "{}", output.code);
+    assert!(
+        output
+            .code
+            .contains("float to integer conversion out of range"),
+        "{}",
+        output.code
+    );
+    assert!(output.code.contains("(hash-set e 'faber-exit 65)"), "{}", output.code);
+}
+
 #[cfg(feature = "mir-clif")]
 #[test]
 fn channel_integer_corpus_narrowing_compiles_to_clif() {
@@ -86,8 +163,10 @@ fn channel_integer_corpus_narrowing_compiles_to_clif() {
             .with_dev_locale_root()
             .with_clif_engine(ClifEngine::Jit(radix_module::installed_clif_runtime().unwrap().clone())),
     );
-    let result = compile(&session, "channel-integer.fab", source, ModuleCompileRequest::default());
-    assert!(matches!(result.output, Some(Output::ClifJit(_))), "{:?}", result.diagnostics);
+    for source in [source, FLOAT_REPLY_TRAP, FLOAT_REPLY_RECOVERY] {
+        let result = compile(&session, "channel-integer.fab", source, ModuleCompileRequest::default());
+        assert!(matches!(result.output, Some(Output::ClifJit(_))), "{:?}", result.diagnostics);
+    }
 }
 
 #[cfg(feature = "mir-clif")]
@@ -189,13 +268,31 @@ fn channel_integer_typescript_traps_and_recovers() {
         ("i8", "128.5", " ⊥ 42", 0, "42\n", "", false),
         ("u8", "\"255\"", "", 0, "255\n", "", false),
     ];
-    for (index, (ty, value, recovery, status, stdout, stderr, direct)) in cases.iter().enumerate() {
-        let operand = if *direct {
-            value.to_string()
-        } else {
-            format!("call 'runtime:echo' ({value})")
-        };
-        let source = format!("main {{ let {ty} result ← {operand} ↦ {ty}{recovery}\n print result }}");
+    let programs = cases
+        .into_iter()
+        .map(|(ty, value, recovery, status, stdout, stderr, direct)| {
+            let operand = if direct {
+                value.to_string()
+            } else {
+                format!("call 'runtime:echo' ({value})")
+            };
+            let source = format!("main {{ let {ty} result ← {operand} ↦ {ty}{recovery}\n print result }}");
+            (source, status, stdout, stderr)
+        });
+    let trap = "error: float to integer conversion out of range\n";
+    let route_cases = [
+        (FLOAT_REPLY_TRAP.to_owned(), 65, "", trap),
+        (channel_integer_dynamic_reply_trap_source(), 65, "", trap),
+        (FLOAT_REPLY_RECOVERY.to_owned(), 0, "42\n127\n300\n", ""),
+        (channel_integer_cursor_reply_source(FLOAT_REPLY_TRAP), 65, "", trap),
+        (
+            channel_integer_cursor_reply_source(FLOAT_REPLY_RECOVERY),
+            0,
+            "42\n127\n300\n",
+            "",
+        ),
+    ];
+    for (index, (source, status, stdout, stderr)) in programs.chain(route_cases).enumerate() {
         let result = radix_module::program::compile_cli_source(
             "channel-integer.fab",
             &source,
@@ -216,12 +313,12 @@ fn channel_integer_typescript_traps_and_recovers() {
         std::fs::remove_file(file).unwrap();
         assert_eq!(
             output.status.code(),
-            Some(*status),
+            Some(status),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(String::from_utf8_lossy(&output.stdout), *stdout);
-        assert_eq!(String::from_utf8_lossy(&output.stderr), *stderr);
+        assert_eq!(String::from_utf8_lossy(&output.stdout), stdout);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), stderr);
     }
 }
 
@@ -292,11 +389,16 @@ fn channel_integer_clif_traps_and_recovers() {
         ("text-recovery", "string", "i8", "\"128\"", " ⊥ 42", 0, "42\n", ""),
         ("text-success", "string", "i8", "\"127\"", "", 0, "127\n", ""),
     ];
-    if let Ok(selected) = std::env::var(CHILD) {
-        let (_, source_ty, ty, value, recovery, ..) = cases.iter().find(|case| case.0 == selected).unwrap();
+    let mut programs = cases.into_iter().map(|(name, source_ty, ty, value, recovery, status, stdout, stderr)| {
         let source = format!(
             "main {{ let {source_ty} source ← {value}\n let {ty} result ← call 'runtime:echo' (source) ↦ {ty}{recovery}\n print result }}"
         );
+        (name, source, status, stdout, stderr)
+    }).chain([
+        ("handler-float-integral-trap", FLOAT_REPLY_TRAP.to_owned(), 65, "", "error[ERR017]: float to integer conversion out of range\n"),
+    ]);
+    if let Ok(selected) = std::env::var(CHILD) {
+        let (_, source, ..) = programs.find(|case| case.0 == selected).unwrap();
         faber_cli::package::register_clif_runtime();
         let session = Session::new(
             Config::default()
@@ -312,7 +414,7 @@ fn channel_integer_clif_traps_and_recovers() {
         std::io::stdout().flush().unwrap();
         faber_cli::package::run_image_or_refuse(|| Ok(output.program));
     }
-    for (name, _, _, _, _, status, expected_stdout, expected_stderr) in cases {
+    for (name, _, status, expected_stdout, expected_stderr) in programs {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -350,7 +452,7 @@ fn channel_integer_clif_executes_success_and_recovery_in_process() {
             .with_dev_locale_root()
             .with_clif_engine(ClifEngine::Jit(radix_module::installed_clif_runtime().unwrap().clone())),
     );
-    for (source_ty, value, recovery, expected) in [
+    let echo_cases = [
         ("float", "128.5", " ⊥ 42", 42),
         ("float", "128.0", " ⊥ 42", 42),
         ("float", "127.5", "", 127),
@@ -359,10 +461,22 @@ fn channel_integer_clif_executes_success_and_recovery_in_process() {
         ("string", "\"127\"", "", 127),
         ("int", "128", " ⊥ 42", 42),
         ("int", "100", "", 100),
-    ] {
+    ];
+    let echo_cases = echo_cases.into_iter().map(|(source_ty, value, recovery, expected)| {
         let source = format!(
             "fn answer() → int {{ let {source_ty} source ← {value}\n let i8 result ← call 'runtime:echo' (source) ↦ i8{recovery}\n return result }}\nmain exit answer() {{ }}"
         );
+        (source, expected)
+    });
+    let (handlers, _) = FLOAT_REPLY_RECOVERY.split_once("\nmain {").unwrap();
+    let handler_cases =
+        [("narrow", 128, 42), ("narrow", 127, 127), ("ordinary", 100, 100)].map(|(materialize, value, expected)| {
+            (
+                format!("{handlers}\nmain exit {materialize}(call 'numbers:float' ({value})) {{ }}"),
+                expected,
+            )
+        });
+    for (source, expected) in echo_cases.chain(handler_cases) {
         let result = compile(
             &session,
             "channel-integer-execute.fab",
@@ -381,6 +495,6 @@ fn channel_integer_clif_executes_success_and_recovery_in_process() {
                 status = (output.program.incipit())(arena);
             });
         }
-        assert_eq!(status, expected, "{source_ty} {value}");
+        assert_eq!(status, expected, "{source}");
     }
 }

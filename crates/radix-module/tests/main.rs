@@ -52,6 +52,8 @@ mod go_lockstep_pipeline_test;
 mod hir_artifact_adversarial;
 mod hir_artifact_round_trip;
 mod hir_trivia;
+#[cfg(feature = "mir-wasm")]
+mod inf_conversion_trap_test;
 mod k8_filum_cross_row_test;
 mod locale002_explicit_pack;
 mod math_word_locale002;

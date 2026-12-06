@@ -1,5 +1,6 @@
 //! Trap contract: the one stderr line and the one exit status of every
-//! Faber-raised failure.
+//! Faber-raised failure. The executable does not know the source locale, so
+//! the runtime's own trap text is fixed English in every locale.
 //!
 //! ## Two kinds of failure
 //!
@@ -159,10 +160,11 @@ pub mod text {
     pub fn conversion_out_of_range(from: &str, to: &str) -> String {
         let from = type_word(from);
         let to = type_word(to);
-        if from == to {
-            format!("{to} conversion out of range")
-        } else {
-            format!("{from} to {to} conversion out of range")
+        match (from, to) {
+            ("integer", "integer") => INTEGER_CONVERSION_OUT_OF_RANGE.to_owned(),
+            ("float", "integer") => FLOAT_TO_INTEGER_CONVERSION_OUT_OF_RANGE.to_owned(),
+            _ if from == to => format!("{to} conversion out of range"),
+            _ => format!("{from} to {to} conversion out of range"),
         }
     }
 
@@ -174,6 +176,13 @@ pub mod text {
 
     /// A text value that cannot be parsed as a numeric value.
     pub const TEXTUS_TO_NUMERUS_CONVERSION_FAILED: &str = "text to integer conversion failed";
+
+    /// An integer reply or conversion does not fit the destination integer cell.
+    pub const INTEGER_CONVERSION_OUT_OF_RANGE: &str = "integer conversion out of range";
+
+    /// A binary float cannot be represented by the destination integer cell.
+    pub const FLOAT_TO_INTEGER_CONVERSION_OUT_OF_RANGE: &str =
+        "float to integer conversion out of range";
 
     /// A parsed text numeric value does not fit the requested numeric cell.
     pub const TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE: &str =

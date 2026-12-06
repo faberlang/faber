@@ -2469,7 +2469,7 @@ fn dispatch_argument_value(
             .get(&function.0)
             .and_then(|row| row.get(index))
             .and_then(|slot| slot.as_ref())
-            .unwrap_or_else(|| trap(arena, "device bridge genus cell metadata"));
+            .unwrap_or_else(|| trap(arena, "device bridge is missing record cell metadata"));
         return genus_struct_value(arena, state, spec, bits);
     }
     if i64::from(tag) == abi::TAG_LIST

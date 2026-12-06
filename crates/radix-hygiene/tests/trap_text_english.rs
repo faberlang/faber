@@ -1108,6 +1108,8 @@ const PAREN_TRAP_CALLEES: &[&str] = &[
     "faberFail(",
     "raise(",
     "faber_trap(",
+    "trap(",
+    "trap_if(",
     "write_failure(",
     "generate_valor_failure(",
     "generate_conversion_failure_result(",
@@ -1580,10 +1582,10 @@ fn trap_literal_hits(
 // These label functions supply the words interpolated into conversion traps.
 fn trap_label_hits(
     source: &str,
+    declaration: &str,
     core: &HashSet<String>,
     functions: &HashSet<String>,
 ) -> Vec<(usize, String, String)> {
-    let declaration = "fn label(";
     let start = source
         .find(declaration)
         .expect("trap label function missing");
@@ -1653,9 +1655,13 @@ fn python_decimal_template_hits(
     trap_literal_hits(generated, Language::Rust, words, functions)
 }
 
-const TRAP_LABEL_FILES: &[&str] = &[
-    "crates/radix-mir-sexp/src/value.rs",
-    "crates/radix-mir-sexp/src/value_carrier.rs",
+const TRAP_LABEL_FILES: &[(&str, &str)] = &[
+    ("crates/radix-mir-sexp/src/value.rs", "fn label("),
+    ("crates/radix-mir-sexp/src/value_carrier.rs", "fn label("),
+    (
+        "crates/radix-mir-wasm/src/convert.rs",
+        "fn flat_tensor_conversion(",
+    ),
 ];
 
 // Root directories (or single files) the gate traverses: the contract trap
@@ -2846,9 +2852,9 @@ fn trap_and_runtime_literals_carry_no_la_spellings() {
     for (_, literal, word) in python_decimal_template_hits(&source, &emitter_core, &functions) {
         emitter_actual.push((decimal_helper.to_owned(), literal, word));
     }
-    for file in TRAP_LABEL_FILES {
+    for (file, declaration) in TRAP_LABEL_FILES {
         let source = fs::read_to_string(root.join(file)).unwrap();
-        for (_, literal, word) in trap_label_hits(&source, &core, &functions) {
+        for (_, literal, word) in trap_label_hits(&source, declaration, &core, &functions) {
             emitter_actual.push(((*file).to_owned(), literal, word));
         }
     }
@@ -3153,11 +3159,27 @@ fn planted_trap_label_is_detected() {
     let (core, functions) = planted_words_and_tables();
     let source = r#"fn label(self) -> &'static str { match self { Self::Number => "numerus" } }"#;
     assert_eq!(
-        hit_words(trap_label_hits(source, &core, &functions)),
+        hit_words(trap_label_hits(source, "fn label(", &core, &functions)),
         ["numerus"]
     );
     let english = r#"fn label(self) -> &'static str { match self { Self::Number => "integer" } }"#;
-    assert!(trap_label_hits(english, &core, &functions).is_empty());
+    assert!(trap_label_hits(english, "fn label(", &core, &functions).is_empty());
+
+    let flat_tensor = "fn flat_tensor_conversion(";
+    let wasm = r#"fn flat_tensor_conversion() { let source_label = "itera"; }"#;
+    assert_eq!(
+        hit_words(trap_label_hits(wasm, flat_tensor, &core, &functions)),
+        ["itera"]
+    );
+    assert!(
+        trap_label_hits(
+            &wasm.replace("itera", "matrix"),
+            flat_tensor,
+            &core,
+            &functions
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -3441,4 +3463,42 @@ fn tensor_gather_trap_text_is_english() {
         )
         .is_empty()
     );
+}
+
+// CLIF's native runtime and package bridge use the same fixed-English boundary.
+#[test]
+fn clif_trap_calls_use_english() {
+    let root = workspace_root();
+    let pack = fs::read_to_string(root.join("locale/en/pack.toml")).unwrap();
+    let core = core_words(&pack);
+    let no_collisions = HashSet::new();
+    for path in [
+        "runtime/clif/src",
+        "crates/radix-mir-clif/src/lower",
+        "crates/faber/src/package/clif_device.rs",
+        "crates/faber/src/package/clif_device_cells.rs",
+    ] {
+        for file in production_sources(&root.join(path), &["rs"]).unwrap() {
+            let source = strip_cfg_test_modules(&fs::read_to_string(&file).unwrap());
+            let hits = trap_literal_hits(&source, Language::Rust, &core, &no_collisions);
+            assert!(hits.is_empty(), "{}: {hits:?}", file.display());
+        }
+    }
+    let hits = |source| {
+        hit_words(trap_literal_hits(
+            source,
+            Language::Rust,
+            &core,
+            &no_collisions,
+        ))
+    };
+    assert_eq!(
+        hits(r#"trap(arena, "device bridge genus cell metadata")"#),
+        ["genus"]
+    );
+    assert_eq!(
+        hits(r#"self.trap_if(failed, &format!("itera failed: {count}"))"#),
+        ["itera"]
+    );
+    assert!(hits(r#"let key = "genus"; exact_trap("list<b8> ascii inf decimal d64")"#).is_empty());
 }
