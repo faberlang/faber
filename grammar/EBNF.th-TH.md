@@ -3929,6 +3929,8 @@ result must be a number or `textus`; other key types are rejected.
 `เรียง[<ผ่านทาง ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `เรียง ผ่านทาง น้อยไปมาก ออก xs กำหนด x { คืน key }` expression for a copy.
 
+List `argsort` / `topk`, each `<ผ่านทาง asc | desc>`: argsort defaults asc, topk desc, both stable; topk yields values with source indices, clamps past the end, refuses negatives.
+
 `ออก` is used for iteration (`วน ออก items กำหนด x`) and imports (`นำเข้า ออก "path"`).
 
 ### Iteration coordinates (`ที่`)

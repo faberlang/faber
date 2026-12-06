@@ -3929,6 +3929,8 @@ result must be a number or `textus`; other key types are rejected.
 `رتب[<عبر ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `رتب عبر تصاعدي من xs ليكن x { أعد key }` expression for a copy.
 
+List `argsort` / `topk`, each `<عبر asc | desc>`: argsort defaults asc, topk desc, both stable; topk yields values with source indices, clamps past the end, refuses negatives.
+
 `من` is used for iteration (`كرر من items ليكن x`) and imports (`استورد من "path"`).
 
 ### Iteration coordinates (`عند`)

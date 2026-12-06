@@ -3929,6 +3929,8 @@ result must be a number or `textus`; other key types are rejected.
 `sắp_xếp[<thông_qua ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `sắp_xếp thông_qua tăng_dần từ xs đặt x { trả key }` expression for a copy.
 
+List `argsort` / `topk`, each `<thông_qua asc | desc>`: argsort defaults asc, topk desc, both stable; topk yields values with source indices, clamps past the end, refuses negatives.
+
 `từ` is used for iteration (`lặp từ items đặt x`) and imports (`nhập từ "path"`).
 
 ### Iteration coordinates (`tại`)

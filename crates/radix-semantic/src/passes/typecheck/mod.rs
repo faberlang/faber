@@ -1810,6 +1810,10 @@ mod itera_element_test;
 mod argmax_test;
 
 #[cfg(test)]
+#[path = "list_selection_test.rs"]
+mod list_selection_test;
+
+#[cfg(test)]
 #[path = "predicate_twins_test.rs"]
 mod predicate_twins_test;
 

@@ -1370,6 +1370,36 @@ fn scalar_math_sqrt_admits_only_d64_and_bare_decimal() {
     );
 }
 
+#[test]
+fn argsort_requires_receiver_and_direction() {
+    let mut types = TypeTable::new();
+    let array_ty = array_mty(&mut types);
+    for (args, valid) in [
+        (vec![], false),
+        (vec![MirOperand::Constant(MirConstant::Bool(false))], true),
+        (
+            vec![
+                MirOperand::Constant(MirConstant::Bool(false)),
+                MirOperand::Constant(MirConstant::Bool(true)),
+            ],
+            false,
+        ),
+    ] {
+        let program = cci_collection_program(&mut types, MirCollectionOp::Argsort, args, array_ty);
+        let errors = validate(&program, &types);
+        if valid {
+            assert!(errors.is_empty(), "expected valid argsort, got: {errors:?}");
+        } else {
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.contains("Argsort") && e.contains("expects 2")),
+                "expected argsort arity diagnostic, got: {errors:?}"
+            );
+        }
+    }
+}
+
 // -----------------------------------------------------------------------
 // GI3-1: TensorCausalMaskedSoftmax MIR validation (the causal masked-row
 // softmax op the CausalMaskedSoftmax recipe resolves from).

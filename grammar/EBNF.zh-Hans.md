@@ -3929,6 +3929,8 @@ result must be a number or `textus`; other key types are rejected.
 `排序[<经由 ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `排序 经由 升序 取自 xs 设 x { 返回 key }` expression for a copy.
 
+List `argsort` / `topk`, each `<经由 asc | desc>`: argsort defaults asc, topk desc, both stable; topk yields values with source indices, clamps past the end, refuses negatives.
+
 `取自` is used for iteration (`遍历 取自 items 设 x`) and imports (`导入 取自 "path"`).
 
 ### Iteration coordinates (`在`)

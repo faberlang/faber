@@ -69,6 +69,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::MatchStart
         | MirCollectionOp::MatchEnd
         | MirCollectionOp::TensorCausalMaskedSoftmax => CollectionArity::Exact(1),
+        MirCollectionOp::Argsort => CollectionArity::Exact(2),
         MirCollectionOp::ArrayAdd
         | MirCollectionOp::ArraySub
         | MirCollectionOp::ArrayMul
@@ -152,6 +153,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::SparseSet
         | MirCollectionOp::Fma
         | MirCollectionOp::TensorFma
+        | MirCollectionOp::TopK
         | MirCollectionOp::TensorIndexedGather
         | MirCollectionOp::Find => CollectionArity::Exact(3),
         MirCollectionOp::TensorIndexedScatter => CollectionArity::Exact(5),
@@ -271,6 +273,7 @@ impl Validator<'_, '_> {
             MirCollectionOp::Reverse | MirCollectionOp::Sort => {
                 self.validate_collection_preserve_elements(first_arg_ty, call, span);
             }
+            MirCollectionOp::Argsort | MirCollectionOp::TopK => {}
             MirCollectionOp::SortByKeys => {
                 self.validate_collection_sort_by_keys(scope, first_arg_ty, call, span);
             }

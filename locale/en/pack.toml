@@ -375,6 +375,8 @@ appende = "append"
 # LSR-W0 argmax/argmin method twins — index or nihil on empty, never −1.
 argmaxima = "argmax"
 argminima = "argmin"
+argsort = "argsort"
+topk = "topk"
 biseca = "bisect"
 # Checked in-place element exchange (`commuta`): strict index bounds.
 commuta = "swap"

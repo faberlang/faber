@@ -2654,6 +2654,8 @@ result must be a number or `textus`; other key types are rejected.
 `ordinata[<via ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `ordinata via ascendens ex xs sit x { redde key }` expression for a copy.
 
+List `argsort` / `topk`, each `<via asc | desc>`: argsort defaults asc, topk desc, both stable; topk yields values with source indices, clamps past the end, refuses negatives.
+
 `ex` is used for iteration (`itera ex items sit x`) and imports (`importa ex "path"`).
 
 ### Iteration coordinates (`apud`)

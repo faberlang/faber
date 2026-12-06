@@ -1041,6 +1041,67 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     _ => Err(RunnerError::internal(span, "sort receiver type mismatch")),
                 }
             }
+            MirCollectionOp::Argsort => {
+                let [receiver, descending] = args else {
+                    return Err(RunnerError::internal(span, "collection argsort arity"));
+                };
+                let receiver = self.eval_operand(receiver, span)?;
+                let Value::Bool(descending) = self.eval_operand(descending, span)? else {
+                    return Err(RunnerError::internal(span, "argsort direction is not bool"));
+                };
+                let Value::Array(cell) = receiver else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "argsort receiver type mismatch",
+                    ));
+                };
+                let values = cell.borrow();
+                let order = stable_order(&values, descending);
+                Ok(Value::Array(Rc::new(RefCell::new(
+                    order
+                        .into_iter()
+                        .map(|index| Value::Int(index as i64))
+                        .collect(),
+                ))))
+            }
+            MirCollectionOp::TopK => {
+                let [receiver, count, descending] = args else {
+                    return Err(RunnerError::internal(span, "collection topk arity"));
+                };
+                let receiver = self.eval_operand(receiver, span)?;
+                let count = match self.eval_operand(count, span)? {
+                    Value::Int(value) => value,
+                    _ => return Err(RunnerError::internal(span, "topk count is not an integer")),
+                };
+                if count < 0 {
+                    return Err(RunnerError::internal(
+                        span,
+                        "topk count must be non-negative",
+                    ));
+                }
+                let Value::Bool(descending) = self.eval_operand(descending, span)? else {
+                    return Err(RunnerError::internal(span, "topk direction is not bool"));
+                };
+                let Value::Array(cell) = receiver else {
+                    return Err(RunnerError::internal(span, "topk receiver type mismatch"));
+                };
+                let values = cell.borrow();
+                let mut order = stable_order(&values, descending);
+                let take = (count as usize).min(order.len());
+                order.truncate(take);
+                let indices: Vec<Value> = order
+                    .iter()
+                    .map(|&index| Value::Int(index as i64))
+                    .collect();
+                let selected: Vec<Value> = order
+                    .into_iter()
+                    .map(|index| values[index].clone())
+                    .collect();
+                Ok(Value::Tuple(vec![
+                    Value::Array(Rc::new(RefCell::new(selected))),
+                    Value::Array(Rc::new(RefCell::new(indices))),
+                ]))
+            }
             MirCollectionOp::Compare => {
                 let [lhs, rhs] = args else {
                     return Err(RunnerError::internal(span, "collection compare arity"));
@@ -1879,6 +1940,22 @@ fn interval_numeric_ordering(
         ));
     }
     Ok(super::exact_int::cmp_numeric(left, right))
+}
+
+/// Stable index order over `values`: ascending by the sort comparison, or the
+/// reversed comparison when `descending` is set. Equal elements keep source
+/// order in both directions; this is the one stability contract for argsort
+/// and topk.
+fn stable_order(values: &[Value], descending: bool) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by(|&a, &b| {
+        if descending {
+            super::value::compare_sort_values(&values[b], &values[a])
+        } else {
+            super::value::compare_sort_values(&values[a], &values[b])
+        }
+    });
+    order
 }
 
 /// Detect descending same-carrier or Magnus/integer bounds; unhandled pairs return false.

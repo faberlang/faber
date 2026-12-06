@@ -4205,6 +4205,10 @@ mod failable_copy_test;
 mod list_tensor_distinct_shapes_test;
 
 #[cfg(test)]
+#[path = "lower/list_selection_pipeline_test.rs"]
+mod list_selection_pipeline_test;
+
+#[cfg(test)]
 #[path = "lower/optional_test.rs"]
 mod optional_tests;
 

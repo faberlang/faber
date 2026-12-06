@@ -3929,6 +3929,8 @@ result must be a number or `textus`; other key types are rejected.
 `ordenar[<vía ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `ordenar vía ascendente desde xs sea x { devolver key }` expression for a copy.
 
+List `argsort` / `topk`, each `<vía asc | desc>`: argsort defaults asc, topk desc, both stable; topk yields values with source indices, clamps past the end, refuses negatives.
+
 `desde` is used for iteration (`iterar desde items sea x`) and imports (`importar desde "path"`).
 
 ### Iteration coordinates (`en`)

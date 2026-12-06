@@ -3929,6 +3929,8 @@ result must be a number or `textus`; other key types are rejected.
 `sortiere[<über ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `sortiere über aufsteigend aus xs sei x { rückgabe key }` expression for a copy.
 
+List `argsort` / `topk`, each `<über asc | desc>`: argsort defaults asc, topk desc, both stable; topk yields values with source indices, clamps past the end, refuses negatives.
+
 `aus` is used for iteration (`für aus items sei x`) and imports (`importiere aus "path"`).
 
 ### Iteration coordinates (`bei`)

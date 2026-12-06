@@ -312,6 +312,8 @@ tuus = "tuus"
 [intrinsics]
 # The cross-entropy stem is shared with English, including the reserved ID form.
 cross_entropy = "cross_entropy"
+argsort = "argsort"
+topk = "topk"
 biseca = "biseca"
 positio = "positio"
 dot4 = "dot4"

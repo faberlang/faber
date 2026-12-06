@@ -909,6 +909,9 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         MirCollectionOp::Reverse,
         MirCollectionOp::ReverseInPlace,
         MirCollectionOp::Sort,
+        // LSR-W0 selection twins: stable list argsort and top-k rows.
+        MirCollectionOp::Argsort,
+        MirCollectionOp::TopK,
         MirCollectionOp::Ldexp,
         MirCollectionOp::Fma,
         MirCollectionOp::Union,

@@ -1359,6 +1359,8 @@ impl CollectionCallback {
             | R::OptionValue
             | R::ArrayInner
             | R::ArrayKey
+            | R::ArrayInt
+            | R::TopKPair
             | R::ArrayValue
             | R::SetInner
             | R::SameAsReceiver
@@ -3189,6 +3191,19 @@ fn resolve_return_type(
                 return checker.error_type;
             };
             checker.types.array(inner)
+        }
+        IntrinsicReturnKind::ArrayInt => {
+            let number = checker.number_type();
+            checker.types.array(number)
+        }
+        IntrinsicReturnKind::TopKPair => {
+            let Some(inner) = ctx.components.inner() else {
+                return checker.error_type;
+            };
+            let values = checker.types.array(inner);
+            let number = checker.number_type();
+            let indices = checker.types.array(number);
+            checker.types.intern(Type::Tuple(vec![values, indices]))
         }
         IntrinsicReturnKind::ArrayKey => {
             let Some(key) = ctx.components.key() else {

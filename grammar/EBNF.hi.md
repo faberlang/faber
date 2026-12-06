@@ -3929,6 +3929,8 @@ result must be a number or `textus`; other key types are rejected.
 `क्रमबद्ध_करो[<द्वारा ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `क्रमबद्ध_करो द्वारा आरोही सेवन xs बैठा x { लौटाओ key }` expression for a copy.
 
+List `argsort` / `topk`, each `<द्वारा asc | desc>`: argsort defaults asc, topk desc, both stable; topk yields values with source indices, clamps past the end, refuses negatives.
+
 `सेवन` is used for iteration (`दोहराओ सेवन items बैठा x`) and imports (`आयात सेवन "path"`).
 
 ### Iteration coordinates (`पर`)

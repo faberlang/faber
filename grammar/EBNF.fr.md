@@ -3929,6 +3929,8 @@ result must be a number or `textus`; other key types are rejected.
 `trier[<via ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `trier via croissant de xs soit x { retourner key }` expression for a copy.
 
+List `argsort` / `topk`, each `<via asc | desc>`: argsort defaults asc, topk desc, both stable; topk yields values with source indices, clamps past the end, refuses negatives.
+
 `de` is used for iteration (`pour de items soit x`) and imports (`importer de "path"`).
 
 ### Iteration coordinates (`à`)

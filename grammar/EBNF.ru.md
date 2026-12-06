@@ -3929,6 +3929,8 @@ result must be a number or `textus`; other key types are rejected.
 `сортировка[<через ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `сортировка через возрастание из xs пусть x { верни key }` expression for a copy.
 
+List `argsort` / `topk`, each `<через asc | desc>`: argsort defaults asc, topk desc, both stable; topk yields values with source indices, clamps past the end, refuses negatives.
+
 `из` is used for iteration (`для из items пусть x`) and imports (`импорт из "path"`).
 
 ### Iteration coordinates (`при`)
