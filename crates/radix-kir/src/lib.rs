@@ -118,7 +118,12 @@
 //! that cannot lower a type refuses the program by name.
 //!
 //! The tier sets precision: `default` is IEEE-correct except for the three
-//! permitted deviations above; `relaxed` adds approximate `/` and `sqrt`, fast
+//! permitted deviations above and a target-named Metal denormal flush-to-zero
+//! exception (operator ruling on #388; MSL permits denormal flushing on `f32`
+//! and `f16` arithmetic — Apple M5 Max flushes `f32` in hardware under every
+//! `MTLCompileOptions` mode while preserving `f16` subnormals, and CUDA PTX /
+//! LLVM NVPTX preserve IEEE denormals at `default`); `relaxed` adds approximate `/` and
+//! `sqrt`, fast
 //! transcendentals, flush-to-zero and float reassociation; `unsafe` also drops
 //! the fatal index checks written by the KIR lowerer on GPU targets (tensor
 //! buffer indexes, dynamic vector lanes and grid-reduction destinations).
