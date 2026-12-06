@@ -31,6 +31,7 @@ pub(super) fn bind_missing(
     params: &mut Vec<Param>,
     all: bool,
     has_domain: bool,
+    prefix_domain: bool,
 ) -> Result<(), LowerError> {
     // A kernel with no domain (a single lane) has no domain tensor to read.
     let domain = has_domain
@@ -74,8 +75,9 @@ pub(super) fn bind_missing(
         {
             params.push(Param::extent(&name, axis));
         }
-        if resource.element_count != RUNTIME_SHAPED_ELEMENT_COUNT
-            || !(all || Some(resource.binding) == domain)
+        if !(prefix_domain && Some(resource.binding) == domain)
+            && (resource.element_count != RUNTIME_SHAPED_ELEMENT_COUNT
+                || !(all || Some(resource.binding) == domain))
         {
             continue;
         }

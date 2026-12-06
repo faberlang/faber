@@ -148,11 +148,11 @@ pub enum CollectionKernelPlan {
     ///   sites, nonempty inline MIR term bodies, no-site plans, spanned launches, read/write
     ///   aliasing, and non-uniform cooperative control are refused; higher-rank tuple-coordinate
     ///   arg reductions are also refused.
-    /// - `group_outer_axes`: authored `thread group` region marker; `Some(rank)` records that
-    ///   the launch is cooperative — one workgroup per outer coordinate of the full source
-    ///   shape at `GRID_REDUCE_WORKGROUP`, a workgroup-uniform body and thread-0 store guards —
+    /// - `group_outer_axes`: authored `thread group` region marker; `Some(G)` records that
+    ///   the launch is cooperative — one workgroup per outer coordinate of the source prefix
+    ///   of length `G` at `GRID_REDUCE_WORKGROUP`, a workgroup-uniform body and thread-0 store guards —
     ///   instead of one thread per element. `None` is an ordinary lane (or nested-reduce) grid;
-    ///   the value must equal `rank` and never combine with `nested_workgroup`, both checked at
+    ///   the value must be in `1..=rank` and never combine with `nested_workgroup`, both checked at
     ///   plan admission.
     LaneGrid {
         source_resource: usize,

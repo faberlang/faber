@@ -1498,6 +1498,7 @@ fn lane_region_preserves_authored_mode_and_lowers_group_body() {
                 .coordinate_locals
                 .expect("coordinate locals recorded");
             assert_eq!(end.0, start.0 + 1);
+            assert_eq!(super::super::group_outer_axes(Some(region)), Some(1));
             assert!(region.source_local.is_some());
             assert!(builder.bindings.contains_key(binding));
         }
@@ -1544,6 +1545,97 @@ fn lane_region_preserves_authored_mode_and_lowers_group_body() {
             }
         );
     }
+}
+
+#[test]
+fn group_prefix_binds_only_coordinates_and_guards_the_prefix() {
+    let mut fixture = GridReductionFixture::new();
+    let two = fixture
+        .types
+        .intern_index(radix_types::IndexExpr::Literal(2));
+    let four = fixture
+        .types
+        .intern_index(radix_types::IndexExpr::Literal(4));
+    let shape = fixture
+        .types
+        .intern_index(radix_types::IndexExpr::Tuple(vec![two, four]));
+    fixture.tensor_ty = fixture.types.intern(Type::Tensor(fixture.result_ty, shape));
+    let span = Span::default();
+    let iter = HirExpression {
+        id: HirId(21),
+        kind: HirExpressionKind::Path(fixture.source_def),
+        ty: Some(fixture.tensor_ty),
+        span,
+    };
+    let body = HirBlock::simple(Vec::new(), None, span);
+    let binding = DefId(92);
+    let coordinates = vec![(fixture.coordinate_def, Symbol(3))];
+    let loop_expr = HirExpression {
+        id: HirId(22),
+        ty: None,
+        span,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::From,
+            coordinates: coordinates.clone(),
+            filum: Some(radix_hir::HirFilum { mode: radix_hir::HirFilumMode::Group, domain: 0 }),
+            binding,
+            binding_name: Symbol(4),
+            binding_ty: Some(fixture.result_ty),
+            iter: Box::new(iter.clone()),
+            guard_prelude_len: 0,
+            guard: None,
+            filter: None,
+            body: body.clone(),
+            mutable: false,
+        },
+    };
+    let block = HirBlock::simple(
+        vec![HirStatement { id: HirId(23), kind: HirStatementKind::Expr(loop_expr.clone()), span }],
+        None,
+        span,
+    );
+    let mut builder = fixture.bound_builder();
+    builder.device.role = Some(radix_mir::MirDeviceRole::Kernel);
+    builder.prepare_lane_region(&block, LaneFormRole::Launch);
+    assert!(
+        builder
+            .lower_itera_expr(
+                HirForMode::From,
+                &coordinates,
+                binding,
+                Symbol(4),
+                false,
+                &iter,
+                &body,
+                &loop_expr
+            )
+            .is_some()
+    );
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    assert!(builder.bindings.contains_key(&fixture.coordinate_def));
+    assert!(!builder.bindings.contains_key(&binding));
+    assert_eq!(super::super::group_outer_axes(builder.device.lane), Some(1));
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| matches!(
+                &statement.kind,
+                MirStatementKind::Assign {
+                    value: radix_mir::MirValue {
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::GtEq,
+                            rhs: MirOperand::Constant(MirConstant::Int(2)),
+                            ..
+                        },
+                        ..
+                    },
+                    ..
+                }
+            )),
+        "group guard must use the prefix product, not eight source cells"
+    );
 }
 
 #[test]

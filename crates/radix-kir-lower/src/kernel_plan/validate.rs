@@ -816,9 +816,7 @@ pub enum PlanValidationError {
     /// A tree/grid/scan workgroup width is zero or not a power of two. `workgroup_x` is the
     /// offending lane count, not an element extent.
     NonPowerOfTwoWorkgroup { workgroup_x: u32 },
-    /// A lane-grid group launch carries an axis count that is zero or partial: the authored
-    /// `thread group` region owns the whole source shape, so `group_outer_axes` must equal
-    /// `rank`.
+    /// A lane-grid group launch carries an axis count outside the nonempty source prefix.
     LaneGridGroupAxesInvalid {
         /// Carried group axis count.
         group_outer_axes: u8,

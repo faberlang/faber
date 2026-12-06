@@ -6,8 +6,8 @@ use crate::{
     distributed_sum, gemv_recipe,
     grid_recipe::{GridForm, grid_form, lower_grid_kernel},
     lane::{
-        LaneKernel, lower_group_lane_kernel_with_prelaunch, lower_lane_kernel_with_prelaunch,
-        lower_single_lane_kernel_with_prelaunch, lower_tensor_kernel_with_prelaunch,
+        LaneKernel, lower_lane_kernel_with_prelaunch, lower_single_lane_kernel_with_prelaunch,
+        lower_tensor_kernel_with_prelaunch,
     },
     quantized, recipes, reduce_tail, scan,
 };
@@ -104,12 +104,8 @@ pub fn lower_kernel(
             rank,
             nested_workgroup,
             group_outer_axes,
-        } => (if group_outer_axes.is_some() {
-            lower_group_lane_kernel_with_prelaunch
-        } else {
-            lower_lane_kernel_with_prelaunch
-        })(
-            &LaneKernel {
+        } => {
+            let kernel = LaneKernel {
                 name: &unit.entry,
                 function: &emission.function,
                 signature: &emission.signature,
@@ -120,13 +116,22 @@ pub fn lower_kernel(
                 functions,
                 recoverable: &recoverable,
                 checked_slots: &checked_slots,
-            },
-            prelaunch,
-            target,
-            tier,
-            determinism,
-        )
-        .map(|program| vec![program]),
+            };
+            if let Some(axes) = group_outer_axes {
+                crate::lane::lower_group_prefix_kernel_with_prelaunch_and_buffer_alignment(
+                    &kernel,
+                    prelaunch,
+                    target,
+                    tier,
+                    determinism,
+                    1,
+                    *axes,
+                )
+            } else {
+                lower_lane_kernel_with_prelaunch(&kernel, prelaunch, target, tier, determinism)
+            }
+            .map(|program| vec![program])
+        }
         CollectionKernelPlan::SingleLane => lower_single_lane_kernel_with_prelaunch(
             &LaneKernel {
                 name: &unit.entry,

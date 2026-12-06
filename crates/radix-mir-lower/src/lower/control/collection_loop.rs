@@ -332,7 +332,7 @@ impl FunctionBuilder<'_> {
 
     /// Read a rank without requiring literal extents; a bare size parameter is unknown.
     /// A tuple gives its arity, while scalar literal/runtime/affine/divided axes give one.
-    pub(super) fn tensor_shape_rank(&self, shape: IndexId) -> Option<usize> {
+    pub(in crate::lower) fn tensor_shape_rank(&self, shape: IndexId) -> Option<usize> {
         match self.types.get_index(shape) {
             radix_types::IndexExpr::Tuple(dims) => Some(dims.len()),
             radix_types::IndexExpr::Literal(_)

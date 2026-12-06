@@ -301,7 +301,7 @@ pub fn lower_lane_kernel_with_prelaunch_and_buffer_alignment(
         shape,
         false,
         None,
-        false,
+        None,
         buffer_alignment,
     )
 }
@@ -356,6 +356,43 @@ pub fn lower_group_lane_kernel_with_prelaunch_and_buffer_alignment(
     determinism: Determinism,
     buffer_alignment: u32,
 ) -> Result<Program, LowerError> {
+    lower_group_prefix_kernel_with_prelaunch_and_buffer_alignment(
+        kernel,
+        prelaunch,
+        target,
+        tier,
+        determinism,
+        buffer_alignment,
+        kernel.rank,
+    )
+}
+
+/// Lower a fold-free group body over a nonempty prefix of the source axes.
+/// Prefix group bodies are currently available only on Cranelift.
+///
+/// # Errors
+/// Refuses invalid prefixes, unsupported targets and lane sites.
+pub fn lower_group_prefix_kernel_with_prelaunch_and_buffer_alignment(
+    kernel: &LaneKernel<'_>,
+    prelaunch: Option<&MirFunction>,
+    target: &Target,
+    tier: KernelTier,
+    determinism: Determinism,
+    buffer_alignment: u32,
+    group_axes: u8,
+) -> Result<Program, LowerError> {
+    if group_axes == 0 || group_axes > kernel.rank {
+        return Err(LowerError::Unsupported {
+            form: "an invalid thread group axis count".into(),
+            class: RefusalClass::Internal,
+        });
+    }
+    if group_axes != kernel.rank && target.kind != TargetKind::Cranelift {
+        return Err(LowerError::Unsupported {
+            form: "a prefix thread group on a GPU".into(),
+            class: RefusalClass::NotYet,
+        });
+    }
     if kernel.nested_workgroup.is_some() {
         return Err(LowerError::Unsupported {
             form: "a thread group region containing a nested lane reduction".into(),
@@ -375,7 +412,7 @@ pub fn lower_group_lane_kernel_with_prelaunch_and_buffer_alignment(
         },
         false,
         None,
-        true,
+        Some(group_axes),
         buffer_alignment,
     )
 }
@@ -475,7 +512,7 @@ pub fn lower_spanned_lane_kernel_with_prelaunch_and_buffer_alignment(
         single::Shape::Grid,
         false,
         None,
-        false,
+        None,
         buffer_alignment,
     )?;
     if let Err(errors) = radix_kir::validate(&unspanned, target) {
@@ -495,7 +532,7 @@ pub fn lower_spanned_lane_kernel_with_prelaunch_and_buffer_alignment(
         single::Shape::Grid,
         true,
         None,
-        false,
+        None,
         buffer_alignment,
     )
 }
@@ -517,7 +554,7 @@ pub(crate) fn single_lane_stage(
         single::Shape::Single,
         false,
         Some(reduced),
-        false,
+        None,
         1,
     )?;
     let stage = program
@@ -545,9 +582,10 @@ fn lower_shaped(
     shape: single::Shape,
     windowed: bool,
     reduced_read: Option<ReducedRead>,
-    group: bool,
+    group_axes: Option<u8>,
     buffer_alignment: u32,
 ) -> Result<Program, LowerError> {
+    let group = group_axes.is_some();
     let types = kernel.context.types.as_table();
     if matches!(shape, single::Shape::Cooperative { .. }) {
         nested::preflight(kernel, group)?;
@@ -637,6 +675,7 @@ fn lower_shaped(
             shape,
             single::Shape::Grid | single::Shape::Cooperative { .. }
         ),
+        group_axes.is_some_and(|axes| axes < kernel.rank),
     )?;
     if target.kind != TargetKind::Cranelift || !tier.allows_unchecked_indexing() {
         let counts = element_counts(kernel, &bindings)?;
@@ -655,11 +694,11 @@ fn lower_shaped(
         single::Shape::Cooperative { width } => {
             // One workgroup per outer coordinate, so the group count is the outer-extent
             // product: the lane total for a nested plan, the group coordinate count for a
-            // group region (whose outer axes are the whole rank in this part). The CPU
+            // group region. The CPU
             // device has one thread per group: `GroupId.x` alone is the coordinate and
             // thread 0 is every thread.
-            let total = if group {
-                domain_total(kernel, &bindings, kernel.rank)?
+            let total = if let Some(axes) = group_axes {
+                domain_total(kernel, &bindings, axes)?
             } else {
                 launch(kernel, &bindings)?.1
             };
@@ -1590,7 +1629,9 @@ fn domain_total(
             .map(|axis| Size::extent(&buffer, *axis))
             .reduce(Size::times)
             .ok_or_else(|| internal("a domain of rank zero"))
-    } else if domain.element_count != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+    } else if axes.len() == usize::from(kernel.rank)
+        && domain.element_count != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT
+    {
         Ok(Size::lit(domain.element_count))
     } else {
         Err(internal("a run-time shaped domain with unbound extents"))

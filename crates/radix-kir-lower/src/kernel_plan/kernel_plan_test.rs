@@ -1314,7 +1314,8 @@ fn lane_grid_validates_group_axes_and_nested_exclusion() {
         group_outer_axes,
     };
     assert!(make(2, Some(2), None).validate().is_ok());
-    for axes in [0, 1, 3] {
+    assert!(make(2, Some(1), None).validate().is_ok());
+    for axes in [0, 3] {
         assert_eq!(
             make(2, Some(axes), None).validate().unwrap_err(),
             PlanValidationError::LaneGridGroupAxesInvalid {

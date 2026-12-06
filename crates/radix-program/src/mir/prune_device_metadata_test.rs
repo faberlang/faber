@@ -62,6 +62,7 @@ fn row(parent: u32, ordinal: u32) -> MirDeviceFunctionMetadata {
         lane_domain_local: None,
         lane_domain_field: None,
         lane_region_mode: Default::default(),
+        group_outer_axes: None,
         refused_backends: Default::default(),
         width_refusal: None,
         tier: radix_mir::device::KernelTier::Default,

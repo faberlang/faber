@@ -151,6 +151,7 @@ impl MirLowerer<'_> {
                     lane_domain_local: parts.lane_domain_local,
                     lane_domain_field: parts.lane_domain_field,
                     lane_region_mode: parts.lane_region_mode,
+                    group_outer_axes: parts.group_outer_axes,
                     refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier,

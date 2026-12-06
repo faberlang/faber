@@ -2040,6 +2040,9 @@ impl<'a> KernelBuilder<'a> {
                         group_region,
                         self.device_function_metadata
                             .get(&function.id)
+                            .and_then(|metadata| metadata.group_outer_axes),
+                        self.device_function_metadata
+                            .get(&function.id)
                             .and_then(|metadata| metadata.lane_domain_local),
                         self.device_function_metadata
                             .get(&function.id)
@@ -4230,7 +4233,7 @@ fn nested_reduce_workgroup(function: &MirFunction) -> Result<Option<u32>, String
 /// workgroup per outer coordinate at the node's lane width; other lane grids resolve the
 /// carried domain local through parameter aliases to an ABI resource and its declared rank.
 /// Runtime-sized dimensions are allowed if rank is known. An authored group region keeps the
-/// same domain and rank but records its full axis count as `group_outer_axes`, selecting the
+/// same domain and rank and records its authored prefix count as `group_outer_axes`, selecting the
 /// cooperative one-workgroup-per-coordinate launch.
 ///
 /// # Errors
@@ -4241,6 +4244,7 @@ fn lane_grid_plan(
     signature: &MirKernelSignature,
     validation: &MirValidationContext<'_>,
     group_region: bool,
+    group_outer_axes: Option<u8>,
     lane_domain_local: Option<MirLocalId>,
     lane_domain_field: Option<Symbol>,
 ) -> Result<Option<CollectionKernelPlan>, String> {
@@ -4319,11 +4323,22 @@ fn lane_grid_plan(
     .and_then(|rank| u8::try_from(rank).ok())
     .filter(|rank| *rank > 0)
     .ok_or_else(|| "lane kernel source tensor has no static rank".to_owned())?;
+    let group_outer_axes = if group_region {
+        Some(
+            group_outer_axes
+                .filter(|axes| *axes > 0 && *axes <= rank)
+                .ok_or_else(|| {
+                    "thread group axis count must be a nonempty source prefix".to_owned()
+                })?,
+        )
+    } else {
+        None
+    };
     Ok(Some(CollectionKernelPlan::LaneGrid {
         source_resource,
         rank,
         nested_workgroup,
-        group_outer_axes: group_region.then_some(rank),
+        group_outer_axes,
     }))
 }
 

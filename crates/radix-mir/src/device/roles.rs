@@ -71,6 +71,9 @@ pub struct MirDeviceFunctionMetadata {
     /// Authored region mode; functions without a selected region use lane mode.
     #[serde(default)]
     pub lane_region_mode: MirThreadRegionMode,
+    /// Number of source axes bound by an authored group region.
+    #[serde(default)]
+    pub group_outer_axes: Option<u8>,
     /// Backends whose carried semantic requirement rows refuse this body. Empty means no recorded
     /// refusal, not proof of target-specific emit support. Lowering also leaves this empty for a
     /// source-less function whose parent is not a kernel.

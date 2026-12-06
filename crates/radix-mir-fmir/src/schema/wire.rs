@@ -1063,7 +1063,7 @@ pub struct WireLaneGridPlan {
     /// Width of a nested cooperative reduction workgroup; absent for an ordinary lane grid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nested_workgroup: Option<u32>,
-    /// Axis count of an authored `thread group` region (`Some(rank)`), selecting the
+    /// Axis count of an authored `thread group` region (a nonempty prefix), selecting the
     /// cooperative one-workgroup-per-coordinate launch; absent for a lane launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_outer_axes: Option<u8>,

@@ -286,6 +286,7 @@ fn fixture_metadata(functions: &[MirFunction]) -> MirDeviceFunctionMetadataMap {
                     lane_domain_local: None,
                     lane_domain_field: None,
                     lane_region_mode: Default::default(),
+                    group_outer_axes: None,
                     refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier: radix_mir::device::KernelTier::Default,
@@ -4365,6 +4366,10 @@ fn lane_grid_plan_is_selected_for_the_lane_form_shape() {
         .get_mut(&MirFunctionId(1))
         .unwrap()
         .lane_region_mode = radix_mir::device::MirThreadRegionMode::Group;
+    metadata
+        .get_mut(&MirFunctionId(1))
+        .unwrap()
+        .group_outer_axes = Some(2);
     let (group, _) = build_device_program(
         &validated,
         &interner,
@@ -4383,6 +4388,47 @@ fn lane_grid_plan_is_selected_for_the_lane_form_shape() {
             group_outer_axes: Some(2),
         }
     );
+
+    // A carried prefix is retained exactly, never rounded up to the source rank.
+    metadata
+        .get_mut(&MirFunctionId(1))
+        .unwrap()
+        .group_outer_axes = Some(1);
+    let (prefix, _) = build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        &metadata,
+    )
+    .expect("valid prefix is retained");
+    assert!(matches!(
+        prefix.kernels[0].plan,
+        CollectionKernelPlan::LaneGrid {
+            rank: 2,
+            group_outer_axes: Some(1),
+            ..
+        }
+    ));
+    for axes in [None, Some(0), Some(3)] {
+        metadata
+            .get_mut(&MirFunctionId(1))
+            .unwrap()
+            .group_outer_axes = axes;
+        assert!(
+            build_device_program(
+                &validated,
+                &interner,
+                &MirCompanionMap::default(),
+                None,
+                DeviceProgramLifetime::SingleRun,
+                &metadata,
+            )
+            .is_err(),
+            "invalid axis count {axes:?}"
+        );
+    }
 }
 
 /// gpu-reset A2 rung 3: a void function with no `Lane` parameter, no index

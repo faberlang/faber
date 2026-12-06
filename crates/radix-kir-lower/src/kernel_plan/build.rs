@@ -906,8 +906,7 @@ impl CollectionKernelPlan {
                     workgroup_x: *workgroup,
                 })
             }
-            // A group launch owns the whole source shape: the axis count is the
-            // full rank (never zero, never partial) and the region carries no
+            // A group launch owns a nonempty prefix of the source shape and carries no
             // nested cooperative site, whose workgroup contract a uniform
             // group body cannot satisfy.
             CollectionKernelPlan::LaneGrid {
@@ -915,7 +914,7 @@ impl CollectionKernelPlan {
                 nested_workgroup: None,
                 group_outer_axes: Some(outer_axes),
                 ..
-            } if *outer_axes == 0 || *outer_axes != *rank => {
+            } if *outer_axes == 0 || *outer_axes > *rank => {
                 Err(PlanValidationError::LaneGridGroupAxesInvalid {
                     group_outer_axes: *outer_axes,
                     rank: *rank,

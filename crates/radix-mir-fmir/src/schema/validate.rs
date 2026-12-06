@@ -144,12 +144,12 @@ fn validate_wire_permute_facts(
     Ok(())
 }
 
-/// Group plans own the full nonzero source rank and cannot contain a nested workgroup.
+/// Group plans own a nonempty prefix of the source rank and cannot contain a nested workgroup.
 fn validate_wire_group_axes(wire: &WireDeviceProgram) -> Result<(), crate::error::FmirImageError> {
     for kernel in &wire.kernels {
         if let WireCollectionKernelPlan::LaneGrid(plan) = &kernel.plan
             && let Some(axes) = plan.group_outer_axes
-            && (axes == 0 || axes != plan.rank || plan.nested_workgroup.is_some())
+            && (axes == 0 || axes > plan.rank || plan.nested_workgroup.is_some())
         {
             return Err(wire_invalid(format!(
                 "kernel '{}' has invalid group axes or nested workgroup",

@@ -1996,9 +1996,19 @@ struct CallableLoweringParts {
     lane_domain_local: Option<MirLocalId>,
     lane_domain_field: Option<Symbol>,
     lane_region_mode: radix_mir::device::MirThreadRegionMode,
+    group_outer_axes: Option<u8>,
     /// Whether the selected lane region is the whole-grid reduction this body returns.
     returned_grid_reduction: bool,
     carried_seeds: FxHashSet<MirValueId>,
+}
+
+/// Capture only the coordinates materialized by an authored group head.
+fn group_outer_axes(region: Option<lane_form::LaneRegion>) -> Option<u8> {
+    let region = region.filter(|region| region.mode == radix_hir::HirFilumMode::Group)?;
+    let (start, end) = region.coordinate_locals?;
+    u8::try_from(end.0.checked_sub(start.0)?)
+        .ok()
+        .filter(|count| *count > 0)
 }
 
 /// Translate a selected region's authored mode into the device metadata carrier.
@@ -2397,6 +2407,7 @@ impl<'a> MirLowerer<'a> {
             lane_domain_local,
             lane_domain_field,
             lane_region_mode,
+            group_outer_axes,
             returned_grid_reduction,
             carried_seeds,
         } = if let Some(replacement) = self.options.air_forward_bodies.get(&def_id) {
@@ -2412,6 +2423,7 @@ impl<'a> MirLowerer<'a> {
                 lane_domain_local: None,
                 lane_domain_field: None,
                 lane_region_mode: radix_mir::device::MirThreadRegionMode::Lane,
+                group_outer_axes: None,
                 returned_grid_reduction: false,
                 carried_seeds: Default::default(),
             }
@@ -2484,6 +2496,7 @@ impl<'a> MirLowerer<'a> {
                     lane_domain_local,
                     lane_domain_field,
                     lane_region_mode,
+                    group_outer_axes,
                     prelaunch,
                     refused_backends: radix_mir::device::MirRefusedBackends::default(),
                     width_refusal: None,
@@ -2893,6 +2906,7 @@ impl<'a> MirLowerer<'a> {
         let lane_domain_local = builder.device.lane.and_then(|region| region.source_local);
         let lane_domain_field = builder.device.lane.and_then(|region| region.source_field);
         let lane_region_mode = thread_region_mode(builder.device.lane);
+        let group_outer_axes = group_outer_axes(builder.device.lane);
         let returned_grid_reduction = builder
             .device
             .lane
@@ -2909,6 +2923,7 @@ impl<'a> MirLowerer<'a> {
             lane_domain_local,
             lane_domain_field,
             lane_region_mode,
+            group_outer_axes,
             returned_grid_reduction,
             carried_seeds: builder.carried_seeds,
         }

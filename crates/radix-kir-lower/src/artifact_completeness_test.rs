@@ -79,6 +79,7 @@ fn fixture_metadata(program: &MirProgram) -> MirDeviceFunctionMetadataMap {
                     lane_domain_local: None,
                     lane_domain_field: None,
                     lane_region_mode: Default::default(),
+                    group_outer_axes: None,
                     refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier: radix_mir::device::KernelTier::Default,

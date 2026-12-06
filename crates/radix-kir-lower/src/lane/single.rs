@@ -100,7 +100,7 @@ pub fn lower_single_lane_kernel_with_prelaunch_and_buffer_alignment(
         Shape::Single,
         false,
         None,
-        false,
+        None,
         buffer_alignment,
     )
 }

@@ -548,7 +548,8 @@ impl FunctionBuilder<'_> {
     /// names, source type, and body must come from that analyzed iteration; the lane word must
     /// already exist. The source is evaluated once, materialized, and recorded as the lane domain
     /// when its local or a recognized view base is available. Coordinate locals form one dense
-    /// half-open range; the element binder reads a linear `Index` place, not a runtime tensor get.
+    /// half-open range. Full-rank heads bind an element using a linear `Index` place; a
+    /// partial group head binds only its prefix coordinates.
     ///
     /// Appends CFG blocks, locals, bindings, and region facts. Out-of-grid lanes return without
     /// entering the body. In-grid break/continue targets converge at a per-invocation done block,
@@ -578,8 +579,22 @@ impl FunctionBuilder<'_> {
         }
         let span = expr.span;
         let iter_ty = iter.ty?;
+        // Only an authored group may bind a proper prefix. Classify the full source
+        // rank here; ordinary collection and lane heads still require matching rank.
+        let classification_count = if region.mode == radix_hir::HirFilumMode::Group && !coordinates.is_empty() {
+            let mut ty = iter_ty;
+            loop {
+                match self.normalized_type(ty) {
+                    Type::Ref(_, inner) => ty = *inner,
+                    Type::Tensor(_, shape) => break self.tensor_shape_rank(*shape).unwrap_or(coordinates.len()),
+                    _ => break coordinates.len(),
+                }
+            }
+        } else {
+            coordinates.len()
+        };
         let CollectionIteraKind::Shaped { element, rank, literal, matrix: false } =
-            self.classify_collection_itera(iter_ty, HirForMode::From, coordinates.len())
+            self.classify_collection_itera(iter_ty, HirForMode::From, classification_count)
         else {
             self.errors.push(MirError::unsupported(
                 iter.span,
@@ -591,7 +606,8 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         };
-        if rank == 0 || rank != coordinates.len() {
+        let group = region.mode == radix_hir::HirFilumMode::Group;
+        if coordinates.is_empty() || coordinates.len() > rank || (!group && rank != coordinates.len()) {
             self.errors.push(MirError::unsupported(
                 iter.span,
                 if region.mode == radix_hir::HirFilumMode::Group {
@@ -647,8 +663,9 @@ impl FunctionBuilder<'_> {
             extents.push(extent);
         }
         let lane = MirOperand::Place(MirPlace::local(region.lane));
+        let outer_rank = coordinates.len();
         let mut total = extents[0].clone();
-        for extent in &extents[1..] {
+        for extent in &extents[1..outer_rank] {
             total = self.binary_temp(MirBinOp::Mul, total, extent.clone(), word, span);
         }
 
@@ -668,8 +685,8 @@ impl FunctionBuilder<'_> {
 
         // Row-major binders: the last axis varies fastest.
         let mut remainder = lane.clone();
-        let mut values: Vec<Option<MirOperand>> = vec![None; rank];
-        for axis in (1..rank).rev() {
+        let mut values: Vec<Option<MirOperand>> = vec![None; outer_rank];
+        for axis in (1..outer_rank).rev() {
             values[axis] = Some(self.binary_temp(MirBinOp::Mod, remainder.clone(), extents[axis].clone(), word, span));
             remainder = self.binary_temp(MirBinOp::Div, remainder, extents[axis].clone(), word, span);
         }
@@ -693,22 +710,26 @@ impl FunctionBuilder<'_> {
         let coordinate_end = self.next_local_id();
         self.device.lane.as_mut()?.coordinate_locals = Some((coordinate_start, coordinate_end));
 
-        // The flat lane is already checked against the full domain, so its element read needs
+        // For a full-rank head the flat lane is checked against the full domain, so its element read needs
         // only a linear projection. Rebuilding a coordinate-array tensor get would reintroduce
         // host/runtime machinery into the device body.
-        let element_local = self.next_local_id();
-        self.storage.locals.push(MirLocalDecl {
-            id: element_local,
-            name: Some(name),
-            ty: element_ty,
-            mutable: true,
-            span,
-        });
-        self.bindings
-            .insert(binding, LocalBinding { local: element_local, ty: element_ty });
-        let mut read = tensor;
-        read.projections.push(MirProjection::Index(lane));
-        self.assign(MirPlace::local(element_local), MirOperand::Place(read), element_ty, span);
+        // A partial group names coordinates only: its flat group ID is not an
+        // element index. Full-rank groups and ordinary lane heads retain their binding.
+        if outer_rank == rank {
+            let element_local = self.next_local_id();
+            self.storage.locals.push(MirLocalDecl {
+                id: element_local,
+                name: Some(name),
+                ty: element_ty,
+                mutable: true,
+                span,
+            });
+            self.bindings
+                .insert(binding, LocalBinding { local: element_local, ty: element_ty });
+            let mut read = tensor;
+            read.projections.push(MirProjection::Index(lane));
+            self.assign(MirPlace::local(element_local), MirOperand::Place(read), element_ty, span);
+        }
 
         let mut extra_positive_params = Vec::new();
         let shape = match self.normalized_type(iter_ty) {

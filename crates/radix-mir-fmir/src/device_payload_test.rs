@@ -3624,6 +3624,22 @@ fn lane_grid_plan_round_trips_on_the_wire() {
         group
     );
 
+    let mut prefix = group.clone();
+    if let WireCollectionKernelPlan::LaneGrid(ref mut plan) = prefix {
+        plan.group_outer_axes = Some(1);
+    }
+    let mut program = sample_wire_program();
+    program.kernels[0].plan = prefix.clone();
+    let mut section = sample_device_section();
+    section.device_program.program = program;
+    let image = text_image_with_device(Some(section));
+    let decoded = decode_text_image(&encode_text_image(&image).unwrap(), TOOLCHAIN)
+        .expect("strict prefix group must admit cleanly");
+    assert_eq!(
+        decoded.device.unwrap().device_program.program.kernels[0].plan,
+        prefix
+    );
+
     // Stale producers cannot silently erase group ownership or permutation facts.
     for version in [21, 22] {
         let mut old = sample_device_section();
@@ -3636,9 +3652,8 @@ fn lane_grid_plan_round_trips_on_the_wire() {
         ));
     }
 
-    // A partial or zero group axis count never admits: the group owns the
-    // whole source rank.
-    for group_outer_axes in [0_u8, 1] {
+    // Zero or more than the source rank is not a valid group prefix.
+    for group_outer_axes in [0_u8, 3] {
         let mut program = sample_wire_program();
         program.kernels[0].plan =
             WireCollectionKernelPlan::LaneGrid(crate::schema::WireLaneGridPlan {
@@ -3651,7 +3666,7 @@ fn lane_grid_plan_round_trips_on_the_wire() {
         section.device_program.program = program;
         let image = text_image_with_device(Some(section));
         let error = decode_text_image(&encode_text_image(&image).unwrap(), TOOLCHAIN)
-            .expect_err("a partial group axis count must fail wire admission");
+            .expect_err("an invalid group axis count must fail wire admission");
         assert!(
             error.to_string().contains("group"),
             "expected a group-axis refusal, got: {error}"
