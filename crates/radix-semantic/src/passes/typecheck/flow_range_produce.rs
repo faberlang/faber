@@ -859,6 +859,14 @@ impl TypeChecker<'_> {
         else {
             return None;
         };
+        // Two direct reads of the same binding have the same captured value;
+        // an exclusive walk between them has no members in either direction.
+        if matches!(kind, HirRangeKind::Exclusive)
+            && matches!((&start.kind, &end.kind),
+                (HirExpressionKind::Path(a), HirExpressionKind::Path(b)) if a == b)
+        {
+            return None;
+        }
         if let Some(direction) = radix_hir::unbounded_range_direction(end) {
             let start = self.range_of_expr(start);
             let interval = match direction {
@@ -905,7 +913,14 @@ impl TypeChecker<'_> {
             (false, true) => descending,
             (false, false) => ascending.hull(&descending)?,
         };
-        Some(interval.normalized()).filter(|range| !range.is_unbounded())
+        let interval = interval.normalized();
+        let proven_empty = matches!(
+            (lo_const(&interval), hi_const(&interval)),
+            (Some(lo), Some(hi)) if hi < lo
+        );
+        (!proven_empty)
+            .then_some(interval)
+            .filter(|range| !range.is_unbounded())
     }
 
     /// Normalize and conjoin a binder constraint, skipping entirely unbounded results.

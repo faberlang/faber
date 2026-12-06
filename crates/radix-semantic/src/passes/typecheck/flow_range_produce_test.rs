@@ -242,7 +242,17 @@ fn unbounded_range_loops_seed_half_bounded_binder_facts() {
     );
     assert!(ascending[0].as_ref().is_some_and(|r| r.hi.is_none()));
 
-    let descending = reads(&range_loop("10‥-∞"), "i");
+    // Descending infinity is retired, but recovery still visits the body and
+    // must not invent a lower bound for its binder.
+    let retired = test_support::analyze_source_la(&range_loop("10‥-∞"));
+    assert!(
+        retired
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::UnboundedRangeDescendingEndRetired))
+    );
+    let descending = reads_rejected(&range_loop("10‥-∞"), "i");
     assert_eq!(descending.len(), 1);
     assert!(descending[0].as_ref().is_some_and(|r| r.lo.is_none()));
     assert_eq!(
@@ -322,6 +332,34 @@ fn a_proven_empty_implied_loop_retains_no_fact() {
         reads(&dynamic, "i"),
         vec![None],
         "a guarded negative end proves the walk empty"
+    );
+}
+
+#[test]
+fn a_proven_empty_explicit_loop_retains_no_fact() {
+    for head in ["0‥0", "5‥5 per 2", "-3‥-3"] {
+        assert_eq!(reads(&range_loop(head), "i"), vec![None], "{head}");
+    }
+    assert_eq!(reads(&range_loop("5…5"), "i"), vec![Some(within(5, 5))]);
+    let dynamic = "functio f(u32 x) → vacuum { itera ab x‥x sit i { sit _ value ← i } }";
+    assert_eq!(
+        reads(dynamic, "i"),
+        vec![None],
+        "identical dynamic endpoints"
+    );
+    let inclusive = "functio f(u32 x) → vacuum { itera ab x…x sit i { sit _ value ← i } }";
+    assert!(
+        reads(inclusive, "i")[0].is_some(),
+        "inclusive walk has one member"
+    );
+    let reduction = "functio f() → numerus { redde reducta via summa ex 5‥5 sit i { redde i } }";
+    assert_eq!(reads(reduction, "i"), vec![None], "empty reduction");
+    let dynamic_reduction =
+        "functio f(u32 x) → numerus { redde reducta via summa ex x‥x sit i { redde i } }";
+    assert_eq!(
+        reads(dynamic_reduction, "i"),
+        vec![None],
+        "empty dynamic reduction"
     );
 }
 
