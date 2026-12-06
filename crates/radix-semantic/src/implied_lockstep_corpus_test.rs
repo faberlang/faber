@@ -179,3 +179,59 @@ fn tensor_lockstep_reject_fixtures_report_independence_reasons() {
         }
     }
 }
+
+#[test]
+fn implied_lockstep_reject_fixtures_report_length_arguments() {
+    for (locale, fixture, expected, actual) in [
+        (
+            "en",
+            include_str!(
+                "../../../corpus/reference/concept/range-head-sugar-en/invalid-lockstep-empty-mismatch.fab"
+            ),
+            "0",
+            "3",
+        ),
+        (
+            "la",
+            include_str!(
+                "../../../corpus/reference/concept/range-head-sugar-la/invalid-lockstep-empty-first.fab"
+            ),
+            "0",
+            "3",
+        ),
+        (
+            "la",
+            include_str!(
+                "../../../corpus/reference/concept/range-head-sugar-la/invalid-lockstep-empty-later.fab"
+            ),
+            "2",
+            "0",
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
+            let mut config = crate::PassConfig::for_target(target);
+            config.locale_pack =
+                Some(LocalePack::from_toml_path(workspace_locale_pack_path(locale)).unwrap());
+            let result = crate::test_support::analyze_source_with_config(source, config);
+            let error = result
+                .diagnostics
+                .iter()
+                .find(|d| {
+                    d.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)
+                })
+                .expect("E0924");
+            let args: Vec<_> = error
+                .args
+                .iter()
+                .map(|arg| (arg.name, arg.value.as_str()))
+                .collect();
+            assert_eq!(
+                args,
+                [("expected", expected), ("actual", actual)],
+                "{locale} {target:?}"
+            );
+        }
+    }
+}

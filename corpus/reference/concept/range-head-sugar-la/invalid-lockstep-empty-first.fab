@@ -1,0 +1,22 @@
++++ toml
+embed = true
+locale = "la"
+term = "range-head-sugar-la"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "Intervalla vacua et non vacua longitudines inaequales habent."
+syntax = "itera ante <finis> cum usque <finis> sit <i> cum <j> { ... }"
+related = ["itera", "ante", "usque"]
+diagnostics = ["E0924"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    itera ante 0 cum usque 2 sit i cum j {
+        nota i, j
+    }
+}

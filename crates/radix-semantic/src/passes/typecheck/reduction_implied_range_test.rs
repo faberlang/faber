@@ -444,19 +444,34 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
         range_from(integer(1), huge, HirRangeKind::Inclusive),
     );
     checker.check_expr(&mut overflow);
+    let error = checker
+        .errors
+        .iter()
+        .find(|error| {
+            error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)
+        })
+        .expect("full-width counts must be compared");
     assert_eq!(
-        checker
-            .errors
+        error
+            .args
             .iter()
-            .filter(|error| error.diagnostic_id
-                == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven))
-            .count(),
-        1,
-        "overflowed literal counts are not proof: {:?}",
-        checker.errors
+            .find(|arg| arg.name == "expected")
+            .unwrap()
+            .value,
+        "18446744073709551616"
+    );
+    assert_eq!(
+        error
+            .args
+            .iter()
+            .find(|arg| arg.name == "actual")
+            .unwrap()
+            .value,
+        "18446744073709551615"
     );
     assert!(!checker.errors.iter().any(|error| {
-        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven)
     }));
 }
 
@@ -655,6 +670,49 @@ fn lockstep_group_and_thread_are_refused_before_source_dispatch() {
 }
 
 #[test]
+fn range_lockstep_reduction_compares_full_width_lengths() {
+    use crate::test_support::analyze_source_la;
+    use radix_diagnostics::DiagnosticId;
+
+    for head in [
+        "ex -9223372036854775808 … 9223372036854775807 cum ante 1",
+        "ante 1 cum -9223372036854775808 … 9223372036854775807",
+    ] {
+        let source = format!(
+            "functio t() → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
+        );
+        let result = analyze_source_la(&source);
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|error| error.diagnostic_id == Some(DiagnosticId::IntLiteralOutOfRange)),
+            "{head}: {:?}",
+            result.diagnostics
+        );
+        let error = result
+            .diagnostics
+            .iter()
+            .find(|error| error.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch))
+            .expect("length mismatch");
+        let values: Vec<_> = error
+            .args
+            .iter()
+            .map(|arg| (arg.name, arg.value.as_str()))
+            .collect();
+        let expected = if head.starts_with("ex ") {
+            [("expected", "18446744073709551616"), ("actual", "1")]
+        } else {
+            [("expected", "1"), ("actual", "18446744073709551616")]
+        };
+        assert_eq!(values, expected);
+    }
+    let source = "functio t() → numerus { redde reducta via summa ex -9223372036854775808 … 9223372036854775807 cum -9223372036854775808 … 9223372036854775807 sit x cum y { redde x + y } }";
+    let result = analyze_source_la(source);
+    assert!(result.success(), "{:?}", result.diagnostics);
+}
+
+#[test]
 fn mixed_range_tensor_lockstep_checks_lengths_and_sources() {
     use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
     for head in ["ante 4 cum a", "ex a cum ante 4"] {
@@ -716,4 +774,50 @@ fn implied_range_nonempty_dynamic_bound_is_not_proven() {
         HirRangeKind::Inclusive,
         false
     )));
+}
+
+#[test]
+fn range_lockstep_compares_wide_tensor_extent() {
+    use crate::test_support::analyze_source_la;
+    use radix_diagnostics::DiagnosticId;
+    for (shape, head, expected, actual) in [
+        (
+            "4294967296, 4294967296",
+            "ante 1 cum a",
+            "1",
+            "18446744073709551616",
+        ),
+        (
+            "4294967296, 4294967296",
+            "ex a cum ante 1",
+            "18446744073709551616",
+            "1",
+        ),
+        (
+            "4294967296, 4294967296, 4294967296, 4294967296, 0",
+            "ante 1 cum a",
+            "1",
+            "0",
+        ),
+    ] {
+        let source = format!(
+            "functio t(tensor<numerus, [{shape}]> a) → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
+        );
+        let result = analyze_source_la(&source);
+        let error = result
+            .diagnostics
+            .iter()
+            .find(|error| error.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch))
+            .expect("tensor length mismatch");
+        let args: Vec<_> = error
+            .args
+            .iter()
+            .map(|arg| (arg.name, arg.value.as_str()))
+            .collect();
+        assert_eq!(
+            args,
+            [("expected", expected), ("actual", actual)],
+            "{head}, {shape}"
+        );
+    }
 }

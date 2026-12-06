@@ -172,19 +172,19 @@ fn interval_valued_collection_lockstep_remains_refused() {
 }
 
 #[test]
-fn range_count_declines_invalid_steps_and_overlarge_counts() {
+fn range_count_declines_invalid_steps_and_keeps_full_width_counts() {
     assert_eq!(
-        range_length(&range(integer(-3), true, HirRangeKind::Inclusive, Some(0))),
+        range_length_wide(&range(integer(-3), true, HirRangeKind::Inclusive, Some(0))),
         None
     );
     assert_eq!(
-        range_length(&range(integer(0), true, HirRangeKind::Exclusive, Some(-2))),
+        range_length_wide(&range(integer(0), true, HirRangeKind::Exclusive, Some(-2))),
         None
     );
     let huge = expr(HirExpressionKind::Literal(HirLiteral::Int(u64::MAX)));
     assert_eq!(
-        range_length(&range(huge, true, HirRangeKind::Inclusive, None)),
-        None
+        range_length_wide(&range(huge, true, HirRangeKind::Inclusive, None)),
+        Some(u128::from(u64::MAX) + 1)
     );
 }
 
@@ -201,8 +201,8 @@ fn range_lockstep_length_large_step_and_descending_neighbor() {
             kind: HirRangeKind::Exclusive,
         })
     };
-    assert_eq!(range_length(&make(integer(0), max())), Some(1));
-    assert_eq!(range_length(&make(max(), integer(0))), Some(1));
+    assert_eq!(range_length_wide(&make(integer(0), max())), Some(1));
+    assert_eq!(range_length_wide(&make(max(), integer(0))), Some(1));
 }
 
 #[test]

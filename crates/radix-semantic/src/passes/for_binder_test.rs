@@ -1828,3 +1828,32 @@ fn nested_lockstep_mixed_range_and_collection_keeps_mixed_mode_diagnostic() {
         );
     }
 }
+
+#[test]
+fn lockstep_range_compares_wide_tensor_extent() {
+    for (head, expected, actual) in [("ante 1 cum a", "1", "18446744073709551616")] {
+        let source = format!(
+            "functio walk(tensor<numerus, [4294967296, 4294967296]> a) → vacuum {{ itera {head} sit x cum y {{ }} }}"
+        );
+        let result = test_support::analyze_source_with_config_la(
+            &source,
+            crate::PassConfig::for_target(radix_target::Target::HirRust),
+        );
+        let error = result
+            .diagnostics
+            .iter()
+            .find(|d| d.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch))
+            .unwrap_or_else(|| panic!("{head}: {:?}", result.diagnostics));
+        let args: Vec<_> = error
+            .args
+            .iter()
+            .map(|arg| (arg.name, arg.value.as_str()))
+            .collect();
+        assert_eq!(
+            args,
+            [("expected", expected), ("actual", actual)],
+            "{head}: {:?}",
+            result.diagnostics
+        );
+    }
+}

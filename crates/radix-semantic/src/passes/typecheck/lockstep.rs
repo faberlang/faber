@@ -130,17 +130,17 @@ pub(super) fn check_lockstep_expr(
         let (element, length) = match source_kind {
             Type::Array(inner) => {
                 all_tensor_sources = false;
-                (inner, source_length(checker, source))
+                (inner, source_length(checker, source).map(u128::from))
             }
             Type::BoundedArray { element, .. } | Type::RangedArray { element, .. } => {
                 all_tensor_sources = false;
-                (element, source_length(checker, source))
+                (element, source_length(checker, source).map(u128::from))
             }
             Type::Tensor(elem, shape) => {
                 tensor_shapes.push((shape, source.span));
                 // Concrete tensor extents also contribute an element-count
                 // witness to the independent equal-length check below.
-                (elem, tensor_static_length(checker, shape))
+                (elem, tensor_static_length_wide(checker, shape))
             }
             // A record or genus subject is walked with one `apud` name, never
             // joined; refuse the comma/`et` head by name instead of asking for
@@ -183,7 +183,7 @@ pub(super) fn check_lockstep_expr(
             }
         };
         element_tys.push(element);
-        lengths.push(length.map(u128::from));
+        lengths.push(length);
     }
 
     // Only tensor terms participate in shape comparison, even when the head
@@ -301,7 +301,7 @@ pub(super) fn check_range_lockstep_lengths(
         .iter()
         .map(|source| {
             if matches!(source.kind, HirExpressionKind::Range { .. }) {
-                range_length(source)
+                range_length_wide(source)
             } else {
                 let ty = source.ty?;
                 let ty = checker
@@ -310,7 +310,7 @@ pub(super) fn check_range_lockstep_lengths(
                     .1;
                 match checker.types.get(ty) {
                     Type::Tensor(_, shape) | Type::Matrix(_, shape) => {
-                        tensor_static_length(checker, *shape)
+                        tensor_static_length_wide(checker, *shape)
                     }
                     _ => None,
                 }
@@ -345,10 +345,6 @@ pub(super) fn check_range_lockstep_lengths(
 }
 
 /// Exact count for a literal interval, without assuming dynamic steps are valid.
-pub(super) fn range_length(source: &HirExpression) -> Option<u64> {
-    u64::try_from(range_length_wide(source)?).ok()
-}
-
 fn range_length_wide(source: &HirExpression) -> Option<u128> {
     let HirExpressionKind::Range {
         start,
@@ -431,16 +427,29 @@ fn source_length(checker: &TypeChecker<'_>, source: &HirExpression) -> Option<u6
 /// still receive `itera_lockstep_source_requires_lista` and can never be
 /// admitted by this proof.
 pub(super) fn tensor_static_length(checker: &mut TypeChecker<'_>, shape: IndexId) -> Option<u64> {
+    u64::try_from(tensor_static_length_wide(checker, shape)?).ok()
+}
+
+fn tensor_static_length_wide(checker: &mut TypeChecker<'_>, shape: IndexId) -> Option<u128> {
     let shape = checker.canonicalize_index(shape);
     let extents = match checker.types.get_index(shape) {
         IndexExpr::Tuple(dimensions) => dimensions.clone(),
         IndexExpr::Infer(_) | IndexExpr::Unspecified => return None,
         _ => vec![shape],
     };
-    extents.into_iter().try_fold(1_u64, |length, extent| {
-        let extent = checker.resolve_index(extent);
-        let extent = radix_types::evaluate_index_dimension(extent, checker.types).ok()??;
-        length.checked_mul(extent)
+    let extents: Option<Vec<_>> = extents
+        .into_iter()
+        .map(|extent| {
+            let extent = checker.resolve_index(extent);
+            radix_types::evaluate_index_dimension(extent, checker.types).ok()?
+        })
+        .collect();
+    let extents = extents?;
+    if extents.contains(&0) {
+        return Some(0);
+    }
+    extents.into_iter().try_fold(1_u128, |length, extent| {
+        length.checked_mul(u128::from(extent))
     })
 }
 
