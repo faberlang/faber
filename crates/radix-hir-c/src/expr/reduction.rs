@@ -370,10 +370,13 @@ impl Emitter<'_> {
                             "{accumulator} = faber_add({accumulator}, (faber_i128)({}));",
                             value.text
                         ),
+                        // Evaluate the term first on every iteration, even after the
+                        // result is known; logical operators avoid tautological
+                        // bitwise-to-bool warnings for constant predicates.
                         HirReductionOp::All => {
-                            format!("{accumulator} = {accumulator} & ({});", value.text)
+                            format!("{accumulator} = ({}) && {accumulator};", value.text)
                         }
-                        _ => format!("{accumulator} = {accumulator} | ({});", value.text),
+                        _ => format!("{accumulator} = ({}) || {accumulator};", value.text),
                     };
                     emitter.line(out, &update);
                     Ok(())

@@ -124,3 +124,52 @@ fn a_list_window_keeps_the_arena_parameter() {
     assert!(code.contains("f_pairs(faber_arena *"), "{code}");
     assert!(code.contains("faber_list_i16_new(faber_a"), "{code}");
 }
+
+#[test]
+fn range_head_reference_predicates_build_under_strict_c() {
+    for (name, source) in [
+        (
+            "empty-predicate-identities-en.fab",
+            include_str!(
+                "../../../corpus/reference/concept/range-head-sugar-en/empty-predicate-identities.fab"
+            ),
+        ),
+        (
+            "range-head-sugar-en.fab",
+            include_str!(
+                "../../../corpus/reference/concept/range-head-sugar-en/range-head-sugar-en.fab"
+            ),
+        ),
+        (
+            "empty-predicate-identities-la.fab",
+            include_str!(
+                "../../../corpus/reference/concept/range-head-sugar-la/empty-predicate-identities.fab"
+            ),
+        ),
+    ] {
+        let (source, oracle) = source
+            .split_once("\n+++ text stdout\n")
+            .expect("the corpus case declares its stdout");
+        let code = program(name, source);
+        let run = run_c_output_with(&code, STRICT_FLAGS);
+        assert!(
+            run.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout), oracle, "{name}");
+    }
+}
+
+#[test]
+fn range_predicate_terms_run_after_the_result_is_known() {
+    for (op, comparison) in [("all", "≺"), ("any", "≻")] {
+        let source = format!(
+            "main {{ print reduce via {op} inclusive 2 let i {{ return 1 / (1 - i) {comparison} 0 }} }}"
+        );
+        let code = program("range-predicate-trap.fab", &inline(&source));
+        let run = run_c_output_with(&code, STRICT_FLAGS);
+        assert!(!run.status.success(), "{op} skipped the failing term");
+        assert!(String::from_utf8_lossy(&run.stderr).contains("integer division failed"));
+    }
+}
