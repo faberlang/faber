@@ -39,12 +39,11 @@ pub fn reject_wide_int_type(types: &TypeTable, target: Target) -> Result<(), Cod
     let width = match target.int_width_admission() {
         IntWidthAdmission::All | IntWidthAdmission::NativeAndWide => return Ok(()),
         IntWidthAdmission::UpTo128AndInferredWide => types.first_authored_over_128_int(),
-        IntWidthAdmission::NativeAndInferredWide => types.first_authored_wide_int().or_else(|| {
-            target
-                .limits_inferred_int_to_128()
-                .then(|| types.first_over_128_int())
-                .flatten()
-        }),
+        IntWidthAdmission::NativeAndInferredWide => types.first_authored_wide_int(),
+        IntWidthAdmission::NativeAndExactInferred128 => types
+            .first_authored_wide_int()
+            .or_else(|| types.first_over_128_int())
+            .or_else(|| types.first_unsupported_exact_int()),
         IntWidthAdmission::NativeOnly | IntWidthAdmission::PackedAndNative => types
             .first_authored_wide_int()
             .or_else(|| types.first_wide_int()),
@@ -76,6 +75,7 @@ pub fn reject_non_native_int_type(types: &TypeTable, target: Target) -> Result<(
         target.int_width_admission(),
         IntWidthAdmission::NativeAndWide
             | IntWidthAdmission::NativeAndInferredWide
+            | IntWidthAdmission::NativeAndExactInferred128
             | IntWidthAdmission::NativeOnly
     ) && let Some(width) = types.first_authored_non_native_int()
     {
@@ -97,3 +97,47 @@ pub fn reject_non_native_int_type(types: &TypeTable, target: Target) -> Result<(
 #[cfg(test)]
 #[path = "non_native_int_gate_test.rs"]
 mod tests;
+
+/// Name an operation that has no exact implementation for an admitted width.
+#[must_use]
+pub fn unsupported_exact_int_operation(
+    target: &str,
+    width: radix_types::NumericWidth,
+    operation: &str,
+) -> CodegenError {
+    let marker = width.faber_marker();
+    CodegenError::not_yet(
+        format!("operation `{operation}` on `{marker}` is not supported on {target}"),
+        vec![
+            DiagnosticArg::new("issue", "wide_int_operation_target_unsupported_not_yet"),
+            DiagnosticArg::new("type", marker.into_owned()),
+            DiagnosticArg::new("target", target),
+            DiagnosticArg::new("construct", operation),
+        ],
+    )
+}
+
+/// A single operation over native integers can fuse with its trapping native
+/// destination. The operation's only possible overflow is a destination
+/// failure; neither an operand nor an observable intermediate is narrowed.
+#[must_use]
+pub fn can_fuse_trapping_int_store(types: &TypeTable, expr: &radix_hir::HirExpression) -> bool {
+    use radix_hir::{HirBinOp, HirExpressionKind, HirUnOp};
+    let native = |operand: &radix_hir::HirExpression| {
+        operand
+            .ty
+            .and_then(|ty| radix_types::numeric_width::numerus_integer_width(types, ty))
+            .is_some_and(|w| {
+                w.is_fixed_int() && !w.is_wide_int() && w != radix_types::NumericWidth::U64
+            })
+    };
+    match &expr.kind {
+        HirExpressionKind::Binary(
+            HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div,
+            l,
+            r,
+        ) => native(l) && native(r),
+        HirExpressionKind::Unary(HirUnOp::Neg, value) => native(value),
+        _ => false,
+    }
+}

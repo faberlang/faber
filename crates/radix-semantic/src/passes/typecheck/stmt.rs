@@ -438,6 +438,12 @@ impl TypeChecker<'_> {
             self.invalidate_assignments_in_expr(init);
         }
 
+        if hole_slot
+            && !local.mutable
+            && let Some(init) = &local.init
+        {
+            self.record_exact_host_local(local.def_id, init, inferred);
+        }
         if local.ty.is_none() {
             local.ty = Some(inferred);
         }

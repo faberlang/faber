@@ -742,6 +742,16 @@ impl TypeTable {
         self.first_over_128_int
     }
 
+    /// First integer family outside the exact signed host intermediate carrier.
+    #[must_use]
+    pub fn first_unsupported_exact_int(&self) -> Option<NumericWidth> {
+        self.types.iter().find_map(|ty| match ty {
+            Type::SizedNumeric(Primitive::Int, NumericWidth::Inf) => Some(NumericWidth::Inf),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::SignedBits(65..=128)) => None,
+            _ => Self::wide_int_width(ty),
+        })
+    }
+
     /// First interned [`Type::PolicyFloat`] cell, if any.
     ///
     /// Linear scan used by backend gates: a target without a policy-float

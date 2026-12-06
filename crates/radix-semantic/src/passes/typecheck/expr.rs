@@ -1253,6 +1253,7 @@ impl TypeChecker<'_> {
         self.expr_handoff.last_synthesized_type = Some(ty);
         self.expr_handoff.last_synthesized_expr = Some(expr.id);
         let synthesized = ty;
+        self.record_exact_host_expr(expr, synthesized);
         if matches!(expr.kind, HirExpressionKind::Path(_)) {
             self.presentation.none_only_paths.remove(&expr.id);
             if self.types.equals(

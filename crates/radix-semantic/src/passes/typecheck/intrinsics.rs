@@ -2285,7 +2285,7 @@ fn check_registered_intrinsic(
     if checker.reject_negative_potentia_exponent(entry, receiver_ty, args) {
         return checker.error_type;
     }
-    let result = checker.integer_method_range_type(entry, receiver_ty, args, result);
+    let result = checker.integer_method_range_type(entry, receiver, receiver_ty, args, result);
     if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Get)
         && !entry.failable
         && !args.is_empty()

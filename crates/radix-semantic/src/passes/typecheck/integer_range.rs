@@ -380,6 +380,95 @@ impl TypeChecker<'_> {
         })
     }
 
+    pub(super) fn exact_host_integers(&self) -> bool {
+        !self.body.posture.is_device_function()
+            && self.config.target.int_width_admission()
+                == IntWidthAdmission::NativeAndExactInferred128
+    }
+
+    // A positive interval derived from signed operands can use the signed
+    // carrier when its actual bounds fit, even if the generic interval rule
+    // selects an unsigned container of the same bit width.
+    fn exact_host_width(&self, width: NumericWidth, range: &ExactRange) -> NumericWidth {
+        if self.exact_host_integers()
+            && width == NumericWidth::UnsignedBits(128)
+            && range.to_int_range().is_some()
+        {
+            NumericWidth::SignedBits(128)
+        } else {
+            width
+        }
+    }
+
+    fn exact_host_operand(&self, mut expr: &HirExpression) -> Option<ExactRange> {
+        // A trapping store preserves the input on its successful path. In
+        // particular, a redundant same-width check on an inferred binding
+        // must not discard its initializer interval.
+        while let HirExpressionKind::Conversion {
+            source,
+            target: radix_hir::HirConversionTarget::Type(slot),
+            implicit: Some(_),
+            ..
+        } = &expr.kind
+        {
+            if !self
+                .plain_int_width(*slot)
+                .is_some_and(NumericWidth::is_wide_int)
+            {
+                break;
+            }
+            expr = source;
+        }
+        if let Some(range) = self.store_state.exact_host_exprs.get(&expr.id) {
+            return Some(range.clone());
+        }
+        if let HirExpressionKind::Path(def) = expr.kind
+            && let Some(range) = self.store_state.exact_host_locals.get(&def)
+        {
+            return Some(range.clone());
+        }
+        Self::operand_range(&self.classify_operand(expr, expr.ty?))
+    }
+
+    pub(super) fn record_exact_host_expr(&mut self, expr: &HirExpression, ty: TypeId) {
+        if !self.exact_host_integers() || self.plain_int_width(ty).is_none() {
+            return;
+        }
+        let range = match &expr.kind {
+            HirExpressionKind::Binary(op, l, r) => self
+                .exact_host_operand(l)
+                .zip(self.exact_host_operand(r))
+                .and_then(|(l, r)| Self::scalar_binary_range(*op, &l, &r)),
+            HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, operand) => {
+                self.exact_host_operand(operand).map(|r| r.neg())
+            }
+            HirExpressionKind::MethodCall(receiver, name, _, args, _)
+                if args.is_empty()
+                    && self.interner.is_some_and(|i| {
+                        radix_intrinsics::IntrinsicId::from_canonical_key(i.resolve(*name))
+                            == Some(radix_intrinsics::IntrinsicId::Abs)
+                    }) =>
+            {
+                self.exact_host_operand(receiver).map(|r| r.abs())
+            }
+            _ => None,
+        };
+        if let Some(range) = range {
+            self.store_state.exact_host_exprs.insert(expr.id, range);
+        }
+    }
+
+    pub(super) fn record_exact_host_local(&mut self, def: DefId, init: &HirExpression, ty: TypeId) {
+        if self.exact_host_integers()
+            && self
+                .plain_int_width(ty)
+                .is_some_and(NumericWidth::is_wide_int)
+            && let Some(range) = self.exact_host_operand(init)
+        {
+            self.store_state.exact_host_locals.insert(def, range);
+        }
+    }
+
     /// Intern the plain integer type for `width`, canonicalizing `I64` to bare `numerus`.
     ///
     /// Callers supply an integer width (including `Inf`), not a float or decimal width.
@@ -388,9 +477,8 @@ impl TypeChecker<'_> {
     /// A checked-carrier text target declares an inferred arithmetic result in its
     /// native width instead: every operation traps on overflow, so the exact
     /// interval is a checking fact (stores reconstruct it through `value_range`),
-    /// not a declared carrier. Fortran, COBOL and Pascal retain widths above
-    /// 128 bits so their codegen admission gate can refuse them by name; this
-    /// does not yet provide an exact carrier for smaller inferred widths.
+    /// not a declared carrier. Exact-carrier targets retain the width, including
+    /// unsupported widths so codegen can refuse them by name.
     /// Targets without a carrier keep the exact width so
     /// `reject_wide_int_type` still refuses them by name, and execution and
     /// artifact targets keep the exact width so wide values stay exactly typed.
@@ -401,7 +489,6 @@ impl TypeChecker<'_> {
             && !self.body.preserve_wide_integers
             && !self.config.target.preserves_inferred_wide_int()
             && self.config.target.int_width_admission() == IntWidthAdmission::NativeAndInferredWide
-            && !(width.is_over_128_int() && self.config.target.limits_inferred_int_to_128())
         {
             // The native carrier is the plain integer primitive: a distinct sized
             // identity would read as a non-default width to consumers matching
@@ -478,8 +565,14 @@ impl TypeChecker<'_> {
         if !plain_literal
             && const_int_exact(expr).is_some_and(|value| !Self::fits_container_value(&value))
         {
-            let inf = self.inf_type();
-            return self.check_expr_with_expected(expr, Some(inf));
+            let hint = if self.exact_host_integers()
+                && const_int_exact(expr).is_some_and(|v| v.to_i128().is_some())
+            {
+                self.width_type(NumericWidth::SignedBits(128))
+            } else {
+                self.inf_type()
+            };
+            return self.check_expr_with_expected(expr, Some(hint));
         }
         self.check_expr(expr)
     }
@@ -922,56 +1015,21 @@ impl TypeChecker<'_> {
                 span,
             );
         }
-        // These backends still canonicalize intermediate widths through 128
-        // bits to their native type. Reconstruct a bounded arithmetic tree so
-        // later operations cannot hide an oversized result. The node budget
-        // limits repeated range reconstruction on adversarially deep inputs.
-        fn bounded_arithmetic(expr: &HirExpression, budget: &mut usize) -> bool {
-            let Some(remaining) = budget.checked_sub(1) else {
-                return false;
-            };
-            *budget = remaining;
-            match &expr.kind {
-                HirExpressionKind::Path(_) | HirExpressionKind::Literal(_) => true,
-                HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, value) => {
-                    bounded_arithmetic(value, budget)
-                }
-                HirExpressionKind::Binary(_, left, right) => {
-                    bounded_arithmetic(left, budget) && bounded_arithmetic(right, budget)
-                }
-                _ => false,
+        let operand = |expr, classified| {
+            if self.exact_host_integers() {
+                self.exact_host_operand(expr)
+                    .or_else(|| Self::operand_range(classified))
+            } else {
+                Self::operand_range(classified)
             }
-        }
-        let mut budget = 128;
-        if self.config.target.limits_inferred_int_to_128()
-            && bounded_arithmetic(lhs, &mut budget)
-            && bounded_arithmetic(rhs, &mut budget)
-            && let (Some(a), Some(b)) = (
-                self.value_range(lhs, Some(lhs_ty)),
-                self.value_range(rhs, Some(rhs_ty)),
-            )
-            && let Some(exact) = Self::scalar_binary_range(op, &a, &b)
-        {
-            let width = exact.smallest_width();
-            if width.is_over_128_int() {
-                return Some(self.width_type(width));
-            }
-        }
-        let (a, b) = (Self::operand_range(&l)?, Self::operand_range(&r)?);
-        // `mul` refuses past `MAX_STATIC_BIT_WIDTH` instead of capping; widen the
-        // intermediate to unbounded `inf` so the store checks the narrowed slot.
-        if op == HirBinOp::Mul {
-            return Some(match a.mul(&b) {
-                Some(exact) => {
-                    let width = Self::declared_or_smallest_width(&exact, &l, &r);
-                    self.width_type(width)
-                }
-                None => self.inf_type(),
-            });
-        }
-        let result = Self::scalar_binary_range(op, &a, &b)?;
+        };
+        let (a, b) = (operand(lhs, &l)?, operand(rhs, &r)?);
+        // `mul` refuses past `MAX_STATIC_BIT_WIDTH` instead of capping.
+        let Some(result) = Self::scalar_binary_range(op, &a, &b) else {
+            return (op == HirBinOp::Mul).then(|| self.inf_type());
+        };
         let width = Self::declared_or_smallest_width(&result, &l, &r);
-        Some(self.width_type(width))
+        Some(self.width_type(self.exact_host_width(width, &result)))
     }
 
     /// Choose the result width for an exact operand interval.
@@ -1041,6 +1099,7 @@ impl TypeChecker<'_> {
     pub(super) fn integer_method_range_type(
         &mut self,
         entry: &radix_intrinsics::MethodIntrinsic,
+        receiver: &HirExpression,
         receiver_ty: TypeId,
         args: &[radix_hir::HirCallArg],
         result: TypeId,
@@ -1077,6 +1136,11 @@ impl TypeChecker<'_> {
         else {
             return result;
         };
+        let base = if self.exact_host_integers() {
+            self.exact_host_operand(receiver).unwrap_or(base)
+        } else {
+            base
+        };
         let range = match radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name) {
             Some(radix_intrinsics::IntrinsicId::Abs) => base.abs(),
             Some(radix_intrinsics::IntrinsicId::Power) => {
@@ -1105,7 +1169,7 @@ impl TypeChecker<'_> {
             // The gate above admits only the four refined names.
             _ => return result,
         };
-        self.width_type(range.smallest_width())
+        self.width_type(self.exact_host_width(range.smallest_width(), &range))
     }
 
     /// The interval of a scalar method's first integer argument for result typing.
@@ -1469,13 +1533,18 @@ impl TypeChecker<'_> {
                 radix_hir::HirUnOp::Not => None,
             };
         }
-        let a = ExactRange::from_width(width)?;
+        let a = if self.exact_host_integers() {
+            self.exact_host_operand(operand)
+                .or_else(|| ExactRange::from_width(width))?
+        } else {
+            ExactRange::from_width(width)?
+        };
         let result = match op {
             radix_hir::HirUnOp::Neg => a.neg(),
             radix_hir::HirUnOp::BitNot => a.bit_not(),
             radix_hir::HirUnOp::Not => return None,
         };
-        Some(self.width_type(result.smallest_width()))
+        Some(self.width_type(self.exact_host_width(result.smallest_width(), &result)))
     }
 
     /// Join two plain integer branch/element types by their declared-width intervals.
@@ -1615,6 +1684,14 @@ impl TypeChecker<'_> {
         }
         let joined = Self::width_or_const_range(start_width, start_const)?
             .hull(&Self::width_or_const_range(end_width, end_const)?);
+        if self.exact_host_integers()
+            && self.intervallum_mode.allows_direct_step()
+            && joined.smallest_width() == NumericWidth::SignedBits(128)
+        {
+            // Endpoints retain their own exact types. A direct host walk still
+            // delivers into its native binder, not into the sentinel carrier.
+            return Some(self.number_type());
+        }
         Some(self.join_range_type(&joined))
     }
 

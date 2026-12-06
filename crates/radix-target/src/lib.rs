@@ -151,6 +151,8 @@ pub enum IntWidthAdmission {
     /// types as `i128` still lowers there; an authored wide slot (`i128`/`u128`)
     /// has no carrier and refuses by name.
     NativeAndInferredWide,
+    /// Admits native widths and exact inferred signed intermediates through 128 bits.
+    NativeAndExactInferred128,
     /// Admits native (`8/16/32/64`) only; inferred wide intermediates refuse too.
     NativeOnly,
 }
@@ -267,7 +269,7 @@ impl Target {
     /// Whether optional range extrema can land their exact payload at an integer store.
     #[must_use]
     pub const fn supports_optional_range_extremum_store(self) -> bool {
-        matches!(self, Self::MirClif | Self::HirRust)
+        matches!(self, Self::MirClif | Self::HirRust | Self::HirPascal)
     }
 
     /// Whether this target executes a reduction binder-conversion prelude, or owns
@@ -578,12 +580,6 @@ impl Target {
         matches!(self, Self::HirGo)
     }
 
-    /// Whether inferred host integer results above 128 bits must be refused.
-    #[must_use]
-    pub const fn limits_inferred_int_to_128(self) -> bool {
-        matches!(self, Self::HirFortran | Self::HirCobol | Self::HirPascal)
-    }
-
     /// Static integer width admission policy for non-native (`< 64`) and wide (`> 64`) widths.
     ///
     /// Exhaustively enumerates every [`Target`] variant so adding a new backend forces an
@@ -601,11 +597,11 @@ impl Target {
             | Self::HirGo
             | Self::HirSwift
             | Self::HirPython
-            | Self::HirCobol
-            | Self::HirFortran
             | Self::HirOdin
-            | Self::HirPascal
             | Self::HirC => IntWidthAdmission::NativeAndInferredWide,
+            Self::HirCobol | Self::HirFortran | Self::HirPascal => {
+                IntWidthAdmission::NativeAndExactInferred128
+            }
             Self::HirHaskell
             | Self::MirWasm
             | Self::MirAmd

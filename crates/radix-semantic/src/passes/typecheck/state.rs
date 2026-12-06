@@ -1412,6 +1412,10 @@ pub(crate) struct StoreCheckState {
     pub(crate) current_expr: Option<HirId>,
     /// Ring operators of a store into a `wrapping<W>` slot, keyed by first-operand ID.
     pub(crate) word_ring: FxHashMap<HirId, TypeId>,
+    /// Exact-host intermediate intervals, cached bottom-up during expression checking.
+    pub(super) exact_host_exprs: FxHashMap<HirId, radix_types::numeric_range::ExactRange>,
+    /// Immutable inferred locals retain the interval of their exact initializer.
+    pub(super) exact_host_locals: FxHashMap<DefId, radix_types::numeric_range::ExactRange>,
     /// For an inferred local (`_`): span of the inferring expression quoted in an implicit-store trap.
     pub(crate) inferred_slot_sources: FxHashMap<DefId, Span>,
 }

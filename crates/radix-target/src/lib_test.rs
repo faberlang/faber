@@ -467,7 +467,10 @@ fn optional_range_extremum_store_is_target_scoped() {
     for target in Target::ALL {
         assert_eq!(
             target.supports_optional_range_extremum_store(),
-            matches!(target, Target::MirClif | Target::HirRust),
+            matches!(
+                target,
+                Target::MirClif | Target::HirRust | Target::HirPascal
+            ),
             "{target:?}"
         );
     }

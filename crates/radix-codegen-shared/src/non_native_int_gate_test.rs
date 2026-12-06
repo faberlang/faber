@@ -279,3 +279,35 @@ fn inferred_over_128_refused_only_on_three_carrier_targets_after_authored() {
         assert!(reject_wide_int_type(&types, target).is_ok(), "{target:?}");
     }
 }
+
+#[test]
+fn exact_signed_inferred_admission_keeps_packed_and_unsigned_refusals() {
+    use radix_target::IntWidthAdmission;
+    for target in [Target::HirFortran, Target::HirCobol, Target::HirPascal] {
+        assert_eq!(
+            target.int_width_admission(),
+            IntWidthAdmission::NativeAndExactInferred128
+        );
+        let mut types = TypeTable::new();
+        types.inferred_int(NumericWidth::SignedBits(128));
+        assert!(reject_non_native_int_type(&types, target).is_ok());
+        let restored = TypeTable::from_snapshot(types.snapshot()).expect("restore types");
+        assert!(reject_wide_int_type(&restored, target).is_err());
+        types.inferred_int(NumericWidth::UnsignedBits(128));
+        let error = reject_wide_int_type(&types, target).unwrap_err();
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "type" && arg.value == "u128")
+        );
+        types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(42));
+        let error = reject_non_native_int_type(&types, target).unwrap_err();
+        assert!(error.args.iter().any(|arg| arg.name == "issue"
+            && arg.value == "non_native_int_width_target_unsupported_not_yet"));
+    }
+    assert_eq!(
+        Target::HirC.int_width_admission(),
+        IntWidthAdmission::NativeAndInferredWide
+    );
+}
