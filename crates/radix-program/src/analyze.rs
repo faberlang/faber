@@ -842,6 +842,10 @@ fn analyze_package_spec_with_deadline(
             )
         })
         .collect::<BTreeMap<_, _>>();
+    let real_nodes = path_to_id
+        .iter()
+        .map(|(path, id)| (id.clone(), path.clone()))
+        .collect::<BTreeMap<_, _>>();
     let files_by_path = files
         .iter()
         .map(|file| (file.path.clone(), file))
@@ -1335,6 +1339,7 @@ fn analyze_package_spec_with_deadline(
                 package_name: package_name.as_ref(),
                 locale_pack: file.locale_pack.as_ref(),
                 nodes: &mut nodes,
+                real_nodes: &real_nodes,
                 imports: &mut imports,
                 carried_links: links_map,
                 visited: &mut visited,

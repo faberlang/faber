@@ -83,6 +83,7 @@ pub(super) struct CarriedExpandCtx<'a> {
     pub(super) package_name: Option<&'a String>,
     pub(super) locale_pack: Option<&'a radix_module::locale::LocalePack>,
     pub(super) nodes: &'a mut BTreeMap<ModuleId, AnalyzedProgramNode>,
+    pub(super) real_nodes: &'a BTreeMap<ModuleId, PathBuf>,
     pub(super) imports: &'a mut ModuleGraph,
     pub(super) carried_links: &'a mut BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
     pub(super) visited: &'a mut BTreeSet<PathBuf>,
@@ -149,6 +150,16 @@ pub(super) fn expand_carried_provider_nodes(
             ];
         }
         let provider_id = ModuleId::for_spec(ctx.spec, provider_segments.clone());
+        if let Some(real_path) = ctx.real_nodes.get(&provider_id) {
+            return Err(vec![
+                crate::package_diagnostic_error(format!(
+                    "carried provider `{import_path}` collides with package module `{}`",
+                    real_path.display()
+                ))
+                .with_file(parent_path.display().to_string())
+                .with_arg("issue", "carried_provider_module_collision"),
+            ]);
+        }
         let provider_export_surface =
             carried_provider_export_surface(&provider_analysis.hir, &provider_analysis.interner);
         let bindings: Vec<String> = if import.selective {

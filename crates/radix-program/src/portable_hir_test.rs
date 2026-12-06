@@ -414,6 +414,89 @@ fn portable_hir_package_loads_source_less_standalone_and_checks_integrity() {
 
 #[cfg(all(feature = "hir-fhir", feature = "hir-rust", feature = "mir-clif"))]
 #[test]
+fn portable_hir_carried_provider_rejects_real_node_identity_collision() {
+    use radix_module::codegen::Target;
+    use radix_module::driver::{Session, portable_hir_payload_digest};
+
+    let dir = temp_root("portable-hir-collision");
+    let entry = dir.join("main.fab");
+    fs::write(
+        dir.join("inner.fab"),
+        "@ public\nfn base() → int { return 20 }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("outer.fab"),
+        "import from \"./inner\" inner\n@ public\nfn answer() → int { return inner.base() + 22 }\n",
+    )
+    .unwrap();
+    let source = "import from \"./outer\" outer\nmain { print outer.answer() }\n";
+    fs::write(&entry, source).unwrap();
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let original =
+        radix_module::program::analyze_prepared_program_path(&neutral, &entry, source).unwrap();
+    let payload = radix_hir_fhir::encode_sexp(&radix_module::hir::serialize::from_analyzed(
+        &original, "", "main.fab",
+    ))
+    .unwrap();
+    let digest = portable_hir_payload_digest(&payload);
+    let document = format!("+++ toml\nlocale = \"en\"\n\n+++ sexp hir sha256:{digest}\n{payload}");
+    fs::remove_file(dir.join("outer.fab")).unwrap();
+    fs::remove_file(dir.join("inner.fab")).unwrap();
+    let rust_config = Config::default().with_target(Target::HirRust);
+    // Directory discovery currently refuses source-less entries before expansion,
+    // including when a real sibling has the carried provider's identity.
+    fs::write(&entry, &document).unwrap();
+    fs::write(
+        dir.join("outer.fab"),
+        "@ public\nfn answer() → int { return 99 }\n",
+    )
+    .unwrap();
+    let errors = match analyze_package(&rust_config, &dir, &test_seams()) {
+        Ok(_) => panic!("mixed package must not silently link a sibling"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue() == Some("portable_hir_source_required")),
+        "{errors:?}"
+    );
+    fs::remove_file(dir.join("outer.fab")).unwrap();
+    // Renaming the entry to a carried provider's path must not replace the entry.
+    let outer_entry = dir.join("outer.fab");
+    fs::write(&outer_entry, &document).unwrap();
+    let errors = match analyze_package(&rust_config, &outer_entry, &test_seams()) {
+        Ok(_) => panic!("colliding real entry must be rejected"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue() == Some("carried_provider_module_collision")),
+        "{errors:?}"
+    );
+    fs::remove_file(&outer_entry).unwrap();
+    // The same check applies to a provider nested inside another carried unit.
+    let inner_entry = dir.join("inner.fab");
+    fs::write(&inner_entry, &document).unwrap();
+    let errors = match analyze_package(&rust_config, &inner_entry, &test_seams()) {
+        Ok(_) => panic!("colliding nested provider must be rejected"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue() == Some("carried_provider_module_collision")),
+        "{errors:?}"
+    );
+    fs::remove_file(&inner_entry).unwrap();
+
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust", feature = "mir-clif"))]
+#[test]
 fn portable_hir_package_loads_carried_providers_into_hir_and_mir_without_source() {
     use radix_module::codegen::Target;
     use radix_module::driver::{Session, portable_hir_payload_digest};
