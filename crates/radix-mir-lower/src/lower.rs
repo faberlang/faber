@@ -4244,3 +4244,7 @@ mod assoc_size_test;
 #[cfg(test)]
 #[path = "lower/ref_view_return_pipeline_test.rs"]
 mod ref_view_return_pipeline_test;
+
+#[cfg(test)]
+#[path = "lower/optional_tensor_shape_pipeline_test.rs"]
+mod optional_tensor_shape_pipeline_test;
