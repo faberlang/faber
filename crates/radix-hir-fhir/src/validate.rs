@@ -93,6 +93,12 @@ fn collect_carried_provider_defs(
             &radix_hir::LibraryRegistry::default(),
             &provider.resolver,
         ));
+        registry.extend(provider.radix_lanes.iter().filter_map(|entry| {
+            entry
+                .backward
+                .as_ref()
+                .map(|backward| backward.companion_def_id)
+        }));
         collect_carried_provider_defs(&provider.nested, registry);
     }
 }
@@ -4157,8 +4163,14 @@ pub(crate) fn validate_referential_integrity(
             };
             let provider = provider.as_ref();
             let libraries = radix_hir::LibraryRegistry::default();
-            let def_registry =
+            let mut def_registry =
                 collect_def_registry_for_parts(&provider.hir, &libraries, &provider.resolver);
+            def_registry.extend(
+                provider
+                    .radix_lanes
+                    .iter()
+                    .filter_map(|lane| lane.backward.as_ref().map(|b| b.companion_def_id)),
+            );
             let hir_registry = collect_hir_registry_for_hir(&provider.hir, std::iter::empty());
             let variant_registry = collect_variant_registry(&provider.hir, &provider.resolver);
             let checks = IntegrityChecks {
@@ -4190,6 +4202,14 @@ pub(crate) fn validate_referential_integrity(
             validate_generic_calls(&provider.resolved_generic_calls, &checks)?;
             validate_tensor_edge_policy_ids(&provider.tensor_edge_policies, &checks)?;
             validate_shape_obligation_table(&provider.shape_obligations, &checks)?;
+            for entry in &provider.radix_lanes {
+                checks.check_def(entry.def_id)?;
+                if let Some(backward) = &entry.backward {
+                    checks.check_symbol(backward.companion_name)?;
+                    checks.check_companion_def(backward.companion_def_id)?;
+                }
+            }
+            validate_kernel_eligibility(&provider.hir, &provider.kernel_eligibility, &checks)?;
             validate_nested_providers(&provider.nested)?;
         }
         Ok(())
@@ -4450,7 +4470,7 @@ pub(crate) fn validate_referential_integrity(
     }
 
     crate::callable_discipline::validate(artifact)?;
-    validate_kernel_eligibility(artifact, &checks)?;
+    validate_kernel_eligibility(&artifact.hir, &artifact.kernel_eligibility, &checks)?;
 
     // Only local identities have numeric membership here; qualified names remain
     // wire strings rather than triggering cross-module resolution during validation.
@@ -5263,7 +5283,8 @@ mod tests;
 /// `HirArtifactError::MalformedSnapshot`; definition membership failures propagate
 /// `HirArtifactError::DanglingIndex`. The artifact is never changed.
 fn validate_kernel_eligibility(
-    artifact: &HirArtifact,
+    hir: &radix_hir::HirModule,
+    eligibility: &crate::artifact::KernelEligibilityWire,
     checks: &IntegrityChecks<'_>,
 ) -> Result<(), HirArtifactError> {
     use crate::artifact::{EligibilityReasonWire as R, EligibilityStatusWire as S};
@@ -5274,7 +5295,7 @@ fn validate_kernel_eligibility(
     // Build the complete row map before checking dependencies: serialized order
     // is not a call-graph ordering, and forward edges must remain valid.
     let mut rows = FxHashMap::default();
-    for (id, row) in &artifact.kernel_eligibility.functions {
+    for (id, row) in &eligibility.functions {
         checks.check_def(*id)?;
         if rows.insert(*id, row).is_some() {
             return Err(malformed(format!("duplicate callable DefId({})", id.0)));
@@ -5283,7 +5304,7 @@ fn validate_kernel_eligibility(
     // Required interface signatures are callable identities even without a body.
     // The report must retain their nonproof state rather than treating absence as success.
     let mut required = Vec::new();
-    for item in &artifact.hir.items {
+    for item in &hir.items {
         match &item.kind {
             radix_hir::HirItemKind::Function(_) => required.push(item.def_id),
             radix_hir::HirItemKind::Struct(strukt) => {
@@ -5300,7 +5321,7 @@ fn validate_kernel_eligibility(
             return Err(malformed(format!("missing callable DefId({})", id.0)));
         }
     }
-    for (id, row) in &artifact.kernel_eligibility.functions {
+    for (id, row) in &eligibility.functions {
         if row.status == S::Proven && !row.reasons.is_empty() {
             return Err(malformed(format!(
                 "proven callable DefId({}) has missing proofs",

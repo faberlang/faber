@@ -423,18 +423,20 @@ fn qualify_provider_unit_for_target(
     name: &str,
     qualify_rust_borrow: bool,
 ) -> Result<(), Vec<Diagnostic>> {
-    // Carried `ProviderUnit`s intentionally persist only the reduced provider
-    // arenas (no `radix_lanes`, `kernel_eligibility`, or `graphics_stage_roots`):
-    // - `radix_lanes` starts empty so specialization only records lanes for this pass.
-    // - `kernel_eligibility` is empty (fail-closed: carried providers do not infer
-    //   unproven local kernel helpers; `float_widen` still preserves explicit `is_kernel`
-    //   functions directly).
-    // - `graphics_stage_roots` is computed locally from `config.target_bindings` for
-    //   this pass and not persisted on `ProviderUnit`.
-    // - `praefixum::evaluate` is skipped because carried providers carry already-evaluated
-    //   neutral HIR without source text.
-    let mut radix_lanes = crate::semantic::RadixLaneMetadata::default();
-    let kernel_eligibility = crate::semantic::passes::kernel_eligibility::KernelEligibilityReport::default();
+    let mut lane_diagnostics = Vec::new();
+    let rust_omit = super::collect_lane_policy_diagnostics(
+        &provider.radix_lanes,
+        Some(&provider.hir),
+        config.target,
+        name,
+        &mut lane_diagnostics,
+        None,
+    );
+    if lane_diagnostics.iter().any(Diagnostic::is_error) {
+        return Err(lane_diagnostics);
+    }
+    let mut radix_lanes = provider.radix_lanes.clone();
+    let kernel_eligibility = &provider.kernel_eligibility;
     let mut graphics_stage_roots = handroll::FxHashSet::default();
     qualify_unit_pipeline(
         &mut QualifyUnit {
@@ -444,7 +446,7 @@ fn qualify_provider_unit_for_target(
             interner: &mut provider.interner,
             radix_lanes: &mut radix_lanes,
             shape_obligations: &mut provider.shape_obligations,
-            kernel_eligibility: &kernel_eligibility,
+            kernel_eligibility,
             tensor_edge_policies: &provider.tensor_edge_policies,
             graphics_stage_roots: &mut graphics_stage_roots,
         },
@@ -452,6 +454,28 @@ fn qualify_provider_unit_for_target(
         name,
         "",
     )?;
+    provider.radix_lanes = radix_lanes;
+    if !keeps_authored_form(config.target) {
+        // Site discovery ignores installed literals, including constants retaining an authored
+        // copy, so this also handles providers evaluated earlier for importers.
+        let mut unit = AnalyzedModule::from_carried_provider(
+            provider,
+            crate::runtime_contract::display_tokens::DisplayTokens::latin(),
+        );
+        unit.hir.entry = provider.hir.entry.clone();
+        let result = praefixum::evaluate(&mut unit, name, "", config.defer_imported_praefixum);
+        provider.hir = unit.hir;
+        provider.types = unit.types;
+        provider.interner = unit.interner;
+        provider.shape_obligations = unit.shape_obligations;
+        result?;
+    }
+    if !rust_omit.is_empty() {
+        provider
+            .hir
+            .items
+            .retain(|item| !rust_omit.contains(&item.def_id));
+    }
     if !keeps_authored_form(config.target)
         && qualify_rust_borrow
         && let Err(errors) = crate::semantic::qualify_rust_borrow(&provider.hir, &provider.resolver, &provider.types)

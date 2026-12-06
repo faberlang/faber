@@ -202,6 +202,8 @@ pub(super) fn provider_carriage(v: &ProviderCarriageEntryWire) -> Result<Sexp, H
                     encode_tensor_edge_policies(&unit.tensor_edge_policies)?,
                     encode_shape_obligations(&unit.shape_obligations)?,
                     providers(&unit.nested)?,
+                    radix_lanes(&unit.radix_lanes, &unit_interner)?,
+                    kernel_eligibility(&unit.kernel_eligibility)?,
                 ],
             ))
         }
@@ -214,7 +216,7 @@ pub(super) fn read_provider_carriage(
     let (tag, rest) = index_tag(v)?;
     let expected = match tag {
         "failed" => 1,
-        "unit" => 8,
+        "unit" => 10,
         _ => return Err(invalid("unknown node variant")),
     };
     if rest.len() != expected {
@@ -225,7 +227,7 @@ pub(super) fn read_provider_carriage(
             message: read_text(&rest[0])?,
         },
         "unit" => {
-            let args = children(v, "unit", 8)?;
+            let args = children(v, "unit", 10)?;
             let interner = {
                 let (tag, strings) = index_tag(&args[3])?;
                 if tag != "interner" {
@@ -262,6 +264,8 @@ pub(super) fn read_provider_carriage(
                 resolver,
                 tensor_edge_policies,
                 shape_obligations,
+                radix_lanes: read_radix_lanes(&args[8], &mut live_interner)?,
+                kernel_eligibility: read_kernel_eligibility(&args[9])?,
                 nested,
             }))
         }

@@ -2440,6 +2440,8 @@ fn tensor_edge_policy_facts_survive_fhir_round_trip() {
                 resolver: unit.resolver.clone(),
                 tensor_edge_policies: unit.tensor_edge_policies.clone(),
                 shape_obligations: unit.shape_obligations.clone(),
+                radix_lanes: unit.radix_lanes.clone(),
+                kernel_eligibility: unit.kernel_eligibility.clone(),
                 diagnostics: Vec::new(),
                 nested: crate::driver::ProviderUnitView::default(),
             },

@@ -425,22 +425,7 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
 
     let analysis_stamp = crate::semantic::AnalysisStamp::from_persisted(artifact.analysis_stamp);
 
-    let radix_lanes =
-        crate::semantic::RadixLaneMetadata::from_snapshot(artifact.radix_lanes.into_iter().map(|entry| {
-            let lane = match entry.lane {
-                RadixLaneWire::Air => crate::semantic::RadixLane::Air,
-                RadixLaneWire::Mir => crate::semantic::RadixLane::Mir,
-                RadixLaneWire::HirDirect => crate::semantic::RadixLane::HirDirect,
-            };
-            let backward = entry
-                .backward
-                .map(|backward| crate::semantic::RadixBackward {
-                    companion_name: backward.companion_name,
-                    companion_def_id: backward.companion_def_id,
-                    selected_params: backward.selected_params,
-                });
-            (entry.def_id, lane, backward)
-        }));
+    let radix_lanes = map_radix_lanes(artifact.radix_lanes);
 
     // The kernel requirement wire carries no tier; the tier lives on the HIR
     // annotations, so read it back from them before the HIR moves. This restores authored
@@ -664,6 +649,25 @@ fn map_kernel_requirement_failure(
     }
 }
 
+/// Restore lane requests and backward identities from the wire.
+fn map_radix_lanes(entries: Vec<radix_hir_fhir::RadixLaneEntryWire>) -> crate::semantic::RadixLaneMetadata {
+    crate::semantic::RadixLaneMetadata::from_snapshot(entries.into_iter().map(|entry| {
+        let lane = match entry.lane {
+            RadixLaneWire::Air => crate::semantic::RadixLane::Air,
+            RadixLaneWire::Mir => crate::semantic::RadixLane::Mir,
+            RadixLaneWire::HirDirect => crate::semantic::RadixLane::HirDirect,
+        };
+        let backward = entry
+            .backward
+            .map(|backward| crate::semantic::RadixBackward {
+                companion_name: backward.companion_name,
+                companion_def_id: backward.companion_def_id,
+                selected_params: backward.selected_params,
+            });
+        (entry.def_id, lane, backward)
+    }))
+}
+
 /// Rebuild nested provider analyses in fresh `Arc<Mutex<_>>` containers without source access.
 ///
 /// Failed carriage entries keep their messages rather than becoming missing imports. Unit entries
@@ -691,6 +695,8 @@ fn provider_units_live(
                         interner,
                         tensor_edge_policies,
                         shape_obligations,
+                        radix_lanes,
+                        kernel_eligibility,
                         nested,
                     } = *unit;
                     CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(ProviderUnit {
@@ -700,6 +706,8 @@ fn provider_units_live(
                         resolver: Resolver::from_snapshot(artifact.resolver),
                         tensor_edge_policies,
                         shape_obligations,
+                        radix_lanes: map_radix_lanes(radix_lanes),
+                        kernel_eligibility: map_kernel_eligibility(kernel_eligibility),
                         diagnostics: Vec::new(),
                         nested: provider_units_live(nested),
                     })))

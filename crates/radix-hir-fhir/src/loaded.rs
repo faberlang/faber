@@ -101,6 +101,10 @@ pub struct LoadedProvider {
     pub tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
     /// Rebuilt runtime shape obligations and bounds proofs.
     pub shape_obligations: radix_hir::shape_obligations::ShapeObligationTable,
+    /// Lane metadata in the provider definition namespace.
+    pub radix_lanes: Vec<crate::RadixLaneEntryWire>,
+    /// Semantic helper proofs for the provider.
+    pub kernel_eligibility: crate::KernelEligibilityWire,
     /// Nested carried providers.
     pub nested: BTreeMap<String, LoadedProviderEntry>,
 }
@@ -245,6 +249,8 @@ fn providers(
                         hir,
                         resolver,
                         shape_obligations,
+                        radix_lanes,
+                        kernel_eligibility,
                     } = *artifact;
                     let mut types = rebuild_types(types, authored_wide_int)?;
                     types.resolved_generic_calls = resolved_generic_calls;
@@ -259,6 +265,8 @@ fn providers(
                         interner,
                         tensor_edge_policies,
                         shape_obligations,
+                        radix_lanes,
+                        kernel_eligibility,
                         nested,
                     }))
                 }

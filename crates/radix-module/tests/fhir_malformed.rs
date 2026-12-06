@@ -173,6 +173,8 @@ fn provider(artifact: &HirArtifact) -> ProviderUnitWire {
         resolver: artifact.resolver.clone(),
         tensor_edge_policies: artifact.tensor_edge_policies.clone(),
         shape_obligations: artifact.shape_obligations.clone(),
+        radix_lanes: artifact.radix_lanes.clone(),
+        kernel_eligibility: artifact.kernel_eligibility.clone(),
         nested: BTreeMap::new(),
     }
 }

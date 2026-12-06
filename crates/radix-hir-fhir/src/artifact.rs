@@ -980,8 +980,9 @@ pub struct FunctionProvenanceTableWire {
 /// the pure-static eligibility proof, yield-await and arrow-await presentation marks,
 /// the `MapFields` expression kind, multiple returned-borrow parameter origins,
 /// authored over-128-bit integer provenance in type snapshots, range step facts, and
-/// settled callable discipline and authored wide-integer provenance.
-pub const SCHEMA_VERSION: u32 = 146;
+/// settled callable discipline and authored wide-integer provenance, and carried provider lane
+/// and kernel eligibility facts.
+pub const SCHEMA_VERSION: u32 = 147;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1522,6 +1523,12 @@ pub struct ProviderUnitWire {
 
     /// Provider's policy and shifted-view facts from the same analysis snapshot.
     pub tensor_edge_policies: TensorEdgePolicyTableWire,
+
+    /// Provider lane requests and backward facts.
+    pub radix_lanes: Vec<RadixLaneEntryWire>,
+
+    /// Provider helper proofs from semantic analysis.
+    pub kernel_eligibility: KernelEligibilityWire,
 
     /// Provider's runtime shape guards and proven-index facts from the same snapshot.
     pub shape_obligations: ShapeObligationTableWire,

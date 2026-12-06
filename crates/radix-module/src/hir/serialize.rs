@@ -84,24 +84,7 @@ pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
         types: unit.types.snapshot(),
         authored_wide_int: authored_wide_int_wire(&unit.types),
         resolved_generic_calls: unit.types.resolved_generic_calls.clone(),
-        radix_lanes: unit
-            .radix_lanes
-            .snapshot()
-            .into_iter()
-            .map(|(def_id, lane, backward)| RadixLaneEntryWire {
-                def_id,
-                lane: match lane {
-                    crate::semantic::RadixLane::Air => RadixLaneWire::Air,
-                    crate::semantic::RadixLane::Mir => RadixLaneWire::Mir,
-                    crate::semantic::RadixLane::HirDirect => RadixLaneWire::HirDirect,
-                },
-                backward: backward.map(|backward| RadixBackwardWire {
-                    companion_name: backward.companion_name,
-                    companion_def_id: backward.companion_def_id,
-                    selected_params: backward.selected_params,
-                }),
-            })
-            .collect(),
+        radix_lanes: radix_lanes_wire(&unit.radix_lanes),
         interner: unit.interner.to_string_table(),
         resolver: unit.resolver.to_snapshot(),
         libraries: unit.libraries.clone(),
@@ -643,6 +626,27 @@ fn shape_obligations_wire(
 
 // ── Provider snapshots retain nested import carriage ──────────────────────
 
+/// Snapshot lane requests and backward identities in definition order.
+fn radix_lanes_wire(lanes: &crate::semantic::RadixLaneMetadata) -> Vec<RadixLaneEntryWire> {
+    lanes
+        .snapshot()
+        .into_iter()
+        .map(|(def_id, lane, backward)| RadixLaneEntryWire {
+            def_id,
+            lane: match lane {
+                crate::semantic::RadixLane::Air => RadixLaneWire::Air,
+                crate::semantic::RadixLane::Mir => RadixLaneWire::Mir,
+                crate::semantic::RadixLane::HirDirect => RadixLaneWire::HirDirect,
+            },
+            backward: backward.map(|backward| RadixBackwardWire {
+                companion_name: backward.companion_name,
+                companion_def_id: backward.companion_def_id,
+                selected_params: backward.selected_params,
+            }),
+        })
+        .collect()
+}
+
 /// Copy provider carriage by import-path spelling, recursively retaining nested views.
 ///
 /// The `BTreeMap` preserves path-key order. Failure messages remain explicit failure markers, not
@@ -674,6 +678,8 @@ fn provider_units_wire(
                         resolver: provider.resolver.to_snapshot(),
                         tensor_edge_policies: tensor_edge_policies_wire(&provider.tensor_edge_policies),
                         shape_obligations: shape_obligations_wire(&provider.shape_obligations),
+                        radix_lanes: radix_lanes_wire(&provider.radix_lanes),
+                        kernel_eligibility: kernel_eligibility_wire(&provider.kernel_eligibility),
                         nested: provider_units_wire(&provider.nested),
                     }))
                 }

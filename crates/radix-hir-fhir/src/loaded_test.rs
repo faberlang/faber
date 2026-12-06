@@ -26,11 +26,76 @@ fn loaded_provider_arenas_and_failures_survive_both_codecs() {
         resolver: artifact.resolver.clone(),
         tensor_edge_policies: artifact.tensor_edge_policies.clone(),
         shape_obligations: artifact.shape_obligations.clone(),
+        radix_lanes: vec![crate::RadixLaneEntryWire {
+            def_id: id,
+            lane: crate::RadixLaneWire::Air,
+            backward: None,
+        }],
+        kernel_eligibility: artifact.kernel_eligibility.clone(),
         nested,
     };
-    artifact.provider_units.insert(
+    // Reconstruct the schema-146 provider's positional layout, without the two
+    // new fields, and verify both readers reject it at the version gate.
+    let mut old = artifact.clone();
+    old.schema_version = 146;
+    let current_provider = postcard::to_allocvec(&provider).unwrap();
+    let legacy_provider = postcard::to_allocvec(&(
+        &provider.hir,
+        &provider.types,
+        &provider.authored_wide_int,
+        &provider.resolved_generic_calls,
+        &provider.interner,
+        &provider.resolver,
+        &provider.tensor_edge_policies,
+        &provider.shape_obligations,
+        &provider.nested,
+    ))
+    .unwrap();
+    old.provider_units.insert(
         "provider".to_owned(),
         ProviderCarriageEntryWire::Unit(Box::new(provider)),
+    );
+    let mut legacy_bytes = crate::encode(&old).unwrap();
+    let positions: Vec<_> = legacy_bytes
+        .windows(current_provider.len())
+        .enumerate()
+        .filter_map(|(i, bytes)| (bytes == current_provider).then_some(i))
+        .collect();
+    assert_eq!(positions.len(), 1);
+    let start = positions[0];
+    legacy_bytes.splice(start..start + current_provider.len(), legacy_provider);
+    assert!(matches!(
+        crate::decode(&legacy_bytes),
+        Err(crate::HirArtifactError::UnsupportedSchemaVersion {
+            found: 146,
+            expected: crate::SCHEMA_VERSION
+        })
+    ));
+
+    let text = crate::encode_sexp(&old).unwrap();
+    let mut sexp = crate::sexp::parse_text(&text).unwrap();
+    fn remove_provider_facts(value: &mut handroll::sexp::Sexp) -> usize {
+        use handroll::sexp::Sexp;
+        let Sexp::List(items) = value else { return 0 };
+        if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "unit") {
+            assert_eq!(items.len(), 11);
+            items.truncate(9);
+            return 1;
+        }
+        items.iter_mut().map(remove_provider_facts).sum()
+    }
+    assert_eq!(remove_provider_facts(&mut sexp), 1);
+    assert!(matches!(
+        crate::decode_sexp(&sexp.to_string_compact()),
+        Err(crate::HirArtifactError::UnsupportedSchemaVersion {
+            found: 146,
+            expected: crate::SCHEMA_VERSION
+        })
+    ));
+
+    artifact.provider_units.insert(
+        "provider".to_owned(),
+        old.provider_units.remove("provider").unwrap(),
     );
     let bytes = crate::encode(&artifact).expect("encode");
     let text = crate::encode_sexp(&artifact).expect("encode sexp");
@@ -43,6 +108,12 @@ fn loaded_provider_arenas_and_failures_survive_both_codecs() {
             panic!("provider")
         };
         assert_eq!(provider.interner.resolve(radix_lexer::Symbol(0)), "main");
+        assert_eq!(provider.radix_lanes[0].def_id, id);
+        assert!(matches!(
+            provider.radix_lanes[0].lane,
+            crate::RadixLaneWire::Air
+        ));
+        assert_eq!(provider.kernel_eligibility, artifact.kernel_eligibility);
         assert_eq!(provider.types.snapshot(), provider_types.snapshot());
         assert_eq!(provider.types.first_wide_int(), Some(width));
         assert_eq!(provider.types.first_authored_wide_int(), None);
@@ -64,6 +135,8 @@ fn loaded_rejects_duplicate_provider_symbols() {
         resolver: artifact.resolver.clone(),
         tensor_edge_policies: artifact.tensor_edge_policies.clone(),
         shape_obligations: artifact.shape_obligations.clone(),
+        radix_lanes: artifact.radix_lanes.clone(),
+        kernel_eligibility: artifact.kernel_eligibility.clone(),
         nested: BTreeMap::new(),
     };
     artifact.provider_units.insert(
@@ -83,4 +156,45 @@ fn loaded_section_rejects_trailing_documents_and_wrong_headers() {
     let text = crate::encode_sexp(&artifact).expect("encode");
     assert!(load_sexp(&format!("+++ sexp hir\n{text}\n+++ sexp mir\n(mir)")).is_err());
     assert!(load_sexp(&format!("+++ sexp mir\n{text}")).is_err());
+}
+
+#[test]
+fn loaded_provider_rejects_invalid_lane_and_helper_proofs() {
+    let mut artifact = stub_artifact();
+    let provider = ProviderUnitWire {
+        hir: artifact.hir.clone(),
+        types: artifact.types.clone(),
+        authored_wide_int: artifact.authored_wide_int.clone(),
+        resolved_generic_calls: artifact.resolved_generic_calls.clone(),
+        interner: artifact.interner.clone(),
+        resolver: artifact.resolver.clone(),
+        tensor_edge_policies: artifact.tensor_edge_policies.clone(),
+        shape_obligations: artifact.shape_obligations.clone(),
+        radix_lanes: vec![],
+        kernel_eligibility: artifact.kernel_eligibility.clone(),
+        nested: BTreeMap::new(),
+    };
+    artifact.provider_units.insert(
+        "provider".into(),
+        ProviderCarriageEntryWire::Unit(Box::new(provider)),
+    );
+    let mut invalid = artifact.clone();
+    let ProviderCarriageEntryWire::Unit(provider) =
+        invalid.provider_units.get_mut("provider").unwrap()
+    else {
+        unreachable!()
+    };
+    provider.kernel_eligibility.functions.clear();
+    assert!(load(&crate::encode(&invalid).unwrap()).is_err());
+    let ProviderCarriageEntryWire::Unit(provider) =
+        artifact.provider_units.get_mut("provider").unwrap()
+    else {
+        unreachable!()
+    };
+    provider.radix_lanes.push(crate::RadixLaneEntryWire {
+        def_id: radix_types::DefId(u32::MAX - 1),
+        lane: crate::RadixLaneWire::Air,
+        backward: None,
+    });
+    assert!(load(&crate::encode(&artifact).unwrap()).is_err());
 }

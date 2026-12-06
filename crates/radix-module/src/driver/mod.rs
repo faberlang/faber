@@ -253,6 +253,10 @@ pub struct ProviderUnit {
     pub resolver: Resolver,
     /// Provider dispatch facts retained from this unit's semantic analysis.
     pub tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
+    /// Lane requests retained from semantic analysis.
+    pub radix_lanes: RadixLaneMetadata,
+    /// Helper eligibility from the original analyzed bodies.
+    pub kernel_eligibility: semantic::passes::kernel_eligibility::KernelEligibilityReport,
     /// Runtime tensor shape guards retained from this unit's semantic analysis.
     pub shape_obligations: semantic::ShapeObligationTable,
     /// Warnings and informational diagnostics from the provider's analysis;
@@ -2283,10 +2287,10 @@ impl AnalyzedModule {
             semantic::ResolvedUseIndex::default(),
             semantic::QualifiedIdentityTable::default(),
             semantic::FunctionProvenanceTable::default(),
-            RadixLaneMetadata::default(),
+            provider.radix_lanes.clone(),
             Vec::new(),
             provider.tensor_edge_policies.clone(),
-            semantic::passes::kernel_eligibility::KernelEligibilityReport::default(),
+            provider.kernel_eligibility.clone(),
             #[cfg(feature = "mir-core")]
             GraphicsSourceFacts::default(),
             provider.diagnostics.clone(),
