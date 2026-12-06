@@ -164,3 +164,63 @@ module_path = ["crypto"]
 kind = "function"
 canonical = "hmac"
 surface = "hmac"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "temp_dir"
+surface = "temp_dir"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "temp_dir"
+surface = "temp_dir"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "write_file"
+surface = "write_file"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "write_file"
+surface = "write_file"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_file"
+surface = "read_file"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_file"
+surface = "read_file"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_file_async"
+surface = "read_file_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_file_async"
+surface = "read_file_async"

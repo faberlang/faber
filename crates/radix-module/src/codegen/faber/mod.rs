@@ -199,3 +199,7 @@ impl LeafKeywordSurface for LocaleKeywordBridge<'_> {
 #[cfg(test)]
 #[path = "reemit_fidelity_test.rs"]
 mod reemit_fidelity_test;
+
+#[cfg(test)]
+#[path = "locale_roundtrip_regression_test.rs"]
+mod locale_roundtrip_regression_test;

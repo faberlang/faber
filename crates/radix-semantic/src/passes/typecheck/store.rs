@@ -679,13 +679,15 @@ impl TypeChecker<'_> {
 
     /// Preserve an optional extremum's exact accumulator until the selected value
     /// reaches its concrete integer store. Empty reductions perform no conversion.
+    /// Faber re-emission retains the authored expression for its eventual target.
     fn optional_reduction_store_target(
         &self,
         expr: &HirExpression,
         ty: TypeId,
         slot_ty: TypeId,
     ) -> Option<TypeId> {
-        if !self.config.target.supports_optional_range_extremum_store()
+        if !(self.config.target.supports_optional_range_extremum_store()
+            || self.config.target == radix_target::Target::HirFaber)
             || self.is_infer(slot_ty)
             || !matches!(expr.kind, HirExpressionKind::Reduction {
                 op: radix_hir::HirReductionOp::Min | radix_hir::HirReductionOp::Max,

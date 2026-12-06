@@ -443,6 +443,8 @@ pub(crate) struct ModuleDefIndex {
     flags: FxHashMap<DefId, ModuleDefFlags>,
     /// `(struct def, field name)` of this unit's static (`fixum`) fields.
     pub(crate) static_fields: FxHashSet<(DefId, Symbol)>,
+    /// Local alias definitions and their resolved targets.
+    pub(crate) aliases: FxHashMap<DefId, TypeId>,
     /// Ambiguous local variant `DefId` → union-qualified `Union.VARIANT` spelling.
     pub(crate) qualified_local_variants: FxHashMap<DefId, String>,
 }

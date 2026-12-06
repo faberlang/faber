@@ -649,6 +649,26 @@ impl super::FaberCodegen<'_> {
         self.type_form_to_faber(form, names, surface)
     }
 
+    /// Match a retained local alias against its resolved witness without accepting unrelated heads.
+    fn alias_resolves_to(&self, def_id: DefId, witness: TypeId) -> bool {
+        let Some(mut target) = self.module_defs.aliases.get(&def_id).copied() else {
+            return false;
+        };
+        let mut seen = handroll::FxHashSet::default();
+        loop {
+            if target == witness {
+                return true;
+            }
+            if !seen.insert(target) {
+                return false;
+            }
+            match self.types.get(target) {
+                Type::Alias(_, inner) => target = *inner,
+                _ => return false,
+            }
+        }
+    }
+
     /// Dispatch one authored node without replacing its spelling from the solved witness alone.
     ///
     /// Hole heads stay holes even if their witness has been solved. Named heads preserve paths and
@@ -706,7 +726,7 @@ impl super::FaberCodegen<'_> {
             // A def-carrying witness that resolves elsewhere means the head
             // names an unrelated definition.
             Type::Struct(id) | Type::Enum(id) | Type::Interface(id) | Type::Alias(id, _)
-                if *id != def_id =>
+                if *id != def_id && !self.alias_resolves_to(def_id, form.ty) =>
             {
                 return Err(malformed_type_form(format!(
                     "named type form spells def DefId({}) but its witness resolves DefId({})",

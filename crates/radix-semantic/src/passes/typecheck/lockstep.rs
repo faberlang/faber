@@ -219,9 +219,10 @@ pub(super) fn check_lockstep_expr(
     // still stop at the shortest cursor. The pre-existing implied-range admission
     // is unchanged; the guarded MIR and Rust paths also admit explicit ranges.
     // CLIF, Rust, Swift, TypeScript, Go and Python guard desugared carried range heads.
-    // Other carried heads retain their static proof requirement.
+    // Other carried heads retain their static proof requirement. Faber re-emits
+    // the authored head, leaving its runtime guard to the eventual target.
     let carried_range_target = checker.config.target.guards_carried_range_lockstep()
-        || checker.config.target == Target::MirClif
+        || matches!(checker.config.target, Target::MirClif | Target::HirFaber)
         || checker.config.target.supports_python_range_lockstep();
     let guarded_range_target =
         checker.config.target.guards_range_lockstep() || (carried_head && carried_range_target);

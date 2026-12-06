@@ -249,6 +249,9 @@ impl FaberCodegen<'_> {
                         index.static_fields.insert((item.def_id, field.name));
                     }
                 }
+                HirItemKind::TypeAlias(alias) => {
+                    index.aliases.insert(item.def_id, alias.ty);
+                }
                 HirItemKind::Enum(enm) => {
                     index.mark(item.def_id, ModuleDefFlags::SELF_DEF);
                     for variant in &enm.variants {
