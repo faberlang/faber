@@ -395,6 +395,11 @@ mod evaluation {
         let dead = DeadNodes::of(&authored);
         unit.presentation
             .prune_removed_nodes(&dead.hirs, &dead.defs, &dead.block_ends);
+        // Generic witnesses describe live call sites. Evaluation has already
+        // consumed these calls; their evidence must not outlive their HirIds.
+        unit.types
+            .resolved_generic_calls
+            .retain(|call| !call.call_id.is_some_and(|id| dead.hirs.contains(&id)));
         // Resolved-use facts recorded for the same body name locals that just
         // left the live HIR; a stale record fails `check_def` at FHIR load.
         let uses: Vec<semantic::ResolvedUse> = unit
