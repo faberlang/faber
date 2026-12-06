@@ -5821,3 +5821,47 @@ fn shared_lane_value_corpus_sources_compile_on_mir_clif() {
         assert!(result.success(), "{locale}: {:?}", result.diagnostics);
     }
 }
+
+#[test]
+fn shared_contract_family_corpus_sources_reach_target_gate() {
+    for locale in ["en", "la"] {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/annotation-locale-seal");
+        let path = root.join(format!("{locale}-contract-family-reaches-target-gate/main.fab"));
+        let contents = std::fs::read_to_string(path).unwrap();
+        let source = contents.split_once("+++ faber\n").unwrap().1;
+        #[cfg(feature = "hir-faber")]
+        {
+            let compiler = crate::Compiler::new(
+                crate::Config::default()
+                    .with_target(Target::HirFaber)
+                    .with_locale_pack(installed_pack(locale)),
+            );
+            let result = compiler.compile_str("contract.fab", source);
+            assert!(result.success(), "{locale}: {:?}", result.diagnostics);
+        }
+        let compiler = crate::Compiler::new(
+            crate::Config::default()
+                .with_target(Target::MirClif)
+                .with_locale_pack(installed_pack(locale)),
+        );
+        let result = compiler.compile_str("contract.fab", source);
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|d| d.diagnostic_id == Some(DiagnosticId::ContractTargetMismatch))
+            .unwrap_or_else(|| panic!("{locale}: {:?}", result.diagnostics));
+        assert!(
+            diagnostic
+                .args
+                .iter()
+                .any(|arg| arg.name == "required" && arg.value == "evm")
+        );
+        assert_eq!(
+            result.diagnostics.iter().filter(|d| d.is_error()).count(),
+            1,
+            "{locale}: {:?}",
+            result.diagnostics
+        );
+    }
+}
