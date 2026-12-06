@@ -2095,6 +2095,7 @@ impl<'a> MirLowerer<'a> {
         let body_tables = Arc::new(BodyDeclarationTables {
             structs: struct_fields,
             struct_field_types,
+            nullable_struct_fields: context_maps.validation.nullable_struct_fields.clone(),
             function_params,
             imported_function_params: Arc::clone(&self.options.imported_function_params),
         });
@@ -3416,6 +3417,8 @@ pub(in crate::lower) struct BodyDeclarationTables<'a> {
     /// only here. Aggregate materialization falls back to this map for zero-init of imported
     /// struct-typed values.
     pub(in crate::lower) struct_field_types: FxHashMap<DefId, FxHashMap<radix_lexer::Symbol, MirType>>,
+    /// Sponte fields use nullable storage despite their plain declared field type.
+    pub(in crate::lower) nullable_struct_fields: FxHashMap<DefId, FxHashSet<Symbol>>,
     pub(in crate::lower) function_params: FxHashMap<DefId, Vec<context::CallableParamMeta<'a>>>,
     pub(in crate::lower) imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
 }
@@ -4178,6 +4181,10 @@ mod tensor_lockstep_pipeline_test;
 #[cfg(test)]
 #[path = "lower/range_lockstep_jit_test.rs"]
 mod range_lockstep_jit_test;
+
+#[cfg(test)]
+#[path = "lower/nested_optional_pipeline_test.rs"]
+mod nested_optional_pipeline_test;
 
 #[cfg(test)]
 #[path = "lower/range_lockstep_pipeline_test.rs"]
