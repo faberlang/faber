@@ -1814,6 +1814,31 @@ fn kernel_abi_admits_f64_device_tensor_cells() {
     }
 }
 
+#[test]
+fn kernel_abi_admits_i16_u16_device_tensor_cells() {
+    for (width, layout) in [
+        (NumericWidth::I16, MirScalarLayout::I16),
+        (NumericWidth::U16, MirScalarLayout::U16),
+    ] {
+        let mut types = TypeTable::new();
+        let element = types.sized_numeric(Primitive::Int, width);
+        let shape = types.intern_index(IndexExpr::Literal(5));
+        let tensor = MirType::semantic(types.tensor_with_shape(element, shape));
+        let validation = validation_with_device_tensor_layouts(&types);
+        let signature =
+            MirKernelSignature::storage_buffer_kernel(&scalar_kernel_function(tensor), &validation)
+                .expect("16-bit tensor ABI");
+        let reflection = MirKernelReflection::from_signature("copy", &signature, &validation)
+            .expect("16-bit tensor reflection");
+        assert_eq!(reflection.resources.len(), 2);
+        for resource in &reflection.resources {
+            assert_eq!(resource.element_layout, layout);
+            assert_eq!(resource.element_byte_width, 2);
+            assert_eq!(resource.buffer_byte_len, 10);
+        }
+    }
+}
+
 /// Build a tensor-tensor `TensorAdd` kernel: `out = add(left, right)` with
 /// the given left/right/result tensor types.
 fn tensor_add_kernel(

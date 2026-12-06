@@ -830,10 +830,11 @@ impl<'a> DeviceSafeClassifier<'a> {
     /// Check an already admitted semantic type against the carried physical representation.
     /// `f16`, `bf16`, `f32`, `f64`, `i32`, `u32`, and `bool` scalars pass without a CFG allowance,
     /// as do void and never layouts. `i64`, `u64`, and `d64` additionally require a structurizable
-    /// lane or single-lane form. `i8` and `u8` require lane form with at least one resolved
-    /// struct/record-view parameter. Other scalars remain layout gaps. Register vectors, matrices,
-    /// and device views have separate bounds; atomic values, aggregates, and opaque layouts remain
-    /// explicit gaps. None of these checks asserts native target support.
+    /// lane or single-lane form. `i16` and `u16` require lane form; `i8` and `u8` require
+    /// lane form with at least one resolved struct/record-view parameter. Other scalars remain
+    /// layout gaps. Register vectors, matrices, and device views have separate bounds; atomic
+    /// values, aggregates, and opaque layouts remain explicit gaps. None of these checks asserts
+    /// native target support.
     fn check_device_layout(&mut self, ty: MirType) {
         let layout = match self.layouts().layout_for_type(ty) {
             Ok(layout) => layout,
@@ -862,6 +863,8 @@ impl<'a> DeviceSafeClassifier<'a> {
             // is checked later.
             MirLayoutKind::Scalar(MirScalarLayout::I8 | MirScalarLayout::U8)
                 if self.machine.allows_narrow_i8_u8() => {}
+            MirLayoutKind::Scalar(MirScalarLayout::I16 | MirScalarLayout::U16)
+                if self.machine.allows_lane_form() => {}
             // Name every unhandled scalar, including arbitrary-precision values, rather than
             // guessing an emulated representation.
             MirLayoutKind::Scalar(scalar) => {
@@ -991,13 +994,16 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
-    /// Whether layout resolution identifies an `f16`, `i8`, or `u8` scalar; lookup failure is
-    /// false.
+    /// Whether layout resolution identifies a narrow storage scalar; lookup failure is false.
     fn is_narrow_ty(&self, ty: MirType) -> bool {
         matches!(
             self.layouts().layout_for_type(ty).map(|layout| layout.kind),
             Ok(MirLayoutKind::Scalar(
-                MirScalarLayout::F16 | MirScalarLayout::I8 | MirScalarLayout::U8
+                MirScalarLayout::F16
+                    | MirScalarLayout::I8
+                    | MirScalarLayout::U8
+                    | MirScalarLayout::I16
+                    | MirScalarLayout::U16
             ))
         )
     }
@@ -2091,6 +2097,8 @@ fn is_device_view_scalar_element(scalar: MirScalarLayout) -> bool {
             | MirScalarLayout::F32
             | MirScalarLayout::F64
             | MirScalarLayout::I8
+            | MirScalarLayout::I16
+            | MirScalarLayout::U16
             | MirScalarLayout::I32
             | MirScalarLayout::U32
             | MirScalarLayout::I64
@@ -2106,12 +2114,16 @@ fn is_device_view_vector(vector: crate::MirDeviceVectorLayout) -> bool {
     matches!(vector.width, 2..=4) && (vector.width != 3 || vector.element.size_bits() == 32)
 }
 
-/// Whether a device-view element is a narrow scalar carrier (`f16`, `i8`, `u8`).
+/// Whether a device-view element is a narrow scalar carrier.
 fn is_narrow_view_element(element: MirDeviceViewElement) -> bool {
     matches!(
         element,
         MirDeviceViewElement::Scalar(
-            MirScalarLayout::F16 | MirScalarLayout::I8 | MirScalarLayout::U8
+            MirScalarLayout::F16
+                | MirScalarLayout::I8
+                | MirScalarLayout::U8
+                | MirScalarLayout::I16
+                | MirScalarLayout::U16
         )
     )
 }

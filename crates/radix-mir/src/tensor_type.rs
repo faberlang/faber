@@ -191,6 +191,7 @@ pub fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
 /// capability and must refuse rather than narrow or emulate unsupported `f64`.
 pub fn is_kernel_device_view_element_layout(layout: MirScalarLayout) -> bool {
     is_kernel_element_layout(layout)
+        || matches!(layout, MirScalarLayout::I16 | MirScalarLayout::U16)
 }
 
 /// Whether a semantic type is the unsized `float` default, following aliases.

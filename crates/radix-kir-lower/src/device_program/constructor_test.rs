@@ -5934,5 +5934,8 @@ mod permute_product_test;
 #[path = "constructor_rk_loop_test.rs"]
 mod constructor_rk_loop_test;
 
+#[path = "constructor_i16_test.rs"]
+mod constructor_i16_test;
+
 #[path = "constructor_record_training_test.rs"]
 mod record_training_tests;

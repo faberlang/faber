@@ -1622,3 +1622,6 @@ fn nullable_carry_reference_cases_lower_to_clif() {
         with_lowered_case_allow_empty(source, locale, |_| ());
     }
 }
+
+#[path = "device_i16_pipeline_test.rs"]
+mod device_i16_pipeline_test;

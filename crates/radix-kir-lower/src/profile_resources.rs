@@ -30,6 +30,16 @@ pub fn resource_scalar(types: &TypeTable, ty: TypeId) -> Option<ScalarType> {
         | Type::WitnessRangedInt { width: NumericWidth::U8, .. }
         | Type::SizedNumeric(Primitive::Int, NumericWidth::U8)
         | Type::Bits(radix_types::BitsWidth::B8) => Some(ScalarType::U8),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I16)
+        | Type::ModularWord(NumericWidth::I16)
+        | Type::SaturatingWord(NumericWidth::I16)
+        | Type::RangedInt { width: NumericWidth::I16, .. }
+        | Type::WitnessRangedInt { width: NumericWidth::I16, .. } => Some(ScalarType::I16),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16)
+        | Type::ModularWord(NumericWidth::U16)
+        | Type::SaturatingWord(NumericWidth::U16)
+        | Type::RangedInt { width: NumericWidth::U16, .. }
+        | Type::WitnessRangedInt { width: NumericWidth::U16, .. } => Some(ScalarType::U16),
         Type::ModularWord(NumericWidth::U32)
         | Type::SaturatingWord(NumericWidth::U32)
         | Type::RangedInt { width: NumericWidth::U32, .. }

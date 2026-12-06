@@ -1102,7 +1102,13 @@ pub fn require_kernel_device_view(
         }
         crate::MirDeviceViewElement::PackedInt { .. } => return Ok(()),
     };
-    if !crate::tensor_type::is_kernel_device_view_element_layout(element) {
+    let admitted = match view.element {
+        crate::MirDeviceViewElement::Vector(_) => {
+            crate::tensor_type::is_kernel_element_layout(element)
+        }
+        _ => crate::tensor_type::is_kernel_device_view_element_layout(element),
+    };
+    if !admitted {
         return Err(MirAbiError::with_detail(
             format!("kernel device view element {}", element.spelling()),
             "mir_kernel_device_view_element_unsupported",
@@ -1343,7 +1349,7 @@ pub fn tensor_element_type(ty: MirType, validation: &MirValidationContext<'_>) -
 /// Unsupported kernel scalar layouts and non-byte-sized scalar widths return ABI errors; this
 /// helper does not provide a general scalar layout size or struct/vector cell size.
 pub fn kernel_element_byte_width(layout: MirScalarLayout) -> Result<u16, MirAbiError> {
-    if !crate::tensor_type::is_kernel_element_layout(layout) {
+    if !crate::tensor_type::is_kernel_device_view_element_layout(layout) {
         return Err(MirAbiError::new(format!(
             "kernel scalar layout {}",
             layout.spelling()
