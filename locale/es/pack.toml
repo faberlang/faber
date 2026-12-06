@@ -207,6 +207,7 @@ secus = "sino"
 si = "si"
 signatus = "signado"
 sin = "sino_si"
+ubi = "cuando"
 singula = "cada"
 siste = "detener"
 sit = "sea"
@@ -2024,16 +2025,16 @@ message = "el `{operator}` ASCII no es un operador de comparación; la comparaci
 help = "escribe `{glyph}` para `{operator}` (`≼` y `≽` para las formas no estrictas); `<` y `>` son solo paréntesis angulares genéricos"
 
 [diagnostics.E0382]
-message = "un condicional `✓ ✗` no puede aparecer dentro de otro `✓ ✗`"
+message = "un condicional de valor no puede aparecer dentro de otro condicional de valor"
 help = "mueve las opciones a sentencias `{si}`/`{sin}` o `{discerne}`, o usa una función auxiliar que devuelva cada valor"
 
 [diagnostics.E0383]
 message = "la sintaxis condicional `c ? a : b` fue eliminada"
-help = "escribe `c ✓ a ✗ b` (U+2713, U+2717) para el condicional de valor"
+help = "escribe `{ubi} c {ergo} a {secus} b` para el condicional de valor"
 
 [diagnostics.E0384]
 message = "la sintaxis condicional `c yields a else b` fue eliminada"
-help = "escribe `c ✓ a ✗ b` (U+2713, U+2717) para el condicional de valor"
+help = "escribe `{ubi} c {ergo} a {secus} b` para el condicional de valor"
 
 [diagnostics.E0385]
 message = "el cero tipado de un tipo se escribe `Type` seguido de llaves vacías; la forma de tipo sin llaves fue retirada"
@@ -8357,3 +8358,7 @@ help = "  sugerencia: escribe {test} \"nombre\" {{ {assertion} ... }\n  sugerenc
 [diagnostics.E1863]
 message = "las fuentes de map deben tener los mismos nombres de campo"
 help = "usa fuentes con nombres de campo coincidentes"
+
+[diagnostics.E1864]
+message = "un condicional `{ubi}` dentro de un operando más ajustado debe ir entre paréntesis"
+help = "agrupa todo el condicional: `({ubi} c {ergo} a {secus} b)`"

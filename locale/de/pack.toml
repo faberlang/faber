@@ -207,6 +207,7 @@ secus = "sonst"
 si = "wenn"
 signatus = "vorzeichenbehaftet"
 sin = "sonstwenn"
+ubi = "falls"
 singula = "jedes"
 siste = "stopp"
 sit = "sei"
@@ -2024,16 +2025,16 @@ message = "Das ASCII-Zeichen `{operator}` ist kein Vergleichsoperator; der Vergl
 help = "`{glyph}` statt `{operator}` schreiben (`≼` und `≽` für die nicht-strikten Formen); `<` und `>` sind ausschließlich generische spitze Klammern"
 
 [diagnostics.E0382]
-message = "Ein bedingter Ausdruck mit `✓ ✗` darf nicht innerhalb eines anderen `✓ ✗` stehen"
+message = "Ein bedingter Wertausdruck darf nicht innerhalb eines anderen bedingten Wertausdrucks stehen"
 help = "Die Verzweigungen in `{si}`/`{sin}`- oder `{discerne}`-Anweisungen auslagern oder eine Hilfsfunktion verwenden, die den jeweiligen Wert zurückgibt"
 
 [diagnostics.E0383]
 message = "Die Bedingungssyntax `c ? a : b` wurde entfernt"
-help = "`c ✓ a ✗ b` (U+2713, U+2717) für den bedingten Wertausdruck schreiben"
+help = "`{ubi} c {ergo} a {secus} b` für den bedingten Wertausdruck schreiben"
 
 [diagnostics.E0384]
 message = "Die Bedingungssyntax `c yields a else b` wurde entfernt"
-help = "`c ✓ a ✗ b` (U+2713, U+2717) für den bedingten Wertausdruck schreiben"
+help = "`{ubi} c {ergo} a {secus} b` für den bedingten Wertausdruck schreiben"
 
 [diagnostics.E0385]
 message = "Die typisierte Null eines Typs wird als `Type` gefolgt von leeren geschweiften Klammern geschrieben; die bloße Typform wurde abgeschafft"
@@ -8357,3 +8358,7 @@ help = "  Hinweis: schreibe {test} \"Name\" {{ {assertion} ... }\n  Hinweis: Tes
 [diagnostics.E1863]
 message = "map-Quellen müssen dieselben Feldnamen haben"
 help = "verwende Quellen mit übereinstimmenden Feldnamen"
+
+[diagnostics.E1864]
+message = "Ein `{ubi}`-Konditional in einem engeren Operanden muss in Klammern stehen"
+help = "das gesamte Konditional klammern: `({ubi} c {ergo} a {secus} b)`"

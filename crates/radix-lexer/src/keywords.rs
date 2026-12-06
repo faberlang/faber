@@ -1063,6 +1063,8 @@ pub enum KeywordId {
     Si,
     /// Canonical registry key `sin`.
     Sin,
+    /// Canonical registry key `ubi` for the prefix value conditional.
+    Ubi,
     /// Canonical registry key `perge`.
     Perge,
     /// Canonical registry key `redde`.
@@ -1427,7 +1429,7 @@ pub enum KeywordId {
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 230] = [
+    pub const ALL: [Self; 231] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -1478,6 +1480,7 @@ impl KeywordId {
         Self::Secus,
         Self::Si,
         Self::Sin,
+        Self::Ubi,
         Self::Perge,
         Self::Redde,
         Self::Rumpe,
@@ -1733,6 +1736,7 @@ impl KeywordId {
             Self::Secus => "secus",
             Self::Si => "si",
             Self::Sin => "sin",
+            Self::Ubi => "ubi",
             Self::Perge => "perge",
             Self::Redde => "redde",
             Self::Rumpe => "rumpe",
@@ -2532,6 +2536,15 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         id: KeywordId::Sin,
         text: "sin",
         token_kind: Some(TokenKind::Sin),
+        scope: KeywordScope::Contextual(CONTROL_FLOW),
+        category: KeywordKind::ControlFlow,
+    },
+    KeywordSpec {
+        id: KeywordId::Ubi,
+        text: "ubi",
+        token_kind: Some(TokenKind::Ubi),
+        // Prefix value conditional `ubi c ergo a secus b`; contextual, so a
+        // reader pack may still name a binding or call with the same word.
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },

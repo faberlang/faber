@@ -207,6 +207,7 @@ secus = "sinon"
 si = "si"
 signatus = "signé"
 sin = "sinon_si"
+ubi = "quand"
 singula = "chaque"
 siste = "arrêter"
 sit = "soit"
@@ -2024,16 +2025,16 @@ message = "l'opérateur ASCII `{operator}` n'est pas un opérateur de comparaiso
 help = "écrivez `{glyph}` pour `{operator}` (`≼` et `≽` pour les formes larges) ; `<` et `>` servent uniquement de chevrons génériques"
 
 [diagnostics.E0382]
-message = "une conditionnelle `✓ ✗` ne peut pas apparaître à l'intérieur d'une autre `✓ ✗`"
+message = "une conditionnelle de valeur ne peut pas apparaître à l'intérieur d'une autre conditionnelle de valeur"
 help = "déplacez les choix dans des instructions `{si}`/`{sin}` ou `{discerne}`, ou utilisez une fonction auxiliaire qui renvoie chaque valeur"
 
 [diagnostics.E0383]
 message = "la syntaxe conditionnelle `c ? a : b` a été supprimée"
-help = "écrivez `c ✓ a ✗ b` (U+2713, U+2717) pour la conditionnelle de valeur"
+help = "écrivez `{ubi} c {ergo} a {secus} b` pour la conditionnelle de valeur"
 
 [diagnostics.E0384]
 message = "la syntaxe conditionnelle `c yields a else b` a été supprimée"
-help = "écrivez `c ✓ a ✗ b` (U+2713, U+2717) pour la conditionnelle de valeur"
+help = "écrivez `{ubi} c {ergo} a {secus} b` pour la conditionnelle de valeur"
 
 [diagnostics.E0385]
 message = "le zéro typé d'un type s'écrit `Type` suivi d'accolades vides ; la forme avec type nu a été retirée"
@@ -8357,3 +8358,7 @@ help = "  conseil : écrivez {test} \"nom\" {{ {assertion} ... }\n  conseil : le
 [diagnostics.E1863]
 message = "les sources de map doivent avoir les mêmes noms de champs"
 help = "utilisez des sources aux noms de champs correspondants"
+
+[diagnostics.E1864]
+message = "une conditionnelle `{ubi}` dans un opérande plus serré doit être entre parenthèses"
+help = "grouper toute la conditionnelle : `({ubi} c {ergo} a {secus} b)`"

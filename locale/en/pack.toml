@@ -89,6 +89,7 @@ apud = "at"
 secus = "else"
 si = "if"
 sin = "elif"
+ubi = "when"
 perge = "continue"
 redde = "return"
 rumpe = "break"
@@ -2156,16 +2157,16 @@ message = "the ASCII `{operator}` is not a comparison operator; comparison is sp
 help = "write `{glyph}` for `{operator}` (`≼` and `≽` for the non-strict forms); `<` and `>` are generic angle brackets only"
 
 [diagnostics.E0382]
-message = "a `✓ ✗` conditional cannot appear inside another `✓ ✗`"
+message = "a value conditional cannot appear inside another value conditional"
 help = "move the choices into `{si}`/`{sin}` or `{discerne}` statements, or use a helper function that returns each value"
 
 [diagnostics.E0383]
 message = "`c ? a : b` conditional syntax was removed"
-help = "write `c ✓ a ✗ b` (U+2713, U+2717) for the value conditional"
+help = "write `{ubi} c {ergo} a {secus} b` for the value conditional"
 
 [diagnostics.E0384]
 message = "`c yields a else b` conditional syntax was removed"
-help = "write `c ✓ a ✗ b` (U+2713, U+2717) for the value conditional"
+help = "write `{ubi} c {ergo} a {secus} b` for the value conditional"
 
 [diagnostics.E0385]
 message = "the typed zero of a type is written `Type` followed by empty braces; the bare type form is retired"
@@ -8518,3 +8519,7 @@ help = "  hint: write {test} \"name\" {{ {assertion} ... }\n  hint: test files a
 [diagnostics.E1863]
 message = "map sources must have the same field labels"
 help = "use sources with matching field labels"
+
+[diagnostics.E1864]
+message = "a `{ubi}` conditional inside a tighter operand must be parenthesized"
+help = "group the whole conditional: `({ubi} c {ergo} a {secus} b)`"

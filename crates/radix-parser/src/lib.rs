@@ -108,13 +108,20 @@ impl ParseResult {
 /// profiles or host stacks is not verified here.
 pub const MAX_PARSE_DEPTH: u32 = 32;
 
+/// Cursor position, syntax-ID frontier, and diagnostic lengths saved for local rollback.
+type Checkpoint = (usize, NodeId, usize, usize, usize, usize, usize);
+
+/// Resource accounting kept beside a [`Checkpoint`]: folds charged and the spent budget.
+type ResourceMark = (usize, bool, Option<ParseError>);
+
 /// Maximum charged folds within one outermost expression parse, inclusive.
 ///
 /// Loop-built binary, type-test, and postfix chains can deepen the output tree without
 /// deepening the parser's recursive call stack. Construction and postfix-lookahead sites charge
 /// `charge_fold`; the next charge past this value reports `expression_too_long` and exhausts the
 /// parse budget. Nested expression calls share the root's count, which resets only when no
-/// expression context is open. Speculative rollback does not refund charges.
+/// expression context is open. Bare `restore` does not refund charges; a discarded
+/// `speculate` alternative does.
 ///
 /// This complements [`MAX_PARSE_DEPTH`] to constrain trees later traversed by the syntax walker
 /// (`radix_syntax::MAX_VISIT_DEPTH`); it is not a limit on all tokens or nodes in a file.
@@ -276,9 +283,16 @@ pub struct Parser {
     ///
     /// IDs increase in committed construction order, so a conditional whose ID is at least
     /// the saved counter at the start of another conditional's condition was built inside it.
-    /// The conditional parser uses this to reject nested glyph conditionals. `restore` drops
+    /// The conditional parser uses this to reject nested conditionals. `restore` drops
     /// entries built by a discarded speculative parse.
     conditionals: Vec<(NodeId, Span)>,
+    /// The token position where the `ubi` prefix conditional is refused: the
+    /// leading word of an `si`/`sin` head tried first as a call `ubi(...)`. Only
+    /// that occurrence is barred; a `ubi` inside the call's arguments or in the
+    /// statement's body still starts a conditional. A local speculation owns this
+    /// position and restores it on every exit; it is deliberately outside
+    /// `restore`, which does not roll back context flags.
+    ubi_prefix_barred_at: Option<usize>,
     /// A value binding or parameter named `nihil` has been parsed. The bare
     /// `nihil` retired-null spelling (`PARSE030`) is then an ordinary read of
     /// that binding: keywords are contextual and a binding may shadow them.
@@ -545,6 +559,7 @@ impl Parser {
             budget_exhausted: false,
             budget_diagnostic: None,
             conditionals: Vec::new(),
+            ubi_prefix_barred_at: None,
             null_type_value_bindings: HashSet::new(),
             #[cfg(test)]
             test_deprecation_override: None,
@@ -960,7 +975,7 @@ impl Parser {
     ///
     /// This is not a full state snapshot: interning, resource charges, and context flags are
     /// not saved. A speculative caller must manage any context changes it introduces.
-    fn checkpoint(&self) -> (usize, NodeId, usize, usize, usize, usize, usize) {
+    fn checkpoint(&self) -> Checkpoint {
         (
             self.pos,
             self.next_node_id,
@@ -978,7 +993,7 @@ impl Parser {
     /// Conditional records at or beyond the saved ID are dropped, and the trivia cursor is
     /// resynchronized. Interned strings, budget charges/exhaustion, and other context flags
     /// deliberately remain outside this rollback.
-    fn restore(&mut self, checkpoint: (usize, NodeId, usize, usize, usize, usize, usize)) {
+    fn restore(&mut self, checkpoint: Checkpoint) {
         self.pos = checkpoint.0;
         self.next_node_id = checkpoint.1;
         self.errors.truncate(checkpoint.2);
@@ -989,6 +1004,48 @@ impl Parser {
         self.conditionals.retain(|&(id, _)| id < checkpoint.1);
         // pos may have moved backward; re-sync the non-trivia cursor.
         self.sync_non_trivia_cursor();
+    }
+
+    /// Run `parse` as a speculative alternative and keep its `Some` result.
+    ///
+    /// An `Err` or `None` discards the attempt: the cursor, node IDs, diagnostics,
+    /// and conditional entries roll back through [`restore`](Self::restore), and the
+    /// resource accounting that `restore` leaves alone is put back as it was, so
+    /// discarded work charges no fold and keeps no budget it spent. Context flags the
+    /// attempt changed stay with the caller.
+    fn speculate<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<Option<T>, ParseError>,
+    ) -> Option<T> {
+        let saved = (self.checkpoint(), self.resource_mark());
+        match parse(self) {
+            Ok(Some(value)) => Some(value),
+            Ok(None) | Err(_) => {
+                self.discard(saved);
+                None
+            }
+        }
+    }
+
+    /// Save the resource accounting a discarded speculative parse must not keep: the
+    /// fold charge and the spent-budget state.
+    fn resource_mark(&self) -> ResourceMark {
+        (
+            self.folded_operators,
+            self.budget_exhausted,
+            self.budget_diagnostic.clone(),
+        )
+    }
+
+    /// Roll back a discarded alternative to a [`checkpoint`](Self::checkpoint) taken with
+    /// its [`resource_mark`](Self::resource_mark): cursor, nodes, diagnostics, conditional
+    /// entries, folds refunded, and the budget unspent.
+    fn discard(&mut self, saved: (Checkpoint, ResourceMark)) {
+        self.restore(saved.0);
+        let (folded_operators, budget_exhausted, budget_diagnostic) = saved.1;
+        self.folded_operators = folded_operators;
+        self.budget_exhausted = budget_exhausted;
+        self.budget_diagnostic = budget_diagnostic;
     }
 
     /// Align `non_trivia_cursor` to the first non-trivia index ≽ `pos`.
@@ -1032,7 +1089,8 @@ impl Parser {
     /// failing closed past [`MAX_PARSE_OPERATORS`].
     ///
     /// Charging loop-built shapes keeps them bounded even when parser recursion is shallow.
-    /// The counter includes nested expression contexts and is not refunded by speculation.
+    /// The counter includes nested expression contexts; only a discarded `speculate`
+    /// alternative refunds its charges.
     fn charge_fold(&mut self, span: Span) -> Result<(), ParseError> {
         if self.budget_exhausted {
             return Err(self.spent_budget_error(ParseErrorKind::ExpressionInvalid, span));

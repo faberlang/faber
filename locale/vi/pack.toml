@@ -91,6 +91,7 @@ apud = "tại"
 secus = "khác"
 si = "nếu"
 sin = "nếukhôngthì"
+ubi = "khi"
 perge = "tiếp"
 redde = "trả"
 rumpe = "dừng"
@@ -1842,16 +1843,16 @@ message = "ký tự ASCII `{operator}` không phải là toán tử so sánh; ph
 help = "hãy viết `{glyph}` thay cho `{operator}` (`≼` và `≽` cho dạng không nghiêm ngặt); `<` và `>` chỉ dùng làm dấu ngoặc góc tổng quát"
 
 [diagnostics.E0382]
-message = "biểu thức điều kiện `✓ ✗` không thể nằm lồng bên trong một biểu thức `✓ ✗` khác"
+message = "biểu thức điều kiện trả giá trị không thể nằm lồng bên trong một biểu thức điều kiện trả giá trị khác"
 help = "hãy chuyển các lựa chọn vào câu lệnh `{si}`/`{sin}` hoặc `{discerne}`, hoặc dùng một hàm trợ giúp trả về từng giá trị"
 
 [diagnostics.E0383]
 message = "cú pháp điều kiện `c ? a : b` đã bị loại bỏ"
-help = "hãy viết `c ✓ a ✗ b` (U+2713, U+2717) cho biểu thức điều kiện trả giá trị"
+help = "hãy viết `{ubi} c {ergo} a {secus} b` cho biểu thức điều kiện trả giá trị"
 
 [diagnostics.E0384]
 message = "cú pháp điều kiện `c yields a else b` đã bị loại bỏ"
-help = "hãy viết `c ✓ a ✗ b` (U+2713, U+2717) cho biểu thức điều kiện trả giá trị"
+help = "hãy viết `{ubi} c {ergo} a {secus} b` cho biểu thức điều kiện trả giá trị"
 
 [diagnostics.E0385]
 message = "giá trị không định kiểu của một kiểu được viết là `Type` theo sau bởi cặp ngoặc nhọn rỗng; dạng chỉ viết tên kiểu trần đã bị loại bỏ"
@@ -8392,3 +8393,7 @@ help = "  gợi ý: viết {test} \"tên\" {{ {assertion} ... }\n  gợi ý: cá
 [diagnostics.E1863]
 message = "các nguồn map phải có cùng tên trường"
 help = "dùng các nguồn có tên trường khớp nhau"
+
+[diagnostics.E1864]
+message = "biểu thức điều kiện `{ubi}` bên trong một toán hạng chặt hơn phải được đặt trong ngoặc đơn"
+help = "đặt toàn bộ biểu thức điều kiện trong ngoặc đơn: `({ubi} c {ergo} a {secus} b)`"

@@ -91,6 +91,7 @@ apud = "在"
 secus = "否則"
 si = "若"
 sin = "否則若"
+ubi = "每當"
 perge = "繼續"
 redde = "傳回"
 rumpe = "中斷"
@@ -1842,16 +1843,16 @@ message = "ASCII 的 `{operator}` 並非比較運算子；比較運算應寫為 
 help = "請以 `{glyph}` 取代 `{operator}`（非嚴格形式請用 `≼` 與 `≽`）；`<` 與 `>` 僅作為泛型角括號使用"
 
 [diagnostics.E0382]
-message = "`✓ ✗` 條件運算式不可巢狀出現在另一個 `✓ ✗` 之內"
+message = "值條件運算式不可巢狀出現在另一個值條件運算式之內"
 help = "請將分支移至 `{si}`/`{sin}` 或 `{discerne}` 陳述式中，或改用回傳各值的輔助函式"
 
 [diagnostics.E0383]
 message = "`c ? a : b` 條件語法已移除"
-help = "值條件運算式請改寫為 `c ✓ a ✗ b`（U+2713、U+2717）"
+help = "值條件運算式請改寫為 `{ubi} c {ergo} a {secus} b`"
 
 [diagnostics.E0384]
 message = "`c yields a else b` 條件語法已移除"
-help = "值條件運算式請改寫為 `c ✓ a ✗ b`（U+2713、U+2717）"
+help = "值條件運算式請改寫為 `{ubi} c {ergo} a {secus} b`"
 
 [diagnostics.E0385]
 message = "具型別零值應寫作 `Type` 後接空大括號；單獨寫出型別的形式已停用"
@@ -8392,3 +8393,7 @@ help = "  提示：撰寫 {test} \"名稱\" {{ {assertion} ... }\n  提示：在
 [diagnostics.E1863]
 message = "map 來源必須具有相同的欄位名稱"
 help = "使用欄位名稱相同的來源"
+
+[diagnostics.E1864]
+message = "嵌在更緊密的操作數中的 `{ubi}` 條件運算式必須加括號"
+help = "將整個條件運算式括起來：`({ubi} c {ergo} a {secus} b)`"

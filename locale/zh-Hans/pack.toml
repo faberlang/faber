@@ -91,6 +91,7 @@ apud = "在"
 secus = "否则"
 si = "如果"
 sin = "否则如果"
+ubi = "每当"
 perge = "继续"
 redde = "返回"
 rumpe = "中断"
@@ -1842,16 +1843,16 @@ message = "ASCII 符号 `{operator}` 不是比较运算符；比较运算符应�
 help = "`{operator}` 请写为 `{glyph}`（非严格形式请用 `≼` 和 `≽`）；`<` 和 `>` 仅用作泛型尖括号"
 
 [diagnostics.E0382]
-message = "`✓ ✗` 条件表达式不能嵌套在另一个 `✓ ✗` 中"
+message = "值条件表达式不能嵌套在另一个值条件表达式中"
 help = "请将分支移入 `{si}`/`{sin}` 或 `{discerne}` 语句中，或使用辅助函数分别返回对应值"
 
 [diagnostics.E0383]
 message = "条件语法 `c ? a : b` 已被移除"
-help = "值条件表达式请写为 `c ✓ a ✗ b`（U+2713, U+2717）"
+help = "值条件表达式请写为 `{ubi} c {ergo} a {secus} b`"
 
 [diagnostics.E0384]
 message = "条件语法 `c yields a else b` 已被移除"
-help = "值条件表达式请写为 `c ✓ a ✗ b`（U+2713, U+2717）"
+help = "值条件表达式请写为 `{ubi} c {ergo} a {secus} b`"
 
 [diagnostics.E0385]
 message = "带类型零值的写法为 `Type` 后接空花括号；裸类型形式已弃用"
@@ -8392,3 +8393,7 @@ help = "  提示：编写 {test} \"名称\" {{ {assertion} ... }\n  提示：在
 [diagnostics.E1863]
 message = "map 来源必须具有相同的字段名"
 help = "使用字段名相同的来源"
+
+[diagnostics.E1864]
+message = "嵌在更紧密的操作数中的 `{ubi}` 条件表达式必须加括号"
+help = "将整个条件表达式括起来：`({ubi} c {ergo} a {secus} b)`"

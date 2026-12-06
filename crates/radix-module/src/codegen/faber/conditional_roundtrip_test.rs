@@ -1,8 +1,9 @@
-//! Faber re-emit of the value conditional `c ✓ a ✗ b` (DECISIONS D4.5).
+//! Faber re-emit of the value conditional `ubi c ergo a secus b` (en
+//! `when c then a else b`; DECISIONS D4.5 as superseded by the prefix ruling).
 //!
-//! The emitter writes the one sanctioned spelling in every reader locale and
-//! never a chained (nested) conditional, since the parser rejects nesting
-//! (D4.6) and emitted Faber must re-parse.
+//! Glyph input `c ✓ a ✗ b` re-emits in the prefix form, in the reader locale's
+//! spelling, and never as a chained (nested) conditional, since the parser rejects
+//! nesting (D4.6) and emitted Faber must re-parse.
 
 use crate::codegen::Target;
 use crate::diagnostics::DiagnosticId;
@@ -35,17 +36,44 @@ fn reemit(source: &str, to: &str) -> String {
         .code
 }
 
-const EN: &str = "+++\nlocale = \"en\"\n+++\nfn f(int n) → string {\n    return n ≽ 18 ✓ \"adult\" ✗ \"minor\"\n}\n";
+const LA: &str =
+    "+++\nlocale = \"la\"\n+++\nfunctio f(numerus n) → textus {\n    redde n ≽ 18 ✓ \"adult\" ✗ \"minor\"\n}\n";
+const LA_PREFIX: &str = "+++\nlocale = \"la\"\n+++\nfunctio f(numerus n) → textus {\n    redde ubi n ≽ 18 ergo \"adult\" secus \"minor\"\n}\n";
+const LA_GROUPED: &str =
+    "+++\nlocale = \"la\"\n+++\nfunctio g(bivalens c, fractus k) → fractus {\n    redde (c ✓ 1.0 ✗ 2.0) * k\n}\n";
 
 #[test]
 fn conditional_reemits_check_ballot_in_every_locale() {
-    let la = reemit(EN, "la");
-    assert!(la.contains("n ≽ 18 ✓ \"adult\" ✗ \"minor\""), "{la}");
+    let la = reemit(LA, "la");
+    assert!(la.contains("ubi n ≽ 18 ergo \"adult\" secus \"minor\""), "{la}");
+    assert!(!la.contains("✓"), "{la}");
     assert!(!la.contains("sic"), "{la}");
     let back = reemit(&la, "en");
-    assert!(back.contains("n ≽ 18 ✓ \"adult\" ✗ \"minor\""), "{back}");
+    assert!(back.contains("when n ≽ 18 then \"adult\" else \"minor\""), "{back}");
     assert!(!back.contains("yields"), "{back}");
-    assert_eq!(back, reemit(EN, "en"));
+    assert!(!back.contains("✓"), "{back}");
+    assert_eq!(back, reemit(LA, "en"));
+    // A second format of the emitted Latin text is byte-stable.
+    assert_eq!(la, reemit(&la, "la"));
+}
+
+#[test]
+fn prefix_conditional_reemits_in_prefix_form() {
+    let la = reemit(LA_PREFIX, "la");
+    assert!(la.contains("ubi n ≽ 18 ergo \"adult\" secus \"minor\""), "{la}");
+    let back = reemit(&la, "en");
+    assert!(back.contains("when n ≽ 18 then \"adult\" else \"minor\""), "{back}");
+    assert_eq!(back, reemit(LA_PREFIX, "en"));
+    assert_eq!(la, reemit(&la, "la"));
+}
+
+#[test]
+fn grouped_conditional_keeps_its_parentheses_as_a_binary_operand() {
+    let la = reemit(LA_GROUPED, "la");
+    assert!(la.contains("(ubi c ergo 1.0 secus 2.0) * k"), "{la}");
+    let back = reemit(&la, "en");
+    assert!(back.contains("(when c then 1.0 else 2.0) * k"), "{back}");
+    assert_eq!(la, reemit(&la, "la"));
 }
 
 fn reemit_ids(source: &str) -> Vec<DiagnosticId> {
@@ -69,7 +97,7 @@ fn reemit_ids(source: &str) -> Vec<DiagnosticId> {
 #[test]
 fn en_yields_else_reports_migration_to_check_ballot() {
     let ids = reemit_ids(
-        "+++\nlocale = \"en\"\n+++\nfn f(int n) → string {\n    return n ≽ 18 yields \"adult\" else \"minor\"\n}\n",
+        "+++ toml\nlocale = \"en\"\n+++ faber\nfn f(int n) → string {\n    return n ≽ 18 yields \"adult\" else \"minor\"\n}\n",
     );
     assert!(ids.contains(&DiagnosticId::ConditionalSicRemoved), "{ids:?}");
 }

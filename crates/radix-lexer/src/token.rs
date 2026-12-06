@@ -294,6 +294,8 @@ pub enum TokenKind {
     Si,
     /// Keyword identity `sin` for an else-if branch.
     Sin,
+    /// Keyword identity `ubi` opening a prefix value conditional.
+    Ubi,
     // === Keywords: Transfer ===
     /// Keyword identity `perge` for continuing a loop.
     Perge,

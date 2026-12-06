@@ -137,11 +137,11 @@ fn match_statements_are_blocks_but_value_conditionals_stay_inline() {
         "{formatted}"
     );
     assert!(
-        formatted.contains("}\n\n    let int number ← true ✓ 1 ✗ 2"),
+        formatted.contains("}\n\n    let int number ← when true then 1 else 2"),
         "{formatted}"
     );
     assert!(
-        formatted.contains("let int number ← true ✓ 1 ✗ 2\n    print number"),
+        formatted.contains("let int number ← when true then 1 else 2\n    print number"),
         "{formatted}"
     );
 }

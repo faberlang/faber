@@ -2043,6 +2043,7 @@ define_diagnostic_registry! {
     (ClosureDoWrapperRetired, "E1861", Error),
     (NoTestCasesDiscovered, "E1862", Error),
     (MapFieldsLabelMismatch, "E1863", Error),
+    (ConditionalUngrouped, "E1864", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

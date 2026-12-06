@@ -140,8 +140,35 @@ impl Parser {
     /// Parse the shared condition/body/catch/tail after `si` or `sin` has been consumed.
     ///
     /// Each catch belongs to the immediately preceding branch, not the whole chain.
+    ///
+    /// A head that starts with the contextual `ubi` is ambiguous: `si ubi(c) ergo <stmt>`
+    /// calls a binding named `ubi`, while `si ubi c ergo a secus b { … }` is a value
+    /// conditional. The call-shaped reading is tried first, with the prefix refused at
+    /// that leading word only (a `ubi` among the call's arguments still starts a
+    /// conditional), and wins only when the whole statement, body and tail included,
+    /// parses. Otherwise the speculative state, fold charges included, is discarded and
+    /// the head is parsed as a prefix conditional.
     fn parse_if_tail(&mut self) -> Result<IfStmt, ParseError> {
+        if self.check_keyword_ident(TokenKind::Ubi) {
+            let leading = self.pos;
+            let call_shaped = self.speculate(|parser| {
+                let previous = parser.ubi_prefix_barred_at;
+                parser.ubi_prefix_barred_at = Some(leading);
+                let call_cond = parser.parse_expression_before_block();
+                parser.ubi_prefix_barred_at = previous;
+                let cond = Box::new(call_cond?);
+                Ok(Some(parser.parse_if_tail_after_head(cond)?))
+            });
+            if let Some(call_shaped) = call_shaped {
+                return Ok(call_shaped);
+            }
+        }
         let cond = Box::new(self.parse_expression_before_block()?);
+        self.parse_if_tail_after_head(cond)
+    }
+
+    /// Parse the body, catch, and optional `secus`/`sin` tail after the head condition.
+    fn parse_if_tail_after_head(&mut self, cond: Box<Expr>) -> Result<IfStmt, ParseError> {
         let then = self.parse_then_body()?;
         let catch = self.try_parse_catch_stmt()?;
 

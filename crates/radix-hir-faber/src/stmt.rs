@@ -350,11 +350,14 @@ impl super::FaberCodegen<'_> {
     }
 
     /// Try to write a conditional expression as the value conditional
-    /// `c ✓ a ✗ b`. The glyphs are the same in every reader locale.
+    /// `ubi c ergo a secus b` (en `when c then a else b`), in the reader locale's
+    /// spelling of the three words.
     ///
     /// Returns `false` without writing when either branch lacks a trivia-free bare tail,
     /// the else is absent, or the else continues a conditional chain. On success, writes
-    /// the condition and two values with precedence-aware grouping and no trailing newline.
+    /// the condition at the `aut` tier and both arms as open tails (the `ergo` and `secus`
+    /// words delimit them, so no arm takes grouping from a following operator) with no
+    /// trailing newline. Glyph input re-emits in this prefix form.
     /// The caller must ensure the conditional has no arm handler: this form has no handler slot.
     pub(super) fn write_check_ballot(
         &self,
@@ -370,15 +373,21 @@ impl super::FaberCodegen<'_> {
             return false;
         };
 
-        self.write_expr_prec(cond, 2, names, surface, writer);
-        writer.write(" ✓ ");
-        self.write_expr_prec(then_expr, 2, names, surface, writer);
-        writer.write(" ✗ ");
-        self.write_expr_prec(else_expr, 2, names, surface, writer);
+        writer.write(surface.keyword(TokenKind::Ubi));
+        writer.write(" ");
+        self.write_expr_prec(cond, 1, names, surface, writer);
+        writer.write(" ");
+        writer.write(surface.keyword(TokenKind::Ergo));
+        writer.write(" ");
+        self.write_expr_prec(then_expr, 1, names, surface, writer);
+        writer.write(" ");
+        writer.write(surface.keyword(TokenKind::Secus));
+        writer.write(" ");
+        self.write_expr_prec(else_expr, 1, names, surface, writer);
         true
     }
 
-    /// Return both branch values when a conditional fits `c ✓ a ✗ b`.
+    /// Return both branch values when a conditional fits the value conditional.
     ///
     /// Each branch must be a bare tail expression with no indexed trivia on its immediate
     /// statements, tail owner, or structural end; comment-bearing branches stay braced.

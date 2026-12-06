@@ -1,46 +1,52 @@
 +++ toml
 embed = true
-term = "✓"
-explains = ["✓"]
+term = "ubi"
+explains = ["ubi", "✓"]
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "ternary", "comparison", "equality", "equality_tail", "cast_expr", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt", "functio_decl", "param_list", "parameter", "return_clause", "si_stmt", "secus_clause", "redde_stmt", "unary_expr"]
 category = "branch"
 canonical = true
-summary = "The value conditional: c ✓ a ✗ b, one level only."
-syntax = "<condition> ✓ <then-expr> ✗ <else-expr>"
-aliases = ["✗"]
+summary = "The value conditional: when c then a else b, one level only."
+syntax = "when <condition> then <then-expr> else <else-expr>"
+aliases = ["✓", "✗"]
 related = ["si", "sin", "discerne"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# ✓ ✗ — The value conditional: `c ✓ a ✗ b`, one level only.
+# when/then/else — The value conditional: `when c then a else b`, one level only.
 # =============================================================================
 #
 # What this teaches:
-#   • The value conditional — `c ✓ a ✗ b` yields `a` when `c` holds, else `b`.
-#     The glyphs are U+2713 CHECK MARK and U+2717 BALLOT X, the same in every
-#     locale; there is no word spelling.
+#   • The value conditional — `when c then a else b` (Latin `ubi c ergo a secus b`)
+#     yields `a` when `c` holds, else `b`. `when` is contextual: a call or binding
+#     named `when` stays one. The glyph spelling `c ✓ a ✗ b` (U+2713 CHECK MARK,
+#     U+2717 BALLOT X, the same in every locale) is retained and lowers the same.
 #   • Narrowing — the branches narrow like `if` branches: after `x not is none`
-#     the `✓` branch sees `x` as non-`null`.
-#   • One level only — a `✓ ✗` inside another `✓ ✗` (in the condition or in
-#     either branch) is rejected. More than two outcomes read better as
+#     the `then` branch sees `x` as non-`null`.
+#   • One level only — a conditional inside another (in the condition or in
+#     either branch, in either spelling) is rejected. More than two outcomes read better as
 #     `if`/`elif`/`else`, a `match`, or a small function that `return`s each
 #     case (shown below with early returns).
 #
 # Common mistakes:
 #   • Writing `c ? a : b` or `c yields a else b` — both were removed; the
-#     compiler points to `c ✓ a ✗ b`.
-#   • Using the heavy emoji `✔` / `✘` — the lexer suggests `✓` / `✗`.
-#   • Chaining `c ✓ a ✗ d ✓ b ✗ e` — nesting is rejected; use a function.
+#     compiler points to `when c then a else b`.
+#   • Using the heavy emoji `✔` / `✘` for the glyph spelling — the lexer
+#     suggests `✓` / `✗`.
+#   • Chaining `when c then a else when d then b else e` — nesting is rejected;
+#     use a function.
+#   • `k * when c then p else 1.0` — a conditional inside a tighter operand
+#     needs parentheses: `k * (when c then p else 1.0)`.
 #
 # See also: si, sin, discerne
 # =============================================================================
 
-# ✓ ✗ — value conditional
+# when/then/else — value conditional
 #
 # "fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "ternary", "comparison", "equality", "equality_tail", "cast_expr", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt", "functio_decl", "param_list", "parameter", "return_clause", "si_stmt", "secus_clause", "redde_stmt", "unary_expr":
-#   ternary := or ['✓' expression '✗' ternary]   (one level only)
+#   ternary := 'ubi' aut_expr 'ergo' expression 'secus' ternary
+#             | aut_expr ('✓' expression '✗' aut_expr)?   (one level only)
 #
 # EXPECTED OUTPUT:
 #   ternarius.expected — one-level conditionals and the function alternative.
@@ -60,7 +66,7 @@ main {
     let int aetas ← 25
 
     # One level: two outcomes
-    let string gradusaetatis ← aetas ≽ 18 ✓ "adultus" ✗ "minor"
+    let string gradusaetatis ← when aetas ≽ 18 then "adultus" else "minor"
     # "adultus"
     print gradusaetatis
 
@@ -69,15 +75,15 @@ main {
     print gradus(85)
 
     # In expressions
-    let int maximum ← aetas ≻ 30 ✓ aetas ✗ 30
+    let int maximum ← when aetas ≻ 30 then aetas else 30
     print "maximum: §"(maximum)
 
-    # Narrowing: the ✓ branch sees a non-null string
+    # Narrowing: the then branch sees a non-null string
     mut string ∪ none forsitan ← null ∷ string ∪ none
-    let string solutum ← forsitan not is none ✓ forsitan ✗ "defectum"
+    let string solutum ← when forsitan not is none then forsitan else "defectum"
     # "defectum"
     print solutum
-    let string licentia ← aetas ≽ 21 ✓ "licet bibere" ✗ "bibere non licet"
+    let string licentia ← when aetas ≽ 21 then "licet bibere" else "bibere non licet"
     print licentia
 }
 

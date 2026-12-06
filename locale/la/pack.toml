@@ -89,6 +89,7 @@ apud = "apud"
 secus = "secus"
 si = "si"
 sin = "sin"
+ubi = "ubi"
 perge = "perge"
 redde = "redde"
 rumpe = "rumpe"
@@ -1865,16 +1866,16 @@ message = "operator ASCII `{operator}` non est operator comparationis; comparati
 help = "scribe `{glyph}` pro `{operator}` (`≼` et `≽` pro formis non strictis); `<` et `>` sunt unci angulares generici tantum"
 
 [diagnostics.E0382]
-message = "condicio `✓ ✗` intra aliam `✓ ✗` apparere non potest"
+message = "condicio valoris intra aliam condicionem valoris apparere non potest"
 help = "move electiones in sententias `{si}`/`{sin}` aut `{discerne}`, aut utere functione adiutrice quae quemque valorem reddit"
 
 [diagnostics.E0383]
 message = "syntaxis condicionalis `c ? a : b` remota est"
-help = "scribe `c ✓ a ✗ b` (U+2713, U+2717) pro condicione valoris"
+help = "scribe `{ubi} c {ergo} a {secus} b` pro condicione valoris"
 
 [diagnostics.E0384]
 message = "syntaxis condicionalis `c sic a secus b` remota est"
-help = "scribe `c ✓ a ✗ b` (U+2713, U+2717) pro condicione valoris"
+help = "scribe `{ubi} c {ergo} a {secus} b` pro condicione valoris"
 
 [diagnostics.E0385]
 message = "nihil typi scribitur `Typus` cum uncis vacuis; forma typi nuda retracta est"
@@ -8201,3 +8202,7 @@ help = "  consilium: scribe {test} \"nomen\" {{ {assertion} ... }\n  consilium: 
 [diagnostics.E1863]
 message = "fontes mapae easdem notas camporum habere debent"
 help = "utere fontibus quorum notae camporum congruunt"
+
+[diagnostics.E1864]
+message = "condicio `{ubi}` intra operandum arctiorem uncis includi debet"
+help = "totam conditionem uncis include: `({ubi} c {ergo} a {secus} b)`"

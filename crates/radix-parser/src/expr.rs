@@ -17,8 +17,9 @@
 //!
 //! Precedence is encoded by calls from assignment down to primaries, with loops for
 //! left-associative binary folds and postfix chains. Assignment recurses on its right
-//! operand. The conditional tier recognizes `✓`/`✗` but rejects nested conditionals,
-//! using the parser's conditional-ID side table. Construction forms preserve authored
+//! operand. The conditional tier parses the `ubi … ergo … secus …` prefix and the
+//! retained `✓`/`✗` glyphs but rejects nested conditionals, using the parser's
+//! conditional-ID side table. Construction forms preserve authored
 //! type holes and literal-form markers for later checking rather than inferring types.
 //!
 //! Malformed syntax returns a structured `ParseError`; selected migration cases append
@@ -27,9 +28,10 @@
 //! parsers collect errors and synchronize. Depth and fold budgets fail closed through
 //! the same error channel, and exhaustion stops further descent. Local speculation
 //! restores position, node allocation, recorded errors, and conditional entries, but
-//! does not undo interning or the sticky budget state and fold count. Temporary
-//! expression-context and conversion-postfix settings are restored on error as well
-//! as success. Parsing constructs data only: even input, embed, and build-time forms
+//! does not undo interning; only a discarded `speculate` alternative also puts back
+//! the fold count and budget state. Temporary expression-context and
+//! conversion-postfix settings are restored on error as well as success. Parsing
+//! constructs data only: even input, embed, and build-time forms
 //! here do not read files, perform input, launch tools, or execute the source.
 //!
 //! The crate's `parse` and `parse_with_options` return the optional syntax program,
@@ -47,6 +49,9 @@ use radix_lexer::{KeywordOwner, KeywordScope, Span, Symbol, TokenKind, lookup_ke
 #[allow(clippy::wildcard_imports)]
 use radix_syntax::*;
 use std::collections::HashSet;
+
+#[path = "expr_conditional.rs"]
+mod conditional;
 
 /// Internal method spelling used to carry the source-only `⊺` suffix through syntax.
 ///
@@ -339,105 +344,6 @@ impl Parser {
                 value_marker,
                 recovery,
                 via,
-            }),
-            span,
-        })
-    }
-
-    /// Parse the conditional tier.
-    ///
-    /// Grammar sketch:
-    ///
-    /// ```text
-    ///   ternary := or ['✓' expr '✗' ternary]
-    /// ```
-    ///
-    /// `c ✓ a ✗ b` uses the same glyphs in every locale. A conditional anywhere
-    /// inside another is rejected with `conditional_nested`. The else branch
-    /// still recurses through this tier so a chained `✗ d ✓ …` reaches that
-    /// diagnostic instead of leaving tokens behind. The retired `? :` and
-    /// `sic … secus` spellings get migration diagnostics; `sic` is recognized
-    /// by identifier text rather than by a current keyword identity.
-    fn parse_ternary(&mut self) -> Result<Expr, ParseError> {
-        let start = self.current_span();
-        let first_inner_id = self.next_node_id;
-        let cond = self.parse_or()?;
-
-        if self.eat(&TokenKind::Check) {
-            return self.parse_check_ballot_tail(cond, start, first_inner_id);
-        }
-        if self.check(&TokenKind::Question) {
-            return Err(
-                self.invalid_expression_error(DiagnosticId::ConditionalQuestionColonRemoved)
-            );
-        }
-        if self.at_retired_sic_conditional() {
-            return Err(self.invalid_expression_error(DiagnosticId::ConditionalSicRemoved));
-        }
-
-        Ok(cond)
-    }
-
-    /// Whether the current word is the retired `sic` of `c sic a secus b`.
-    ///
-    /// `sic` is not in the keyword registry, so it is recognized by identifier
-    /// text, in the spelling each reader pack gave it. The shape guard keeps a
-    /// variable that happens to be named `sic` legal: the word must sit on the
-    /// operand's line and be followed by a token that starts a value.
-    fn at_retired_sic_conditional(&self) -> bool {
-        // Retain the former reader spellings for a targeted migration error.
-        const RETIRED_SIC_SPELLINGS: [&str; 8] =
-            ["sic", "yields", "乃", "如此", "thế", "فإذا", "ऐसा", "เช่นนั้น"];
-        let TokenKind::Ident(sym) = self.peek().kind else {
-            return false;
-        };
-        RETIRED_SIC_SPELLINGS.contains(&self.interner.resolve(sym))
-            && !self.raw_newline_before_next_word()
-            && Self::can_start_expression(&self.peek_at(1).kind)
-    }
-
-    /// Finish `cond ✓ then ✗ else` with the cursor immediately after `✓`.
-    ///
-    /// `first_inner_id` is the allocation counter from before parsing `cond`.
-    /// Conditional entries at or above it identify nesting in any branch or the
-    /// condition itself; refusal points to that inner conditional's span. The
-    /// node is recorded only after this check. Kept out of line to reduce the
-    /// stack frame of the recursive conditional tier.
-    #[inline(never)]
-    fn parse_check_ballot_tail(
-        &mut self,
-        cond: Expr,
-        start: Span,
-        first_inner_id: NodeId,
-    ) -> Result<Expr, ParseError> {
-        let then = Box::new(self.parse_expression()?);
-        self.expect_issue(&TokenKind::Ballot, DiagnosticId::ConditionalElseMarker)?;
-        let else_span = self.current_span();
-        let else_ = Box::new(self.nested(
-            ParseErrorKind::ExpressionInvalid,
-            else_span,
-            Self::parse_ternary,
-        )?);
-        if let Some(&(_, inner)) = self
-            .conditionals
-            .iter()
-            .find(|&&(id, _)| id >= first_inner_id)
-        {
-            return Err(ParseError::from_id(
-                DiagnosticId::ConditionalNested,
-                ParseErrorKind::ExpressionInvalid,
-                inner,
-            ));
-        }
-        let span = start.merge(self.previous_span());
-        let id = self.next_id();
-        self.conditionals.push((id, span));
-        Ok(Expr {
-            id,
-            kind: ExprKind::Ternary(TernaryExpr {
-                cond: Box::new(cond),
-                then,
-                else_,
             }),
             span,
         })
@@ -3667,6 +3573,9 @@ impl Parser {
         // reaches the expression parser is refused by name (see
         // `nested_await_refusal`).
         if let Some(error) = self.nested_await_refusal() {
+            return Err(error);
+        }
+        if let Some(error) = self.ungrouped_ubi_conditional_refusal() {
             return Err(error);
         }
         if self.is_keyword_key(radix_lexer::KeywordId::Mapa)
