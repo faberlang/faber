@@ -530,6 +530,12 @@ impl Target {
         self.is_faber_execution_target() || matches!(self, Self::HirFhir)
     }
 
+    /// Whether inferred wide integers retain their full type in target analysis.
+    #[must_use]
+    pub const fn preserves_inferred_wide_int(self) -> bool {
+        matches!(self, Self::HirPython)
+    }
+
     /// Whether inferred host integer results above 128 bits must be refused.
     #[must_use]
     pub const fn limits_inferred_int_to_128(self) -> bool {
