@@ -10,6 +10,9 @@ syntax = "for from <record> at [name] let value { }"
 related = ["apud", "itera", "ratio"]
 locale = "en"
 
+[case.targets.rust]
+diagnostics = ["E1765"]
+
 +++ faber
 main {
     let record<apples: int, pears: int, plums: int> harvest ← record<apples: int, pears: int, plums: int> { apples = 12, pears = 19, plums = 29 }

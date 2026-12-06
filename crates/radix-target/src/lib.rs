@@ -262,6 +262,12 @@ impl Target {
         )
     }
 
+    /// Whether optional range extrema can land their exact payload at an integer store.
+    #[must_use]
+    pub const fn supports_optional_range_extremum_store(self) -> bool {
+        matches!(self, Self::MirClif | Self::HirRust)
+    }
+
     /// Whether this target executes a reduction binder-conversion prelude, or owns
     /// its refusal in its own emitter.
     ///

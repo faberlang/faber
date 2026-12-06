@@ -10,6 +10,9 @@ syntax = "tensor.hypot(tensor) | tensor.atan2(tensor)"
 related = ["tensor", "fractus", "lista"]
 locale = "en"
 
+[case.targets.rust]
+diagnostics = ["E1765"]
+
 +++ faber
 # =============================================================================
 # tensor — hypot and atan2 lifted elementwise over two equal-shape tensors

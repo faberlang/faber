@@ -8,6 +8,9 @@ grammar = ["discerne_stmt", "pattern", "type_pattern"]
 summary = "A tensor family arm selects the single tensor member of a closed set."
 syntax = "case tensor as <binding> { ... }"
 
+[case.targets.rust]
+diagnostics = ["E1765"]
+
 +++ faber
 fn rank_or_value(tensor<f32, [2]> ∪ int value) → int {
     match value {

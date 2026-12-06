@@ -685,7 +685,7 @@ impl TypeChecker<'_> {
         ty: TypeId,
         slot_ty: TypeId,
     ) -> Option<TypeId> {
-        if self.config.target != radix_target::Target::MirClif
+        if !self.config.target.supports_optional_range_extremum_store()
             || self.is_infer(slot_ty)
             || !matches!(expr.kind, HirExpressionKind::Reduction {
                 op: radix_hir::HirReductionOp::Min | radix_hir::HirReductionOp::Max,

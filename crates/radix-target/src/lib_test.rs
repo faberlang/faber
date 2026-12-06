@@ -450,3 +450,14 @@ fn stablehlo_identity_and_feature() {
     assert!(!target.lowers_cli_entry());
     assert!(target.supported_leaves().is_empty());
 }
+
+#[test]
+fn optional_range_extremum_store_is_target_scoped() {
+    for target in Target::ALL {
+        assert_eq!(
+            target.supports_optional_range_extremum_store(),
+            matches!(target, Target::MirClif | Target::HirRust),
+            "{target:?}"
+        );
+    }
+}
