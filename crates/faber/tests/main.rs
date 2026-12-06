@@ -39,6 +39,7 @@ mod emit_fhir_integration_test;
 mod emit_fhir_without_feature_test;
 mod emit_integration_test;
 mod emit_kir_integration_test;
+mod emit_ptx_text_test;
 #[cfg(feature = "mir-wgsl")]
 mod emit_wgsl_bindings_test;
 #[cfg(feature = "mir-wgsl")]

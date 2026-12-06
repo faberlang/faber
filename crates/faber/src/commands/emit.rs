@@ -907,3 +907,143 @@ fn package_analysis_config_with_base(
 pub fn is_faber_emit(target: FaberCliTarget) -> bool {
     target.is_faber()
 }
+
+#[cfg(feature = "run")]
+pub(super) fn cmd_emit_ptx(
+    args: &crate::cli::EmitArgs,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
+) {
+    if args.input.len() > 1 {
+        eprintln!("error: `ptx-text` accepts one input");
+        faber_cli::exit_status::exit_usage();
+    }
+    let original = args
+        .input
+        .first()
+        .filter(|s| !s.is_empty() && s.as_str() != "-")
+        .map(Path::new);
+    if args.routing.package && original.is_none() {
+        eprintln!("error: `emit --package` requires a package path, not stdin");
+        faber_cli::exit_status::exit_usage();
+    }
+    if args.routing.no_package
+        && original.is_some_and(|p| p.is_dir() || p.file_name().is_some_and(|n| n == "faber.toml"))
+    {
+        eprintln!(
+            "error: `emit --no-package` requires a single source file, not a directory or manifest"
+        );
+        faber_cli::exit_status::exit_usage();
+    }
+    if args.routing.no_package || original.is_none() {
+        super::configure_embedded_library_fallback_if_needed(true);
+    }
+    let scratch = tempfile::tempdir().unwrap_or_else(|error| {
+        eprintln!("error: cannot stage source: {error}");
+        faber_cli::exit_status::exit_cant_create();
+    });
+    let stdin_path = scratch.path().join("stdin.fab");
+    let source = match original {
+        Some(path) => path,
+        None => {
+            use std::io::Read;
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .unwrap_or_else(|error| {
+                    eprintln!("error: cannot read stdin: {error}");
+                    faber_cli::exit_status::exit_data_error();
+                });
+            std::fs::write(&stdin_path, text).unwrap_or_else(|error| {
+                eprintln!("error: cannot stage stdin: {error}");
+                faber_cli::exit_status::exit_cant_create();
+            });
+            &stdin_path
+        }
+    };
+    let staged = if args.routing.no_package || original.is_none() {
+        Some(
+            faber_cli::package::stage_no_package_source(source, scratch.path()).unwrap_or_else(
+                |diagnostic| {
+                    faber_cli::postprocess::print_diagnostics(
+                        &[*diagnostic],
+                        args.diagnostics.diagnostic_mode(),
+                        None,
+                    );
+                    faber_cli::exit_status::exit_data_error();
+                },
+            ),
+        )
+    } else {
+        None
+    };
+    let input = staged.as_deref().unwrap_or(source);
+    let command = EmitCommand {
+        input: vec![input.display().to_string()],
+        package: args.routing.package,
+        target: Target::MirStepper,
+        reflection: false,
+        output: None,
+        diagnostic_mode: args.diagnostics.diagnostic_mode(),
+        diagnostics_locale_pack: None,
+        locale: args.source.locale.clone(),
+        diagnostics_locale: args.diagnostics.diagnostics_locale.clone(),
+        output_mode: OutputMode::Application,
+        module_name: None,
+    };
+    let mut config = kir_emit_config(&command, args.library.library_home.as_deref());
+    if let Some(locale) = args.source.locale.as_deref() {
+        match faber_cli::package::locale_pack_for_emit_with_diagnostic(&command.input, Some(locale))
+        {
+            Ok(Some(pack)) => config = config.with_resolved_locale_pack(pack),
+            Ok(None) => {}
+            Err(diagnostic) => report_locale_diagnostic(&diagnostic),
+        }
+    }
+    let diagnostic_pack = match faber_cli::package::locale_pack_for_emit_with_diagnostic(
+        &command.input,
+        args.diagnostics
+            .diagnostics_locale
+            .as_deref()
+            .or(args.source.locale.as_deref()),
+    ) {
+        Ok(pack) => pack,
+        Err(diagnostic) => report_locale_diagnostic(&diagnostic),
+    };
+    let policy = if staged.is_some() {
+        diagnostic_policy.clone()
+    } else {
+        faber_cli::package::resolve_diagnostic_policy(diagnostic_policy, input)
+            .unwrap_or_else(|diagnostic| report_locale_diagnostic(&diagnostic))
+    };
+    let kernel = faber_cli::package::KernelPolicy {
+        device_mode: args.kernel.device_mode.to_compiler(),
+        safe: args.kernel.safe,
+        deterministic: args.kernel.deterministic,
+        providers: args.kernel.providers.map(crate::cli::Providers::choice),
+    };
+    let config = kernel.apply(
+        config.with_diagnostic_policy(policy),
+        if staged.is_some() { None } else { original },
+    );
+    match faber_cli::package::device_kernels::emit_ptx(&config, input) {
+        Ok(text) => match &args.output {
+            Some(path) => faber_cli::postprocess::write_text_artifact(path, &text),
+            None => print!("{text}"),
+        },
+        Err(mut diagnostics) => {
+            if let Some(staged) = staged.as_deref() {
+                faber_cli::package::remap_staged_diagnostic_paths(
+                    &mut diagnostics,
+                    staged,
+                    original.unwrap_or(Path::new("<stdin>")),
+                );
+            }
+            faber_cli::postprocess::print_diagnostics(
+                &diagnostics,
+                args.diagnostics.diagnostic_mode(),
+                diagnostic_pack.as_ref(),
+            );
+            faber_cli::exit_status::exit_for_diagnostics(&diagnostics);
+        }
+    }
+}

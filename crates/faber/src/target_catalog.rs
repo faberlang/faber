@@ -69,6 +69,10 @@ pub enum FaberCliTarget {
     #[value(name = "metal-text", alias = "metal")]
     MirMetal,
 
+    /// NVIDIA PTX source for device kernels (emit only).
+    #[value(name = "ptx-text")]
+    PtxText,
+
     /// Experimental MIR-backed WGSL compute-shader source probe.
     #[value(name = "wgsl-text", alias = "wgsl")]
     MirWgsl,
@@ -193,7 +197,9 @@ impl FaberCliTarget {
             // neutral device-inspection identity admits source analysis and
             // device lowering. Emit dispatch selects the route first and
             // build/check refuse the spelling.
-            FaberCliTarget::Kir | FaberCliTarget::MirDocument => Target::MirStepper,
+            FaberCliTarget::Kir | FaberCliTarget::MirDocument | FaberCliTarget::PtxText => {
+                Target::MirStepper
+            }
         }
     }
 }
@@ -233,6 +239,7 @@ pub fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
                 | FaberCliTarget::Interpreter
                 | FaberCliTarget::HirDocument
                 | FaberCliTarget::Kir
+                | FaberCliTarget::PtxText
                 | FaberCliTarget::MirDocument
         ) {
             // Execution engines are not additional emit products. A plain run can try JIT and

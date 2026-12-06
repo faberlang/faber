@@ -528,6 +528,10 @@ fn reject_emit_only_target(target: Option<crate::cli::FaberCliTarget>) {
         );
         exit_status::exit_usage();
     }
+    if target == Some(crate::cli::FaberCliTarget::PtxText) {
+        eprintln!("error: `ptx-text` is an emit-only target");
+        exit_status::exit_usage();
+    }
     if target.is_some_and(crate::cli::FaberCliTarget::is_kir) {
         eprintln!(
             "error: `kir` emits a KIR document through `faber emit`; it has no build or check artifact"
@@ -796,6 +800,29 @@ fn dispatch(command: Command) {
                 }
                 #[cfg(not(feature = "run"))]
                 exit_runner_feature_unavailable("emit --target mir");
+                return;
+            }
+            if target == crate::cli::FaberCliTarget::PtxText {
+                if args.kir_target.is_some()
+                    || args.format
+                    || args.linter
+                    || args.reflection
+                    || args.threads.is_some()
+                {
+                    eprintln!(
+                        "error: `ptx-text` does not support --kir-target, --format, --linter, --reflection or --threads"
+                    );
+                    exit_status::exit_usage();
+                }
+                #[cfg(feature = "run")]
+                emit::cmd_emit_ptx(&args, &diagnostic_policy);
+                #[cfg(not(feature = "run"))]
+                {
+                    eprintln!(
+                        "error: `ptx-text` requires runner, device-runtime and kir-ptx features"
+                    );
+                    exit_status::exit_unavailable();
+                }
                 return;
             }
             if target.is_kir() {
