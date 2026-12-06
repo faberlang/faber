@@ -456,8 +456,7 @@ fn elementwise_resident_view_snapshot(
     Some((snapshot, view.source))
 }
 
-/// Whether `op` is a recipe whose launch a consumer may own as a bare operation: a matrix product,
-/// transpose, or row operation (softmax, causal softmax, RMS norm, layer norm).
+/// Whether `op` is a recipe whose launch a consumer may own as a bare operation.
 fn is_splittable_recipe(op: radix_mir::MirCollectionOp) -> bool {
     use radix_mir::MirCollectionOp as Op;
     matches!(
@@ -468,9 +467,9 @@ fn is_splittable_recipe(op: radix_mir::MirCollectionOp) -> bool {
             | Op::TensorCausalMaskedSoftmax
             | Op::TensorRmsNorm
             | Op::TensorLayerNorm
-            // The scatter-add recipe owns its whole two-stage program and
-            // writes only its result: a following elementwise statement (the
-            // gather companion's zero ids gradient, for one) is its own group.
+            // The indexed row recipes write only their own result. In a gather companion,
+            // the cotangent fill after the replayed gather must launch separately.
+            | Op::TensorGather
             | Op::TensorScatterAdd
     )
 }
@@ -494,10 +493,9 @@ fn is_plain_move(statement: &MirStatement) -> bool {
     )
 }
 
-/// [`decompose_kernel_function_with_options`], optionally keeping a product, transpose, or row
-/// operation bare.
+/// [`decompose_kernel_function_with_options`], optionally keeping a recipe operation bare.
 ///
-/// With `split_recipes`, a matrix product, transpose, or row operation (see [`is_splittable_recipe`]) owns its
+/// With `split_recipes`, an operation selected by [`is_splittable_recipe`] owns its
 /// group alone with the moves around it: the computation that follows it (a fused epilogue) opens
 /// its own elementwise group, which reads the recipe's result from the buffer the recipe's group
 /// exposes, and the computation of a lineage-free prefix before such an operation closes
@@ -996,15 +994,18 @@ pub fn decompose_kernel_function_split(
                 let row_stages_prefix = is_row_recipe(op)
                     && group_computes_before_row(&current)
                     && !row_keeps_mask_prefix(&current, index);
-                // Scatter-add consumes two materialized buffers and its
-                // isolated recipe cannot execute a computed prefix.
-                let scatter_stages_prefix = split_recipes
-                    && op == radix_mir::MirCollectionOp::TensorScatterAdd
+                // Gather and scatter-add load materialized operands, not a computed prefix.
+                let indexed_rows_stage_prefix = split_recipes
+                    && matches!(
+                        op,
+                        radix_mir::MirCollectionOp::TensorGather
+                            | radix_mir::MirCollectionOp::TensorScatterAdd
+                    )
                     && group_computes(&current);
                 if current_has_recipe
                     || !current_lineage.is_empty()
                     || row_stages_prefix
-                    || scatter_stages_prefix
+                    || indexed_rows_stage_prefix
                     || (crate::indexed::is_indexed_op(op) && group_computes(&current))
                     || (split_recipes
                         && group_computes(&current)

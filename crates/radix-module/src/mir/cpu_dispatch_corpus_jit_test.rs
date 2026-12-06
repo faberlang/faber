@@ -9,10 +9,14 @@ use faber_cli::package::{self, DeviceChoice, HostRunRouting, KernelPolicy, mir::
 use crate::Target;
 use crate::driver::{SectionStream, normalize_section_text, split_frontmatter};
 
+const SCATTER_OUT_OF_RANGE: &str = "device-scatter-add/scatter-add-backward-out-of-range-id-stops-the-program/main.fab";
+
 const CASES: &[&str] = &[
     "kernel-arg-exclusivity/read-only-overlapping-views-stay-legal-1/main.fab",
     "kernel-arg-exclusivity/read-only-overlapping-views-stay-legal-2/main.fab",
     "reduction-thread/rank-two-argmax-tie-returns-the-lowest-row-major-coordinate/main.fab",
+    "device-scatter-add/scatter-add-backward-accumulates-repeated-ids/main.fab",
+    SCATTER_OUT_OF_RANGE,
 ];
 
 #[test]
@@ -59,7 +63,15 @@ fn cpu_dispatch_corpus_cases_run_on_clif_jit() {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(0), "{case}: {stderr}");
+        if *case == SCATTER_OUT_OF_RANGE {
+            assert!(output.status.code().is_some_and(|code| code != 0), "{case}: {stderr}");
+            assert!(
+                stderr.contains("tensor gather id 9 is out of range for table rows 4"),
+                "{case}: {stderr}"
+            );
+        } else {
+            assert_eq!(output.status.code(), Some(0), "{case}: {stderr}");
+        }
         let raw = String::from_utf8(output.stdout).unwrap();
         let (_, stdout) = raw.split_once(OUTPUT_START).expect("the JIT route started");
         let source = std::fs::read_to_string(input).unwrap();
