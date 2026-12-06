@@ -155,8 +155,19 @@ fn slp_refuses_intervening_store_and_control_flow() {
         policy: StorePolicy::Plain,
         align: AlignFact::Element,
     };
+    let alias_store = Stmt::Store {
+        target: Place::Buffer {
+            param: "out".into(),
+            index: Box::new(lit(2)),
+        },
+        value: Expr::f32(42.0),
+        width: AccessWidth::W1,
+        policy: StorePolicy::Plain,
+        align: AlignFact::Element,
+    };
     for barrier in [
         store,
+        alias_store,
         Stmt::If {
             cond: expr::eq(lit(1), lit(1)),
             then_block: vec![Stmt::Return],
@@ -249,4 +260,326 @@ fn slp_accepts_a_proven_aligned_access_without_a_base_fact() {
     let result = vectorize(body.clone(), &facts, &params(AlignFact::Element));
     assert_eq!(wide(&result), vec![AlignFact::Bytes(16)]);
     assert_eq!(run(body, 4), run(result, 4));
+}
+
+#[test]
+fn slp_nested_packed_words_and_interleaved_alu() {
+    use radix_kir::printer::Printer;
+    for scalar in [ScalarType::U32, ScalarType::F32] {
+        let (mut body, facts) = fixture(4);
+        // row*512 + (word*4 + lane), with both terms aligned.
+        body[0] = Stmt::Let {
+            var: VarId(1),
+            value: expr::mul(lit(0), lit(4)),
+        };
+        for i in 0..4 {
+            body[1 + i] = Stmt::Let {
+                var: VarId(10 + i as u32),
+                value: expr::add(
+                    expr::mul(lit(0), lit(512)),
+                    expr::add(var(1), lit(i as i128)),
+                ),
+            };
+        }
+        // A fused operation and bit manipulation between the loads may use an
+        // earlier load, but do not affect the later addresses or memory.
+        body.insert(
+            7,
+            Stmt::Let {
+                var: VarId(200),
+                value: Expr::Arith(
+                    ArithOp::BitAnd,
+                    Box::new(if scalar == ScalarType::U32 {
+                        var(100)
+                    } else {
+                        lit(7)
+                    }),
+                    Box::new(if scalar == ScalarType::U32 {
+                        expr::lit_int(ScalarType::U32, 3)
+                    } else {
+                        lit(3)
+                    }),
+                ),
+            },
+        );
+        body.insert(
+            9,
+            Stmt::Let {
+                var: VarId(201),
+                value: Expr::Fma(
+                    Box::new(if scalar == ScalarType::F32 {
+                        var(100)
+                    } else {
+                        Expr::f32(2.0)
+                    }),
+                    Box::new(Expr::f32(3.0)),
+                    Box::new(Expr::f32(4.0)),
+                ),
+            },
+        );
+        if scalar == ScalarType::F32 {
+            body.insert(
+                10,
+                Stmt::Let {
+                    var: VarId(202),
+                    value: expr::mul(var(100), Expr::f32(2.0)),
+                },
+            );
+        }
+        body.insert(
+            10,
+            Stmt::Let {
+                var: VarId(203),
+                value: Expr::Arith(
+                    ArithOp::Shr,
+                    Box::new(if scalar == ScalarType::U32 {
+                        var(100)
+                    } else {
+                        lit(128)
+                    }),
+                    Box::new(lit(1)),
+                ),
+            },
+        );
+        for stmt in &mut body {
+            if let Stmt::Store {
+                target: Place::Buffer { index, .. },
+                value,
+                ..
+            } = stmt
+            {
+                if **index == lit(0) {
+                    *value = var(if scalar == ScalarType::F32 { 201 } else { 200 });
+                }
+                if **index == lit(1) {
+                    *value = var(if scalar == ScalarType::F32 { 202 } else { 203 });
+                }
+            }
+        }
+        let ps = vec![
+            Param::Buffer {
+                name: "src".into(),
+                elem: ElemType::Value(Type::Scalar(scalar)),
+                access: Access::ReadWrite,
+                align: AlignFact::Bytes(16),
+            },
+            Param::buffer("out", scalar, Access::Write),
+        ];
+        let result = vectorize(body.clone(), &facts, &ps);
+        assert_eq!(wide(&result), vec![AlignFact::Bytes(16)], "{scalar:?}");
+        let mut unproven = ReadFacts::default();
+        for i in 0..3 {
+            unproven.record("src", &var(10 + i), true);
+        }
+        assert!(wide(&vectorize(body.clone(), &unproven, &ps)).is_empty());
+        let mut unaligned = ps.clone();
+        if let Param::Buffer { align, .. } = &mut unaligned[0] {
+            *align = AlignFact::Element;
+        }
+        assert!(wide(&vectorize(body.clone(), &facts, &unaligned)).is_empty());
+        let program = |body, target: &Target| {
+            let kernel = Kernel {
+                signature: ps.clone(),
+                params: ps.clone(),
+                domain: KernelDomain::Cooperative,
+                name: "slp".into(),
+                shared: vec![],
+                private: vec![],
+                body,
+                assumptions: vec![],
+            };
+            let mut builder =
+                radix_kir::build::ProgramBuilder::new("slp", target, KernelTier::Default);
+            builder.stage(kernel, Launch::linear(Size::lit(1), Size::lit(1)));
+            builder.build()
+        };
+        let execute = |body| {
+            let mut src = Buffer::zeroed(scalar, 4);
+            for i in 0..4 {
+                let value = if scalar == ScalarType::F32 {
+                    Value::F32(i as f32 + 0.25)
+                } else {
+                    Value::Int((i * 17) as i128)
+                };
+                src.write(i as i128, &value, StorePolicy::Plain).unwrap();
+            }
+            let mut memory = Memory::new()
+                .with_buffer("src", src)
+                .with_buffer("out", Buffer::zeroed(scalar, 4));
+            radix_kir_oracle::run(&program(body, &Target::metal()), &mut memory).unwrap();
+            memory.buffers["out"].bytes().to_vec()
+        };
+        assert_eq!(execute(body), execute(result.clone()));
+        radix_kir::validate(&program(result.clone(), &Target::metal()), &Target::metal()).unwrap();
+        let printed = radix_kir_msl::kir::MetalPrinter
+            .print(&program(result.clone(), &Target::metal()), &Target::metal())
+            .unwrap();
+        let text = printed.artifact.text().unwrap();
+        let vector = if scalar == ScalarType::U32 {
+            "uint4"
+        } else {
+            "float4"
+        };
+        assert!(
+            text.contains(&format!("device const packed_{vector}*")),
+            "{text}"
+        );
+        let ptx = radix_kir_ptx::PtxPrinter
+            .print(
+                &program(result, &Target::nvptx_sm80()),
+                &Target::nvptx_sm80(),
+            )
+            .unwrap();
+        let text = ptx.artifact.text().unwrap();
+        let vector = if scalar == ScalarType::U32 {
+            "ld.global.v4.u32"
+        } else {
+            "ld.global.v4.f32"
+        };
+        assert!(text.contains(vector), "{text}");
+    }
+}
+
+#[test]
+fn slp_nested_rejects_mixed_arithmetic_and_faulting_alu() {
+    let (mut body, facts) = fixture(4);
+    for i in 0..4 {
+        body[1 + i] = Stmt::Let {
+            var: VarId(10 + i as u32),
+            value: expr::add(
+                expr::mul(lit(0), lit(512)),
+                expr::wrap_add(var(1), lit(i as i128)),
+            ),
+        };
+    }
+    assert!(wide(&vectorize(body, &facts, &params(AlignFact::Bytes(16)))).is_empty());
+    let (mut mixed, facts) = fixture(4);
+    mixed[1] = Stmt::Let {
+        var: VarId(10),
+        value: expr::wrap_add(var(1), lit(0)),
+    };
+    assert!(wide(&vectorize(mixed, &facts, &params(AlignFact::Bytes(16)))).is_empty());
+    let (mut body, facts) = fixture(4);
+    body.insert(
+        7,
+        Stmt::Let {
+            var: VarId(200),
+            value: Expr::Arith(ArithOp::Shr, Box::new(lit(1)), Box::new(lit(-1))),
+        },
+    );
+    assert!(wide(&vectorize(body, &facts, &params(AlignFact::Bytes(16)))).is_empty());
+    let (mut body, facts) = fixture(4);
+    body.insert(
+        0,
+        Stmt::Let {
+            var: VarId(210),
+            value: expr::add(
+                expr::lit_int(ScalarType::U32, u32::MAX as i128),
+                expr::lit_int(ScalarType::U32, 1),
+            ),
+        },
+    );
+    body.insert(
+        8,
+        Stmt::Let {
+            var: VarId(211),
+            value: Expr::Bitcast {
+                value: Box::new(var(210)),
+                to: ScalarType::F32,
+            },
+        },
+    );
+    assert!(wide(&vectorize(body, &facts, &params(AlignFact::Bytes(16)))).is_empty());
+}
+
+#[test]
+fn slp_crosses_only_proven_lookup_reads() {
+    let (mut body, mut facts) = fixture(4);
+    body.insert(
+        0,
+        Stmt::Let {
+            var: VarId(210),
+            value: lit(0),
+        },
+    );
+    body.insert(
+        7,
+        Stmt::Let {
+            var: VarId(211),
+            value: Expr::Load {
+                from: Place::Buffer {
+                    param: "lut".into(),
+                    index: Box::new(var(210)),
+                },
+                width: AccessWidth::W1,
+                align: AlignFact::Element,
+            },
+        },
+    );
+    let mut ps = params(AlignFact::Bytes(16));
+    ps.push(Param::buffer("lut", ScalarType::U8, Access::Read));
+    assert!(wide(&vectorize(body.clone(), &facts, &ps)).is_empty());
+    facts.record("lut", &var(210), true);
+    assert_eq!(
+        wide(&vectorize(body, &facts, &ps)),
+        vec![AlignFact::Bytes(16)]
+    );
+}
+
+#[test]
+fn slp_coalesces_nested_indices_computed_between_reads() {
+    let (mut body, facts) = fixture(4);
+    body.drain(1..5);
+    body[0] = Stmt::Let {
+        var: VarId(1),
+        value: expr::mul(lit(1), lit(4)),
+    };
+    body.insert(
+        1,
+        Stmt::Let {
+            var: VarId(2),
+            value: expr::mul(lit(1), lit(512)),
+        },
+    );
+    for i in 0..4 {
+        let pos = 2 + i * 3;
+        body.insert(
+            pos,
+            Stmt::Let {
+                var: VarId(20 + i as u32),
+                value: expr::add(var(1), lit(i as i128)),
+            },
+        );
+        body.insert(
+            pos + 1,
+            Stmt::Let {
+                var: VarId(10 + i as u32),
+                value: expr::add(var(2), var(20 + i as u32)),
+            },
+        );
+    }
+    let result = vectorize(body.clone(), &facts, &params(AlignFact::Bytes(16)));
+    assert_eq!(wide(&result), vec![AlignFact::Bytes(16)]);
+    assert_eq!(run(body, 520), run(result, 520));
+}
+
+#[test]
+fn slp_does_not_speculate_indices_depending_on_a_load() {
+    let (mut body, facts) = fixture(4);
+    // The third address is not available until the first word is read.
+    body.remove(3);
+    body.insert(
+        6,
+        Stmt::Let {
+            var: VarId(12),
+            value: expr::convert(var(100), ScalarType::I64),
+        },
+    );
+    let mut ps = params(AlignFact::Bytes(16));
+    for param in &mut ps {
+        if let Param::Buffer { elem, .. } = param {
+            *elem = ElemType::Value(Type::Scalar(ScalarType::U32));
+        }
+    }
+    assert!(wide(&vectorize(body, &facts, &ps)).is_empty());
 }
