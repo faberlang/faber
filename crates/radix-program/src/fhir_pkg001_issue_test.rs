@@ -426,3 +426,34 @@ fn fhir_synthesizes_manifest_and_replaces_existing_hir_section() {
         .expect("refreshed HIR");
     assert_eq!(fs::read_to_string(entry).expect("authored source"), source);
 }
+
+#[test]
+fn fhir_bundle_manifest_validates_written_module_tables() {
+    let (root, _) = write_package("manifest-validation");
+    let artifact = build(radix_module::codegen::Target::HirFhir, &root);
+    let text = fs::read_to_string(&artifact.package_path).expect("read index");
+    let mut manifest: super::BundleManifest = toml::from_str(&text).expect("parse index");
+    radix_hir_fhir::validate_bundle_manifest(&manifest).expect("valid written manifest");
+
+    manifest.bundle_schema_version += 1;
+    assert!(matches!(
+        radix_hir_fhir::validate_bundle_manifest(&manifest),
+        Err(radix_hir_fhir::FhirPackageError::UnsupportedPackageSchemaVersion { .. })
+    ));
+    manifest.bundle_schema_version = super::BUNDLE_SCHEMA_VERSION;
+
+    manifest.modules[0].local_links.push(super::LocalLinkWire {
+        binding: "missing".into(),
+        target: "src/missing.fab".into(),
+    });
+    assert!(matches!(
+        radix_hir_fhir::validate_bundle_manifest(&manifest),
+        Err(radix_hir_fhir::FhirPackageError::DanglingModuleRef { .. })
+    ));
+    manifest.modules[0].local_links.clear();
+    manifest.modules[0].is_entry = false;
+    assert!(matches!(
+        radix_hir_fhir::validate_bundle_manifest(&manifest),
+        Err(radix_hir_fhir::FhirPackageError::MissingEntry { .. })
+    ));
+}

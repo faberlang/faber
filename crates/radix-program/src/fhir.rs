@@ -20,55 +20,17 @@ use radix_module::hir::package::{
     FhirPackage, LibraryImportWire, LocalLinkWire, PackageDependencyWire, PackageIdentityWire,
     PackageUnitInput, build_package,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 /// File name of the manifest indexing the bundled `.fab` documents.
 pub const BUNDLE_MANIFEST_FILE: &str = "faber-hir.toml";
-/// Version of the bundle index, independent of the unit HIR schema.
-pub const BUNDLE_SCHEMA_VERSION: u32 = 1;
 /// Dependency record marker when no matching lock coordinate is available.
 const FHIR_PACKAGE_UNLOCKED_LOCK_IDENTITY: &str = "unlocked";
 
-/// Index of a pre-cached source package.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BundleManifest {
-    /// Bundle index schema version.
-    pub bundle_schema_version: u32,
-    /// Package coordinates.
-    pub identity: PackageIdentityWire,
-    /// Package-relative entry path (the source root for entryless libraries).
-    pub entry_path: String,
-    /// Entry frontmatter as TOML text, if present.
-    pub entry_frontmatter: Option<String>,
-    /// Declared dependencies, sorted by name.
-    pub dependencies: Vec<PackageDependencyWire>,
-    /// Bundled modules, sorted by path.
-    pub modules: Vec<BundleModule>,
-}
-
-/// Portable module metadata; the analyzed unit itself is stored in `path`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BundleModule {
-    /// Authored path relative to the package root.
-    pub path: String,
-    /// Logical module namespace segments.
-    pub module_segments: Vec<String>,
-    /// Whether this is the selected entry module.
-    pub is_entry: bool,
-    /// Sorted, deduplicated public exports.
-    pub export_names: Vec<String>,
-    /// Bindings to modules in the bundle, sorted by binding.
-    pub local_links: Vec<LocalLinkWire>,
-    /// Provider-qualified library references, sorted by binding/package/module.
-    pub library_imports: Vec<LibraryImportWire>,
-    /// SHA-256 hex of the original authored file, including frontmatter.
-    pub source_hash: String,
-    /// Version of the embedded unit's portable HIR schema.
-    pub unit_schema_version: u32,
-}
+pub use radix_hir_fhir::{BUNDLE_SCHEMA_VERSION, BundleManifest, BundleModule};
 
 /// Locations returned after all bundle files have been written.
 #[derive(Debug, Clone, PartialEq, Eq)]
