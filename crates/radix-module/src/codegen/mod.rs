@@ -1393,7 +1393,7 @@ fn generate_go_from_analyzed(
     fn go_imported_runtime_size_params(
         analysis: &dyn CodegenAnalysis,
         hir: &HirModule,
-    ) -> handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), Vec<(usize, String)>> {
+    ) -> handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), Vec<(usize, String, bool)>> {
         use crate::hir::HirExpressionKind;
         use crate::hir::HirItemKind;
         use crate::hir::visit::{HirVisitor, walk_program};
@@ -1418,7 +1418,7 @@ fn generate_go_from_analyzed(
         struct Reads<'u> {
             analysis: &'u dyn CodegenAnalysis,
             module_paths: &'u handroll::FxHashMap<crate::hir::DefId, crate::lexer::Symbol>,
-            found: handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), Vec<(usize, String)>>,
+            found: handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), Vec<(usize, String, bool)>>,
         }
         impl Reads<'_> {
             /// Only a resolved module path with an interface function carries
@@ -1470,7 +1470,7 @@ fn generate_go_from_analyzed(
         import_path: crate::lexer::Symbol,
         namespace: crate::lexer::Symbol,
         member: crate::lexer::Symbol,
-    ) -> Option<Vec<(usize, String)>> {
+    ) -> Option<Vec<(usize, String, bool)>> {
         let provider = match analysis.provider(analysis.interner().resolve(import_path))? {
             CodegenProvider::Unit(unit) => unit,
             CodegenProvider::Failed { .. } => return None,
@@ -1490,7 +1490,7 @@ fn generate_go_from_analyzed(
             return (!sizes.is_empty()).then_some(
                 sizes
                     .into_iter()
-                    .map(|(index, name)| (index, provider.interner().resolve(name).to_owned()))
+                    .map(|(index, name, whole)| (index, provider.interner().resolve(name).to_owned(), whole))
                     .collect(),
             );
         }
