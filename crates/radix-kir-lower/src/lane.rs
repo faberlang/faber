@@ -141,8 +141,8 @@ pub(crate) use extents::tensor_rank;
 pub(crate) use proven_index::{term_int_range, term_value_expr, term_value_over, term_word_result};
 pub use single::{lower_single_lane_kernel, lower_single_lane_kernel_with_prelaunch};
 pub use tensor::{
-    LoweredTensorKernel, lower_tensor_kernel, lower_tensor_kernel_with_prelaunch,
-    lower_tensor_kernel_with_provenance,
+    LoweredTensorKernel, lower_spanned_tensor_kernel_with_provenance, lower_tensor_kernel,
+    lower_tensor_kernel_with_prelaunch, lower_tensor_kernel_with_provenance,
 };
 
 pub(crate) use body::RecordParam;

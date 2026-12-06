@@ -1,10 +1,10 @@
 //! Tree walking helpers shared by the analyses.
 
-use crate::ir::{Block, Expr, Stmt};
+use crate::ir::{Expr, Stmt};
 
 /// Call `f` on every statement of `block`, outer statements before the ones
 /// nested in them, in source order.
-pub(crate) fn for_each_stmt<'a>(block: &'a Block, f: &mut dyn FnMut(&'a Stmt)) {
+pub(crate) fn for_each_stmt<'a>(block: &'a [Stmt], f: &mut dyn FnMut(&'a Stmt)) {
     for stmt in block {
         f(stmt);
         match stmt {
@@ -66,7 +66,7 @@ pub fn for_each_expr<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
 }
 
 /// Call `f` on every expression evaluated anywhere in `block`.
-pub(crate) fn for_each_expr_in_block<'a>(block: &'a Block, f: &mut dyn FnMut(&'a Expr)) {
+pub fn for_each_expr_in_block<'a>(block: &'a [Stmt], f: &mut dyn FnMut(&'a Expr)) {
     for_each_stmt(block, &mut |stmt| {
         for expr in exprs_of_stmt(stmt) {
             for_each_expr(expr, f);

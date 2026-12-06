@@ -318,4 +318,4 @@ pub use size::{ExtentBindings, NamedExtents, Size, SizeError, SlotSize};
 pub use target::{Target, TargetId, TargetKind};
 pub use types::{ElemType, Record, ScalarType, Type};
 pub use validate::{ValidationError, ValidationReport, validate};
-pub use walk::for_each_expr;
+pub use walk::{for_each_expr, for_each_expr_in_block};

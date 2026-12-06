@@ -255,6 +255,34 @@ pub fn lower_tensor_kernel_with_provenance(
         tier,
         determinism,
         &mut reduction_tail_partials,
+        false,
+    )?;
+    Ok(LoweredTensorKernel {
+        program,
+        reduction_tail_partials,
+    })
+}
+
+/// Lower an elementwise tensor kernel for partitioned execution when its writes
+/// can be proven lane-local. Other forms keep their ordinary fallback.
+pub fn lower_spanned_tensor_kernel_with_provenance(
+    kernel: &LaneKernel<'_>,
+    prelaunch: Option<&radix_mir::MirFunction>,
+    plan: &CollectionKernelPlan,
+    target: &Target,
+    tier: KernelTier,
+    determinism: Determinism,
+) -> Result<LoweredTensorKernel, LowerError> {
+    let mut reduction_tail_partials = None;
+    let program = lower_tensor_kernel_impl(
+        kernel,
+        prelaunch,
+        plan,
+        target,
+        tier,
+        determinism,
+        &mut reduction_tail_partials,
+        true,
     )?;
     Ok(LoweredTensorKernel {
         program,
@@ -270,8 +298,14 @@ fn lower_tensor_kernel_impl(
     tier: KernelTier,
     determinism: Determinism,
     reduction_tail_partials: &mut Option<u64>,
+    spanned: bool,
 ) -> Result<Program, LowerError> {
     let mut lowering = Lowering::new(kernel, target, plan)?;
+    lowering.spanned = spanned
+        && matches!(plan, CollectionKernelPlan::Elementwise)
+        && !lowering.shift_views.is_empty()
+        && lowering.projection.outs.len() == 1
+        && lowering.class_copy.is_none();
     if let CollectionKernelPlan::AxisReduction(plan) = plan {
         return lowering.axis_reduction(plan, target, tier, determinism);
     }
@@ -368,6 +402,30 @@ fn lower_tensor_kernel_impl(
             || assemble(KernelDomain::Cooperative),
         ));
     }
+    if lowering.spanned {
+        if let Some(program) = split_shift_elementwise(
+            &mut lowering,
+            &body,
+            &launch,
+            &assumptions,
+            target,
+            tier,
+            determinism,
+        ) {
+            return Ok(program);
+        }
+        // Re-lower without window or local addressing if the proof failed.
+        return lower_tensor_kernel_impl(
+            kernel,
+            prelaunch,
+            plan,
+            target,
+            tier,
+            determinism,
+            reduction_tail_partials,
+            false,
+        );
+    }
     let build = |domain: KernelDomain, body: Vec<Stmt>| {
         let stage = Kernel {
             signature: lowering.projection.params.clone(),
@@ -392,6 +450,89 @@ fn lower_tensor_kernel_impl(
     Ok(proven_lane_or_cooperative(target, program, || {
         build(KernelDomain::Cooperative, body)
     }))
+}
+
+/// Split only when the ordinary ownership validator proves the generated stores.
+/// Reads remain whole-buffer gathers until a read-window proof covers them.
+fn split_shift_elementwise(
+    lowering: &mut Lowering<'_>,
+    body: &[Stmt],
+    launch: &Launch,
+    assumptions: &[Expr],
+    target: &Target,
+    tier: KernelTier,
+    determinism: Determinism,
+) -> Option<Program> {
+    if !lowering.explicit.is_empty() {
+        return None;
+    }
+    let out = &lowering.projection.outs[0];
+    let mut reads_output = false;
+    radix_kir::for_each_expr_in_block(body, &mut |e| {
+        if let Expr::Load {
+            from: Place::Buffer { param, .. },
+            ..
+        } = e
+            && *param == out.name
+        {
+            reads_output = true;
+        }
+    });
+    if reads_output {
+        return None;
+    }
+    let bytes = lowering.projection.params.iter().find_map(|p| match p {
+        Param::Buffer {
+            name,
+            elem: ElemType::Value(ty),
+            ..
+        } if *name == out.name => Some(u64::from(ty.size_bytes())),
+        _ => None,
+    })?;
+    let total = match &lowering.domain {
+        ResultDomain::Literal { count, .. } => Size::lit(*count),
+        ResultDomain::Runtime { buffer, rank, .. } => (0..*rank)
+            .map(|axis| Size::extent(buffer, axis))
+            .reduce(Size::times)?,
+    };
+    let lanes = total.clone().div_ceil(Size::lit(u64::from(GROUP)));
+    let mut params = lowering.projection.params.clone();
+    params.push(Param::Constants {
+        name: super::LANE_WINDOW.to_owned(),
+        slots: vec![
+            radix_kir::param::ConstantSlot::Window(super::LANE_WINDOW.to_owned()),
+            radix_kir::param::ConstantSlot::SlabOrigin {
+                buffer: out.name.clone(),
+            },
+        ],
+    });
+    let stage = Kernel {
+        signature: params.clone(),
+        domain: KernelDomain::Lane,
+        name: lowering.kernel.name.to_owned(),
+        params,
+        shared: Vec::new(),
+        private: Vec::new(),
+        body: body.to_vec(),
+        assumptions: assumptions.to_vec(),
+    };
+    let mut builder = radix_kir::build::ProgramBuilder::new(lowering.kernel.name, target, tier);
+    builder.determinism(determinism);
+    builder.stage(stage, launch.clone());
+    builder.span(StageSpan::SplitLanes {
+        range: super::LANE_WINDOW.to_owned(),
+        lanes,
+        owned: vec![radix_kir::program::OwnedWrite {
+            target: radix_kir::program::WriteTarget::Buffer(out.name.clone()),
+            order: radix_kir::UnitOrder::Ascending,
+            bytes_per_unit: Size::lit(bytes.checked_mul(u64::from(GROUP))?),
+            total_bytes: total.times(Size::lit(bytes)),
+        }],
+        reads: Vec::new(),
+    });
+    let program = builder.build();
+    radix_kir::validate(&program, target).ok()?;
+    Some(program)
 }
 
 /// A lane program the validator cannot prove store ownership for runs
@@ -742,6 +883,7 @@ impl<E> ElementwiseGroup<E> {
 #[derive(Clone)]
 struct Lowering<'a> {
     kernel: &'a LaneKernel<'a>,
+    spanned: bool,
     class_copy: Option<(MirLocalId, Symbol)>,
     /// Whether the target is the CPU: a workgroup is one lane, so a reduction's folds are
     /// serial (in the same defined order) and its partials are lanes of their own.
@@ -1054,6 +1196,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<Self, LowerError> {
         let mut this = Self {
             kernel,
+            spanned: false,
             class_copy: matches!(plan, CollectionKernelPlan::Elementwise)
                 .then(|| pointwise_class_copy(kernel.function))
                 .flatten(),
@@ -1444,6 +1587,9 @@ impl<'a> Lowering<'a> {
     fn elementwise_grouped(&mut self) -> Result<(Vec<Stmt>, Launch, bool), LowerError> {
         self.domain_of_results()?;
         let single = self.domain.literal_count() == Some(1);
+        if self.domain.literal_count().is_some_and(|count| count <= 1) {
+            self.spanned = false;
+        }
         // A full group of four elements per lane; the last group of a count
         // that is not a multiple of four runs a scalar remainder.
         let literal = self.domain.literal_count();
@@ -1487,7 +1633,28 @@ impl<'a> Lowering<'a> {
             body.extend(prologue);
             return Ok((body, launch, false));
         }
-        let position = self.bind(Self::lane_position());
+        let position = if self.spanned {
+            // A group holds four cells, so even the padded invocation after
+            // the largest u32-sized result is below u32::MAX.
+            let window = expr::range_of(super::LANE_WINDOW);
+            let first = expr::extract(window.clone(), 0);
+            let end = expr::extract(window, 1);
+            let position = self.bind(expr::add(
+                expr::add(
+                    expr::mul(expr::group_x(), expr::group_size_x()),
+                    expr::thread_x(),
+                ),
+                first,
+            ));
+            self.state.stmts.push(Stmt::If {
+                cond: expr::ge(position.clone(), end),
+                then_block: vec![Stmt::Return],
+                else_block: Vec::new(),
+            });
+            position
+        } else {
+            self.bind(Self::lane_position())
+        };
         let past = match &self.domain {
             ResultDomain::Literal { count, .. } => expr::lit_u32(
                 // target: a launch grid is indexed by 32-bit lanes
@@ -1813,7 +1980,11 @@ impl<'a> Lowering<'a> {
             // A full-shape result stores at the lane's position; an axis
             // reduction's computed reduced-shape result at the position's
             // projection (every position of a cell holds the same value).
-            let position = self.axis_store_index(cells)?;
+            let mut position = self.axis_store_index(cells)?;
+            if self.spanned {
+                let origin = expr::extract(expr::slab_origin_of(&name), 0);
+                position = Expr::arith(ArithOp::WrapSub, position, origin);
+            }
             let store = Stmt::Store {
                 target: Place::Buffer {
                     param: name,
