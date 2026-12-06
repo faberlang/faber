@@ -1,6 +1,6 @@
 use crate::codegen::Target;
-use crate::driver::{Config, Session};
-use crate::mir::{BufferHost, RunSourceError, run_source};
+use crate::diagnostics::DiagnosticId;
+use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
 fn session() -> Session {
     Session::new(Config::default().with_target(Target::HirTypeScript))
@@ -16,11 +16,14 @@ main {
     let tf32[2, 3] tensor ← flat ↦ tf32[2, 3]
 }
 "#;
-    let mut host = BufferHost::default();
-    let error = run_source(&session(), "conversion-element-mismatch.fab", source, &mut host)
-        .expect_err("integer list cannot convert to float tensor");
-    let RunSourceError::Frontend(errors) = error else {
-        panic!("expected check failure: {error:?}")
+    let Err(errors) = analyze_source(&session(), "conversion-element-mismatch.fab", source, AnalyzeRequest::default())
+    else {
+        panic!("integer list cannot convert to float tensor");
     };
-    assert!(format!("{errors:?}").contains("lista_to_tensor_element_mismatch"), "{errors:?}");
+    assert!(
+        errors
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::ListToTensorElementMismatch)),
+        "{errors:?}"
+    );
 }

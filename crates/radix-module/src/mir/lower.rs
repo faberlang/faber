@@ -105,7 +105,7 @@ mod map_size_guard_tests;
 #[cfg(test)]
 #[path = "lower/octeti_itera_test.rs"]
 mod octeti_itera_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "lower/octeti_tensor_run_test.rs"]
 mod octeti_tensor_run_tests;
 #[cfg(test)]
@@ -117,7 +117,7 @@ mod own_textus_tests;
 #[cfg(test)]
 #[path = "lower/runtime_shape_test.rs"]
 mod runtime_shape_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "lower/slot_pin_run_test.rs"]
 mod slot_pin_run_tests;
 #[cfg(test)]

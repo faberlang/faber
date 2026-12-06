@@ -41,6 +41,6 @@ mod potentia_emit_tests;
 #[path = "registry_test.rs"]
 mod registry_tests;
 
-#[cfg(all(test, feature = "mir-core"))]
+#[cfg(all(test, feature = "mir-core", feature = "interpreter"))]
 #[path = "text_find_execution_test.rs"]
 mod text_find_execution_test;

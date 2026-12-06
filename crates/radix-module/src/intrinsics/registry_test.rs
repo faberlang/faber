@@ -557,6 +557,7 @@ incipit {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn decimal_sqrt_end_to_end_interpreter_matches_clif_jit_and_rejects_non_d64() {
     use crate::mir::lower_analyzed_unit;

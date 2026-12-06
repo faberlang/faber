@@ -19,13 +19,17 @@
 use crate::codegen::Target;
 use crate::diagnostics::DiagnosticArg;
 use crate::driver::{Config, Session};
+#[cfg(feature = "interpreter")]
 use crate::mir::{BufferHost, RunSourceError, run_source};
 
 /// Rows and classes of the pinned `[4, 3]` fixture.
+#[cfg(feature = "interpreter")]
 const ROWS: usize = 4;
+#[cfg(feature = "interpreter")]
 const COLS: usize = 3;
 
 /// Distinct, signed logits of the pinned fixture.
+#[cfg(feature = "interpreter")]
 const LOGITS: [f64; ROWS * COLS] = [
     0.5, -1.2, 2.0, // row 0
     1.5, 0.2, -0.7, // row 1
@@ -34,6 +38,7 @@ const LOGITS: [f64; ROWS * COLS] = [
 ];
 
 /// Dense (non-one-hot) targets; every row sums to one.
+#[cfg(feature = "interpreter")]
 const TARGETS: [f64; ROWS * COLS] = [
     0.5, 0.3, 0.2, // row 0
     0.2, 0.5, 0.3, // row 1
@@ -43,6 +48,7 @@ const TARGETS: [f64; ROWS * COLS] = [
 
 /// The objective of the need, verbatim: a cross-entropy scaled by a value
 /// computed from the row-count size parameter and a scalar argument.
+#[cfg(feature = "interpreter")]
 const SCALED_OBJECTIVE_SOURCE: &str = r#"
 @ radix lane "air"
 @ radix backward "cross_entropy_masked_dense_backward"
@@ -77,6 +83,7 @@ main {
 /// The scalar-argument-only neighbour: the same loss divided by the scalar
 /// argument alone, so the result binding is the `Div` itself with no size
 /// read at all.
+#[cfg(feature = "interpreter")]
 const PARAM_SCALED_OBJECTIVE_SOURCE: &str = r#"
 @ radix lane "air"
 @ radix backward "cross_entropy_masked_dense_backward"
@@ -133,6 +140,7 @@ main {
 /// The objective forward as the runner computes it: the mean over rows of
 /// `-Σ t·log_softmax(logits)`, scaled by
 /// `rows / valid_count`. f64 throughout, independent of the compiler.
+#[cfg(feature = "interpreter")]
 fn oracle_loss(logits: &[f64], targets: &[f64], valid_count: f64) -> f64 {
     let mut total = 0.0_f64;
     for row in 0..ROWS {
@@ -153,6 +161,7 @@ fn oracle_loss(logits: &[f64], targets: &[f64], valid_count: f64) -> f64 {
 }
 
 /// Central finite differences of [`oracle_loss`] over every logit.
+#[cfg(feature = "interpreter")]
 fn oracle_gradient(valid_count: f64) -> Vec<f64> {
     let h = 1e-3_f64;
     let mut gradient = Vec::with_capacity(LOGITS.len());
@@ -169,6 +178,7 @@ fn oracle_gradient(valid_count: f64) -> Vec<f64> {
 
 /// Run one source through the full frontend, backward-bundle application and
 /// MIR runner, returning every printed line parsed as f64.
+#[cfg(feature = "interpreter")]
 fn run_and_parse(name: &str, source: &str) -> Vec<f64> {
     let session = Session::new(Config::default().with_target(Target::MirStepper));
     let mut host = BufferHost::default();
@@ -194,6 +204,7 @@ fn run_and_parse(name: &str, source: &str) -> Vec<f64> {
 /// gradient-row form). The runner computes in f64 and rounds once at the
 /// f32 store; the oracle's finite-difference truncation at h = 1e-3 is
 /// below 1e-6 for these O(1) values.
+#[cfg(feature = "interpreter")]
 fn check_close(name: &str, observed: &[f64], expected: &[f64]) {
     const ATOL: f64 = 1e-4;
     const RTOL: f64 = 1e-4;
@@ -212,6 +223,7 @@ fn check_close(name: &str, observed: &[f64], expected: &[f64]) {
 /// companion's logits gradient matches a finite-difference oracle: the loss
 /// line first (the scale `N / valid_count` is part of the checked value), then
 /// the twelve gradient entries in row-major print order.
+#[cfg(feature = "interpreter")]
 #[test]
 fn scaled_dense_cross_entropy_backward_matches_finite_difference_oracle() {
     let lines = run_and_parse("scaled_objective.fab", SCALED_OBJECTIVE_SOURCE);
@@ -227,6 +239,7 @@ fn scaled_dense_cross_entropy_backward_matches_finite_difference_oracle() {
 
 /// The scalar-argument-only neighbour (no size read at all): the same
 /// oracle machinery with the `1 / valid_count` scale.
+#[cfg(feature = "interpreter")]
 #[test]
 fn param_scaled_dense_cross_entropy_backward_matches_finite_difference_oracle() {
     let lines = run_and_parse("param_scaled_objective.fab", PARAM_SCALED_OBJECTIVE_SOURCE);
@@ -254,6 +267,7 @@ fn param_scaled_dense_cross_entropy_backward_matches_finite_difference_oracle() 
 /// counterpart, where naive `ln(softmax)` would underflow to `-inf`/`NaN`.
 /// The `divisor` argument is `1.0`, so the checked values are the ruled
 /// forms unscaled.
+#[cfg(feature = "interpreter")]
 const EXTREME_OBJECTIVE_SOURCE: &str = r#"
 @ radix lane "air"
 @ radix backward "extreme_cross_entropy_backward"
@@ -287,13 +301,17 @@ main {
 
 /// The masked extreme fixture: three rows, one all-zero-max row, one
 /// fractional row, one O(1) row; every row has a masked (zero-target) class.
+#[cfg(feature = "interpreter")]
 const EXTREME_ROWS: usize = 3;
+#[cfg(feature = "interpreter")]
 const EXTREME_COLS: usize = 2;
+#[cfg(feature = "interpreter")]
 const EXTREME_LOGITS: [f64; EXTREME_ROWS * EXTREME_COLS] = [
     1000.0, -1000.0, // row 0
     -1000.0, 1000.0, // row 1
     0.0, 0.0, // row 2
 ];
+#[cfg(feature = "interpreter")]
 const EXTREME_TARGETS: [f64; EXTREME_ROWS * EXTREME_COLS] = [
     0.0, 1.0, // row 0
     0.5, 0.5, // row 1
@@ -302,6 +320,7 @@ const EXTREME_TARGETS: [f64; EXTREME_ROWS * EXTREME_COLS] = [
 
 /// The epsilon-free reference mean loss over the extreme fixture, f64
 /// throughout: `-Σ t·log_softmax(logits)` per row, then the row mean.
+#[cfg(feature = "interpreter")]
 fn extreme_oracle_loss() -> f64 {
     let mut total = 0.0_f64;
     for row in 0..EXTREME_ROWS {
@@ -323,6 +342,7 @@ fn extreme_oracle_loss() -> f64 {
 
 /// The exact counterpart gradient of the reference loss:
 /// `(softmax - targets) / rows`, computed independently in f64.
+#[cfg(feature = "interpreter")]
 fn extreme_oracle_gradient() -> Vec<f64> {
     let mut gradient = Vec::with_capacity(EXTREME_LOGITS.len());
     for row in 0..EXTREME_ROWS {
@@ -347,6 +367,7 @@ fn extreme_oracle_gradient() -> Vec<f64> {
 /// keeps the epsilon-free forward and its exact gradient on extreme logits:
 /// the loss line first, then the six gradient entries in row-major print
 /// order, every element inside the numeric-policy bound.
+#[cfg(feature = "interpreter")]
 #[test]
 fn extreme_masked_cross_entropy_forward_and_backward_match_epsilon_free_oracle() {
     let lines = run_and_parse("extreme_objective.fab", EXTREME_OBJECTIVE_SOURCE);
@@ -413,6 +434,7 @@ fn cross_entropy_backward_corpus_compiles() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn cross_entropy_subnormal_batch_mean_production_route() {
     let source = r#"

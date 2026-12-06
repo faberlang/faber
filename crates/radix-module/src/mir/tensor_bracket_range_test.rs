@@ -4,7 +4,11 @@
 use crate::codegen::Target;
 use crate::driver::AnalyzedModule;
 use crate::driver::{Config, Session};
-use crate::mir::{BufferHost, KernelLowering, MirLoweringOptions, lower_analyzed_unit, run_source};
+#[cfg(feature = "interpreter")]
+use crate::mir::BufferHost;
+#[cfg(feature = "interpreter")]
+use crate::mir::run_source;
+use crate::mir::{KernelLowering, MirLoweringOptions, lower_analyzed_unit};
 use crate::program::analyze_prepared_program_name;
 use radix_mir::dump::dump_program;
 
@@ -17,6 +21,7 @@ fn session() -> Session {
     Session::new(Config::default().with_target(Target::HirTypeScript))
 }
 
+#[cfg(feature = "interpreter")]
 fn ok(body: &str) -> Vec<String> {
     let source = english(&format!("main {{\n{body}\n}}\n"));
     let mut host = BufferHost::default();
@@ -26,8 +31,10 @@ fn ok(body: &str) -> Vec<String> {
     }
 }
 
+#[cfg(feature = "interpreter")]
 const V: &str = "let vector<f32, size 4> v ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>";
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn vector_bracket_range_slice_runs() {
     // WHY: a register vector slice keeps the vector family, so lowering builds
@@ -41,6 +48,7 @@ fn vector_bracket_range_slice_runs() {
     assert_eq!(ok(&body), ["2.0", "3.0"]);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn vector_bracket_range_step_slice_runs() {
     let body = format!(
@@ -52,6 +60,7 @@ fn vector_bracket_range_step_slice_runs() {
     assert_eq!(ok(&body), ["1.0", "3.0"]);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn tensor_slice_legal_empty_full_and_stepped_windows_are_unchanged() {
     let body = "let tf32[2] grid ← [10.0, 20.0] ↦ tf32[2]\n\

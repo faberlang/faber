@@ -4,8 +4,13 @@
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
-use crate::mir::{BufferHost, MirLoweringOptions, MirTerminatorKind, lower_analyzed_unit, run_source};
+#[cfg(feature = "interpreter")]
+use crate::mir::BufferHost;
+#[cfg(feature = "interpreter")]
+use crate::mir::run_source;
+use crate::mir::{MirLoweringOptions, MirTerminatorKind, lower_analyzed_unit};
 
+#[cfg(feature = "interpreter")]
 fn run_la(source: &str) -> Result<Vec<String>, String> {
     let session = Session::new(Config::default().with_target(Target::MirStepper));
     let full = format!("+++\nlocale = \"la\"\n+++\n{source}\n");
@@ -15,6 +20,7 @@ fn run_la(source: &str) -> Result<Vec<String>, String> {
         .map_err(|err| format!("{err:?}"))
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn valid_rounding_methods_succeed_in_error_channel_and_fac_cape() {
     let out = run_la(
@@ -45,6 +51,7 @@ incipit {
     assert_eq!(out, vec!["2", "-2", "-2", "2", "4", "4", "-9223372036854775808",]);
 }
 
+#[cfg(feature = "interpreter")]
 fn run_en(source: &str) -> Result<Vec<String>, String> {
     let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
         .expect("en pack should load");
@@ -60,6 +67,7 @@ fn run_en(source: &str) -> Result<Vec<String>, String> {
         .map_err(|err| format!("{err:?}"))
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn explicit_via_rounding_reports_non_finite_and_out_of_range_on_error_channel() {
     let out = run_en(

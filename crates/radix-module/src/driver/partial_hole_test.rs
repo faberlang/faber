@@ -18,6 +18,7 @@ fn partial_hole_list_compiles() {
     assert!(result.success(), "list element hole must typecheck: {:?}", result.diagnostics);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn partial_hole_list_runs_on_the_mir_runner() {
     use crate::mir::{BufferHost, run_source};
@@ -37,6 +38,7 @@ fn partial_hole_tuple_compiles() {
     assert!(result.success(), "tuple element hole must typecheck: {:?}", result.diagnostics);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn partial_hole_tuple_runs_on_the_mir_runner() {
     use crate::mir::{BufferHost, run_source};

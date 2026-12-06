@@ -2788,6 +2788,7 @@ main {
 #[path = "lower_tuple_sort_test.rs"]
 mod lower_tuple_sort_test;
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn executes_list_sort_direction_policy_corpus_cases_on_mir_runner() {
     let en_pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
@@ -6015,6 +6016,7 @@ functio filled(tensor<numerus, [3]> values, tensor<numerus, [3]> keys) → tenso
     assert!(!lowered.validated.program().functions.is_empty());
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn grouped_arg_extrema_corpus_case_runs_on_the_mir_runner() {
     let source =
@@ -6026,6 +6028,7 @@ fn grouped_arg_extrema_corpus_case_runs_on_the_mir_runner() {
     assert_eq!(host.stdout_lines, ["[0, nihil, 2]", "[0, -1, 2]"]);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn grouped_arg_extrema_keep_the_single_unkeyed_axis_at_rank_three() {
     let source = r#"+++ toml

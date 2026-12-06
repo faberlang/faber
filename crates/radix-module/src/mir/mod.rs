@@ -438,20 +438,20 @@ mod round_store_width_clif_test;
 #[path = "cli_record_fields_test.rs"]
 mod cli_record_fields_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "constant_fold_agreement_test.rs"]
 mod constant_fold_agreement_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "decimal_projection_compare_test.rs"]
 mod decimal_projection_compare_tests;
 
 #[cfg(test)]
 #[path = "device_test.rs"]
 mod device_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "exact_integer_test.rs"]
 mod exact_integer_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "inc_dec_store_test.rs"]
 mod inc_dec_store_tests;
 #[cfg(test)]
@@ -466,7 +466,7 @@ mod infinity_literal_tests;
 #[cfg(test)]
 #[path = "layout_test.rs"]
 mod layout_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "matrix_store_test.rs"]
 mod matrix_store_tests;
 #[cfg(test)]
@@ -478,7 +478,7 @@ mod nodes_tests;
 #[cfg(test)]
 #[path = "numeric_unary_test.rs"]
 mod numeric_unary_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "param_decimal_test.rs"]
 mod param_decimal_tests;
 #[cfg(test)]
@@ -488,7 +488,7 @@ mod rank2_reduction_readiness_tests;
 #[path = "record_literal_test.rs"]
 mod record_literal_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "ascii_unicode_escape_test.rs"]
 mod ascii_unicode_escape_tests;
 #[cfg(test)]
@@ -509,7 +509,7 @@ mod tensor_runtime_abi_tests;
 #[cfg(test)]
 #[path = "tensor_systems_target_test.rs"]
 mod tensor_systems_target_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "textus_unicode_escape_test.rs"]
 mod textus_unicode_escape_tests;
 #[cfg(test)]

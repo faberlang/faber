@@ -9,7 +9,9 @@
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, Config, Session};
-use crate::mir::{BufferHost, MirLoweringOptions, RunSourceError, dump_program, lower_analyzed_unit, run_source};
+#[cfg(feature = "interpreter")]
+use crate::mir::{BufferHost, RunSourceError, run_source};
+use crate::mir::{MirLoweringOptions, dump_program, lower_analyzed_unit};
 
 const CASE: &str = r#"main {
     do {
@@ -41,6 +43,7 @@ fn session() -> Session {
 
 /// The case's four lines: the copy keeps its own two elements, the move keeps
 /// the source's one element plus its two appends, and neither read aliases.
+#[cfg(feature = "interpreter")]
 #[test]
 fn bounded_octet_copy_stays_independent_and_own_moves() {
     let source = format!("+++\nlocale = \"en\"\n+++\n{CASE}");

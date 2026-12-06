@@ -5,8 +5,10 @@
 
 use crate::codegen::Target;
 use crate::driver::{Config, Session};
+#[cfg(feature = "interpreter")]
 use crate::mir::{BufferHost, RunSourceError, run_source};
 
+#[cfg(feature = "interpreter")]
 fn run_en(body: &str) -> Vec<String> {
     let source = format!("+++\nlocale = \"en\"\n+++\n{body}");
     let session = Session::new(
@@ -23,6 +25,7 @@ fn run_en(body: &str) -> Vec<String> {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn loop_body_var_captured_and_mutated_is_fresh_per_iteration() {
     let out = run_en(
@@ -31,6 +34,7 @@ fn loop_body_var_captured_and_mutated_is_fresh_per_iteration() {
     assert_eq!(out, ["100", "101", "102", "200", "201", "202"]);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn nested_closures_share_one_binding() {
     let out = run_en(
@@ -39,6 +43,7 @@ fn nested_closures_share_one_binding() {
     assert_eq!(out, ["22"]);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn two_closures_share_one_captured_var() {
     let out = run_en(
@@ -81,6 +86,7 @@ fn rebound_capture_is_stored_in_a_shared_cell() {
     assert!(dump.contains(".cell"), "{dump}");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn param_less_void_closure_is_not_the_entry() {
     // Entry-shaped synthetic closures (no params, `void` return) must not
@@ -91,6 +97,7 @@ fn param_less_void_closure_is_not_the_entry() {
     assert_eq!(out, ["outer", "inner"]);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn shared_text_rebinding_reads_before_it_stores() {
     let out = run_en(
@@ -99,6 +106,7 @@ fn shared_text_rebinding_reads_before_it_stores() {
     assert_eq!(out, ["abb"]);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn increment_through_a_captured_var() {
     let out = run_en(
@@ -107,6 +115,7 @@ fn increment_through_a_captured_var() {
     assert_eq!(out, ["3"]);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn captured_list_mutated_after_capture_is_visible_inside() {
     let out = run_en(

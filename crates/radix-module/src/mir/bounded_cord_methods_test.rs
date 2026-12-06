@@ -11,7 +11,7 @@
 use crate::codegen::Target;
 use crate::diagnostics::DiagnosticId;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
-use crate::mir::{BufferHost, RunSourceError, dump_analyzed_unit, run_source};
+use crate::mir::dump_analyzed_unit;
 
 #[test]
 fn bounded_ascii_predicate_arguments_lower_to_textus_mir() {
@@ -31,6 +31,8 @@ fn bounded_ascii_predicate_arguments_lower_to_textus_mir() {
     dump_analyzed_unit(unit.application_view()).expect("ASCII predicate operands lower and validate");
 }
 
+/// Frontend check diagnostics for `body` inside an `incipit` entry, the
+/// runner's source route up to (not including) lowering.
 fn frontend_rejection(body: &str) -> Vec<crate::diagnostics::Diagnostic> {
     let session = Session::new(
         Config::default()
@@ -38,9 +40,7 @@ fn frontend_rejection(body: &str) -> Vec<crate::diagnostics::Diagnostic> {
             .with_latin_locale(),
     );
     let source = format!("incipit {{\n{body}\n}}\n");
-    let mut host = BufferHost::default();
-    let Err(RunSourceError::Frontend(diagnostics)) = run_source(&session, "bounded-cord.fab", &source, &mut host)
-    else {
+    let Err(diagnostics) = analyze_source(&session, "bounded-cord.fab", &source, AnalyzeRequest::default()) else {
         panic!("{body}: must be refused at check");
     };
     diagnostics

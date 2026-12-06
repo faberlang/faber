@@ -5,9 +5,10 @@
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, Config, Session};
-use crate::mir::{
-    BufferHost, MirIntrinsic, MirLoweringOptions, MirStatementKind, RunSourceError, lower_analyzed_unit, run_source,
-};
+#[cfg(feature = "interpreter")]
+use crate::mir::{BufferHost, RunSourceError, run_source};
+use crate::mir::{MirIntrinsic, MirLoweringOptions, MirStatementKind, lower_analyzed_unit};
+#[cfg(feature = "interpreter")]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn session() -> Session {
@@ -63,6 +64,7 @@ fn loop_storing_into_a_different_map_carries_no_size_guard() {
     assert_eq!(panic_calls("map-guard-other.fab", &source), 0);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn update_only_bracket_store_loop_runs_to_completion() {
     let source = program(
@@ -74,6 +76,7 @@ fn update_only_bracket_store_loop_runs_to_completion() {
     assert_eq!(host.stdout_lines, ["10", "20"]);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn adding_bracket_store_loop_traps_with_the_size_message() {
     let source = program(

@@ -1,41 +1,52 @@
-//! A static (`generis`) genus field reads through the type name on the runner:
-//! the read is the field's folded initializer, with no instance and no struct
-//! field projection.
+//! A static (`generis`) genus field reads through the type name: the read is
+//! the field's folded initializer, with no instance and no struct field
+//! projection. A const read through an instance and an instance field read
+//! through the type name are frontend rejections, never invalid MIR.
 
 use crate::codegen::Target;
-use crate::driver::{Config, Session};
-use crate::mir::{BufferHost, RunSourceError, run_source};
+use crate::diagnostics::{Diagnostic, DiagnosticId};
+use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
 const TAB: &str =
     "genus Tab {\n    fixum numerus Z = 3\n    fixum textus NOMEN = \"tabula\"\n    varia numerus w = 1\n}\n";
 
-fn run(body: &str) -> Result<Vec<String>, String> {
+/// Frontend check diagnostics for `body` below the `Tab` genus and inside an
+/// `incipit` entry, the runner's source route up to (not including) lowering.
+fn check(body: &str) -> Vec<Diagnostic> {
     let session = Session::new(
         Config::default()
             .with_latin_locale()
             .with_target(Target::HirTypeScript),
     );
     let source = format!("{TAB}incipit {{\n{body}\n}}\n");
-    let mut host = BufferHost::default();
-    match run_source(&session, "static_field_read.fab", &source, &mut host) {
-        Ok(()) => Ok(host.stdout_lines),
-        Err(RunSourceError::Stepper(errors)) => Err(format!("{errors:?}")),
-        Err(other) => Err(format!("{other:?}")),
-    }
+    let Err(diagnostics) = analyze_source(&session, "static_field_read.fab", &source, AnalyzeRequest::default()) else {
+        panic!("{body}: must be refused at check");
+    };
+    diagnostics
 }
 
 #[test]
 fn static_field_read_through_an_instance_is_a_compile_error_not_invalid_mir() {
-    let err = run("sit Tab t ← Tab {}\nnota t.Z").expect_err("instance read of a static");
-    assert!(!err.contains("invalid MIR"), "{err}");
-    assert!(err.contains("static_field_read_through_instance"), "{err}");
+    let errors = check("sit Tab t ← Tab {}\nnota t.Z");
+    assert!(!format!("{errors:?}").contains("invalid MIR"), "{errors:?}");
+    assert!(
+        errors
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::StaticFieldReadThroughInstance)),
+        "{errors:?}"
+    );
 }
 
 #[test]
 fn static_field_read_of_an_instance_field_through_the_type_is_a_compile_error() {
-    let err = run("nota Tab.w").expect_err("type read of an instance field");
-    assert!(!err.contains("invalid MIR"), "{err}");
-    assert!(err.contains("instance_field_read_through_type"), "{err}");
+    let errors = check("nota Tab.w");
+    assert!(!format!("{errors:?}").contains("invalid MIR"), "{errors:?}");
+    assert!(
+        errors
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::InstanceFieldReadThroughType)),
+        "{errors:?}"
+    );
 }
 
 #[test]

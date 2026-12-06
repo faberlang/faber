@@ -28,6 +28,7 @@ fn inferred_set_cell_hole_literal_builds_the_set() {
     assert!(result.success(), "hole set literal must typecheck: {:?}", result.diagnostics);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn inferred_set_cell_bare_literal_runs_on_the_mir_runner() {
     use crate::mir::{BufferHost, run_source};

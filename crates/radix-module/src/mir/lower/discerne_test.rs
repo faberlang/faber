@@ -5,6 +5,7 @@
 use super::*;
 
 /// Run a source containing comma-separated range clauses through the target.
+#[cfg(feature = "interpreter")]
 fn run_nested_range(name: &str, source: &str) -> Vec<String> {
     use crate::mir::{BufferHost, run_source};
 
@@ -81,6 +82,7 @@ functio handle(Event event) → vacuum {
     assert!(!dump.contains("non-literal discerne pattern"));
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn runs_discerne_nan_payload_without_unreachable() {
     use crate::mir::{BufferHost, RunSourceError, run_source};
@@ -640,6 +642,7 @@ fn lockstep_itera_unequal_literal_lengths_are_rejected_at_analysis() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn nested_range_control_transfers_target_the_inner_loop() {
     assert_eq!(
@@ -889,6 +892,7 @@ fn textus_itera_ex_lowers_to_index_loop_with_runtime_length() {
     assert!(dump.contains("branch "), "the textus loop must produce loop CFG: {dump}");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn textus_itera_ex_runs_char_inspection_through_runner() {
     // Run-row law for need: `itera ex` over text executes through

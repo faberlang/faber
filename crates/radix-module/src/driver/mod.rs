@@ -4611,7 +4611,7 @@ mod air_tanh_and_tensor_neg_tests;
 #[path = "rope_norm_intrinsic_test.rs"]
 mod rope_norm_intrinsic_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[cfg(feature = "device")]
 #[path = "rope_half_intrinsic_test.rs"]
 mod rope_half_intrinsic_tests;
@@ -4632,11 +4632,11 @@ mod member_visibility_deny_tests;
 #[path = "closure_shared_capture_test.rs"]
 mod closure_shared_capture_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "enum_variant_slot_test.rs"]
 mod enum_variant_slot_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "print_text_kind_test.rs"]
 mod print_text_kind_tests;
 

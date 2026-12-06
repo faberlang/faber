@@ -21,13 +21,13 @@ use crate::air::lower_program;
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::mir::MirLoweringOptions;
-use crate::mir::{
-    BufferHost, MirCollectionOp, MirConstant, MirIntrinsic, MirOperand, MirRuntimeCall, MirStatementKind,
-    RunSourceError, run_source,
-};
+#[cfg(feature = "interpreter")]
+use crate::mir::{BufferHost, RunSourceError, run_source};
+use crate::mir::{MirCollectionOp, MirConstant, MirIntrinsic, MirOperand, MirRuntimeCall, MirStatementKind};
 use crate::semantic::{self, PassConfig};
 use radix_kir_lower::device_program_plans::transformer_shape_signature;
 use radix_kir_lower::kernel_plan::CollectionKernelPlan;
+#[cfg(feature = "interpreter")]
 use radix_types::Type;
 
 /// The same frontend but expecting the HIR→AIR construction site to admit the
@@ -124,6 +124,7 @@ incipit {
 
 /// Tier 2: a dynamic out-of-bounds read on an exact-shape tensor is a hard
 /// runner error, not a nullable result or a recoverable `⇥` path.
+#[cfg(feature = "interpreter")]
 #[test]
 fn exact_tensor_dynamic_read_oob_is_hard_error() {
     let source = r"
@@ -186,6 +187,7 @@ incipit {
 }
 
 /// Tier 3: unbounded lists keep nullable lookup semantics on dynamic reads.
+#[cfg(feature = "interpreter")]
 #[test]
 fn unbounded_list_dynamic_read_oob_remains_nullable() {
     let source = r"
@@ -205,6 +207,7 @@ incipit {
 /// CCI-4 / K7c: an **empty id tensor yields the empty `[0,D]` result** — the
 /// CTO-4 shape proof for `T = 0`, spelled at the source level as a
 /// `tensor<u32, [0]>` and run through the full frontend and the runner.
+#[cfg(feature = "interpreter")]
 #[test]
 fn gather_empty_ids_tensor_yields_empty_result() {
     let source = r"
