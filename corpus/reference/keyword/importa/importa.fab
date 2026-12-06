@@ -6,9 +6,9 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "package"
 canonical = true
-summary = "Imports names from another module or package source."
+summary = "Imports names from another module or package source, including the `norma:*` stdlib."
 syntax = "importa ex <source> [publica] [sit <name> | sit { <member> [ut <alias>], … }]"
-aliases = ["import"]
+aliases = ["import", "fs", "read_file", "norma", "console", "process"]
 related = ["ex", "publica", "ut"]
 locale = "en"
 
@@ -20,9 +20,17 @@ locale = "en"
 # What this teaches:
 #   • Imports names from another module or package source.
 #   • Related keywords: ex, publica, ut
+#   • Stdlib pointer — `faber doc norma` lists the Norma modules and
+#     `faber doc norma:fs` documents one; import one with
+#     `importa ex "norma:fs"`
+#   • Common Norma modules — `norma:fs` (`read_file<T>`), `norma:console`
+#     (`print`), `norma:process` (`argv`), `norma:json`, `norma:text`
 #
 # Common mistakes:
 #   • Missing the `ex` source in the import record — an import record requires an `ex` source path.
+#   • Looking for `fs`, `read_file`, `norma`, `console` or `process` as language
+#     terms — they are stdlib modules and functions: run `faber doc norma`
+#     (or `faber doc norma:<module>`) and import from `norma:*`
 #
 # See also: ex, publica, ut
 # =============================================================================

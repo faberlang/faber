@@ -1,0 +1,42 @@
++++ toml
+embed = true
+term = "+"
+explains = ["+"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "additive_expr", "multiplicative_expr", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "`+` adds two numbers and concatenates two strings."
+syntax = "<number> + <number> | <string> + <string>"
+related = ["string", "textus", "§", "↦"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# + — numeric addition and text concatenation.
+# =============================================================================
+#
+# What this teaches:
+#   • numeric add — `a + b` on two numbers yields their sum
+#   • text concatenation — `a + b` on two strings joins them; a number or char
+#     operand converts with `↦ string` first
+#   • templates — `"<§>"(x)` applies a format string; `+` joins the results
+#
+# Common mistakes:
+#   • Mixing a string and a number — convert explicitly with `↦ string`
+#   • Writing a `concat(...)` call — concatenation is the `+` operator
+#   • Appending to a list with `+` — lists grow with `append(x)` or `extend(xs)`
+#
+# See also: string, textus, §, ↦
+# =============================================================================
+
+main {
+    let int total ← 2 + 3
+    let string greeting ← "Salve, " + "Mundus"
+    print total
+    print greeting
+}
+
++++ text stdout
+5
+Salve, Mundus

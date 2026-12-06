@@ -1,5 +1,4 @@
 # Terms intentionally omitted from faber explain.
-# - raw arithmetic glyphs
-# - `faber` script-kernel surface lives under examples/script-kernel/, not the keyword corpus
+# - raw arithmetic glyphs (except `+`, which explains addition and text concatenation)
 
-terms = ["+", "-", "*", "/", "%", "faber"]
+terms = ["-", "*", "/", "%"]

@@ -52,11 +52,6 @@ canonical = "≢"
 message = "Legacy inequality spelling; use ≢ in Faber source."
 
 [[redirects]]
-term = "ubi"
-canonical = "lista"
-message = "Retired collection pipeline filter syntax; use ordinary collection filtering APIs."
-
-[[redirects]]
 term = "negativum"
 canonical = "≡"
 message = "Retired prefix predicate; use value < 0."

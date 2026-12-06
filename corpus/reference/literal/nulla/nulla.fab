@@ -8,6 +8,7 @@ category = "literal"
 canonical = true
 summary = "Null literal and nullable union bindings."
 syntax = "nihil"
+aliases = ["null"]
 related = ["∪", "sponte", "nihil"]
 locale = "en"
 

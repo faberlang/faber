@@ -8,7 +8,8 @@ category = "logic"
 canonical = true
 summary = "The absent-member type: `nihil` is the type, `nulla` is its value."
 syntax = "T ∪ none | null"
-related = ["∪", "sponte"]
+aliases = ["none"]
+related = ["∪", "sponte", "nulla"]
 locale = "en"
 
 +++ faber

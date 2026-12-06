@@ -6,8 +6,8 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "expr_stmt"]
 category = "set"
 canonical = true
-summary = "Generic set collection type."
-syntax = "copia<T>"
+summary = "Built-in set collection type: membership and the set algebra method surface."
+syntax = "set<T> | s.add(x) | s.has(x) | s.union(t) | s.intersection(t) | s.length()"
 aliases = ["set"]
 related = ["lista", "tabula", "∈"]
 locale = "en"
@@ -20,9 +20,21 @@ locale = "en"
 # What this teaches:
 #   • Generic set collection type.
 #   • Related keywords: lista, tabula, ∈
+#   • the full method surface:
+#       length() / is_empty()          size queries
+#       add(x)                         insert one member
+#       has(x) / contains(x)           membership
+#       delete(x)                      remove one member
+#       union(t) / intersection(t)     set algebra, returning new sets
+#       difference(t) / difference_symmetric(t)
+#       subset(t) / subseteq(t)        inclusion tests
+#       supset(t) / supseteq(t)        inclusion tests
 #
 # Common mistakes:
 #   • Using `copia<T>` without an explicit type — `vacua` requires an explicit type annotation like `copia<numerus>` (SEM014).
+#   • Writing len(s) or s.size() — the length method is `s.length()`
+#   • Indexing a set with `s[i]` — a set is unordered and has no index;
+#     `has(x)` is membership
 #
 # See also: lista, tabula, ∈
 # =============================================================================

@@ -7,9 +7,9 @@
 //!
 //! Construction rejects duplicate keys within each index, missing/non-canonical redirect targets,
 //! and unknown related keys with `ExplainError`, never a partially usable registry. Cross-index
-//! precedence is exact term, then alias, then legacy spelling. Stored entry order drives list and
-//! category order; search explicitly ranks and sorts results. Registry validation describes the
-//! reference, not compiler acceptance of the documented source.
+//! precedence is exact term, then alias, then a `<type>.<member>` parent, then legacy spelling.
+//! Stored entry order drives list and category order; search explicitly ranks and sorts results.
+//! Registry validation describes the reference, not compiler acceptance of the documented source.
 //!
 //! Embedded loading and lookup do not read source files. `load_for_locale` additionally probes the
 //! current package manifest for reader policy, using the product default when no manifest locale
@@ -157,6 +157,27 @@ pub enum Lookup<'a> {
 
         /// Canonical entry users should write instead.
         canonical: &'a Entry,
+    },
+
+    /// Query named a member of a built-in type, such as `string.split` or `string.split()`.
+    ///
+    /// Member lookup strips one trailing `()`, takes the text before the final `.` as the parent
+    /// type, and resolves that parent through the exact-term or alias index. This is a lookup
+    /// convenience for mainstream member-call queries, not a method table: the registry does not
+    /// know which methods exist. `documented` only reports whether the parent page's text names
+    /// the method, so a miss stays visible instead of becoming a claim.
+    Member {
+        /// Original user query, with its call parentheses when it had them.
+        query: String,
+
+        /// Canonical parent entry whose page the renderer shows.
+        parent: &'a Entry,
+
+        /// Member name taken from the text after the final `.`, without `()`.
+        method: String,
+
+        /// Whether `parent` already names `method` in its own reference text.
+        documented: bool,
     },
 }
 
@@ -353,7 +374,9 @@ impl Registry {
             };
         }
         let spelling = match &lookup {
-            Lookup::Exact(entry) | Lookup::Alias { entry, .. } => &entry.term,
+            Lookup::Exact(entry)
+            | Lookup::Alias { entry, .. }
+            | Lookup::Member { parent: entry, .. } => &entry.term,
             Lookup::Legacy { canonical, .. } => &canonical.term,
         };
         let locale = self.locale().unwrap_or("unknown");
@@ -413,14 +436,16 @@ impl Registry {
             .collect()
     }
 
-    /// Resolve an exact term, alias, or legacy spelling.
+    /// Resolve an exact term, alias, legacy spelling, or `<type>.<member>` query.
     ///
     /// This function intentionally does not normalize `query`; CLI callers can choose whether exact
     /// explain lookup should be case-sensitive, while [`Registry::search`] handles case-insensitive
     /// substring discovery. Surrounding whitespace is significant here. Exact terms win over
     /// aliases, which win over legacy keys; exact non-canonical terms resolve with their
-    /// replacement. `None` means no key or no resolvable replacement for a bare legacy key, not an
-    /// I/O or locale-loading error.
+    /// replacement. A query that no key names is retried once as a member reference: one trailing
+    /// `()` is removed and the text before the final `.` must resolve as a canonical term or an
+    /// alias. `None` means no key, no resolvable replacement for a bare legacy key, or no member
+    /// parent, not an I/O or locale-loading error.
     pub fn lookup(&self, query: &str) -> Option<Lookup<'_>> {
         // Exact terms win over aliases and legacy spellings. A non-canonical exact term still
         // resolves as legacy so the caller can display the replacement contract instead of treating
@@ -450,6 +475,10 @@ impl Registry {
             });
         }
 
+        if let Some(lookup) = self.lookup_member(query) {
+            return Some(lookup);
+        }
+
         let legacy_index = self.legacy.get(query)?;
         let entry = &self.entries[*legacy_index];
         let canonical_term = entry.canonical_term.as_deref()?;
@@ -461,6 +490,36 @@ impl Registry {
             query: query.to_owned(),
             entry,
             canonical,
+        })
+    }
+
+    /// Resolve `<type>.<member>` (or `<type>.<member>()`) to the canonical type entry.
+    ///
+    /// Only the text before the final `.` is resolved, and only through the exact-term and alias
+    /// indexes; a parent that resolves to a historical redirect is refused rather than redirecting
+    /// silently. An empty parent or member yields `None`. The member need not exist: the registry
+    /// has no method table, so [`Registry::lookup`] reports whether the parent page names it.
+    fn lookup_member(&self, query: &str) -> Option<Lookup<'_>> {
+        let trimmed = query.strip_suffix("()").unwrap_or(query);
+        let (parent_key, method) = trimmed.rsplit_once('.')?;
+        if parent_key.is_empty() || method.is_empty() {
+            return None;
+        }
+
+        let index = self
+            .terms
+            .get(parent_key)
+            .or_else(|| self.aliases.get(parent_key))?;
+        let parent = &self.entries[*index];
+        if !parent.canonical {
+            return None;
+        }
+
+        Some(Lookup::Member {
+            query: query.to_owned(),
+            parent,
+            method: method.to_owned(),
+            documented: entry_documents_member(parent, method),
         })
     }
 
@@ -674,7 +733,8 @@ pub fn render_search(query: &str, hits: &[SearchHit<'_>]) -> String {
 ///
 /// Exact hits serialize the entry itself. Alias/legacy hits use a wrapper with `query`,
 /// `resolved_via`, and `entry`; only legacy wrappers include a `canonical` replacement record.
-/// Entry fields retain their serialization omission rules. No lookup is repeated.
+/// Member hits use a wrapper with `query`, `entry` for the parent page, `method`, and
+/// `documented`. Entry fields retain their serialization omission rules. No lookup is repeated.
 ///
 /// # Errors
 ///
@@ -697,6 +757,18 @@ pub fn render_json(lookup: &Lookup<'_>) -> Result<String, ExplainError> {
             resolved_via: "legacy",
             entry,
             canonical: Some(canonical),
+        }),
+        Lookup::Member {
+            query,
+            parent,
+            method,
+            documented,
+        } => serde_json::to_string_pretty(&JsonMember {
+            query,
+            resolved_via: "member",
+            entry: parent,
+            method,
+            documented: *documented,
         }),
     }
     .map_err(|err| ExplainError::new(format!("failed to render JSON: {err}")))
@@ -863,6 +935,79 @@ struct JsonLookup<'a> {
     /// Replacement for a legacy hit; omitted, rather than JSON null, for alias hits.
     #[serde(skip_serializing_if = "Option::is_none")]
     canonical: Option<&'a Entry>,
+}
+
+/// Member hits carry the parent page plus the member the query named, so a JSON consumer can tell
+/// a documented member from one the page does not mention.
+#[derive(Serialize)]
+struct JsonMember<'a> {
+    /// Exact user query, including its call parentheses when it had them.
+    query: &'a str,
+    /// Always `member`; keeps the wrapper shape explicit for consumers.
+    resolved_via: &'static str,
+    /// Canonical parent entry whose page the renderer shows.
+    entry: &'a Entry,
+    /// Member name taken from the query, without `()`.
+    method: &'a str,
+    /// Whether the parent page's own text names the method.
+    documented: bool,
+}
+
+/// Match calls in syntax and explicitly labelled method-reference bullets, not examples or mistakes.
+fn entry_documents_member(entry: &Entry, method: &str) -> bool {
+    let needle = method.to_lowercase();
+    if needle.is_empty() {
+        return false;
+    }
+    let syntax = entry.syntax.to_lowercase();
+    let contains_call = |text: &str, require_receiver: bool| {
+        text.match_indices(&needle).any(|(start, matched)| {
+            let before = &text[..start];
+            let after = &text[start + matched.len()..];
+            if before
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                || !after.starts_with('(')
+            {
+                return false;
+            }
+            if !require_receiver {
+                return true;
+            }
+            let Some(prefix) = before.strip_suffix('.') else {
+                return false;
+            };
+            let receiver = prefix
+                .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("");
+            !receiver.is_empty() && syntax.contains(&format!("{receiver}."))
+        })
+    };
+    if contains_call(&syntax, false) {
+        return true;
+    }
+    let mut reference = false;
+    let mut table = false;
+    for line in entry.body.lines() {
+        if line.starts_with("```") || line.starts_with("Common mistakes:") {
+            break;
+        }
+        let line = line.to_lowercase();
+        if line.starts_with('•') {
+            table = line.contains("full method surface:");
+            reference = table
+                || line.contains("query methods")
+                || line.contains("transform methods")
+                || line.contains("split and join")
+                || line.contains("classification predicates");
+        }
+        if reference && contains_call(&line, !table) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Reject duplicate keys even when they name the same entry; an index error aborts construction.

@@ -77,12 +77,12 @@ fn all_entries_validate() {
         registry.entries().len(),
         manifest.canonical_terms.len() + manifest.legacy_terms.len()
     );
-    // The private workspace also pins the exact count (264 explained terms plus
-    // 21 legacy redirects), so an exemplum dropped from both the registry and
+    // The private workspace also pins the exact count (270 explained terms plus
+    // 20 legacy redirects), so an exemplum dropped from both the registry and
     // the manifest still fails here. The public export strips private exempla,
     // so there only the check above applies.
     if private_workspace() {
-        assert_eq!(registry.entries().len(), 285);
+        assert_eq!(registry.entries().len(), 290);
     }
 
     for entry in registry.entries() {
@@ -281,6 +281,239 @@ fn lookup_nonexistent_term_returns_none() {
     let registry = disk_registry();
     assert!(registry.lookup("no_such_term_xyzzy").is_none());
     assert!(registry.lookup("").is_none());
+}
+
+#[test]
+fn builtin_type_pages_cover_the_method_surface() {
+    let registry = disk_registry();
+    for (query, expected) in [
+        ("string", "uppercase()"),
+        ("char", "digit()"),
+        ("list", "append(x)"),
+        ("map", "put(k, v)"),
+        ("set", "union(t)"),
+        ("range", "step"),
+    ] {
+        let lookup = registry
+            .lookup(query)
+            .unwrap_or_else(|| panic!("{query} resolves"));
+        let page = render_plain(&lookup);
+        assert!(
+            page.contains(expected),
+            "{query} page lacks {expected}: {page}"
+        );
+    }
+}
+
+#[test]
+fn member_queries_resolve_to_the_parent_type() {
+    let registry = disk_registry();
+
+    match registry
+        .lookup("string.split()")
+        .expect("member call query")
+    {
+        Lookup::Member {
+            query,
+            parent,
+            method,
+            documented,
+        } => {
+            assert_eq!(query, "string.split()");
+            assert_eq!(parent.term, "string");
+            assert_eq!(method, "split");
+            assert!(documented, "the string page names split");
+        }
+        other => panic!("expected member lookup, got {other:?}"),
+    }
+
+    // A bare member query (no call parentheses) resolves the same way, here through the
+    // `list` alias rather than an exact term.
+    match registry.lookup("list.append").expect("bare member query") {
+        Lookup::Member {
+            parent,
+            method,
+            documented,
+            ..
+        } => {
+            assert_eq!(parent.term, "lista");
+            assert_eq!(method, "append");
+            assert!(documented, "the lista page names append");
+        }
+        other => panic!("expected member lookup, got {other:?}"),
+    }
+
+    // A member the parent page never names still shows the parent, and says so.
+    match registry
+        .lookup("string.no_such_method()")
+        .expect("unknown member still resolves to the parent")
+    {
+        Lookup::Member {
+            parent, documented, ..
+        } => {
+            assert_eq!(parent.term, "string");
+            assert!(!documented);
+        }
+        other => panic!("expected member lookup, got {other:?}"),
+    }
+
+    assert!(registry.lookup("nosuchtype.split()").is_none());
+    assert!(registry.lookup("string.").is_none());
+    assert!(registry.lookup(".split()").is_none());
+}
+
+#[test]
+fn mainstream_prior_queries_resolve_to_a_page() {
+    let registry = disk_registry();
+    for (query, expected_term) in [
+        ("len", "string"),
+        ("size", "string"),
+        ("upper", "string"),
+        ("uppercase", "string"),
+        ("toUpper", "string"),
+        ("to_upper", "string"),
+        ("concat", "string"),
+        ("text", "string"),
+        ("fs", "importa"),
+        ("read_file", "importa"),
+        ("norma", "importa"),
+        ("console", "importa"),
+        ("process", "importa"),
+        ("eq", "≡"),
+        ("none", "nihil"),
+        ("null", "nulla"),
+    ] {
+        match registry.lookup(query) {
+            Some(Lookup::Alias { entry, .. }) => {
+                assert_eq!(entry.term, expected_term, "alias {query}")
+            }
+            other => panic!("expected alias for {query}, got {other:?}"),
+        }
+    }
+
+    assert!(matches!(registry.lookup("+"), Some(Lookup::Exact(entry)) if entry.term == "+"));
+}
+
+#[test]
+fn mainstream_prior_pages_carry_actionable_guidance() {
+    let registry = disk_registry();
+
+    let string_page = render_plain(&registry.lookup("len").expect("len resolves"));
+    assert!(string_page.contains("length()"), "{string_page}");
+    assert!(string_page.contains("uppercase()"), "{string_page}");
+
+    let fs_page = render_plain(&registry.lookup("fs").expect("fs resolves"));
+    assert!(fs_page.contains("faber doc norma"), "{fs_page}");
+
+    let none_page = render_plain(&registry.lookup("none").expect("none resolves"));
+    assert!(none_page.contains("nulla"), "{none_page}");
+
+    let plus_page = render_plain(&registry.lookup("+").expect("+ resolves"));
+    assert!(plus_page.contains("concatenat"), "{plus_page}");
+
+    let eq_page = render_plain(&registry.lookup("eq").expect("eq resolves"));
+    assert!(eq_page.contains("≡"), "{eq_page}");
+
+    let size_disk = render_plain(
+        &registry
+            .lookup("size")
+            .expect("size resolves in identity registry"),
+    );
+    assert!(size_disk.contains("length()"), "{size_disk}");
+    assert!(size_disk.contains("size N"), "{size_disk}");
+
+    let en_registry = Registry::load_for_locale(Some("en")).expect("en registry loads");
+    let size_lookup = en_registry.lookup("size").expect("size resolves in en");
+    let size_page = render_plain(&size_lookup);
+    assert!(size_page.contains("length()"), "{size_page}");
+    assert!(size_page.contains("size N"), "{size_page}");
+}
+
+#[test]
+fn member_render_and_json_name_the_method() {
+    let registry = disk_registry();
+    let lookup = registry.lookup("string.split()").expect("member query");
+
+    let page = render_plain(&lookup);
+    assert!(page.contains("METHOD"), "{page}");
+    assert!(page.contains("`split` is documented"), "{page}");
+
+    let rendered = render_json(&lookup).expect("json renders");
+    let value: serde_json::Value = serde_json::from_str(&rendered).expect("valid json");
+    assert_eq!(value["resolved_via"], "member");
+    assert_eq!(value["query"], "string.split()");
+    assert_eq!(value["method"], "split");
+    assert_eq!(value["documented"], true);
+    assert_eq!(value["entry"]["term"], "string");
+
+    let unknown = registry
+        .lookup("string.no_such_method()")
+        .expect("member query");
+    let page = render_plain(&unknown);
+    assert!(page.contains("does not name `no_such_method`"), "{page}");
+
+    for query in [
+        "string.upper()",
+        "string.len()",
+        "string.join()",
+        "char.uppercase()",
+        "list.size()",
+        "range.length()",
+    ] {
+        let lookup = registry.lookup(query).expect("member query");
+        let method = query.split('.').nth(1).unwrap().trim_end_matches("()");
+        let page = render_plain(&lookup);
+        assert!(
+            page.contains(&format!("does not name `{method}`")),
+            "{query}: {page}"
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&render_json(&lookup).unwrap()).unwrap();
+        assert_eq!(value["documented"], false, "{query}");
+    }
+    for query in [
+        "string.starts_with()",
+        "string.replace()",
+        "char.letter()",
+        "list.filter()",
+        "map.delete()",
+        "set.difference_symmetric()",
+    ] {
+        let lookup = registry.lookup(query).expect("member query");
+        let value: serde_json::Value =
+            serde_json::from_str(&render_json(&lookup).unwrap()).unwrap();
+        assert_eq!(value["documented"], true, "{query}");
+    }
+
+    for method in ["up", "case", "lengthy", "string"] {
+        let query = format!("string.{method}()");
+        let lookup = registry.lookup(&query).expect("member query");
+        let page = render_plain(&lookup);
+        assert!(
+            page.contains(&format!("does not name `{method}`")),
+            "{page}"
+        );
+        let json = render_json(&lookup).expect("json renders");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+        assert_eq!(value["documented"], false, "{query}");
+    }
+}
+
+#[test]
+fn member_reference_matching_survives_reader_projection() {
+    for locale in ["en", "la"] {
+        let registry = Registry::load_for_locale(Some(locale)).expect("reader registry");
+        for (query, expected) in [
+            ("string.split()", true),
+            ("string.upper()", false),
+            ("string.len()", false),
+        ] {
+            let lookup = registry.lookup(query).expect("member query");
+            let value: serde_json::Value =
+                serde_json::from_str(&render_json(&lookup).unwrap()).unwrap();
+            assert_eq!(value["documented"], expected, "{locale}: {query}");
+        }
+    }
 }
 
 #[test]

@@ -71,10 +71,10 @@ fn embedded_registry_loads_canonical_and_legacy_entries() {
         registry.entries().len(),
         pack.term_count() + pack.legacy_redirects().len()
     );
-    // Pinned in the private workspace only (264 explained terms plus 21 legacy
+    // Pinned in the private workspace only (270 explained terms plus 20 legacy
     // redirects): the public export strips private exempla.
     if crate::explain_test::private_workspace() {
-        assert_eq!(registry.entries().len(), 285);
+        assert_eq!(registry.entries().len(), 290);
     }
     assert!(registry.lookup("functio").is_some());
     assert!(matches!(registry.lookup("=="), Some(Lookup::Legacy { .. })));

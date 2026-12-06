@@ -5,7 +5,8 @@
 //! construction and JSON/list/category output live in `explain`; this file only owns page/search
 //! layout. It trusts supplied entries and does not revalidate redirects or reorder search hits.
 //!
-//! Exact and alias lookups use a normal reference page; legacy lookups show an explicit redirect.
+//! Exact and alias lookups use a normal reference page; legacy lookups show an explicit redirect,
+//! and `<type>.<member>` lookups show the parent page plus a METHOD section.
 //! Sections have fixed headings and indentation, no terminal styling, and deterministic separators.
 //! Description extraction strips triple-backtick blocks; only the first `fab` block is shown as an
 //! example. These are small textual heuristics, not Markdown parsing or Faber formatting. Missing
@@ -21,7 +22,8 @@ use crate::io_buf::writeln_buf;
 /// Render one resolved lookup result for terminal output.
 ///
 /// The lookup provenance controls whether users see a normal page or an explicit legacy redirect.
-/// Alias keys use the normal layout because they are alternate reference vocabulary. This formats
+/// Alias keys use the normal layout because they are alternate reference vocabulary. Member
+/// queries render the parent page with a METHOD section naming the queried member. This formats
 /// supplied entries without checking their `canonical` flag or source validity and returns a
 /// newline-terminated page. It performs no terminal I/O.
 pub fn render_lookup_plain(lookup: &Lookup<'_>) -> String {
@@ -30,7 +32,34 @@ pub fn render_lookup_plain(lookup: &Lookup<'_>) -> String {
         Lookup::Legacy {
             entry, canonical, ..
         } => render_legacy(entry, canonical),
+        Lookup::Member {
+            query,
+            parent,
+            method,
+            documented,
+        } => render_member(query, parent, method, *documented),
     }
+}
+
+/// Lay out a member reference: the parent type's normal page, then a METHOD section naming the
+/// queried member. The section states whether the page itself documents the member, so a
+/// mainstream spelling the page does not cover stays a visible miss even though the parent
+/// resolved. Supplied data is trusted; no method table or source validity is checked here.
+fn render_member(query: &str, parent: &Entry, method: &str, documented: bool) -> String {
+    let mut out = render_canonical(parent);
+    let status = if documented {
+        format!(
+            "{query} - `{method}` is documented on the {} page above.",
+            parent.term
+        )
+    } else {
+        format!(
+            "{query} - the {} page does not name `{method}`; run `faber explain --search {method}`.",
+            parent.term
+        )
+    };
+    section(&mut out, "METHOD", [status.as_str()]);
+    out
 }
 
 /// Render ranked search hits in a stable, tab-separated terminal format.
