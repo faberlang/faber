@@ -3201,11 +3201,21 @@ impl KeywordPack for EnLogicalSurfacePack {
     }
 
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "and").then_some("et")
+        match text {
+            "and" => Some("et"),
+            "or" => Some("aut"),
+            "if" => Some("si"),
+            "then" => Some("ergo"),
+            _ => None,
+        }
     }
 
     fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
-        (latin_key == "et").then_some("and")
+        match latin_key {
+            "et" => Some("and"),
+            "aut" => Some("or"),
+            _ => None,
+        }
     }
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
@@ -3258,4 +3268,75 @@ fn ascii_logical_and_reports_once_and_recovers_as_the_conjunction_word() {
         .collect();
     assert_eq!(kinds.len(), 4, "{kinds:?}");
     assert!(matches!(kinds[1], TokenKind::Ident(_)), "{kinds:?}");
+}
+
+#[test]
+fn ascii_logical_or_and_empty_byte_literal_boundaries() {
+    for source in [
+        "a || b",
+        "f() || b",
+        "1 || b",
+        "(a\n || b)",
+        "(a # comment\n || b)",
+        "if a\n || b",
+        "if f({\"key\": 1})\n || b {}",
+    ] {
+        let result = lex_with_locale_pack(source, &EnLogicalSurfacePack);
+        let operator = source.find("||").unwrap() as u32;
+        assert!(
+            result.errors.iter().any(|e| e.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::UnexpectedCharacter)
+                && e.span == crate::Span::new(operator, operator + 2)),
+            "{source}: {:?}",
+            result.errors
+        );
+        assert!(
+            result.errors.iter().any(|e| e.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::UnexpectedCharacter)
+                && e.args.iter().any(|a| a.name == "char" && a.value == "||")
+                && e.args
+                    .iter()
+                    .any(|a| a.name == "keyword" && a.value == "aut")),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+    for source in [
+        "||",
+        "let x ← ||",
+        "f(||)",
+        "a\n||",
+        "a; ||",
+        "if a then b\n||",
+        "f({ a\n|| })",
+    ] {
+        let result = lex_with_locale_pack(source, &EnLogicalSurfacePack);
+        assert!(
+            !result
+                .errors
+                .iter()
+                .any(|e| e.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::UnexpectedCharacter)),
+            "{source}: {:?}",
+            result.errors
+        );
+        assert!(
+            result
+                .tokens
+                .iter()
+                .any(|t| matches!(t.kind, TokenKind::BytesString(_))),
+            "{source}"
+        );
+    }
+
+    // Repeated newline-separated empty byte literals must stay linear-time and error-free.
+    let repeated = "||\n".repeat(4_000);
+    let result = lex_with_locale_pack(&repeated, &EnLogicalSurfacePack);
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let byte_count = result
+        .tokens
+        .iter()
+        .filter(|t| matches!(t.kind, TokenKind::BytesString(_)))
+        .count();
+    assert_eq!(byte_count, 4_000);
 }

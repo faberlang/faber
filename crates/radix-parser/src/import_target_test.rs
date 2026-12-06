@@ -429,3 +429,30 @@ fn unbraced_selective_import_requires_a_member_at_eof() {
         assert_eq!(result.interner.resolve(name.name), "fixum");
     }
 }
+
+#[test]
+fn en_selective_import_mistakes_name_braced_binding() {
+    for source in [
+        "import from \"./eval\" let eval, parse",
+        "import from \"norma:console\" { print }",
+    ] {
+        let result = parse_en(source);
+        issue_error(
+            &result,
+            radix_diagnostics::DiagnosticId::ImportSelectiveBracesRequired,
+        );
+    }
+    assert!(parse_en("import from \"./eval\" let eval").success());
+    assert!(parse_en("import from \"./eval\" const eval, parse").success());
+    let next_line_block = parse_en("import from \"./eval\"\n{ let int x ← 1 }\n");
+    assert!(next_line_block.success(), "{:?}", next_line_block.errors);
+    assert_eq!(imports(&next_line_block).len(), 1);
+    let next_line_json = parse_en("import from \"./eval\"\n{\"key\": 1}\n");
+    assert!(
+        !next_line_json.errors.iter().any(|err| err.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ImportSelectiveBracesRequired)),
+        "{:?}",
+        next_line_json.errors
+    );
+    assert_eq!(imports(&next_line_json).len(), 1);
+}

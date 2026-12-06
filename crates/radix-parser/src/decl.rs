@@ -3064,6 +3064,9 @@ impl Parser {
                     )
                 } else {
                     let name = self.parse_decl_name()?;
+                    if self.check(&TokenKind::Comma) {
+                        return Err(self.import_selective_braces_error());
+                    }
                     (
                         ImportKind::Named {
                             name,
@@ -3073,6 +3076,8 @@ impl Parser {
                         ImportClause::Bind,
                     )
                 }
+            } else if !self.raw_newline_before_next_word() && self.check(&TokenKind::LBrace) {
+                return Err(self.import_selective_braces_error());
             } else if self.eat(&TokenKind::Star) {
                 self.expect_keyword_ident(TokenKind::Ut)?;
                 let alias = self.parse_ident()?;
@@ -3601,6 +3606,18 @@ impl Parser {
     /// Construct an import error at the next non-trivia token without consuming or recording it.
     fn invalid_import_error(&self, id: DiagnosticId) -> ParseError {
         Self::invalid_import_error_at(id, self.current_span())
+    }
+
+    fn import_selective_braces_error(&self) -> ParseError {
+        let mut error = self.invalid_import_error(DiagnosticId::ImportSelectiveBracesRequired);
+        for keyword in [
+            radix_lexer::KeywordId::Importa,
+            radix_lexer::KeywordId::Ex,
+            radix_lexer::KeywordId::Sit,
+        ] {
+            error = error.with_arg(keyword.canonical_key(), self.keyword_surface(keyword));
+        }
+        error
     }
 
     /// Use the common item-list failure shape while identifying the undelimited selective list.

@@ -8397,3 +8397,7 @@ help = "ضع التعبير الشرطي كاملاً بين قوسين: `({ubi}
 [diagnostics.E1865]
 message = "حقول الصنف غير متاحة لـ map"
 help = "استخدم map حيث تكون جميع الحقول مرئية"
+
+[diagnostics.E1866]
+message = "يتطلب الاستيراد الانتقائي ربطًا بين قوسين"
+help = "اكتب `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"

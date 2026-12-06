@@ -8362,3 +8362,7 @@ help = "grouper toute la conditionnelle : `({ubi} c {ergo} a {secus} b)`"
 [diagnostics.E1865]
 message = "les champs de la classe sont inaccessibles pour map"
 help = "utilisez map où tous les champs sont visibles"
+
+[diagnostics.E1866]
+message = "Une importation sélective exige une liaison entre accolades"
+help = "Écrivez `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"

@@ -8362,3 +8362,7 @@ help = "agrupa todo el condicional: `({ubi} c {ergo} a {secus} b)`"
 [diagnostics.E1865]
 message = "los campos de la clase no son accesibles para map"
 help = "use map donde todos los campos sean visibles"
+
+[diagnostics.E1866]
+message = "La importación selectiva requiere una vinculación entre llaves"
+help = "Escribe `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"

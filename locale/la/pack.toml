@@ -8206,3 +8206,7 @@ help = "totam conditionem uncis include: `({ubi} c {ergo} a {secus} b)`"
 [diagnostics.E1865]
 message = "campi generis ad mapam inaccessi sunt"
 help = "utere mapa ubi omnes campi generis visibiles sunt"
+
+[diagnostics.E1866]
+message = "importatio selectiva nexum uncinis inclusum requirit"
+help = "scribe `{importa} {ex} \"./eval\" {sit} {{ eval, parse }` (vel `{importa} {ex} \"norma:console\" {sit} {{ print }`)"

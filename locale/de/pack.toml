@@ -8362,3 +8362,7 @@ help = "das gesamte Konditional klammern: `({ubi} c {ergo} a {secus} b)`"
 [diagnostics.E1865]
 message = "Klassenfelder sind für map nicht erreichbar"
 help = "verwenden Sie map, wo alle Felder sichtbar sind"
+
+[diagnostics.E1866]
+message = "Selektiver Import benötigt eine Bindung in geschweiften Klammern"
+help = "Schreibe `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"

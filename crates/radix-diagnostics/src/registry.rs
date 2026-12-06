@@ -2044,6 +2044,7 @@ define_diagnostic_registry! {
     (MapFieldsLabelMismatch, "E1863", Error),
     (ConditionalUngrouped, "E1864", Error),
     (MapClassFieldsUnreachable, "E1865", Error),
+    (ImportSelectiveBracesRequired, "E1866", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

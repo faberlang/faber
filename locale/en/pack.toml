@@ -8523,3 +8523,7 @@ help = "group the whole conditional: `({ubi} c {ergo} a {secus} b)`"
 [diagnostics.E1865]
 message = "class fields are not reachable for map"
 help = "map only where every instance field is visible"
+
+[diagnostics.E1866]
+message = "selective import requires a braced binding"
+help = "write `{importa} {ex} \"./eval\" {sit} {{ eval, parse }` (or `{importa} {ex} \"norma:console\" {sit} {{ print }`)"

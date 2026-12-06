@@ -213,6 +213,14 @@ impl Default for Interner {
 // LEXER STATE
 // =============================================================================
 
+/// Open delimiter tracked incrementally for line-start `||` disambiguation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Delimiter {
+    Paren,
+    Bracket,
+    Brace,
+}
+
 /// Single-use scanner borrowing one source body and, optionally, a reader pack.
 ///
 /// Owns its token buffers, diagnostics, advisory/identity tables, and interner;
@@ -253,6 +261,12 @@ pub struct Lexer<'a> {
     /// Code has been emitted since the last separately scanned line break.
     /// Literal-internal newlines are not trivia and do not reset this flag.
     line_has_code: bool,
+    /// Open delimiter stack updated incrementally as tokens are emitted.
+    delimiters: Vec<Delimiter>,
+    /// Delimiter depth of the active `si`/`sin` condition head until `{`, `}`, `;`, `ergo`, or `secus` at that depth.
+    condition_head_depth: Option<usize>,
+    /// Whether the most recently emitted non-trivia token can end an expression.
+    last_non_trivia_ends_expr: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -286,6 +300,9 @@ impl<'a> Lexer<'a> {
                 .collect(),
             edition: radix_diagnostics::Edition::DEFAULT,
             line_has_code: false,
+            delimiters: Vec::new(),
+            condition_head_depth: None,
+            last_non_trivia_ends_expr: false,
         }
     }
 
@@ -381,6 +398,58 @@ impl<'a> Lexer<'a> {
     fn emit_token(&mut self, kind: TokenKind, start: u32) {
         if Self::token_counts_as_line_code(&kind) {
             self.line_has_code = true;
+        }
+        match &kind {
+            TokenKind::LParen => self.delimiters.push(Delimiter::Paren),
+            TokenKind::LBracket => self.delimiters.push(Delimiter::Bracket),
+            TokenKind::LBrace => {
+                if self.condition_head_depth == Some(self.delimiters.len()) {
+                    self.condition_head_depth = None;
+                }
+                self.delimiters.push(Delimiter::Brace);
+            }
+            TokenKind::RParen | TokenKind::RBracket => {
+                self.delimiters.pop();
+                if self
+                    .condition_head_depth
+                    .is_some_and(|depth| self.delimiters.len() < depth)
+                {
+                    self.condition_head_depth = None;
+                }
+            }
+            TokenKind::RBrace => {
+                self.delimiters.pop();
+                if self
+                    .condition_head_depth
+                    .is_some_and(|depth| self.delimiters.len() <= depth)
+                {
+                    self.condition_head_depth = None;
+                }
+            }
+            TokenKind::Semicolon => {
+                if self.condition_head_depth == Some(self.delimiters.len()) {
+                    self.condition_head_depth = None;
+                }
+            }
+            TokenKind::Ident(symbol) => {
+                let word = self.interner.resolve(*symbol);
+                let latin_key = self.reader_keyword_latin_keys.get(word).map(String::as_str);
+                if matches!(latin_key, Some("ergo" | "secus"))
+                    || (self.locale_pack.is_none() && matches!(word, "ergo" | "secus"))
+                {
+                    if self.condition_head_depth == Some(self.delimiters.len()) {
+                        self.condition_head_depth = None;
+                    }
+                } else if matches!(latin_key, Some("si" | "sin"))
+                    || (self.locale_pack.is_none() && matches!(word, "si" | "sin"))
+                {
+                    self.condition_head_depth = Some(self.delimiters.len());
+                }
+            }
+            _ => {}
+        }
+        if !kind.is_trivia() {
+            self.last_non_trivia_ends_expr = self.token_ends_expression(&kind);
         }
         self.tokens
             .push(Token::new(kind, Span::new(start, self.cursor.pos())));
@@ -759,7 +828,29 @@ impl<'a> Lexer<'a> {
             '"' => return self.scan_string(start),
             '\'' => return self.scan_ascii_string(start),
             '`' => return self.scan_backtick_string(start),
-            '|' => return self.scan_byte_string(start),
+            '|' => {
+                if self.cursor.peek() == Some('|') && self.pipe_follows_expression() {
+                    self.cursor.advance();
+                    let span = Span::new(start, self.cursor.pos());
+                    let word = self
+                        .reader_keyword_surfaces
+                        .get("aut")
+                        .cloned()
+                        .unwrap_or_else(|| "aut".to_owned());
+                    self.emit_error_with_args(
+                        DiagnosticId::UnexpectedCharacter,
+                        LexErrorKind::CharacterUnexpected,
+                        start,
+                        vec![
+                            DiagnosticArg::new("char", "||"),
+                            DiagnosticArg::new("keyword", "aut"),
+                        ],
+                    );
+                    let kind = self.keyword_or_ident(&word, span);
+                    return self.emit_token(kind, start);
+                }
+                return self.scan_byte_string(start);
+            }
             '«' => return self.scan_guillemet_block_string(start),
             '/' => return self.scan_slash(start),
             '0'..='9' => return self.scan_number(start, c),
@@ -1060,6 +1151,49 @@ impl<'a> Lexer<'a> {
         let sym = self.finish_delimited_literal(start, 1, 1, terminated);
         self.check_literal_escapes(start, sym, TextDelimiter::Backtick, terminated);
         self.emit_token(TokenKind::BacktickString(sym), start);
+    }
+
+    /// A doubled pipe is an operator only after an expression, not in an operand slot.
+    fn pipe_follows_expression(&self) -> bool {
+        if !self.line_has_code {
+            let inside_expr_delim = matches!(
+                self.delimiters.last(),
+                Some(Delimiter::Paren | Delimiter::Bracket)
+            );
+            let in_condition_head = self.condition_head_depth == Some(self.delimiters.len());
+            if !inside_expr_delim && !in_condition_head {
+                return false;
+            }
+        }
+        self.last_non_trivia_ends_expr
+    }
+
+    fn token_ends_expression(&self, kind: &TokenKind) -> bool {
+        match kind {
+            TokenKind::Ident(symbol) => {
+                let word = self.interner.resolve(*symbol);
+                match self.reader_keyword_latin_keys.get(word).map(String::as_str) {
+                    None | Some("verum" | "falsum" | "nulla") => true,
+                    _ => false,
+                }
+            }
+            TokenKind::Integer(_)
+            | TokenKind::BigInteger(_)
+            | TokenKind::FloatText { .. }
+            | TokenKind::Infinity
+            | TokenKind::MathAtom(_)
+            | TokenKind::String(_)
+            | TokenKind::AsciiString(_)
+            | TokenKind::BacktickString(_)
+            | TokenKind::BytesString(_)
+            | TokenKind::RegexString(_)
+            | TokenKind::RParen
+            | TokenKind::RBracket
+            | TokenKind::RBrace
+            | TokenKind::Transpose
+            | TokenKind::Imaginary => true,
+            _ => false,
+        }
     }
 
     /// Scan a compile-time byte literal delimited by ASCII pipes.

@@ -1416,3 +1416,58 @@ fn en_combined_binding_introducers_render_declaration_guidance() {
     assert!(help.contains("`mut T x`"), "{help}");
     assert!(!help.contains("iteration"), "{help}");
 }
+
+#[test]
+fn en_newcomer_import_and_logical_operator_guidance() {
+    let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).expect("English pack");
+    for source in [
+        "import from \"./eval\" let eval, parse",
+        "import from \"norma:console\" { print }",
+    ] {
+        let parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+        let error = parsed
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ImportSelectiveBracesRequired))
+            .expect("import diagnostic");
+        let diagnostic = crate::diagnostics::from_parse_error("input.fab", source, error);
+        let rendered = render_plain_with_pack(&diagnostic, &pack).expect("render");
+        assert!(rendered.contains("let { eval, parse }"), "{rendered}");
+    }
+    for (op, word) in [("&&", "and"), ("||", "or")] {
+        let source = format!("if a {op} b {{ }}");
+        let lexed = radix_lexer::lex_with_locale_pack(&source, &pack);
+        let error = lexed
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnexpectedCharacter))
+            .expect("operator diagnostic");
+        let diagnostic = crate::diagnostics::from_lex_error("input.fab", &source, error);
+        let rendered = render_plain_with_pack(&diagnostic, &pack).expect("render");
+        assert!(rendered.contains(&format!("`{word}`")), "{rendered}");
+        assert!(rendered.contains(op), "{rendered}");
+    }
+}
+
+#[test]
+fn selective_import_guidance_uses_each_reader_surface() {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
+        let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).expect("pack");
+        let import = &pack.keywords["importa"].canonical;
+        let from = &pack.keywords["ex"].canonical;
+        let binding = &pack.keywords["sit"].canonical;
+        let source = format!("{import} {from} \"./eval\" {binding} eval, parse");
+        let parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&source, &pack));
+        let error = parsed
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ImportSelectiveBracesRequired))
+            .unwrap_or_else(|| panic!("{locale}: {:?}", parsed.errors));
+        let diagnostic = crate::diagnostics::from_parse_error("input.fab", &source, error);
+        let rendered = render_plain_with_pack(&diagnostic, &pack).expect("render");
+        assert!(
+            rendered.contains(&format!("{import} {from} \"./eval\" {binding} {{ eval, parse }}")),
+            "{locale}: {rendered}"
+        );
+    }
+}

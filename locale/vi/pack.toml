@@ -8397,3 +8397,7 @@ help = "đặt toàn bộ biểu thức điều kiện trong ngoặc đơn: `({u
 [diagnostics.E1865]
 message = "các trường lớp không thể truy cập cho map"
 help = "dùng map ở nơi tất cả các trường đều hiển thị"
+
+[diagnostics.E1866]
+message = "Nhập chọn lọc cần liên kết trong dấu ngoặc nhọn"
+help = "Viết `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"
