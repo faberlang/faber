@@ -8334,3 +8334,11 @@ help = "use a source and destination with the same shape"
 [diagnostics.E1858]
 message = "`{keyword}` ne peut pas être combiné dans une déclaration"
 help = "ne combinez pas `{keyword}` ; écrivez `{writable} T x` pour une déclaration modifiable"
+
+[diagnostics.E1859]
+message = "`ordered` requires a collective with a combine; this loop has none"
+help = "use `lane` or `group` for a loop"
+
+[diagnostics.E1860]
+message = "ordered collective execution is not available yet"
+help = "use `lane` or remove the directive until ordered execution is available"

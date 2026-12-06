@@ -303,7 +303,15 @@ impl Parser {
             TokenKind::Ident(sym) if self.keyword_claim_id(sym) == Some(radix_lexer::KeywordId::Filum)
         ) {
             self.advance();
-            Some(self.parse_thread_lane_directive()?)
+            let directive = self.parse_thread_lane_directive()?;
+            if self.interner.resolve(directive.name) == "ordered" {
+                return Err(ParseError::from_id(
+                    DiagnosticId::ThreadOrderedLoopNoCombine,
+                    ParseErrorKind::Expected,
+                    directive.span,
+                ));
+            }
+            Some(directive)
         } else {
             None
         };

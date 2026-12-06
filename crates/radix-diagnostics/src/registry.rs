@@ -2038,6 +2038,8 @@ define_diagnostic_registry! {
     (ShapedConversionFamilyMismatch, "E1856", Error),
     (ShapedConversionShapeMismatch, "E1857", Error),
     (CombinedBindingIntroducers, "E1858", Error),
+    (ThreadOrderedLoopNoCombine, "E1859", Error),
+    (ThreadOrderedCollectiveNotBuilt, "E1860", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

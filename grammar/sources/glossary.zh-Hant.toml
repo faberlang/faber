@@ -7,6 +7,7 @@ schema = "grammar-glossary/v1"
 locale = "zh-Hant"
 
 [keywords]
+ordered = "ordered"
 ab = "範圍"
 ad = "端點"
 adfirma = "斷言"

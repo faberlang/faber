@@ -7,6 +7,7 @@ schema = "grammar-glossary/v1"
 locale = "ru"
 
 [keywords]
+ordered = "ordered"
 ab = "диапазон"
 ad = "вызов"
 adfirma = "утверди"

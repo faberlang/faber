@@ -7,6 +7,7 @@ schema = "grammar-glossary/v1"
 locale = "th-TH"
 
 [keywords]
+ordered = "ordered"
 ab = "ช่วง"
 ad = "ถึง"
 adfirma = "ยืนยัน"

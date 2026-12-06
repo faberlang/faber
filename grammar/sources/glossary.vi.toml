@@ -7,6 +7,7 @@ schema = "grammar-glossary/v1"
 locale = "vi"
 
 [keywords]
+ordered = "ordered"
 ab = "khoảng"
 ad = "gọi"
 adfirma = "khẳng_định"

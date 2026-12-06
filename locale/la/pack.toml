@@ -1343,11 +1343,11 @@ help = "scribe litteralem numeri integri non negativi post `{modifier}`"
 
 [diagnostics.E0252]
 message = "clausula `{filum}` verbum praecepti requirit"
-help = "scribe `{filum} lane` aut `{filum} group`; verbum post `{filum}` praeceptum nominat, non ligamen"
+help = "scribe `{filum} lane`, `{filum} group` aut `{filum} ordered`; verbum post `{filum}` praeceptum nominat, non ligamen"
 
 [diagnostics.E0253]
 message = "`{word}` praeceptum `filum` non est"
-help = "verbum post `{filum}` praeceptum est, non ligamen; scribe `{filum} lane` aut `{filum} group`"
+help = "verbum post `{filum}` praeceptum est, non ligamen; scribe `{filum} lane`, `{filum} group` aut `{filum} ordered`"
 
 [diagnostics.E0254]
 message = "exspectabatur `:` post titulum elementi iunctae"
@@ -8178,3 +8178,11 @@ help = "utere fonte et destinatione eiusdem figurae"
 [diagnostics.E1858]
 message = "`{keyword}` coniungi non potest"
 help = "noli `{keyword}` coniungere; scribe `{writable} T x` pro declaratione scriptibili"
+
+[diagnostics.E1859]
+message = "`ordered` collectionem cum coniunctione requirit; haec iteratio coniunctionem non habet"
+help = "in iteratione utere `lane` aut `group`"
+
+[diagnostics.E1860]
+message = "executio collectionis ordinatae nondum sustinetur"
+help = "utere `lane` aut praeceptum remove donec executio ordinata sustineatur"

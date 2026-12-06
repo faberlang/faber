@@ -1110,6 +1110,98 @@ fn empty_explicit_range_reduction_refuses_plain_cell() {
 }
 
 #[test]
+fn thread_ordered_collectives_fail_closed() {
+    use radix_diagnostics::DiagnosticId;
+    for (locale, head) in [
+        (
+            "la",
+            "reducta via summa ex [1, 2] apud [i] filum ordered sit s { redde s }",
+        ),
+        (
+            "la",
+            "scan via summa ex [1, 2] apud [i] filum ordered sit s { redde s }",
+        ),
+        (
+            "en",
+            "reduce via sum from [1, 2] at [i] thread ordered let s { return s }",
+        ),
+        (
+            "en",
+            "scan via sum from [1, 2] at [i] thread ordered let s { return s }",
+        ),
+    ] {
+        let source = if locale == "en" {
+            format!("main {{ return {head} }}")
+        } else {
+            format!("incipit {{ redde {head} }}")
+        };
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                locale,
+            ))
+            .unwrap(),
+        );
+        let fixture = crate::test_support::analyze_source_with_config(&source, config);
+        assert!(
+            fixture
+                .result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::ThreadOrderedCollectiveNotBuilt)),
+            "{locale}: {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn thread_ordered_corpus_refusals() {
+    use radix_diagnostics::DiagnosticId;
+    for (locale, corpus, expected) in [
+        (
+            "en",
+            include_str!("../../../corpus/behavior/thread-ordered/en-loop/main.fab"),
+            DiagnosticId::ThreadOrderedLoopNoCombine,
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/behavior/thread-ordered/la-loop/main.fab"),
+            DiagnosticId::ThreadOrderedLoopNoCombine,
+        ),
+        (
+            "en",
+            include_str!("../../../corpus/behavior/thread-ordered/en-unknown/main.fab"),
+            DiagnosticId::ThreadModeUnknown,
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/behavior/thread-ordered/la-unknown/main.fab"),
+            DiagnosticId::ThreadModeUnknown,
+        ),
+    ] {
+        let source = corpus.split_once("+++ faber\n").unwrap().1;
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                locale,
+            ))
+            .unwrap(),
+        );
+        let fixture = crate::test_support::analyze_source_with_config(source, config);
+        assert!(
+            fixture
+                .result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(expected)),
+            "{locale}: {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn en_print_call_hints_the_console_namespace_or_a_bound_value() {
     let mut config = PassConfig::for_target(Target::MirClif);
     config.locale_pack = Some(

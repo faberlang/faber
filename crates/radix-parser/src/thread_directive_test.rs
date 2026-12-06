@@ -1,6 +1,6 @@
 //! The `filum` clause word is a directive, not a binding.
 //!
-//! `lane` or `group` is required: any other word after
+//! `lane`, `group`, or `ordered` is required: any other word after
 //! `filum` is refused `PARSE001:thread_mode_unknown` with the word that was
 //! written, and `filum` followed by a non-word token is refused
 //! `PARSE001:thread_mode_missing`. `lane` itself stays an ordinary
@@ -13,6 +13,19 @@ fn filum_lane_directive_parses() {
     let _ = parse_ok_la("itera ex t apud [i] filum lane sit v { tacet }");
     let _ = parse_ok_la("redde reducta via summa ex t apud [i] filum lane sit s { redde s }");
     let _ = parse_ok_la("redde scan via summa ex t apud [i] filum lane sit k { redde k }");
+}
+
+#[test]
+fn filum_ordered_directive_parses_for_collectives() {
+    let _ = parse_ok_la("redde reducta via summa ex t apud [i] filum ordered sit s { redde s }");
+    let _ = parse_ok_la("redde scan via summa ex t apud [i] filum ordered sit k { redde k }");
+    let _ = parse_ok_la("varia numerus ordered ← 5");
+    let _ = parse_ok_la(
+        "itera ex t filum group sit v { redde reducta via summa ex t apud [i] filum ordered sit s { redde s } }",
+    );
+    let _ = parse_ok_la(
+        "itera ex t filum group sit v { redde scan via summa ex t apud [i] filum ordered sit s { redde s } }",
+    );
 }
 
 #[test]
@@ -78,4 +91,44 @@ fn filum_missing_word_is_refused_by_name() {
 fn lane_stays_an_ordinary_identifier() {
     let _ = parse_ok_la("varia numerus lane ← 5");
     let _ = parse_ok_la("redde lane");
+}
+
+#[test]
+fn thread_directive_ordered_loop_has_no_combine() {
+    let source = "itera ex t apud [i] filum ordered sit v { tacet }";
+    let parsed = crate::test_support::parse_program_la(source);
+    let error = parsed
+        .errors
+        .iter()
+        .find(|error| {
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ThreadOrderedLoopNoCombine)
+        })
+        .expect("ordered loop diagnostic");
+    let start = source.find("ordered").unwrap() as u32;
+    assert_eq!(error.span, radix_lexer::Span::new(start, start + 7));
+}
+
+#[test]
+fn thread_directive_visitor_sees_ordered_collectives() {
+    use radix_syntax::Visitor;
+    struct Identifiers(Vec<radix_lexer::Symbol>);
+    impl Visitor for Identifiers {
+        fn visit_ident(&mut self, ident: &radix_syntax::Ident) {
+            self.0.push(ident.name);
+        }
+    }
+    let parsed = parse_ok_la(
+        "redde reducta via summa ex t apud [i] filum ordered sit s { redde s }\n\
+         redde scan via summa ex t apud [j] filum ordered sit x { redde x }",
+    );
+    let mut visitor = Identifiers(Vec::new());
+    visitor.visit_program(parsed.program.as_ref().unwrap());
+    assert_eq!(
+        visitor
+            .0
+            .iter()
+            .filter(|name| parsed.interner.resolve(**name) == "ordered")
+            .count(),
+        2
+    );
 }

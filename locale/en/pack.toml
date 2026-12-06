@@ -1634,11 +1634,11 @@ help = "write a non-negative integer literal after `{modifier}`"
 
 [diagnostics.E0252]
 message = "the `{filum}` clause needs its directive word"
-help = "write `{filum} lane` or `{filum} group`; the word after `{filum}` names the directive, not a binding"
+help = "write `{filum} lane`, `{filum} group`, or `{filum} ordered`; the word after `{filum}` names the directive, not a binding"
 
 [diagnostics.E0253]
 message = "`{word}` is not a thread directive"
-help = "the word after `{filum}` is a directive, not a binding; write `{filum} lane` or `{filum} group`"
+help = "the word after `{filum}` is a directive, not a binding; write `{filum} lane`, `{filum} group`, or `{filum} ordered`"
 
 [diagnostics.E0254]
 message = "expected `:` after the tuple element label"
@@ -8495,3 +8495,11 @@ help = "use a source and destination with the same shape"
 [diagnostics.E1858]
 message = "`{keyword}` cannot be combined in a declaration"
 help = "do not combine `{keyword}`; write `{writable} T x` for a writable declaration"
+
+[diagnostics.E1859]
+message = "`ordered` requires a collective with a combine; this loop has none"
+help = "use `lane` or `group` for a loop"
+
+[diagnostics.E1860]
+message = "ordered collective execution is not available yet"
+help = "use `lane` or remove the directive until ordered execution is available"

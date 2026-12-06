@@ -7,6 +7,7 @@ schema = "grammar-glossary/v1"
 locale = "es"
 
 [keywords]
+ordered = "ordered"
 ab = "rango"
 ad = "llamar"
 adfirma = "afirmar"
