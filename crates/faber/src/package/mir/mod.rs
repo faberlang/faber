@@ -1172,6 +1172,16 @@ pub(crate) struct AdmittedDeviceSession {
     pub(crate) stream_chunk_bytes: Option<std::num::NonZeroU64>,
 }
 
+impl AdmittedDeviceSession {
+    /// Test-only: choose the budget the package-derived placement plan reads, letting a
+    /// package test hold the allocator roomy while the policy sees a tight limit.
+    #[cfg(test)]
+    pub(crate) fn with_placement_budget(mut self, bytes: u64) -> Self {
+        self.min_budget_bytes = bytes;
+        self
+    }
+}
+
 #[cfg(all(feature = "run", feature = "device-runtime"))]
 impl AdmittedDeviceSession {
     /// Ask the driver to time every launch on the GPU, as the interpreted device route does when
