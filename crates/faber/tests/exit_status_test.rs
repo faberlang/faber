@@ -140,6 +140,30 @@ fn promoted_warnings_exit_65_and_plain_warnings_exit_0() {
 }
 
 #[test]
+fn init_scaffold_passes_deny_warnings_check() {
+    // Regression (W0064): the scaffold printed with the deprecated `print`
+    // statement, so a fresh package reported a deprecated I/O form on check.
+    let dir = tempfile::tempdir().expect("scratch");
+    let root = dir.path().join("demo");
+    let root = root.to_str().expect("utf8");
+    let (code, stderr) = faber(&["init", root]);
+    assert_eq!(code, Some(0), "init failed:\n{stderr}");
+    let (code, stderr) = faber(&["check", "--deny-warnings", root]);
+    assert_eq!(
+        code,
+        Some(0),
+        "a fresh package must check clean under --deny-warnings:\n{stderr}"
+    );
+    // Denying the deprecation code itself proves the scaffold no longer emits it.
+    let (code, stderr) = faber(&["check", "--deny", "W0064", root]);
+    assert_eq!(
+        code,
+        Some(0),
+        "a fresh package must not emit the deprecated I/O form warning:\n{stderr}"
+    );
+}
+
+#[test]
 fn bad_arguments_exit_64() {
     let dir = tempfile::tempdir().expect("scratch");
     let good = source(dir.path(), "good.fab", GOOD);
