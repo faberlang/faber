@@ -671,6 +671,7 @@ functio inner_de(lista<numerus> xs) → vacuum {
             &mut dead_call_defaults,
             &mut callable_coercions,
             &mut Vec::new(),
+            &mut Default::default(),
         ) else {
             panic!("expected de comma head with apud to be rejected");
         };

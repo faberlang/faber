@@ -1086,6 +1086,7 @@ pub(crate) struct FailableCallTracker<S = Span> {
     pub(crate) checked: u32,
     pub(crate) proven: u32,
     pub(crate) dead_defaults: Vec<S>,
+    pub(crate) throw_sites: handroll::FxHashSet<radix_hir::HirId>,
 }
 
 impl<S> FailableCallTracker<S> {

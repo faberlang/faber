@@ -2809,6 +2809,9 @@ impl TypeChecker<'_> {
             return false;
         }
         self.failable_calls.record_failable_call();
+        if let Some(id) = self.active_throw_expr {
+            self.failable_calls.throw_sites.insert(id);
+        }
 
         match self.body.error_sink {
             Some(ErrorSink::Local(handler_ty)) => {

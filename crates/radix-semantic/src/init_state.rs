@@ -60,3 +60,25 @@ impl InitState {
         }
     }
 }
+
+/// Whether a binding still owns a failable promise on a modeled path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromiseState {
+    Pending,
+    Consumed,
+}
+
+/// Unlike definite initialization, an obligation survives if *any* path has it.
+/// An absent binding is the identity, not an uninitialized path.
+#[must_use]
+pub fn join_pending(a: Option<PromiseState>, b: Option<PromiseState>) -> Option<PromiseState> {
+    match (a, b) {
+        (Some(PromiseState::Pending), _) | (_, Some(PromiseState::Pending)) => {
+            Some(PromiseState::Pending)
+        }
+        (Some(PromiseState::Consumed), _) | (_, Some(PromiseState::Consumed)) => {
+            Some(PromiseState::Consumed)
+        }
+        (None, None) => None,
+    }
+}

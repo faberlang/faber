@@ -2137,6 +2137,9 @@ fn check_registered_intrinsic(
                                 is_static: false,
                             };
                             checker.reject_failable_call(&sig, span);
+                            if let Some(id) = checker.active_throw_expr {
+                                checker.failable_calls.throw_sites.remove(&id);
+                            }
                         }
                     }
                     Some((
@@ -2229,6 +2232,9 @@ fn check_registered_intrinsic(
                 is_static: false,
             };
             checker.reject_failable_call(&sig, span);
+            if access_proven && let Some(id) = checker.active_throw_expr {
+                checker.failable_calls.throw_sites.remove(&id);
+            }
         }
         value_ty
     } else if bounded_appende {

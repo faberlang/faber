@@ -526,6 +526,7 @@ pub(crate) struct TypeChecker<'a> {
 
     /// Failable-call and proven-in-bounds counters for nested `⊥` call-default tracking.
     pub(crate) failable_calls: FailableCallTracker,
+    active_throw_expr: Option<HirId>,
 
     /// Active interval step and unbounded `±∞` endpoint admission posture.
     pub(crate) intervallum_mode: IntervallumMode,
@@ -696,6 +697,7 @@ pub(crate) fn typecheck_with_interner(
         &mut dead_call_defaults,
         &mut callable_coercions,
         &mut Vec::new(),
+        &mut FxHashSet::default(),
     )
 }
 
@@ -746,6 +748,7 @@ pub(crate) fn typecheck_with_config(
     dead_call_defaults: &mut Vec<Span>,
     callable_coercions: &mut Vec<crate::passes::callable_discipline::CallableCoercionObligation>,
     shaped_checked: &mut Vec<Span>,
+    implicit_throw_sites: &mut FxHashSet<HirId>,
 ) -> Result<(), Vec<SemanticError>> {
     let mut checker = TypeChecker::new(resolver, types, interner, config.target);
     checker.config.check_backend = !config.defer_backend_checks;
@@ -855,6 +858,7 @@ pub(crate) fn typecheck_with_config(
     *shaped_checked = checker.shaped_checked;
     *shape_obligations = checker.shape_obligations;
     *tensor_edge_policies = checker.tensor_policy.tensor_edge_policies;
+    *implicit_throw_sites = checker.failable_calls.throw_sites;
     *dead_call_defaults = checker.failable_calls.dead_defaults;
     *callable_coercions = checker.callables.callable_coercions;
 
@@ -908,6 +912,7 @@ impl<'a> TypeChecker<'a> {
             fn_scope: FunctionScopeFrame::default(),
             scopes: ScopeStack::default(),
             failable_calls: FailableCallTracker::default(),
+            active_throw_expr: None,
             intervallum_mode: IntervallumMode::Stored,
             shape_site: ShapeSiteState::default(),
             store_state: StoreCheckState::default(),

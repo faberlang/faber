@@ -2129,6 +2129,9 @@ fn deferred_failable_promise_assignment_requires_use() {
         assert!(errors.iter().any(|error| {
             source[error.span.start as usize..error.span.end as usize].contains("varia promissum")
         }));
+        assert!(errors.iter().any(|error| {
+            source[error.span.start as usize..error.span.end as usize].trim() == "pending ← fetch()"
+        }));
     }
 }
 
@@ -2140,14 +2143,16 @@ functio store() {
     varia promissum<numerus ⇥ textus> pending
 }
 "#;
-    let mut config = crate::PassConfig::for_target(Target::HirRust);
-    config.lint = false;
-    let result = test_support::analyze_source_with_config_la(source, config);
-    assert!(
-        !result.diagnostics.iter().any(|d| d.is_error()),
-        "{:?}",
-        result.diagnostics
-    );
+    for lint in [false, true] {
+        let mut config = crate::PassConfig::for_target(Target::HirRust);
+        config.lint = lint;
+        let result = test_support::analyze_source_with_config_la(source, config);
+        assert!(
+            !result.diagnostics.iter().any(|d| d.is_error()),
+            "{:?}",
+            result.diagnostics
+        );
+    }
 }
 
 #[test]

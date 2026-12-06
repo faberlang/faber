@@ -32,3 +32,19 @@ fn join_paths_preserves_agreement_and_degrades_mixed_states() {
         InitState::MaybeAssigned
     );
 }
+
+#[test]
+fn promise_join_pending_is_commutative_and_absence_is_identity() {
+    use crate::init_state::{PromiseState::*, join_pending};
+    for (a, b, expected) in [
+        (None, None, None),
+        (None, Some(Consumed), Some(Consumed)),
+        (None, Some(Pending), Some(Pending)),
+        (Some(Consumed), Some(Consumed), Some(Consumed)),
+        (Some(Consumed), Some(Pending), Some(Pending)),
+        (Some(Pending), Some(Pending), Some(Pending)),
+    ] {
+        assert_eq!(join_pending(a, b), expected);
+        assert_eq!(join_pending(b, a), expected);
+    }
+}

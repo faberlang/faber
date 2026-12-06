@@ -8,9 +8,8 @@
 //! and initialization/write legality in `definite_assignment`.
 //!
 //! The semantic coordinator calls this suite after flow, coverage, return-path,
-//! and cursor checks, even if earlier diagnostics remain. With lint disabled,
-//! only dropped-failable-promise admission errors are retained. Missing optional
-//! expression types skip type-dependent checks. This pass does not select a
+//! and cursor checks, when lint is enabled, even if earlier diagnostics remain.
+//! Missing optional expression types skip type-dependent checks. This pass does not select a
 //! target or apply warning promotion itself. Ordinary
 //! binding shadowing is a hard `ShadowedVariable` error; unused declarations,
 //! keyword-shadowing findings, redundant casts, and style advice use warning
@@ -234,12 +233,6 @@ struct LintContext<'a> {
     mutated: FxHashSet<radix_hir::DefId>,
     /// Declaration-order candidates for unused-binding findings.
     defs: Vec<(radix_hir::DefId, Span, WarningKind)>,
-    /// Failable promise bindings, with whether they start initialized.
-    failable_promise_defs: Vec<(radix_hir::DefId, Span, bool)>,
-    /// Value reads, excluding a plain assignment target.
-    promise_reads: FxHashSet<radix_hir::DefId>,
-    /// Bindings assigned after their declaration.
-    promise_assignments: FxHashSet<radix_hir::DefId>,
     /// Mutable declarations eligible for unnecessary-mutability advice.
     mutable_locals: Vec<(radix_hir::DefId, Span)>,
     /// All mutable locals, including ref slots excluded from that advice.
@@ -315,9 +308,6 @@ impl<'a> LintContext<'a> {
             used: FxHashSet::default(),
             mutated: FxHashSet::default(),
             defs: Vec::new(),
-            failable_promise_defs: Vec::new(),
-            promise_reads: FxHashSet::default(),
-            promise_assignments: FxHashSet::default(),
             mutable_locals: Vec::new(),
             mutable_local_defs: FxHashSet::default(),
             mutating_methods: MutatingMethods::default(),
@@ -489,18 +479,6 @@ impl<'a> LintContext<'a> {
             self.check_block(entry, false);
         }
 
-        for (def_id, span, initialized) in &self.failable_promise_defs {
-            if (*initialized || self.promise_assignments.contains(def_id))
-                && !self.promise_reads.contains(def_id)
-            {
-                self.errors.push(SemanticError::from_id(
-                    DiagnosticId::FailablePromiseDropped,
-                    SemanticErrorKind::TypeMismatch,
-                    *span,
-                ));
-            }
-        }
-
         for (def_id, span, kind) in &self.defs {
             if !self.used.contains(def_id) {
                 let issue = match kind {
@@ -587,48 +565,10 @@ impl<'a> LintContext<'a> {
             if !self.is_name_hole(param.name) {
                 self.declare_binding(param.name, param.def_id, param.span, func.body.is_some());
             }
-            if func.body.is_some()
-                && matches!(
-                    param.mode,
-                    radix_hir::HirParamMode::Owned | radix_hir::HirParamMode::From
-                )
-                && matches!(self.types.get(param.ty), Type::PromiseFailable(..))
-            {
-                self.failable_promise_defs
-                    .push((param.def_id, param.span, true));
-            }
             self.warn_on_explicit_ignotum(param.ty, param.span);
         }
         if let Some(body) = &func.body {
             self.check_block(body, false);
-            // A final one-armed conditional cannot consume a newly initialized
-            // promise on its false path. Limit this to a plain condition so
-            // evaluating it cannot itself pass the promise on.
-            if body.expr.is_none()
-                && let [.., local_stmt, conditional] = body.statements.as_slice()
-                && let HirStatementKind::Local(local) = &local_stmt.kind
-                && local.init.is_some()
-                && !local.is_await
-                && let HirStatementKind::Expr(expr) = &conditional.kind
-                && let HirExpressionKind::If {
-                    cond,
-                    else_block: None,
-                    then_catch: None,
-                    ..
-                } = &expr.kind
-                && matches!(cond.kind, HirExpressionKind::Path(_))
-                && self
-                    .failable_promise_defs
-                    .iter()
-                    .any(|(id, _, _)| *id == local.def_id)
-                && self.promise_reads.contains(&local.def_id)
-            {
-                self.errors.push(SemanticError::from_id(
-                    DiagnosticId::FailablePromiseDropped,
-                    SemanticErrorKind::TypeMismatch,
-                    local_stmt.span,
-                ));
-            }
         }
         self.pop_scope();
         self.page_params = saved_page_params;
@@ -736,15 +676,6 @@ impl<'a> LintContext<'a> {
     fn check_local(&mut self, local: &HirLocal, span: Span) {
         if !self.is_name_hole(local.name) && !self.synthesized_locals.contains(&local.def_id) {
             self.declare_binding(local.name, local.def_id, span, true);
-            let ty = local
-                .ty
-                .or_else(|| local.init.as_ref().and_then(|init| init.ty));
-            if !local.is_await
-                && ty.is_some_and(|ty| matches!(self.types.get(ty), Type::PromiseFailable(..)))
-            {
-                self.failable_promise_defs
-                    .push((local.def_id, span, local.init.is_some()));
-            }
         }
         if let Some(ty) = local.ty {
             self.warn_on_explicit_ignotum(ty, span);
@@ -1229,7 +1160,6 @@ impl HirVisitor for LintContext<'_> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
                 self.used.insert(*def_id);
-                self.promise_reads.insert(*def_id);
             }
             // An explicit conversion through a registered function is a use
             // even though its HIR node is not an ordinary call expression.
@@ -1286,7 +1216,6 @@ impl HirVisitor for LintContext<'_> {
             HirExpressionKind::Assign(target, value) => {
                 self.mark_place_mutated(target);
                 if let HirExpressionKind::Path(def_id) = &target.kind {
-                    self.promise_assignments.insert(*def_id);
                     self.used.insert(*def_id);
                 } else {
                     self.visit_expr(target);

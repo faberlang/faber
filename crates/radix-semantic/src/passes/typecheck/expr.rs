@@ -1017,6 +1017,17 @@ impl TypeChecker<'_> {
         expr: &mut HirExpression,
         expected: Option<TypeId>,
     ) -> TypeId {
+        let previous = self.active_throw_expr.replace(expr.id);
+        let ty = self.check_expr_with_expected_inner(expr, expected);
+        self.active_throw_expr = previous;
+        ty
+    }
+
+    fn check_expr_with_expected_inner(
+        &mut self,
+        expr: &mut HirExpression,
+        expected: Option<TypeId>,
+    ) -> TypeId {
         self.expr_handoff.last_synthesized_expr = None;
         // Numeric-twin and axis-related probes may have checked this receiver.
         // Checking is not idempotent: an intrinsic call can canonicalize its

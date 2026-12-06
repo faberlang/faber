@@ -7,21 +7,14 @@
 //! mutate receivers. Constants, functions, methods, and the module entry are visited without
 //! changing HIR or arenas.
 //!
-//! `si`, `discerne`, and guard-clause branches join initialization states: only `Assigned` on both
-//! modeled paths remains definitely initialized. Immutable locals permit deferred initialization
-//! but reject later writes. Parameter modes and exclusive-value types control parameter write
-//! checks; tensor/matrix index stores are treated as in-place mutations rather than root rebinding.
-//! Borrow legality, type compatibility, lvalue validity, and return-path coverage live in
-//! neighboring passes.
+//! Initialization joins retain only facts true on every modeled path. Failable-promise
+//! obligations use the opposite join: a pending value on any continuing path wins.
+//! Promise frames are callable-local, so closure construction does not read or write
+//! captured obligations. Returns report the current frame after evaluating their value.
 //!
-//! This is statement-order analysis, not a full control-flow proof. Loops are walked once without a
-//! zero-iteration join or fixed point, and exits do not stop traversal. Handler joins exclude
-//! catches proven to exit. Match joins include the listed arms only, without an implicit unmatched path;
-//! exhaustiveness is checked separately. Default expression traversal also visits both operands of
-//! short-circuit forms. Closure analysis replaces initialization state rather than importing
-//! capture states, but keeps the enclosing write-policy sets. Reads of untracked definitions are
-//! ignored. These limits matter when interpreting success: it means no violation was found in this
-//! traversal model, not that arbitrary CFG paths were proved.
+//! This is structured traversal, not a complete CFG proof. Initialization still walks
+//! loops once and visits text after exits. Promise tracking additionally models branch
+//! skips and loop-carried obligations; fields are not tracked independently.
 //!
 //! Violations accumulate as structured semantic errors; no partial state table is exported. The
 //! coordinator appends them before exhaustiveness and return-path analysis. This pass does not read
@@ -36,7 +29,7 @@ use super::method_receiver_mutation::{self, MutatingMethods};
 use super::return_path::{
     contains_rumpe_block, contains_rumpe_expr, contains_rumpe_stmt, is_literal_true,
 };
-use crate::init_state::InitState;
+use crate::init_state::{InitState, PromiseState, join_pending};
 use crate::{Resolver, SemanticError, SemanticErrorKind, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr};
@@ -71,9 +64,10 @@ const ISSUE_POSSIBLY_UNINITIALIZED: DiagnosticId = DiagnosticId::PossiblyUniniti
 ///
 /// # Errors
 ///
-/// Returns accumulated `UseBeforeInit`, `ImmutableAssignment`, and `AssignToImmutableBorrow`
-/// diagnostics, with issue arguments distinguishing the rejected use or write. Ordinary tracked
-/// reads require `Assigned`; `sponte` slots and definitions absent from the state map are exempt.
+/// Returns accumulated `UseBeforeInit`, `ImmutableAssignment`, `AssignToImmutableBorrow`, and
+/// `FailablePromiseDropped` diagnostics, with issue arguments distinguishing the rejected use or
+/// write. Ordinary tracked reads require `Assigned`; `sponte` slots and definitions absent from the
+/// state map are exempt.
 /// Findings do not stop the walk: even a refused store may mark a tracked root assigned, so a
 /// later read need not produce another initialization finding. Callers must reject the
 /// error-bearing result rather than infer that its eventual state was legal.
@@ -89,8 +83,20 @@ pub fn analyze(
     types: &TypeTable,
     interner: &Interner,
 ) -> Result<(), Vec<SemanticError>> {
+    analyze_with_throw_sites(hir, resolver, types, interner, &FxHashSet::default())
+}
+
+/// Analyze using typecheck's synchronous alternate-exit sites.
+pub(crate) fn analyze_with_throw_sites(
+    hir: &HirModule,
+    resolver: &Resolver,
+    types: &TypeTable,
+    interner: &Interner,
+    throw_sites: &FxHashSet<radix_hir::HirId>,
+) -> Result<(), Vec<SemanticError>> {
     let mutating = method_receiver_mutation::collect(hir, types, interner);
     let mut checker = DefiniteAssignmentChecker::new(types, resolver, interner, mutating);
+    checker.throw_sites.clone_from(throw_sites);
     checker.enum_variants = collect_all_enum_variants(hir, resolver);
     checker.check_program(hir);
 
@@ -100,10 +106,24 @@ pub fn analyze(
     Ok(())
 }
 
-/// Per-run diagnostics and per-callable binding facts; branch joins replace only `states`.
+#[derive(Default)]
+struct PromiseLoopFrame {
+    breaks: Option<FxHashMap<DefId, PromiseState>>,
+    continues: Option<FxHashMap<DefId, PromiseState>>,
+}
+
+/// Per-run diagnostics and per-callable binding facts.
 struct DefiniteAssignmentChecker<'a> {
     /// Absent means untracked, not unassigned; only explicitly introduced slots are checked.
     states: FxHashMap<DefId, InitState>,
+    promises: FxHashMap<DefId, PromiseState>,
+    promise_spans: FxHashMap<DefId, radix_lexer::Span>,
+    promise_types: FxHashMap<DefId, Option<radix_types::TypeId>>,
+    promise_loops: Vec<PromiseLoopFrame>,
+    promise_handlers: Vec<Option<FxHashMap<DefId, PromiseState>>>,
+    throw_sites: FxHashSet<radix_hir::HirId>,
+    promise_reported: FxHashSet<DefId>,
+    promise_reachable: bool,
     /// Parameters whose reads are permitted even without an observed assignment.
     sponte_slots: FxHashSet<DefId>,
     /// Immutable locals and selected non-exclusive parameters. Parameter entries also occur in
@@ -143,6 +163,14 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             enum_variants: FxHashMap::default(),
             policy_domains: FxHashMap::default(),
             states: FxHashMap::default(),
+            promises: FxHashMap::default(),
+            promise_spans: FxHashMap::default(),
+            promise_types: FxHashMap::default(),
+            promise_loops: Vec::new(),
+            promise_handlers: Vec::new(),
+            throw_sites: FxHashSet::default(),
+            promise_reported: FxHashSet::default(),
+            promise_reachable: true,
             sponte_slots: FxHashSet::default(),
             write_once: FxHashSet::default(),
             repointable: FxHashSet::default(),
@@ -160,6 +188,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         if let Some(entry) = &hir.entry {
             self.reset();
             self.check_block(entry);
+            self.report_promises();
         }
     }
 
@@ -204,12 +233,20 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
         if let Some(body) = &func.body {
             self.check_block(body);
+            self.report_promises();
         }
     }
 
     /// Forget binding-local facts, but preserve arenas, the method summary, and accumulated errors.
     fn reset(&mut self) {
         self.states.clear();
+        self.promises.clear();
+        self.promise_spans.clear();
+        self.promise_types.clear();
+        self.promise_loops.clear();
+        self.promise_handlers.clear();
+        self.promise_reported.clear();
+        self.promise_reachable = true;
         self.sponte_slots.clear();
         self.write_once.clear();
         self.repointable.clear();
@@ -219,6 +256,16 @@ impl<'a> DefiniteAssignmentChecker<'a> {
     /// Classify a parameter's write policy and seed its initial read state.
     fn register_param(&mut self, param: &HirParam) {
         self.track_binding(param.def_id);
+        if matches!(param.mode, HirParamMode::Owned | HirParamMode::From)
+            && matches!(
+                self.types.get(param.ty),
+                radix_types::Type::PromiseFailable(..)
+            )
+        {
+            self.promise_spans.insert(param.def_id, param.span);
+            self.promise_types.insert(param.def_id, Some(param.ty));
+            self.promises.insert(param.def_id, PromiseState::Pending);
+        }
         // Writable `In` parameters and exclusive-value types bypass this restriction. Explicit `De`
         // references leave through-write rejection to borrow checking; other non-exclusive modes
         // permit callee-local rebinding but are added to write_once to refuse writes through them.
@@ -251,19 +298,35 @@ impl<'a> DefiniteAssignmentChecker<'a> {
     /// Inspect reads even after exits; this traversal does not maintain reachability state.
     fn check_stmt(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
-            HirStatementKind::Local(local) => self.check_local(local),
+            HirStatementKind::Local(local) => self.check_local(local, stmt.span),
             HirStatementKind::Expr(expr) => self.visit_expr(expr),
             HirStatementKind::Return(value) | HirStatementKind::ReturnThread(value) => {
                 if let Some(expr) = value {
                     self.visit_expr(expr);
                 }
+                self.report_promises();
+                self.promise_reachable = false;
             }
             HirStatementKind::ReduceNext(expr) => self.visit_expr(expr),
             HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
             | HirStatementKind::Pass => {}
+            HirStatementKind::Break | HirStatementKind::Continue => {
+                if self.promise_reachable
+                    && let Some(frame) = self.promise_loops.last_mut()
+                {
+                    let slot = if matches!(stmt.kind, HirStatementKind::Break) {
+                        &mut frame.breaks
+                    } else {
+                        &mut frame.continues
+                    };
+                    *slot = Some(match slot.take() {
+                        Some(previous) => join_promise_maps(previous, self.promises.clone()),
+                        None => self.promises.clone(),
+                    });
+                    self.promise_reachable = false;
+                }
+            }
             HirStatementKind::IncDec(inc_dec) => self.op_assign(&inc_dec.target),
             // Each guard body is optional for this analysis, even if it terminates at runtime.
             // Later clauses inherit the join rather than only the paths that reached them.
@@ -285,7 +348,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
 
     /// Track a local before its initializer so a self-read is diagnosed as uninitialized.
     /// Runtime-provided slots are initialized externally and their initializers are not visited.
-    fn check_local(&mut self, local: &HirLocal) {
+    fn check_local(&mut self, local: &HirLocal, span: radix_lexer::Span) {
         self.track_binding(local.def_id);
         // WHY: `fixum` (!mutable) locals are write-once — they may be declared
         // without an initializer and assigned exactly once later. `varia`
@@ -297,10 +360,135 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             self.mark_assigned(local.def_id);
             return;
         }
+        let name_hole = self
+            .interner
+            .strings()
+            .get(local.name.0 as usize)
+            .is_some_and(|name| name == "?");
+        let ty = local
+            .ty
+            .or_else(|| local.init.as_ref().and_then(|init| init.ty));
+        if !name_hole && !local.is_await {
+            self.promise_spans.insert(local.def_id, span);
+            self.promise_types.insert(local.def_id, ty);
+        }
         if let Some(init) = &local.init {
             self.visit_expr(init);
+            if local.is_await
+                && init.ty.is_some_and(|ty| {
+                    matches!(self.types.get(ty), radix_types::Type::PromiseFailable(..))
+                })
+            {
+                self.record_promise_throw();
+            }
             self.mark_assigned(local.def_id);
+            if self.promise_reachable
+                && !name_hole
+                && !local.is_await
+                && ty.is_some_and(|ty| {
+                    matches!(self.types.get(ty), radix_types::Type::PromiseFailable(..))
+                })
+            {
+                self.report_promise(local.def_id);
+                self.promises.insert(local.def_id, PromiseState::Pending);
+            }
         }
+    }
+
+    fn report_promise(&mut self, id: DefId) {
+        if self.promise_reachable
+            && self.promises.get(&id) == Some(&PromiseState::Pending)
+            && self.promise_reported.insert(id)
+            && let Some(span) = self.promise_spans.get(&id).copied()
+        {
+            self.error(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::FailablePromiseDropped,
+                span,
+            );
+        }
+    }
+
+    fn report_promises(&mut self) {
+        let ids: Vec<_> = self.promises.keys().copied().collect();
+        for id in ids {
+            self.report_promise(id);
+        }
+    }
+
+    // A replay contributes only promise effects; preserve the single-pass
+    // initialization and write-policy walk and discard its other diagnostics.
+    fn promise_only(&mut self, body: impl FnOnce(&mut Self)) {
+        let states = self.states.clone();
+        let sponte = self.sponte_slots.clone();
+        let write_once = self.write_once.clone();
+        let repointable = self.repointable.clone();
+        let error_start = self.errors.len();
+        body(self);
+        let replay_errors = self.errors.split_off(error_start);
+        for error in replay_errors {
+            if error.diagnostic_id == Some(DiagnosticId::FailablePromiseDropped)
+                && !self
+                    .errors
+                    .iter()
+                    .any(|old| old.diagnostic_id == error.diagnostic_id && old.span == error.span)
+            {
+                self.errors.push(error);
+            }
+        }
+        self.states = states;
+        self.sponte_slots = sponte;
+        self.write_once = write_once;
+        self.repointable = repointable;
+    }
+
+    // Replay a loop body with obligations carried from a prior iteration. The
+    // ordinary initialization walk remains single-pass; replay retains only
+    // promise diagnostics and restores its other mutable analysis state.
+    fn promise_loop(&mut self, zero_trip: bool, mut body: impl FnMut(&mut Self)) {
+        let incoming = self.promises.clone();
+        let incoming_reachable = self.promise_reachable;
+        self.promise_loops.push(PromiseLoopFrame::default());
+        body(self);
+        let mut carried = self.promise_reachable.then(|| self.promises.clone());
+        if let Some(continued) = self
+            .promise_loops
+            .last_mut()
+            .and_then(|frame| frame.continues.take())
+        {
+            carried = Some(match carried {
+                Some(state) => join_promise_maps(state, continued),
+                None => continued,
+            });
+        }
+        if let Some(first) = carried.clone() {
+            self.promises = join_promise_maps(incoming.clone(), first);
+            self.promise_reachable = true;
+            self.promise_only(|checker| body(checker));
+            if self.promise_reachable {
+                carried = Some(match carried.take() {
+                    Some(state) => join_promise_maps(state, self.promises.clone()),
+                    None => self.promises.clone(),
+                });
+            }
+        }
+        let frame = self.promise_loops.pop().unwrap_or_default();
+        let mut exits = if zero_trip { carried } else { None };
+        for path in [
+            frame.breaks,
+            if zero_trip { frame.continues } else { None },
+            zero_trip.then_some(incoming).filter(|_| incoming_reachable),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            exits = Some(match exits {
+                Some(state) => join_promise_maps(state, path),
+                None => path,
+            });
+        }
+        self.promise_reachable = exits.is_some();
+        self.promises = exits.unwrap_or_default();
     }
 
     /// Introduce an unassigned slot without discarding any state already associated with its ID.
@@ -396,6 +584,11 @@ impl<'a> DefiniteAssignmentChecker<'a> {
 
     /// Require definite initialization only for tracked, non-`sponte` bindings.
     fn read_binding(&mut self, def_id: DefId, span: radix_lexer::Span) {
+        if self.promise_reachable
+            && let Some(state) = self.promises.get_mut(&def_id)
+        {
+            *state = PromiseState::Consumed;
+        }
         if self.sponte_slots.contains(&def_id) {
             return;
         }
@@ -501,13 +694,43 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         self.check_block(&cape.body);
     }
 
+    /// Record a reachable alternate exit after evaluating its operands.
+    fn record_promise_throw(&mut self) {
+        if !self.promise_reachable {
+            return;
+        }
+        if let Some(slot) = self.promise_handlers.last_mut() {
+            *slot = Some(match slot.take() {
+                Some(previous) => join_promise_maps(previous, self.promises.clone()),
+                None => self.promises.clone(),
+            });
+        } else {
+            self.report_promises();
+        }
+    }
+
     /// A throw may enter the handler before or after any protected assignment.
     fn check_handled(&mut self, body: &HirBlock, catch: &HirCatch) {
         let incoming = self.states.clone();
+        let incoming_reachable = self.promise_reachable;
+        self.promise_handlers.push(None);
         self.visit_block(body);
+        let thrown = self.promise_handlers.pop().flatten();
+        let normal_promises = self.promises.clone();
+        let normal_reachable = self.promise_reachable;
         let normal = std::mem::take(&mut self.states);
         self.states = join_states(incoming, normal.clone());
+        self.promises = thrown.clone().unwrap_or_default();
+        self.promise_reachable = incoming_reachable && thrown.is_some();
         self.check_cape(catch);
+        let caught_promises = self.promises.clone();
+        let caught_reachable = self.promise_reachable;
+        self.promise_reachable = normal_reachable || caught_reachable;
+        self.promises = match (normal_reachable, caught_reachable) {
+            (true, true) => join_promise_maps(normal_promises, caught_promises),
+            (true, false) => normal_promises,
+            (false, _) => caught_promises,
+        };
         let caught = std::mem::take(&mut self.states);
         self.states = if block_exits(
             &catch.body,
@@ -573,18 +796,47 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         mut body: impl FnMut(&mut Self, usize),
     ) -> FxHashMap<DefId, InitState> {
         let mut merged: Option<FxHashMap<DefId, InitState>> = None;
+        let incoming_promises = self.promises.clone();
+        let incoming_reachable = self.promise_reachable;
+        let mut merged_promises = None;
         for index in 0..branch_count {
             // Each branch needs an independent mutable map; no structural sharing is used.
             self.states.clone_from(&incoming);
+            self.promises.clone_from(&incoming_promises);
+            self.promise_reachable = incoming_reachable;
             body(self, index);
+            // Returns report immediately; breaks, continues, and throws are recorded
+            // in their enclosing exit frames, not merged into the continuing path.
+            if self.promise_reachable {
+                merged_promises = Some(match merged_promises {
+                    None => self.promises.clone(),
+                    Some(acc) => join_promise_maps(acc, self.promises.clone()),
+                });
+            }
             let branch_state = std::mem::take(&mut self.states);
             merged = Some(match merged {
                 None => branch_state,
                 Some(acc) => join_states(acc, branch_state),
             });
         }
+        self.promise_reachable =
+            merged_promises.is_some() || (branch_count == 0 && incoming_reachable);
+        self.promises = merged_promises.unwrap_or(incoming_promises);
         merged.unwrap_or(incoming)
     }
+}
+
+fn join_promise_maps(
+    mut a: FxHashMap<DefId, PromiseState>,
+    b: FxHashMap<DefId, PromiseState>,
+) -> FxHashMap<DefId, PromiseState> {
+    for (id, state) in b {
+        let joined = join_pending(a.get(&id).copied(), Some(state));
+        if let Some(joined) = joined {
+            a.insert(id, joined);
+        }
+    }
+    a
 }
 
 /// Join two branch exit states.
@@ -621,7 +873,10 @@ fn block_exits(
     policy_domains: &FxHashMap<radix_lexer::Symbol, Vec<radix_lexer::Symbol>>,
 ) -> bool {
     block.statements.iter().any(|stmt| match &stmt.kind {
-        HirStatementKind::Return(_) | HirStatementKind::Break | HirStatementKind::Continue => true,
+        HirStatementKind::Return(_)
+        | HirStatementKind::ReturnThread(_)
+        | HirStatementKind::Break
+        | HirStatementKind::Continue => true,
         HirStatementKind::Expr(expr) => expr_exits(expr, types, variants, policy_domains),
         _ => false,
     }) || block
@@ -697,8 +952,105 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.read_binding(*def_id, expr.span),
+            HirExpressionKind::Throw(value) => {
+                self.visit_expr(value);
+                if self.promise_reachable {
+                    self.record_promise_throw();
+                    self.promise_reachable = false;
+                }
+            }
+            HirExpressionKind::Await(value) | HirExpressionKind::ReturnAwait(value) => {
+                self.visit_expr(value);
+                if value.ty.is_some_and(|ty| {
+                    matches!(self.types.get(ty), radix_types::Type::PromiseFailable(..))
+                }) {
+                    self.record_promise_throw();
+                }
+                if matches!(expr.kind, HirExpressionKind::ReturnAwait(_)) {
+                    self.report_promises();
+                    self.promise_reachable = false;
+                }
+            }
+            HirExpressionKind::Trap(body) => {
+                self.promise_handlers.push(None);
+                self.visit_block(body);
+                let thrown = self.promise_handlers.pop().flatten();
+                if let Some(thrown) = thrown {
+                    self.promises = if self.promise_reachable {
+                        join_promise_maps(std::mem::take(&mut self.promises), thrown)
+                    } else {
+                        thrown
+                    };
+                    self.promise_reachable = true;
+                }
+            }
+            HirExpressionKind::CallDefault { body, default, .. } => {
+                self.promise_handlers.push(None);
+                self.visit_block(body);
+                let thrown = self.promise_handlers.pop().flatten();
+                let normal = self.promises.clone();
+                let normal_reachable = self.promise_reachable;
+                self.promises = thrown.clone().unwrap_or_default();
+                self.promise_reachable = thrown.is_some();
+                self.visit_expr(default);
+                self.promises = match (normal_reachable, self.promise_reachable) {
+                    (true, true) => join_promise_maps(normal, std::mem::take(&mut self.promises)),
+                    (true, false) => normal,
+                    _ => std::mem::take(&mut self.promises),
+                };
+                self.promise_reachable |= normal_reachable;
+            }
+            HirExpressionKind::While(cond, body) => {
+                self.visit_expr(cond);
+                self.promise_loop(!is_literal_true(cond), |checker| {
+                    checker.visit_block(body);
+                    // Continue reaches the condition just like normal body fall-through.
+                    if let Some(continued) = checker
+                        .promise_loops
+                        .last_mut()
+                        .and_then(|frame| frame.continues.take())
+                    {
+                        checker.promises = if checker.promise_reachable {
+                            join_promise_maps(std::mem::take(&mut checker.promises), continued)
+                        } else {
+                            continued
+                        };
+                        checker.promise_reachable = true;
+                    }
+                    checker.promise_only(|checker| checker.visit_expr(cond));
+                });
+            }
+            HirExpressionKind::Loop(body) => {
+                self.promise_loop(false, |checker| checker.visit_block(body));
+            }
+            HirExpressionKind::Binary(op, left, right)
+                if matches!(
+                    op,
+                    radix_hir::HirBinOp::And
+                        | radix_hir::HirBinOp::Or
+                        | radix_hir::HirBinOp::Coalesce
+                ) =>
+            {
+                self.visit_expr(left);
+                let incoming = std::mem::take(&mut self.states);
+                self.states = self.run_branches(2, incoming, |checker, index| {
+                    if index == 1 {
+                        checker.visit_expr(right);
+                    }
+                });
+            }
             HirExpressionKind::Assign(target, value) => {
                 self.visit_expr(value);
+                if self.promise_reachable
+                    && let HirExpressionKind::Path(id) = target.kind
+                    && let Some(declared) = self.promise_types.get(&id)
+                    && declared.or(value.ty).is_some_and(|ty| {
+                        matches!(self.types.get(ty), radix_types::Type::PromiseFailable(..))
+                    })
+                {
+                    self.report_promise(id);
+                    self.promises.insert(id, PromiseState::Pending);
+                }
                 self.assign_binding(target);
             }
             // `target ⇇ value` writes the storage `target` already names: the
@@ -782,22 +1134,40 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 }
                 self.visit_expr(iter);
                 self.mark_assigned(*binding);
-                let prelude_end = (*guard_prelude_len).min(block.statements.len());
-                for stmt in &block.statements[..prelude_end] {
-                    self.visit_stmt(stmt);
-                }
-                if let Some(guard) = guard {
-                    self.visit_expr(&guard.cond);
-                }
-                if let Some(filter) = filter {
-                    self.visit_expr(filter);
-                }
-                for stmt in &block.statements[prelude_end..] {
-                    self.visit_stmt(stmt);
-                }
-                if let Some(expr) = &block.expr {
-                    self.visit_expr(expr);
-                }
+                self.promise_loop(true, |checker| {
+                    let prelude_end = (*guard_prelude_len).min(block.statements.len());
+                    for stmt in &block.statements[..prelude_end] {
+                        checker.visit_stmt(stmt);
+                    }
+                    if let Some(guard) = guard {
+                        checker.visit_expr(&guard.cond);
+                    }
+                    let guard_skipped = guard
+                        .as_ref()
+                        .map(|_| (checker.promises.clone(), checker.promise_reachable));
+                    if let Some(filter) = filter {
+                        checker.visit_expr(filter);
+                    }
+                    let skipped = filter
+                        .as_ref()
+                        .map(|_| (checker.promises.clone(), checker.promise_reachable));
+                    for stmt in &block.statements[prelude_end..] {
+                        checker.visit_stmt(stmt);
+                    }
+                    if let Some(expr) = &block.expr {
+                        checker.visit_expr(expr);
+                    }
+                    for (pending, reachable) in [guard_skipped, skipped].into_iter().flatten() {
+                        if reachable {
+                            checker.promises = if checker.promise_reachable {
+                                join_promise_maps(pending, std::mem::take(&mut checker.promises))
+                            } else {
+                                pending
+                            };
+                            checker.promise_reachable = true;
+                        }
+                    }
+                });
             }
             HirExpressionKind::ForLockstep {
                 sources,
@@ -819,27 +1189,47 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     }
                     self.mark_assigned(*binding);
                 }
-                let prelude_end = (*guard_prelude_len).min(body.statements.len());
-                for stmt in &body.statements[..prelude_end] {
-                    self.visit_stmt(stmt);
-                }
-                if let Some(guard) = guard {
-                    self.visit_expr(&guard.cond);
-                }
-                if let Some(filter) = filter {
-                    self.visit_expr(filter);
-                }
-                for stmt in &body.statements[prelude_end..] {
-                    self.visit_stmt(stmt);
-                }
-                if let Some(expr) = &body.expr {
-                    self.visit_expr(expr);
-                }
+                self.promise_loop(true, |checker| {
+                    let prelude_end = (*guard_prelude_len).min(body.statements.len());
+                    for stmt in &body.statements[..prelude_end] {
+                        checker.visit_stmt(stmt);
+                    }
+                    if let Some(guard) = guard {
+                        checker.visit_expr(&guard.cond);
+                    }
+                    let guard_skipped = guard
+                        .as_ref()
+                        .map(|_| (checker.promises.clone(), checker.promise_reachable));
+                    if let Some(filter) = filter {
+                        checker.visit_expr(filter);
+                    }
+                    let skipped = filter
+                        .as_ref()
+                        .map(|_| (checker.promises.clone(), checker.promise_reachable));
+                    for stmt in &body.statements[prelude_end..] {
+                        checker.visit_stmt(stmt);
+                    }
+                    if let Some(expr) = &body.expr {
+                        checker.visit_expr(expr);
+                    }
+                    for (pending, reachable) in [guard_skipped, skipped].into_iter().flatten() {
+                        if reachable {
+                            checker.promises = if checker.promise_reachable {
+                                join_promise_maps(pending, std::mem::take(&mut checker.promises))
+                            } else {
+                                pending
+                            };
+                            checker.promise_reachable = true;
+                        }
+                    }
+                });
             }
             HirExpressionKind::ForFields {
                 source,
                 name_binding,
                 value_binding,
+                guard,
+                filter,
                 steps,
                 ..
             } => {
@@ -851,8 +1241,54 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     self.write_once.insert(binding);
                     self.mark_assigned(binding);
                 }
+                self.promise_loops.push(PromiseLoopFrame::default());
                 for step in steps {
+                    if let Some(guard) = guard {
+                        self.visit_expr(&guard.cond);
+                        if self.promise_reachable
+                            && let Some(frame) = self.promise_loops.last_mut()
+                        {
+                            frame.breaks = Some(match frame.breaks.take() {
+                                Some(previous) => {
+                                    join_promise_maps(previous, self.promises.clone())
+                                }
+                                None => self.promises.clone(),
+                            });
+                        }
+                    }
+                    if let Some(filter) = filter {
+                        self.visit_expr(filter);
+                    }
+                    let skipped = filter
+                        .as_ref()
+                        .map(|_| (self.promises.clone(), self.promise_reachable));
                     self.visit_block(&step.body);
+                    let continued = self
+                        .promise_loops
+                        .last_mut()
+                        .and_then(|frame| frame.continues.take());
+                    for state in skipped
+                        .filter(|(_, reachable)| *reachable)
+                        .map(|(state, _)| state)
+                        .into_iter()
+                        .chain(continued)
+                    {
+                        self.promises = if self.promise_reachable {
+                            join_promise_maps(state, std::mem::take(&mut self.promises))
+                        } else {
+                            state
+                        };
+                        self.promise_reachable = true;
+                    }
+                }
+                let frame = self.promise_loops.pop().unwrap_or_default();
+                if let Some(state) = frame.breaks {
+                    self.promises = if self.promise_reachable {
+                        join_promise_maps(state, std::mem::take(&mut self.promises))
+                    } else {
+                        state
+                    };
+                    self.promise_reachable = true;
                 }
             }
             // The map binder is written by the map head for every step; the
@@ -897,7 +1333,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     }
                     self.mark_assigned(*binding);
                 }
-                self.visit_block(body);
+                self.promise_loop(true, |checker| checker.visit_block(body));
             }
             HirExpressionKind::Reduction {
                 source,
@@ -905,6 +1341,8 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 group,
                 binding,
                 body,
+                filter,
+                prelude,
                 identity,
                 mutable,
                 ..
@@ -912,9 +1350,6 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 self.visit_expr(source);
                 for extra in lockstep {
                     self.visit_expr(&extra.source);
-                }
-                if let Some(group) = group {
-                    self.visit_expr(group);
                 }
                 if let Some(identity) = identity {
                     self.visit_expr(identity);
@@ -933,9 +1368,31 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     }
                     self.mark_assigned(extra.binding.0);
                 }
-                if let Some(body) = body {
-                    self.visit_block(body);
-                }
+                self.promise_loop(true, |checker| {
+                    for stmt in prelude {
+                        checker.visit_stmt(stmt);
+                    }
+                    if let Some(filter) = filter {
+                        checker.visit_expr(filter);
+                    }
+                    let skipped = filter
+                        .as_ref()
+                        .map(|_| (checker.promises.clone(), checker.promise_reachable));
+                    if let Some(group) = group {
+                        checker.visit_expr(group);
+                    }
+                    if let Some(body) = body {
+                        checker.visit_block(body);
+                    }
+                    if let Some((state, true)) = skipped {
+                        checker.promises = if checker.promise_reachable {
+                            join_promise_maps(state, std::mem::take(&mut checker.promises))
+                        } else {
+                            state
+                        };
+                        checker.promise_reachable = true;
+                    }
+                });
             }
             HirExpressionKind::CarriedReduce {
                 init, carry, nest, ..
@@ -954,13 +1411,15 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 ..
             } => {
                 self.visit_expr(source);
-                if let Some(group) = group {
-                    self.visit_expr(group);
-                }
                 self.track_binding(binding.0);
                 self.write_once.insert(binding.0);
                 self.mark_assigned(binding.0);
-                self.visit_block(body);
+                self.promise_loop(true, |checker| {
+                    if let Some(group) = group {
+                        checker.visit_expr(group);
+                    }
+                    checker.visit_block(body);
+                });
             }
             HirExpressionKind::Sort {
                 source,
@@ -978,7 +1437,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     self.mark_assigned(*def_id);
                 }
                 if let Some(body) = body {
-                    self.visit_block(body);
+                    self.promise_loop(true, |checker| checker.visit_block(body));
                 }
             }
             HirExpressionKind::Closure(params, _, _, body) => {
@@ -988,12 +1447,27 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 // Only initialization and sponte state are saved. write_once/repointable retain
                 // the enclosing write classification for captured names; newly introduced IDs
                 // stay distinct even after the outer initialization map is restored.
+                let saved_promises = std::mem::take(&mut self.promises);
+                let saved_spans = std::mem::take(&mut self.promise_spans);
+                let saved_types = std::mem::take(&mut self.promise_types);
+                let saved_loops = std::mem::take(&mut self.promise_loops);
+                let saved_handlers = std::mem::take(&mut self.promise_handlers);
+                let saved_reported = std::mem::take(&mut self.promise_reported);
+                let saved_reachable = std::mem::replace(&mut self.promise_reachable, true);
                 let saved_states = std::mem::take(&mut self.states);
                 let saved_sponte = std::mem::take(&mut self.sponte_slots);
                 for param in params {
                     self.register_param(param);
                 }
                 self.visit_expr(body);
+                self.report_promises();
+                self.promises = saved_promises;
+                self.promise_spans = saved_spans;
+                self.promise_types = saved_types;
+                self.promise_loops = saved_loops;
+                self.promise_handlers = saved_handlers;
+                self.promise_reported = saved_reported;
+                self.promise_reachable = saved_reachable;
                 self.states = saved_states;
                 self.sponte_slots = saved_sponte;
             }
@@ -1032,9 +1506,11 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 self.visit_expr(item);
                 self.visit_expr(sink);
             }
-            // The shared walker supplies structural order only. In particular, short-circuit
-            // operands and optional recovery subtrees are not forked into independent paths here.
+            // Remaining expression forms use the shared structural traversal.
             _ => walk_expr(self, expr),
+        }
+        if self.throw_sites.contains(&expr.id) {
+            self.record_promise_throw();
         }
     }
 

@@ -11,7 +11,8 @@
 //! owns its symbols, and caller-supplied [`PassConfig`] context, including portable
 //! import interfaces. Analysis creates one resolver and type/index arena, lowers
 //! HIR with its presentation sidecar, then types it before folds, legality checks,
-//! eligible AIR rewrites, access/region facts, mode/flow checks, and configured
+//! eligible AIR rewrites, access/region facts, mode/flow checks (including
+//! failable-promise obligations), and configured
 //! lints. Device-helper eligibility describes original typed bodies; it does not
 //! turn host functions into authored kernels. Faber output probes AIR transforms
 //! on clones so the retained HIR and presentation still describe authored loops.
@@ -990,6 +991,7 @@ pub fn analyze_with_cli(
     let mut dead_call_defaults = Vec::new();
     let mut callable_coercions = Vec::new();
     let mut shaped_checked = Vec::new();
+    let mut implicit_throw_sites = Default::default();
     match passes::typecheck::typecheck_with_config(
         &mut hir,
         &resolver,
@@ -1006,6 +1008,7 @@ pub fn analyze_with_cli(
         &mut dead_call_defaults,
         &mut callable_coercions,
         &mut shaped_checked,
+        &mut implicit_throw_sites,
     ) {
         Ok(()) => {
             // Embeds need the expected slot type to select text versus bytes;
@@ -1292,7 +1295,13 @@ pub fn analyze_with_cli(
         diagnostics.extend(e);
     }
 
-    if let Err(e) = passes::definite_assignment::analyze(&hir, &resolver, &types, interner) {
+    if let Err(e) = passes::definite_assignment::analyze_with_throw_sites(
+        &hir,
+        &resolver,
+        &types,
+        interner,
+        &implicit_throw_sites,
+    ) {
         diagnostics.extend(e);
     }
 
@@ -1329,30 +1338,25 @@ pub fn analyze_with_cli(
         diagnostics.extend(e);
     }
 
-    // Dropped failable promises are admission errors, even with lint disabled.
-    let synthesized_range_coord_locals: handroll::FxHashSet<radix_hir::DefId> = lowered
-        .presentation
-        .loops
-        .range_coordinates
-        .iter()
-        .map(|witness| witness.local)
-        .collect();
-    let lint_findings = passes::lint::lint_with_context(
-        &hir,
-        &resolver,
-        &types,
-        interner,
-        config.locale_pack.as_ref(),
-        &synthesized_range_coord_locals,
-        &config.annotation_bindings,
-    );
-    diagnostics.extend(lint_findings.into_iter().filter(|finding| {
-        config.lint
-            || finding.diagnostic_id
-                == Some(radix_diagnostics::DiagnosticId::FailablePromiseDropped)
-    }));
-
     if config.lint {
+        let synthesized_range_coord_locals: handroll::FxHashSet<radix_hir::DefId> = lowered
+            .presentation
+            .loops
+            .range_coordinates
+            .iter()
+            .map(|witness| witness.local)
+            .collect();
+        let lint_findings = passes::lint::lint_with_context(
+            &hir,
+            &resolver,
+            &types,
+            interner,
+            config.locale_pack.as_ref(),
+            &synthesized_range_coord_locals,
+            &config.annotation_bindings,
+        );
+        diagnostics.extend(lint_findings);
+
         if let Err(e) = passes::visibility_annotation::check(program, interner) {
             diagnostics.extend(e);
         }

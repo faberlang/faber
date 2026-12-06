@@ -27,7 +27,7 @@
 //!   purity admission. The Faber source route probes disposable clones for AIR
 //!   diagnostics so authored structure and presentation remain together.
 //! - Access facts are built from the retained tree before borrow-region
-//!   inference. Fragment, borrow/mode, initialization, coverage, return-path,
+//!   inference. Fragment, borrow/mode, initialization and failable-promise flow, coverage, return-path,
 //!   and cursor checks then accumulate findings. Coverage and the combined
 //!   borrow path are configurable; declared-mode checks still run without the
 //!   latter. Route validation is independent of lint, while AST style/visibility,
@@ -572,3 +572,6 @@ mod borrow_bounded_capture_test;
 #[cfg(test)]
 #[path = "bounded_value_inventory_test.rs"]
 mod bounded_value_inventory_test;
+
+#[cfg(test)]
+mod promise_flow_test;
