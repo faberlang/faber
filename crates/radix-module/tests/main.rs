@@ -18,6 +18,14 @@ mod bits_list_conversion_test;
 mod bounded_copy_test;
 mod bounded_ref_carrier_test;
 #[cfg(any(
+    feature = "hir-ts",
+    feature = "hir-python",
+    feature = "hir-swift",
+    feature = "mir-sexp",
+    feature = "mir-clif"
+))]
+mod bounded_trap_text_test;
+#[cfg(any(
     feature = "hir-c",
     feature = "hir-python",
     feature = "hir-rust",

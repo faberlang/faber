@@ -324,9 +324,10 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             }
             Type::BoundedArray { capacity, .. } => {
                 let radix_types::IndexExpr::Literal(cap) = self.types.get_index(capacity) else {
-                    return Err(RunnerError::internal(
+                    return Err(super::internal_with_legacy_issue(
                         span,
-                        "bounded lista requires a literal capacity",
+                        "bounded list requires a literal capacity",
+                        "runner_bounded_lista_requires_a_literal_capacity".to_owned(),
                     ));
                 };
                 if (len as u64) > *cap {

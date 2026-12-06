@@ -1994,7 +1994,7 @@ impl FunctionLower<'_, '_> {
                     Rep::Text,
                 )
             }
-            Seq::BoundText { capacity } => self.sequence_bound_text(value, capacity)?,
+            Seq::BoundText { capacity } => self.sequence_bound_text(conversion, value, capacity)?,
             Seq::Pack { capacity } => self.sequence_pack(conversion, value, capacity)?,
             Seq::Copy { capacity } => {
                 let start = self.builder.ins().iconst(types::I64, 0);
@@ -4028,7 +4028,20 @@ impl FunctionLower<'_, '_> {
     ///
     /// This does not truncate or allocate a replacement. A capacity outside `i64` or a runtime
     /// import/result failure declines instead of narrowing the bound.
-    fn sequence_bound_text(&mut self, value: Value, capacity: u64) -> Lowered<SequenceValue> {
+    fn sequence_bound_text(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+        capacity: u64,
+    ) -> Lowered<SequenceValue> {
+        let failure = if matches!(
+            resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+            Type::BoundedAscii { .. }
+        ) {
+            Failure::Static("ascii to bounded ascii conversion failed")
+        } else {
+            Failure::Static(trap_text::TEXTUS_TO_BOUNDED_TEXTUS_FAILED)
+        };
         Ok({
             let length = self
                 .call_runtime(&abi::TEXT_LEN, &[value])?
@@ -4041,14 +4054,7 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .icmp(IntCC::SignedGreaterThan, length, bound);
-            (
-                value,
-                Some((
-                    over,
-                    Failure::Static(trap_text::TEXTUS_TO_BOUNDED_TEXTUS_FAILED),
-                )),
-                Rep::Text,
-            )
+            (value, Some((over, failure)), Rep::Text)
         })
     }
 

@@ -164,9 +164,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 let mut bytes = Vec::with_capacity(cell.borrow().len() * from_bytes);
                 for item in cell.borrow().iter() {
                     let Some(pattern) = encode_pattern(item, from) else {
-                        return Some(Err(RunnerError::internal(
+                        return Some(Err(super::internal_with_legacy_issue(
                             span,
-                            "bits list conversio met an element that is not a bit pattern",
+                            "bits list conversion met an element that is not a bit pattern",
+                            "runner_bits_list_conversio_met_an_element_that_is_not_a_bit_pattern"
+                                .to_owned(),
                         )));
                     };
                     match endian {
@@ -210,9 +212,10 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 }
             }
             let Some(item) = decode_pattern(pattern, to) else {
-                return Some(Err(RunnerError::internal(
+                return Some(Err(super::internal_with_legacy_issue(
                     span,
-                    "bits list conversio target element is unsupported",
+                    "bits list conversion target element is unsupported",
+                    "runner_bits_list_conversio_target_element_is_unsupported".to_owned(),
                 )));
             };
             items.push(item);
@@ -268,17 +271,20 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let Value::Array(cell) = value else {
-            return Err(RunnerError::internal(
+            return Err(super::internal_with_legacy_issue(
                 span,
-                "bits list to textus conversio met a value that is not a list",
+                "bits list to text conversion met a value that is not a list",
+                "runner_bits_list_to_textus_conversio_met_a_value_that_is_not_a_list".to_owned(),
             ));
         };
         let mut units = Vec::with_capacity(cell.borrow().len());
         for item in cell.borrow().iter() {
             let Some(pattern) = bits_pattern(item) else {
-                return Err(RunnerError::internal(
+                return Err(super::internal_with_legacy_issue(
                     span,
-                    "bits list to textus conversio met an element that is not a bit pattern",
+                    "bits list to text conversion met an element that is not a bit pattern",
+                    "runner_bits_list_to_textus_conversio_met_an_element_that_is_not_a_bit_pattern"
+                        .to_owned(),
                 ));
             };
             units.push(pattern & mask(width));

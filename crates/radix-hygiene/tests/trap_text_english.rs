@@ -3241,3 +3241,73 @@ fn retired_tensor_construction_word_is_not_runtime_prose() {
         }
     }
 }
+
+// These interpreter details reach the package diagnostic and device trap boundary.
+// Check the message argument only; the following legacy issue is an identity.
+fn interpreter_internal_detail_hits(source: &str, words: &HashSet<String>) -> Vec<String> {
+    let mut hits = Vec::new();
+    let chars: Vec<_> = source.char_indices().collect();
+    for callee in [
+        "RunnerError::internal(",
+        "super::internal_with_legacy_issue(",
+    ] {
+        for (offset, _) in source.match_indices(callee) {
+            let open = offset + callee.len() - 1;
+            let Some(end) = balanced_end(&chars, open, Language::Rust) else {
+                continue;
+            };
+            let tail = &source[open + 1..end];
+            if let Some((_, detail)) = quoted_literals(tail, Language::Rust).first() {
+                hits.extend(literal_violations(detail, words));
+            }
+        }
+    }
+    hits
+}
+
+#[test]
+fn interpreter_internal_details_are_english() {
+    let root = workspace_root();
+    let words = core_words(&fs::read_to_string(root.join("locale/en/pack.toml")).unwrap());
+    for file in ["bits_list.rs", "complex.rs"] {
+        let source = fs::read_to_string(
+            root.join("crates/radix-mir-interpreter/src/conversio")
+                .join(file),
+        )
+        .unwrap();
+        assert_eq!(
+            interpreter_internal_detail_hits(&source, &words),
+            Vec::<String>::new(),
+            "{file}"
+        );
+    }
+    assert_eq!(
+        interpreter_internal_detail_hits(
+            "RunnerError::internal(span, \"bounded lista requires a literal capacity\")",
+            &words
+        ),
+        ["lista"]
+    );
+    assert!(interpreter_internal_detail_hits("super::internal_with_legacy_issue(span, \"bounded list requires a literal capacity\", \"runner_bounded_lista\".to_owned())", &words).is_empty());
+    assert_eq!(
+        interpreter_internal_detail_hits(
+            "RunnerError::internal(span, format!(\"bits list to textus conversio failed: {value}\"))",
+            &words
+        ),
+        ["textus", "conversio"]
+    );
+    assert!(
+        interpreter_internal_detail_hits(
+            "RunnerError::internal(span, \"list<b8> ascii inf decimal d64\")",
+            &words
+        )
+        .is_empty()
+    );
+    assert!(
+        interpreter_internal_detail_hits(
+            "RunnerError::internal(span, message); let x = \"lista\";",
+            &words
+        )
+        .is_empty()
+    );
+}
