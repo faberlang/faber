@@ -1,0 +1,214 @@
+//! Carried-provider graph expansion for source-less portable HIR entries.
+//!
+//! When an IR-only `.fab` entry carries transitive `ProviderUnit`s in its
+//! portable HIR artifact, package analysis expands those carried units into
+//! synthetic `AnalyzedProgramNode` entries, module-graph edges, and explicit
+//! `carried_links` bindings without reading provider source files from disk.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use radix_module::diagnostics::Diagnostic;
+use radix_module::driver::{AnalyzedModule, CarriedProviderUnit};
+use radix_module::lexer::Interner;
+
+use super::{AnalyzedProgramNode, ModuleGraph, ModuleId};
+use crate::discovery::PackageSpec;
+use crate::modules::module_segments_for_file;
+use crate::paths::normalize_path;
+use radix_module::semantic::passes::visibility_annotation::VisibilityTier;
+
+/// Derive a deterministic virtual filesystem path for a carried provider unit.
+fn carried_provider_virtual_path(
+    parent_path: &Path,
+    import_path: &str,
+    source_root: &Path,
+) -> PathBuf {
+    if import_path.starts_with("./") || import_path.starts_with("../") {
+        let base = parent_path.parent().unwrap_or(source_root);
+        let mut path = base.join(import_path);
+        if path.extension().is_none() {
+            path.set_extension("fab");
+        }
+        normalize_path(&path)
+    } else {
+        let sanitized: String = import_path
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+            .collect();
+        normalize_path(
+            &source_root
+                .join(".carried")
+                .join(format!("{sanitized}.fab")),
+        )
+    }
+}
+
+/// Collect the explicit top-level export surface of a carried provider HIR unit.
+fn carried_provider_export_surface(
+    hir: &radix_module::hir::HirModule,
+    interner: &Interner,
+) -> BTreeMap<String, VisibilityTier> {
+    let mut exports = BTreeMap::new();
+    for item in &hir.items {
+        let Some(tier) =
+            radix_module::semantic::passes::visibility_annotation::hir_item_export_tier(
+                &item.annotations,
+                interner,
+            )
+        else {
+            continue;
+        };
+        let name = match &item.kind {
+            radix_module::hir::HirItemKind::Function(function) => Some(function.name),
+            radix_module::hir::HirItemKind::Struct(structure) => Some(structure.name),
+            radix_module::hir::HirItemKind::Enum(enum_item) => Some(enum_item.name),
+            radix_module::hir::HirItemKind::Interface(interface) => Some(interface.name),
+            radix_module::hir::HirItemKind::TypeAlias(alias) => Some(alias.name),
+            radix_module::hir::HirItemKind::Constant(constant) => Some(constant.name),
+            radix_module::hir::HirItemKind::Schema(_)
+            | radix_module::hir::HirItemKind::Import(_) => None,
+        };
+        if let Some(symbol) = name {
+            exports.insert(interner.resolve(symbol).to_owned(), tier);
+        }
+    }
+    exports
+}
+
+/// Shared mutable state while recursively expanding carried provider units into
+/// package graph nodes and explicit link edges.
+pub(super) struct CarriedExpandCtx<'a> {
+    pub(super) spec: &'a PackageSpec,
+    pub(super) package_name: Option<&'a String>,
+    pub(super) locale_pack: Option<&'a radix_module::locale::LocalePack>,
+    pub(super) nodes: &'a mut BTreeMap<ModuleId, AnalyzedProgramNode>,
+    pub(super) imports: &'a mut ModuleGraph,
+    pub(super) carried_links: &'a mut BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
+    pub(super) visited: &'a mut BTreeSet<PathBuf>,
+}
+
+/// Recursively expand carried `provider_units` from a loaded portable HIR entry
+/// into package graph nodes and explicit link edges without touching disk.
+pub(super) fn expand_carried_provider_nodes(
+    ctx: &mut CarriedExpandCtx<'_>,
+    parent_id: &ModuleId,
+    parent_path: &Path,
+    parent_analysis: &AnalyzedModule,
+) -> Result<BTreeMap<String, BTreeMap<String, VisibilityTier>>, Vec<Diagnostic>> {
+    let mut parent_namespace_exports = BTreeMap::new();
+    let mut unit_links = BTreeMap::new();
+    for item in &parent_analysis.hir.items {
+        let radix_module::hir::HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.target.is_some() {
+            continue;
+        }
+        let import_path = parent_analysis.interner.resolve(import.path);
+        let Some(carried) = parent_analysis.provider_units.get(import_path) else {
+            return Err(vec![
+                crate::package_diagnostic_error(format!(
+                    "missing carried provider `{import_path}` in portable HIR entry"
+                ))
+                .with_file(parent_path.display().to_string()),
+            ]);
+        };
+        let provider_analysis = match carried.lock_unit() {
+            Some(guard) => AnalyzedModule::from_carried_provider(
+                &guard,
+                parent_analysis.display_tokens.clone(),
+            ),
+            None => {
+                let message = match carried {
+                    CarriedProviderUnit::Failed { message } => message.as_str(),
+                    CarriedProviderUnit::Unit(_) => "unavailable carried provider unit",
+                };
+                return Err(vec![
+                    crate::package_diagnostic_error(format!(
+                        "carried provider `{import_path}` failed: {message}"
+                    ))
+                    .with_file(parent_path.display().to_string()),
+                ]);
+            }
+        };
+        let provider_path =
+            carried_provider_virtual_path(parent_path, import_path, &ctx.spec.source_root);
+        let mut provider_segments = module_segments_for_file(
+            &ctx.spec.source_root,
+            &provider_path,
+            None,
+            &ctx.spec.templates,
+        );
+        if provider_segments.is_empty() {
+            provider_segments = vec![
+                import_path
+                    .chars()
+                    .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+                    .collect(),
+            ];
+        }
+        let provider_id = ModuleId::for_spec(ctx.spec, provider_segments.clone());
+        let provider_export_surface =
+            carried_provider_export_surface(&provider_analysis.hir, &provider_analysis.interner);
+        let bindings: Vec<String> = if import.selective {
+            vec![import_path.to_owned()]
+        } else {
+            import
+                .items
+                .iter()
+                .map(|item| {
+                    parent_analysis
+                        .interner
+                        .resolve(item.alias.unwrap_or(item.name))
+                        .to_owned()
+                })
+                .collect()
+        };
+        for binding in bindings {
+            unit_links.insert(binding.clone(), provider_path.clone());
+            parent_namespace_exports.insert(binding.clone(), provider_export_surface.clone());
+            ctx.imports
+                .insert_local(parent_id.clone(), binding, provider_id.clone());
+        }
+        if ctx.visited.insert(provider_path.clone()) {
+            let nested_exports = expand_carried_provider_nodes(
+                ctx,
+                &provider_id,
+                &provider_path,
+                &provider_analysis,
+            )?;
+            let provider_export_names: Vec<String> =
+                provider_export_surface.keys().cloned().collect();
+            let export_identity = crate::file_interface::ExportIdentityContext {
+                provider: "package".to_owned(),
+                package: ctx.package_name.cloned(),
+                module_path: provider_segments.clone(),
+            };
+            let provider_interface = crate::file_interface::extract_file_interface_with_identity(
+                &provider_analysis,
+                &provider_export_names,
+                &provider_path.display().to_string(),
+                Some(&export_identity),
+            )
+            .map_err(|diag| vec![diag])?;
+            ctx.nodes.insert(
+                provider_id,
+                AnalyzedProgramNode {
+                    path: provider_path,
+                    module_segments: provider_segments,
+                    is_entry: false,
+                    analysis: provider_analysis,
+                    file_interface: provider_interface,
+                    export_names: provider_export_names,
+                    namespace_exports: nested_exports,
+                    expanded_library_imports: Vec::new(),
+                    locale_pack: ctx.locale_pack.cloned(),
+                },
+            );
+        }
+    }
+    ctx.carried_links
+        .insert(parent_path.to_path_buf(), unit_links);
+    Ok(parent_namespace_exports)
+}

@@ -5,8 +5,8 @@
 //! or a source-freshness stamp. Bare markers rely on codec and HIR validation.
 
 use super::{
-    AnalyzeRequest, AnalyzedModule, CarriedProviderUnit, ModuleImportContract, PackageKernelTemplateAdmissions,
-    PeeledSource, ProviderUnitView, Session, SexpIrKind, collect_lane_policy_diagnostics, nucleum_orphan_diagnostics,
+    AnalyzeRequest, AnalyzedModule, ModuleImportContract, PackageKernelTemplateAdmissions, PeeledSource,
+    ProviderUnitView, Session, SexpIrKind, collect_lane_policy_diagnostics, nucleum_orphan_diagnostics,
     qualify_for_target, section_warning_diagnostics,
 };
 use crate::codegen::Target;
@@ -25,18 +25,22 @@ pub fn portable_hir_payload_digest(payload: &str) -> String {
 /// Compute a deterministic, body-independent digest for one resolved direct
 /// import's exported interface.
 ///
-/// Source byte spans and producer-local HIR IDs are scrubbed before hashing so
-/// provider implementation-only edits with unchanged exports produce the same
-/// digest.
+/// Source byte spans and producer-local HIR IDs are scrubbed before hashing,
+/// then encoded canonically via `postcard` so provider implementation-only edits
+/// with unchanged exports produce the same digest without depending on `Debug`
+/// formatting.
 #[must_use]
 pub fn portable_hir_interface_digest(import_path: &str, interface: &crate::file_interface::FileInterface) -> String {
     let normalized = interface.normalized_for_digest();
-    let rendered = format!("{normalized:?}");
-    let mut bytes = Vec::with_capacity(16 + import_path.len() + rendered.len());
+    let encoded = match postcard::to_allocvec(&normalized) {
+        Ok(encoded) => encoded,
+        Err(error) => error.to_string().into_bytes(),
+    };
+    let mut bytes = Vec::with_capacity(16 + import_path.len() + encoded.len());
     bytes.extend_from_slice(&(import_path.len() as u64).to_be_bytes());
     bytes.extend_from_slice(import_path.as_bytes());
-    bytes.extend_from_slice(&(rendered.len() as u64).to_be_bytes());
-    bytes.extend_from_slice(rendered.as_bytes());
+    bytes.extend_from_slice(&(encoded.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(&encoded);
     handroll::sha256_hex(&bytes)
 }
 
@@ -110,6 +114,32 @@ pub(crate) fn portable_hir_imported_interface_digests(
     Some(digests)
 }
 
+/// Whether a dual document's marker `stamp` matches the freshness digest for
+/// `body` and the direct imported interfaces resolved in `contract`.
+pub(crate) fn portable_hir_freshness_matches(
+    stamp: &str,
+    body: &str,
+    hir: &crate::hir::HirModule,
+    interner: &crate::lexer::Interner,
+    contract: &ModuleImportContract,
+) -> bool {
+    let Some(digests) = portable_hir_imported_interface_digests(hir, interner, contract) else {
+        return false;
+    };
+    stamp == portable_hir_freshness_stamp(body, &digests)
+}
+
+/// Where imported provider units come from during loaded-artifact admission.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CarriageSource {
+    /// IR-only artifact: providers arrive carried inside the artifact and must
+    /// be validated for completeness, availability, and target qualification.
+    Carried,
+    /// Dual-mode cache hit: caller supplies fresh provider units for current
+    /// resolved imports, so stale carried provider validation is skipped.
+    CallerSupplied,
+}
+
 fn invalid(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
     vec![
         Diagnostic::from_id_bridged_with_message(
@@ -143,7 +173,7 @@ pub(super) fn load_ir_only(
         return Err(invalid(name, "payload digest mismatch"));
     }
     let unit = crate::hir::artifact::load_fhir_sexp(section.content).map_err(|error| invalid(name, error))?;
-    admit_loaded(session, name, peeled, request, admissions, unit, true)
+    admit_loaded(session, name, peeled, request, admissions, unit, CarriageSource::Carried)
 }
 
 /// Select a dual cache when both producer policy and freshness stamp match the
@@ -160,7 +190,15 @@ pub(super) fn try_load_dual(
         return None;
     }
     let unit = decode_dual(session, peeled, request)?;
-    Some(admit_loaded(session, name, peeled, request, admissions, unit, false))
+    Some(admit_loaded(
+        session,
+        name,
+        peeled,
+        request,
+        admissions,
+        unit,
+        CarriageSource::CallerSupplied,
+    ))
 }
 
 pub(super) fn decode_dual(
@@ -169,8 +207,7 @@ pub(super) fn decode_dual(
     request: &AnalyzeRequest,
 ) -> Option<AnalyzedModule> {
     let (stamp, mut unit) = decode_dual_header(session, peeled, request)?;
-    let digests = portable_hir_imported_interface_digests(&unit.hir, &unit.interner, &request.contract)?;
-    if stamp != portable_hir_freshness_stamp(peeled.body, &digests) {
+    if !portable_hir_freshness_matches(stamp, peeled.body, &unit.hir, &unit.interner, &request.contract) {
         return None;
     }
     // Dual hits use fresh provider units supplied by the caller for the current
@@ -462,10 +499,7 @@ fn check_carried_provider_completeness(
         }
     }
     for (import_path, carried) in &providers.units {
-        if let CarriedProviderUnit::Unit(unit) = carried {
-            let provider = unit
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(provider) = carried.lock_unit() {
             check_carried_provider_completeness(&provider.hir, &provider.interner, &provider.nested, import_path)?;
         }
     }
@@ -492,12 +526,12 @@ fn provider_availability_diagnostics(
             continue;
         }
         let import_path = interner.resolve(import.path);
-        let Some(CarriedProviderUnit::Unit(unit)) = providers.get(import_path) else {
+        let Some(provider) = providers
+            .get(import_path)
+            .and_then(super::CarriedProviderUnit::lock_unit)
+        else {
             continue;
         };
-        let provider = unit
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut provider_gates: handroll::FxHashMap<String, Option<String>> = handroll::FxHashMap::default();
         for pitem in &provider.hir.items {
             let crate::hir::HirItemKind::Function(function) = &pitem.kind else {
@@ -583,10 +617,7 @@ fn provider_availability_diagnostics(
         visitor.visit_program(hir);
     }
     for (import_path, carried) in &providers.units {
-        if let CarriedProviderUnit::Unit(unit) = carried {
-            let provider = unit
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(provider) = carried.lock_unit() {
             diagnostics.extend(local_availability_diagnostics_for_parts(
                 &provider.hir,
                 &provider.types,
@@ -613,17 +644,17 @@ fn admit_loaded(
     request: &AnalyzeRequest,
     admissions: &PackageKernelTemplateAdmissions,
     mut unit: AnalyzedModule,
-    require_carried_providers: bool,
+    carriage: CarriageSource,
 ) -> Result<AnalyzedModule, Vec<Diagnostic>> {
     if request.cli_program.is_some() {
         return Err(invalid(name, "a source-less unit cannot use a source CLI override"));
     }
-    if require_carried_providers {
+    if carriage == CarriageSource::Carried {
         check_carried_provider_completeness(&unit.hir, &unit.interner, &unit.provider_units, name)?;
     }
     let mut diagnostics = section_warning_diagnostics(name, &peeled.warnings);
     diagnostics.extend(local_availability_diagnostics(&unit, session.config.target, name));
-    if require_carried_providers && !unit.provider_units.is_empty() {
+    if carriage == CarriageSource::Carried && !unit.provider_units.is_empty() {
         diagnostics.extend(provider_availability_diagnostics(
             &unit.hir,
             &unit.interner,
@@ -655,7 +686,7 @@ fn admit_loaded(
         }
     }
     let is_rust_target = session.config.target == Target::HirRust;
-    if require_carried_providers
+    if carriage == CarriageSource::Carried
         && !unit.provider_units.is_empty()
         && let Err(errors) =
             super::qualify::qualify_provider_units_for_target(&unit.provider_units, &session.config, is_rust_target)

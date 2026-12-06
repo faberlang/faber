@@ -303,6 +303,20 @@ impl CarriedProviderUnit {
             Self::Failed { .. } => None,
         }
     }
+
+    /// Lock and mutably borrow the analyzed unit, or return `None` for a failure marker.
+    ///
+    /// Uses the same poison-recovery policy as [`Self::lock_unit`].
+    #[must_use]
+    pub(crate) fn lock_unit_mut(&self) -> Option<std::sync::MutexGuard<'_, ProviderUnit>> {
+        match self {
+            Self::Unit(unit) => Some(
+                unit.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ),
+            Self::Failed { .. } => None,
+        }
+    }
 }
 
 /// Borrowed provider view that holds its mutex until the guard is dropped.
@@ -2884,10 +2898,14 @@ pub fn portable_hir_has_carried_entry_graph(unit: &AnalyzedModule) -> bool {
                     && !function.field_walk_template
                     && !function.field_walk_instance
             }
-            HirItemKind::Struct(_) | HirItemKind::Enum(_) | HirItemKind::Constant(_) | HirItemKind::TypeAlias(_) => {
-                item.annotations.is_empty()
-            }
-            _ => false,
+            HirItemKind::Struct(_)
+            | HirItemKind::Enum(_)
+            | HirItemKind::Interface(_)
+            | HirItemKind::Constant(_)
+            | HirItemKind::TypeAlias(_) => item.annotations.is_empty(),
+            // Schema declarations require package-level relational view resolution
+            // and are not admitted as standalone carried entry graphs.
+            HirItemKind::Schema(_) => false,
         })
 }
 
@@ -2900,12 +2918,14 @@ pub(crate) fn decode_dual_header_for_preparation(
 }
 
 #[cfg(feature = "hir-fhir")]
-pub(crate) fn portable_hir_imported_interface_digests(
+pub(crate) fn portable_hir_freshness_matches(
+    stamp: &str,
+    body: &str,
     hir: &crate::hir::HirModule,
     interner: &crate::lexer::Interner,
     contract: &ModuleImportContract,
-) -> Option<Vec<String>> {
-    portable_hir_input::portable_hir_imported_interface_digests(hir, interner, contract)
+) -> bool {
+    portable_hir_input::portable_hir_freshness_matches(stamp, body, hir, interner, contract)
 }
 
 /// Whether the loaded HIR needs no package graph declarations or import edges.

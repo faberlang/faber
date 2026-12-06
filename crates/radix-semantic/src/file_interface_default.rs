@@ -20,6 +20,7 @@ use crate::file_interface::{
 use crate::{Resolver, TypeId, TypeTable};
 use radix_hir::{HirArrayElement, HirExpression, HirExpressionKind, HirLiteral, HirObjectKey};
 use radix_lexer::{Interner, Symbol};
+use serde::Serialize;
 
 /// Owned field-default HIR whose admitted type and text references use private snapshot-local
 /// slots.
@@ -29,7 +30,7 @@ use radix_lexer::{Interner, Symbol};
 /// these side tables, not a compiler arena. Cloning this record also clones the side tables, so its
 /// slots stay paired with the expression. Construction does not evaluate or prove constness, and
 /// successful import does not prove that the default is assignable to its enclosing field's type.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceFieldDefault {
     /// Cloned HIR with local slots in every type/symbol position visited by `rewrite_default`.
     expression: HirExpression,

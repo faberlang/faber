@@ -46,7 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// succeeded. Empty maps describe a file with no corresponding exports, gates, or served routes.
 /// Public fields permit assembly by callers; they must keep map keys and contained names
 /// consistent.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct FileInterface {
     /// Stable provider/package/module identity for locale projection.
     ///
@@ -152,7 +152,7 @@ impl FileInterface {
 /// The `@ nondum [target] ["reason"]` gate of one exported function.
 ///
 /// `target: None` means the function is unavailable on every target.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InterfaceUnavailable {
     /// Target selector text interpreted by the consumer; `None` applies to every target.
     pub target: Option<String>,
@@ -199,7 +199,7 @@ impl InterfaceUnavailable {
 
 /// The `@ faber deprecated` (`la`: `@ faber obsoletum`) metadata of one exported module, item,
 /// or member, carried across package boundaries.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct InterfaceDeprecation {
     /// Optional version introduced (`since` / `ex`).
     pub since: Option<String>,
@@ -249,7 +249,7 @@ impl InterfaceDeprecation {
 }
 
 /// Delivery shape recorded for an `@ ad` route handler; this enum does not execute it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize)]
 pub enum RouteHandlerKind {
     /// Synchronous handler: at most one normal reply item, then completion.
     Sync,
@@ -267,7 +267,7 @@ pub enum RouteHandlerKind {
 /// from its declared return annotation, not an inferred body result.
 /// `passes::routes::route_exports` collects these after handler legality checks. The record
 /// itself does not check route syntax, duplicate routes, or handler arity.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RouteExport {
     /// Exact route spelling, also used as the key in `FileInterface::routes`.
     pub route: String,
@@ -333,7 +333,7 @@ pub enum InterfaceMemberKind {
 }
 
 /// One top-level public export from a file interface.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FileExport {
     /// Export spelling used as the key by `FileInterface::insert`.
     pub name: String,
@@ -342,7 +342,7 @@ pub struct FileExport {
 }
 
 /// Public declaration kinds that can appear in a file interface.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum FileExportKind {
     /// A callable signature, with declaration-only metadata when supplied by the builder.
     Function(InterfaceCallable),
@@ -362,7 +362,7 @@ pub enum FileExportKind {
 /// Folded compile-time value of an exported constant: the scalar or text the
 /// exporter's initializer evaluates to (the `statica` fold domain), or an
 /// ordered list literal whose elements all fold to scalars or text.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum InterfaceConstValue {
     /// Folded integer value, without a target-specific representation.
     Int(i128),
@@ -382,7 +382,7 @@ pub enum InterfaceConstValue {
 ///
 /// Parameter kinds and declaration order direct application checking without guessing from names.
 /// The body is structural: snapshotting a semantic alias follows its resolved target.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceAliasExport {
     /// Declaration name in its home module.
     pub name: String,
@@ -397,7 +397,7 @@ pub struct InterfaceAliasExport {
 /// Carries optional default and scoped policy domain alongside name and kind so
 /// importers can fill omitted trailing arguments and enforce policy domains on
 /// applied nominal types.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceGenericParam {
     /// Parameter spelling used by references in the exported body.
     pub name: String,
@@ -437,7 +437,7 @@ impl InterfaceGenericParam {
 /// Struct declaration contract needed by importers to validate struct literals
 /// and receiver method calls without copying source declarations into the
 /// importing unit.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceStructExport {
     /// Whether the declaration opts into typed JSON conversion.
     pub is_json: bool,
@@ -465,7 +465,7 @@ pub struct InterfaceStructExport {
 ///
 /// Importers install this into the annotation-contract registry so applications
 /// can resolve without re-reading the exporter's source AST.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InterfaceAnnotationContract {
     /// Attachment target token (`functio` in v1).
     pub target: String,
@@ -480,7 +480,7 @@ pub struct InterfaceAnnotationContract {
 }
 
 /// Portable provider/package/module/export identity for cross-unit handoff.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct InterfaceQualifiedIdentity {
     /// Stable provider identifier, independent of a consumer's import alias.
     pub provider: String,
@@ -493,7 +493,7 @@ pub struct InterfaceQualifiedIdentity {
 }
 
 /// One portable field in an exported annotation-contract schema.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InterfaceAnnotationContractField {
     /// Annotation payload field name.
     pub name: String,
@@ -504,7 +504,7 @@ pub struct InterfaceAnnotationContractField {
 }
 
 /// Construction and access contract for one struct, shared, or variant-payload field.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceStructField {
     /// Field spelling in the declaration's namespace.
     pub name: String,
@@ -526,7 +526,7 @@ pub struct InterfaceStructField {
 }
 
 /// Enum/union or contract declaration surface, including members needed by imported uses.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceNominalExport {
     /// Nominal declaration name in its home module.
     pub name: String,
@@ -550,7 +550,7 @@ pub struct InterfaceNominalExport {
 }
 
 /// One enum variant carried by an [`InterfaceNominalExport`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceEnumVariant {
     /// Variant spelling within its owning enum or union.
     pub name: String,
@@ -559,7 +559,7 @@ pub struct InterfaceEnumVariant {
 }
 
 /// Receiver-call contract and availability for one named member.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceMethodExport {
     /// Method spelling within its owning type.
     pub name: String,
@@ -580,7 +580,7 @@ pub struct InterfaceMethodExport {
 /// and ASCII types have no supported snapshot. Import uses type-table constructors, which can
 /// canonicalize a bounded `b8` list into a byte-buffer type, reduce a full-width integer range,
 /// or sort union/intersection members by consumer-local type ID.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum InterfaceTypeSnapshot {
     /// A primitive semantic kind, with no arena references.
     Primitive(Primitive),
@@ -689,7 +689,7 @@ pub enum InterfaceTypeSnapshot {
 }
 
 /// Portable compile-time policy argument in an interface snapshot.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum InterfacePolicyArg {
     /// A concrete policy name.
     Policy(String),
@@ -702,7 +702,7 @@ pub enum InterfacePolicyArg {
 /// Mirrors `radix_types::AppliedArg`: size arguments use index snapshots and policy arguments use
 /// [`InterfacePolicyArg`], not artificial types. The enclosing application retains argument order
 /// and is responsible for matching declaration kinds.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum InterfaceAppliedArg {
     /// A type argument, recursively remapped on import.
     Type(InterfaceTypeSnapshot),
@@ -717,7 +717,7 @@ pub enum InterfaceAppliedArg {
 /// Only formal-parameter runtime origins cross this boundary; local bindings, expressions, and
 /// call-argument origins cannot be interpreted by another module. Parameter and axis positions are
 /// zero-based and must agree with the accompanying callable. Import does not check those bounds.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum InterfaceIndexSnapshot {
     /// Compile-time natural value, including zero.
     Literal(u64),
@@ -795,7 +795,7 @@ pub enum InterfaceIndexSnapshot {
 /// declaration or analysis metadata: converting a `FuncSig` alone cannot establish them.
 /// `import_interface_callable_with_resolver` validates an attached eligibility contract, then
 /// returns only the semantic signature; `scope.rs` installs the other facts in separate tables.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceCallable {
     /// Ordered generic-declaration parameters (`typus`/`magnitudo`) with
     /// constraint and default.
@@ -979,7 +979,7 @@ impl InterfaceCallable {
 /// before attaching this record. Public fields do not enforce that provenance. Consumers must also
 /// check the enclosing [`InterfaceCallable::eligibility_contract_valid`]; neither the assertion nor
 /// that shape check grants a device role, launchability, or permission at a particular call site.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InterfaceEligibilityContract {
     /// Versioned proof domain established for the producer's analyzed body and dependencies.
     pub proof: InterfaceEligibilityProof,
@@ -993,7 +993,7 @@ pub struct InterfaceEligibilityContract {
 /// Closed body-proof domains understood by callable eligibility transport.
 ///
 /// A variant identifies a producer-established subset, not a request to analyze the body here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum InterfaceEligibilityProof {
     /// Concrete synchronous scalar-f32 helper subset with closed local dependencies.
     ///
@@ -1006,7 +1006,7 @@ pub enum InterfaceEligibilityProof {
 }
 
 /// Portable `limes<P>()` obligation on one exported generic type parameter.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceTensorEdgePolicyRequirement {
     /// Name of the ordered generic type parameter used as the policy selector.
     pub policy_param: String,
@@ -1021,7 +1021,7 @@ pub struct InterfaceTensorEdgePolicyRequirement {
 /// Importers need all three facts: role propagation alone cannot make a signature-only declaration
 /// composable. This carrier records availability; it does not load or validate a body or certify
 /// that a particular backend can execute it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InterfaceDeviceContract {
     /// `@ nucleum` compute role. Manifest-bound graphics stages use a separate target contract.
     pub role: InterfaceDeviceRole,
@@ -1048,14 +1048,14 @@ impl InterfaceDeviceContract {
 }
 
 /// Device role carried by an exported `@ nucleum` callable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum InterfaceDeviceRole {
     /// `@ nucleum` compute function; an entry candidate when public and backed by a usable body.
     Kernel,
 }
 
 /// Launch visibility carried by an exported device callable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum InterfaceDeviceVisibility {
     /// Public device surface; a dispatch/reflection entry only when the role is `Kernel`.
     Public,
@@ -1069,7 +1069,7 @@ pub enum InterfaceDeviceVisibility {
 /// consumer validates compatibility. `Missing` records that neither route is usable so a consumer
 /// can refuse composition rather than silently treating a signature as a body. Device contracts
 /// admit both usable channels; the current ordinary-callable eligibility proof requires `Source`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum InterfaceBodyChannel {
     /// The exporter's source body is available to this consumer (the
     /// interface was snapshotted from the exporter's source).
@@ -1086,7 +1086,7 @@ pub enum InterfaceBodyChannel {
 /// `radix-module` artifact assembly and composition own the payload format and compatibility
 /// checks. Public fields allow construction or mutation without keeping the digest consistent; use
 /// `new` to compute it. This transport does not verify payload validity or hash integrity.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InterfaceCanonicalBody {
     /// Compilation profile that produced this compiled body.
     pub device_mode: radix_types::DeviceMode,
@@ -1123,7 +1123,7 @@ impl InterfaceCanonicalBody {
 /// Name, kind, constraint, and default stay together so importers rebuild
 /// [`GenericParamDescriptor`] rows even when the parameter does not occur in a value parameter
 /// type.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceCallableParam {
     /// Parameter spelling used by type or size references in the signature.
     pub name: String,
@@ -1146,7 +1146,7 @@ pub struct InterfaceCallableParam {
 ///
 /// Producers must match the variant to the parameter's `GenericParamKind`; import copies it without
 /// checking that correspondence.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum InterfaceGenericParamDefault {
     /// Type-valued default, recursively remapped on import.
     Typus(Box<InterfaceTypeSnapshot>),
@@ -1157,7 +1157,7 @@ pub enum InterfaceGenericParamDefault {
 }
 
 /// Supported generic restrictions; semantic `Implet` bounds have no portable variant here.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum InterfaceTypeParamConstraint {
     /// No type restriction.
     Any,
@@ -1181,7 +1181,7 @@ pub enum InterfaceTypeParamConstraint {
 }
 
 /// Parameter type and passing mode for a callable snapshot.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceParam {
     /// Parameter type, recursively imported into the consumer type table.
     pub ty: InterfaceTypeSnapshot,
@@ -1202,7 +1202,7 @@ pub struct InterfaceParam {
 /// Identity-bearing imports use the consumer's canonical nominal table and fail on a miss rather
 /// than binding to another module's same-named type. Identity-less snapshots retain the legacy
 /// name-keyed path with ambiguity checks, followed by exact-kind local type lookup.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InterfaceNominalType {
     /// Declared nominal category, or the syntax builder's guess when `kind_guessed` is true.
     pub kind: InterfaceNominalKind,
@@ -1222,7 +1222,7 @@ pub struct InterfaceNominalType {
 /// Compiler-owned nominal identities that may occur inside an exported
 /// interface.  These are resolved through the consumer's builtin registry,
 /// never by their source spelling or by a provider module identity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum InterfaceBuiltinNominal {
     /// Compiler-owned `Sermo` frame struct.
     Sermo,
@@ -1248,7 +1248,7 @@ impl InterfaceBuiltinNominal {
 }
 
 /// Declaration category used to keep nominal remapping kind-exact unless explicitly guessed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum InterfaceNominalKind {
     /// Struct or class nominal identity.
     Struct,

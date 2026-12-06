@@ -24,10 +24,11 @@ use radix_hir::{
     HirStatementKind, HirStoreSite, HirTypeParamConstraint,
 };
 use radix_lexer::{Interner, Symbol};
+use serde::Serialize;
 
 /// Owned `field_walk_template` HIR whose type and symbol references use private snapshot-local
 /// slots.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceFieldWalkTemplate {
     /// Cloned HIR function with local slots in every type/symbol position.
     function: HirFunction,

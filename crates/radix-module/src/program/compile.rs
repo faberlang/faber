@@ -1115,8 +1115,8 @@ fn try_prepare_portable_dual(
     }
     let provider_units = contract.provider_units.clone();
     let module_contract = contract.into_module_contract();
-    let digests = crate::driver::portable_hir_imported_interface_digests(&unit.hir, &unit.interner, &module_contract)?;
-    if stamp != crate::driver::portable_hir_freshness_stamp(peeled.body, &digests) {
+    if !crate::driver::portable_hir_freshness_matches(&stamp, peeled.body, &unit.hir, &unit.interner, &module_contract)
+    {
         return None;
     }
     Some(PreparedProgramModule {

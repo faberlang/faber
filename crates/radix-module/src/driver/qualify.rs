@@ -26,7 +26,7 @@ mod qualify_lockstep;
 
 use crate::codegen::Target;
 use crate::diagnostics::{Diagnostic, DiagnosticConvert};
-use crate::driver::{AnalyzedModule, CarriedProviderUnit, Config, ProviderUnit, ProviderUnitView, praefixum};
+use crate::driver::{AnalyzedModule, Config, ProviderUnit, ProviderUnitView, praefixum};
 use crate::semantic::passes::{float_literal_fold, float_widen, helper_demand, import_target};
 
 // Numeric specialization assigns fresh expression IDs. Until expression-keyed shape
@@ -119,8 +119,25 @@ pub fn evaluate_praefixum_for_importers(
 /// first failing phase stops qualification; later phases do not run. Mode and legality checks
 /// apply even to FHIR and Faber. Evaluation failures can follow float folding and successful
 /// replacements, so an error does not restore the input and must prevent code generation.
-pub fn qualify_for_target(
-    unit: &mut AnalyzedModule,
+/// Borrowed arenas and side tables for the shared target-qualification pipeline.
+struct QualifyUnit<'a> {
+    hir: &'a mut radix_hir::HirModule,
+    resolver: &'a crate::semantic::Resolver,
+    types: &'a mut crate::semantic::TypeTable,
+    interner: &'a mut crate::lexer::Interner,
+    radix_lanes: &'a mut crate::semantic::RadixLaneMetadata,
+    shape_obligations: &'a mut crate::semantic::ShapeObligationTable,
+    kernel_eligibility: &'a crate::semantic::passes::kernel_eligibility::KernelEligibilityReport,
+    tensor_edge_policies: &'a radix_hir::TensorEdgePolicyTable,
+    graphics_stage_roots: &'a mut handroll::FxHashSet<radix_hir::DefId>,
+}
+
+/// Shared target-qualification pipeline used by both top-level analyzed units
+/// and carried provider units so both enforce the exact same device-mode,
+/// numeric-specialization, kernel-legality, native-import, lockstep, and float
+/// qualification gates.
+fn qualify_unit_pipeline(
+    unit: &mut QualifyUnit<'_>,
     config: &Config,
     name: &str,
     body: &str,
@@ -169,7 +186,7 @@ pub fn qualify_for_target(
                     item.def_id,
                     (
                         function.type_params.clone(),
-                        has_expression_shape_obligations(function, &unit.shape_obligations),
+                        has_expression_shape_obligations(function, unit.shape_obligations),
                     ),
                 ))
             } else {
@@ -184,11 +201,11 @@ pub fn qualify_for_target(
             crate::driver::CrossModuleNumericSpecializePolicy::DeferToPackage => (false, false),
         };
         crate::semantic::passes::numeric_specialize::specialize_with_options_and_locale(
-            &mut unit.hir,
-            &unit.resolver,
-            &mut unit.radix_lanes,
-            &mut unit.types,
-            &mut unit.interner,
+            unit.hir,
+            unit.resolver,
+            unit.radix_lanes,
+            unit.types,
+            unit.interner,
             target.is_source_language(),
             refuse_cross_module,
             remove_unused_templates,
@@ -274,11 +291,11 @@ pub fn qualify_for_target(
         }
     }
     let legality = crate::semantic::passes::kernel_legality::check_with_eligible_helpers(
-        &unit.hir,
-        &unit.resolver,
-        &unit.types,
-        &unit.interner,
-        &unit.tensor_edge_policies,
+        unit.hir,
+        unit.resolver,
+        unit.types,
+        unit.interner,
+        unit.tensor_edge_policies,
         &helpers,
     );
     if !legality.errors.is_empty() {
@@ -293,9 +310,9 @@ pub fn qualify_for_target(
     #[cfg(feature = "mir-wgsl")]
     if let Ok(stages) = crate::driver::target_bindings::wgsl_stage_bindings(
         &config.target_bindings,
-        &unit.hir,
-        &unit.resolver,
-        &unit.interner,
+        unit.hir,
+        unit.resolver,
+        unit.interner,
     ) {
         unit.graphics_stage_roots
             .extend(stages.stages.keys().copied());
@@ -306,21 +323,21 @@ pub fn qualify_for_target(
     if keeps_authored_form(target) {
         return Ok(());
     }
-    let refusals = import_target::check(&unit.hir, &unit.interner, target);
+    let refusals = import_target::check(unit.hir, unit.interner, target);
     if !refusals.is_empty() {
         return Err(refusals
             .iter()
             .map(|error| Diagnostic::from_semantic_error(name, body, error))
             .collect());
     }
-    crate::semantic::passes::reduction_lockstep_desugar::desugar(&mut unit.hir, &mut unit.types, &mut unit.interner);
-    if let Some(error) = qualify_lockstep::find(&unit.hir, target, &unit.types) {
+    crate::semantic::passes::reduction_lockstep_desugar::desugar(unit.hir, unit.types, unit.interner);
+    if let Some(error) = qualify_lockstep::find(unit.hir, target, unit.types) {
         return Err(vec![Diagnostic::from_semantic_error(name, body, &error)]);
     }
     // Float folding precedes execution so the scratch evaluation view sees the same folded
     // expressions as the eventual backend, unless the caller explicitly preserves them.
     if !config.keep_authored_constants {
-        float_literal_fold::fold(&mut unit.hir, &unit.types, &unit.interner);
+        float_literal_fold::fold(unit.hir, unit.types, unit.interner);
         // Host float expressions compute in `f64` and round once at the store; device
         // callables keep per-operation rounding, and the evaluation view sees the same form.
         // AIR-lane functions are device callables for this purpose: they lower through
@@ -339,13 +356,41 @@ pub fn qualify_for_target(
         // widened set. A unit with no entry has no host-scope root to tell a plain call from a
         // consumer's device call, so its proved helpers keep per-operation rounding.
         let mut device_callables = if unit.hir.entry.is_some() {
-            let demanded = helper_demand::demanded(&unit.hir, &device_roots);
+            let demanded = helper_demand::demanded(unit.hir, &device_roots);
             helpers.intersection(&demanded).copied().collect()
         } else {
             helpers
         };
         device_callables.extend(device_roots);
-        float_widen::widen(&mut unit.hir, &mut unit.types, &unit.interner, &device_callables);
+        float_widen::widen(unit.hir, unit.types, unit.interner, &device_callables);
+    }
+    Ok(())
+}
+
+pub fn qualify_for_target(
+    unit: &mut AnalyzedModule,
+    config: &Config,
+    name: &str,
+    body: &str,
+) -> Result<(), Vec<Diagnostic>> {
+    qualify_unit_pipeline(
+        &mut QualifyUnit {
+            hir: &mut unit.hir,
+            resolver: &unit.resolver,
+            types: &mut unit.types,
+            interner: &mut unit.interner,
+            radix_lanes: &mut unit.radix_lanes,
+            shape_obligations: &mut unit.shape_obligations,
+            kernel_eligibility: &unit.kernel_eligibility,
+            tensor_edge_policies: &unit.tensor_edge_policies,
+            graphics_stage_roots: &mut unit.graphics_stage_roots,
+        },
+        config,
+        name,
+        body,
+    )?;
+    if keeps_authored_form(config.target) {
+        return Ok(());
     }
     praefixum::evaluate(unit, name, body, config.defer_imported_praefixum)
 }
@@ -365,10 +410,7 @@ pub(super) fn qualify_provider_units_for_target(
     qualify_rust_borrow: bool,
 ) -> Result<(), Vec<Diagnostic>> {
     for (import_path, carried) in &providers.units {
-        if let CarriedProviderUnit::Unit(unit) = carried {
-            let mut provider = unit
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(mut provider) = carried.lock_unit_mut() {
             qualify_provider_unit_for_target(&mut provider, config, import_path, qualify_rust_borrow)?;
         }
     }
@@ -381,201 +423,43 @@ fn qualify_provider_unit_for_target(
     name: &str,
     qualify_rust_borrow: bool,
 ) -> Result<(), Vec<Diagnostic>> {
-    let target = config.target;
-    let incompatible = provider
-        .resolver
-        .incompatible_device_body_modes(config.device_mode);
-    if !incompatible.is_empty() {
-        return Err(incompatible
-            .into_iter()
-            .map(|(namespace, member, found)| {
-                let callee = format!("{}.{}", provider.interner.resolve(namespace), provider.interner.resolve(member));
-                Diagnostic::from_id_bridged_with_message(
-                    crate::diagnostics::DiagnosticId::KernelFragmentEffectLowering,
-                    format!(
-                        "compiled device body {callee} uses {} mode; this build uses {}",
-                        found.as_str(),
-                        config.device_mode.as_str(),
-                    ),
-                )
-                .with_file(name.to_owned())
-                .with_arg("reason", "incompatible_body_mode")
-                .with_arg("callee", callee)
-                .with_arg("expected_mode", config.device_mode.as_str())
-                .with_arg("found_mode", found.as_str())
-            })
-            .collect());
-    }
-    let original_params: handroll::FxHashMap<_, _> = provider
-        .hir
-        .items
-        .iter()
-        .filter_map(|item| {
-            if !provider
-                .shape_obligations
-                .function_size_bindings
-                .contains_key(&item.def_id)
-            {
-                return None;
-            }
-            if let radix_hir::HirItemKind::Function(function) = &item.kind {
-                Some((
-                    item.def_id,
-                    (
-                        function.type_params.clone(),
-                        has_expression_shape_obligations(function, &provider.shape_obligations),
-                    ),
-                ))
-            } else {
-                None
-            }
-        })
-        .collect();
-    let float_instances = if !keeps_authored_form(target) {
-        let (refuse_cross_module, remove_unused_templates) = match config.cross_module_numeric_specialize {
-            crate::driver::CrossModuleNumericSpecializePolicy::RefuseAndPrune => (true, true),
-            crate::driver::CrossModuleNumericSpecializePolicy::RefuseAndKeepTemplates => (true, false),
-            crate::driver::CrossModuleNumericSpecializePolicy::DeferToPackage => (false, false),
-        };
-        let mut lanes = crate::semantic::RadixLaneMetadata::default();
-        crate::semantic::passes::numeric_specialize::specialize_with_options_and_locale(
-            &mut provider.hir,
-            &provider.resolver,
-            &mut lanes,
-            &mut provider.types,
-            &mut provider.interner,
-            target.is_source_language(),
-            refuse_cross_module,
-            remove_unused_templates,
-            config.locale_pack.as_ref(),
-        )
-        .map_err(|errors| {
-            errors
-                .iter()
-                .map(|error| Diagnostic::from_semantic_error(name, "", error))
-                .collect::<Vec<_>>()
-        })?
-    } else {
-        crate::semantic::passes::air_specialize::AirSpecializationReport::default()
-    };
-    for (key, instance) in &float_instances.instance_defs {
-        let Some((original, has_expression_obligations)) = original_params.get(&key.template) else {
-            continue;
-        };
-        let Some(function) = provider.hir.items.iter().find_map(|item| {
-            if item.def_id != *instance {
-                return None;
-            }
-            if let radix_hir::HirItemKind::Function(function) = &item.kind {
-                Some(function)
-            } else {
-                None
-            }
-        }) else {
-            continue;
-        };
-        if *has_expression_obligations
-            || provider
-                .shape_obligations
-                .functions
-                .get(&key.template)
-                .is_some_and(|relations| {
-                    relations
-                        .iter()
-                        .any(|relation| relation.boundary == crate::semantic::ShapeRelationBoundary::FunctionReturn)
-                })
-        {
-            continue;
-        }
-        if let Some(bindings) = provider
-            .shape_obligations
-            .function_size_bindings
-            .get(&key.template)
-            .cloned()
-        {
-            let bindings = bindings
-                .into_iter()
-                .filter_map(|mut binding| {
-                    let parameter = original.get(usize::try_from(binding.parameter).ok()?)?;
-                    let ordinal = function
-                        .type_params
-                        .iter()
-                        .position(|candidate| candidate.name == parameter.name && candidate.kind == parameter.kind)?;
-                    binding.parameter = u32::try_from(ordinal).ok()?;
-                    Some(binding)
-                })
-                .collect();
-            provider
-                .shape_obligations
-                .function_size_bindings
-                .insert(*instance, bindings);
-        }
-        if let Some(relations) = provider
-            .shape_obligations
-            .functions
-            .get(&key.template)
-            .cloned()
-        {
-            provider
-                .shape_obligations
-                .functions
-                .insert(*instance, relations);
-        }
-    }
-    let helpers = handroll::FxHashSet::default();
-    let legality = crate::semantic::passes::kernel_legality::check_with_eligible_helpers(
-        &provider.hir,
-        &provider.resolver,
-        &provider.types,
-        &provider.interner,
-        &provider.tensor_edge_policies,
-        &helpers,
-    );
-    if !legality.errors.is_empty() {
-        return Err(legality
-            .errors
+    // Carried `ProviderUnit`s intentionally persist only the reduced provider
+    // arenas (no `radix_lanes`, `kernel_eligibility`, or `graphics_stage_roots`):
+    // - `radix_lanes` starts empty so specialization only records lanes for this pass.
+    // - `kernel_eligibility` is empty (fail-closed: carried providers do not infer
+    //   unproven local kernel helpers; `float_widen` still preserves explicit `is_kernel`
+    //   functions directly).
+    // - `graphics_stage_roots` is computed locally from `config.target_bindings` for
+    //   this pass and not persisted on `ProviderUnit`.
+    // - `praefixum::evaluate` is skipped because carried providers carry already-evaluated
+    //   neutral HIR without source text.
+    let mut radix_lanes = crate::semantic::RadixLaneMetadata::default();
+    let kernel_eligibility = crate::semantic::passes::kernel_eligibility::KernelEligibilityReport::default();
+    let mut graphics_stage_roots = handroll::FxHashSet::default();
+    qualify_unit_pipeline(
+        &mut QualifyUnit {
+            hir: &mut provider.hir,
+            resolver: &provider.resolver,
+            types: &mut provider.types,
+            interner: &mut provider.interner,
+            radix_lanes: &mut radix_lanes,
+            shape_obligations: &mut provider.shape_obligations,
+            kernel_eligibility: &kernel_eligibility,
+            tensor_edge_policies: &provider.tensor_edge_policies,
+            graphics_stage_roots: &mut graphics_stage_roots,
+        },
+        config,
+        name,
+        "",
+    )?;
+    if !keeps_authored_form(config.target)
+        && qualify_rust_borrow
+        && let Err(errors) = crate::semantic::qualify_rust_borrow(&provider.hir, &provider.resolver, &provider.types)
+    {
+        return Err(errors
             .iter()
             .map(|error| Diagnostic::from_semantic_error(name, "", error))
             .collect());
-    }
-    if !keeps_authored_form(target) {
-        let refusals = import_target::check(&provider.hir, &provider.interner, target);
-        if !refusals.is_empty() {
-            return Err(refusals
-                .iter()
-                .map(|error| Diagnostic::from_semantic_error(name, "", error))
-                .collect());
-        }
-        crate::semantic::passes::reduction_lockstep_desugar::desugar(
-            &mut provider.hir,
-            &mut provider.types,
-            &mut provider.interner,
-        );
-        if let Some(error) = qualify_lockstep::find(&provider.hir, target, &provider.types) {
-            return Err(vec![Diagnostic::from_semantic_error(name, "", &error)]);
-        }
-        if !config.keep_authored_constants {
-            float_literal_fold::fold(&mut provider.hir, &provider.types, &provider.interner);
-            let device_callables: handroll::FxHashSet<_> = provider
-                .hir
-                .items
-                .iter()
-                .filter_map(|item| match &item.kind {
-                    radix_hir::HirItemKind::Function(function) if function.is_kernel => Some(item.def_id),
-                    _ => None,
-                })
-                .collect();
-            float_widen::widen(&mut provider.hir, &mut provider.types, &provider.interner, &device_callables);
-        }
-        if qualify_rust_borrow
-            && let Err(errors) =
-                crate::semantic::qualify_rust_borrow(&provider.hir, &provider.resolver, &provider.types)
-        {
-            return Err(errors
-                .iter()
-                .map(|error| Diagnostic::from_semantic_error(name, "", error))
-                .collect());
-        }
     }
     qualify_provider_units_for_target(&provider.nested, config, qualify_rust_borrow)
 }
