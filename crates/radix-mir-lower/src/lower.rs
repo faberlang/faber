@@ -4176,6 +4176,10 @@ mod host_lane_test;
 mod tensor_lockstep_pipeline_test;
 
 #[cfg(test)]
+#[path = "lower/range_lockstep_jit_test.rs"]
+mod range_lockstep_jit_test;
+
+#[cfg(test)]
 #[path = "lower/range_lockstep_pipeline_test.rs"]
 mod range_lockstep_pipeline_test;
 #[cfg(test)]

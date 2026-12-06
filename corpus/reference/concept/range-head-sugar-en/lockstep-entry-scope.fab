@@ -35,7 +35,7 @@ main {
         print "nested", k, m
     }
 
-    for exclusive bound(-1) step stride(2) with inclusive bound(0) step stride(1) let a with b {
+    for exclusive bound(-1) step stride(2) with inclusive bound(-1) step stride(1) let a with b {
         print a, b
     }
 }
@@ -58,5 +58,5 @@ step 2
 nested 2 0
 bound -1
 step 2
-bound 0
+bound -1
 step 1

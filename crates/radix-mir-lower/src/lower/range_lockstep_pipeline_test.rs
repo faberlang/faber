@@ -1452,6 +1452,10 @@ fn constant_lockstep_entries_preserve_arithmetic_evaluation() {
             let dump = dump_program(validated.program());
             assert!(dump.contains("const int 9223372036854775807 + const int 1"), "{dump}");
             assert!(dump.contains(" - const int 9223372036854775807"), "{dump}");
+            assert!(
+                dump.contains(" = %0: ty#1"),
+                "intermediate must be stored before subtraction: {dump}"
+            );
         });
     }
 }
@@ -1476,6 +1480,9 @@ fn range_lockstep_length_regressions_lower_to_clif() {
         include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-start-overflow/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-static-intermediate-step-overflow/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-static-expression-fits/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/dynamic-range-wide-bound-narrows/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/dynamic-range-wide-bound-mismatch/main.fab"),
+        include_str!("../../../../corpus/behavior/lockstep/entry-scope-empty-mismatch/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-static-step-before-wide-endpoint/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-static-step-before-wide-start/main.fab"),
         include_str!("../../../../corpus/behavior/lockstep/range-static-wide-start-before-step/main.fab"),
@@ -1495,6 +1502,32 @@ fn range_lockstep_length_regressions_lower_to_clif() {
             .next()
             .unwrap();
         with_lowered_case_mode_and_interner(source, "en", false, true, |validated, interner| {
+            let object = radix_mir_clif::emit_object(validated, interner).expect("CLIF object emission");
+            assert!(!object.bytes.is_empty());
+        });
+    }
+}
+
+#[test]
+fn lockstep_entry_scope_examples_lower_to_clif() {
+    for (locale, case) in [
+        (
+            "en",
+            include_str!("../../../../corpus/reference/concept/range-head-sugar-en/lockstep-entry-scope.fab"),
+        ),
+        (
+            "la",
+            include_str!("../../../../corpus/reference/concept/range-head-sugar-la/lockstep-entry-scope.fab"),
+        ),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        with_lowered_case_mode_and_interner(source, locale, false, true, |validated, interner| {
             let object = radix_mir_clif::emit_object(validated, interner).expect("CLIF object emission");
             assert!(!object.bytes.is_empty());
         });
