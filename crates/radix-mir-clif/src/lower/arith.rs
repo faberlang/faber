@@ -1050,8 +1050,8 @@ impl FunctionLower<'_, '_> {
             }
             return self.wide_limbs_int_remainder((a, a_rep), (b, b_rep));
         }
-        // Shifts on 64-bit values and arithmetic reading a saturating word
-        // stay in the exact domain even when their inferred result type is wide.
+        // Arithmetic reading a saturating word stays in the exact domain even
+        // when its inferred result type is wide.
         let saturating_operand = [lhs, rhs].into_iter().any(|operand| {
             self.operand_type(operand).is_ok_and(|ty| {
                 matches!(
@@ -1063,8 +1063,8 @@ impl FunctionLower<'_, '_> {
         if let Rep::WideInt(width) = result
             && a_rep == Rep::Int
             && b_rep == Rep::Int
-            && (op == MirBinOp::Shl
-                || (saturating_operand && matches!(op, MirBinOp::Add | MirBinOp::Sub)))
+            && saturating_operand
+            && matches!(op, MirBinOp::Add | MirBinOp::Sub)
         {
             let value =
                 self.wide_arithmetic_with_message(op, a, b, division_failure, constant_divisor)?;

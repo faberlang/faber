@@ -745,7 +745,20 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_binop(
         8 => {
             match core_limbs::limbs_int_shl(ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits)
             {
-                Ok(limbs) => limbs,
+                Ok(limbs) => {
+                    // A count smaller than the destination width can still discard
+                    // high bits (or change the sign). Exact shifts must round-trip.
+                    let back = core_limbs::limbs_int_shr(
+                        &limbs, dst_bits, dst_signed, rl, rh.bits, r_signed, dst_bits,
+                    )
+                    .unwrap_or_else(|_| exact_trap(trap_text::NEGATIVE_SHIFT_COUNT));
+                    if core_limbs::limbs_cmp_int(&back, dst_bits, dst_signed, ll, lh.bits, l_signed)
+                        != std::cmp::Ordering::Equal
+                    {
+                        exact_trap(trap_text::NUMERUS_OVERFLOW);
+                    }
+                    limbs
+                }
                 Err(ShiftError::NegativeCount) => exact_trap(trap_text::NEGATIVE_SHIFT_COUNT),
                 Err(ShiftError::Overflow) => exact_trap(trap_text::NUMERUS_OVERFLOW),
             }
