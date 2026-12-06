@@ -528,7 +528,7 @@ fn cli_parses_scena_target_for_build() {
     let Some(crate::cli::Command::Build(args)) = build.command else {
         panic!("expected build subcommand");
     };
-    assert_eq!(args.target, Some(FaberCliTarget::MirScena));
+    assert_eq!(args.target.as_deref(), Some("scena"));
     assert_eq!(args.input, "pkg");
 }
 

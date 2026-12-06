@@ -181,8 +181,8 @@ pub(crate) fn rendered_targets_table() -> Result<String, String> {
 
 /// Report discovered `faber-emit-*` plugins as external target rows.
 ///
-/// Only `emit` dispatches to an external binary today, so every route column reports `no` even
-/// when the descriptor declares more; the declared flags stay visible in the note. A plugin whose
+/// Builds and KIR-only package emission are available when advertised; run remains unavailable.
+/// The declared flags stay visible in the note. A plugin whose
 /// capabilities cannot be read is still listed with its discovery path, so an installed but
 /// broken emitter is visible rather than silently omitted.
 fn external_plugin_rows() -> Vec<String> {
@@ -198,8 +198,10 @@ fn external_plugin_rows() -> Vec<String> {
                         .collect::<Vec<_>>()
                         .join(",");
                     format!(
-                        "{} available=yes check=no build=no run=no package=no leaves=- note={} emit-only output_extension={} declares_build={} declares_run={} declares_package={} input_tiers={} plugin={}",
+                        "{} available=yes check=no build={} run=no package={} leaves=- note={} output_extension={} declares_build={} declares_run={} declares_package={} input_tiers={} plugin={}",
                         plugin.name,
+                        yes_no(caps.supports_build && caps.build_extension().is_some() && caps.preparation_available()),
+                        yes_no(caps.supports_package_dispatch()),
                         caps.description,
                         caps.output_extension,
                         yes_no(caps.supports_build),

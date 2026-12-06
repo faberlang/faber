@@ -237,6 +237,39 @@ impl TryFrom<RawCapabilities> for Capabilities {
 }
 
 impl Capabilities {
+    /// Whether the descriptor supplies a safe single-file build artifact extension.
+    pub(crate) fn build_extension(&self) -> Option<&str> {
+        let extension = self
+            .output_extension
+            .strip_prefix('.')
+            .unwrap_or(&self.output_extension);
+        (self.output_extension != "."
+            && extension
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+        .then_some(extension)
+    }
+
+    /// Whether this build includes the preparation routes for every requested tier.
+    pub(crate) fn preparation_available(&self) -> bool {
+        let features = faber_cli::target_catalog::compiled_features();
+        self.input_tiers.iter().all(|request| match request.tier {
+            Tier::Hir => features.contains("hir-fhir"),
+            // The `run` feature also enables `device` and `device-runtime`.
+            Tier::Mir | Tier::Kir => cfg!(feature = "run"),
+        })
+    }
+
+    /// Whether all advertised package tiers can be prepared as one package document.
+    pub(crate) fn supports_package_dispatch(&self) -> bool {
+        self.supports_package
+            && self.preparation_available()
+            && self
+                .input_tiers
+                .iter()
+                .all(|request| request.tier == Tier::Kir)
+    }
+
     /// Refuse protocol majors, empty tier lists, and tier schema mismatches.
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.protocol_version != PROTOCOL_MAJOR {
@@ -822,14 +855,22 @@ pub(crate) fn emit(
     stdin: Option<&[u8]>,
     output: Option<&Path>,
     library_home: Option<&Path>,
+    package: bool,
 ) -> Result<(), Failure> {
-    emit_with(target, input, stdin, output, &|tier, request| {
-        spawn_prepare(tier, request, library_home)
-    })
+    emit_with_mode(
+        target,
+        input,
+        stdin,
+        output,
+        None,
+        package,
+        &|tier, request| spawn_prepare(tier, request, library_home),
+    )
 }
 
 /// [`emit`] with an injected tier-preparation hook, so tests can drive the full discovery,
 /// handshake, bundling, and invocation path without re-execing the compiler.
+#[cfg(test)]
 pub(crate) fn emit_with(
     target: &str,
     input: &str,
@@ -837,9 +878,103 @@ pub(crate) fn emit_with(
     output: Option<&Path>,
     prepare: &PrepareTier<'_>,
 ) -> Result<(), Failure> {
+    emit_with_mode(target, input, stdin, output, None, false, prepare)
+}
+
+fn emit_with_mode(
+    target: &str,
+    input: &str,
+    stdin: Option<&[u8]>,
+    output: Option<&Path>,
+    build_dir: Option<&Path>,
+    package: bool,
+    prepare: &PrepareTier<'_>,
+) -> Result<(), Failure> {
     let path = discover(target)
         .map_err(|message| Failure::new(faber_cli::exit_status::UNAVAILABLE, message))?;
     let caps = capabilities(&path, target)?;
+    if package {
+        if !caps.supports_package {
+            return Err(Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                format!("plugin `{target}` does not support packages"),
+            ));
+        }
+        // KIR preparation already lowers the whole package to one validated document.
+        // HIR and MIR package codecs require per-module documents and cannot be flattened.
+        if caps
+            .input_tiers
+            .iter()
+            .any(|request| request.tier != Tier::Kir)
+        {
+            return Err(Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                "external package dispatch currently supports only KIR-only plugins",
+            ));
+        }
+    }
+    let build_output = if let Some(dir) = build_dir {
+        if !caps.supports_build {
+            return Err(Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                format!("plugin `{target}` does not support build"),
+            ));
+        }
+        let extension = caps.build_extension().ok_or_else(|| {
+            Failure::new(
+                faber_cli::exit_status::CONFIG,
+                "plugin build requires a safe output_extension",
+            )
+        })?;
+        let input_path = Path::new(input);
+        let package_path = if package {
+            let spec = faber_cli::package::discover_package(input_path).map_err(|diagnostic| {
+                let status = if diagnostic.issue() == Some("package_path_missing") {
+                    faber_cli::exit_status::NO_INPUT
+                } else {
+                    faber_cli::exit_status::DATA_ERROR
+                };
+                Failure::new(
+                    status,
+                    radix::module::diagnostics::render_plain(&diagnostic),
+                )
+            })?;
+            Some(spec.package_root)
+        } else {
+            None
+        };
+        let stem_path = package_path.as_deref().unwrap_or(input_path);
+        let stem = stem_path
+            .file_stem()
+            .filter(|stem| !stem.is_empty())
+            .ok_or_else(|| {
+                Failure::new(
+                    faber_cli::exit_status::USAGE,
+                    "build requires a named input file",
+                )
+            })?;
+        let mut output_name = stem.to_os_string();
+        if !extension.is_empty() {
+            output_name.push(".");
+            output_name.push(extension);
+        }
+        let path = dir.join(output_name);
+        if path == Path::new(input)
+            || std::fs::canonicalize(&path)
+                .ok()
+                .zip(std::fs::canonicalize(input).ok())
+                .is_some_and(|(output, source)| output == source)
+        {
+            return Err(Failure::new(
+                faber_cli::exit_status::CANT_CREATE,
+                "plugin output would overwrite the input",
+            ));
+        }
+        Some(path)
+    } else {
+        None
+    };
+    let output = build_output.as_deref().or(output);
     let kir_profile = caps.kir_profile();
     let mut documents = Vec::with_capacity(caps.input_tiers.len());
     for request in &caps.input_tiers {
@@ -920,12 +1055,60 @@ pub(crate) fn emit_with(
                 )
             })?;
         }
-        std::fs::write(output, &stdout).map_err(|error| {
-            Failure::new(
-                faber_cli::exit_status::CANT_CREATE,
-                format!("cannot write `{}`: {error}", output.display()),
-            )
-        })?;
+        if build_output.is_some() {
+            // Replace the destination instead of following a symlink or truncating a hard link.
+            let parent = output
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            let mut artifact = tempfile::NamedTempFile::new_in(parent).map_err(|error| {
+                Failure::new(
+                    faber_cli::exit_status::CANT_CREATE,
+                    format!(
+                        "cannot create build artifact in `{}`: {error}",
+                        parent.display()
+                    ),
+                )
+            })?;
+            artifact.write_all(&stdout).map_err(|error| {
+                Failure::new(
+                    faber_cli::exit_status::CANT_CREATE,
+                    format!("cannot write `{}`: {error}", output.display()),
+                )
+            })?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                artifact
+                    .as_file()
+                    .set_permissions(std::fs::Permissions::from_mode(0o700))
+                    .map_err(|error| {
+                        Failure::new(
+                            faber_cli::exit_status::CANT_CREATE,
+                            format!("cannot set permissions on `{}`: {error}", output.display()),
+                        )
+                    })?;
+            }
+            artifact.persist(output).map_err(|error| {
+                Failure::new(
+                    faber_cli::exit_status::CANT_CREATE,
+                    format!("cannot publish `{}`: {error}", output.display()),
+                )
+            })?;
+            writeln!(std::io::stdout(), "{}", output.display()).map_err(|error| {
+                Failure::new(
+                    faber_cli::exit_status::CANT_CREATE,
+                    format!("cannot write build output: {error}"),
+                )
+            })?;
+        } else {
+            std::fs::write(output, &stdout).map_err(|error| {
+                Failure::new(
+                    faber_cli::exit_status::CANT_CREATE,
+                    format!("cannot write `{}`: {error}", output.display()),
+                )
+            })?;
+        }
     } else {
         std::io::stdout().write_all(&stdout).map_err(|error| {
             Failure::new(
@@ -979,8 +1162,8 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
              `--threads`; the plugin defines its own output",
         );
     }
-    if args.routing.package || args.routing.no_package {
-        refuse("package routing flags are not supported for an external emit target");
+    if args.routing.no_package {
+        refuse("`--no-package` is not supported for an external emit target");
     }
     if args.source.locale.is_some() {
         refuse("`--locale` is not supported for an external emit target");
@@ -1011,6 +1194,14 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
         refuse("an external emit target accepts at most one input");
     }
     let input = args.input.first().map(String::as_str).unwrap_or("-");
+    let package = args.routing.package
+        || Path::new(input).is_dir()
+        || Path::new(input)
+            .file_name()
+            .is_some_and(|name| name == "faber.toml");
+    if package && input == "-" {
+        refuse("external package emit requires a path, not stdin");
+    }
     // A `-` input is captured once so every tier preparation sees the same document.
     let stdin_bytes = if input == "-" {
         let mut bytes = Vec::new();
@@ -1031,6 +1222,7 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
         stdin_bytes.as_deref(),
         args.output.as_deref(),
         args.library.library_home.as_deref(),
+        package,
     ) {
         eprintln!("error: {failure}");
         std::process::exit(failure.status);
@@ -1039,6 +1231,72 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
     let flush = std::io::stdout().flush();
     if let Err(error) = flush {
         eprintln!("error: cannot write plugin output: {error}");
+        faber_cli::exit_status::exit_cant_create();
+    }
+    std::process::exit(0);
+}
+
+/// Build a source file or KIR package with an external emitter that advertises support.
+pub(crate) fn dispatch_build(args: &crate::cli::BuildArgs) -> ! {
+    if args.routing.no_package {
+        refuse("`--no-package` is not supported for an external build target");
+    }
+    let package = args.routing.package
+        || Path::new(&args.input).is_dir()
+        || Path::new(&args.input)
+            .file_name()
+            .is_some_and(|name| name == "faber.toml");
+    if args.release
+        || args.threads.is_some()
+        || args.format
+        || args.linter
+        || args.source.locale.is_some()
+    {
+        refuse(
+            "external build cannot honor release, threads, formatting, linting or locale options",
+        );
+    }
+    let diagnostics = &args.diagnostics;
+    if diagnostics.no_diagnostics
+        || diagnostics.diagnostics_locale.is_some()
+        || diagnostics.deny_warnings
+        || diagnostics.deny_deprecated
+        || !diagnostics.allow.is_empty()
+        || !diagnostics.warn.is_empty()
+        || !diagnostics.deny.is_empty()
+    {
+        refuse("diagnostic presentation policy is not supported for an external build target");
+    }
+    let kernel = &args.kernel;
+    if kernel.safe
+        || kernel.deterministic
+        || kernel.providers.is_some()
+        || kernel.device_mode != crate::cli::DeviceMode::Explicit
+    {
+        refuse("kernel lowering policy is not supported for an external build target");
+    }
+    if args.input == "-" {
+        refuse("external build requires a named input file");
+    }
+    let dir = args.out_dir.as_deref().unwrap_or_else(|| Path::new("."));
+    let Some(target) = args.target.as_deref() else {
+        refuse("external build requires a target");
+    };
+    let result = emit_with_mode(
+        target,
+        &args.input,
+        None,
+        None,
+        Some(dir),
+        package,
+        &|tier, request| spawn_prepare(tier, request, args.library.library_home.as_deref()),
+    );
+    if let Err(failure) = result {
+        eprintln!("error: {failure}");
+        std::process::exit(failure.status);
+    }
+    if let Err(error) = std::io::stdout().flush() {
+        eprintln!("error: cannot write build output: {error}");
         faber_cli::exit_status::exit_cant_create();
     }
     std::process::exit(0);

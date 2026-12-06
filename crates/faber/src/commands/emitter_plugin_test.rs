@@ -512,3 +512,128 @@ fn windows_discovery_and_listing_accept_exe_suffix() {
             .any(|plugin| plugin.name == "windowsmock" && plugin.path == path)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn build_checks_capabilities_extension_and_input_collision() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.fab");
+    std::fs::write(&source, "original").unwrap();
+    let received = dir.path().join("received.fab");
+    for (name, descriptor, expected) in [
+        (
+            "no-build",
+            r#"{"protocol_version":1,"target":"no-build","input_tiers":[{"tier":"hir","schema_version":146}]}"#,
+            faber_cli::exit_status::UNAVAILABLE,
+        ),
+        (
+            "bad-ext",
+            r#"{"protocol_version":1,"target":"bad-ext","supports_build":true,"output_extension":"../out","input_tiers":[{"tier":"hir","schema_version":146}]}"#,
+            faber_cli::exit_status::CONFIG,
+        ),
+        (
+            "same-file",
+            r#"{"protocol_version":1,"target":"same-file","supports_build":true,"output_extension":"fab","input_tiers":[{"tier":"hir","schema_version":146}]}"#,
+            faber_cli::exit_status::CANT_CREATE,
+        ),
+    ] {
+        install_mock_plugin(dir.path(), name, descriptor);
+        let failure = with_mock_env(dir.path(), &received, None, |_| {
+            emit_with_mode(
+                name,
+                source.to_str().unwrap(),
+                None,
+                None,
+                Some(dir.path()),
+                false,
+                &canned_prepare,
+            )
+            .unwrap_err()
+        });
+        assert_eq!(failure.status, expected, "{name}: {failure}");
+        assert!(!received.exists(), "plugin must not run for {name}");
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), "original");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn build_replaces_hardlinked_output_without_truncating_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.fab");
+    let output = dir.path().join("source.x");
+    std::fs::write(&source, "original").unwrap();
+    std::fs::hard_link(&source, &output).unwrap();
+    let descriptor = caps_json("linked", r#"{"tier":"hir","schema_version":146}"#, "");
+    install_mock_plugin(dir.path(), "linked", &descriptor);
+    with_mock_env(dir.path(), &dir.path().join("received.fab"), None, |_| {
+        emit_with_mode(
+            "linked",
+            source.to_str().unwrap(),
+            None,
+            None,
+            Some(dir.path()),
+            false,
+            &canned_prepare,
+        )
+        .unwrap();
+    });
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), "original");
+    assert_eq!(std::fs::read_to_string(output).unwrap(), "emit ok\n");
+
+    let no_extension = r#"{"protocol_version":1,"target":"native","supports_build":true,"output_extension":"","input_tiers":[{"tier":"hir","schema_version":146}]}"#;
+    install_mock_plugin(dir.path(), "native", no_extension);
+    with_mock_env(dir.path(), &dir.path().join("received.fab"), None, |_| {
+        emit_with_mode(
+            "native",
+            source.to_str().unwrap(),
+            None,
+            None,
+            Some(dir.path()),
+            false,
+            &canned_prepare,
+        )
+        .unwrap();
+    });
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("source")).unwrap(),
+        "emit ok\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn package_dispatch_requires_advertised_package_and_supported_tiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let received = dir.path().join("received.fab");
+    for (name, tiers, extra) in [
+        (
+            "no-package",
+            r#"{"tier":"kir","schema_version":1}"#,
+            r#", "kir_target":"metal""#,
+        ),
+        (
+            "package-hybrid",
+            r#"{"tier":"hir","schema_version":146},{"tier":"kir","schema_version":1}"#,
+            r#", "kir_target":"metal", "supports_package":true"#,
+        ),
+    ] {
+        let descriptor = caps_json(name, tiers, extra);
+        install_mock_plugin(dir.path(), name, &descriptor);
+        let error = with_mock_env(dir.path(), &received, None, |_| {
+            emit_with_mode(name, "input.fab", None, None, None, true, &canned_prepare).unwrap_err()
+        });
+        assert_eq!(error.status, faber_cli::exit_status::UNAVAILABLE);
+        assert!(!received.exists());
+    }
+}
+
+#[test]
+fn route_advertising_observes_tier_preparation_features() {
+    let caps: Capabilities = serde_json::from_str(
+        r#"{"protocol_version":1,"target":"featuretest","supports_package":true,"input_tiers":[{"tier":"kir","schema_version":1}],"kir_target":"metal"}"#,
+    ).unwrap();
+    caps.validate().unwrap();
+    assert_eq!(caps.preparation_available(), cfg!(feature = "run"));
+    assert_eq!(caps.supports_package_dispatch(), cfg!(feature = "run"));
+}

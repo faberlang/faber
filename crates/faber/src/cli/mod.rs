@@ -668,8 +668,14 @@ pub(crate) fn build_installs_embedded_library_fallback(args: &BuildArgs) -> bool
 #[cfg(test)]
 fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
     let path = std::path::Path::new(&args.input);
-    let target = match args.target {
-        Some(target) => target.to_radix(),
+    let target = match args.target.as_deref() {
+        Some(target) => {
+            use clap::ValueEnum;
+            let Ok(target) = FaberCliTarget::from_str(target, true) else {
+                return true;
+            };
+            target.to_radix()
+        }
         None => faber_cli::package::manifest_declared_build_target(path)
             .ok()
             .flatten()
@@ -922,8 +928,8 @@ pub struct BuildArgs {
 
     /// Output target; `None` uses the manifest's target when declared, otherwise `clif` (a native executable, no Rust toolchain).
     /// This selection does not establish backend availability.
-    #[arg(short = 't', long = "target", value_enum)]
-    pub target: Option<FaberCliTarget>,
+    #[arg(short = 't', long = "target")]
+    pub target: Option<String>,
 
     /// Output directory for build artifacts; when supplied for a package Rust build, the final
     /// artifact is copied here while generated sources remain with the package. A package `clif`

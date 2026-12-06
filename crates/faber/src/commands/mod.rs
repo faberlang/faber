@@ -568,14 +568,22 @@ fn dispatch(command: Command) {
     faber_cli::library::configure_library_home(flag.as_deref(), probe.as_deref());
     match command {
         Command::Build(args) => {
-            reject_in_memory_engine(args.target);
-            reject_emit_only_target(args.target);
+            use clap::ValueEnum;
+            let target = match args.target.as_deref() {
+                Some(name) => match crate::cli::FaberCliTarget::from_str(name, true) {
+                    Ok(target) => Some(target),
+                    Err(_) => emitter_plugin::dispatch_build(&args),
+                },
+                None => None,
+            };
+            reject_in_memory_engine(target);
+            reject_emit_only_target(target);
             reject_reader_locale_without_package(
                 args.source.locale.as_deref(),
                 std::slice::from_ref(&args.input),
                 args.routing.package,
             );
-            let target_explicit = args.target.is_some();
+            let target_explicit = target.is_some();
             validate_diagnostic_args(&args.diagnostics);
             let diagnostic_policy = args.diagnostics.diagnostic_policy();
             let out_dir_explicit = args.out_dir.is_some();
@@ -591,8 +599,7 @@ fn dispatch(command: Command) {
                     package: args.routing.package,
                     release: args.release,
                     threads: args.threads,
-                    target: args
-                        .target
+                    target: target
                         .unwrap_or(crate::cli::FaberCliTarget::MirClif)
                         .to_radix(),
                     target_explicit,

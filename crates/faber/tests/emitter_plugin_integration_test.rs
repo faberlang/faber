@@ -285,7 +285,7 @@ fn targets_use_dispatch_precedence_and_do_not_advertise_unwired_routes() {
         &home_emitters,
         "precedence",
         tiers,
-        r#", "description":"home-wins", "supports_build":true, "supports_run":true, "supports_package":true"#,
+        r#", "description":"home-wins", "output_extension":"out", "supports_build":true, "supports_run":true, "supports_package":true"#,
     );
     plugin(
         &path,
@@ -307,7 +307,7 @@ fn targets_use_dispatch_precedence_and_do_not_advertise_unwired_routes() {
         .collect();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].contains("home-wins") && !rows[0].contains("path-loses"));
-    assert!(rows[0].contains("build=no run=no package=no"));
+    assert!(rows[0].contains("build=yes run=no package=no"));
     assert!(
         table
             .lines()
@@ -694,4 +694,187 @@ fn negotiated_host_float_widen_reaches_hir_only() {
         neutral_mir, wide_mir,
         "HIR profile must not alter MIR preparation"
     );
+}
+
+#[test]
+fn external_build_negotiates_and_writes_the_real_pipeline_artifact() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/product/kernel-scale-add/src/main.fab");
+    let script = dir.path().join("faber-emit-mockbuild");
+    std::fs::write(&script, r##"#!/bin/sh
+if [ "$1" = capabilities ]; then
+  printf '%s\n' '{"protocol_version":1,"target":"mockbuild","supports_build":true,"output_extension":"out","input_tiers":[{"tier":"hir","schema_version":146}]}'
+else
+  cat > "$PLUGIN_CAPTURE"
+  printf '#!/bin/sh\nprintf "built artifact\\n"\n'
+fi
+"##).unwrap();
+    std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let capture = dir.path().join("received.fab");
+    let output = command(dir.path())
+        .env("PLUGIN_CAPTURE", &capture)
+        .args(["build", "--target", "mockbuild", "--out-dir"])
+        .arg(dir.path())
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("main.out"));
+    let artifact_path = dir.path().join("main.out");
+    assert_ne!(
+        std::fs::metadata(&artifact_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o100,
+        0
+    );
+    let artifact = Command::new(artifact_path).output().unwrap();
+    assert!(artifact.status.success());
+    assert_eq!(artifact.stdout, b"built artifact\n");
+    let received = std::fs::read_to_string(&capture).unwrap();
+    let document = radix::module::driver::split_frontmatter(&received).unwrap();
+    radix_hir_fhir::decode_sexp(document.hir_section().unwrap().content).unwrap();
+
+    let dotted_source = dir.path().join("foo.bar.fab");
+    std::fs::copy(&source, &dotted_source).unwrap();
+    let other_artifact = dir.path().join("foo.out");
+    std::fs::write(&other_artifact, "keep existing artifact").unwrap();
+    let dotted_build = command(dir.path())
+        .env("PLUGIN_CAPTURE", &capture)
+        .args(["build", "--target", "mockbuild", "--out-dir"])
+        .arg(dir.path())
+        .arg(&dotted_source)
+        .output()
+        .unwrap();
+    assert!(
+        dotted_build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dotted_build.stderr)
+    );
+    assert!(dir.path().join("foo.bar.out").is_file());
+    assert_eq!(
+        std::fs::read_to_string(other_artifact).unwrap(),
+        "keep existing artifact"
+    );
+
+    plugin(
+        dir.path(),
+        "nobuild",
+        r#"{"tier":"hir","schema_version":146}"#,
+        "",
+    );
+    let denied = command(dir.path())
+        .args(["build", "--target", "nobuild", "--out-dir"])
+        .arg(dir.path())
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(denied.status.code(), Some(69));
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("does not support build"));
+
+    let missing = command(dir.path())
+        .args(["build", "--target", "not-installed-8811", "--out-dir"])
+        .arg(dir.path())
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(69));
+
+    let refusal = dir.path().join("faber-emit-refusebuild");
+    std::fs::write(&refusal, r##"#!/bin/sh
+if [ "$1" = capabilities ]; then
+  printf '%s\n' '{"protocol_version":1,"target":"refusebuild","supports_build":true,"output_extension":"denied","input_tiers":[{"tier":"hir","schema_version":146}]}'
+else
+  cat >/dev/null
+  printf '%s\n' '{"kind":"refusal","category":"E_PLUGIN","message":"no artifact"}' >&2
+  printf 'bad artifact'
+fi
+"##).unwrap();
+    std::fs::set_permissions(refusal, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let refused = command(dir.path())
+        .args(["build", "--target", "refusebuild", "--out-dir"])
+        .arg(dir.path())
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(70));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("E_PLUGIN"));
+    assert!(!dir.path().join("main.denied").exists());
+}
+
+#[test]
+fn external_kir_package_emit_and_build_use_the_real_package_pipeline() {
+    let dir = tempfile::tempdir().unwrap();
+    let package =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/kernel-scale-add");
+    plugin(
+        dir.path(),
+        "pkgkir",
+        r#"{"tier":"kir","schema_version":1}"#,
+        r#", "kir_target":"metal", "supports_package":true, "supports_build":true, "output_extension":"out""#,
+    );
+    let targets = command(dir.path()).arg("targets").output().unwrap();
+    assert!(targets.status.success());
+    assert!(
+        String::from_utf8_lossy(&targets.stdout)
+            .lines()
+            .any(|line| line.starts_with("pkgkir available=yes")
+                && line.contains("build=yes run=no package=yes"))
+    );
+    let emitted = command(dir.path())
+        .args(["emit", "--target", "pkgkir", "--package"])
+        .arg(&package)
+        .output()
+        .unwrap();
+    assert!(
+        emitted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emitted.stderr)
+    );
+    let text = String::from_utf8(emitted.stdout).unwrap();
+    let doc = radix::module::driver::split_frontmatter(&text).unwrap();
+    assert!(
+        !radix_kir::program_codec::decode_programs(doc.kir_section().unwrap().content)
+            .unwrap()
+            .is_empty()
+    );
+    let built = command(dir.path())
+        .args(["build", "--target", "pkgkir", "--out-dir"])
+        .arg(dir.path())
+        .arg(&package)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let text = std::fs::read_to_string(dir.path().join("kernel-scale-add.out")).unwrap();
+    let doc = radix::module::driver::split_frontmatter(&text).unwrap();
+    assert!(
+        !radix_kir::program_codec::decode_programs(doc.kir_section().unwrap().content)
+            .unwrap()
+            .is_empty()
+    );
+
+    plugin(
+        dir.path(),
+        "pkghir",
+        r#"{"tier":"hir","schema_version":146}"#,
+        r#", "supports_package":true, "supports_build":true, "output_extension":"out""#,
+    );
+    let denied = command(dir.path())
+        .args(["build", "--target", "pkghir", "--out-dir"])
+        .arg(dir.path())
+        .arg(&package)
+        .output()
+        .unwrap();
+    assert_eq!(denied.status.code(), Some(69));
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("only KIR-only"));
 }
