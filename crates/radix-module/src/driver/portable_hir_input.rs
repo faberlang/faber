@@ -5,8 +5,9 @@
 //! or a source-freshness stamp. Bare markers rely on codec and HIR validation.
 
 use super::{
-    AnalyzeRequest, AnalyzedModule, PackageKernelTemplateAdmissions, PeeledSource, Session, SexpIrKind,
-    collect_lane_policy_diagnostics, nucleum_orphan_diagnostics, qualify_for_target, section_warning_diagnostics,
+    AnalyzeRequest, AnalyzedModule, CarriedProviderUnit, ModuleImportContract, PackageKernelTemplateAdmissions,
+    PeeledSource, ProviderUnitView, Session, SexpIrKind, collect_lane_policy_diagnostics, nucleum_orphan_diagnostics,
+    qualify_for_target, section_warning_diagnostics,
 };
 use crate::codegen::Target;
 use crate::diagnostics::{Diagnostic, DiagnosticConvert, DiagnosticId, DiagnosticPhase};
@@ -19,6 +20,24 @@ use crate::diagnostics::{Diagnostic, DiagnosticConvert, DiagnosticId, Diagnostic
 #[must_use]
 pub fn portable_hir_payload_digest(payload: &str) -> String {
     handroll::sha256_hex(payload.as_bytes())
+}
+
+/// Compute a deterministic, body-independent digest for one resolved direct
+/// import's exported interface.
+///
+/// Source byte spans and producer-local HIR IDs are scrubbed before hashing so
+/// provider implementation-only edits with unchanged exports produce the same
+/// digest.
+#[must_use]
+pub fn portable_hir_interface_digest(import_path: &str, interface: &crate::file_interface::FileInterface) -> String {
+    let normalized = interface.normalized_for_digest();
+    let rendered = format!("{normalized:?}");
+    let mut bytes = Vec::with_capacity(16 + import_path.len() + rendered.len());
+    bytes.extend_from_slice(&(import_path.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(import_path.as_bytes());
+    bytes.extend_from_slice(&(rendered.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(rendered.as_bytes());
+    handroll::sha256_hex(&bytes)
 }
 
 /// Compute the dual-document freshness stamp from the authored body and current
@@ -40,6 +59,55 @@ pub fn portable_hir_freshness_stamp(body: &str, imported_interface_digests: &[St
         bytes.extend_from_slice(digest.as_bytes());
     }
     handroll::sha256_hex(&bytes)
+}
+
+/// Compute the direct imported-interface digests required to prove freshness
+/// for `hir` against `contract`.
+///
+/// Returns `None` if `hir` contains a target-native import, if any direct
+/// import binding is missing from `contract.file_interfaces`, or if an
+/// import-free unit carries unproven contract entries.
+pub(crate) fn portable_hir_imported_interface_digests(
+    hir: &crate::hir::HirModule,
+    interner: &crate::lexer::Interner,
+    contract: &ModuleImportContract,
+) -> Option<Vec<String>> {
+    let mut digests = Vec::new();
+    let mut matched = false;
+    for item in &hir.items {
+        let crate::hir::HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.target.is_some() {
+            return None;
+        }
+        let import_path = interner.resolve(import.path);
+        if import.selective {
+            let interface = contract.file_interfaces.get(import_path)?;
+            digests.push(portable_hir_interface_digest(import_path, interface));
+            matched = true;
+        } else {
+            if import.items.is_empty() {
+                return None;
+            }
+            for import_item in &import.items {
+                let binding = interner.resolve(import_item.alias.unwrap_or(import_item.name));
+                let interface = contract.file_interfaces.get(binding)?;
+                digests.push(portable_hir_interface_digest(import_path, interface));
+                matched = true;
+            }
+        }
+    }
+    if !matched
+        && (!contract.namespace_exports.is_empty()
+            || !contract.file_interfaces.is_empty()
+            || !contract.namespace_seams.is_empty()
+            || !contract.namespace_declarations.is_empty()
+            || !contract.default_import_names.is_empty())
+    {
+        return None;
+    }
+    Some(digests)
 }
 
 fn invalid(name: &str, detail: impl std::fmt::Display) -> Vec<Diagnostic> {
@@ -75,13 +143,12 @@ pub(super) fn load_ir_only(
         return Err(invalid(name, "payload digest mismatch"));
     }
     let unit = crate::hir::artifact::load_fhir_sexp(section.content).map_err(|error| invalid(name, error))?;
-    admit_loaded(session, name, peeled, request, admissions, unit)
+    admit_loaded(session, name, peeled, request, admissions, unit, true)
 }
 
-/// Select a dual cache only for the currently provable import-free case. Any
-/// imports require the caller's resolved current interfaces, which this entry
-/// point cannot establish without a package graph. Invalid or old caches fall
-/// back to source; target admission failures do not.
+/// Select a dual cache when both producer policy and freshness stamp match the
+/// authored body and current resolved direct imports. Invalid, stale, or
+/// unproven caches fall back to source; target admission failures do not.
 pub(super) fn try_load_dual(
     session: &Session,
     name: &str,
@@ -92,8 +159,24 @@ pub(super) fn try_load_dual(
     if !admissions.exports.is_empty() {
         return None;
     }
-    let unit = decode_import_free_dual(session, peeled, request)?;
-    Some(admit_loaded(session, name, peeled, request, admissions, unit))
+    let unit = decode_dual(session, peeled, request)?;
+    Some(admit_loaded(session, name, peeled, request, admissions, unit, false))
+}
+
+pub(super) fn decode_dual(
+    session: &Session,
+    peeled: &PeeledSource<'_>,
+    request: &AnalyzeRequest,
+) -> Option<AnalyzedModule> {
+    let (stamp, mut unit) = decode_dual_header(session, peeled, request)?;
+    let digests = portable_hir_imported_interface_digests(&unit.hir, &unit.interner, &request.contract)?;
+    if stamp != portable_hir_freshness_stamp(peeled.body, &digests) {
+        return None;
+    }
+    // Dual hits use fresh provider units supplied by the caller for the current
+    // resolved imports, never stale provider bodies carried inside the old cache.
+    unit.provider_units = ProviderUnitView::default();
+    Some(unit)
 }
 
 pub(super) fn decode_import_free_dual(
@@ -101,6 +184,34 @@ pub(super) fn decode_import_free_dual(
     peeled: &PeeledSource<'_>,
     request: &AnalyzeRequest,
 ) -> Option<AnalyzedModule> {
+    let unit = decode_dual(session, peeled, request)?;
+    if unit
+        .hir
+        .items
+        .iter()
+        .any(|item| matches!(&item.kind, crate::hir::HirItemKind::Import(_)))
+    {
+        return None;
+    }
+    Some(unit)
+}
+
+/// Decode a policy-certified dual HIR section and its marker stamp before
+/// consumer parsing so preparation can resolve its direct imports and check
+/// freshness without parsing the consumer body.
+pub(crate) fn decode_dual_header_for_preparation(
+    session: &Session,
+    peeled: &PeeledSource<'_>,
+) -> Option<(String, AnalyzedModule)> {
+    let (stamp, unit) = decode_dual_header(session, peeled, &AnalyzeRequest::default())?;
+    Some((stamp.to_owned(), unit))
+}
+
+fn decode_dual_header<'a>(
+    session: &Session,
+    peeled: &PeeledSource<'a>,
+    request: &AnalyzeRequest,
+) -> Option<(&'a str, AnalyzedModule)> {
     if !peeled.has_program {
         return None;
     }
@@ -110,24 +221,12 @@ pub(super) fn decode_import_free_dual(
         .iter()
         .find(|section| section.kind == SexpIrKind::Hir)?;
     let stamp = section.digest?;
-    if stamp != portable_hir_freshness_stamp(peeled.body, &[]) {
-        return None;
-    }
     let artifact = radix_hir_fhir::decode_sexp(section.content).ok()?;
     if artifact.portable_policy != policy {
         return None;
     }
     let unit = crate::hir::artifact::load_fhir_sexp(section.content).ok()?;
-    if !unit.provider_units.is_empty()
-        || unit
-            .hir
-            .items
-            .iter()
-            .any(|item| matches!(&item.kind, crate::hir::HirItemKind::Import(_)))
-    {
-        return None;
-    }
-    Some(unit)
+    Some((stamp, unit))
 }
 
 // This predicate is applied both when recording producer provenance and when
@@ -141,7 +240,6 @@ pub(super) fn neutral_policy(session: &Session, peeled: &PeeledSource<'_>, reque
         };
     }
     bail!(session.config.target != Target::HirFhir);
-    bail!(peeled.body.contains(['"', '«']));
     bail!(peeled.frontmatter.is_some());
     bail!(session.config.diagnostic_policy != super::DiagnosticPolicy::default());
     bail!(session.config.library_home.is_some());
@@ -164,11 +262,6 @@ pub(super) fn neutral_policy(session: &Session, peeled: &PeeledSource<'_>, reque
     bail!(session.config.has_explicit_target_bindings());
     bail!(!session.config.lint_annotation_bindings.is_empty());
     bail!(request.cli_program.is_some());
-    bail!(!request.contract.namespace_exports.is_empty());
-    bail!(!request.contract.file_interfaces.is_empty());
-    bail!(!request.contract.namespace_seams.is_empty());
-    bail!(!request.contract.namespace_declarations.is_empty());
-    bail!(!request.contract.default_import_names.is_empty());
     bail!(request.contract.self_test_import.is_some());
     // The actual merged reader rows, not merely a locale name or file path,
     // establish that producer and consumer lex and resolve the same vocabulary.
@@ -187,24 +280,34 @@ pub(super) fn reader_policy(reader: &crate::locale::LocalePack) -> Option<String
 // references using the owning unit's type and symbol arenas; the serialized use
 // index is not a proof that every reference was recorded.
 fn local_availability_diagnostics(unit: &AnalyzedModule, target: Target, name: &str) -> Vec<Diagnostic> {
+    local_availability_diagnostics_for_parts(&unit.hir, &unit.types, &unit.interner, target, name)
+}
+
+fn local_availability_diagnostics_for_parts(
+    hir: &crate::hir::HirModule,
+    types: &crate::semantic::TypeTable,
+    interner: &crate::lexer::Interner,
+    target: Target,
+    name: &str,
+) -> Vec<Diagnostic> {
     use crate::hir::visit::HirVisitor;
     type Gate = (DiagnosticId, &'static str, String, Option<String>);
     let applicable = |annotations: &[crate::hir::HirAnnotation]| {
         annotations.iter().find_map(|annotation| {
             let crate::hir::HirAvailability::NotYet { target: gate_target, reason } =
-                crate::semantic::try_parse_nondum_annotation(annotation, &unit.interner)?;
+                crate::semantic::try_parse_nondum_annotation(annotation, interner)?;
             gate_target
                 .is_none_or(|symbol| {
                     target
                         .availability_spellings()
-                        .contains(&unit.interner.resolve(symbol))
+                        .contains(&interner.resolve(symbol))
                 })
-                .then(|| reason.map(|s| unit.interner.resolve(s).to_owned()))
+                .then(|| reason.map(|s| interner.resolve(s).to_owned()))
         })
     };
     let mut functions = handroll::FxHashMap::default();
     let mut methods = handroll::FxHashMap::default();
-    for item in &unit.hir.items {
+    for item in &hir.items {
         match &item.kind {
             crate::hir::HirItemKind::Function(function) => {
                 if let Some(reason) = applicable(&item.annotations) {
@@ -213,7 +316,7 @@ fn local_availability_diagnostics(unit: &AnalyzedModule, target: Target, name: &
                         (
                             DiagnosticId::NondumFunctionForTarget,
                             "function",
-                            unit.interner.resolve(function.name).to_owned(),
+                            interner.resolve(function.name).to_owned(),
                             reason,
                         ),
                     );
@@ -222,11 +325,8 @@ fn local_availability_diagnostics(unit: &AnalyzedModule, target: Target, name: &
             crate::hir::HirItemKind::Struct(structure) => {
                 for method in &structure.methods {
                     if let Some(reason) = applicable(&method.annotations) {
-                        let qualified = format!(
-                            "{}.{}",
-                            unit.interner.resolve(structure.name),
-                            unit.interner.resolve(method.func.name)
-                        );
+                        let qualified =
+                            format!("{}.{}", interner.resolve(structure.name), interner.resolve(method.func.name));
                         methods.insert(
                             (item.def_id, method.func.name),
                             (DiagnosticId::NondumFunctionForTarget, "function", qualified, reason),
@@ -242,9 +342,9 @@ fn local_availability_diagnostics(unit: &AnalyzedModule, target: Target, name: &
                             .is_none_or(|symbol| {
                                 target
                                     .availability_spellings()
-                                    .contains(&unit.interner.resolve(symbol))
+                                    .contains(&interner.resolve(symbol))
                             })
-                            .then(|| reason.map(|s| unit.interner.resolve(s).to_owned()))
+                            .then(|| reason.map(|s| interner.resolve(s).to_owned()))
                     });
                     if let Some(reason) = gate {
                         methods.insert(
@@ -252,7 +352,7 @@ fn local_availability_diagnostics(unit: &AnalyzedModule, target: Target, name: &
                             (
                                 DiagnosticId::NondumMethodForTarget,
                                 "method",
-                                unit.interner.resolve(method.name).to_owned(),
+                                interner.resolve(method.name).to_owned(),
                                 reason,
                             ),
                         );
@@ -338,9 +438,172 @@ fn local_availability_diagnostics(unit: &AnalyzedModule, target: Target, name: &
             crate::hir::visit::walk_expr(self, expr);
         }
     }
-    let mut visitor = Uses { functions, methods, types: &unit.types, name, diagnostics: Vec::new() };
-    visitor.visit_program(&unit.hir);
+    let mut visitor = Uses { functions, methods, types, name, diagnostics: Vec::new() };
+    visitor.visit_program(hir);
     visitor.diagnostics
+}
+
+fn check_carried_provider_completeness(
+    hir: &crate::hir::HirModule,
+    interner: &crate::lexer::Interner,
+    providers: &ProviderUnitView,
+    name: &str,
+) -> Result<(), Vec<Diagnostic>> {
+    for item in &hir.items {
+        let crate::hir::HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.target.is_some() {
+            continue;
+        }
+        let import_path = interner.resolve(import.path);
+        if providers.get(import_path).is_none() {
+            return Err(invalid(name, format!("missing carried provider for import `{import_path}`")));
+        }
+    }
+    for (import_path, carried) in &providers.units {
+        if let CarriedProviderUnit::Unit(unit) = carried {
+            let provider = unit
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            check_carried_provider_completeness(&provider.hir, &provider.interner, &provider.nested, import_path)?;
+        }
+    }
+    Ok(())
+}
+
+fn provider_availability_diagnostics(
+    hir: &crate::hir::HirModule,
+    interner: &crate::lexer::Interner,
+    providers: &ProviderUnitView,
+    target: Target,
+    name: &str,
+) -> Vec<Diagnostic> {
+    use crate::hir::visit::HirVisitor;
+    type Gate = (String, Option<String>);
+    let mut diagnostics = Vec::new();
+    let mut namespace_gates: handroll::FxHashMap<(crate::hir::DefId, String), Gate> = handroll::FxHashMap::default();
+    let mut selective_gates: handroll::FxHashMap<crate::hir::DefId, Gate> = handroll::FxHashMap::default();
+    for item in &hir.items {
+        let crate::hir::HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.target.is_some() {
+            continue;
+        }
+        let import_path = interner.resolve(import.path);
+        let Some(CarriedProviderUnit::Unit(unit)) = providers.get(import_path) else {
+            continue;
+        };
+        let provider = unit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut provider_gates: handroll::FxHashMap<String, Option<String>> = handroll::FxHashMap::default();
+        for pitem in &provider.hir.items {
+            let crate::hir::HirItemKind::Function(function) = &pitem.kind else {
+                continue;
+            };
+            let gate = pitem.annotations.iter().find_map(|annotation| {
+                let crate::hir::HirAvailability::NotYet { target: gate_target, reason } =
+                    crate::semantic::try_parse_nondum_annotation(annotation, &provider.interner)?;
+                gate_target
+                    .is_none_or(|symbol| {
+                        target
+                            .availability_spellings()
+                            .contains(&provider.interner.resolve(symbol))
+                    })
+                    .then(|| reason.map(|s| provider.interner.resolve(s).to_owned()))
+            });
+            if let Some(reason) = gate {
+                provider_gates.insert(provider.interner.resolve(function.name).to_owned(), reason);
+            }
+        }
+        if !provider_gates.is_empty() {
+            for import_item in &import.items {
+                if import.selective {
+                    let member = interner.resolve(import_item.name);
+                    if let Some(reason) = provider_gates.get(member) {
+                        selective_gates.insert(import_item.def_id, (member.to_owned(), reason.clone()));
+                    }
+                } else {
+                    for (member, reason) in &provider_gates {
+                        namespace_gates.insert((import_item.def_id, member.clone()), (member.clone(), reason.clone()));
+                    }
+                }
+            }
+        }
+    }
+    if !namespace_gates.is_empty() || !selective_gates.is_empty() {
+        struct ImportedUses<'a> {
+            namespace_gates: handroll::FxHashMap<(crate::hir::DefId, String), Gate>,
+            selective_gates: handroll::FxHashMap<crate::hir::DefId, Gate>,
+            interner: &'a crate::lexer::Interner,
+            name: &'a str,
+            diagnostics: &'a mut Vec<Diagnostic>,
+        }
+        impl ImportedUses<'_> {
+            fn report(&mut self, function: &str, reason: Option<&str>) {
+                let mut diagnostic = Diagnostic::from_id_bridged_with_message(
+                    DiagnosticId::NondumFunctionForTarget,
+                    format!("function {function} is unavailable for this target"),
+                )
+                .with_phase(DiagnosticPhase::Typecheck)
+                .with_file(self.name.to_owned())
+                .with_arg("function", function.to_owned());
+                if let Some(reason) = reason {
+                    diagnostic = diagnostic.with_arg("reason", reason.to_owned());
+                }
+                self.diagnostics.push(diagnostic);
+            }
+        }
+        impl HirVisitor for ImportedUses<'_> {
+            fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+                match &expr.kind {
+                    crate::hir::HirExpressionKind::Path(def_id) => {
+                        if let Some((function, reason)) = self.selective_gates.get(def_id).cloned() {
+                            self.report(&function, reason.as_deref());
+                        }
+                    }
+                    crate::hir::HirExpressionKind::MethodCall(receiver, method, ..)
+                    | crate::hir::HirExpressionKind::Field(receiver, method) => {
+                        if let crate::hir::HirExpressionKind::Path(def_id) = &receiver.kind {
+                            let member = self.interner.resolve(*method).to_owned();
+                            if let Some((function, reason)) = self.namespace_gates.get(&(*def_id, member)).cloned() {
+                                self.report(&function, reason.as_deref());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                crate::hir::visit::walk_expr(self, expr);
+            }
+        }
+        let mut visitor =
+            ImportedUses { namespace_gates, selective_gates, interner, name, diagnostics: &mut diagnostics };
+        visitor.visit_program(hir);
+    }
+    for (import_path, carried) in &providers.units {
+        if let CarriedProviderUnit::Unit(unit) = carried {
+            let provider = unit
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            diagnostics.extend(local_availability_diagnostics_for_parts(
+                &provider.hir,
+                &provider.types,
+                &provider.interner,
+                target,
+                import_path,
+            ));
+            diagnostics.extend(provider_availability_diagnostics(
+                &provider.hir,
+                &provider.interner,
+                &provider.nested,
+                target,
+                import_path,
+            ));
+        }
+    }
+    diagnostics
 }
 
 fn admit_loaded(
@@ -350,32 +613,25 @@ fn admit_loaded(
     request: &AnalyzeRequest,
     admissions: &PackageKernelTemplateAdmissions,
     mut unit: AnalyzedModule,
+    require_carried_providers: bool,
 ) -> Result<AnalyzedModule, Vec<Diagnostic>> {
     if request.cli_program.is_some() {
         return Err(invalid(name, "a source-less unit cannot use a source CLI override"));
     }
-    // The current provider wire contains arenas but not all target-qualification
-    // facts, and the single-module MIR path does not link carried providers.
-    // Do not admit an imported unit until those paths can qualify and link it.
-    if !unit.provider_units.is_empty()
-        || unit
-            .hir
-            .items
-            .iter()
-            .any(|item| matches!(&item.kind, crate::hir::HirItemKind::Import(import) if import.target.is_none()))
-    {
-        return Err(vec![
-            Diagnostic::from_id_bridged_with_message(
-                DiagnosticId::CodegenUnsupportedNotYet,
-                "source-less provider admission is not yet supported".to_owned(),
-            )
-            .with_phase(DiagnosticPhase::Parse)
-            .with_file(name.to_owned())
-            .with_arg("issue", "portable_hir_carried_provider_admission_not_yet"),
-        ]);
+    if require_carried_providers {
+        check_carried_provider_completeness(&unit.hir, &unit.interner, &unit.provider_units, name)?;
     }
     let mut diagnostics = section_warning_diagnostics(name, &peeled.warnings);
     diagnostics.extend(local_availability_diagnostics(&unit, session.config.target, name));
+    if require_carried_providers && !unit.provider_units.is_empty() {
+        diagnostics.extend(provider_availability_diagnostics(
+            &unit.hir,
+            &unit.interner,
+            &unit.provider_units,
+            session.config.target,
+            name,
+        ));
+    }
     if super::resolve_peeled_edition(session, peeled, name, &mut diagnostics).is_err()
         || super::resolve_peeled_lex_pack(session, peeled, &mut diagnostics).is_err()
     {
@@ -398,11 +654,21 @@ fn admit_loaded(
             return Err(diagnostics);
         }
     }
+    let is_rust_target = session.config.target == Target::HirRust;
+    if require_carried_providers
+        && !unit.provider_units.is_empty()
+        && let Err(errors) =
+            super::qualify::qualify_provider_units_for_target(&unit.provider_units, &session.config, is_rust_target)
+    {
+        diagnostics.extend(errors);
+        if diagnostics.iter().any(Diagnostic::is_error) {
+            return Err(diagnostics);
+        }
+    }
     if !omit.is_empty() {
         unit.hir.items.retain(|item| !omit.contains(&item.def_id));
     }
-    if session.config.target == Target::HirRust
-        && let Err(errors) = crate::semantic::qualify_rust_borrow(&unit.hir, &unit.resolver, &unit.types)
+    if is_rust_target && let Err(errors) = crate::semantic::qualify_rust_borrow(&unit.hir, &unit.resolver, &unit.types)
     {
         diagnostics.extend(
             errors

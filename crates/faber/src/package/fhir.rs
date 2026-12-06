@@ -234,6 +234,7 @@ pub(crate) fn loaded_package_to_analyzed(
         device_mode: Default::default(),
         keep_authored_constants: false,
         locale_pack: None,
+        carried_links: None,
     })
 }
 

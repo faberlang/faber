@@ -489,7 +489,9 @@ pub(crate) fn load_portable_standalone(
             &raw_source,
             radix_module::driver::AnalyzeRequest::default(),
         )?;
-        if !radix_module::driver::portable_hir_has_standalone_graph(&loaded) {
+        if !radix_module::driver::portable_hir_has_standalone_graph(&loaded)
+            && !radix_module::driver::portable_hir_has_carried_entry_graph(&loaded)
+        {
             return Ok(None);
         }
         Some(loaded)

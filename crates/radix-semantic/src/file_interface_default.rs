@@ -152,6 +152,21 @@ impl InterfaceFieldDefault {
         )?;
         Ok(expression)
     }
+
+    /// Zero producer-local spans and HIR IDs so interface digests stay stable
+    /// across unrelated provider body edits.
+    pub(crate) fn scrub_for_digest(&mut self) {
+        use radix_hir::visit::{HirVisitorMut, walk_expr_mut};
+        struct Scrub;
+        impl HirVisitorMut for Scrub {
+            fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+                expr.id = radix_hir::HirId(0);
+                expr.span = radix_lexer::Span::default();
+                walk_expr_mut(self, expr);
+            }
+        }
+        Scrub.visit_expr_mut(&mut self.expression);
+    }
 }
 
 fn local_slot(index: usize) -> FileInterfaceResult<u32> {

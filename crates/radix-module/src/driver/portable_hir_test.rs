@@ -557,7 +557,7 @@ fn portable_hir_source_less_checks_interface_method_availability() {
 
 #[cfg(all(feature = "hir-fhir", feature = "hir-rust"))]
 #[test]
-fn portable_hir_source_less_refuses_unqualified_carried_providers() {
+fn portable_hir_source_less_admits_qualifies_and_emits_carried_providers() {
     use crate::codegen::Target;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("main.fab");
@@ -579,35 +579,73 @@ fn portable_hir_source_less_refuses_unqualified_carried_providers() {
         .unwrap();
     assert!(provider.nested.get("./inner").is_some());
     drop(provider);
+    let rust = Session::new(Config::default().with_target(Target::HirRust));
+    let direct_rust = crate::program::compile_prepared_program_path(&rust, &root, source);
+    let Some(crate::Output::Rust(direct_rust)) = direct_rust.output else {
+        panic!("direct Rust emission failed: {:?}", direct_rust.diagnostics);
+    };
     let payload =
         radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&original, "", "main.fab")).unwrap();
-    let document = format!("+++ sexp hir\n{payload}");
+    let digest = super::portable_hir_payload_digest(&payload);
+    let document = format!("+++ sexp hir sha256:{digest}\n{payload}");
     std::fs::remove_file(dir.path().join("inner.fab")).unwrap();
     std::fs::remove_file(dir.path().join("outer.fab")).unwrap();
-    let rust = Session::new(Config::default().with_target(Target::HirRust));
+
     crate::program::compile::DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
-    for result in [
-        crate::program::analyze_prepared_program_path(&rust, &root, &document),
-        crate::program::analyze_prepared_program_name(&rust, &root.display().to_string(), &document),
+    for loaded in [
+        crate::program::analyze_prepared_program_path(&rust, &root, &document).expect("admit path"),
+        crate::program::analyze_prepared_program_name(&rust, &root.display().to_string(), &document)
+            .expect("admit name"),
     ] {
-        let errors = result
-            .err()
-            .expect("unqualified carried providers must be refused");
-        assert!(errors.iter().any(|d| {
-            d.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)
-                && d.issue() == Some("portable_hir_carried_provider_admission_not_yet")
-        }));
-        assert!(
-            !errors
-                .iter()
-                .any(|d| d.issue() == Some("invalid_portable_hir"))
-        );
+        let outer = loaded
+            .provider_units
+            .get("./outer")
+            .expect("outer carried provider survived")
+            .lock_unit()
+            .unwrap();
+        assert!(outer.nested.get("./inner").is_some());
     }
     crate::program::compile::DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
-    let compiled = crate::program::compile_prepared_program_path(&rust, &root, &document);
-    assert!(compiled.output.is_none());
 
-    // Integrity is checked before the not-yet admission guard, even for providers.
+    let compiled_rust = crate::program::compile_prepared_program_path(&rust, &root, &document);
+    let Some(crate::Output::Rust(loaded_rust)) = compiled_rust.output else {
+        panic!(
+            "IR-only carried-provider Rust emission must succeed without provider source: {:?}",
+            compiled_rust.diagnostics
+        );
+    };
+    assert_eq!(loaded_rust.code, direct_rust.code);
+
+    #[cfg(feature = "hir-ts")]
+    {
+        let ts = Session::new(Config::default().with_target(Target::HirTypeScript));
+        let compiled_ts = crate::program::compile_prepared_program_path(&ts, &root, &document);
+        assert!(
+            matches!(compiled_ts.output, Some(crate::Output::TypeScript(_))),
+            "IR-only carried-provider TS emission must succeed: {:?}",
+            compiled_ts.diagnostics
+        );
+    }
+
+    #[cfg(feature = "mir-clif")]
+    {
+        let clif = Session::new(Config::default().with_target(Target::MirClif));
+        let loaded_clif = crate::program::analyze_prepared_program_path(&clif, &root, &document)
+            .expect("admit carried providers for MIR");
+        crate::mir::lower_analyzed_unit(loaded_clif.application_view(), crate::mir::MirLoweringOptions::default())
+            .expect("root lowers to validated MIR");
+        let outer_guard = loaded_clif
+            .provider_units
+            .get("./outer")
+            .expect("outer provider")
+            .lock_unit()
+            .unwrap();
+        let outer_unit = super::AnalyzedModule::from_carried_provider(&outer_guard, loaded_clif.display_tokens.clone());
+        crate::mir::lower_analyzed_unit(outer_unit.application_view(), crate::mir::MirLoweringOptions::default())
+            .expect("carried outer provider lowers to validated MIR");
+    }
+
+    // Integrity is still checked before admission.
     let bad_digest = "0".repeat(64);
     let tampered = format!("+++ sexp hir sha256:{bad_digest}\n{payload}");
     let errors = super::analyze_source(&rust, "main.fab", &tampered, AnalyzeRequest::default())
@@ -618,10 +656,140 @@ fn portable_hir_source_less_refuses_unqualified_carried_providers() {
             .iter()
             .any(|d| d.issue() == Some("invalid_portable_hir"))
     );
+
+    // Missing carried provider fails closed without source fallback.
+    let mut missing = crate::hir::serialize::from_analyzed(&original, "", "main.fab");
+    missing.provider_units.clear();
+    let missing_doc = format!("+++ sexp hir\n{}", radix_hir_fhir::encode_sexp(&missing).unwrap());
+    let errors = super::analyze_source(&rust, "main.fab", &missing_doc, AnalyzeRequest::default())
+        .err()
+        .expect("missing carried provider must fail closed");
     assert!(
-        !errors
+        errors
             .iter()
-            .any(|d| d.issue() == Some("portable_hir_carried_provider_admission_not_yet"))
+            .any(|d| d.issue() == Some("invalid_portable_hir")),
+        "{errors:?}"
+    );
+
+    // Target admission still applies inside carried providers: a Python-native
+    // import inside a carried provider is rejected for Rust.
+    let bad_dir = tempfile::tempdir().unwrap();
+    let bad_root = bad_dir.path().join("main.fab");
+    std::fs::write(
+        bad_dir.path().join("pyprov.fab"),
+        "import python \"math\" m\n@ public\nfn pi_val() → float { return m.pi }\n",
+    )
+    .unwrap();
+    let bad_source = "import from \"./pyprov\" pyprov\nmain { print pyprov.pi_val() }\n";
+    std::fs::write(&bad_root, bad_source).unwrap();
+    let bad_original = crate::program::analyze_prepared_program_path(&neutral, &bad_root, bad_source)
+        .expect("neutral analysis accepts target-native import in provider");
+    let bad_payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&bad_original, "", "main.fab")).unwrap();
+    std::fs::remove_file(bad_dir.path().join("pyprov.fab")).unwrap();
+    let bad_doc = format!("+++ sexp hir\n{bad_payload}");
+    let errors = super::analyze_source(&rust, "main.fab", &bad_doc, AnalyzeRequest::default())
+        .err()
+        .expect("carried provider with target-mismatched native import must be refused");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ImportTargetBound)),
+        "{errors:?}"
+    );
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_dual_with_direct_imports_reuses_cache_on_provider_body_edit_and_invalidates_on_interface_change() {
+    use crate::codegen::Target;
+    let dir = tempfile::tempdir().unwrap();
+    let provider_path = dir.path().join("provider.fab");
+    let main_path = dir.path().join("main.fab");
+    std::fs::write(&provider_path, "@ public\nfn double(int x) → int {\n    return x + x\n}\n").unwrap();
+    let authored = "import from \"./provider\" let provider\nfn compute() → int { return provider.double(21) }\nmain { compute() }\n";
+    std::fs::write(&main_path, authored).unwrap();
+
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let prepared = crate::program::prepare_program_module(&main_path, authored, &neutral).unwrap();
+    let provider_interface = prepared
+        .contract
+        .file_interfaces
+        .get("provider")
+        .expect("provider interface")
+        .clone();
+    let original = crate::program::analyze_prepared_program_path(&neutral, &main_path, authored).unwrap();
+    let artifact = crate::hir::serialize::from_analyzed(&original, "", "main.fab");
+    assert!(
+        !artifact.portable_policy.is_empty(),
+        "warning-free neutral unit with direct imports must certify policy: diagnostics={:?} embedded={:?}",
+        original.diagnostics,
+        original.embedded_inputs,
+    );
+    let payload = radix_hir_fhir::encode_sexp(&artifact).unwrap();
+
+    // Deliberately malformed consumer body: any lex/parse/semantic pass over
+    // main.fab will fail, proving a cache hit bypassed the entire frontend.
+    let malformed_body = "not valid !\n";
+    let iface_digest = super::portable_hir_interface_digest("./provider", &provider_interface);
+    let stamp = super::portable_hir_freshness_stamp(malformed_body, &[iface_digest.clone()]);
+    let dual = format!("+++ faber\n{malformed_body}\n+++ sexp hir sha256:{stamp}\n{payload}");
+    std::fs::write(&main_path, &dual).unwrap();
+
+    // 1. Fresh dual cache hit with matching direct import interface.
+    let session_hit1 = Session::new(Config::default().with_target(Target::HirFhir));
+    let hit1 = crate::program::analyze_prepared_program_path(&session_hit1, &main_path, &dual)
+        .expect("matching direct-import dual stamp must bypass consumer frontend");
+    assert_eq!(hit1.hir, original.hir);
+    assert!(hit1.provider_units.get("./provider").is_some());
+
+    // 2. Provider body-only edit (with shifted lines/comments and unchanged
+    // exported interface): digest stays identical, cache stays valid, and the
+    // returned provider carriage reflects the updated provider body.
+    std::fs::write(
+        &provider_path,
+        "# body-only refactor with extra lines\n\n@ public\nfn double(int x) → int {\n    let int y ← x * 2\n    return y\n}\n",
+    )
+    .unwrap();
+    let session_hit2 = Session::new(Config::default().with_target(Target::HirFhir));
+    let hit2 = crate::program::analyze_prepared_program_path(&session_hit2, &main_path, &dual)
+        .expect("provider body-only edit with unchanged exports must keep cache hit");
+    assert_eq!(hit2.hir, original.hir);
+    let refreshed_provider = hit2
+        .provider_units
+        .get("./provider")
+        .expect("fresh provider unit")
+        .lock_unit()
+        .unwrap();
+    assert!(
+        refreshed_provider
+            .interner
+            .to_string_table()
+            .iter()
+            .any(|s| s == "y"),
+        "cache hit must attach the fresh provider unit from disk"
+    );
+    drop(refreshed_provider);
+
+    // 3. Provider exported-interface change invalidates the cache and falls
+    // back to parsing main.fab (which fails on the malformed body).
+    std::fs::write(&provider_path, "@ public\nfn double(int x) → float {\n    return 42.0\n}\n").unwrap();
+    let session_miss = Session::new(Config::default().with_target(Target::HirFhir));
+    assert!(
+        crate::program::analyze_prepared_program_path(&session_miss, &main_path, &dual).is_err(),
+        "changed direct exported interface must invalidate dual cache and fall back to source"
+    );
+
+    // 4. Adding a new public export also changes the exported interface digest.
+    std::fs::write(
+        &provider_path,
+        "@ public\nfn double(int x) → int {\n    return x + x\n}\n@ public\nfn extra() → int { return 1 }\n",
+    )
+    .unwrap();
+    let session_miss2 = Session::new(Config::default().with_target(Target::HirFhir));
+    assert!(
+        crate::program::analyze_prepared_program_path(&session_miss2, &main_path, &dual).is_err(),
+        "added public export must invalidate dual cache"
     );
 }
 

@@ -44,7 +44,9 @@ mod insere;
 #[cfg(feature = "hir-fhir")]
 mod portable_hir_input;
 #[cfg(feature = "hir-fhir")]
-pub use portable_hir_input::{portable_hir_freshness_stamp, portable_hir_payload_digest};
+pub use portable_hir_input::{
+    portable_hir_freshness_stamp, portable_hir_interface_digest, portable_hir_payload_digest,
+};
 mod praefixum;
 mod qualify;
 mod session;
@@ -443,7 +445,9 @@ pub fn compile(session: &Session, name: &str, source: &str, request: ModuleCompi
     let analysis = match analyze_source(session, name, source, AnalyzeRequest { cli_program: None, contract }) {
         Ok(mut analysis) => {
             analysis.package_import_identities = package_identities;
-            analysis.provider_units = provider_units;
+            if !provider_units.is_empty() || analysis.provider_units.is_empty() {
+                analysis.provider_units = provider_units;
+            }
             analysis
         }
         Err(mut diagnostics) => {
@@ -2240,6 +2244,43 @@ pub struct AnalyzedModule {
 }
 
 impl AnalyzedModule {
+    /// Promote a carried [`ProviderUnit`] into a standalone [`AnalyzedModule`]
+    /// so package linking and MIR lowering can consume it without reading
+    /// provider source from disk.
+    #[must_use]
+    pub fn from_carried_provider(
+        provider: &ProviderUnit,
+        display_tokens: crate::runtime_contract::display_tokens::DisplayTokens,
+    ) -> Self {
+        let mut hir = provider.hir.clone();
+        hir.entry = None;
+        let mut unit = Self::from_loaded(
+            semantic::AnalysisStamp::from_persisted(0),
+            provider.interner.clone(),
+            provider.types.clone(),
+            provider.resolver.clone(),
+            hir,
+            None,
+            LibraryRegistry::default(),
+            semantic::AnnotationContractMetadata::default(),
+            semantic::FunctionFactTable::default(),
+            semantic::ResolvedUseIndex::default(),
+            semantic::QualifiedIdentityTable::default(),
+            semantic::FunctionProvenanceTable::default(),
+            RadixLaneMetadata::default(),
+            Vec::new(),
+            provider.tensor_edge_policies.clone(),
+            semantic::passes::kernel_eligibility::KernelEligibilityReport::default(),
+            #[cfg(feature = "mir-core")]
+            GraphicsSourceFacts::default(),
+            provider.diagnostics.clone(),
+        );
+        unit.shape_obligations = provider.shape_obligations.clone();
+        unit.provider_units = provider.nested.clone();
+        unit.display_tokens = display_tokens;
+        unit
+    }
+
     /// Construct an [`AnalyzedModule`] from individually reconstructed arenas.
     ///
     /// Caller must reconstruct mutually consistent arenas and semantic tables,
@@ -2811,12 +2852,60 @@ pub fn analyze_source_forced_with_kernel_template_admissions(
     analyze_source_impl(session, name, source, request, admissions, true)
 }
 
-#[cfg(feature = "hir-fhir")]
+#[cfg(all(test, feature = "hir-fhir"))]
 pub(crate) fn can_select_import_free_dual(session: &Session, name: &str, source: &str) -> bool {
     let Ok(peeled) = peel_raw_source(name, source) else {
         return false;
     };
     portable_hir_input::decode_import_free_dual(session, &peeled, &AnalyzeRequest::default()).is_some()
+}
+
+/// Whether a loaded IR-only entry unit is self-contained via its carried
+/// `provider_units` and declares no package exports or CLI entry graph.
+#[cfg(feature = "hir-fhir")]
+#[must_use]
+pub fn portable_hir_has_carried_entry_graph(unit: &AnalyzedModule) -> bool {
+    unit.cli_program.is_none()
+        && unit.hir.items.iter().all(|item| match &item.kind {
+            HirItemKind::Import(import) => {
+                import.target.is_none()
+                    && import.visibility == crate::syntax::Visibility::Private
+                    && unit
+                        .provider_units
+                        .get(unit.interner.resolve(import.path))
+                        .is_some()
+            }
+            HirItemKind::Function(function) => {
+                item.annotations.is_empty()
+                    && function.type_params.is_empty()
+                    && function.cli_args.is_none()
+                    && !function.is_kernel
+                    && function.test.is_none()
+                    && !function.field_walk_template
+                    && !function.field_walk_instance
+            }
+            HirItemKind::Struct(_) | HirItemKind::Enum(_) | HirItemKind::Constant(_) | HirItemKind::TypeAlias(_) => {
+                item.annotations.is_empty()
+            }
+            _ => false,
+        })
+}
+
+#[cfg(feature = "hir-fhir")]
+pub(crate) fn decode_dual_header_for_preparation(
+    session: &Session,
+    peeled: &PeeledSource<'_>,
+) -> Option<(String, AnalyzedModule)> {
+    portable_hir_input::decode_dual_header_for_preparation(session, peeled)
+}
+
+#[cfg(feature = "hir-fhir")]
+pub(crate) fn portable_hir_imported_interface_digests(
+    hir: &crate::hir::HirModule,
+    interner: &crate::lexer::Interner,
+    contract: &ModuleImportContract,
+) -> Option<Vec<String>> {
+    portable_hir_input::portable_hir_imported_interface_digests(hir, interner, contract)
 }
 
 /// Whether the loaded HIR needs no package graph declarations or import edges.
@@ -2917,12 +3006,10 @@ fn analyze_source_impl(
                 && producer_policy == portable_hir_input::neutral_policy(session, &peeled, &policy_request)
                 && producer_policy.as_deref() == Some(analysis.portable_policy.as_str())
                 && analysis.diagnostics.is_empty()
-                && analysis.provider_units.is_empty()
-                && !analysis
-                    .hir
-                    .items
-                    .iter()
-                    .any(|item| matches!(&item.kind, crate::hir::HirItemKind::Import(_)))
+                && analysis.embedded_inputs.is_empty()
+                && !analysis.hir.items.iter().any(
+                    |item| matches!(&item.kind, crate::hir::HirItemKind::Import(import) if import.target.is_some()),
+                )
             {
                 analysis.portable_policy = producer_policy.unwrap_or_default();
             } else {

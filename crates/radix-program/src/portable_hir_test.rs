@@ -411,3 +411,106 @@ fn portable_hir_package_loads_source_less_standalone_and_checks_integrity() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-rust", feature = "mir-clif"))]
+#[test]
+fn portable_hir_package_loads_carried_providers_into_hir_and_mir_without_source() {
+    use radix_module::codegen::Target;
+    use radix_module::driver::{Session, portable_hir_payload_digest};
+
+    let dir = temp_root("portable-hir-carried-providers");
+    let entry = dir.join("main.fab");
+    fs::write(
+        dir.join("inner.fab"),
+        "@ public\nfn base() → int { return 20 }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("outer.fab"),
+        "import from \"./inner\" inner\n@ public\nfn answer() → int { return inner.base() + 22 }\n",
+    )
+    .unwrap();
+    let source = "import from \"./outer\" outer\nmain { print outer.answer() }\n";
+    fs::write(&entry, source).unwrap();
+
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let original = radix_module::program::analyze_prepared_program_path(&neutral, &entry, source)
+        .expect("analyze nested providers");
+    let payload = radix_hir_fhir::encode_sexp(&radix_module::hir::serialize::from_analyzed(
+        &original, "", "main.fab",
+    ))
+    .unwrap();
+    let digest = portable_hir_payload_digest(&payload);
+    let document = format!("+++ toml\nlocale = \"en\"\n\n+++ sexp hir sha256:{digest}\n{payload}");
+
+    // Delete every provider source file before loading the IR-only entry.
+    fs::remove_file(dir.join("inner.fab")).unwrap();
+    fs::remove_file(dir.join("outer.fab")).unwrap();
+    fs::write(&entry, &document).unwrap();
+
+    // 1. HIR target (Rust): carried providers survive package analysis into emission.
+    let rust_config = Config::default().with_target(Target::HirRust);
+    let rust_package = analyze_package(&rust_config, &entry, &test_seams())
+        .expect("package analysis admits IR-only entry with carried providers");
+    assert_eq!(rust_package.nodes.len(), 3);
+    assert!(rust_package.carried_links.is_some());
+    let entry_node = rust_package.entry_node().expect("entry node");
+    let outer = entry_node
+        .analysis
+        .provider_units
+        .get("./outer")
+        .expect("outer carried provider survived")
+        .lock_unit()
+        .unwrap();
+    assert!(outer.nested.get("./inner").is_some());
+    drop(outer);
+    let rust_output = radix_module::driver::compile_analyzed(
+        &Session::new(rust_config),
+        "main.fab",
+        "",
+        entry_node.analysis.clone(),
+    );
+    assert!(
+        matches!(rust_output.output, Some(radix_module::Output::Rust(_))),
+        "Rust emission over carried providers must succeed: {:?}",
+        rust_output.diagnostics
+    );
+
+    // 2. MIR target (Cranelift): linked package MIR succeeds with zero provider source on disk.
+    let clif_config = Config::default().with_target(Target::MirClif);
+    crate::mir::check_package_scena_route(
+        &clif_config,
+        &entry,
+        &crate::test_support::test_mir_seams(),
+    )
+    .expect("package MIR route links and validates carried providers");
+    let fn_count = crate::mir::with_interpreted_lowered_package_mir(
+        &clif_config,
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |lowered| lowered.validated.program().functions.len(),
+    )
+    .expect("interpreted package MIR lowering links carried providers");
+    assert!(
+        fn_count >= 2,
+        "linked MIR must contain carried provider functions (got {fn_count})"
+    );
+
+    // 3. Forced-source analysis still rejects IR-only input.
+    assert!(analyze_package_forced_source(&clif_config, &entry, &test_seams()).is_err());
+
+    fs::remove_dir_all(dir).unwrap();
+
+    // 4. The checked-in behavior corpus case loads and validates on the MIR route.
+    let corpus_case = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/portable-hir-carried-provider/main.fab");
+    let corpus_pkg = analyze_package(&clif_config, &corpus_case, &test_seams())
+        .expect("checked-in portable-hir-carried-provider corpus case must analyze");
+    assert_eq!(corpus_pkg.nodes.len(), 3);
+    crate::mir::check_package_scena_route(
+        &clif_config,
+        &corpus_case,
+        &crate::test_support::test_mir_seams(),
+    )
+    .expect("checked-in portable-hir-carried-provider corpus case must link on MIR route");
+}

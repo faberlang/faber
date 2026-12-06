@@ -124,6 +124,29 @@ impl FileInterface {
         self.identity = Some(identity);
         self
     }
+
+    /// Return a copy with source byte spans and producer-local HIR IDs scrubbed
+    /// so exported-interface digests ignore provider-body line shifts.
+    #[must_use]
+    pub fn normalized_for_digest(&self) -> Self {
+        let mut copy = self.clone();
+        for route in copy.routes.values_mut() {
+            route.span = radix_lexer::Span::default();
+        }
+        for export in copy.exports.values_mut() {
+            if let FileExportKind::Struct(structure) = &mut export.kind {
+                for field in &mut structure.fields {
+                    if let Some(default) = &mut field.default {
+                        default.scrub_for_digest();
+                    }
+                }
+            }
+        }
+        for template in copy.field_walk_templates.values_mut().flatten() {
+            template.scrub_for_digest();
+        }
+        copy
+    }
 }
 
 /// The `@ nondum [target] ["reason"]` gate of one exported function.

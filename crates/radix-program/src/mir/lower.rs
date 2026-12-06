@@ -372,6 +372,9 @@ fn complete_def_remap(
     next_synthetic: &mut u32,
 ) {
     for def in source_defs {
+        if def.is_builtin() {
+            continue;
+        }
         remap.entry(def).or_insert_with(|| {
             let id = DefId(*next_synthetic);
             *next_synthetic += 1;

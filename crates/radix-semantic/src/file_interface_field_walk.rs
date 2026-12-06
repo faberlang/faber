@@ -130,6 +130,31 @@ impl InterfaceFieldWalkTemplate {
         )?;
         Ok((function, annotations))
     }
+
+    /// Zero producer-local spans and HIR IDs so interface digests stay stable
+    /// across unrelated provider body edits.
+    pub(crate) fn scrub_for_digest(&mut self) {
+        struct Scrub;
+        impl HirVisitorMut for Scrub {
+            fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+                expr.id = radix_hir::HirId(0);
+                expr.span = radix_lexer::Span::default();
+                walk_expr_mut(self, expr);
+            }
+            fn visit_stmt_mut(&mut self, stmt: &mut HirStatement) {
+                stmt.id = radix_hir::HirId(0);
+                stmt.span = radix_lexer::Span::default();
+                walk_stmt_mut(self, stmt);
+            }
+            fn visit_pattern_mut(&mut self, pattern: &mut HirPattern) {
+                walk_pattern_mut(self, pattern);
+            }
+        }
+        Scrub.visit_function_mut(&mut self.function);
+        for annotation in &mut self.annotations {
+            annotation.span = radix_lexer::Span::default();
+        }
+    }
 }
 
 fn local_slot(index: usize) -> FileInterfaceResult<u32> {

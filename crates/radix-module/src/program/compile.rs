@@ -959,16 +959,9 @@ fn prepare_program_module_with_bindings(
     #[cfg(feature = "hir-fhir")]
     if allow_cache
         && library_bindings.is_none()
-        && crate::driver::can_select_import_free_dual(session, &path.display().to_string(), source)
+        && let Some(prepared) = try_prepare_portable_dual(path, source, session)
     {
-        // This cache proves an import-free unit without parsing the consumer.
-        // Admission still runs in the driver using the unchanged session.
-        return Ok(PreparedProgramModule {
-            session: session.re_wrap(session.config.clone()),
-            contract: crate::driver::ModuleImportContract::default(),
-            package_identities: None,
-            provider_units: crate::driver::ProviderUnitView::default(),
-        });
+        return Ok(prepared);
     }
     let templates = session.config.import_path_templates.as_ref();
     let mut pack = if session.config.locale_pack_explicit {
@@ -1053,6 +1046,87 @@ fn prepare_program_module_with_bindings(
     })
 }
 
+/// Resolve direct imports declared in a dual document's cached HIR without
+/// parsing the consumer body, returning a prepared module only when the
+/// freshness stamp matches the current resolved interfaces.
+#[cfg(feature = "hir-fhir")]
+fn try_prepare_portable_dual(
+    path: &Path,
+    source: &str,
+    session: &crate::driver::Session,
+) -> Option<PreparedProgramModule> {
+    let name = path.display().to_string();
+    let peeled = crate::driver::peel_raw_source(&name, source).ok()?;
+    let (stamp, unit) = crate::driver::decode_dual_header_for_preparation(session, &peeled)?;
+    let templates = session.config.import_path_templates.as_ref();
+    let resolved_pack = session.config.locale_pack.as_ref();
+    let pack_key = resolved_pack.map(|pack| pack.metadata.id.clone());
+    let mut contract = ImportContract::default();
+    for item in &unit.hir.items {
+        let HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.target.is_some() {
+            return None;
+        }
+        let import_path = unit.interner.resolve(import.path);
+        if !import_contract_path_allowed(import_path, templates) {
+            return None;
+        }
+        let target = cached_import_target(session, path, import_path, pack_key.as_ref(), resolved_pack, templates);
+        let ImportTargetLookup::Parsed(target) = target else {
+            return None;
+        };
+        if import_path.contains(':') {
+            return None;
+        }
+        let bindings: Vec<String> = if import.selective {
+            vec![import_path.to_owned()]
+        } else {
+            if import.items.is_empty() {
+                return None;
+            }
+            import
+                .items
+                .iter()
+                .map(|item| {
+                    unit.interner
+                        .resolve(item.alias.unwrap_or(item.name))
+                        .to_owned()
+                })
+                .collect()
+        };
+        let seam = crate::import_resolve::same_package(session, path, &target.target_path);
+        for binding in bindings {
+            contract
+                .namespace_exports
+                .insert(binding.clone(), target.exports.clone());
+            contract
+                .namespace_declarations
+                .insert(binding.clone(), target.declarations.clone());
+            contract
+                .file_interfaces
+                .insert(binding.clone(), target.interface.clone());
+            contract.namespace_seams.insert(binding, seam);
+        }
+        if let Some(provider_unit) = target.provider_unit.clone() {
+            contract.provider_units.insert(import_path, provider_unit);
+        }
+    }
+    let provider_units = contract.provider_units.clone();
+    let module_contract = contract.into_module_contract();
+    let digests = crate::driver::portable_hir_imported_interface_digests(&unit.hir, &unit.interner, &module_contract)?;
+    if stamp != crate::driver::portable_hir_freshness_stamp(peeled.body, &digests) {
+        return None;
+    }
+    Some(PreparedProgramModule {
+        session: session.re_wrap(session.config.clone()),
+        contract: module_contract,
+        package_identities: None,
+        provider_units,
+    })
+}
+
 /// Prepare filesystem context only when `name` identifies an existing file.
 ///
 /// An existing file delegates to [`prepare_program_module`] with the supplied raw `source`; its
@@ -1120,8 +1194,10 @@ pub fn analyze_prepared_program_path(
     )?;
     // Carry the analyzed provider units on the analyzed output: backend
     // emission maps over the view instead of re-entering the front half from
-    // disk.
-    unit.provider_units = provider_units;
+    // disk. Preserve carried providers already loaded from an IR-only artifact.
+    if !provider_units.is_empty() || unit.provider_units.is_empty() {
+        unit.provider_units = provider_units;
+    }
     Ok(unit)
 }
 
@@ -1180,8 +1256,11 @@ pub fn analyze_prepared_program_name(
         crate::driver::AnalyzeRequest { cli_program: None, contract },
     )?;
     // Carry the analyzed provider units on the analyzed output, mirroring
-    // `analyze_prepared_program_path`.
-    unit.provider_units = provider_units;
+    // `analyze_prepared_program_path`. Preserve carried providers already loaded
+    // from an IR-only artifact.
+    if !provider_units.is_empty() || unit.provider_units.is_empty() {
+        unit.provider_units = provider_units;
+    }
     Ok(unit)
 }
 
