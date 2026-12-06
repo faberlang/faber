@@ -378,3 +378,32 @@ fn device_eligibility_json_retains_advice_and_labels_placement_text() {
             .all(serde_json::Value::is_string)
     );
 }
+
+#[test]
+fn lane_lowering_refusals_are_advised_on_each_device() {
+    for device in ["cpu", "metal", "cuda"] {
+        for partitions in ["1", "2"] {
+            let (stderr, code) = faber_check(
+                &["--device", device, "--partitions", partitions],
+                &acceptance("lane-kir-refusals/main.fab"),
+            );
+            assert_eq!(code, Some(0), "{device}/{partitions}: {stderr}");
+            let rows = advice(&stderr);
+            for kernel in ["narrow", "expm1_lane"] {
+                assert!(
+                    rows.iter().any(|row| row.starts_with("info[I0004]")
+                        && row.contains(&format!("`{kernel}`"))),
+                    "{device}/{partitions}: {stderr}"
+                );
+            }
+            let name = "supported";
+            let supported = format!("`{name}`");
+            assert!(
+                !rows
+                    .iter()
+                    .any(|row| row.starts_with("info[I0004]") && row.contains(&supported)),
+                "{device}/{partitions}: {stderr}"
+            );
+        }
+    }
+}

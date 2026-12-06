@@ -759,3 +759,13 @@ fn private_shift_kernel_host_call_is_refused() {
         );
     }
 }
+
+#[test]
+fn lane_math_refusal_advice_fixture_lowers_to_device_mir() {
+    let fixture = include_str!("../../../../corpus/device/lane-kir-refusals/main.fab");
+    let (_, source) = fixture.split_once("+++ faber\n").expect("fixture section");
+    let dump =
+        lower(source, KernelLowering::Device).unwrap_or_else(|errors| panic!("device fixture must lower: {errors:?}"));
+    assert!(dump.contains("fma"), "{dump}");
+    assert!(dump.contains("expm1"), "{dump}");
+}
