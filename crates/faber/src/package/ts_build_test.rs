@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::package::test_support::stdout_section;
+use crate::package::ts_project::generate_ts_project_files;
 use radix::module::driver::Config;
 
 #[test]
@@ -381,24 +382,31 @@ fn a_reference_case_importing_a_norma_provider_builds_and_runs_on_ts() {
         "tsc and node are required to verify the norma provider TypeScript cases"
     );
     let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
-    for (index, (case, provider)) in [
+    for (index, (case, providers)) in [
         (
             "concept/async-fs-leget/async-solum-leget.fab",
-            "src/norma-fs.ts",
+            &["src/norma-fs.ts", "src/norma-process.ts"][..],
         ),
         (
             "concept/fs-lege-carpe-hauri/solum-lege-generic.fab",
-            "src/norma-fs.ts",
+            &["src/norma-fs.ts", "src/norma-process.ts"][..],
+        ),
+        (
+            "concept/norma-python-import/python-norma-import.fab",
+            &["src/norma-math.ts"][..],
         ),
         (
             "operator-group/size/lista-tensor-explicit-shape.fab",
-            "src/norma-tensor.ts",
+            &["src/norma-tensor.ts"][..],
         ),
         (
             "operator-group/tensor/tensor-construct-length.fab",
-            "src/norma-tensor.ts",
+            &["src/norma-tensor.ts"][..],
         ),
-        ("keyword/importa/default-minimal.fab", "src/norma-text.ts"),
+        (
+            "keyword/importa/default-minimal.fab",
+            &["src/norma-text.ts"][..],
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -419,11 +427,13 @@ fn a_reference_case_importing_a_norma_provider_builds_and_runs_on_ts() {
         let config = Config::default().with_target(radix::module::codegen::Target::HirTypeScript);
         let program = build_ts_program(&config, &case, &layout)
             .unwrap_or_else(|diagnostics| panic!("{}: {diagnostics:?}", case.display()));
-        assert!(
-            program.root.join(provider).is_file(),
-            "{}: the consumer's `./norma-*.js` specifier needs {provider}",
-            case.display()
-        );
+        for provider in providers {
+            assert!(
+                program.root.join(provider).is_file(),
+                "{}: the consumer's `./norma-*.js` specifier needs {provider}",
+                case.display()
+            );
+        }
         let output = Command::new("node")
             .arg(&program.launcher)
             .output()

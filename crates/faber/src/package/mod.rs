@@ -265,8 +265,10 @@ pub(crate) use temp_dir::unique_temp_sibling;
 /// Package test analysis and source filtering owned by `test_route`.
 pub use test_route::{analyze_package_for_tests, test_source_filter_for_input};
 #[cfg(feature = "hir-ts")]
-/// Generated TypeScript program execution owned by `ts_build`.
-pub use ts_build::cmd_run_ts;
+pub use {
+    ts_build::cmd_run_ts,
+    ts_project::{TsProjectFile, TsProjectFiles, plan_ts_project},
+};
 
 /// Package-routing override forwarded to emitted-host `faber run --target` launchers.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

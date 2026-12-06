@@ -8,16 +8,16 @@
 //!
 //! Provider emission separately consults the graph's expanded imports and library resolver,
 //! with a product analysis cache initialized from the caller's config. It emits flat dash-joined
-//! paths and skips two single-segment Norma imports. Provider files live at the generated source
-//! root even when local files are nested; this module does not rewrite the imports in those files.
+//! paths at the generated source root even when local files are nested; this module does not
+//! rewrite the imports in those files.
 //! Both plans trust source identities and path/name conventions; they do not reject destination
 //! collisions or validate containment.
 //!
 //! Results contain text and paths, not files or host-checked JavaScript. Missing entry or an
 //! emission failure returns diagnostics without a partial plan. Existing package diagnostics are
 //! not copied: callers must admit the analyzed package before emission. Provider resolution may
-//! read sources, but neither route writes output or launches tools. `ts_build` combines the plans
-//! and owns disk output and execution; `ts_package` owns folded single-stream emission instead.
+//! read sources, but planning neither writes output nor launches tools. `ts_build` owns disk
+//! output and execution; `ts_package` owns folded single-stream emission instead.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ pub(crate) const TS_TARGET: Target = Target::HirTypeScript;
 ///
 /// This carrier does not enforce path safety or destination uniqueness; producers and the writer
 /// must agree on those conventions before a plan is persisted.
-pub(crate) struct TsProjectFile {
+pub struct TsProjectFile {
     /// Destination under the generated `src/` directory, including the `.ts` extension.
     /// Writers trust this path; it must be relative and must not escape that directory.
     pub path: PathBuf,
@@ -46,17 +46,45 @@ pub(crate) struct TsProjectFile {
     pub code: String,
 }
 
-/// Local-module file plan with an entry path identifying one member of `files`.
+/// TypeScript project source plan with an entry identifying one member of `files`.
 ///
-/// Provider files are appended separately by the builder, after the local files. The plan does
-/// not check output-name collisions against provider files or compiler-generated declarations,
+/// The plan does not check output-name collisions with compiler-generated declarations,
 /// and dropping it has no filesystem effects.
-pub(crate) struct TsProjectFiles {
+pub struct TsProjectFiles {
     /// Entry unit's `.ts` path relative to `src/`, emitted in application mode.
     pub entry: PathBuf,
-    /// Local units, entry included, in DFS postorder (not a topological order for cycles).
-    /// The builder subsequently appends provider files without changing `entry`.
+    /// Local units, entry included, in DFS postorder, followed by imported provider modules.
     pub files: Vec<TsProjectFile>,
+}
+
+/// Analyze an input and plan the TypeScript ES modules for a Node project.
+///
+/// The build supplies a TypeScript-target config and consumes this same plan before
+/// writing files or invoking external tools. Analysis may read local and provider
+/// sources and evaluate compile-time initializers.
+///
+/// # Errors
+/// Returns package analysis or module emission diagnostics without a partial plan.
+pub fn plan_ts_project(
+    config: &radix::module::driver::Config,
+    input: &Path,
+) -> Result<TsProjectFiles, Vec<radix::module::diagnostics::Diagnostic>> {
+    radix::program::emit::package_rust_runtime_plan(
+        config,
+        input,
+        &super::faber_analysis_seams(),
+        |package, _| {
+            Ok(
+                generate_ts_project_files(package, config.host_worker_count).and_then(
+                    |mut plan| {
+                        plan.files
+                            .extend(generate_ts_library_files(package, config)?);
+                        Ok(plan)
+                    },
+                ),
+            )
+        },
+    )?
 }
 
 /// Emit every analyzed local unit as a separate ES module without writing files.
@@ -253,14 +281,14 @@ fn common_unit_root(package: &AnalyzedProgram) -> PathBuf {
 /// resolver identity to obtain analyzed state. Deduplicates by provider plus full module path
 /// in first-encounter order. Only imports already listed in each node's expanded imports are
 /// visited here; this function does not recursively discover additional imports itself.
-/// Returns an empty vector when all imports are skipped or no provider modules are present.
+/// Returns an empty vector when there are no provider modules.
 /// The config must be appropriate for analyzing those imports; it is not recovered from the
 /// entry's analysis here. Does not write files, detect dash-name collisions, or run `tsc`.
 /// Provider paths are rooted at `src/`, unlike the directory-preserving local-module paths.
 ///
 /// # Errors
 /// Returns the first library analysis/resolution or emission diagnostic, with no partial list.
-pub(crate) fn generate_ts_library_files(
+fn generate_ts_library_files(
     package: &AnalyzedProgram,
     config: &radix::module::driver::Config,
 ) -> Result<Vec<TsProjectFile>, Vec<radix::module::diagnostics::Diagnostic>> {
