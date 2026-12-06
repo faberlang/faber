@@ -596,7 +596,19 @@ impl TypeChecker<'_> {
     /// The right side is checked for types even though runtime defaulting is conditional.
     fn check_coalesce(&mut self, lhs: &mut HirExpression, rhs: &mut HirExpression) -> TypeId {
         let failable_before = self.failable_calls.checked;
-        let lhs_ty = self.check_expr(lhs);
+        let mut lhs_ty = self.check_expr(lhs);
+        // A flow-refined optional binding still has an optional storage slot.
+        // Coalescing that slot remains valid even on a non-null fallthrough.
+        if let HirExpressionKind::Path(def_id) = lhs.kind
+            && let Some(base) = self.flow.flow_bases.get(&def_id)
+            && matches!(
+                self.types.get(self.resolve_inferred_type(base.ty)),
+                Type::Option(_)
+            )
+        {
+            lhs_ty = base.ty;
+            lhs.ty = Some(lhs_ty);
+        }
         self.reject_coalesce_on_failable_call(lhs, lhs_ty, failable_before);
         if let Some(result) = self.refuse_plain_tensor_coalesce(lhs_ty, lhs.span, rhs) {
             return result;

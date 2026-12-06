@@ -1267,3 +1267,41 @@ fn lockstep_kernel_captured_tensor_bounds_faults_on_cpu() {
         },
     ).unwrap_or_else(|errors| panic!("bounds case: {errors:?}"));
 }
+
+#[test]
+fn lockstep_kernel_reference_cpu_jit() {
+    let fixture = include_str!(
+        "../../../corpus/reference/concept/reducta-lockstep-kernel-en/reducta-lockstep-kernel-en.fab"
+    );
+    let dir = test_temp_dir("lockstep-kernel-reference");
+    let entry = dir.join("main.fab");
+    fs::write(&entry, fixture).unwrap();
+    with_interpreted_lowered_package_mir(
+        &Config::default().with_target(Target::MirClif),
+        &entry,
+        &test_mir_seams(),
+        |lowered| {
+            let main = lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .find(|f| {
+                    f.name.is_none()
+                        && f.source.is_none()
+                        && f.shader_stage.is_none()
+                        && f.params.is_empty()
+                })
+                .expect("entry main");
+            for _ in 0..2 {
+                let attempt = run_cpu_jit_case(&dir, lowered, main.id);
+                assert!(
+                    matches!(attempt.verdict, AttemptVerdict::Completed),
+                    "{attempt:?}"
+                );
+                assert_eq!(attempt.stdout, ["lockstep kernel ok"]);
+            }
+        },
+    )
+    .unwrap_or_else(|errors| panic!("lockstep kernel: {errors:?}"));
+}

@@ -868,7 +868,8 @@ impl<'a> FunctionBuilder<'a> {
                 self.normalized_type(self.types.peel_access_marker(source.ty?).1),
                 Type::Tensor(..)
             )
-            && (self.is_device_lowering() || (self.is_host_kernel_lowering() && conversion.is_none()))
+            && ((self.is_host_kernel_lowering() && conversion.is_none())
+                || (self.is_device_lowering() && conversion.is_some()))
             && matches!(
                 self.normalized_type(expr.ty?),
                 Type::Primitive(Primitive::Float)
@@ -877,9 +878,8 @@ impl<'a> FunctionBuilder<'a> {
                     | Type::RangedFloat { .. }
             )
         {
-            // Float sums use the runtime reduction recipe only where a host-kernel or device
-            // reduction consumer exists. Ordinary host functions keep the portable sequential
-            // fold below, including explicit term bodies; integer sums do too.
+            // Host kernels have a runtime reduction consumer. Converted device binders
+            // retain their declared node; other device sums use the sequential walk.
             let form = if self.is_device_lowering() {
                 MirFilumForm::Declared
             } else {

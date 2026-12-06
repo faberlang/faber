@@ -1583,3 +1583,30 @@ fn carried_range_lockstep_reference_cases_lower_through_pipeline() {
         lower_case(body, locale);
     }
 }
+
+#[test]
+fn nullable_carry_reference_cases_lower_to_clif() {
+    for (case, locale) in [
+        (
+            include_str!(
+                "../../../../corpus/reference/concept/reducta-carry-nullable-en/reducta-carry-nullable-en.fab"
+            ),
+            "en",
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/concept/reducta-carry-nullable-la/reducta-carry-nullable-la.fab"
+            ),
+            "la",
+        ),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        with_lowered_case_allow_empty(source, locale, |_| ());
+    }
+}

@@ -50,6 +50,23 @@ fn optional_left_operand_still_coalesces() {
 }
 
 #[test]
+fn refined_optional_coalesce_checks_fallback_and_plain_values() {
+    let source = "fn pick(int ∪ none x) → int {
+    if x ≡ null { return 0 }
+    return x coalesce 3
+}
+";
+    assert!(error_ids(source).is_empty());
+    let bad = source.replace("coalesce 3", "coalesce \"bad\"");
+    assert!(!error_ids(&bad).is_empty());
+    let plain = "fn pick(int x) → int { return x coalesce 3 }";
+    assert_eq!(
+        error_ids(plain),
+        [Some(DiagnosticId::ExpressionTypeMismatch)]
+    );
+}
+
+#[test]
 fn bare_optional_parameter_is_nullable_but_defaulted_parameter_is_plain() {
     let source = r#"
 fn choose(int n optional) → int {

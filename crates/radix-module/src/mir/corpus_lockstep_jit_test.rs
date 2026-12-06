@@ -133,7 +133,23 @@ fn corpus_lockstep_kernel_case_qualifies_and_host_lowers() {
 fn corpus_lockstep_cpu_jit_stdout() {
     use std::ffi::c_void;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
     static PRINTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static LATIN: AtomicBool = AtomicBool::new(false);
+    #[repr(C)]
+    struct PayloadCell {
+        tag: i32,
+        bits: i64,
+    }
+    unsafe extern "C" fn print_opt(_: *const c_void, _: i32, handle: *const PayloadCell, _: i32) {
+        // SAFETY: the JIT passes either null or a live optional payload cell.
+        let text = match unsafe { handle.as_ref() } {
+            None => if LATIN.load(Ordering::Relaxed) { "nihil" } else { "none" }.to_owned(),
+            Some(cell) if cell.tag == 0 => cell.bits.to_string(),
+            Some(cell) => format!("unexpected tag {}", cell.tag),
+        };
+        PRINTED.lock().unwrap().push(text);
+    }
     unsafe extern "C" fn print_int(_: *const c_void, _: i32, value: i64) {
         PRINTED.lock().unwrap().push(value.to_string());
     }
@@ -153,11 +169,27 @@ fn corpus_lockstep_cpu_jit_stdout() {
     for (name, address) in &mut symbols {
         match *name {
             "__faber_clif_v1_print_i64" => *address = print_int as *const u8,
+            "__faber_clif_v1_print_opt" => *address = print_opt as *const u8,
             "__faber_clif_v1_print_text" => *address = print_text as *const u8,
             _ => {}
         }
     }
-    for (name, fixture) in [("en", EN_CASE), ("la", LA_CASE)] {
+    for (name, fixture) in [
+        ("en", EN_CASE),
+        ("la", LA_CASE),
+        (
+            "en",
+            include_str!(
+                "../../../../corpus/reference/concept/reducta-carry-nullable-en/reducta-carry-nullable-en.fab"
+            ),
+        ),
+        (
+            "la",
+            include_str!(
+                "../../../../corpus/reference/concept/reducta-carry-nullable-la/reducta-carry-nullable-la.fab"
+            ),
+        ),
+    ] {
         let (source, expected) = fixture
             .split_once("+++ text stdout\n")
             .expect("stdout golden");
@@ -170,15 +202,18 @@ fn corpus_lockstep_cpu_jit_stdout() {
         let Some(crate::Output::ClifJit(output)) = result.output else {
             panic!("{name}: no JIT image")
         };
-        PRINTED.lock().unwrap().clear();
-        let mut status = None;
-        // SAFETY: the registered runtime owns the arena for this live image.
-        unsafe {
-            (crate::installed_clif_host_ops().unwrap().run_with_arena)(Vec::new(), &mut |arena| {
-                status = Some((output.program.incipit())(arena.cast_mut()));
-            });
+        LATIN.store(name == "la", Ordering::Relaxed);
+        for _ in 0..2 {
+            PRINTED.lock().unwrap().clear();
+            let mut status = None;
+            // SAFETY: the registered runtime owns the arena for this live image.
+            unsafe {
+                (crate::installed_clif_host_ops().unwrap().run_with_arena)(Vec::new(), &mut |arena| {
+                    status = Some((output.program.incipit())(arena.cast_mut()));
+                });
+            }
+            assert_eq!(status, Some(0), "{name}: program failed");
+            assert_eq!(PRINTED.lock().unwrap().join("\n"), expected.trim(), "{name}: stdout");
         }
-        assert_eq!(status, Some(0), "{name}: program failed");
-        assert_eq!(PRINTED.lock().unwrap().join("\n"), expected.trim(), "{name}: stdout");
     }
 }
