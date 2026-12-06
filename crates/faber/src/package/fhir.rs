@@ -29,8 +29,6 @@ use radix::program::discovery::PackageSpec;
 use radix::program::library::LibraryResolver;
 use radix::program::library::ResolvedLibraryModule;
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(all(feature = "interpreter", test))]
-use std::fs;
 use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------
@@ -50,23 +48,6 @@ pub(crate) fn load_package_fhir(
         Ok(loaded) => loaded_package_to_analyzed(loaded, root),
         Err(_) => radix::program::analyze::analyze_package(config, root, seams),
     }
-}
-
-#[cfg(all(feature = "interpreter", test))]
-fn load_legacy_package_fhir(path: &Path) -> Result<LoadedHirPackage, Vec<Diagnostic>> {
-    let bytes = fs::read(path).map_err(|error| {
-        vec![fhir_diag(
-            path,
-            format!("could not read FHIR package: {error}"),
-        )]
-    })?;
-    radix::module::hir::package::load_package(&bytes).map_err(|error| {
-        vec![fhir_issue_diag(
-            path,
-            "fhir_package_invalid",
-            error.to_string(),
-        )]
-    })
 }
 
 // ---------------------------------------------------------------------------

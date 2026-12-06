@@ -25,21 +25,6 @@ fn build_fhir_with_faber_seams(
     radix::program::fhir::build_package_fhir(config, input, &crate::package::faber_analysis_seams())
 }
 
-// The binary loader stays on its legacy wire format until the bundle loader lands.
-fn write_legacy_fhir_fixture(config: &Config, input: &Path) -> PathBuf {
-    let package = radix::program::fhir::assemble_legacy_fhir_package(
-        config,
-        input,
-        &crate::package::faber_analysis_seams(),
-    )
-    .expect("assemble legacy package");
-    let path = test_temp_dir("legacy-fhir-wire").join("package.fhirpkg");
-    let bytes =
-        radix::module::hir::package::encode_package_msgpack(&package).expect("encode MessagePack");
-    fs::write(&path, bytes).expect("write legacy package");
-    path
-}
-
 fn run_mir_with_faber_seams<H: radix::module::mir::Host + ?Sized>(
     config: &Config,
     input: &Path,
@@ -549,8 +534,6 @@ fn triga_math_content_builds_fhir_package() {
         package_root.join("target/faber-hir/faber-hir.toml")
     );
     radix::program::fhir::load_bundle(&artifact.root).expect("load library bundle");
-    let path = write_legacy_fhir_fixture(&Config::default(), &package_root.join("src/math.fab"));
-    load_legacy_package_fhir(&path).expect("load FHIR package");
 }
 
 #[test]
@@ -868,8 +851,14 @@ fn build_is_deterministic_byte_identical() {
 #[test]
 fn load_rejects_missing_file_fail_closed() {
     let dir = test_temp_dir("fhir-missing");
-    let result = load_legacy_package_fhir(&dir.join("absent.fhirpkg"));
-    assert!(result.is_err(), "missing artifact must fail closed");
+    let result = radix::program::fhir::load_bundle(&dir.join("absent"));
+    assert!(result.is_err(), "missing bundle must be rejected");
+    let result = load_package_fhir(
+        &Config::default(),
+        &crate::package::faber_analysis_seams(),
+        &dir.join("absent"),
+    );
+    assert!(result.is_err(), "missing source must produce diagnostics");
 }
 
 // ---------------------------------------------------------------------------
@@ -1096,108 +1085,45 @@ fn unevaluated_sites(program: &AnalyzedProgram) -> usize {
         .sum()
 }
 
-/// A package envelope of the neutral form, as a neutral writer produces it:
-/// each module analyzed once for no build target, then assembled.
-fn write_neutral_comptime_envelope(dir: &Path, entry: &Path) -> PathBuf {
-    use radix::module::hir::package::{
-        LocalLinkWire, PackageIdentityWire, PackageUnitInput, build_package_with_nucleum,
-        encode_package_msgpack,
-    };
-
-    let session = radix::module::driver::Session::new(
-        Config::default()
-            .with_dev_locale_root()
-            .with_target(Target::HirFhir),
-    );
-    let util_path = entry.with_file_name("util.fab");
-    let analyze = |path: &Path| {
-        let source = fs::read_to_string(path).expect("read source");
-        let unit = radix::program::analyze_prepared_program_path(&session, path, &source)
-            .expect("analyze for the neutral target");
-        (unit, source)
-    };
-    let (util, util_source) = analyze(&util_path);
-    let (main, main_source) = analyze(entry);
-    let hash = |text: &str| {
-        let mut hasher = handroll::Sha256::new();
-        hasher.update(text.as_bytes());
-        hasher.finalize_hex()
-    };
-    let inputs = vec![
-        PackageUnitInput {
-            relative_path: "src/main.fab".to_owned(),
-            module_segments: vec!["main".to_owned()],
-            is_entry: true,
-            export_names: Vec::new(),
-            local_links: vec![LocalLinkWire {
-                binding: "util".to_owned(),
-                target: "src/util.fab".to_owned(),
-            }],
-            library_imports: Vec::new(),
-            content_hash: hash(&main_source),
-            analysis: &main,
-        },
-        PackageUnitInput {
-            relative_path: "src/util.fab".to_owned(),
-            module_segments: vec!["util".to_owned()],
-            is_entry: false,
-            export_names: vec!["BASE".to_owned(), "seven".to_owned()],
-            local_links: Vec::new(),
-            library_imports: Vec::new(),
-            content_hash: hash(&util_source),
-            analysis: &util,
-        },
-    ];
-    let identity = PackageIdentityWire {
-        name: "fhir-comptime".to_owned(),
-        version: "1.0.0".to_owned(),
-        edition: "balbus".to_owned(),
-    };
-    let (package, _nucleum) =
-        build_package_with_nucleum(identity, "src/main.fab", None, inputs, Vec::new())
-            .expect("assemble the neutral package");
-    let path = dir.join("neutral.fhirpkg");
-    fs::write(
-        &path,
-        encode_package_msgpack(&package).expect("encode package"),
-    )
-    .expect("write package");
-    path
-}
-
 #[test]
-fn loaded_package_evaluates_cross_module_comptime_after_load() {
-    // The test binary links the runtime but no startup hook registers it; the
-    // product binary does this in `main`. Registration is process-wide.
+fn cross_module_comptime_bundle_stays_unevaluated() {
     crate::package::register_clif_runtime();
-    let dir = test_temp_dir("fhir-comptime");
+    let dir = test_temp_dir("fhir-comptime-bundle");
     let entry = write_comptime_package(&dir);
-    let config = Config::default();
-
-    let mut direct_host = BufferHost::default();
-    run_mir_with_faber_seams(&config, &entry, &mut direct_host).expect("direct FMIR run");
-    assert_eq!(direct_host.stdout_lines, ["6", "7"]);
-
-    // The neutral envelope carries the `comptime` bodies that reach the
-    // sibling unevaluated: no single module could evaluate them at write time.
-    let package_path = write_neutral_comptime_envelope(&dir, &entry);
-    let loaded = load_legacy_package_fhir(&package_path).expect("load FHIR package");
-    let mut adapted = loaded_package_to_analyzed(loaded, &dir).expect("adapt loaded package");
+    let neutral = Config::default().with_target(Target::HirFhir);
+    let package_path = build_fhir_with_faber_seams(&neutral, &entry)
+        .expect("build bundle")
+        .root;
+    let loaded = radix::program::fhir::load_bundle(&package_path).expect("load FHIR bundle");
+    let mut adapted =
+        loaded_package_to_analyzed(loaded, package_path.as_path()).expect("adapt loaded package");
     assert_eq!(
         unevaluated_sites(&adapted),
         2,
         "the artifact must not carry evaluated sites"
     );
-
-    // Qualification links the package and evaluates them.
-    radix::program::qualify::qualify_program(&mut adapted, &config)
+    radix::program::qualify::qualify_program(&mut adapted, &Config::default())
         .expect("qualify loaded package");
     assert_eq!(unevaluated_sites(&adapted), 0);
+}
 
-    // The loaded package runs to the direct result.
-    let loaded = load_legacy_package_fhir(&package_path).expect("reload FHIR package");
+#[test]
+fn loaded_package_evaluates_cross_module_comptime_after_load() {
+    crate::package::register_clif_runtime();
+    let dir = test_temp_dir("fhir-comptime");
+    let entry = write_comptime_package(&dir);
+    let config = Config::default();
+    let mut direct_host = BufferHost::default();
+    run_mir_with_faber_seams(&config, &entry, &mut direct_host).expect("direct FMIR run");
+    assert_eq!(direct_host.stdout_lines, ["6", "7"]);
+    let neutral = Config::default().with_target(Target::HirFhir);
+    let package_path = build_fhir_with_faber_seams(&neutral, &entry)
+        .expect("build bundle")
+        .root;
+    let loaded = radix::program::fhir::load_bundle(&package_path).expect("load FHIR bundle");
     let mut loaded_host = BufferHost::default();
-    run_loaded_package_fhir(&config, loaded, &dir, &mut loaded_host).expect("loaded FMIR run");
+    run_loaded_package_fhir(&config, loaded, package_path.as_path(), &mut loaded_host)
+        .expect("loaded FMIR run");
     assert_eq!(loaded_host.stdout_lines, direct_host.stdout_lines);
 }
 
@@ -1302,9 +1228,12 @@ fn package_fhir_artifact_carries_unevaluated_comptime_bodies() {
     let entry = write_comptime_provider_package(&dir);
     let neutral = Config::default().with_target(Target::HirFhir);
 
-    let package_path = write_legacy_fhir_fixture(&neutral, &entry);
-    let loaded = load_legacy_package_fhir(&package_path).expect("load FHIR package");
-    let mut adapted = loaded_package_to_analyzed(loaded, &dir).expect("adapt loaded package");
+    let package_path = build_fhir_with_faber_seams(&neutral, &entry)
+        .expect("build bundle")
+        .root;
+    let loaded = radix::program::fhir::load_bundle(&package_path).expect("load FHIR package");
+    let mut adapted =
+        loaded_package_to_analyzed(loaded, package_path.as_path()).expect("adapt loaded package");
     assert_eq!(
         unevaluated_sites(&adapted),
         2,
@@ -1316,11 +1245,22 @@ fn package_fhir_artifact_carries_unevaluated_comptime_bodies() {
     radix::program::qualify::qualify_program(&mut adapted, &config)
         .expect("qualify loaded package");
     assert_eq!(unevaluated_sites(&adapted), 0);
+}
 
-    // The loaded package runs to the linked value.
-    let loaded = load_legacy_package_fhir(&package_path).expect("reload FHIR package");
+#[test]
+fn package_fhir_comptime_provider_runs_after_load() {
+    crate::package::register_clif_runtime();
+    let dir = test_temp_dir("fhir-comptime-provider-run");
+    let entry = write_comptime_provider_package(&dir);
+    let neutral = Config::default().with_target(Target::HirFhir);
+    let package_path = build_fhir_with_faber_seams(&neutral, &entry)
+        .expect("build bundle")
+        .root;
+    let config = Config::default();
+    let loaded = radix::program::fhir::load_bundle(&package_path).expect("reload FHIR package");
     let mut loaded_host = BufferHost::default();
-    run_loaded_package_fhir(&config, loaded, &dir, &mut loaded_host).expect("loaded FMIR run");
+    run_loaded_package_fhir(&config, loaded, package_path.as_path(), &mut loaded_host)
+        .expect("loaded FMIR run");
     assert_eq!(loaded_host.stdout_lines, ["10"]);
 }
 
