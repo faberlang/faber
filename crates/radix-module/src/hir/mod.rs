@@ -53,11 +53,11 @@ pub use nodes::{
     HirGuard, HirGuardClause, HirId, HirImport, HirImportItem, HirIncDec, HirIncDecOp, HirInterface,
     HirInterfaceMethod, HirItem, HirItemKind, HirLiteral, HirLocal, HirMatchArm, HirMethod, HirModule, HirModuleEnd,
     HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind, HirOutputKind, HirOwnerRef, HirParam,
-    HirParamMode, HirPattern, HirPresentation, HirRangeKind, HirReceiver, HirRefKind, HirSchema, HirSchemaColumn,
-    HirSourceAnchorId, HirStatement, HirStatementKind, HirStatic, HirStoreKind, HirStoreSite, HirStruct,
-    HirTestMetadata, HirTestModifier, HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind, HirTypeAlias,
-    HirTypeParam, HirTypeParamConstraint, HirUnOp, HirVariant, HirVariantField, LibraryBinding, LibraryIdentity,
-    LibraryItem, LibraryItemKind, LibraryProvider, LibraryRegistry,
+    HirParamMode, HirPattern, HirPresentation, HirRangeKind, HirRangeStepFact, HirReceiver, HirRefKind, HirSchema,
+    HirSchemaColumn, HirSourceAnchorId, HirStatement, HirStatementKind, HirStatic, HirStoreKind, HirStoreSite,
+    HirStruct, HirTestMetadata, HirTestModifier, HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind,
+    HirTypeAlias, HirTypeParam, HirTypeParamConstraint, HirUnOp, HirVariant, HirVariantField, LibraryBinding,
+    LibraryIdentity, LibraryItem, LibraryItemKind, LibraryProvider, LibraryRegistry,
 };
 
 /// HIR and presentation produced together by `radix_semantic::lower`.

@@ -131,8 +131,8 @@ impl Emitter<'_> {
     /// Lower a constant-append initialization loop to a pre-sized list fill.
     ///
     /// The recognized shape is a zero-based exclusive range loop whose body
-    /// appends one scalar literal to each empty mutable list declared
-    /// immediately before it:
+    /// appends one scalar literal or earlier immutable local to each empty
+    /// mutable list declared immediately before it:
     ///
     /// ```faber
     /// mut list<bool> composite ← []
@@ -224,11 +224,20 @@ impl Emitter<'_> {
                 return Ok(false);
             };
             let value = &args[0].expr;
-            // Repeated bulk storage is limited to scalar literals: they are
-            // Copy, loop-invariant, and cannot trap when the count is zero.
-            let value_ty = value.ty;
-            if !matches!(value.kind, HirExpressionKind::Literal(_))
-                || !value_ty.is_some_and(|ty| self.types.equals(ty, element_ty))
+            // Read only an already initialized immutable local, never its initializer.
+            let invariant = match value.kind {
+                HirExpressionKind::Literal(_) => true,
+                HirExpressionKind::Path(id) => preceding.iter().any(|stmt| {
+                    matches!(&stmt.kind, HirStatementKind::Local(local)
+                        if local.def_id == id && !local.mutable && !local.runtime_provided
+                            && local.init.is_some() && !local.is_await
+                            && local.ty.is_some_and(|ty| self.types.equals(ty, element_ty))
+                            && !self.captured_values.contains(&id) && self.locals.contains_key(&id))
+                }),
+                _ => false,
+            };
+            if !invariant
+                || !value.ty.is_some_and(|ty| self.types.equals(ty, element_ty))
                 || !matches!(
                     elem,
                     Elem::Int
@@ -441,8 +450,29 @@ impl Emitter<'_> {
                 let result_expr = if let Some(sret) = self.current_sret.clone() {
                     if self.in_static_closure {
                         self.sret_closure_return_expr(&sret, &operand.text)?
+                    } else if matches!(class, Ty::Class(_) | Ty::Opt(crate::ty::Inner::Class(_))) {
+                        let name = format!("faber_t{}", self.temps);
+                        self.temps += 1;
+                        let c_type = self.c_type(class)?;
+                        let stored = self.sret_store_borrowed_expr(
+                            &sret,
+                            "faber_sret",
+                            &name,
+                            "faber_borrows",
+                            "faber_borrow_used",
+                        )?;
+                        format!(
+                            "(__extension__ ({{ {c_type} {name} = ({}); faber_sret_is_borrowed({name}, faber_borrows, faber_borrow_used) ? {name} : {stored}; }}))",
+                            operand.text
+                        )
                     } else {
-                        self.sret_store_expr(&sret, "faber_sret", &operand.text)?
+                        self.sret_store_borrowed_expr(
+                            &sret,
+                            "faber_sret",
+                            &operand.text,
+                            "faber_borrows",
+                            "faber_borrow_used",
+                        )?
                     }
                 } else {
                     operand.text
@@ -577,6 +607,10 @@ impl Emitter<'_> {
             return Err(unsupported("local without a resolved type"));
         };
         let class = classify(self.type_view(), ty)?;
+        // Keep the inferred interval in a cell large enough for subsequent reads.
+        // Explicit declarations still take their normal checked store path.
+        let inferred_slot = self.inferred_wide_slot(local, class);
+        let class = inferred_slot.map_or(class, |(class, _, _)| class);
         if local.size == radix_hir::HirLocalSize::Runtime && class != Ty::Int {
             return Err(not_yet("runtime size lift without a plain integer C cell"));
         }
@@ -638,6 +672,13 @@ impl Emitter<'_> {
         let value =
             if let (Ty::List(elem), HirExpressionKind::Array(elements)) = (class, &init.kind) {
                 self.list_literal_with_elem(init, elements, elem, !self.is_fixed_list_type(ty))?
+            } else if let Some((class, source, site)) = inferred_slot {
+                let value = self.store_source(source, class)?;
+                if class == Ty::WideInt {
+                    value
+                } else {
+                    self.store(value, class, site)?
+                }
             } else if local.is_await {
                 let previous =
                     std::mem::replace(&mut self.awaiting_async_function, awaited_async_function);
@@ -709,6 +750,12 @@ impl Emitter<'_> {
                 self.ref_params.insert(local.def_id);
             }
         }
+        if !local.mutable
+            && let Some((Ty::WideInt, source, _)) = inferred_slot
+            && let Some(bounds) = self.exact_i128_interval(source)
+        {
+            self.range_bounds.insert(local.def_id, bounds);
+        }
         let constant = if local.mutable { None } else { value.constant };
         self.locals.insert(
             local.def_id,
@@ -719,6 +766,49 @@ impl Emitter<'_> {
             },
         );
         Ok(())
+    }
+
+    /// Select an inferred declaration's exact carrier from its checked source interval.
+    /// Explicit declarations do not carry this inferred declaration store node.
+    fn inferred_wide_slot<'local>(
+        &self,
+        local: &'local HirLocal,
+        class: Ty,
+    ) -> Option<(Ty, &'local HirExpression, &'local radix_hir::HirStoreSite)> {
+        if class != Ty::Int {
+            return None;
+        }
+        let init = local.init.as_ref()?;
+        let HirExpressionKind::Conversion {
+            source,
+            implicit: Some(site),
+            route: None,
+            recovery: None,
+            ..
+        } = &init.kind
+        else {
+            return None;
+        };
+        // Only an inferred declaration's initializer carries this checked store node;
+        // a declared `let int x ← …` reaches the cell through the pending-store path.
+        if site.kind != radix_hir::HirStoreKind::Declaration || site.slot != Some(local.name) {
+            return None;
+        }
+        let Some((lo, hi)) = self.exact_i128_interval(source) else {
+            return self
+                .has_wide_inferred_origin(source)
+                .then(|| (Ty::WideInt, source.as_ref(), site));
+        };
+        if lo >= 0 && hi > i64::MAX as i128 && hi <= u64::MAX as i128 {
+            Some((Ty::Sized(crate::ty::IntWidth::U64), source.as_ref(), site))
+        } else if lo < i64::MIN as i128
+            || hi > u64::MAX as i128
+            || (lo < 0 && hi > i64::MAX as i128)
+        {
+            Some((Ty::WideInt, source.as_ref(), site))
+        } else {
+            None
+        }
     }
 
     /// Bind entry arguments after the program name as an arena-backed text list.
@@ -2695,7 +2785,25 @@ impl Emitter<'_> {
         let Some((name, class)) = self.local_place(*def_id) else {
             return Err(not_yet("assignment to a name that is not a local"));
         };
-        let value = self.expr(value)?;
+        // An inferred wide binding's assignment conversion was typed as `int`
+        // before this backend selected its wider carrier. Do not narrow it there.
+        let value = if class == Ty::WideInt {
+            if let HirExpressionKind::Conversion {
+                source,
+                implicit: Some(site),
+                route: None,
+                recovery: None,
+                ..
+            } = &value.kind
+                && site.kind == radix_hir::HirStoreKind::Assignment
+            {
+                self.store_source(source, class)?
+            } else {
+                self.store_source(value, class)?
+            }
+        } else {
+            self.expr(value)?
+        };
         let value = self.store_value(value, class)?;
         // `local_place` already dereferences a `ref`/`mut` scalar parameter or a
         // captured binding's arena cell, so the store goes to the caller's cell.
@@ -3218,6 +3326,7 @@ fn counted_list_fill_shape(statement: &HirStatement) -> Option<(&HirExpression, 
         step: None,
         kind: HirRangeKind::Exclusive,
         implied_start,
+        ..
     } = &iter.kind
     else {
         return None;

@@ -88,3 +88,14 @@ fn coalesce_checks_optional_fallback_type_contract() {
         radix_diagnostics::DiagnosticId::CoalesceFallbackTypeMismatch,
     );
 }
+
+#[test]
+fn unary_open_data_slot_preserves_numeric_operand_checks() {
+    assert_accepts_la(
+        "incipit { varia lista<valor> xs ← []\n xs.insere(0, -7)\n sit i32 n ← 4\n xs.insere(0, -n) }",
+    );
+    assert_rejects_with_id_la(
+        "incipit { varia lista<valor> xs ← []\n xs.insere(0, -\"salve\") }",
+        radix_diagnostics::DiagnosticId::SemanticNumericOperandRequired011,
+    );
+}

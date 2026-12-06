@@ -1,0 +1,16 @@
++++ toml
+embed = true
+term = "three-shape-body-statement-la"
+kind = "reject"
+category = "branch"
+grammar = ["si_stmt"]
+locale = "la"
+diagnostics = ["E0397"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() {
+    si verum ∴ nota "yes"
+}

@@ -957,5 +957,9 @@ mod csv_link_tests;
 mod package_json_link_tests;
 
 #[cfg(all(test, feature = "mir-clif"))]
+#[path = "release_smoke_consumer_test.rs"]
+mod release_smoke_consumer_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
 #[path = "deque_link_test.rs"]
 mod deque_link_tests;

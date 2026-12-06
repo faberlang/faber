@@ -389,8 +389,26 @@ pub fn emit_mir_document(
     path: Option<&Path>,
     stdout: &mut impl io::Write,
 ) -> Result<(), MirDocumentEmitError> {
-    let text = radix::services::mir_output_for_source_with_config(name, source, config)
-        .map_err(MirDocumentEmitError::Source)?;
+    emit_mir_document_with_options(name, source, config, path, false, stdout)
+}
+
+/// Emit validated MIR with an explicit range-edge guard policy.
+#[cfg(feature = "run")]
+pub fn emit_mir_document_with_options(
+    name: &str,
+    source: &str,
+    config: radix::module::Config,
+    path: Option<&Path>,
+    omit_i64_edge_guard: bool,
+    stdout: &mut impl io::Write,
+) -> Result<(), MirDocumentEmitError> {
+    let text = radix::services::mir_output_for_source_with_options(
+        name,
+        source,
+        config,
+        omit_i64_edge_guard,
+    )
+    .map_err(MirDocumentEmitError::Source)?;
     write_document_artifact(path, stdout, &text).map_err(MirDocumentEmitError::Output)
 }
 
@@ -495,6 +513,7 @@ pub fn format_generated_code(target: Target, code: &str) -> Result<String, Strin
         | Target::MirClif
         | Target::MirMetal
         | Target::MirWgsl
+        | Target::AirStableHlo
         | Target::MirSexp
         | Target::MirEvm
         | Target::MirBasic
@@ -537,6 +556,7 @@ pub fn lint_generated_code(target: Target, code: &str) -> Result<String, String>
         | Target::MirClif
         | Target::MirMetal
         | Target::MirWgsl
+        | Target::AirStableHlo
         | Target::MirSexp
         | Target::MirEvm
         | Target::MirBasic

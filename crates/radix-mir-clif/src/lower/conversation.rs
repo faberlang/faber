@@ -185,6 +185,8 @@ impl FunctionLower<'_, '_> {
                 )
             }
             Reply::Ints => {
+                // Materialization can resume a generator with collecting effects.
+                self.publish_tensors();
                 let default = self.builder.ins().iconst(types::I64, 0);
                 let fallback = self.sermo_fallback(conversion, default)?;
                 list_fallback = Some(fallback);
@@ -399,7 +401,7 @@ impl FunctionLower<'_, '_> {
 
     /// Write back parameters; return failed status, inactive result and error bits.
     pub(super) fn error_return(&mut self, value: Value, error_rep: Rep) -> Lowered<()> {
-        let payload = self.element_bits(value, error_rep);
+        let payload = self.element_bits(value, error_rep)?;
         self.error_return_bits(payload)
     }
 
@@ -413,6 +415,9 @@ impl FunctionLower<'_, '_> {
             && let Some(zero) = self.zero(self.abi.ret_rep())
         {
             results.push(zero);
+            if self.abi.ret_rep() == Rep::ByteRef {
+                results.push(zero);
+            }
         }
         results.push(payload);
         self.leave_function_frame()?;

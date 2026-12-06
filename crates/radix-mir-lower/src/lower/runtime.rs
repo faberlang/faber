@@ -387,7 +387,7 @@ impl FunctionBuilder<'_> {
         let mut lowered = Vec::with_capacity(args.len());
         for (ordinal, arg) in args.iter().enumerate() {
             self.set_witness_call_argument(u32::try_from(ordinal).unwrap_or(u32::MAX));
-            let Some(value) = self.lower_call_arg_value(&arg.expr) else {
+            let Some(value) = self.lower_marked_call_arg(arg) else {
                 self.end_witness_call_frame();
                 return None;
             };
@@ -871,6 +871,30 @@ impl FunctionBuilder<'_> {
             return self.lower_biseca(receiver, generic_args, &args[0].expr, expr);
         }
 
+        if method_name == "argsort" && args.is_empty() {
+            let descending = self.resolve_list_direction_bool(generic_args, expr.id, expr.span, false)?;
+            let ty = self.expr_ty(expr)?;
+            let receiver = self.lower_expr_value(receiver)?;
+            return Some(self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Argsort),
+                vec![receiver, MirOperand::Constant(MirConstant::Bool(descending))],
+                ty,
+                expr.span,
+            ));
+        }
+        if method_name == "topk" && args.len() == 1 {
+            let descending = self.resolve_list_direction_bool(generic_args, expr.id, expr.span, true)?;
+            let ty = self.expr_ty(expr)?;
+            let receiver = self.lower_expr_value(receiver)?;
+            let count = self.lower_expr_value(&args[0].expr)?;
+            return Some(self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TopK),
+                vec![receiver, count, MirOperand::Constant(MirConstant::Bool(descending))],
+                ty,
+                expr.span,
+            ));
+        }
+
         let Some(mut op) = self.collection_method_op(receiver, method, args, expr.id, expr.span) else {
             self.errors
                 .push(MirError::not_yet(expr.span, "method call before runtime/provider MIR lowering"));
@@ -903,7 +927,7 @@ impl FunctionBuilder<'_> {
         }
         let expr_ty = self.expr_ty(expr)?;
         if op == MirCollectionOp::Sort {
-            match self.resolve_list_sort_direction(generic_args, expr.id, expr.span)? {
+            match self.resolve_list_direction(generic_args, expr.id, expr.span, false)? {
                 ListSortDirection::Descending => {
                     let reversed = self.runtime_call_value(
                         MirIntrinsic::Collection(MirCollectionOp::Reverse),
@@ -1026,9 +1050,31 @@ impl FunctionBuilder<'_> {
         } else {
             None
         };
+        // `gather(axis n, ids)` spells the axis first, but the indexed-gather
+        // intrinsic takes `[source, ids, axis]`: the checker-proven axis literal
+        // rides as the trailing constant, the layout the AIR bridge emits and
+        // `validate_tensor_indexed` reads.
+        let indexed_gather_axis = if op == MirCollectionOp::TensorIndexedGather {
+            match args.first().map(|arg| &arg.expr.kind) {
+                Some(HirExpressionKind::Literal(HirLiteral::Int(axis))) => i64::try_from(*axis).ok(),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if op == MirCollectionOp::TensorIndexedGather && indexed_gather_axis.is_none() {
+            self.errors.push(MirError::validation(
+                expr.span,
+                "gather axis must be a nonnegative int constant",
+            ));
+            return None;
+        }
         let mut lowered_args = Vec::with_capacity(args.len() + 1);
         lowered_args.push(lowered_receiver);
         for (index, arg) in args.iter().enumerate() {
+            if indexed_gather_axis.is_some() && index == 0 {
+                continue;
+            }
             if Some(index) == shape_arg
                 && let Some(shape) = &lowered_shape
             {
@@ -1053,6 +1099,9 @@ impl FunctionBuilder<'_> {
         }
         if op == MirCollectionOp::Find && args.len() == 1 {
             lowered_args.push(MirOperand::Constant(MirConstant::Int(0)));
+        }
+        if let Some(axis) = indexed_gather_axis {
+            lowered_args.push(MirOperand::Constant(MirConstant::Int(axis)));
         }
         // Intrinsic contracts stay strict even if contextual typing made the HIR result nullable.
         // Restore the optional carrier only after the checked read has produced its element.
@@ -1321,7 +1370,9 @@ impl FunctionBuilder<'_> {
         {
             let base = self.lower_expr_value(object)?;
             let ty = self.expr_ty(expr)?;
-            let operands_effect_free = args.iter().all(|arg| arg.expr.is_effect_free_operand());
+            let operands_effect_free = args
+                .iter()
+                .all(|arg| arg.marker != Some(radix_hir::HirArgMarker::Copy) && arg.expr.is_effect_free_operand());
             return self.lower_option_chain_guarded(
                 &base,
                 object.ty,
@@ -1901,15 +1952,17 @@ impl FunctionBuilder<'_> {
         Ok(fallback.to_owned())
     }
 
-    /// Resolve the sort direction for the list `ordina` / `ordinata` call expression
-    /// `call_id`, allowing a forwarded enclosing `via Dir` parameter inside a generic
-    /// template to defer direction expansion until monomorphization or package
-    /// instantiation.
-    pub(super) fn resolve_list_sort_direction(
+    /// Resolve the direction policy for a list `ordina` / `ordinata` sort, `argsort`,
+    /// or `topk` call expression `call_id`, allowing a forwarded enclosing `via Dir`
+    /// parameter inside a generic template to defer direction expansion until
+    /// monomorphization or package instantiation. The default is the row's: sort and
+    /// argsort ascending, topk descending.
+    pub(super) fn resolve_list_direction(
         &mut self,
         generic_args: &[TypeId],
         call_id: radix_hir::HirId,
         span: Span,
+        descending_default: bool,
     ) -> Option<ListSortDirection> {
         if let Some(interner) = self.context.interner {
             for &ty in generic_args {
@@ -1924,14 +1977,18 @@ impl FunctionBuilder<'_> {
                 }
             }
         }
-        let default_asc = radix_lexer::KeywordId::Ascendens.canonical_key();
-        match self.resolved_catalog_policy_word(call_id, "direction", default_asc) {
+        let default = if descending_default {
+            radix_lexer::KeywordId::Descendens.canonical_key()
+        } else {
+            radix_lexer::KeywordId::Ascendens.canonical_key()
+        };
+        match self.resolved_catalog_policy_word(call_id, "direction", default) {
             Ok(word) => match radix_lexer::KeywordId::from_canonical_key(&word) {
                 Some(radix_lexer::KeywordId::Ascendens) => Some(ListSortDirection::Ascending),
                 Some(radix_lexer::KeywordId::Descendens) => Some(ListSortDirection::Descending),
                 _ => {
                     self.errors
-                        .push(MirError::not_yet(span, format!("unknown list sort direction policy `{word}`")));
+                        .push(MirError::not_yet(span, format!("unknown list direction policy `{word}`")));
                     None
                 }
             },
@@ -1940,7 +1997,7 @@ impl FunctionBuilder<'_> {
                 let parameter = self.unresolved_catalog_policy_operand(None);
                 self.errors.push(MirError::not_yet(
                     span,
-                    format!("forwarded list sort direction policy `{parameter}` is not specialized yet"),
+                    format!("forwarded list direction policy `{parameter}` is not specialized yet"),
                 ));
                 None
             }
@@ -2046,14 +2103,27 @@ impl FunctionBuilder<'_> {
         call_id: radix_hir::HirId,
         span: Span,
     ) -> Option<bool> {
-        match self.resolve_list_sort_direction(generic_args, call_id, span)? {
+        self.resolve_list_direction_bool(generic_args, call_id, span, false)
+    }
+
+    /// Collapse [`Self::resolve_list_direction`] to a descending flag, refusing a
+    /// forwarded parameter that has not been specialized. Argsort passes the
+    /// ascending default and topk the descending one.
+    fn resolve_list_direction_bool(
+        &mut self,
+        generic_args: &[TypeId],
+        call_id: radix_hir::HirId,
+        span: Span,
+        descending_default: bool,
+    ) -> Option<bool> {
+        match self.resolve_list_direction(generic_args, call_id, span, descending_default)? {
             ListSortDirection::Ascending => Some(false),
             ListSortDirection::Descending => Some(true),
             ListSortDirection::Forwarded(param) => {
                 let parameter = self.unresolved_catalog_policy_operand(Some(param));
                 self.errors.push(MirError::not_yet(
                     span,
-                    format!("forwarded list sort direction policy `{parameter}` is not specialized yet"),
+                    format!("forwarded list direction policy `{parameter}` is not specialized yet"),
                 ));
                 None
             }
@@ -2371,8 +2441,16 @@ mod lane_coordinate_test;
 mod byte_view_conversio_test;
 
 #[cfg(test)]
+#[path = "indexed_gather_layout_test.rs"]
+mod indexed_gather_layout_test;
+
+#[cfg(test)]
 #[path = "byte_slice_view_pipeline_test.rs"]
 mod byte_slice_view_pipeline_test;
+
+#[cfg(test)]
+#[path = "coalesce_reference_pipeline_test.rs"]
+mod coalesce_reference_pipeline_test;
 
 #[cfg(test)]
 #[path = "extremum_width_test.rs"]

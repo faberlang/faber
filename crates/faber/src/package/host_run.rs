@@ -4,7 +4,7 @@
 //! adapters keep their generated files in unique temporary directories, attach the resolved
 //! worker policy to the code-generation config, and forward the emitted program's exit status.
 
-use super::{HostRunRouting, stage_no_package_source};
+use super::HostRunRouting;
 use radix::module::codegen::Target;
 use radix::module::driver::{Config, HostWorkerCount};
 use std::path::Path;
@@ -108,7 +108,7 @@ pub fn run_python(
     );
     let scratch = scratch();
     let effective_input = if routing.no_package {
-        match stage_no_package_source(&input, scratch.path()) {
+        match super::stage_no_package_source(&input, scratch.path()) {
             Ok(staged) => staged,
             Err(diag) => {
                 drop(scratch);
@@ -201,7 +201,7 @@ pub fn run_c(
     );
     let scratch = scratch();
     let effective_input = if routing.no_package {
-        match stage_no_package_source(&input, scratch.path()) {
+        match super::stage_no_package_source(&input, scratch.path()) {
             Ok(staged) => staged,
             Err(diag) => {
                 drop(scratch);

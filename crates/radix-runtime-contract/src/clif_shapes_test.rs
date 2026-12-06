@@ -1,9 +1,9 @@
 use std::mem::{align_of, offset_of, size_of};
 
 use super::{
-    FaberClifLeafFault, FaberClifListCell, FaberClifListHeader, FaberClifRawSlice,
-    FaberClifRecordField, FaberClifRecordHeader, FaberClifReplyAggregate, FaberClifReplyField,
-    FaberClifReplyRecord, FaberClifReplyValue, FaberClifTextHandle,
+    FaberClifLeafFault, FaberClifListCell, FaberClifListHeader, FaberClifMatrixHeader,
+    FaberClifRawSlice, FaberClifRecordField, FaberClifRecordHeader, FaberClifReplyAggregate,
+    FaberClifReplyField, FaberClifReplyRecord, FaberClifReplyValue, FaberClifTextHandle,
 };
 
 #[test]
@@ -66,4 +66,16 @@ fn clif_list_shapes_have_expected_64_bit_layout() {
     assert_eq!(offset_of!(FaberClifListHeader, wide_storage), 24);
     assert_eq!(offset_of!(FaberClifListHeader, wide_len), 32);
     assert_eq!(offset_of!(FaberClifListHeader, wide_capacity), 40);
+}
+
+#[test]
+fn matrix_header_matches_runtime_matrix_layout() {
+    assert_eq!(size_of::<FaberClifMatrixHeader>(), 40);
+    assert_eq!(align_of::<FaberClifMatrixHeader>(), 8);
+    assert_eq!(offset_of!(FaberClifMatrixHeader, element_tag), 0);
+    assert_eq!(offset_of!(FaberClifMatrixHeader, rows), 4);
+    assert_eq!(offset_of!(FaberClifMatrixHeader, columns), 8);
+    assert_eq!(offset_of!(FaberClifMatrixHeader, cells), 16);
+    assert_eq!(offset_of!(FaberClifMatrixHeader, len), 24);
+    assert_eq!(offset_of!(FaberClifMatrixHeader, capacity), 32);
 }

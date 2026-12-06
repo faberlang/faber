@@ -1076,6 +1076,7 @@ pub(super) fn check_intrinsic_method_call(
         ));
     }
     if checker
+        .tensor_policy
         .tensor_edge_policies
         .shifted_expressions
         .contains(&receiver.id)
@@ -1202,7 +1203,8 @@ pub(super) fn check_intrinsic_method_call(
         ));
     }
 
-    // Bisect and both sorting methods share the same ordering contract.
+    // Bisect, both sorting methods, and the two selection methods share the same
+    // ordering contract.
     if list_method_requires_ordering(
         entry.receiver,
         IntrinsicId::from_canonical_key(entry.faber_name),
@@ -1358,6 +1360,8 @@ impl CollectionCallback {
             | R::OptionValue
             | R::ArrayInner
             | R::ArrayKey
+            | R::ArrayInt
+            | R::TopKPair
             | R::ArrayValue
             | R::SetInner
             | R::SameAsReceiver
@@ -1535,7 +1539,13 @@ fn list_method_requires_ordering(receiver: IntrinsicReceiver, method: Option<Int
     matches!(receiver, IntrinsicReceiver::List)
         && matches!(
             method,
-            Some(IntrinsicId::Bisect | IntrinsicId::Sort | IntrinsicId::Sorted)
+            Some(
+                IntrinsicId::Bisect
+                    | IntrinsicId::Sort
+                    | IntrinsicId::Sorted
+                    | IntrinsicId::Argsort
+                    | IntrinsicId::TopK
+            )
         )
 }
 
@@ -2023,13 +2033,13 @@ fn check_registered_intrinsic(
             && let Some(param) = type_params.first_mut()
             && let Some(interner) = checker.interner
         {
-            param.domain = Some(radix_types::PolicyDomain {
-                members: entry
+            param.domain = Some(radix_types::PolicyDomain::listed(
+                entry
                     .valid_via_words
                     .iter()
                     .filter_map(|word| interner.lookup(word))
                     .collect(),
-            });
+            ));
         }
         let sig = FuncSig {
             type_params,
@@ -2163,7 +2173,43 @@ fn check_registered_intrinsic(
         // or slice can omit a sink, but an explicitly written local handler must
         // still receive its error type: stronger compiler proofs must not make
         // existing recovery syntax ill-typed.
+        // The insert value is the last checked argument. Preserve the source carrier
+        // for open-data stores, including optional destinations, so MIR can box or
+        // refuse the actual representation. Literals retain contextual typing.
+        let errors_before = checker.errors.len();
         let value_ty = checker.check_known_method_args(args, params, ret, span);
+        if entry.receiver == IntrinsicReceiver::List
+            && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Insere)
+            && args.len() == 2
+            && checker.errors.len() == errors_before
+            && ctx.components.inner().is_some_and(|ty| {
+                let ty = checker.resolve_inferred_type(ty);
+                let payload = checker.types.nullable_inner(ty).unwrap_or(ty);
+                matches!(
+                    checker.types.get(payload),
+                    Type::Primitive(Primitive::Value)
+                )
+            })
+            && matches!(
+                args[1].expr.kind,
+                HirExpressionKind::Path(_)
+                    | HirExpressionKind::Call(..)
+                    | HirExpressionKind::MethodCall(..)
+                    | HirExpressionKind::Field(..)
+                    | HirExpressionKind::Index(..)
+            )
+            && checker.expr_handoff.last_synthesized_expr == Some(args[1].expr.id)
+            && let Some(source) = checker.expr_handoff.last_synthesized_type
+        {
+            let source = checker.resolve_inferred_type(source);
+            if ctx.components.inner().is_some_and(|target| {
+                checker
+                    .types
+                    .is_assignable(source, checker.resolve_inferred_type(target))
+            }) {
+                args[1].expr.ty = Some(source);
+            }
+        }
         let access_proven = checker.list_text_access_proven(entry, receiver, args);
         if !access_proven || checker.has_local_error_sink() {
             if access_proven {
@@ -3061,8 +3107,9 @@ fn resolve_return_type(
             let Some(inner) = ctx.components.inner() else {
                 return checker.error_type;
             };
-            // A tensor sum over complex cells has no dense bridge route, so the
-            // target declines it by name after typing; it is still a numeric sum.
+            // A tensor sum over complex cells is still a numeric sum: the dense
+            // bridge sums its component pair and re-rounds to the declared
+            // component format. A flat list keeps numeric-only elements.
             let complex_tensor_sum = matches!(entry.return_kind, IntrinsicReturnKind::NumericSum)
                 && matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor)
                 && checker.complex_component_of(inner).is_some();
@@ -3152,6 +3199,19 @@ fn resolve_return_type(
                 return checker.error_type;
             };
             checker.types.array(inner)
+        }
+        IntrinsicReturnKind::ArrayInt => {
+            let number = checker.number_type();
+            checker.types.array(number)
+        }
+        IntrinsicReturnKind::TopKPair => {
+            let Some(inner) = ctx.components.inner() else {
+                return checker.error_type;
+            };
+            let values = checker.types.array(inner);
+            let number = checker.number_type();
+            let indices = checker.types.array(number);
+            checker.types.intern(Type::Tuple(vec![values, indices]))
         }
         IntrinsicReturnKind::ArrayKey => {
             let Some(key) = ctx.components.key() else {
@@ -3329,7 +3389,8 @@ impl TypeChecker<'_> {
         if recv_count == target_count {
             return Some(CountProof::Static);
         }
-        self.range_flow
+        self.flow
+            .range_flow
             .proves_equal_counts(recv_count, target_count)
             .then_some(CountProof::Fact)
     }
@@ -4098,6 +4159,7 @@ fn check_tensor_shift(
     };
     let element = checker.resolve_inferred_type(element);
     if checker
+        .tensor_policy
         .tensor_edge_policies
         .shifted_expressions
         .contains(&receiver.id)
@@ -4142,10 +4204,12 @@ fn check_tensor_shift(
     let result = checker.types.tensor_with_shape(optional_element, shape);
     if let (Some(call), Some(offsets)) = (checker.shape_site.call, args.first()) {
         checker
+            .tensor_policy
             .tensor_edge_policies
             .shifted_expressions
             .insert(call);
         checker
+            .tensor_policy
             .tensor_edge_policies
             .shifted_view_expressions
             .insert(
@@ -4187,6 +4251,7 @@ fn check_tensor_limes(
         return checker.error_type;
     }
     if !checker
+        .tensor_policy
         .tensor_edge_policies
         .shifted_expressions
         .contains(&receiver.id)
@@ -4198,6 +4263,7 @@ fn check_tensor_limes(
         return checker.error_type;
     }
     let Some(shift_context) = checker
+        .tensor_policy
         .tensor_edge_policies
         .shifted_view_expressions
         .get(&receiver.id)
@@ -4283,8 +4349,13 @@ fn check_tensor_limes(
         }
     };
     if let Some(call) = checker.shape_site.call {
-        checker.tensor_edge_policies.calls.insert(call, policy);
         checker
+            .tensor_policy
+            .tensor_edge_policies
+            .calls
+            .insert(call, policy);
+        checker
+            .tensor_policy
             .tensor_edge_policies
             .limes_contexts
             .insert(call, shift_context);
@@ -4365,21 +4436,33 @@ pub(super) fn check_custom_tensor_edge_policy(
         nominal = *inner;
     }
     let def = checker.struct_def_from_type(nominal)?;
-    if checker.instance_field_counts.get(&def).copied()? != 0 {
+    if checker.nominals.instance_field_counts.get(&def).copied()? != 0 {
         return None;
     }
     let remap_name = checker.interner?.lookup("remap")?;
     let transform_name = checker.interner?.lookup("transform");
-    let remap_def = *checker.method_defs.get(&(def, remap_name))?;
-    let remap_sig = checker.structs.get(&def)?.methods.get(&remap_name)?.clone();
+    let remap_def = *checker.callables.method_defs.get(&(def, remap_name))?;
+    let remap_sig = checker
+        .nominals
+        .structs
+        .get(&def)?
+        .methods
+        .get(&remap_name)?
+        .clone();
     let remap_sig = instantiate_edge_policy_method(checker, nominal, def, &remap_sig)?;
     let coordinate =
         validate_edge_policy_callback_signature(checker, &remap_sig, element, rank, false)?;
 
     let transform = if let Some(name) = transform_name
-        && let Some(def_id) = checker.method_defs.get(&(def, name)).copied()
+        && let Some(def_id) = checker.callables.method_defs.get(&(def, name)).copied()
     {
-        let sig = checker.structs.get(&def)?.methods.get(&name)?.clone();
+        let sig = checker
+            .nominals
+            .structs
+            .get(&def)?
+            .methods
+            .get(&name)?
+            .clone();
         let sig = instantiate_edge_policy_method(checker, nominal, def, &sig)?;
         validate_edge_policy_callback_signature(checker, &sig, element, rank, true)
             .filter(|transform_coord| checker.types.equals(*transform_coord, coordinate))?;
@@ -4409,6 +4492,7 @@ fn instantiate_edge_policy_method(
         return None;
     }
     let names = checker
+        .nominals
         .type_params_by_def
         .get(&def)
         .cloned()

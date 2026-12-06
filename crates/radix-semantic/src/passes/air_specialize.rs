@@ -2050,14 +2050,14 @@ fn substitute_type(
             substitute_type(inner, type_map, index_map, policy_bindings, types, interner),
             substitute_index(step, index_map, types),
         ),
-        Type::Option(inner) => Type::Option(substitute_type(
-            inner,
-            type_map,
-            index_map,
-            policy_bindings,
-            types,
-            interner,
-        )),
+        Type::Option(inner) => {
+            let inner =
+                substitute_type(inner, type_map, index_map, policy_bindings, types, interner);
+            if types.equals(inner, types.primitive(crate::Primitive::Never)) {
+                return types.primitive(crate::Primitive::None);
+            }
+            Type::Option(inner)
+        }
         Type::RangedArray { element, min, max } => Type::RangedArray {
             element: substitute_type(
                 element,
@@ -2125,24 +2125,25 @@ fn substitute_type(
             substitute_type(key, type_map, index_map, policy_bindings, types, interner),
             substitute_type(value, type_map, index_map, policy_bindings, types, interner),
         ),
-        Type::PromiseFailable(success, alternate) => Type::PromiseFailable(
-            substitute_type(
+        Type::PromiseFailable(success, alternate) => {
+            let success = substitute_type(
                 success,
                 type_map,
                 index_map,
                 policy_bindings,
                 types,
                 interner,
-            ),
-            substitute_type(
+            );
+            let alternate = substitute_type(
                 alternate,
                 type_map,
                 index_map,
                 policy_bindings,
                 types,
                 interner,
-            ),
-        ),
+            );
+            return types.promissum_failable(success, alternate);
+        }
         Type::AsyncCursor(item, alternate) => Type::AsyncCursor(
             substitute_type(item, type_map, index_map, policy_bindings, types, interner),
             substitute_type(
@@ -2262,14 +2263,15 @@ fn substitute_type(
                 })
                 .collect(),
         ),
-        Type::Union(members) => Type::Union(
-            members
+        Type::Union(members) => {
+            let members = members
                 .into_iter()
                 .map(|ty| {
                     substitute_type(ty, type_map, index_map, policy_bindings, types, interner)
                 })
-                .collect(),
-        ),
+                .collect();
+            return types.union_absorb_never(members);
+        }
         Type::Intersection(members) => Type::Intersection(
             members
                 .into_iter()

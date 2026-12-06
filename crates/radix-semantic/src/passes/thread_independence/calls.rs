@@ -34,8 +34,8 @@
 //! remain in the parent module.
 
 use super::{
-    Aliases, BodyProof, Coordinate, Facts, LoopCtx, Owned, ParamRoots, Root, Storage,
-    StructTensorField, coordinate, is_access_intrinsic, is_aggregate, is_owned_root,
+    AliasInput, Aliases, BodyProof, Coordinate, Facts, LoopCtx, Owned, ParamRoots, Root,
+    ScopeState, StructTensorField, coordinate, is_access_intrinsic, is_aggregate, is_owned_root,
     numeric_type_params, param_root,
 };
 use crate::passes::kernel_legality::struct_def_from_type;
@@ -330,18 +330,18 @@ fn add_helper<'a>(
             .filter(|param| !is_aggregate(types, param.ty, &numeric_params))
             .map(|param| param.def_id),
     );
-    let aliases = Aliases::build(
-        &function.params,
+    let aliases = Aliases::build(AliasInput {
+        params: &function.params,
         body,
         types,
         interner,
-        ParamRoots::PerParam,
-        None,
-        receiver.as_ref(),
-        &numeric_params,
+        mode: ParamRoots::PerParam,
+        scan: None,
+        receiver: receiver.as_ref(),
+        numeric_params: &numeric_params,
         constants,
-        Some(struct_tensor_fields),
-    );
+        struct_fields: Some(struct_tensor_fields),
+    });
     helpers.insert(
         def,
         Helper {
@@ -568,6 +568,13 @@ pub(super) struct Frame<'a> {
 }
 
 impl<'a> BodyProof<'a> {
+    /// The helper frame resets read suppression; all other visitor state is shared.
+    fn with_helper_scope(&mut self, frame: Frame<'a>, visit: impl FnOnce(&mut Self)) {
+        self.scope.enter_helper(frame);
+        visit(self);
+        self.scope.exit_helper();
+    }
+
     /// Create an empty proof cursor reporting declines under `issue`.
     ///
     /// Alias and helper tables must describe the same typed module and outlive
@@ -591,10 +598,9 @@ impl<'a> BodyProof<'a> {
             loops: Vec::new(),
             stack: Vec::new(),
             range_stack: Vec::new(),
-            frames: Vec::new(),
+            scope: ScopeState::new(),
             accesses: Vec::new(),
             errors: Vec::new(),
-            suppress_reads: false,
             bound_depth: 0,
             issue,
             skip_arguments: false,
@@ -606,47 +612,19 @@ impl<'a> BodyProof<'a> {
     /// equations when no call frame is active. These are callee-local facts;
     /// `facts_of` performs the additional mapping back to caller roots.
     pub(super) fn current(&self) -> &'a Aliases {
-        self.frames
-            .last()
+        self.scope
+            .current()
             .map_or(self.aliases, |frame| frame.aliases)
     }
 
     /// Storage facts of `expr`, in the terms of the body that owns the loop:
     /// a helper's parameter roots become the storage of the arguments.
     pub(super) fn facts_of(&self, expr: &HirExpression) -> Facts {
-        let Some(frame) = self.frames.last() else {
+        let Some(frame) = self.scope.current() else {
             return self.aliases.facts(expr, self.types, self.interner);
         };
         let facts = frame.aliases.facts(expr, self.types, self.interner);
-        let mut resolved = Facts {
-            unknown: facts.unknown,
-            storage: Vec::new(),
-        };
-        for storage in facts.storage {
-            let Some(argument) = frame.roots.get(&storage.root) else {
-                // A helper-local root: iteration-local, owned by the loop.
-                // No mapping exists because the callee minted it inside the
-                // body — its storage cannot reach the caller's.
-                resolved.merge(Facts {
-                    storage: vec![storage],
-                    unknown: false,
-                });
-                continue;
-            };
-            resolved.unknown |= argument.unknown;
-            for base in &argument.storage {
-                let mut transforms = base.transforms.clone();
-                transforms.extend(storage.transforms.iter().cloned());
-                resolved.merge(Facts {
-                    storage: vec![Storage {
-                        root: base.root,
-                        transforms,
-                    }],
-                    unknown: false,
-                });
-            }
-        }
-        resolved
+        super::substitute_roots(facts, &frame.roots)
     }
 
     /// Map coordinate components into the original loop's terms.
@@ -654,7 +632,7 @@ impl<'a> BodyProof<'a> {
     /// or checked arithmetic overflow. With no active frame the vector is unchanged;
     /// an empty input succeeds as an empty vector even within a helper.
     pub(super) fn map_coords(&self, coords: Vec<Coordinate>) -> Option<Vec<Coordinate>> {
-        let Some(frame) = self.frames.last() else {
+        let Some(frame) = self.scope.current() else {
             return Some(coords);
         };
         coords
@@ -754,10 +732,10 @@ impl<'a> BodyProof<'a> {
         }
         // The same callee already on the frame stack would inline its own
         // (still unfinished) body: that is recursion, not a bigger body.
-        if self.frames.iter().any(|frame| frame.callee == def) {
+        if self.scope.frames.iter().any(|frame| frame.callee == def) {
             return self.decline_call(expr, "recursive_call");
         }
-        if self.frames.len() >= MAX_INLINE_DEPTH {
+        if self.scope.frames.len() >= MAX_INLINE_DEPTH {
             return self.decline_call(expr, "inline_depth_exceeded");
         }
         let frame = self.bind_arguments(def, helper, receiver, args);
@@ -778,15 +756,14 @@ impl<'a> BodyProof<'a> {
         // parameters) belong to the loop the call runs in, so its stores to
         // them stay free.
         self.loops[owner].owned.extend(helper.owned.iter().copied());
-        self.frames.push(frame);
-        // Arguments were visited under their own read-suppression; inside
-        // the body every read counts again.
-        let before = std::mem::replace(&mut self.suppress_reads, false);
-        if let Some(body) = &function.body {
-            self.visit_block(body);
-        }
-        self.suppress_reads = before;
-        self.frames.pop();
+        // Alias and numeric-parameter selection follows the helper frame;
+        // read suppression resets. Loops, bounds, ranges, module/type context,
+        // argument policy, handler depth, accesses and diagnostics are shared.
+        self.with_helper_scope(frame, |proof| {
+            if let Some(body) = &function.body {
+                proof.visit_block(body);
+            }
+        });
     }
 
     /// Record the decline for `reason`, then keep walking `expr`'s
@@ -916,12 +893,10 @@ impl<'a> BodyProof<'a> {
         if self.skip_arguments {
             return;
         }
-        let before = self.suppress_reads;
         for arg in args {
-            self.suppress_reads = self.is_storage(arg.expr.ty);
-            self.visit_expr(&arg.expr);
+            let suppressed = self.is_storage(arg.expr.ty);
+            self.with_read_scope(suppressed, |proof| proof.visit_expr(&arg.expr));
         }
-        self.suppress_reads = before;
     }
 }
 

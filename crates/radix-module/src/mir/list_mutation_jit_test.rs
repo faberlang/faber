@@ -481,9 +481,14 @@ fn list_mutation_receiver_failure_precedes_arguments_clif() {
             "member_swap" => "missing_holder!.values.swap(value(), value())",
             "asserted_index_none" => "missing_outer![value()].insert(value(), value())",
             "asserted_index_oob" => "present_outer![bad_index()].swap(value(), value())",
+            "asserted_map_none" => "missing_map![bad_index()].insert(value(), value())",
+            "asserted_map_none_swap" => "missing_map![bad_index()].swap(value(), value())",
+            "asserted_map_key" => "present_map![bad_index()].swap(value(), value())",
+            "asserted_map_key_insert" => "present_map![bad_index()].insert(value(), value())",
             "multiple_assertions_none" => "present_holder!.maybe!.insert(value(), value())",
             "nested_member_none" => "missing_holder!.rows[value()].insert(value(), value())",
             "nested_member_oob" => "present_holder!.rows[bad_index()].swap(value(), value())",
+            "optional_value_oob" => "do { values.insert(-1, options[bad_index()]) } catch err { print 98765 }",
             _ => unreachable!(),
         };
         let source = format!(
@@ -504,6 +509,14 @@ fn absent_outer() → list<list<int>> ∪ none {{
 fn present() → list<list<int>> ∪ none {{
     return [[1]]
 }}
+fn absent_map() → map<int, list<int>> ∪ none {{
+    return null
+}}
+fn present_map_value() → map<int, list<int>> ∪ none {{
+    mut map<int, list<int>> values ← empty
+    values[1] ← [2]
+    return values
+}}
 class Holder {{
     mut list<int> values
     mut list<list<int>> rows
@@ -519,6 +532,8 @@ fn absent() → list<int> ∪ none {{
     return null
 }}
 main {{
+    let list<i32 ∪ none> options ← [null]
+    mut list<value ∪ none> values ← []
     mut list<list<int>> rows ← [[1]]
     mut list<list<list<int>>> cube ← [[[1]]]
     mut list<int> ∪ none missing ← absent()
@@ -527,6 +542,8 @@ main {{
     mut Holder ∪ none present_holder ← make_holder()
     mut list<list<int>> ∪ none missing_outer ← absent_outer()
     mut list<list<int>> ∪ none present_outer ← present()
+    mut map<int, list<int>> ∪ none missing_map ← absent_map()
+    mut map<int, list<int>> ∪ none present_map ← present_map_value()
     {call}
 }}
 "#
@@ -558,9 +575,14 @@ main {{
         "member_swap",
         "asserted_index_none",
         "asserted_index_oob",
+        "asserted_map_none",
+        "asserted_map_none_swap",
+        "asserted_map_key",
+        "asserted_map_key_insert",
         "multiple_assertions_none",
         "nested_member_none",
         "nested_member_oob",
+        "optional_value_oob",
     ] {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -572,7 +594,9 @@ main {{
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(70), "{case}: {output:?}");
-        let expected = if case != "projected_oob"
+        let expected = if case.starts_with("asserted_map_key") {
+            "map missing key"
+        } else if case != "projected_oob"
             && case != "asserted_index_oob"
             && case != "nested_member_oob"
             && (case.starts_with("asserted_")
@@ -587,8 +611,14 @@ main {{
         };
         assert!(String::from_utf8_lossy(&output.stderr).contains(expected), "{case}: {output:?}");
         assert!(!String::from_utf8_lossy(&output.stdout).contains("98765"), "{case}: {output:?}");
-        if case == "asserted_index_oob" || case == "nested_member_oob" {
+        if case == "asserted_index_oob"
+            || case == "nested_member_oob"
+            || case == "optional_value_oob"
+            || case.starts_with("asserted_map_key")
+        {
             assert!(String::from_utf8_lossy(&output.stdout).contains("12345"), "{case}: {output:?}");
+        } else if case.starts_with("asserted_map_none") {
+            assert!(!String::from_utf8_lossy(&output.stdout).contains("12345"), "{case}: {output:?}");
         }
     }
 }
@@ -690,3 +720,408 @@ main {
 "#;
     run_and_assert(source, &[40, 41, 40, 42, 1, 40, 43, 44, 3]);
 }
+
+#[test]
+fn list_mutation_optional_ascii_widening_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn present() → ascii ∪ none {
+    print 10
+    let ascii value ← 'A'
+    return value
+}
+fn bounded() → ascii<size 1> ∪ none {
+    print 15
+    let ascii<size 1> value ← 'B'
+    return value
+}
+fn missing() → ascii ∪ none {
+    print 11
+    return null
+}
+main {
+    mut list<string ∪ none> words ← [null]
+    let ascii ∪ none saved ← present()
+    words.insert(0, saved)
+    words.insert(1, saved)
+    words.insert(2, missing())
+    let ascii<size 1> ∪ none letter ← bounded()
+    words.insert(3, letter)
+    if (words.get(3) coalesce "") ≡ "B" {
+        print 16
+    }
+    if (words.get(0) coalesce "") ≡ "A" {
+        print 12
+    }
+    if (words.get(2) coalesce "missing") ≡ "missing" {
+        print 13
+    }
+    do {
+        words.insert(-1, present())
+    } catch err {
+        print 14
+    }
+    print words.length()
+}
+"#;
+    run_and_assert(source, &[10, 11, 15, 16, 12, 13, 10, 14, 5]);
+}
+
+#[test]
+fn list_mutation_asserted_map_index_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn wrap(map<int, list<int>> values) → map<int, list<int>> ∪ none {
+    return values
+}
+fn wrap_text(map<string, list<int>> values) → map<string, list<int>> ∪ none {
+    return values
+}
+fn key() → int {
+    print 20
+    return 1
+}
+main {
+    mut map<int, list<int>> initial ← empty
+    initial[1] ← [3, 4]
+    mut map<int, list<int>> ∪ none table ← wrap(initial)
+    table![key()].insert(table![1].length(), 5)
+    table![key()].swap(0, table![1].length() - 1)
+    print table![1][0]
+    print table![1][2]
+    do {
+        table![key()].insert(-1, 6)
+    } catch err {
+        print 21
+    }
+    print table![1].length()
+    print table![1][0]
+    do {
+        table![key()].swap(0, 3)
+    } catch err {
+        print 22
+    }
+    print table![1][0]
+    print table![1][2]
+    mut map<string, list<int>> text_initial ← empty
+    text_initial["x"] ← [7, 8]
+    mut map<string, list<int>> ∪ none texts ← wrap_text(text_initial)
+    let string name ← "x"
+    texts![name].insert(texts!["x"].length(), 9)
+    texts!["x"].swap(0, 2)
+    print texts![name][0]
+    print texts![name][2]
+}
+"#;
+    run_and_assert(source, &[20, 20, 5, 3, 20, 21, 3, 5, 20, 22, 5, 3, 9, 7]);
+}
+
+#[test]
+fn list_mutation_scalar_value_widening_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn value() → int {
+    print 40
+    return 7
+}
+fn other() → f32 {
+    print 45
+    return 2.5
+}
+main {
+    mut list<value> xs ← []
+    xs.insert(0, value())
+    xs.insert(1, true)
+    let string text ← "hello"
+    xs.insert(2, text)
+    let f32 fraction ← 1.5
+    xs.insert(3, fraction)
+    xs.insert(4, other())
+    xs.insert(5, 2 + 3)
+    xs.insert(6, -7)
+    let i32 n ← 4
+    xs.insert(7, -n)
+    xs.insert(8, -1.5)
+    let f32 f ← 2.5
+    xs.insert(9, -f)
+    xs.insert(10, not false)
+    do {
+        xs.insert(-1, value())
+    } catch err {
+        print 41
+    }
+    print xs[0] ↦ int
+    if xs[1] ↦ bool { print 42 }
+    if (xs[2] ↦ string) ≡ "hello" { print 43 }
+    if (xs[3] ↦ float) ≡ 1.5 { print 44 }
+    if (xs[4] ↦ float) ≡ 2.5 { print 46 }
+    print xs[5] ↦ int
+    print xs[6] ↦ int
+    print xs[7] ↦ int
+    if (xs[8] ↦ float) ≡ -1.5 { print 52 }
+    if (xs[9] ↦ float) ≡ -2.5 { print 53 }
+    if xs[10] ↦ bool { print 55 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[40, 45, 40, 41, 7, 42, 43, 44, 46, 5, -7, -4, 52, 53, 55, 11]);
+}
+
+#[test]
+fn list_mutation_unsigned_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn high() → u64 {
+    print 80
+    let u64 n ← "18446744073709551615" ↦ u64 ⊥ 0
+    return n
+}
+main {
+    mut list<value> xs ← []
+    let u64 low ← 7
+    xs.insert(0, low)
+    xs.insert(1, high())
+    do {
+        xs.insert(-1, high())
+    } catch err {
+        print 81
+    }
+    print xs[0] ↦ int
+    if (xs[0] ↦ float) ≡ 7.0 { print 79 }
+    let string text ← "§{x}"(x: xs[1])
+    if text ≡ "18446744073709551615" { print 82 }
+    let list<u64> numbers ← [7, 8]
+    xs.insert(2, numbers)
+    let list<value> boxed ← xs[2] ↦ list<value>
+    print boxed[0] ↦ int
+    let string second ← "§{x}"(x: boxed[1])
+    if second ≡ "8" { print 83 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[80, 80, 81, 7, 79, 82, 7, 83, 3]);
+}
+
+#[test]
+fn list_mutation_optional_unsigned_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn present() → u64 ∪ none {
+    print 84
+    let u64 n ← 17
+    return n
+}
+fn absent() → u64 ∪ none { return null }
+main {
+    mut list<value ∪ none> xs ← []
+    xs.insert(0, present())
+    xs.insert(1, absent())
+    let value fallback ← 0 ↦ value
+    let value first ← xs.get(0) coalesce fallback
+    let string text ← "§{x}"(x: first)
+    if text ≡ "17" { print 85 }
+    let value fallback2 ← 0 ↦ value
+    let value second ← xs.get(1) coalesce fallback2
+    print second ↦ int
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[84, 85, 0, 2]);
+}
+
+#[test]
+fn list_mutation_wide_value_widening_clif() {
+    for value in ["source()", "saved"] {
+        let source = format!(
+            "+++\nlocale = \"en\"\n+++\nfn source() → u128 {{ return 1 }}\nmain {{\n    let u128 saved ← source()\n    mut list<value> xs ← []\n    xs.insert(0, {value})\n    print xs[0] ↦ int\n}}\n"
+        );
+        run_and_assert(&source, &[1]);
+    }
+}
+
+#[test]
+fn list_mutation_optional_value_widening_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn source() → f32 {
+    return 1.5
+}
+fn present() → f32 ∪ none {
+    print 49
+    let f32 x ← 2.5
+    return x
+}
+fn absent() → f32 ∪ none { return null }
+fn integer() → i32 ∪ none {
+    let i32 x ← -17
+    return x
+}
+main {
+    mut list<value ∪ none> xs ← [null]
+    xs.insert(0, source())
+    xs.insert(1, present())
+    xs.insert(2, absent())
+    let f32 ∪ none saved ← present()
+    xs.insert(3, saved)
+    let value ∪ none existing ← 11 ↦ value
+    xs.insert(4, existing)
+    xs.insert(5, integer())
+    let i32 n ← 6
+    xs.insert(6, -n)
+    xs.insert(7, -2.5)
+    do {
+        xs.insert(-1, present())
+    } catch err {
+        print 50
+    }
+    let value zero ← 0 ↦ value
+    let value zero5 ← 0 ↦ value
+    let value zero4 ← 0 ↦ value
+    let value zero3 ← 0 ↦ value
+    let value zero2 ← 0 ↦ value
+    let value nine ← 9 ↦ value
+    let value result ← xs.get(0) coalesce zero
+    if (result ↦ float) ≡ 1.5 { print 47 }
+    let value result2 ← xs.get(1) coalesce zero2
+    if (result2 ↦ float) ≡ 2.5 { print 48 }
+    let value result3 ← xs.get(2) coalesce nine
+    print result3 ↦ int
+    let value result4 ← xs.get(3) coalesce zero3
+    if (result4 ↦ float) ≡ 2.5 { print 51 }
+    let value result5 ← xs.get(4) coalesce zero4
+    print result5 ↦ int
+    let value result6 ← xs.get(5) coalesce zero5
+    print result6 ↦ int
+    let value zero7 ← 0 ↦ value
+    let value zero8 ← 0 ↦ value
+    let value result7 ← xs.get(6) coalesce zero7
+    print result7 ↦ int
+    let value result8 ← xs.get(7) coalesce zero8
+    if (result8 ↦ float) ≡ -2.5 { print 54 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[49, 49, 49, 50, 47, 48, 9, 51, 11, -17, -6, 54, 9]);
+}
+
+#[test]
+fn list_mutation_open_data_unwrap_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn zero() → value {
+    print 60
+    return 0 ↦ value
+}
+main {
+    let value ∪ none existing ← 11 ↦ value
+    let value coalesced ← existing coalesce zero()
+    print coalesced ↦ int
+    mut list<value> xs ← []
+    xs.insert(0, coalesced)
+    print xs[0] ↦ int
+}
+"#;
+    run_and_assert(source, &[11, 11]);
+}
+
+#[test]
+fn list_mutation_collection_value_widening_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn items() → list<int> {
+    print 70
+    return [8, 9]
+}
+main {
+    mut list<value> xs ← []
+    xs.insert(0, items())
+    mut list<int> saved ← [3, 4]
+    xs.insert(1, saved)
+    saved[0] ← 33
+    print saved[0]
+    let list<string> words ← ["test"]
+    xs.insert(2, words)
+    let list<bool> flags ← [true, false]
+    xs.insert(3, flags)
+    do {
+        xs.insert(-1, items())
+    } catch err {
+        print 71
+    }
+    let list<value> first ← xs[0] ↦ list<value>
+    let list<value> second ← xs[1] ↦ list<value>
+    print first[0] ↦ int
+    print first[1] ↦ int
+    print second[0] ↦ int
+    print second[1] ↦ int
+    let list<value> third ← xs[2] ↦ list<value>
+    if (third[0] ↦ string) ≡ "test" { print 72 }
+    let list<value> fourth ← xs[3] ↦ list<value>
+    if fourth[0] ↦ bool { print 73 }
+    if not (fourth[1] ↦ bool) { print 74 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[70, 33, 70, 71, 8, 9, 3, 4, 72, 73, 74, 4]);
+}
+
+#[test]
+fn list_mutation_sized_collection_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+main {
+    mut list<i32> values ← [-12, 2]
+    mut list<value> xs ← []
+    xs.insert(0, values)
+    values[0] ← 10
+    let list<f32> floats ← [1.5, -2.5]
+    xs.insert(1, floats)
+    let list<value> first ← xs[0] ↦ list<value>
+    print first[0] ↦ int
+    print first[1] ↦ int
+    let list<value> second ← xs[1] ↦ list<value>
+    if (second[0] ↦ float) ≡ 1.5 { print 17 }
+    if (second[1] ↦ float) ≡ -2.5 { print 18 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[-12, 2, 17, 18, 2]);
+}
+
+#[test]
+fn list_mutation_wide_collection_value_clif() {
+    let source = r#"+++
+locale = "en"
++++
+fn number() → u128 {
+    print 40
+    return "18446744073709551616" ↦ u128 ⊥ 0
+}
+fn numbers() → list<u128> { return [1, number()] }
+main {
+    mut list<u128> values ← numbers()
+    mut list<value> xs ← []
+    xs.insert(0, values)
+    values[0] ← 9
+    do { xs.insert(-1, numbers()) } catch err { print 41 }
+    let list<value> boxed ← xs[0] ↦ list<value>
+    print boxed[0] ↦ int
+    let string text ← "§{x}"(x: boxed[1])
+    if text ≡ "18446744073709551616" { print 42 }
+    print xs.length()
+}
+"#;
+    run_and_assert(source, &[40, 40, 41, 1, 42, 1]);
+}
+
+#[path = "list_mutation_wide_jit_test.rs"]
+mod wide_test;

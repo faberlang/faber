@@ -40,8 +40,7 @@ const ENTRY_FILE: &str = radix::program::PYTHON_ENTRY_FILE;
 /// The caller supplies a Python-target configuration, discovery layout, and output directory;
 /// `.` selects the layout-owned default. `format` and `linter` pass through shared
 /// postprocessing. The optional locale pack affects diagnostic rendering only. Compilation
-/// diagnostics are printed before inspecting output; on absent output, those same diagnostics
-/// are also returned. A caller that renders the returned batch will therefore print it again.
+/// diagnostics are printed only when output is present; otherwise they are returned to the caller.
 /// An empty sibling list is valid and writes only the entry and ownership record. The returned
 /// path keeps the output root's spelling and may be relative; success proves the writes finished,
 /// not that an interpreter has accepted the source. Sibling paths and names must already have
@@ -66,16 +65,16 @@ pub(crate) fn build_python_program(
 ) -> Result<PathBuf, Vec<Diagnostic>> {
     let result =
         radix::program::emit::compile_package_result(config, input, &faber_emission_seams());
-    crate::postprocess::print_diagnostics(
-        &result.compile_result.diagnostics,
-        diagnostic_mode,
-        locale_pack,
-    );
     // Warning policy can suppress the primary output while leaving sibling files in the
     // envelope. Never publish those siblings unless the primary result is usable too.
     let Some(output) = result.compile_result.output else {
         return Err(result.compile_result.diagnostics);
     };
+    crate::postprocess::print_diagnostics(
+        &result.compile_result.diagnostics,
+        diagnostic_mode,
+        locale_pack,
+    );
     let entry_code = match output {
         radix::module::Output::Python(python) => python.code,
         _ => {

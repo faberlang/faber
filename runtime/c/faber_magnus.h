@@ -215,6 +215,65 @@ static inline faber_magnus faber_magnus_mul(faber_arena *ar, faber_magnus a,
   }
   return faber_magnus_norm(r);
 }
+/* Binary long division over magnitudes, followed by floor-sign correction. */
+static inline void faber_magnus_divrem(faber_arena *ar, faber_magnus a,
+                                      faber_magnus b, faber_magnus *quotient,
+                                      faber_magnus *remainder) {
+  size_t i, j;
+  bool opposite = a.negative != b.negative;
+  if (!b.length)
+    faber_trap("integer division failed");
+  faber_magnus q = faber_magnus_make(ar, false, a.length);
+  faber_magnus r = faber_magnus_make(ar, false, b.length + 1);
+  if (q.length) memset(q.limbs, 0, q.length * sizeof(uint32_t));
+  memset(r.limbs, 0, r.length * sizeof(uint32_t));
+  b.negative = false;
+  for (i = a.length; i; --i) {
+    unsigned bit = 32;
+    while (bit--) {
+      uint32_t carry = (a.limbs[i - 1] >> bit) & 1u;
+      for (j = 0; j < r.length; ++j) {
+        uint32_t next = r.limbs[j] >> 31;
+        r.limbs[j] = (r.limbs[j] << 1) | carry;
+        carry = next;
+      }
+      faber_magnus view = faber_magnus_norm(r);
+      if (faber_magnus_cmp_abs(view, b) >= 0) {
+        uint64_t borrow = 0;
+        for (j = 0; j < r.length; ++j) {
+          uint64_t av = r.limbs[j];
+          uint64_t bv = (j < b.length ? b.limbs[j] : 0) + borrow;
+          r.limbs[j] = (uint32_t)(av - bv);
+          borrow = av < bv;
+        }
+        q.limbs[i - 1] |= (uint32_t)1 << bit;
+      }
+    }
+  }
+  q = faber_magnus_norm(q);
+  r = faber_magnus_norm(r);
+  if (opposite && r.length) {
+    q = faber_magnus_add_abs(ar, q, faber_magnus_from_u64(ar, 1), true);
+    r = faber_magnus_sub_abs(ar, b, r, false);
+  } else {
+    q.negative = opposite && q.length;
+  }
+  r.negative = r.length && (opposite ? !a.negative : a.negative);
+  *quotient = q;
+  *remainder = r;
+}
+static inline faber_magnus faber_magnus_div(faber_arena *ar, faber_magnus a,
+                                            faber_magnus b) {
+  faber_magnus q, r;
+  faber_magnus_divrem(ar, a, b, &q, &r);
+  return q;
+}
+static inline faber_magnus faber_magnus_rem(faber_arena *ar, faber_magnus a,
+                                            faber_magnus b) {
+  faber_magnus q, r;
+  faber_magnus_divrem(ar, a, b, &q, &r);
+  return r;
+}
 static inline faber_magnus faber_magnus_abs(faber_magnus x) {
   x.negative = false;
   return x;

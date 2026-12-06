@@ -680,7 +680,7 @@ impl TypeChecker<'_> {
         if self.ordo_def(rhs_ty) != Some(ordo) {
             return None;
         }
-        let facts = self.ordo_members.get(&ordo)?;
+        let facts = self.variants.ordo_members.get(&ordo)?;
         let mut next = 0i64;
         let mut rows = Vec::with_capacity(facts.len());
         for fact in facts {
@@ -692,7 +692,8 @@ impl TypeChecker<'_> {
             next = value.wrapping_add(1);
             rows.push((fact.variant, value));
         }
-        self.tensor_edge_policies
+        self.tensor_policy
+            .tensor_edge_policies
             .ordo_order
             .comparisons
             .insert(lhs.id, rows);

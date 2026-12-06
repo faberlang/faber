@@ -6,7 +6,7 @@
 //! ambient setting pointing somewhere else: provider imports resolve only when the
 //! override reaches the package config.
 
-#![cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
+#![cfg(all(feature = "run", feature = "kir"))]
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -62,15 +62,36 @@ fn kir_config_override_resolves_providers_instead_of_the_ambient_home() {
         Some(faber_cli::package::absolutize_path(&home).as_path()),
         "the KIR config must carry the override, not leave the ambient home to decide"
     );
-    let documents =
-        faber_cli::package::device_kernels::emit_documents(&config, &entry, "cranelift")
-            .expect("the override home must resolve the provider import");
-    assert!(
-        documents
+    for profile in ["metal", "cranelift"] {
+        let documents = faber_cli::package::kir_document::emit_documents(&config, &entry, profile)
+            .unwrap_or_else(|diagnostics| panic!("{profile}: {diagnostics:?}"));
+        let body = documents
             .strip_prefix("+++ toml\n\n+++ sexp kir\n")
-            .is_some_and(|section| !section.is_empty()),
-        "the emitted document must carry the lowered programs"
-    );
+            .and_then(|body| body.strip_suffix('\n'))
+            .expect("the emitted document must have an IR-only header and a final newline");
+        let programs =
+            radix_kir::program_codec::decode_programs(body).expect("decode KIR collection");
+        let expected = radix_kir::Target::builtin(&radix_kir::target::TargetId::new(profile))
+            .expect("a built-in profile");
+        assert!(programs.iter().all(|(_, target)| target == &expected));
+        assert!(
+            programs
+                .iter()
+                .any(|(program, _)| !program.stages.is_empty())
+        );
+        assert_eq!(
+            radix_kir::program_codec::encode_programs(&programs).unwrap(),
+            body
+        );
+        let bundled =
+            super::emitter_plugin::bundle(&[(super::emitter_plugin::Tier::Kir, documents.clone())])
+                .expect("the plugin bundler must accept the builtin document");
+        assert_eq!(
+            bundled.split_once("+++ sexp kir\n").map(|(_, body)| body),
+            documents.split_once("+++ sexp kir\n").map(|(_, body)| body),
+            "plugin preparation must preserve the canonical program collection"
+        );
+    }
 
     // Control: without the override the ambient home is the only source, and it
     // has no provider checkout, so the same consumer must refuse. The success
@@ -81,8 +102,25 @@ fn kir_config_override_resolves_providers_instead_of_the_ambient_home() {
         "no override must leave the config slot unset"
     );
     assert!(
-        faber_cli::package::device_kernels::emit_documents(&config, &entry, "cranelift").is_err(),
+        faber_cli::package::kir_document::emit_documents(&config, &entry, "cranelift").is_err(),
         "an unset config slot must fall back to the provider-less ambient home"
+    );
+}
+
+#[test]
+fn kir_documents_refuse_an_unknown_target_profile() {
+    let diagnostics = faber_cli::package::kir_document::emit_documents(
+        &radix::module::Config::default(),
+        Path::new("unused.fab"),
+        "no-such-profile",
+    )
+    .expect_err("an unknown profile must be refused before reading the source");
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("one refusal: {diagnostics:?}");
+    };
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(radix::module::diagnostics::DiagnosticId::DeviceUnsupported)
     );
 }
 

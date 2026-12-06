@@ -93,6 +93,7 @@ fn range_source(id: u32, start: u64, end: u64) -> HirExpression {
                 HirExpressionKind::Literal(HirLiteral::Int(end)),
             )),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: false,
         },
@@ -362,7 +363,7 @@ fn shaped_prelude_rejects_forward_and_self_references() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let cached = checker.types.primitive(Primitive::Int);
-    checker.consts.insert(BINDER, cached);
+    checker.const_values.consts.insert(BINDER, cached);
     let mut prelude = vec![
         prelude_local(20, MID, path(21, BINDER)),
         prelude_local(22, BINDER, path(23, MID)),
@@ -381,7 +382,7 @@ fn shaped_prelude_rejects_forward_and_self_references() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let cached = checker.types.primitive(Primitive::Int);
-    checker.consts.insert(BINDER, cached);
+    checker.const_values.consts.insert(BINDER, cached);
     let mut prelude = vec![prelude_local(20, BINDER, path(21, BINDER))];
     run_shaped(
         &mut checker,
@@ -525,12 +526,12 @@ fn range_prelude_seeds_source_facts_on_the_raw_binder_only() {
         span(),
     );
     assert!(
-        checker.range_flow.get(RAW).is_some(),
+        checker.flow.range_flow.get(RAW).is_some(),
         "raw binder carries the range facts"
     );
     assert_ne!(
-        checker.range_flow.get(RAW),
-        checker.range_flow.get(BINDER),
+        checker.flow.range_flow.get(RAW),
+        checker.flow.range_flow.get(BINDER),
         "the authored binder's facts come from its own initializer, not the source walk"
     );
     checker.release_range_binders([RAW, BINDER]);
@@ -546,11 +547,11 @@ fn range_prelude_seeds_source_facts_on_the_raw_binder_only() {
     checker.insert_binding_with_scalar(BINDER, integer, false, false);
     checker.check_expr_allowing_direct_intervallum_step(&mut source);
     checker.seed_range_loop_binder(BINDER, NAME, &source);
-    assert!(checker.range_flow.get(BINDER).is_some());
+    assert!(checker.flow.range_flow.get(BINDER).is_some());
     checker.release_range_binders([BINDER]);
     checker.pop_scope();
     assert!(
-        checker.range_flow.get(BINDER).is_none(),
+        checker.flow.range_flow.get(BINDER).is_none(),
         "release clears the binder"
     );
 }
@@ -686,7 +687,7 @@ fn reduction_prelude_range_rejects_cached_forward_and_self_references() {
         let resolver = Resolver::new();
         let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
         let cached = checker.types.primitive(Primitive::Int);
-        checker.consts.insert(BINDER, cached);
+        checker.const_values.consts.insert(BINDER, cached);
         let mut prelude = if is_self {
             vec![prelude_local(20, BINDER, path(21, BINDER))]
         } else {
@@ -1070,6 +1071,7 @@ fn carried_dispatch_runs_the_shared_lockstep_length_proof() {
                 start: Box::new(int(id + 1, 0)),
                 end: Box::new(path(id + 2, end)),
                 step: None,
+                step_fact: radix_hir::HirRangeStepFact::Absent,
                 kind: HirRangeKind::Exclusive,
                 implied_start: false,
             },

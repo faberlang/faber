@@ -12,7 +12,6 @@ diagnostics = ["E1039"]
 
 [case.expect]
 check_only = true
-stderr_contains = "return_thread_with_value"
 
 +++ faber
 

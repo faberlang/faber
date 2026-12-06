@@ -2851,6 +2851,8 @@ pub struct ReadExpr {
     pub symbol: Symbol,
     /// `lineam` marker for line-oriented input.
     pub is_line: bool,
+    /// Trivia between the input head and its optional line marker.
+    pub line_leading_trivia: Vec<Trivia>,
 
     /// Source byte span covering this construct.
     pub span: Span,

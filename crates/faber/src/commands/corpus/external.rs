@@ -840,7 +840,9 @@ fn select_emit_route(case: &Case, target: &str, mode: &str, recipe: &SuiteTarget
         || api_target.is_some_and(|api_target| {
             matches!(
                 api_target,
-                radix::module::Target::HirC | radix::module::Target::HirTypeScript
+                radix::module::Target::HirC
+                    | radix::module::Target::HirGo
+                    | radix::module::Target::HirTypeScript
             ) && faber_cli::package::use_package_compiler_for_build(api_target, &case.input, false)
         }))
         && matches!(mode, "external" | "build");
@@ -1102,7 +1104,7 @@ fn stage_and_build(
         ctx.source,
         &emitted.artifact,
     );
-    let emitted_code = if target == "go" && !emitted.code.contains("func main()") {
+    let mut emitted_code = if target == "go" && !emitted.code.contains("func main()") {
         // Go links no runnable artifact from a package without `main`, and
         // corpus sources are frequently library-shaped; give Go an empty one
         // so the recipe build still produces something to run.
@@ -1130,7 +1132,7 @@ fn stage_and_build(
                 return true;
             }
         };
-        if let Err(error) = super::sibling::stage_python_modules(
+        match super::sibling::stage_python_modules(
             library_home,
             faber,
             &case.input,
@@ -1140,8 +1142,11 @@ fn stage_and_build(
             case.setup_timeout(),
             false,
         ) {
-            *row = result(case, target, "fail", "setup", Some(error), None, started);
-            return true;
+            Ok(code) => emitted_code = code,
+            Err(error) => {
+                *row = result(case, target, "fail", "setup", Some(error), None, started);
+                return true;
+            }
         }
     }
     let emitted_bytes = match &emitted.object_bytes {
@@ -1483,15 +1488,17 @@ fn compile_api_emit(
     {
         return faber_cli::package::compile_clif_package_input(&case.input);
     }
-    radix::services::compile_cli_input_with_locale_pack(
-        &[case.input.display().to_string()],
+    let input = [case.input.display().to_string()];
+    let result = radix::services::compile_cli_input_with_locale_pack(
+        &input,
         false,
         api_target,
         None,
         radix::module::codegen::OutputMode::Application,
         None,
         Some(locale_base),
-    )
+    );
+    retry_corpus_package_analysis(&input, api_target, locale_base, None, result)
 }
 
 /// Compile one case in process with a fixed host worker count baked in.
@@ -1501,8 +1508,9 @@ fn compile_api_emit_with_host_workers(
     locale_base: &radix::module::driver::Config,
     workers: radix::module::driver::HostWorkerCount,
 ) -> radix::CompileResult {
-    radix::services::compile_cli_input_with_host_workers(
-        &[case.input.display().to_string()],
+    let input = [case.input.display().to_string()];
+    let result = radix::services::compile_cli_input_with_host_workers(
+        &input,
         false,
         api_target,
         None,
@@ -1510,6 +1518,28 @@ fn compile_api_emit_with_host_workers(
         None,
         Some(locale_base),
         workers,
+    );
+    retry_corpus_package_analysis(&input, api_target, locale_base, Some(workers), result)
+}
+
+fn retry_corpus_package_analysis(
+    input: &[String],
+    target: radix::module::Target,
+    locale_base: &radix::module::driver::Config,
+    host_worker_count: Option<radix::module::driver::HostWorkerCount>,
+    result: radix::CompileResult,
+) -> radix::CompileResult {
+    crate::commands::emit::retry_single_file_via_package_analysis_with_base(
+        crate::commands::emit::PackageAnalysisRetry {
+            input,
+            target,
+            output_mode: radix::module::codegen::OutputMode::Application,
+            module_name: None,
+            host_worker_count,
+        },
+        None,
+        result,
+        Some(locale_base),
     )
 }
 

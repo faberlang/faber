@@ -488,7 +488,10 @@ The leftover class is correct, not missed:
 Aligned collections use the lockstep walk
 `for from a with b let x with y` (`corpus/reference/keyword/itera/lockstep-n2.fab`,
 `lockstep-n3.fab`; equal lengths are required, and a mismatch is refused) for
-parallel-list comparisons. Flag a hand-indexed zip over two lists whose lengths are equal by contract.
+parallel-list comparisons. Range-only locksteps also require equal lengths: known
+mismatches are refused, and MIR and Rust check dynamic lengths before the body,
+after evaluating each axis and validating its written step. Flag a hand-indexed
+zip over two lists whose lengths are equal by contract.
 
 A record or class field walk names the field with one `at` binding:
 `for from obj at [name] let value` (`corpus/reference/keyword/itera/campi-record.fab`).

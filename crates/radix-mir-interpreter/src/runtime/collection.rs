@@ -232,7 +232,12 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     };
                     let step = window_step(index, span)?;
                     return Ok(Value::Bytes(
-                        bytes[start..end].iter().step_by(step).copied().collect(),
+                        bytes[start..end]
+                            .iter()
+                            .step_by(step)
+                            .copied()
+                            .collect::<Vec<_>>()
+                            .into(),
                     ));
                 }
                 let idx = index.as_index(span)?;
@@ -357,7 +362,12 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     };
                     let step = window_step(index, span)?;
                     return Ok(Value::Bytes(
-                        bytes[start..end].iter().step_by(step).copied().collect(),
+                        bytes[start..end]
+                            .iter()
+                            .step_by(step)
+                            .copied()
+                            .collect::<Vec<_>>()
+                            .into(),
                     ));
                 }
                 let idx = index.as_index(span)?;

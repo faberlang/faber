@@ -27,6 +27,7 @@ fn module_with_unbounded_loop() -> HirModule {
             start: Box::new(start),
             end: Box::new(end),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             implied_start: true,
             kind: HirRangeKind::Exclusive,
         },
@@ -70,14 +71,16 @@ fn module_with_unbounded_loop() -> HirModule {
 }
 
 #[test]
-fn gate_admits_fhir_faber_rust_c_python_and_mir_targets() {
+fn gate_admits_fhir_faber_rust_c_python_typescript_and_mir_targets() {
     let hir = module_with_unbounded_loop();
     for target in [
         Target::HirFhir,
         Target::HirFaber,
         Target::HirRust,
         Target::HirC,
+        Target::HirGo,
         Target::HirPython,
+        Target::HirTypeScript,
         Target::MirClif,
         Target::MirWasm,
     ] {
@@ -91,7 +94,7 @@ fn gate_admits_fhir_faber_rust_c_python_and_mir_targets() {
 #[test]
 fn gate_refuses_secondary_source_emitters() {
     let hir = module_with_unbounded_loop();
-    for target in [Target::HirTypeScript, Target::HirGo, Target::HirSwift] {
+    for target in [Target::HirSwift] {
         let err = reject_unbounded_range_loop(&hir, target)
             .expect_err("secondary source emitter must refuse unbounded range loop by name");
         assert!(

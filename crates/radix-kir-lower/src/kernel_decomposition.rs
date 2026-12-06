@@ -139,19 +139,31 @@ impl KernelSubchain {
 
 /// Ordered subchain plan for one source function; empty when no statements survive grouping.
 ///
-/// It stores statement indices into the source or an owned static-expansion snapshot.
-/// Reconstruct using the same original source and compatible type table.
+/// It stores statement indices into the source or an owned emission snapshot.
+/// Reconstruct using the same original source and compatible type table. A resident-view
+/// snapshot interprets one source parameter with logical view axes; use
+/// [`Self::resident_view_source`] to bind that input to the original physical buffer.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct KernelDecomposition {
     /// Groups in derived order; each dependency in `consumes` refers to an earlier position. An
     /// empty vector is not a refusal: empty bodies and bodies containing only skipped dead
     /// recipes can produce it. The constructor decides how to materialize such a body.
     pub subchains: Vec<KernelSubchain>,
-    // Static range expansion owns the statement snapshot indexed by the subchains.
+    // Range expansion or resident-view substitution owns the indexed emission snapshot.
     expanded_source: Option<Box<MirFunction>>,
+    resident_view_source: Option<MirLocalId>,
 }
 
 impl Eq for KernelDecomposition {}
+
+impl KernelDecomposition {
+    /// Original parameter supplying the physical storage for a logical resident-view input.
+    /// Its original type and shape remain the caller-facing buffer contract.
+    #[must_use]
+    pub fn resident_view_source(&self) -> Option<MirLocalId> {
+        self.resident_view_source
+    }
+}
 
 /// Whether a multi-block body contains any recipe operation requiring static expansion.
 ///
@@ -269,6 +281,179 @@ pub fn decompose_kernel_function_with_options(
     resident_transposes: bool,
 ) -> Result<KernelDecomposition, PlanMappingError> {
     decompose_kernel_function_split(function, validation, limit, resident_transposes, false)
+}
+
+// Construct a private emission snapshot for a single, straight-line elementwise
+// view consumer. The original function and its caller-facing parameter type are
+// never modified. A source with any other reader needs separate logical inputs.
+fn elementwise_resident_view_snapshot(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+) -> Option<(MirFunction, MirLocalId)> {
+    use radix_mir::{MirIntrinsic, read_analysis::statement_read_slots};
+    let views = radix_mir::resident_view::static_resident_views(function, validation);
+    let [view] = views.as_slice() else {
+        return None;
+    };
+    let block = function.blocks.first()?;
+    if function.blocks.len() != 1 {
+        return None;
+    }
+    let source = function
+        .params
+        .iter()
+        .find(|param| param.local == view.source)?;
+    if source.mode != MirParamMode::Owned
+        || function
+            .params
+            .iter()
+            .any(|param| param.mode == MirParamMode::MutRef)
+    {
+        return None;
+    }
+    let source_slot = MirPlaceBase::Local(view.source);
+    if block
+        .statements
+        .iter()
+        .flat_map(statement_read_slots)
+        .filter(|slot| *slot == source_slot)
+        .count()
+        != 1
+        || radix_mir::read_analysis::terminator_read_slots(&block.terminator.kind)
+            .contains(&source_slot)
+    {
+        return None;
+    }
+    let source_layout = validation.layouts.layout_for_type(source.ty).ok()?;
+    let radix_mir::MirLayoutKind::DeviceView(source_layout) = source_layout.kind else {
+        return None;
+    };
+    radix_mir::abi::require_kernel_device_view(source_layout, validation, true).ok()?;
+    let reshape_at = block.statements.iter().position(|statement| {
+        matches!(&statement.kind,
+        MirStatementKind::RuntimeCall { .. } if view.is_view_statement(statement))
+    })?;
+    let MirStatementKind::RuntimeCall { call: reshape, .. } = &block.statements[reshape_at].kind
+    else {
+        return None;
+    };
+    let [_, MirOperand::Temp(shape)] = reshape.args.as_slice() else {
+        return None;
+    };
+    let shape_at = block.statements.iter().position(|statement| matches!(&statement.kind,
+        MirStatementKind::Construct { destination, .. } if destination.base == MirPlaceBase::Temp(*shape)))?;
+    let view_ty = reshape.return_ty;
+    let result_layout = validation.layouts.layout_for_type(view_ty).ok()?;
+    let radix_mir::MirLayoutKind::DeviceView(result_layout) = result_layout.kind else {
+        return None;
+    };
+    radix_mir::abi::require_kernel_device_view(result_layout, validation, true).ok()?;
+    // Equal semantic cells do not imply equal physical carriers under explicit layouts.
+    if source_layout.element != result_layout.element {
+        return None;
+    }
+    let forward_at = view.local.and_then(|_| {
+        block.statements.iter().position(|statement| {
+            matches!(statement.kind, MirStatementKind::Assign { .. })
+                && view.is_view_statement(statement)
+        })
+    });
+    if view.local.is_some() && forward_at.is_none_or(|at| at <= reshape_at) {
+        return None;
+    }
+    let consumer_at = block.statements.iter().position(|statement| {
+        statement_read_slots(statement).contains(&view.view_slot())
+            && !view.is_view_statement(statement)
+    })?;
+    if consumer_at <= forward_at.unwrap_or(reshape_at) {
+        return None;
+    }
+    let MirStatementKind::RuntimeCall { call: consumer, .. } = &block.statements[consumer_at].kind
+    else {
+        return None;
+    };
+    // Carry only read-only, pointwise consumers. Fills mutate their receiver;
+    // shifts and expansions interpret its coordinates rather than its flat lanes.
+    let pointwise = |intrinsic: &MirIntrinsic| match intrinsic {
+        MirIntrinsic::Collection(op) => {
+            is_elementwise_collection_op(*op)
+                && !matches!(
+                    op,
+                    radix_mir::MirCollectionOp::TensorFill
+                        | radix_mir::MirCollectionOp::TensorShift
+                        | radix_mir::MirCollectionOp::TensorExpand
+                )
+        }
+        MirIntrinsic::TensorLift(op) => matches!(
+            op,
+            radix_mir::MirLiftOp::Add
+                | radix_mir::MirLiftOp::Sub
+                | radix_mir::MirLiftOp::Mul
+                | radix_mir::MirLiftOp::Div
+                | radix_mir::MirLiftOp::TrueDiv
+                | radix_mir::MirLiftOp::Mod
+                | radix_mir::MirLiftOp::Max
+                | radix_mir::MirLiftOp::Min
+                | radix_mir::MirLiftOp::Lt
+                | radix_mir::MirLiftOp::Gt
+                | radix_mir::MirLiftOp::LtEq
+                | radix_mir::MirLiftOp::GtEq
+                | radix_mir::MirLiftOp::Eq
+                | radix_mir::MirLiftOp::NotEq
+                | radix_mir::MirLiftOp::And
+                | radix_mir::MirLiftOp::Or
+                | radix_mir::MirLiftOp::Not
+                | radix_mir::MirLiftOp::Select
+                | radix_mir::MirLiftOp::Neg
+        ),
+        _ => false,
+    };
+    if !pointwise(&consumer.intrinsic)
+        || block
+            .statements
+            .iter()
+            .enumerate()
+            .any(|(index, statement)| {
+                index != reshape_at
+                    && matches!(&statement.kind,
+            MirStatementKind::RuntimeCall { call, .. } if !pointwise(&call.intrinsic))
+            })
+    {
+        return None;
+    }
+    let mut snapshot = function.clone();
+    snapshot
+        .params
+        .iter_mut()
+        .find(|param| param.local == view.source)?
+        .ty = view_ty;
+    snapshot
+        .locals
+        .iter_mut()
+        .find(|local| local.id == view.source)?
+        .ty = view_ty;
+    for statement in &mut snapshot.blocks[0].statements {
+        if view.is_view_statement(statement) {
+            continue;
+        }
+        if let MirStatementKind::RuntimeCall { call, .. } = &mut statement.kind {
+            for arg in &mut call.args {
+                if view.is_view_operand(arg) {
+                    *arg = MirOperand::Place(MirPlace::local(view.source));
+                }
+            }
+        }
+    }
+    snapshot.blocks[0].statements = snapshot.blocks[0]
+        .statements
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            *index != shape_at && *index != reshape_at && Some(*index) != forward_at
+        })
+        .map(|(_, statement)| statement.clone())
+        .collect();
+    Some((snapshot, view.source))
 }
 
 /// Whether `op` is a recipe whose launch a consumer may own as a bare operation: a matrix product,
@@ -401,6 +586,19 @@ pub fn decompose_kernel_function_split(
         }
         let (defined, _) = statement_temp_sets(statement);
         current_temp_defs.extend(defined);
+    }
+
+    if let Some((snapshot, source)) = elementwise_resident_view_snapshot(function, validation) {
+        let mut decomposition = decompose_kernel_function_split(
+            &snapshot,
+            validation,
+            limit,
+            resident_transposes,
+            split_recipes,
+        )?;
+        decomposition.expanded_source = Some(Box::new(snapshot));
+        decomposition.resident_view_source = Some(source);
+        return Ok(decomposition);
     }
 
     // Expansion must precede lineage analysis: different static iterations need distinct local
@@ -808,10 +1006,7 @@ pub fn decompose_kernel_function_split(
                     index += 1;
                     continue;
                 }
-                return Err(PlanMappingError::mapping(format!(
-                    "collection op {op:?} has no kernel plan \
-                     (no recipe and not an elementwise transform)"
-                )));
+                return Err(crate::device_program_plans::unplanned_collection_op(op));
             }
         } else if is_return_assembly(statement) {
             // The returned tuple assembly folds into the open slice
@@ -1166,6 +1361,7 @@ pub fn decompose_kernel_function_split(
     Ok(KernelDecomposition {
         subchains,
         expanded_source: None,
+        resident_view_source: None,
     })
 }
 

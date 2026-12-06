@@ -40,20 +40,24 @@ fn get<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
 }
 
 /// The unit's named top-level keys, in declaration order.
-const UNIT_KEYS: [&str; 27] = [
+const UNIT_KEYS: [&str; 31] = [
     "schema_version",
     "shape_hash",
     "source_identity",
+    "portable_policy",
     "hir",
     "presentation",
     "cli_program",
     "types",
+    "authored_wide_int",
     "resolved_generic_calls",
+    "conversion_policy_verdicts",
     "radix_lanes",
     "interner",
     "resolver",
     "libraries",
     "function_facts",
+    "callable_discipline",
     "resolved_uses",
     "analysis_stamp",
     "gpu_builtins",
@@ -88,6 +92,35 @@ fn parse(bytes: &[u8]) -> Value {
 }
 
 // ── Round-trip proofs mirroring the postcard proofs in artifact_test.rs ──
+
+#[test]
+fn wide_integer_provenance_survives_fhir_codecs() {
+    use radix_types::{NumericWidth, Primitive, TypeTable};
+    let mut types = TypeTable::new();
+    types.inferred_int(NumericWidth::SignedBits(256));
+    let mut artifact = stub_artifact();
+    for authored in [false, true] {
+        if authored {
+            types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(256));
+        }
+        artifact.types = types.snapshot();
+        let expected = types.first_authored_over_128_int();
+        let decoded = crate::decode(&crate::encode(&artifact).unwrap()).unwrap();
+        assert_eq!(
+            TypeTable::from_snapshot(decoded.types)
+                .unwrap()
+                .first_authored_over_128_int(),
+            expected
+        );
+        let decoded = decode_msgpack(&encode_msgpack(&artifact).unwrap()).unwrap();
+        assert_eq!(
+            TypeTable::from_snapshot(decoded.types)
+                .unwrap()
+                .first_authored_over_128_int(),
+            expected
+        );
+    }
+}
 
 #[test]
 fn stub_artifact_round_trips_through_msgpack() {

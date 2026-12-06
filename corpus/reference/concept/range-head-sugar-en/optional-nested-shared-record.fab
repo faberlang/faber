@@ -1,0 +1,95 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr"]
+canonical = false
+summary = "Optional record fields retain shared mutable payload identity."
+syntax = "<class> ∪ none"
+related = ["reduce", "first"]
+
++++ faber
+class Inner { mut int value }
+class Outer { let Inner ∪ none item }
+class MutableOuter { mut Inner ∪ none item }
+class Totals { mut int ∪ none best }
+
+fn cloned(copy Outer value) → Outer {
+    return value
+}
+
+fn wrap(Inner value) → Outer ∪ none {
+    return Outer { item = value }
+}
+
+main {
+    mut Inner original ← Inner { value = 1 }
+    let Outer ∪ none held ← wrap(original)
+    let Outer ∪ none same ← wrap(original)
+    print held ≡ same
+    let Outer fallback ← Outer { item = null }
+    let Outer outer ← held coalesce fallback
+    mut Inner alternative ← Inner { value = 0 }
+    let Inner alias ← outer.item coalesce alternative
+    original.value ← original.value + 6
+    print alias.value
+    let Outer duplicate ← copy outer
+    let Outer ∪ none duplicate_opt ← copy held
+    let Outer ∪ none absent ← null
+    let Outer ∪ none copied_absent ← copy absent
+    print copied_absent is none
+    let Outer cloned_outer ← cloned(copy outer)
+    original.value ← 8
+    let Inner duplicate_inner ← duplicate.item coalesce alternative
+    let Inner cloned_inner ← cloned_outer.item coalesce alternative
+    print duplicate_inner.value
+    print cloned_inner.value
+    print duplicate_opt is none
+    mut MutableOuter ∪ none mutable_held ← MutableOuter { item = original }
+    mut MutableOuter mutable_fallback ← MutableOuter { item = null }
+    mut MutableOuter mutable_outer ← mutable_held coalesce mutable_fallback
+    let MutableOuter snapshot_outer ← copy mutable_outer
+    original.value ← 9
+    let Inner snapshot_inner ← snapshot_outer.item coalesce alternative
+    print snapshot_inner.value
+    let Inner read_back ← mutable_outer.item coalesce alternative
+    print read_back.value
+    mutable_outer.item ← null
+    print mutable_outer.item is none
+    print outer.item is none
+    mutable_outer.item ← original
+    original.value ← 10
+    let Inner stored_alias ← mutable_outer.item coalesce alternative
+    assert stored_alias.value ≡ 10
+    let Inner chained_alias ← mutable_held?.item coalesce alternative
+    assert chained_alias.value ≡ 10
+    let MutableOuter rebuilt ← MutableOuter {} from mutable_outer
+    original.value ↑
+    let Inner rebuilt_item ← rebuilt.item coalesce alternative
+    assert rebuilt_item.value ≡ 10
+    mutable_outer.item ← copy original
+    original.value ↑
+    let Inner stored_copy ← mutable_outer.item coalesce alternative
+    assert stored_copy.value ≡ 11
+    mut Totals totals ← Totals { best = null }
+    let Totals ∪ none present ← totals
+    totals.best ← reduce via max exclusive 3
+    print totals.best
+    print present is none
+}
+
++++ text stdout
+true
+7
+true
+7
+7
+false
+8
+9
+true
+false
+2
+false

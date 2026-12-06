@@ -1007,6 +1007,8 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::TensorLdexp => "tensor_ldexp",
         MirCollectionOp::Fma => "fma",
         MirCollectionOp::TensorFma => "tensor_fma",
+        MirCollectionOp::Argsort => "argsort",
+        MirCollectionOp::TopK => "topk",
     }
 }
 

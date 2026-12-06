@@ -68,5 +68,9 @@ fn big_integer_key_round_trips_and_bytes_remain_unhashable() {
     let key = value.to_key(Span::default()).unwrap();
     assert_eq!(key, MapKey::BigInt(integer));
     assert_eq!(key.to_value(), value);
-    assert!(Value::Bytes(vec![1]).to_key(Span::default()).is_err());
+    assert!(
+        Value::Bytes(vec![1].into())
+            .to_key(Span::default())
+            .is_err()
+    );
 }

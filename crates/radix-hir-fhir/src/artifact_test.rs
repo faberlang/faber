@@ -179,7 +179,7 @@ fn block_discipline_round_trips_through_fhir() {
         ));
         let bytes = crate::encode(&artifact).expect("encode");
         let decoded = crate::decode(&bytes).expect("decode");
-        assert_eq!(decoded.schema_version, 136);
+        assert_eq!(decoded.schema_version, SCHEMA_VERSION);
         assert_eq!(decoded.hir, artifact.hir);
         let bytes = crate::msgpack::encode_msgpack(&artifact).expect("msgpack encode");
         let decoded = crate::msgpack::decode_msgpack(&bytes).expect("msgpack decode");
@@ -1359,24 +1359,35 @@ fn capability_provenance_round_trips_through_postcard() {
         ReturnedBorrowWire,
     };
 
-    let mut original = stub_artifact();
-    original.capability_provenance = FunctionProvenanceTableWire {
-        functions: vec![FunctionProvenanceWire {
-            function: DefId(0),
-            returned_borrow: ReturnedBorrowWire::Parameter(DefId(0)),
-            required_regions: vec![RegionRelationshipWire {
-                from: DefId(0),
-                to: DefId(0),
+    for returned_borrow in [
+        ReturnedBorrowWire::Parameter(DefId(0)),
+        ReturnedBorrowWire::Parameters(vec![DefId(0), DefId(1)]),
+        ReturnedBorrowWire::Receiver(DefId(0)),
+        ReturnedBorrowWire::ReceiverAndParameters {
+            receiver: DefId(0),
+            parameters: vec![DefId(1)],
+        },
+    ] {
+        let mut original = stub_artifact();
+        original.capability_provenance = FunctionProvenanceTableWire {
+            functions: vec![FunctionProvenanceWire {
+                function: DefId(0),
+                returned_borrow,
+                required_regions: vec![RegionRelationshipWire {
+                    from: DefId(0),
+                    to: DefId(0),
+                }],
+                last_uses: vec![LastUseWire {
+                    borrower: DefId(0),
+                    site: radix_hir::HirId(0),
+                }],
             }],
-            last_uses: vec![LastUseWire {
-                borrower: DefId(0),
-                site: radix_hir::HirId(0),
-            }],
-        }],
-    };
-    let bytes = postcard::to_allocvec(&original).expect("serialize provenance-carrying artifact");
-    let deserialized: HirArtifact = postcard::from_bytes(&bytes).expect("deserialize");
-    assert_eq!(original, deserialized);
+        };
+        let bytes =
+            postcard::to_allocvec(&original).expect("serialize provenance-carrying artifact");
+        let deserialized: HirArtifact = postcard::from_bytes(&bytes).expect("deserialize");
+        assert_eq!(original, deserialized);
+    }
 }
 
 #[test]

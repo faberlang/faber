@@ -84,7 +84,7 @@ pub enum Target {
     /// Formatting and locale conversion use this path rather than executing the program.
     HirFaber,
 
-    /// Portable analyzed-HIR artifact (`fhir`), encoded as postcard binary by the emit workflow.
+    /// Target-neutral HIR analysis and the `fhir` package artifact route.
     /// Ordinary module codegen refuses it because serialization has a separate assembly boundary.
     HirFhir,
 
@@ -112,6 +112,9 @@ pub enum Target {
     /// WGSL compute-shader source from lowered MIR (`wgsl-text`), subject to kernel admission.
     MirWgsl,
 
+    /// StableHLO MLIR text from AIR.
+    AirStableHlo,
+
     /// Racket source from lowered MIR (`sexp`), used as a validation target for a supported subset.
     MirSexp,
 
@@ -134,8 +137,11 @@ pub enum Target {
 pub enum IntWidthAdmission {
     /// Admits all static widths (`1..=65535`), both non-native and wide.
     All,
-    /// Admits non-native (`< 64`) and wide up to 128 bits (`<= 128`); refuses `> 128`.
-    UpTo128,
+    /// Admits non-native and authored integers through 128 bits, and inferred
+    /// wider intermediates subject to Rust's use-site precision checks.
+    UpTo128AndInferredWide,
+    /// Admits non-native and native widths through 64 bits; refuses wider widths.
+    PackedAndNative,
     /// Admits native (`8/16/32/64`) and wide (`65..=65535`); refuses non-native (`< 64`).
     NativeAndWide,
     /// Admits native widths plus inferred wide arithmetic intermediates.
@@ -210,6 +216,7 @@ impl Target {
             Target::MirAmd => "amd",
             Target::MirMetal => "metal-text",
             Target::MirWgsl => "wgsl-text",
+            Target::AirStableHlo => "stablehlo",
             Target::MirSexp => "sexp",
             Target::MirBasic => "basic",
             Target::MirEvm => "evm",
@@ -257,6 +264,12 @@ impl Target {
         )
     }
 
+    /// Whether optional range extrema can land their exact payload at an integer store.
+    #[must_use]
+    pub const fn supports_optional_range_extremum_store(self) -> bool {
+        matches!(self, Self::MirClif | Self::HirRust)
+    }
+
     /// Whether this target executes a reduction binder-conversion prelude, or owns
     /// its refusal in its own emitter.
     ///
@@ -269,6 +282,34 @@ impl Target {
             self,
             Self::HirRust | Self::HirGo | Self::HirC | Self::HirFortran | Self::HirPascal
         )
+    }
+
+    /// Whether this target lowers scalar written-range lockstep reductions.
+    #[must_use]
+    pub const fn supports_swift_range_reduction_lockstep(self) -> bool {
+        matches!(self, Self::HirSwift)
+    }
+
+    /// Whether carried aligned range emitters check dynamic lengths before walking.
+    #[must_use]
+    pub const fn guards_carried_range_lockstep(self) -> bool {
+        matches!(
+            self,
+            Self::HirRust | Self::HirTypeScript | Self::HirGo | Self::HirSwift
+        )
+    }
+
+    /// Whether range lockstep walks stop at the shortest source.
+    #[must_use]
+    pub const fn zips_range_lockstep(self) -> bool {
+        matches!(self, Self::HirFortran)
+    }
+
+    /// Whether literal range lockstep admits a zero-length implied axis even
+    /// when another literal axis has a different length.
+    #[must_use]
+    pub const fn admits_empty_implied_literal_lockstep(self) -> bool {
+        matches!(self, Self::HirPascal)
     }
 
     /// Whether this target belongs to the source-language set allowed in native imports.
@@ -364,6 +405,7 @@ impl Target {
             Target::MirMetal => &["metal", "metal-text"],
             Target::MirAmd => &["amd"],
             Target::MirWgsl => &["wgsl", "wgsl-text"],
+            Target::AirStableHlo => &["stablehlo", "tpu", "xla"],
             Target::MirSexp => &["sexp", "racket", "lisp", "rkt"],
             Target::MirBasic => &["basic", "bas"],
             Target::MirEvm => &["evm"],
@@ -398,6 +440,7 @@ impl Target {
         Target::MirAmd,
         Target::MirMetal,
         Target::MirWgsl,
+        Target::AirStableHlo,
         Target::MirSexp,
         Target::MirBasic,
         Target::MirEvm,
@@ -510,6 +553,37 @@ impl Target {
         self.is_faber_execution_target() || matches!(self, Self::HirFhir)
     }
 
+    /// Whether range locksteps use the Python preflight and fold emitter.
+    #[must_use]
+    pub const fn supports_python_range_lockstep(self) -> bool {
+        matches!(self, Self::HirPython)
+    }
+
+    /// Whether inferred wide integers retain their full type in target analysis.
+    #[must_use]
+    pub const fn preserves_inferred_wide_int(self) -> bool {
+        matches!(self, Self::HirPython)
+    }
+
+    /// Whether written-range product terms retain their reconstructed exact range for emission.
+    #[must_use]
+    pub const fn preserves_product_term_range(self) -> bool {
+        matches!(self, Self::HirTypeScript)
+    }
+
+    /// Whether a written range product retains inferred wide integer widths
+    /// even on an otherwise machine-width checked target.
+    #[must_use]
+    pub const fn preserves_range_product_width(self) -> bool {
+        matches!(self, Self::HirGo)
+    }
+
+    /// Whether inferred host integer results above 128 bits must be refused.
+    #[must_use]
+    pub const fn limits_inferred_int_to_128(self) -> bool {
+        matches!(self, Self::HirFortran | Self::HirCobol | Self::HirPascal)
+    }
+
     /// Static integer width admission policy for non-native (`< 64`) and wide (`> 64`) widths.
     ///
     /// Exhaustively enumerates every [`Target`] variant so adding a new backend forces an
@@ -518,8 +592,9 @@ impl Target {
     pub const fn int_width_admission(self) -> IntWidthAdmission {
         match self {
             Self::HirFaber | Self::HirFhir | Self::MirStepper => IntWidthAdmission::All,
-            Self::HirRust => IntWidthAdmission::UpTo128,
+            Self::HirRust => IntWidthAdmission::UpTo128AndInferredWide,
             Self::MirClif => IntWidthAdmission::NativeAndWide,
+            Self::MirMetal => IntWidthAdmission::PackedAndNative,
             // Text emitters that lower host integer arithmetic in checked native
             // carriers admit inferred wide intermediates; authored wide slots refuse.
             Self::HirTypeScript
@@ -534,8 +609,8 @@ impl Target {
             Self::HirHaskell
             | Self::MirWasm
             | Self::MirAmd
-            | Self::MirMetal
             | Self::MirWgsl
+            | Self::AirStableHlo
             | Self::MirSexp
             | Self::MirBasic
             | Self::MirEvm
@@ -616,6 +691,7 @@ impl Target {
             Target::MirEvm => Some("mir-evm"),
             Target::MirWasm => Some("mir-wasm"),
             Target::MirWgsl => Some("mir-wgsl"),
+            Target::AirStableHlo => Some("air-stablehlo"),
             Target::MirClif => Some("mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
             // arms here is a compile error, never a silent `None`. No feature
@@ -662,6 +738,7 @@ impl Target {
             }
             Target::MirWasm => cfg!(feature = "mir-wasm"),
             Target::MirWgsl => cfg!(feature = "mir-wgsl"),
+            Target::AirStableHlo => cfg!(feature = "air-stablehlo"),
             Target::MirClif => cfg!(feature = "mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
             // arms here is a compile error, never a silent `true`.
@@ -698,6 +775,7 @@ impl Target {
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl
+            | Target::AirStableHlo
             | Target::MirEvm
             | Target::MirBasic
             | Target::MirScena => false,
@@ -713,6 +791,27 @@ impl Target {
     #[must_use]
     pub fn supports_list_windows(self) -> bool {
         self.lowers_cli_entry() || matches!(self, Target::HirFaber | Target::MirStepper)
+    }
+
+    /// Whether this target natively lowers or serializes unbounded range loops
+    /// (`for ∞` / `for range start ‥ ±∞`).
+    ///
+    /// Every MIR and host target walks the loop itself; of the HIR source emitters only the Rust,
+    /// C, Go, Python and TypeScript backends have an unbounded walk (Go admits only
+    /// the binderless, implied-zero form). This is a static admission
+    /// policy: a positive result does not prove a particular loop or surrounding program can be
+    /// emitted.
+    #[must_use]
+    pub fn supports_unbounded_range_loop(self) -> bool {
+        !self.is_source_language()
+            || matches!(
+                self,
+                Target::HirRust
+                    | Target::HirC
+                    | Target::HirGo
+                    | Target::HirPython
+                    | Target::HirTypeScript
+            )
     }
 
     /// Return whole native effect families declared for target admission.
@@ -770,6 +869,7 @@ impl Target {
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl
+            | Target::AirStableHlo
             | Target::MirSexp
             | Target::MirEvm
             | Target::MirBasic

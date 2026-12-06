@@ -86,6 +86,7 @@ fn implied_loop_with_negative_bound_and_step_keeps_its_node_flag() {
             step,
             kind,
             implied_start,
+            ..
         } = &iter.kind
         else {
             panic!("expected interval");

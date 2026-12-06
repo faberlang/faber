@@ -7,7 +7,8 @@
 //! the Rust runtime) and the executable MIR surface (#2666): `Target::MirStepper`
 //! (the interpreter, whose scalar carriers, packed tensor storage, and
 //! conversions that wave lowered) and the FMIR package images, which serialize
-//! the same MIR. Every other target refuses by name
+//! the same MIR. Metal admits packed widths for device lowering.
+//! Every other target refuses by name
 //! (`non_native_int_width_target_unsupported`) until its own lowering lands.
 
 use crate::CodegenError;
@@ -22,10 +23,12 @@ const WIDE_INT_ISSUE: &str = "wide_int_width_target_unsupported_not_yet";
 ///
 /// Artifact targets (`HirFaber`, `HirFhir`) and the host MIR backends (`MirStepper`,
 /// `MirClif`) admit all widths up to 65535. `HirRust`
-/// admits up to 128 bits (`i128`/`u128`/`signed[65..=127]`/`unsigned[65..=127]`) and
-/// refuses wider widths by name. Checked-carrier text emitters admit inferred wide
+/// admits authored widths up to 128 bits and inferred wider intermediates,
+/// which must pass Rust's use-site precision checks. Checked-carrier text emitters admit inferred wide
 /// arithmetic intermediates (the lowering traps in its native carrier) and refuse an
-/// authored wide slot by name. Every other target refuses widths above 64 bits,
+/// authored wide slot by name. Fortran, COBOL and Pascal also refuse inferred
+/// widths above 128 bits when retained in the type table. Every other target
+/// refuses widths above 64 bits,
 /// inferred intermediates included.
 ///
 /// # Errors
@@ -35,9 +38,14 @@ const WIDE_INT_ISSUE: &str = "wide_int_width_target_unsupported_not_yet";
 pub fn reject_wide_int_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
     let width = match target.int_width_admission() {
         IntWidthAdmission::All | IntWidthAdmission::NativeAndWide => return Ok(()),
-        IntWidthAdmission::UpTo128 => types.first_over_128_int(),
-        IntWidthAdmission::NativeAndInferredWide => types.first_authored_wide_int(),
-        IntWidthAdmission::NativeOnly => types
+        IntWidthAdmission::UpTo128AndInferredWide => types.first_authored_over_128_int(),
+        IntWidthAdmission::NativeAndInferredWide => types.first_authored_wide_int().or_else(|| {
+            target
+                .limits_inferred_int_to_128()
+                .then(|| types.first_over_128_int())
+                .flatten()
+        }),
+        IntWidthAdmission::NativeOnly | IntWidthAdmission::PackedAndNative => types
             .first_authored_wide_int()
             .or_else(|| types.first_wide_int()),
     };

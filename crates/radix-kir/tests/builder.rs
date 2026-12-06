@@ -197,7 +197,7 @@ fn the_fma_tail_program_builds_validates_and_dumps() {
     let expected = "\
 program fma_tail target=metal tier=default determinism=bounded
 extent out.0 <- out.0
-stage 0
+stage\x200
   launch workgroup=[64, 1, 1] grid=[ceil(out.0 / 64), 1, 1]
   kernel fma_tail
     param buffer a: f32 read align=element
@@ -339,7 +339,7 @@ fn a_scratch_operand_keeps_its_type_in_the_fault_scan() {
     );
     p.stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
     let program = p.build();
-    let kernel = program.stages[0].kernel().expect("stage 0 is a kernel");
+    let kernel = program.stages[0].kernel().expect("first stage is a kernel");
     assert!(
         !kernel.faults(),
         "a scratch element is invisible without its declaration"

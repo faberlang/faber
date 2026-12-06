@@ -11,6 +11,7 @@ fn joined_range_lowering_refuses_mismatched_lengths_before_emitting_sources() {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(int_literal(end, integer, HirId(2))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },
@@ -30,20 +31,20 @@ fn joined_range_lowering_refuses_mismatched_lengths_before_emitting_sources() {
         builder.switch_to(entry);
         assert!(
             builder
-                .lower_reduction_expr(
-                    radix_hir::HirReductionOp::Sum,
-                    &source,
-                    &extras,
-                    &[],
-                    None,
-                    false,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    &expr,
-                )
+                .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+                    op: radix_hir::HirReductionOp::Sum,
+                    source: &source,
+                    lockstep: &extras,
+                    coordinates: &[],
+                    group: None,
+                    filum: false,
+                    binding: None,
+                    filter: None,
+                    body: None,
+                    identity: None,
+                    conversion: None,
+                    expr: &expr
+                })
                 .is_none()
         );
         assert_eq!(builder.errors[0].issue, "reducta_lockstep_unsupported");
@@ -65,6 +66,7 @@ fn joined_range_lowering_refuses_mismatched_tensor_before_reading_it() {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(int_literal(3, integer, HirId(2))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },
@@ -87,20 +89,20 @@ fn joined_range_lowering_refuses_mismatched_tensor_before_reading_it() {
     builder.switch_to(entry);
     assert!(
         builder
-            .lower_reduction_expr(
-                radix_hir::HirReductionOp::Sum,
-                &source,
-                &extras,
-                &[],
-                None,
-                false,
-                None,
-                None,
-                None,
-                None,
-                None,
-                &expr,
-            )
+            .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+                op: radix_hir::HirReductionOp::Sum,
+                source: &source,
+                lockstep: &extras,
+                coordinates: &[],
+                group: None,
+                filum: false,
+                binding: None,
+                filter: None,
+                body: None,
+                identity: None,
+                conversion: None,
+                expr: &expr
+            })
             .is_none()
     );
     assert_eq!(builder.errors[0].issue, "reducta_lockstep_unsupported");

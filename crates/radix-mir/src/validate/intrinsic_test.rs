@@ -926,6 +926,57 @@ fn collection_variable_arity_diagnostics_preserve_exact_issue_identities() {
 }
 
 #[test]
+fn complex_tensor_sum_validates_as_a_numeric_sum() {
+    let mut types = TypeTable::new();
+    let f64_id = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F64);
+    let cell_id = types.complex(f64_id);
+    let cell = MirType::semantic(cell_id);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let tensor = MirType::semantic(types.tensor_with_shape(cell_id, shape));
+    let real = MirType::semantic(f64_id);
+
+    let mir = program(
+        &types,
+        vec![local(0, tensor), local(1, cell)],
+        vec![collection(crate::MirCollectionOp::Sum, cell, 1)],
+    );
+    assert!(
+        issues(&mir, &types).is_empty(),
+        "a complex tensor cell is a numeric sum element"
+    );
+
+    let mismatch = program(
+        &types,
+        vec![local(0, tensor), local(1, real)],
+        vec![collection(crate::MirCollectionOp::Sum, real, 1)],
+    );
+    assert_eq!(
+        issues(&mismatch, &types),
+        ["mir_validation_collection_sum_result_type_mismatch"]
+    );
+}
+
+#[test]
+fn complex_list_sum_still_requires_numeric_elements() {
+    let mut types = TypeTable::new();
+    let f64_id = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F64);
+    let cell_id = types.complex(f64_id);
+    let cell = MirType::semantic(cell_id);
+    let lista = MirType::semantic(types.array(cell_id));
+
+    let mir = program(
+        &types,
+        vec![local(0, lista), local(1, cell)],
+        vec![collection(crate::MirCollectionOp::Sum, cell, 1)],
+    );
+    assert_eq!(
+        issues(&mir, &types),
+        ["mir_validation_collection_sum_element_is_not_numeric"]
+    );
+}
+
+#[test]
 fn byte_view_accepts_only_a_byte_list_receiver_with_a_numerus_offset() {
     let mut types = TypeTable::new();
     let byte = types.bits(radix_types::BitsWidth::B8);

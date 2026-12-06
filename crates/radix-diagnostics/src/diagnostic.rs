@@ -213,7 +213,7 @@ pub enum ParseErrorKind {
     StatementInvalid,
     /// Required block or statement body is missing.
     BlockAbsent,
-    /// `∴` used where a compact statement body requires `ergo`.
+    /// `∴` used in an illegal slot, not an invalid expression after a legal joint.
     ThereforeWrongContext,
     /// `ergo` used where a compact clausura requires `∴`.
     ErgoWrongContext,
@@ -856,13 +856,32 @@ impl Diagnostic {
         self
     }
 
-    /// When a diagnostic starts from a base envelope [`DiagnosticId`] (`E0002` codegen envelope
-    /// or `E0470` package envelope) and receives a backend/package reason in its `"issue"` arg,
-    /// refine `diagnostic_id` and `code` to the specific registered identity (or `_not_yet` gap).
+    /// Refine recognized semantic, backend, and package envelope issues to their registered IDs.
+    /// Recognized issues are removed after refinement; unknown issues remain unchanged (except
+    /// for the existing backend and package `_not_yet` fallback).
     fn refine_envelope_id(&mut self) {
         let Some(issue) = self.issue() else {
             return;
         };
+        if self.diagnostic_id.is_none()
+            && self.semantic_kind() == Some(SemanticErrorKind::OperandTypesInvalid)
+        {
+            let specific = match issue {
+                "tensor_slice_view_requires_static_shape" => {
+                    Some(DiagnosticId::TensorSliceViewRequiresStaticShape)
+                }
+                "tensor_slice_view_target_unsupported" => {
+                    Some(DiagnosticId::TensorSliceViewTargetUnsupported)
+                }
+                _ => None,
+            };
+            if let Some(id) = specific {
+                self.diagnostic_id = Some(id);
+                self.code = Some(id.code());
+                self.args.retain(|arg| arg.name != "issue");
+                return;
+            }
+        }
         match self.diagnostic_id {
             Some(DiagnosticId::CodegenSourceReemissionFailed) => {
                 if let Some(specific) = refine_codegen_envelope_reason(issue) {

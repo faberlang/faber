@@ -508,6 +508,20 @@ pub fn mir_output_for_source_with_config(
     raw_source: &str,
     config: crate::driver::Config,
 ) -> Result<String, Vec<String>> {
+    mir_output_for_source_with_options(name, raw_source, config, false)
+}
+
+/// Emit validated MIR with an explicit i64 range-edge guard policy.
+///
+/// # Errors
+/// Returns source, analysis, lowering, validation, or serialization failures.
+#[cfg(feature = "mir-core")]
+pub fn mir_output_for_source_with_options(
+    name: &str,
+    raw_source: &str,
+    config: crate::driver::Config,
+    omit_i64_edge_guard: bool,
+) -> Result<String, Vec<String>> {
     let source_file = source_file(name.to_owned(), raw_source.to_owned()).map_err(|error| vec![error])?;
     let session = crate::driver::Session::new(config);
     let prepared = match crate::program::prepare_program_module_for_name(&source_file.name, raw_source, &session) {
@@ -526,6 +540,13 @@ pub fn mir_output_for_source_with_config(
     };
 
     let options = crate::mir::MirLoweringOptions {
+        // Portable MIR consumers can negotiate this guard; do not let an unrelated
+        // change to the global lowering default silently alter that contract.
+        range_guard_i64_edges: if omit_i64_edge_guard {
+            crate::mir::RangeGuardI64Edges::Omit
+        } else {
+            crate::mir::RangeGuardI64Edges::Guard
+        },
         infer_kernel_helpers: prepared
             .session
             .config

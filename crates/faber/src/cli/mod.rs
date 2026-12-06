@@ -668,8 +668,14 @@ pub(crate) fn build_installs_embedded_library_fallback(args: &BuildArgs) -> bool
 #[cfg(test)]
 fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
     let path = std::path::Path::new(&args.input);
-    let target = match args.target {
-        Some(target) => target.to_radix(),
+    let target = match args.target.as_deref() {
+        Some(target) => {
+            use clap::ValueEnum;
+            let Ok(target) = FaberCliTarget::from_str(target, true) else {
+                return true;
+            };
+            target.to_radix()
+        }
         None => faber_cli::package::manifest_declared_build_target(path)
             .ok()
             .flatten()
@@ -750,7 +756,8 @@ pub struct DoctorArgs {
 /// Arguments for `faber doc`.
 #[derive(clap::Args, Debug)]
 pub struct DocArgs {
-    /// A `.fab` file, or a package directory / `faber.toml` (default: current directory)
+    /// A `.fab` file, a package directory / `faber.toml`, or a `norma:<module>` specifier
+    /// (default: current directory)
     #[arg(default_value = ".", value_name = "PATH")]
     pub input: PathBuf,
 
@@ -921,8 +928,8 @@ pub struct BuildArgs {
 
     /// Output target; `None` uses the manifest's target when declared, otherwise `clif` (a native executable, no Rust toolchain).
     /// This selection does not establish backend availability.
-    #[arg(short = 't', long = "target", value_enum)]
-    pub target: Option<FaberCliTarget>,
+    #[arg(short = 't', long = "target")]
+    pub target: Option<String>,
 
     /// Output directory for build artifacts; when supplied for a package Rust build, the final
     /// artifact is copied here while generated sources remain with the package. A package `clif`
@@ -1275,7 +1282,7 @@ pub struct InputArgs {
 /// Source or analyzed-artifact input grammar for `faber debug hir`.
 #[derive(clap::Args, Debug)]
 pub struct HirInputArgs {
-    /// Load an analyzed `.fhir` unit instead of lowering source input.
+    /// Load analyzed HIR from an IR-only `.fab` document with `+++ sexp hir`.
     /// `None` selects source inspection.
     #[arg(long, value_name = "FILE")]
     pub load: Option<PathBuf>,
@@ -1460,6 +1467,14 @@ pub struct CheckArgs {
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub partitions: Option<u32>,
+
+    /// Independently verify a dual `.fab` file's cached `+++ sexp hir` section
+    /// against fresh source analysis and exact canonical serialization (read-only).
+    #[arg(
+        long = "verify-hir",
+        conflicts_with_all = ["air", "lower", "check_device", "target", "permissive"]
+    )]
+    pub verify_hir: bool,
 
     /// Package vs single-file routing override; neither flag keeps automatic detection.
     #[command(flatten)]

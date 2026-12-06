@@ -828,9 +828,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             )
                             .with_fault_identity(&Trap::BoundedCollectionPushAtCapacity));
                         }
-                        bytes.push(byte_from_value(&item, span)?);
-                        // bytes owns its bytes, so place receivers need write-back for mutation to
-                        // persist.
+                        let byte = byte_from_value(&item, span)?;
+                        Rc::make_mut(&mut bytes).push(byte);
+                        // A write gets independent backing if the old value is still held.
+                        // A place receiver must be updated to refer to the new value.
                         if let MirOperand::Place(place) = receiver_operand {
                             self.write_place(place, Value::Bytes(bytes), span)?;
                             Ok(Value::Unit)
@@ -1041,6 +1042,67 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     _ => Err(RunnerError::internal(span, "sort receiver type mismatch")),
                 }
             }
+            MirCollectionOp::Argsort => {
+                let [receiver, descending] = args else {
+                    return Err(RunnerError::internal(span, "collection argsort arity"));
+                };
+                let receiver = self.eval_operand(receiver, span)?;
+                let Value::Bool(descending) = self.eval_operand(descending, span)? else {
+                    return Err(RunnerError::internal(span, "argsort direction is not bool"));
+                };
+                let Value::Array(cell) = receiver else {
+                    return Err(RunnerError::internal(
+                        span,
+                        "argsort receiver type mismatch",
+                    ));
+                };
+                let values = cell.borrow();
+                let order = stable_order(&values, descending);
+                Ok(Value::Array(Rc::new(RefCell::new(
+                    order
+                        .into_iter()
+                        .map(|index| Value::Int(index as i64))
+                        .collect(),
+                ))))
+            }
+            MirCollectionOp::TopK => {
+                let [receiver, count, descending] = args else {
+                    return Err(RunnerError::internal(span, "collection topk arity"));
+                };
+                let receiver = self.eval_operand(receiver, span)?;
+                let count = match self.eval_operand(count, span)? {
+                    Value::Int(value) => value,
+                    _ => return Err(RunnerError::internal(span, "topk count is not an integer")),
+                };
+                if count < 0 {
+                    return Err(RunnerError::internal(
+                        span,
+                        "topk count must be non-negative",
+                    ));
+                }
+                let Value::Bool(descending) = self.eval_operand(descending, span)? else {
+                    return Err(RunnerError::internal(span, "topk direction is not bool"));
+                };
+                let Value::Array(cell) = receiver else {
+                    return Err(RunnerError::internal(span, "topk receiver type mismatch"));
+                };
+                let values = cell.borrow();
+                let mut order = stable_order(&values, descending);
+                let take = (count as usize).min(order.len());
+                order.truncate(take);
+                let indices: Vec<Value> = order
+                    .iter()
+                    .map(|&index| Value::Int(index as i64))
+                    .collect();
+                let selected: Vec<Value> = order
+                    .into_iter()
+                    .map(|index| values[index].clone())
+                    .collect();
+                Ok(Value::Tuple(vec![
+                    Value::Array(Rc::new(RefCell::new(selected))),
+                    Value::Array(Rc::new(RefCell::new(indices))),
+                ]))
+            }
             MirCollectionOp::Compare => {
                 let [lhs, rhs] = args else {
                     return Err(RunnerError::internal(span, "collection compare arity"));
@@ -1070,7 +1132,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         if items.len() != keys.len() {
                             return Err(RunnerError::internal(
                                 span,
-                                "sort_by_keys length mismatch",
+                                "sort by keys length mismatch",
                             ));
                         }
                         // Stable sorting preserves source order among equal keys.
@@ -1089,7 +1151,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         if items.len() != keys.len() {
                             return Err(RunnerError::internal(
                                 span,
-                                "sort_by_keys length mismatch",
+                                "sort by keys length mismatch",
                             ));
                         }
                         let mut order: Vec<usize> = (0..items.len()).collect();
@@ -1879,6 +1941,22 @@ fn interval_numeric_ordering(
         ));
     }
     Ok(super::exact_int::cmp_numeric(left, right))
+}
+
+/// Stable index order over `values`: ascending by the sort comparison, or the
+/// reversed comparison when `descending` is set. Equal elements keep source
+/// order in both directions; this is the one stability contract for argsort
+/// and topk.
+fn stable_order(values: &[Value], descending: bool) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by(|&a, &b| {
+        if descending {
+            super::value::compare_sort_values(&values[b], &values[a])
+        } else {
+            super::value::compare_sort_values(&values[a], &values[b])
+        }
+    });
+    order
 }
 
 /// Detect descending same-carrier or Magnus/integer bounds; unhandled pairs return false.
@@ -2788,7 +2866,7 @@ pub(crate) fn format_value(
         }
         _ => Err(RunnerError::internal(
             span,
-            "format_value operand not admitted by ¶",
+            "value cannot be formatted with ¶",
         )),
     }
 }

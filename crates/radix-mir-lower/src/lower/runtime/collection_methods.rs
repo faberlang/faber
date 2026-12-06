@@ -833,7 +833,7 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        let Some(direction) = self.resolve_list_sort_direction(generic_args, expr.id, expr.span) else {
+        let Some(direction) = self.resolve_list_direction(generic_args, expr.id, expr.span, false) else {
             return Some(Err(()));
         };
         let Some(collection_ty) = self.expr_ty(receiver) else {

@@ -136,7 +136,11 @@ fn accepted_tensor_borrow_rows_build_and_run_as_c_programs() {
 /// them, and each row must print its own declared stdout here.
 #[test]
 fn range_lockstep_reduction_rows_print_the_corpus_declared_stdout_on_c() {
-    for case in ["range-lockstep-folds-c", "range-lockstep-implied-c"] {
+    for case in [
+        "range-lockstep-folds-c",
+        "range-lockstep-implied-c",
+        "range-lockstep-conversion-c",
+    ] {
         let (source, oracle) = row_source_and_oracle("reduction", case);
         assert_eq!(
             run_c_code(&program(&format!("reduction/{case}"), &source)),
@@ -290,4 +294,21 @@ fn a_float_nullable_tensor_fill_keeps_the_shared_lift_refusal_on_c() {
         &source,
         "tensor_lift_unsupported_on_target",
     );
+}
+
+#[test]
+fn range_lockstep_conversion_stops_before_the_term_on_c() {
+    let source = row_source("reduction", "range-lockstep-conversion-stop-c");
+    let run = run_c_output(&program("range-lockstep-conversion-stop-c", &source));
+    assert_eq!(run.status.code(), Some(65));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "before\n");
+    assert!(String::from_utf8_lossy(&run.stderr).contains("integer conversion out of range"));
+}
+
+#[test]
+fn range_lockstep_conversion_refuses_unproven_lengths_on_c() {
+    let source = row_source("reduction", "range-lockstep-conversion-unproven-c");
+    let result = crate::test_support::compile_c("range-lockstep-conversion-unproven-c", &source);
+    assert!(result.output.is_none());
+    assert!(result.diagnostics.iter().any(|d| d.code == Some("E0925")));
 }

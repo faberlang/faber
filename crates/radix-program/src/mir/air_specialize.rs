@@ -26,6 +26,20 @@
 //! that cursor space is not exhausted. Library allocation sorts map results by definition ID
 //! to avoid hash-seed-dependent numbering. There is no direct output I/O or process launch;
 //! library-cache access may read/analyze source through the resolver and locale configuration.
+//!
+//! For discovered namespace and selective-import calls, policy-generic targets (including
+//! kernels) are planned here before package MIR lowering: concrete instances replace the
+//! original calls, and missing bindings or instances stop preparation. Nested requests are
+//! discovered from materialized callers in subsequent rounds. A deferred helper site names
+//! an enclosing `via` parameter; a concrete instance has already substituted that policy.
+//! Thus these calls do not supply a policy-bearing template call to package MIR
+//! instantiation; source-less helper-site
+//! instantiation remains relevant to callers supplied directly to the MIR lowering API.
+//! A forwarded call can leave a provider's unused helper site in the merged metadata,
+//! but the retargeted calls still use HIR instances rather than that template. The MIR
+//! instantiator scans direct definition calls, not indirect function-value calls.
+//! This invariant is limited to discovered calls with available provider analyses, not
+//! arbitrary reconstructed HIR or the cache-read failures described above.
 
 use super::{
     AnalyzedProgram, BTreeMap, Config, DefId, Diagnostic, DiagnosticPhase, HashMap, HashSet,
@@ -109,9 +123,8 @@ struct NamespaceGenericCall {
     target_def: DefId,
     /// The template's declared generic parameters, in declaration order.
     target_params: Vec<HirTypeParam>,
-    /// The caller's typecheck record for this call, when one matched by
-    /// span; `None` means the call must bind through its explicit generic
-    /// arguments alone (or fails closed if it has none).
+    /// The caller's typecheck record matched by call identity, or an inferred
+    /// record; `None` means the call must bind through explicit arguments alone.
     resolved: Option<radix_types::ResolvedGenericCall>,
     /// Explicit generic argument `TypeId`s in the caller's table; empty when
     /// the call relied on inference.
@@ -130,8 +143,8 @@ struct NamespaceGenericCall {
     companion_primal: Option<DefId>,
 }
 
-/// Discover package namespace calls that target generic AIR functions (sibling
-/// units and linked libraries), materialize their concrete provider-owned
+/// Discover package namespace calls that target generic AIR or numeric-host functions
+/// in sibling units and linked libraries, materialize their concrete provider-owned
 /// instances, and assign each instance a package synthetic source identity.
 ///
 /// Call after namespace targets and source rows exist, before namespace-call rewriting.
@@ -520,9 +533,11 @@ fn run_concrete_gates(
         &analysis.types,
         Some(&analysis.resolver),
     ) {
-        errors.extend(instance_errors.into_iter().map(|error| {
-            Diagnostic::from_semantic_error(&target_path.display().to_string(), "", &error)
-        }));
+        errors.extend(
+            instance_errors
+                .into_iter()
+                .map(|error| Diagnostic::from_semantic_error(&file, "", &error)),
+        );
     }
     if let Err(instance_errors) = radix_module::semantic::passes::air_purity::check_with_resolver(
         &mut analysis.hir,
@@ -531,9 +546,11 @@ fn run_concrete_gates(
         &analysis.types,
         Some(&analysis.resolver),
     ) {
-        errors.extend(instance_errors.into_iter().map(|error| {
-            Diagnostic::from_semantic_error(&target_path.display().to_string(), "", &error)
-        }));
+        errors.extend(
+            instance_errors
+                .into_iter()
+                .map(|error| Diagnostic::from_semantic_error(&file, "", &error)),
+        );
     }
 }
 
@@ -602,6 +619,13 @@ pub(super) fn collect_referenced_paths(
 ) {
     let mut collector = PathCollector(HashSet::new());
     collector.visit_program(hir);
+    out.extend(collector.0);
+}
+
+/// Collect every `DefId` referenced by a `Path` expression inside `expr`.
+pub(super) fn collect_referenced_expr_paths(expr: &HirExpression, out: &mut HashSet<DefId>) {
+    let mut collector = PathCollector(HashSet::new());
+    collector.visit_expr(expr);
     out.extend(collector.0);
 }
 
@@ -979,18 +1003,18 @@ fn plan_instances_in_library_analysis(
     }
 }
 
-/// Walk every unit's HIR and collect the namespace calls whose linker target
-/// is a generic AIR template — a sibling unit's function or a linked-library
-/// body — keeping each call's resolved-generic row and explicit arguments.
+/// Walk every unit's HIR and collect namespace or selective-import calls whose linker
+/// target is a generic AIR or numeric-host template in a sibling unit or linked library,
+/// keeping each call's resolved-generic row and explicit arguments.
 ///
-/// Calls whose target is neither (plain functions, non-AIR generics) are
+/// Calls whose target is neither (plain functions or other generics) are
 /// skipped: the ordinary namespace rewrite already handles them. Calls without a source
 /// row or matching provider are also skipped, as are library cache-read errors. Linked
 /// library companions are recognized through their primal's lane metadata; the sibling
 /// branch only recognizes generic AIR function definitions directly.
 ///
-/// Typecheck rows match by call or callee byte span alone, taking the first match. Their
-/// identity and parameter-count agreement are not checked during discovery. Each call
+/// Typecheck rows match by call HirId, taking the first match. Parameter-count
+/// agreement is not checked during discovery. Each call
 /// owns a type-table snapshot and interner clone so provider mutation cannot invalidate
 /// its witness source. Library lookup can load/analyze source through the cache.
 fn discover_calls(
@@ -1035,7 +1059,7 @@ fn discover_calls(
     calls
 }
 
-/// Collect generic AIR calls in one unit (skipping uninstantiated generic AIR templates).
+/// Collect generic AIR or numeric-host calls from concrete callers in one unit.
 fn discover_unit_calls(
     unit_path: &Path,
     analysis: &radix_module::driver::AnalyzedModule,

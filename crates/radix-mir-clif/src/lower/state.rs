@@ -222,6 +222,9 @@ impl<V: Copy> FunctionAbi<V> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DefinedValue<V> {
     pub(super) value: Option<V>,
+    /// Second word of a paired carrier (the backing handle for [`Rep::ByteRef`]),
+    /// if the definition moved both words.
+    pub(super) second: Option<V>,
     pub(super) rep: Rep,
     pub(super) ty: MirType,
 }
@@ -280,12 +283,54 @@ impl<B: Copy + PartialEq + std::fmt::Debug, V: Copy> FunctionCfg<B, V> {
 
     /// Record a defined MIR value ID together with its carrier value, representation, and type.
     pub(super) fn define_value(&mut self, id: MirValueId, value: Option<V>, rep: Rep, ty: MirType) {
-        self.values.insert(id, DefinedValue { value, rep, ty });
+        self.values.insert(
+            id,
+            DefinedValue {
+                value,
+                second: None,
+                rep,
+                ty,
+            },
+        );
+    }
+
+    /// Record a defined MIR value ID whose carrier is two SSA words. Both words move
+    /// together: neither alone represents the value, so scalar sinks must decline
+    /// instead of reading `first` in isolation.
+    pub(super) fn define_value_pair(
+        &mut self,
+        id: MirValueId,
+        first: Option<V>,
+        second: Option<V>,
+        rep: Rep,
+        ty: MirType,
+    ) {
+        self.values.insert(
+            id,
+            DefinedValue {
+                value: first,
+                second,
+                rep,
+                ty,
+            },
+        );
     }
 
     /// Look up the computed carrier value and representation of a defined MIR value ID.
     pub(super) fn value(&self, id: MirValueId) -> Option<(Option<V>, Rep)> {
-        self.values.get(&id).map(|entry| (entry.value, entry.rep))
+        self.values
+            .get(&id)
+            .filter(|entry| entry.rep != Rep::ByteRef)
+            .map(|entry| (entry.value, entry.rep))
+    }
+
+    /// Look up both SSA words of a defined two-word carrier. A scalar definition
+    /// reports `None` for its second word, so callers can reject half carriers
+    /// instead of silently reading one word.
+    pub(super) fn value_pair(&self, id: MirValueId) -> Option<(Option<V>, Option<V>, Rep)> {
+        self.values
+            .get(&id)
+            .map(|entry| (entry.value, entry.second, entry.rep))
     }
 
     /// Look up the semantic type of a defined MIR value ID.
@@ -354,8 +399,7 @@ impl<Var: Copy> SlotStorage<Var> {
         );
     }
 
-    /// Register ordered physical words for a future two-word carrier.
-    #[allow(dead_code)]
+    /// Register ordered physical words for a two-word carrier.
     pub(super) fn declare_pair(
         &mut self,
         slot: Slot,
@@ -376,7 +420,6 @@ impl<Var: Copy> SlotStorage<Var> {
     }
 
     /// Look up both words of a paired slot without treating scalar slots as pairs.
-    #[allow(dead_code)]
     pub(super) fn pair(&self, slot: Slot) -> Option<(Var, Var, Rep)> {
         let entry = self.entries.get(&slot)?;
         Some((entry.var, entry.second?, entry.rep))

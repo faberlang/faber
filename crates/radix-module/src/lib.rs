@@ -221,6 +221,10 @@ pub enum Output {
     #[cfg(feature = "mir-metal")]
     MetalText(MetalTextOutput),
 
+    /// StableHLO MLIR emitted from validated AIR.
+    #[cfg(feature = "air-stablehlo")]
+    AirStableHlo(AirStableHloOutput),
+
     /// Experimental WGSL compute-shader source emitted from validated MIR.
     #[cfg(feature = "mir-wgsl")]
     WgslText(WgslTextOutput),
@@ -383,6 +387,13 @@ pub struct MetalTextOutput {
     pub reflection: Option<crate::mir::MirGpuReflection>,
 }
 
+/// StableHLO MLIR source output.
+#[cfg(feature = "air-stablehlo")]
+pub struct AirStableHloOutput {
+    /// Complete generated MLIR module.
+    pub code: String,
+}
+
 /// Experimental WGSL compute-shader source output.
 #[cfg(feature = "mir-wgsl")]
 pub struct WgslTextOutput {
@@ -486,3 +497,11 @@ mod conversion_policy_words_pack_test;
 #[cfg(all(test, feature = "hir-rust"))]
 #[path = "join_emit_test.rs"]
 mod join_emit_tests;
+
+#[cfg(all(test, feature = "hir-rust"))]
+#[path = "checked_shift_emit_test.rs"]
+mod checked_shift_emit_tests;
+
+#[cfg(all(test, feature = "hir-rust"))]
+#[path = "lane_chunk_log_emit_test.rs"]
+mod lane_chunk_log_emit_tests;

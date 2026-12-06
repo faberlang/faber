@@ -41,6 +41,9 @@ use radix_hir_fhir::{
 use radix_types::TypeTable;
 use std::collections::BTreeMap;
 
+#[path = "artifact_portable_validity.rs"]
+mod portable_validity;
+
 // ---------------------------------------------------------------------------
 // Wire-to-live mappings preserve identities; they do not repeat semantic analysis.
 // ---------------------------------------------------------------------------
@@ -135,6 +138,28 @@ fn map_function_fact_table(wire: FunctionFactTableWire) -> FunctionFactTable {
     )
 }
 
+/// Rebuild discipline facts instead of inferring them on post-analysis HIR.
+fn map_callable_discipline(
+    rows: Vec<radix_hir_fhir::CallableDisciplineWire>,
+) -> crate::semantic::passes::callable_discipline::CallableDisciplineReport {
+    use crate::semantic::passes::callable_discipline::{CallableDiscipline, CallableKey, Discipline};
+    use radix_hir_fhir::CallableDisciplineKeyWire as Key;
+
+    rows.into_iter()
+        .map(|row| {
+            let key = match row.key {
+                Key::Function(id) => CallableKey::Function(id),
+                Key::Method(owner, name) => CallableKey::Method(owner, name),
+                Key::InterfaceMethod(owner, name) => CallableKey::InterfaceMethod(owner, name),
+                Key::Closure(id) => CallableKey::Closure(id),
+            };
+            let authored = Discipline { is_pure: row.authored_pure, is_static: row.authored_static };
+            let settled = Discipline { is_pure: row.settled_pure, is_static: row.settled_static };
+            (key, CallableDiscipline { authored, settled })
+        })
+        .collect()
+}
+
 /// Restore returned-borrow origins, required region relations, and last-use sites as carried facts.
 fn map_provenance_table(wire: radix_hir_fhir::FunctionProvenanceTableWire) -> FunctionProvenanceTable {
     use radix_hir_fhir::{FunctionProvenanceWire, LastUseWire, RegionRelationshipWire, ReturnedBorrowWire};
@@ -144,10 +169,18 @@ fn map_provenance_table(wire: radix_hir_fhir::FunctionProvenanceTableWire) -> Fu
     fn map_row(row: FunctionProvenanceWire) -> crate::semantic::FunctionProvenanceSummary {
         crate::semantic::FunctionProvenanceSummary {
             function: row.function,
-            returned_borrow: match row.returned_borrow {
+            returned_borrow: match &row.returned_borrow {
                 ReturnedBorrowWire::None => ReturnedBorrowProvenance::None,
-                ReturnedBorrowWire::Parameter(def_id) => ReturnedBorrowProvenance::Parameter(def_id),
-                ReturnedBorrowWire::Definition(def_id) => ReturnedBorrowProvenance::Definition(def_id),
+                ReturnedBorrowWire::Parameter(def_id) => ReturnedBorrowProvenance::Parameter(*def_id),
+                ReturnedBorrowWire::Parameters(def_ids) => ReturnedBorrowProvenance::Parameters(def_ids.clone()),
+                ReturnedBorrowWire::Definition(def_id) => ReturnedBorrowProvenance::Definition(*def_id),
+                ReturnedBorrowWire::Receiver(def_id) => ReturnedBorrowProvenance::Receiver(*def_id),
+                ReturnedBorrowWire::ReceiverAndParameters { receiver, parameters } => {
+                    ReturnedBorrowProvenance::ReceiverAndParameters {
+                        receiver: *receiver,
+                        parameters: parameters.clone(),
+                    }
+                }
             },
             required_regions: row
                 .required_regions
@@ -330,16 +363,20 @@ pub fn load_fhir(bytes: &[u8]) -> Result<AnalyzedModule, HirArtifactError> {
 /// `(artifact ...)` document, and runs the same referential-integrity walk as [`load_fhir`]
 /// before this adapter rebuilds live arenas through [`reconstruct_unit`]. Both loaders share
 /// that reconstruction path, so arena, side-table, presentation, and carried-fact behavior is
-/// identical between the postcard and S-expression forms; only the wire format differs. The
-/// same acceptance limits apply: success establishes format and reconstruction acceptance,
-/// not semantic validity, target permission, or source authenticity.
+/// identical between the postcard and S-expression forms after acceptance. Success establishes
+/// format and reconstruction acceptance, not semantic validity, target permission, or source
+/// authenticity. Unlike the postcard loader and codec, this analyzed-unit adapter conservatively
+/// rejects untyped executable expressions other than paths in the unit or its providers. Paths
+/// can be untyped assignment places after successful analysis.
 ///
 /// # Errors
 /// Returns `HirArtifactError` for malformed or trailing text, an unsupported schema version
-/// or wire shape, failed referential integrity, or an invalid type snapshot in the unit or a
-/// nested provider. No partially reconstructed module is returned on any error.
+/// or wire shape, failed referential integrity, incomplete executable expressions, or an invalid
+/// type snapshot in the unit or a nested provider. No partially reconstructed module is returned
+/// on any error.
 pub fn load_fhir_sexp(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
     let artifact = radix_hir_fhir::decode_sexp(text)?;
+    portable_validity::check(&artifact)?;
     reconstruct_unit(artifact)
 }
 
@@ -395,22 +432,7 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
 
     let analysis_stamp = crate::semantic::AnalysisStamp::from_persisted(artifact.analysis_stamp);
 
-    let radix_lanes =
-        crate::semantic::RadixLaneMetadata::from_snapshot(artifact.radix_lanes.into_iter().map(|entry| {
-            let lane = match entry.lane {
-                RadixLaneWire::Air => crate::semantic::RadixLane::Air,
-                RadixLaneWire::Mir => crate::semantic::RadixLane::Mir,
-                RadixLaneWire::HirDirect => crate::semantic::RadixLane::HirDirect,
-            };
-            let backward = entry
-                .backward
-                .map(|backward| crate::semantic::RadixBackward {
-                    companion_name: backward.companion_name,
-                    companion_def_id: backward.companion_def_id,
-                    selected_params: backward.selected_params,
-                });
-            (entry.def_id, lane, backward)
-        }));
+    let radix_lanes = map_radix_lanes(artifact.radix_lanes);
 
     // The kernel requirement wire carries no tier; the tier lives on the HIR
     // annotations, so read it back from them before the HIR moves. This restores authored
@@ -443,6 +465,7 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
     // Provider imports must use the carried analyses, not fresh disk reads that could silently
     // bind a different provider version than the one checked for this unit.
     unit.provider_units = provider_units;
+    unit.callable_discipline = map_callable_discipline(artifact.callable_discipline);
     unit.discard_binding_exprs = artifact.discard_binding_exprs;
     unit.deprecations = artifact.deprecations;
     unit.shape_obligations = shape_obligations;
@@ -633,6 +656,25 @@ fn map_kernel_requirement_failure(
     }
 }
 
+/// Restore lane requests and backward identities from the wire.
+fn map_radix_lanes(entries: Vec<radix_hir_fhir::RadixLaneEntryWire>) -> crate::semantic::RadixLaneMetadata {
+    crate::semantic::RadixLaneMetadata::from_snapshot(entries.into_iter().map(|entry| {
+        let lane = match entry.lane {
+            RadixLaneWire::Air => crate::semantic::RadixLane::Air,
+            RadixLaneWire::Mir => crate::semantic::RadixLane::Mir,
+            RadixLaneWire::HirDirect => crate::semantic::RadixLane::HirDirect,
+        };
+        let backward = entry
+            .backward
+            .map(|backward| crate::semantic::RadixBackward {
+                companion_name: backward.companion_name,
+                companion_def_id: backward.companion_def_id,
+                selected_params: backward.selected_params,
+            });
+        (entry.def_id, lane, backward)
+    }))
+}
+
 /// Rebuild nested provider analyses in fresh `Arc<Mutex<_>>` containers without source access.
 ///
 /// Failed carriage entries keep their messages rather than becoming missing imports. Unit entries
@@ -660,6 +702,8 @@ fn provider_units_live(
                         interner,
                         tensor_edge_policies,
                         shape_obligations,
+                        radix_lanes,
+                        kernel_eligibility,
                         nested,
                     } = *unit;
                     CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(ProviderUnit {
@@ -669,6 +713,8 @@ fn provider_units_live(
                         resolver: Resolver::from_snapshot(artifact.resolver),
                         tensor_edge_policies,
                         shape_obligations,
+                        radix_lanes: map_radix_lanes(radix_lanes),
+                        kernel_eligibility: map_kernel_eligibility(kernel_eligibility),
                         diagnostics: Vec::new(),
                         nested: provider_units_live(nested),
                     })))
@@ -746,3 +792,7 @@ mod load_fhir_sexp_tests;
 #[cfg(test)]
 #[path = "discard_test.rs"]
 mod discard_tests;
+
+#[cfg(test)]
+#[path = "receiver_provenance_test.rs"]
+mod receiver_provenance_tests;

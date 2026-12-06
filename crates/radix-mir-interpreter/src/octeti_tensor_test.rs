@@ -93,7 +93,7 @@ fn round_trip(
     let Value::Bytes(bytes) = encoded else {
         panic!("expected octeti, got {encoded:?}");
     };
-    bytes
+    bytes.to_vec()
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn complex_tensor_byte_images_and_lengths() {
             let encoded = runner
                 .convert_tensor_to_octeti(&tensor.borrow(), target, &[other_hint], Span::default())
                 .unwrap();
-            assert!(matches!(encoded, Value::Bytes(ref bytes) if bytes == expected));
+            assert!(matches!(encoded, Value::Bytes(ref bytes) if bytes.as_slice() == expected));
             assert!(
                 runner
                     .convert_octeti_to_tensor(

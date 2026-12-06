@@ -2,7 +2,7 @@
 //! combining reduction buckets.
 
 use super::{
-    BreakableContext, DefId, FilumReduceLowering, FunctionBuilder, HirBlock, HirExpression,
+    BreakableContext, DefId, DivergenceMark, FilumReduceLowering, FunctionBuilder, HirBlock, HirExpression,
     HirExpressionLoweringVisitor, HirReductionLockstep, HirStatement, HirStatementKind, HirVisitor, LocalBinding,
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant,
     MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode,
@@ -13,6 +13,8 @@ use super::{
 
 /// Issue id for a joined reduction head the MIR range walk cannot align.
 const REDUCTA_LOCKSTEP_UNSUPPORTED: &str = "reducta_lockstep_unsupported";
+const REDUCTION_RANK_ZERO_UNSUPPORTED: &str = "reducta_rank_zero_not_lowered";
+const REDUCTION_BLOCK_CLOSED_UNSUPPORTED: &str = "reduction_walk_body_block_closed";
 
 /// Return the source axis named by a grouped arg-extremum's scalar result.
 ///
@@ -42,7 +44,245 @@ fn grouped_arg_axis(group: &HirExpression, coordinates: &[(DefId, Symbol)]) -> O
     keyed.iter().position(|present| !present)
 }
 
-impl FunctionBuilder<'_> {
+/// Typed clauses shared by the tensor and range reduction entry point.
+#[derive(Clone, Copy)]
+pub(in crate::lower) struct ReductionExpr<'a> {
+    pub op: radix_hir::HirReductionOp,
+    pub source: &'a HirExpression,
+    pub lockstep: &'a [HirReductionLockstep],
+    pub coordinates: &'a [(DefId, Symbol)],
+    pub group: Option<&'a HirExpression>,
+    pub filum: bool,
+    pub binding: Option<&'a (DefId, Symbol)>,
+    pub filter: Option<&'a HirExpression>,
+    pub body: Option<&'a HirBlock>,
+    pub identity: Option<&'a HirExpression>,
+    pub conversion: Option<(&'a [HirStatement], Option<&'a (DefId, Symbol)>)>,
+    pub expr: &'a HirExpression,
+}
+
+/// A staged frame either publishes all of its state or returns it for diagnostics only.
+/// Divergence is published only with authored evidence: an outward exit recorded at the
+/// terminator during staging whose mark still matches the frame, proving nothing was emitted
+/// or allocated after it. A sealed frontier alone is not evidence of divergence: partial CFG
+/// can seal it too, and state mutated after the last authored exit is a silent failure.
+enum ReductionOutcome<T> {
+    Value(T),
+    Diverged(T),
+    Abort(T),
+}
+
+fn finish_reduction_frame<T>(staged: T, has_value: bool, new_errors: bool, diverged: bool) -> ReductionOutcome<T> {
+    if new_errors {
+        ReductionOutcome::Abort(staged)
+    } else if has_value {
+        ReductionOutcome::Value(staged)
+    } else if diverged {
+        ReductionOutcome::Diverged(staged)
+    } else {
+        ReductionOutcome::Abort(staged)
+    }
+}
+
+/// Whether a frame that stopped without a value on a closed frontier carries authored
+/// divergence evidence: an outward exit was recorded during staging and the frame is frozen
+/// at its mark, so the exit — not a later silent failure — explains the missing value.
+/// Pure over the mark, so the bounded proof test explores every publication decision.
+fn frame_diverged_explicitly(
+    mark: Option<&DivergenceMark>,
+    now: &DivergenceMark,
+    was_open: bool,
+    closed: bool,
+) -> bool {
+    was_open && closed && matches!(mark, Some(recorded) if recorded == now)
+}
+
+enum ReductionRoute {
+    Sequential,
+    Lowered(MirOperand),
+}
+
+#[derive(Clone, Copy)]
+struct ReductionAxis<'a> {
+    source: &'a MirPlace,
+    bounds: &'a [MirOperand],
+    coordinates: &'a [MirLocalId],
+    element_local: MirLocalId,
+    element: TypeId,
+    matrix: bool,
+    dimensions: Option<&'a [i64]>,
+    filter: Option<&'a HirExpression>,
+    body: Option<&'a HirBlock>,
+    prelude: Option<&'a [HirStatement]>,
+    axis: usize,
+    continuation: MirBlockId,
+    span: Span,
+}
+
+struct TensorReductionTypes {
+    rank: usize,
+    matrix: bool,
+    accumulator_ty: MirType,
+    integer: MirType,
+    element: TypeId,
+}
+
+struct TensorGroupPlan {
+    dynamic: bool,
+    dimensions: Vec<usize>,
+    axes: Vec<usize>,
+}
+
+struct ReductionBucketSetup {
+    op: radix_hir::HirReductionOp,
+    count: usize,
+    initial: MirConstant,
+    term: TypeId,
+    term_ty: MirType,
+    accumulator_ty: MirType,
+    boolean: MirType,
+    integer: MirType,
+    grouped_arg: bool,
+    rank: usize,
+    span: Span,
+}
+
+struct TensorReductionWalk<'a> {
+    op: radix_hir::HirReductionOp,
+    source_place: &'a MirPlace,
+    bounds: &'a [MirOperand],
+    coordinates: &'a [(DefId, Symbol)],
+    binding: Option<&'a (DefId, Symbol)>,
+    conversion: Option<(&'a [HirStatement], Option<&'a (DefId, Symbol)>)>,
+    filter: Option<&'a HirExpression>,
+    body: Option<&'a HirBlock>,
+    group: Option<&'a HirExpression>,
+    buckets: &'a [ReductionBucket],
+    group_dims: &'a [usize],
+    error_tensor: Option<MirOperand>,
+    dynamic_output: Option<MirOperand>,
+    grouped_arg_axis: Option<usize>,
+    term_ty: MirType,
+    accumulator_ty: MirType,
+    integer: MirType,
+    element: TypeId,
+    matrix: bool,
+    dimensions: Option<&'a [i64]>,
+    rank: usize,
+    after: MirBlockId,
+    span: Span,
+}
+
+struct TensorReductionResult<'a> {
+    op: radix_hir::HirReductionOp,
+    grouped: bool,
+    dynamic_output: Option<MirOperand>,
+    identity: Option<MirOperand>,
+    buckets: &'a [ReductionBucket],
+    result_ty: MirType,
+    accumulator_ty: MirType,
+    group_dims: &'a [usize],
+    rank: usize,
+    unfiltered: bool,
+    dimensions: Option<&'a [i64]>,
+    span: Span,
+}
+
+impl<'a> FunctionBuilder<'a> {
+    /// Copy the complete function-local construction state. Deferred queues are replaced
+    /// before lowering because the context's queue handles are shared across builders.
+    fn reduction_snapshot(&self) -> Self {
+        Self {
+            carried_hir_ids: self.carried_hir_ids.clone(),
+            carried_seeds: self.carried_seeds.clone(),
+            awaited_operand: self.awaited_operand,
+            types: self.types,
+            context: self.context.clone(),
+            bindings: self.bindings.clone(),
+            temps: self.temps.clone(),
+            blocks: self.blocks.clone(),
+            errors: self.errors.clone(),
+            storage: self.storage.clone(),
+            signature: self.signature.clone(),
+            scopes: self.scopes.clone(),
+            device: self.device.clone(),
+            closures: self.closures.clone(),
+            synthetics: self.synthetics.clone(),
+            aux: self.aux.clone(),
+            divergence_mark: self.divergence_mark,
+        }
+    }
+
+    /// An outward edge is not sufficient if another newly created, reachable branch is
+    /// unfinished. Original blocks other than the entry belong to the enclosing context.
+    /// The transaction pairs this completeness walk with the explicit [`DivergenceMark`]
+    /// recorded at `terminate_current`: the walk proves the staged CFG is closed, the mark
+    /// proves the outward exit was authored and nothing followed it.
+    fn reduction_outward_terminator(&self, enclosing: &Self) -> bool {
+        let Some(entry) = enclosing.storage.frontier.current() else {
+            return false;
+        };
+        let Some(last) = self.storage.frontier.last_terminated() else {
+            return false;
+        };
+        let block = &self.blocks[last.0 as usize];
+        let Some(terminator) = &block.terminator else {
+            return false;
+        };
+        let outward = match &terminator.kind {
+            MirTerminatorKind::Return(_) | MirTerminatorKind::ReturnError(_) => true,
+            MirTerminatorKind::Goto(target) => {
+                enclosing
+                    .scopes
+                    .breakables
+                    .iter()
+                    .any(|scope| scope.perge_target == Some(*target) || scope.rumpe_target == *target)
+                    || enclosing
+                        .scopes
+                        .handlers
+                        .iter()
+                        .any(|scope| scope.error_block == *target)
+                    || enclosing
+                        .scopes
+                        .traps
+                        .iter()
+                        .any(|scope| scope.join_block == *target)
+            }
+            MirTerminatorKind::Unreachable => block.statements.iter().any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::RuntimeCall { call, .. } if call.intrinsic == MirIntrinsic::Abort
+                )
+            }),
+            MirTerminatorKind::ReturnThread
+            | MirTerminatorKind::TryCall { .. }
+            | MirTerminatorKind::Branch { .. }
+            | MirTerminatorKind::Switch { .. } => false,
+        };
+        if !outward {
+            return false;
+        }
+        let mut pending = vec![entry];
+        let mut seen = vec![false; self.blocks.len()];
+        while let Some(id) = pending.pop() {
+            let index = id.0 as usize;
+            if index >= self.blocks.len() {
+                return false;
+            }
+            if std::mem::replace(&mut seen[index], true) {
+                continue;
+            }
+            if id != entry && index < enclosing.blocks.len() {
+                continue;
+            }
+            let Some(terminator) = &self.blocks[index].terminator else {
+                return false;
+            };
+            pending.extend(radix_mir::visit::terminator_successors(&terminator.kind));
+        }
+        true
+    }
+
     /// Lower a typed tensor/matrix reduction, choosing sequential or `filum` form.
     ///
     /// Absent `body` folds source elements; a body yields terms through valued
@@ -59,24 +299,95 @@ impl FunctionBuilder<'_> {
     /// # Errors
     /// Unsupported source/rank/device placement records errors. Missing metadata,
     /// unsupported result shapes, or failed nested lowering can return `None`.
-    /// Bindings and fold state are restored on the normal completion path only.
-    // WHY: the joined-source head shares every clause with the single-source form; grouping the refusal beside the other shape refusals keeps one error channel.
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::lower) fn lower_reduction_expr(
-        &mut self,
-        op: radix_hir::HirReductionOp,
-        source: &HirExpression,
-        lockstep: &[HirReductionLockstep],
-        coordinates: &[(DefId, Symbol)],
-        group: Option<&HirExpression>,
-        filum: bool,
-        binding: Option<&(DefId, Symbol)>,
-        filter: Option<&HirExpression>,
-        body: Option<&HirBlock>,
-        identity: Option<&HirExpression>,
-        conversion: Option<(&[HirStatement], Option<&(DefId, Symbol)>)>,
-        expr: &HirExpression,
-    ) -> Option<MirOperand> {
+    /// Diagnosed failures and silent failures discard staged state unless the frame carries
+    /// an authored outward exit — recorded at the terminator — that is unchanged since the
+    /// exit and whose CFG is complete. Such an intentional divergence commits its terminating
+    /// control flow. Bindings and fold state are restored even when nested lowering returns
+    /// `None`.
+    /// A walk whose block closes mid-body (control leaving through an enclosing
+    /// `perge`/`redde` edge) refuses by `reduction_walk_body_block_closed` so a
+    /// half-emitted loop body is always discarded with the lowering errors.
+    pub(in crate::lower) fn lower_reduction_expr(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
+        self.with_reduction_transaction(reduction.expr.span, |staged| staged.lower_reduction_expr_staged(reduction))
+    }
+
+    fn with_reduction_transaction<T>(&mut self, span: Span, lower: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        // Nested lowering may change existing blocks, scopes, and auxiliary tables, not just
+        // append storage. Stage the entire builder and publish only a completed reduction.
+        // Deferred-policy queues are shared across builders, so stage those separately too.
+        let mut staged = self.reduction_snapshot();
+        // Exits recorded before this staging started belong to the enclosing frame; only an
+        // authored exit emitted while staging counts as this frame's divergence evidence.
+        staged.divergence_mark = None;
+        let queues = self.context.tensor_edges.clone();
+        staged.context.tensor_edges.pending_limes = Default::default();
+        staged.context.tensor_edges.pending_sort_directions = Default::default();
+        staged.context.tensor_edges.pending_tensor_policies = Default::default();
+        let error_count = self.errors.len();
+        let was_open = self.storage.frontier.current().is_some();
+        let result = lower(&mut staged);
+        let new_errors = staged.errors.len() != error_count;
+        let closed = staged.storage.frontier.current().is_none();
+        let frozen = staged.divergence_freeze_fingerprint();
+        let diverged = frame_diverged_explicitly(staged.divergence_mark.as_ref(), &frozen, was_open, closed)
+            && staged.reduction_outward_terminator(self);
+        let mut staged = match finish_reduction_frame(staged, result.is_some(), new_errors, diverged) {
+            ReductionOutcome::Value(staged) | ReductionOutcome::Diverged(staged) => staged,
+            ReductionOutcome::Abort(mut staged) => {
+                if staged.errors.len() == error_count {
+                    self.errors
+                        .push(MirError::validation(span, "reduction lowering failed without a diagnostic"));
+                } else {
+                    self.errors.extend(staged.errors.drain(error_count..));
+                }
+                return None;
+            }
+        };
+        // Take all locks before publishing any queue entries or builder state.
+        let staged_queues = staged.context.tensor_edges.clone();
+        let (
+            Ok(mut limes),
+            Ok(mut sorts),
+            Ok(mut policies),
+            Ok(mut new_limes),
+            Ok(mut new_sorts),
+            Ok(mut new_policies),
+        ) = (
+            queues.pending_limes.lock(),
+            queues.pending_sort_directions.lock(),
+            queues.pending_tensor_policies.lock(),
+            staged_queues.pending_limes.lock(),
+            staged_queues.pending_sort_directions.lock(),
+            staged_queues.pending_tensor_policies.lock(),
+        )
+        else {
+            self.errors
+                .push(MirError::validation(span, "reduction deferred policy queue was poisoned"));
+            return None;
+        };
+        limes.extend(new_limes.drain(..));
+        sorts.extend(new_sorts.drain(..));
+        policies.extend(new_policies.drain(..));
+        staged.context.tensor_edges = queues.clone();
+        *self = staged;
+        result
+    }
+
+    fn lower_reduction_expr_staged(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
+        let ReductionExpr {
+            op,
+            source,
+            lockstep: _,
+            coordinates,
+            group,
+            filum: _,
+            binding,
+            filter,
+            body,
+            identity,
+            conversion,
+            expr,
+        } = reduction;
         use radix_hir::HirReductionOp as Op;
         // Supported binder conversions lower on the sequential tensor fold, range walk,
         // and filum/lane nodes. Device nodes require a recognized plain conversion.
@@ -93,143 +404,9 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
-        // A written range is walked by the range loop; the checker refused every clause a
-        // range cannot carry (coordinates, groups, lanes, positional operators).
-        if matches!(source.kind, radix_hir::HirExpressionKind::Range { .. }) {
-            let has_walk_coordinates = matches!(
-                &expr.kind,
-                radix_hir::HirExpressionKind::Reduction { walk_coordinates, .. } if !walk_coordinates.is_empty()
-            );
-            if !lockstep.is_empty()
-                && (!coordinates.is_empty()
-                    || has_walk_coordinates
-                    || group.is_some()
-                    || filum
-                    || (conversion.is_none() && lockstep.iter().any(|extra| extra.raw_binding.is_some())))
-            {
-                self.errors.push(MirError {
-                    message: "unsupported MIR lowering: joined range reduction clauses".into(),
-                    issue: REDUCTA_LOCKSTEP_UNSUPPORTED.into(),
-                    span: expr.span,
-                    definition_span: None,
-                });
-                return None;
-            }
-            return self
-                .lower_range_reduction_expr(op, source, lockstep, binding, filter, body, identity, conversion, expr);
-        }
-        // A joined head whose primary source is not a written range has no native
-        // walk to align its extra members with.
-        if !lockstep.is_empty() {
-            self.errors.push(MirError {
-                message: "unsupported MIR lowering: lockstep reduction sources have no lowering".into(),
-                issue: REDUCTA_LOCKSTEP_UNSUPPORTED.into(),
-                span: expr.span,
-                definition_span: None,
-            });
-            return None;
-        }
-        // A grouped reduction a device runs as a whole-grid collective.
-        let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
-        // A grouped reduction selected as the kernel's lane region takes the grid form even
-        // without a `thread lane` term: its term is then the element itself.
-        if group.is_some() && !filum && grouped_grid_op && self.is_device_lowering() && self.is_lane_region(expr) {
-            return self.lower_filum_reduce_expr(
-                &FilumReduceLowering {
-                    op,
-                    form: MirFilumForm::Grid,
-                    source,
-                    group,
-                    coordinates,
-                    filum: false,
-                    binding,
-                    filter,
-                    body,
-                    identity,
-                    conversion,
-                },
-                expr,
-            );
-        }
-        // Device lane regions need reduction nodes; host kernels keep sequential folds.
-        // Outside grid regions, only ungrouped sums select the declared recipe.
-        if filum && self.is_device_lowering() && (group.is_none() || grouped_grid_op) {
-            let form = if self.is_lane_region(expr) {
-                MirFilumForm::Grid
-            } else if self.device.lane.is_some() {
-                MirFilumForm::Nested
-            } else {
-                MirFilumForm::Declared
-            };
-            if form != MirFilumForm::Declared {
-                return self.lower_filum_reduce_expr(
-                    &FilumReduceLowering {
-                        op,
-                        form,
-                        source,
-                        group,
-                        coordinates,
-                        filum,
-                        binding,
-                        filter,
-                        body,
-                        identity,
-                        conversion,
-                    },
-                    expr,
-                );
-            }
-        }
-        if self.is_device_lowering() && filum && group.is_some() {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                if grouped_grid_op {
-                    "grouped grid reduction must be the top-level lane region"
-                } else {
-                    "a grouped `thread` reduction on the device supports sum, count, max and min"
-                },
-            ));
-            return None;
-        }
-        if op == Op::Sum
-            && group.is_none()
-            && matches!(
-                self.normalized_type(self.types.peel_access_marker(source.ty?).1),
-                Type::Tensor(..)
-            )
-            && (self.is_device_lowering() || (self.is_host_kernel_lowering() && conversion.is_none()))
-            && matches!(
-                self.normalized_type(expr.ty?),
-                Type::Primitive(Primitive::Float)
-                    | Type::SizedNumeric(Primitive::Float, _)
-                    | Type::PolicyFloat(_, _)
-                    | Type::RangedFloat { .. }
-            )
-        {
-            // Float sums use the runtime reduction recipe only where a host-kernel or device
-            // reduction consumer exists. Ordinary host functions keep the portable sequential
-            // fold below, including explicit term bodies; integer sums do too.
-            let form = if self.is_device_lowering() {
-                MirFilumForm::Declared
-            } else {
-                MirFilumForm::Nested
-            };
-            return self.lower_filum_reduce_expr(
-                &FilumReduceLowering {
-                    op,
-                    form,
-                    source,
-                    group: None,
-                    coordinates,
-                    filum,
-                    binding,
-                    filter,
-                    body,
-                    identity: None,
-                    conversion,
-                },
-                expr,
-            );
+        match self.route_reduction(reduction)? {
+            ReductionRoute::Lowered(value) => return Some(value),
+            ReductionRoute::Sequential => {}
         }
         let source_ty = self.types.peel_access_marker(source.ty?).1;
         let (element, shape, matrix) = match self.normalized_type(source_ty) {
@@ -282,7 +459,15 @@ impl FunctionBuilder<'_> {
             let collection = match op {
                 Op::Max => Some(MirCollectionOp::TensorMax),
                 Op::Min => Some(MirCollectionOp::TensorMin),
-                _ => None,
+                Op::Sum
+                | Op::Product
+                | Op::ArgMax
+                | Op::ArgMin
+                | Op::All
+                | Op::Any
+                | Op::Count
+                | Op::First
+                | Op::Param(_) => None,
             };
             if let Some(collection) = collection {
                 let mut args = vec![self.lower_expr_value(source)?];
@@ -295,6 +480,20 @@ impl FunctionBuilder<'_> {
                     MirType::semantic(expr.ty?),
                     expr.span,
                 ));
+            }
+        }
+        // The sequential axis emitter cannot represent a scalar tensor walk. Reject it
+        // before lowering the source or allocating any fold temporaries.
+        if rank == 0 {
+            self.errors
+                .push(MirError::not_yet(expr.span, REDUCTION_RANK_ZERO_UNSUPPORTED));
+            return None;
+        }
+        // Matrix projection lowering requires a two-axis, byte-sized literal shape.
+        if matrix {
+            let dims = dimensions.as_deref()?;
+            if rank != 2 || dims.len() != 2 || u8::try_from(dims[0]).is_err() || u8::try_from(dims[1]).is_err() {
+                return None;
             }
         }
         let result_ty = MirType::semantic(expr.ty?);
@@ -347,8 +546,13 @@ impl FunctionBuilder<'_> {
             Op::Count => integer,
             Op::All | Op::Any => boolean,
             Op::First => MirType::semantic(element),
-            _ => term_ty,
+            Op::Max | Op::Min | Op::ArgMax | Op::ArgMin | Op::Param(_) => term_ty,
         };
+        let TensorGroupPlan { dynamic: dynamic_group, dimensions: group_dims, axes: dynamic_axes } = self
+            .plan_tensor_reduction(
+                reduction,
+                TensorReductionTypes { rank, matrix, accumulator_ty, integer, element },
+            )?;
         let source_value = self.lower_expr_value(source)?;
         let source_place = self.materialize_operand_place(source_value, MirType::semantic(source_ty), expr.span);
         let bounds = self.tensor_axis_bounds(&source_place, dimensions.as_deref(), rank, expr.span)?;
@@ -356,50 +560,16 @@ impl FunctionBuilder<'_> {
             Some(identity) => Some(self.lower_expr_value(identity)?),
             None => None,
         };
-        let literal_group_dims: Option<Vec<usize>> = if group.is_some() {
-            let Type::Tensor(_, shape) = self.normalized_type(expr.ty?) else {
-                return None;
-            };
-            i64s_from_literal_index(*shape, self.types).and_then(|dims| {
-                dims.into_iter()
-                    .map(|dim| usize::try_from(dim).ok())
-                    .collect()
-            })
-        } else {
-            Some(Vec::new())
-        };
-        let dynamic_group = group.is_some() && literal_group_dims.is_none();
-        if dynamic_group && op != Op::Sum {
-            self.errors
-                .push(MirError::not_yet(expr.span, "dynamic grouped reduction currently supports sum"));
-            return None;
-        }
-        let group_dims = literal_group_dims.unwrap_or_default();
         let zero = match self.types.get(accumulator_ty.semantic_id()) {
             Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => MirConstant::Float(0.0),
             Type::Primitive(Primitive::Bool) => MirConstant::Bool(false),
             _ => MirConstant::Int(0),
         };
         let dynamic_output = if dynamic_group {
-            let group = group?;
-            let keys = radix_hir::reduction_group_keys(group);
-            let mut result_bounds = Vec::with_capacity(keys.len());
-            for key in keys {
-                let radix_hir::HirExpressionKind::Path(id) = &key.kind else {
-                    self.errors
-                        .push(MirError::not_yet(key.span, "dynamic reduction key must be a coordinate"));
-                    return None;
-                };
-                let Some(axis) = coordinates
-                    .iter()
-                    .position(|(coordinate, _)| *coordinate == *id)
-                else {
-                    self.errors
-                        .push(MirError::not_yet(key.span, "dynamic reduction key is not a source coordinate"));
-                    return None;
-                };
-                result_bounds.push(bounds[axis].clone());
-            }
+            let result_bounds = dynamic_axes
+                .iter()
+                .map(|axis| bounds[*axis].clone())
+                .collect();
             let dims = self.reduction_indices(result_bounds, integer.semantic_id(), expr.span)?;
             let seed = self.construct_temp(
                 MirAggregateKind::Tensor,
@@ -429,54 +599,341 @@ impl FunctionBuilder<'_> {
                 _ => MirConstant::Int(1),
             },
             Op::All => MirConstant::Bool(true),
-            _ => zero.clone(),
-        };
-        let mut buckets = Vec::with_capacity(bucket_count);
-        for _ in 0..bucket_count {
-            let accumulator = self.push_temp(accumulator_ty, expr.span);
-            self.assign(
-                MirPlace::temp(accumulator),
-                MirOperand::Constant(initial.clone()),
-                accumulator_ty,
-                expr.span,
-            );
-            let score = self.push_temp(term_ty, expr.span);
-            let score_zero = match self.types.get(term) {
-                Type::Primitive(Primitive::Bool) => MirConstant::Bool(false),
-                Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => MirConstant::Float(0.0),
-                _ => MirConstant::Int(0),
-            };
-            self.assign(MirPlace::temp(score), MirOperand::Constant(score_zero), term_ty, expr.span);
-            let seen = self.push_temp(boolean, expr.span);
-            self.assign(
-                MirPlace::temp(seen),
-                MirOperand::Constant(MirConstant::Bool(false)),
-                boolean,
-                expr.span,
-            );
-            let mut winner = Vec::new();
-            if matches!(op, Op::ArgMax | Op::ArgMin) {
-                let coordinate_count = if grouped_arg_axis.is_some() { 1 } else { rank };
-                for _ in 0..coordinate_count {
-                    let temp = self.push_temp(integer, expr.span);
-                    self.assign(
-                        MirPlace::temp(temp),
-                        MirOperand::Constant(MirConstant::Int(0)),
-                        integer,
-                        expr.span,
-                    );
-                    winner.push(temp);
-                }
+            Op::Sum | Op::Max | Op::Min | Op::ArgMax | Op::ArgMin | Op::Any | Op::Count | Op::First | Op::Param(_) => {
+                zero.clone()
             }
-            buckets.push(ReductionBucket { accumulator, score, seen, coordinates: winner });
-        }
+        };
+        let buckets = self.initialize_reduction_buckets(ReductionBucketSetup {
+            op,
+            count: bucket_count,
+            initial,
+            term,
+            term_ty,
+            accumulator_ty,
+            boolean,
+            integer,
+            grouped_arg: grouped_arg_axis.is_some(),
+            rank,
+            span: expr.span,
+        });
         let error_tensor = if group.is_some() && !dynamic_group {
             Some(self.reduction_tensor(&buckets, result_ty, accumulator_ty, &group_dims, expr.span)?)
         } else {
             None
         };
         let after = self.fresh_block(expr.span);
-        let lowered = self.with_bindings_snapshot(|builder| {
+        self.emit_tensor_reduction_walk(TensorReductionWalk {
+            op,
+            source_place: &source_place,
+            bounds: &bounds,
+            coordinates,
+            binding,
+            conversion,
+            filter,
+            body,
+            group,
+            buckets: &buckets,
+            group_dims: &group_dims,
+            error_tensor,
+            dynamic_output: dynamic_output.clone(),
+            grouped_arg_axis,
+            term_ty,
+            accumulator_ty,
+            integer,
+            element,
+            matrix,
+            dimensions: dimensions.as_deref(),
+            rank,
+            after,
+            span: expr.span,
+        })?;
+        self.switch_to(after);
+        self.finish_tensor_reduction(TensorReductionResult {
+            op,
+            grouped: group.is_some(),
+            dynamic_output,
+            identity,
+            buckets: &buckets,
+            result_ty,
+            accumulator_ty,
+            group_dims: &group_dims,
+            rank,
+            unfiltered: filter.is_none(),
+            dimensions: dimensions.as_deref(),
+            span: expr.span,
+        })
+    }
+
+    /// Validate group shape, keys and required type rows before emitting authored expressions.
+    fn plan_tensor_reduction(
+        &mut self,
+        reduction: ReductionExpr<'_>,
+        facts: TensorReductionTypes,
+    ) -> Option<TensorGroupPlan> {
+        use radix_hir::HirReductionOp as Op;
+        let ReductionExpr { op, group, identity, coordinates, expr, .. } = reduction;
+        let TensorReductionTypes { rank, matrix, accumulator_ty, integer, element } = facts;
+        let literal_group_dims: Option<Vec<usize>> = if group.is_some() {
+            let Type::Tensor(_, shape) = self.normalized_type(expr.ty?) else {
+                return None;
+            };
+            i64s_from_literal_index(*shape, self.types).and_then(|dims| {
+                dims.into_iter()
+                    .map(|dim| usize::try_from(dim).ok())
+                    .collect()
+            })
+        } else {
+            Some(Vec::new())
+        };
+        let dynamic_group = group.is_some() && literal_group_dims.is_none();
+        if dynamic_group && op != Op::Sum {
+            self.errors
+                .push(MirError::not_yet(expr.span, "dynamic grouped reduction currently supports sum"));
+            return None;
+        }
+        let group_dims = literal_group_dims.unwrap_or_default();
+        // Resolve dynamic grouping keys before emitting the source or identity. A malformed
+        // key must not leave a partially emitted fold behind.
+        let dynamic_axes = if dynamic_group {
+            let keys = radix_hir::reduction_group_keys(group?);
+            let mut axes = Vec::with_capacity(keys.len());
+            for key in keys {
+                let radix_hir::HirExpressionKind::Path(id) = &key.kind else {
+                    self.errors
+                        .push(MirError::not_yet(key.span, "dynamic reduction key must be a coordinate"));
+                    return None;
+                };
+                let Some(axis) = coordinates
+                    .iter()
+                    .position(|(coordinate, _)| *coordinate == *id)
+                    .filter(|axis| *axis < rank)
+                else {
+                    self.errors
+                        .push(MirError::not_yet(key.span, "dynamic reduction key is not a source coordinate"));
+                    return None;
+                };
+                axes.push(axis);
+            }
+            axes
+        } else {
+            Vec::new()
+        };
+        // These type rows are required by the later bucket and axis emitters. Check them
+        // before lowering either authored expression, so missing analysis metadata cannot
+        // strand a partially constructed reduction.
+        if group.is_some() && !dynamic_group {
+            self.require_array(accumulator_ty.semantic_id(), expr.span, "reduction tensor element list")?;
+            self.require_array(
+                self.types.primitive(Primitive::Int),
+                expr.span,
+                "reduction tensor dimension list",
+            )?;
+            if matches!(op, Op::Max | Op::Min | Op::ArgMax | Op::ArgMin) && identity.is_none() {
+                self.types
+                    .find_equal(&Type::Option(accumulator_ty.semantic_id()))?;
+            }
+        }
+        if dynamic_group || (!matrix && !self.is_device_lowering()) {
+            self.require_array(integer.semantic_id(), expr.span, "reduction index list")?;
+        }
+        if !matrix && !self.is_device_lowering() {
+            self.types.find_equal(&Type::Option(element))?;
+        }
+        Some(TensorGroupPlan { dynamic: dynamic_group, dimensions: group_dims, axes: dynamic_axes })
+    }
+
+    /// Choose a range or device lowering before starting the sequential tensor fold.
+    fn route_reduction(&mut self, reduction: ReductionExpr<'_>) -> Option<ReductionRoute> {
+        use radix_hir::HirReductionOp as Op;
+        let ReductionExpr {
+            op,
+            source,
+            lockstep,
+            coordinates,
+            group,
+            filum,
+            binding,
+            filter,
+            body,
+            identity,
+            conversion,
+            expr,
+        } = reduction;
+        // A written range is walked by the range loop; the checker refused every clause a
+        // range cannot carry (coordinates, groups, lanes, positional operators).
+        if matches!(source.kind, radix_hir::HirExpressionKind::Range { .. }) {
+            let has_walk_coordinates = matches!(
+                &expr.kind,
+                radix_hir::HirExpressionKind::Reduction { walk_coordinates, .. } if !walk_coordinates.is_empty()
+            );
+            if !lockstep.is_empty()
+                && (!coordinates.is_empty()
+                    || has_walk_coordinates
+                    || group.is_some()
+                    || filum
+                    || (conversion.is_none() && lockstep.iter().any(|extra| extra.raw_binding.is_some())))
+            {
+                self.errors.push(MirError {
+                    message: "unsupported MIR lowering: joined range reduction clauses".into(),
+                    issue: REDUCTA_LOCKSTEP_UNSUPPORTED.into(),
+                    span: expr.span,
+                    definition_span: None,
+                });
+                return None;
+            }
+            return self
+                .lower_range_reduction_expr(op, source, lockstep, binding, filter, body, identity, conversion, expr)
+                .map(ReductionRoute::Lowered);
+        }
+        // A joined head whose primary source is not a written range has no native
+        // walk to align its extra members with.
+        if !lockstep.is_empty() {
+            self.errors.push(MirError {
+                message: "unsupported MIR lowering: lockstep reduction sources have no lowering".into(),
+                issue: REDUCTA_LOCKSTEP_UNSUPPORTED.into(),
+                span: expr.span,
+                definition_span: None,
+            });
+            return None;
+        }
+        // A grouped reduction a device runs as a whole-grid collective.
+        let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
+        // A grouped reduction selected as the kernel's lane region takes the grid form even
+        // without a `thread lane` term: its term is then the element itself.
+        if group.is_some() && !filum && grouped_grid_op && self.is_device_lowering() && self.is_lane_region(expr) {
+            return self
+                .lower_filum_reduce_expr(
+                    &FilumReduceLowering {
+                        op,
+                        form: MirFilumForm::Grid,
+                        source,
+                        group,
+                        coordinates,
+                        filum: false,
+                        binding,
+                        filter,
+                        body,
+                        identity,
+                        conversion,
+                    },
+                    expr,
+                )
+                .map(ReductionRoute::Lowered);
+        }
+        // Device lane regions need reduction nodes; host kernels keep sequential folds.
+        // Outside grid regions, only ungrouped sums select the declared recipe.
+        if filum && self.is_device_lowering() && (group.is_none() || grouped_grid_op) {
+            let form = if self.is_lane_region(expr) {
+                MirFilumForm::Grid
+            } else if self.device.lane.is_some() {
+                MirFilumForm::Nested
+            } else {
+                MirFilumForm::Declared
+            };
+            if form != MirFilumForm::Declared {
+                return self
+                    .lower_filum_reduce_expr(
+                        &FilumReduceLowering {
+                            op,
+                            form,
+                            source,
+                            group,
+                            coordinates,
+                            filum,
+                            binding,
+                            filter,
+                            body,
+                            identity,
+                            conversion,
+                        },
+                        expr,
+                    )
+                    .map(ReductionRoute::Lowered);
+            }
+        }
+        if self.is_device_lowering() && filum && group.is_some() {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                if grouped_grid_op {
+                    "grouped grid reduction must be the top-level lane region"
+                } else {
+                    "a grouped `thread` reduction on the device supports sum, count, max and min"
+                },
+            ));
+            return None;
+        }
+        if op == Op::Sum
+            && group.is_none()
+            && matches!(
+                self.normalized_type(self.types.peel_access_marker(source.ty?).1),
+                Type::Tensor(..)
+            )
+            && ((self.is_host_kernel_lowering() && conversion.is_none())
+                || (self.is_device_lowering() && conversion.is_some()))
+            && matches!(
+                self.normalized_type(expr.ty?),
+                Type::Primitive(Primitive::Float)
+                    | Type::SizedNumeric(Primitive::Float, _)
+                    | Type::PolicyFloat(_, _)
+                    | Type::RangedFloat { .. }
+            )
+        {
+            // Host kernels have a runtime reduction consumer. Converted device binders
+            // retain their declared node; other device sums use the sequential walk.
+            let form = if self.is_device_lowering() {
+                MirFilumForm::Declared
+            } else {
+                MirFilumForm::Nested
+            };
+            return self
+                .lower_filum_reduce_expr(
+                    &FilumReduceLowering {
+                        op,
+                        form,
+                        source,
+                        group: None,
+                        coordinates,
+                        filum,
+                        binding,
+                        filter,
+                        body,
+                        identity: None,
+                        conversion,
+                    },
+                    expr,
+                )
+                .map(ReductionRoute::Lowered);
+        }
+        Some(ReductionRoute::Sequential)
+    }
+
+    fn emit_tensor_reduction_walk(&mut self, walk: TensorReductionWalk<'_>) -> Option<()> {
+        let TensorReductionWalk {
+            op,
+            source_place,
+            bounds,
+            coordinates,
+            binding,
+            conversion,
+            filter,
+            body,
+            group,
+            buckets,
+            group_dims,
+            error_tensor,
+            dynamic_output,
+            grouped_arg_axis,
+            term_ty,
+            accumulator_ty,
+            integer,
+            element,
+            matrix,
+            dimensions,
+            rank,
+            after,
+            span,
+        } = walk;
+        self.with_bindings_snapshot(|builder| {
             let mut coordinate_locals = Vec::new();
             for axis in 0..rank {
                 let local = builder.next_local_id();
@@ -485,7 +942,7 @@ impl FunctionBuilder<'_> {
                     name: coordinates.get(axis).map(|(_, name)| *name),
                     ty: integer,
                     mutable: true,
-                    span: expr.span,
+                    span,
                 });
                 if let Some((id, _)) = coordinates.get(axis) {
                     builder
@@ -510,7 +967,7 @@ impl FunctionBuilder<'_> {
                 name: raw_name,
                 ty: MirType::semantic(element),
                 mutable: true,
-                span: expr.span,
+                span,
             });
             if let Some(id) = raw_id {
                 builder
@@ -521,56 +978,118 @@ impl FunctionBuilder<'_> {
                 op,
                 term_ty,
                 accumulator_ty,
-                buckets: buckets.clone(),
+                buckets: buckets.to_vec(),
                 coordinates: grouped_arg_axis
                     .and_then(|axis| coordinate_locals.get(axis).copied())
                     .map_or_else(|| coordinate_locals.clone(), |coordinate| vec![coordinate]),
                 coordinate_ty: integer,
                 group: group.cloned(),
-                group_dims: group_dims.clone(),
+                group_dims: group_dims.to_vec(),
                 error_tensor,
-                dynamic_output: dynamic_output.clone(),
+                dynamic_output,
                 element: Some(element_local),
             };
             builder.with_return_target(super::super::ReturnTarget::ReductionFold(Box::new(fold)), |builder| {
-                builder.lower_reduction_axis(
-                    &source_place,
-                    &bounds,
-                    &coordinate_locals,
+                builder.lower_reduction_axis(ReductionAxis {
+                    source: source_place,
+                    bounds,
+                    coordinates: &coordinate_locals,
                     element_local,
                     element,
                     matrix,
-                    dimensions.as_deref(),
+                    dimensions,
                     filter,
                     body,
-                    conversion.map(|(prelude, _)| prelude),
-                    0,
-                    after,
-                    expr.span,
-                )
+                    prelude: conversion.map(|(prelude, _)| prelude),
+                    axis: 0,
+                    continuation: after,
+                    span,
+                })
             })
-        });
-        lowered?;
-        self.switch_to(after);
-        if group.is_some() {
+        })
+    }
+
+    fn initialize_reduction_buckets(&mut self, setup: ReductionBucketSetup) -> Vec<ReductionBucket> {
+        use radix_hir::HirReductionOp as Op;
+        let ReductionBucketSetup {
+            op,
+            count,
+            initial,
+            term,
+            term_ty,
+            accumulator_ty,
+            boolean,
+            integer,
+            grouped_arg,
+            rank,
+            span,
+        } = setup;
+        let mut buckets = Vec::with_capacity(count);
+        for _ in 0..count {
+            let accumulator = self.push_temp(accumulator_ty, span);
+            self.assign(
+                MirPlace::temp(accumulator),
+                MirOperand::Constant(initial.clone()),
+                accumulator_ty,
+                span,
+            );
+            let score = self.push_temp(term_ty, span);
+            let score_zero = match self.types.get(term) {
+                Type::Primitive(Primitive::Bool) => MirConstant::Bool(false),
+                Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => MirConstant::Float(0.0),
+                _ => MirConstant::Int(0),
+            };
+            self.assign(MirPlace::temp(score), MirOperand::Constant(score_zero), term_ty, span);
+            let seen = self.push_temp(boolean, span);
+            self.assign(
+                MirPlace::temp(seen),
+                MirOperand::Constant(MirConstant::Bool(false)),
+                boolean,
+                span,
+            );
+            let mut winner = Vec::new();
+            if matches!(op, Op::ArgMax | Op::ArgMin) {
+                let coordinate_count = if grouped_arg { 1 } else { rank };
+                for _ in 0..coordinate_count {
+                    let temp = self.push_temp(integer, span);
+                    self.assign(MirPlace::temp(temp), MirOperand::Constant(MirConstant::Int(0)), integer, span);
+                    winner.push(temp);
+                }
+            }
+            buckets.push(ReductionBucket { accumulator, score, seen, coordinates: winner });
+        }
+        buckets
+    }
+
+    fn finish_tensor_reduction(&mut self, result: TensorReductionResult<'_>) -> Option<MirOperand> {
+        use radix_hir::HirReductionOp as Op;
+        let TensorReductionResult {
+            op,
+            grouped,
+            dynamic_output,
+            identity,
+            buckets,
+            result_ty,
+            accumulator_ty,
+            group_dims,
+            rank,
+            unfiltered,
+            dimensions,
+            span,
+        } = result;
+        if grouped {
             if let Some(output) = dynamic_output {
                 return Some(output);
             }
             if matches!(op, Op::Max | Op::Min | Op::ArgMax | Op::ArgMin) {
                 let Some(identity) = identity.clone() else {
-                    return self.reduction_optional_buckets(
-                        &buckets,
-                        result_ty,
-                        accumulator_ty,
-                        &group_dims,
-                        expr.span,
-                    );
+                    return self.reduction_optional_buckets(buckets, result_ty, accumulator_ty, group_dims, span);
                 };
-                for bucket in &buckets {
-                    self.reduction_empty_identity(bucket, identity.clone(), accumulator_ty, expr.span);
+                for bucket in buckets {
+                    self.reduction_empty_identity(bucket, identity.clone(), accumulator_ty, span);
                 }
             }
-            return self.reduction_tensor(&buckets, result_ty, accumulator_ty, &group_dims, expr.span);
+            return self.reduction_tensor(buckets, result_ty, accumulator_ty, group_dims, span);
         }
         let bucket = &buckets[0];
         let result = if matches!(op, Op::ArgMax | Op::ArgMin) {
@@ -591,7 +1110,7 @@ impl FunctionBuilder<'_> {
                             .collect(),
                     ),
                     MirType::semantic(inner),
-                    expr.span,
+                    span,
                 )
             }
         } else {
@@ -600,37 +1119,35 @@ impl FunctionBuilder<'_> {
         if matches!(op, Op::Max | Op::Min | Op::ArgMax | Op::ArgMin | Op::First) {
             if op != Op::First
                 && identity.is_none()
-                && filter.is_none()
-                && dimensions
-                    .as_ref()
-                    .is_some_and(|d| !d.is_empty() && d.iter().all(|n| *n > 0))
+                && unfiltered
+                && dimensions.is_some_and(|d| !d.is_empty() && d.iter().all(|n| *n > 0))
             {
                 return Some(result);
             }
-            let destination = self.push_temp(result_ty, expr.span);
-            let nonempty = self.fresh_block(expr.span);
-            let empty = self.fresh_block(expr.span);
-            let join = self.fresh_block(expr.span);
+            let destination = self.push_temp(result_ty, span);
+            let nonempty = self.fresh_block(span);
+            let empty = self.fresh_block(span);
+            let join = self.fresh_block(span);
             self.terminate_current(
                 MirTerminatorKind::Branch {
                     condition: MirOperand::Temp(bucket.seen),
                     then_block: nonempty,
                     else_block: empty,
                 },
-                expr.span,
+                span,
             );
             self.switch_to(nonempty);
             let result = if matches!(self.types.get(result_ty.semantic_id()), Type::Option(_)) {
-                self.assign_temp(MirValueKind::Option(MirOptionOp::Some(result)), result_ty, expr.span)
+                self.assign_temp(MirValueKind::Option(MirOptionOp::Some(result)), result_ty, span)
             } else {
                 result
             };
-            self.assign(MirPlace::temp(destination), result, result_ty, expr.span);
-            self.terminate_current(MirTerminatorKind::Goto(join), expr.span);
+            self.assign(MirPlace::temp(destination), result, result_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
             self.switch_to(empty);
             let empty_result = identity.unwrap_or(MirOperand::Constant(MirConstant::Nil));
-            self.assign(MirPlace::temp(destination), empty_result, result_ty, expr.span);
-            self.terminate_current(MirTerminatorKind::Goto(join), expr.span);
+            self.assign(MirPlace::temp(destination), empty_result, result_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
             self.switch_to(join);
             return Some(MirOperand::Temp(destination));
         }
@@ -701,7 +1218,7 @@ impl FunctionBuilder<'_> {
         if !lockstep.is_empty() {
             let length = |source: &HirExpression| -> Option<u64> {
                 match &source.kind {
-                    radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start } => {
+                    radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start, .. } => {
                         let start = radix_semantic::passes::const_int_value(start)?;
                         let end = radix_semantic::passes::const_int_value(end)?;
                         let stride = match step {
@@ -761,6 +1278,8 @@ impl FunctionBuilder<'_> {
                 };
                 let value = self.lower_expr_value(&extra.source)?;
                 if !self.current_is_open() {
+                    self.errors
+                        .push(MirError::not_yet(extra.source.span, REDUCTION_BLOCK_CLOSED_UNSUPPORTED));
                     return None;
                 }
                 // Capture even a place operand: later source evaluation may rebind it.
@@ -780,6 +1299,7 @@ impl FunctionBuilder<'_> {
                 step: extra_step,
                 kind: extra_kind,
                 implied_start: extra_implied,
+                ..
             } = &extra.source.kind
             else {
                 self.errors.push(MirError {
@@ -957,7 +1477,7 @@ impl FunctionBuilder<'_> {
         let accumulator_ty = match op {
             Op::All | Op::Any => boolean,
             Op::Max | Op::Min => term_ty,
-            _ => value_ty,
+            Op::Sum | Op::Product | Op::ArgMax | Op::ArgMin | Op::Count | Op::First | Op::Param(_) => value_ty,
         };
         let zero = match self.types.get(accumulator_ty.semantic_id()) {
             Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => MirConstant::Float(0.0),
@@ -970,7 +1490,9 @@ impl FunctionBuilder<'_> {
                 _ => MirConstant::Int(1),
             },
             Op::All => MirConstant::Bool(true),
-            _ => zero.clone(),
+            Op::Sum | Op::Max | Op::Min | Op::ArgMax | Op::ArgMin | Op::Any | Op::Count | Op::First | Op::Param(_) => {
+                zero.clone()
+            }
         };
         let accumulator = self.push_temp(accumulator_ty, expr.span);
         self.assign(
@@ -1204,25 +1726,25 @@ impl FunctionBuilder<'_> {
     /// The innermost axis reads an element, runs/folds its term, and owns break/continue.
     /// Matrices require two literal dimensions fitting `u8`; tensor reads unwrap only
     /// after loop bounds establish valid coordinates. Missing facts return `None`.
-    pub(super) fn lower_reduction_axis(
-        &mut self,
-        source: &MirPlace,
-        bounds: &[MirOperand],
-        coordinates: &[MirLocalId],
-        element_local: MirLocalId,
-        element: TypeId,
-        matrix: bool,
-        dimensions: Option<&[i64]>,
-        filter: Option<&HirExpression>,
-        body: Option<&HirBlock>,
-        prelude: Option<&[HirStatement]>,
-        axis: usize,
-        continuation: MirBlockId,
-        span: Span,
-    ) -> Option<()> {
+    fn lower_reduction_axis(&mut self, walk: ReductionAxis<'_>) -> Option<()> {
+        let ReductionAxis {
+            source,
+            bounds,
+            coordinates,
+            element_local,
+            element,
+            matrix,
+            dimensions,
+            filter,
+            body,
+            prelude,
+            axis,
+            continuation,
+            span,
+        } = walk;
         if axis >= coordinates.len() {
             self.errors
-                .push(MirError::not_yet(span, "reducta_rank_zero_not_lowered"));
+                .push(MirError::not_yet(span, REDUCTION_RANK_ZERO_UNSUPPORTED));
             return None;
         }
         let coordinate = coordinates[axis];
@@ -1258,21 +1780,7 @@ impl FunctionBuilder<'_> {
         );
         self.switch_to(body_block);
         if axis + 1 < coordinates.len() {
-            self.lower_reduction_axis(
-                source,
-                bounds,
-                coordinates,
-                element_local,
-                element,
-                matrix,
-                dimensions,
-                filter,
-                body,
-                prelude,
-                axis + 1,
-                increment,
-                span,
-            )?;
+            self.lower_reduction_axis(ReductionAxis { axis: axis + 1, continuation: increment, ..walk })?;
         } else {
             let element_ty = MirType::semantic(element);
             if matrix {
@@ -1362,12 +1870,16 @@ impl FunctionBuilder<'_> {
             // The binder-conversion prelude runs once per iteration, after the raw
             // element lands in its local and before the filter reads the converted
             // binder: each statement initializes one local, and the last local is the
-            // authored binder the filter and term see.
+            // authored binder the filter and term see. A prelude that closed the block
+            // (control left through an enclosing `perge`/`redde` edge) refuses by name:
+            // the half-emitted loop body must never be consumed without an error.
             if let Some(prelude) = prelude {
                 for stmt in prelude {
                     self.visit_stmt(stmt);
                 }
                 if !self.current_is_open() {
+                    self.errors
+                        .push(MirError::not_yet(span, REDUCTION_BLOCK_CLOSED_UNSUPPORTED));
                     return None;
                 }
             }
@@ -1711,7 +2223,7 @@ impl FunctionBuilder<'_> {
             Op::Product => MirBinOp::Mul,
             Op::All => MirBinOp::And,
             Op::Any => MirBinOp::Or,
-            _ => return,
+            Op::Max | Op::Min | Op::ArgMax | Op::ArgMin | Op::Count | Op::First | Op::Param(_) => return,
         };
         let next = self.new_value(
             MirValueKind::Binary { op, lhs: MirOperand::Temp(bucket.accumulator), rhs: value },
@@ -1724,3 +2236,11 @@ impl FunctionBuilder<'_> {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "reduction_test.rs"]
+mod reduction_test;
+
+#[cfg(test)]
+#[path = "reduction_proof_test.rs"]
+mod reduction_proof_test;

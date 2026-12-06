@@ -108,6 +108,8 @@ pub struct TypeTable {
     /// so inference-hole allocation needs only `&self` (identity is refused
     /// before codegen, so rollback is not required).
     next_policy_var: std::cell::Cell<u32>,
+    /// Settled policy witnesses for projecting old inference slots into HIR snapshots.
+    policy_solutions: FxHashMap<crate::policy_inference::PolicyVar, GenericPolicyArg>,
     /// Memo for [`Self::equals`] results by ordered `(TypeId, TypeId)` pair.
     /// Interior-mutable: `equals` takes `&self` and is pure over existing entries.
     equals_memo: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
@@ -151,6 +153,8 @@ pub struct TypeTable {
     first_authored_wide_int: Option<NumericWidth>,
     /// First interned wide integer width above 128 bits (`> 128`), if any.
     first_over_128_int: Option<NumericWidth>,
+    /// First source-authored integer wider than 128 bits.
+    first_authored_over_128_int: Option<NumericWidth>,
     /// First interned wide raw-bits width (`> 64` bits), if any.
     first_wide_bits: Option<BitsWidth>,
     /// First interned wide raw-bits width above 128 bits (`> 128`), if any.
@@ -239,6 +243,17 @@ pub struct TypeTableSnapshot {
     /// list, so the fact travels beside it.
     authored_bits: u64,
     authored_page_width: bool,
+    /// `None` denotes a legacy snapshot with unknown provenance.
+    #[serde(default)]
+    authored_over_128_int: Option<AuthoredOver128Int>,
+    // Text-codec metadata only; the existing binary snapshot stays unchanged.
+    #[serde(skip)]
+    authored_wide_int: Option<Option<NumericWidth>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct AuthoredOver128Int {
+    first: Option<NumericWidth>,
 }
 
 impl TypeTableSnapshot {
@@ -252,6 +267,8 @@ impl TypeTableSnapshot {
         authored_bits: u64,
         authored_page_width: bool,
     ) -> Self {
+        // Parts carry no provenance; conservatively treat wide arena entries as authored.
+        let first = types.iter().find_map(TypeTable::over_128_int_width);
         Self {
             types,
             indices,
@@ -259,7 +276,41 @@ impl TypeTableSnapshot {
             next_index_var,
             authored_bits,
             authored_page_width,
+            authored_over_128_int: Some(AuthoredOver128Int { first }),
+            authored_wide_int: None,
         }
+    }
+
+    /// Set the wide-integer provenance supplied by a snapshot codec.
+    #[must_use]
+    pub fn with_authored_over_128_int(mut self, first: Option<NumericWidth>) -> Self {
+        self.authored_over_128_int = Some(AuthoredOver128Int { first });
+        self
+    }
+
+    /// Wide-integer provenance, or `None` if the snapshot predates it.
+    #[must_use]
+    pub fn authored_over_128_int(&self) -> Option<Option<NumericWidth>> {
+        self.authored_over_128_int.as_ref().map(|value| value.first)
+    }
+
+    /// Set the portable text codec's first authored wide integer (if any).
+    #[must_use]
+    pub fn with_authored_wide_int(mut self, first: Option<NumericWidth>) -> Self {
+        self.authored_wide_int = Some(first);
+        self
+    }
+
+    /// `None` denotes a legacy snapshot without this provenance.
+    #[must_use]
+    pub fn authored_wide_int(&self) -> Option<Option<NumericWidth>> {
+        self.authored_wide_int
+    }
+
+    /// First wide integer in the arena, regardless of provenance.
+    #[must_use]
+    pub fn first_over_128_int(&self) -> Option<NumericWidth> {
+        self.types.iter().find_map(TypeTable::over_128_int_width)
     }
 
     /// Raw authored bits width mask.
@@ -389,6 +440,7 @@ impl TypeTable {
             interval_step_one: None,
             next_index_var: 0,
             next_policy_var: std::cell::Cell::new(0),
+            policy_solutions: FxHashMap::default(),
             equals_memo: RefCell::new(FxHashMap::default()),
             assignable_memo: RefCell::new(FxHashMap::default()),
             find_equal_memo: RefCell::new(FxHashMap::default()),
@@ -398,6 +450,7 @@ impl TypeTable {
             first_wide_int: None,
             first_authored_wide_int: None,
             first_over_128_int: None,
+            first_authored_over_128_int: None,
             first_wide_bits: None,
             first_over_128_bits: None,
             authored_bits: 0,
@@ -441,6 +494,11 @@ impl TypeTable {
             && let Some(width) = Self::wide_int_width(&ty)
         {
             self.first_authored_wide_int = Some(width);
+        }
+        if self.first_authored_over_128_int.is_none()
+            && let Some(width) = Self::over_128_int_width(&ty)
+        {
+            self.first_authored_over_128_int = Some(width);
         }
         if let Type::Bits(width) = &ty {
             self.authored_bits |= Self::bits_mask(*width);
@@ -672,6 +730,12 @@ impl TypeTable {
         self.first_authored_wide_int
     }
 
+    /// First source-authored integer wider than 128 bits, ignoring inferred widths.
+    #[must_use]
+    pub fn first_authored_over_128_int(&self) -> Option<NumericWidth> {
+        self.first_authored_over_128_int
+    }
+
     /// First interned wide integer width above 128 bits (`> 128`), if any.
     #[must_use]
     pub fn first_over_128_int(&self) -> Option<NumericWidth> {
@@ -812,7 +876,48 @@ impl TypeTable {
             next_index_var: self.next_index_var,
             authored_bits: self.authored_bits,
             authored_page_width: self.authored_page_width,
+            authored_over_128_int: Some(AuthoredOver128Int {
+                first: self.first_authored_over_128_int,
+            }),
+            authored_wide_int: None,
         }
+    }
+
+    /// Retain the witnesses from a successful typecheck of this arena.
+    pub fn record_policy_solutions(
+        &mut self,
+        inference: &crate::policy_inference::PolicyInference,
+    ) {
+        for index in 0..self.next_policy_var.get() {
+            let var = crate::policy_inference::PolicyVar::from_index(index as usize);
+            if let Some(witness @ (GenericPolicyArg::Policy(_) | GenericPolicyArg::Param(_))) =
+                inference.witness(var)
+            {
+                self.policy_solutions.insert(var, witness);
+            }
+        }
+    }
+
+    /// Snapshot the full arena, substituting proven policy witnesses in old
+    /// instantiation slots. The live arena remains append-only and the wire
+    /// keeps every existing ID. Genuinely unsolved slots are left untouched.
+    #[must_use]
+    pub fn snapshot_with_resolved_policies(&self) -> TypeTableSnapshot {
+        let mut snapshot = self.snapshot();
+        if !self.policy_solutions.is_empty() {
+            for ty in &mut snapshot.types {
+                if let Type::Applied(_, arguments) = ty {
+                    for argument in arguments {
+                        if let AppliedArg::Policy(GenericPolicyArg::Infer(var)) = argument
+                            && let Some(&witness) = self.policy_solutions.get(var)
+                        {
+                            *argument = AppliedArg::Policy(witness);
+                        }
+                    }
+                }
+            }
+        }
+        snapshot
     }
 
     /// Rebuild a type table from a serialized MIR image snapshot.
@@ -823,6 +928,15 @@ impl TypeTable {
     /// unspecified-shape index is out of bounds or mis-typed.
     #[allow(clippy::cast_possible_truncation)]
     pub fn from_snapshot(snapshot: TypeTableSnapshot) -> Result<Self, String> {
+        if let Some(Some(width)) = snapshot.authored_over_128_int()
+            && (!width.is_over_128_int()
+                || !snapshot
+                    .types
+                    .iter()
+                    .any(|ty| Self::over_128_int_width(ty) == Some(width)))
+        {
+            return Err("authored wide integer is absent from the type arena".to_owned());
+        }
         let mut primitives = FxHashMap::default();
         for (index, ty) in snapshot.types.iter().enumerate() {
             if let Type::Primitive(prim) = ty {
@@ -917,6 +1031,17 @@ impl TypeTable {
                 first_over_128_bits = Some(*width);
             }
         }
+        if let Some(first) = snapshot.authored_wide_int {
+            if let Some(width) = first
+                && !snapshot
+                    .types
+                    .iter()
+                    .any(|ty| Self::wide_int_width(ty) == Some(width))
+            {
+                return Err("snapshot authored-wide width is absent from the type arena".to_owned());
+            }
+            first_authored_wide_int = first;
+        }
         let interval_step_one = snapshot
             .indices
             .iter()
@@ -931,6 +1056,7 @@ impl TypeTable {
             interval_step_one,
             next_index_var: snapshot.next_index_var,
             next_policy_var: std::cell::Cell::new(0),
+            policy_solutions: FxHashMap::default(),
             equals_memo: RefCell::new(FxHashMap::default()),
             assignable_memo: RefCell::new(FxHashMap::default()),
             find_equal_memo: RefCell::new(FxHashMap::default()),
@@ -940,6 +1066,9 @@ impl TypeTable {
             first_wide_int,
             first_authored_wide_int,
             first_over_128_int,
+            first_authored_over_128_int: snapshot
+                .authored_over_128_int
+                .map_or(first_over_128_int, |value| value.first),
             first_wide_bits,
             first_over_128_bits,
             authored_bits,
@@ -1167,6 +1296,24 @@ impl TypeTable {
             .unwrap_or_else(|| self.array(element))
     }
 
+    /// Rebuild a resolved union, removing its uninhabited members.
+    ///
+    /// Call only after union diagnostics have been checked. An empty input is
+    /// preserved for callers that use it as an unresolved or erroneous shape.
+    pub fn union_absorb_never(&mut self, mut members: Vec<TypeId>) -> TypeId {
+        let never = self.primitive(Primitive::Never);
+        if members.iter().any(|&member| !self.equals(member, never)) {
+            members.retain(|&member| !self.equals(member, never));
+        }
+        if members.len() == 1
+            || (!members.is_empty() && members.iter().all(|&m| self.equals(m, never)))
+        {
+            members[0]
+        } else {
+            self.intern(Type::Union(members))
+        }
+    }
+
     /// Allocate `T ∪ nihil` as an optional type.
     pub fn option(&mut self, inner: TypeId) -> TypeId {
         self.intern(Type::Option(inner))
@@ -1352,19 +1499,18 @@ impl TypeTable {
         }
     }
 
-    /// Whether `ty` is a fixed-capacity buffer or collection: a bounded list
-    /// or length-range list, a bounded byte buffer, a bounded
-    /// `textus`/`ascii` buffer, or a bounded `queue`/`stack`. Aliases and one
-    /// access marker peel ([`Self::peel_access_marker`]), so a `ref`-marked
-    /// bounded buffer is still one. Unbounded collections, scalars,
-    /// register-class `vector`/`matrix` values and maps are not.
+    /// Whether `ty` is a bounded buffer: a fixed-capacity list, an upper-bounded
+    /// length-range list, a bounded byte/text buffer, a bounded `queue`/`stack`,
+    /// or a `pages[N]` buffer. Aliases and one access marker peel
+    /// ([`Self::peel_access_marker`]); an open upper bound is not fixed storage.
+    /// Unbounded collections, scalars, register-class `vector`/`matrix` values
+    /// and maps are not bounded buffers.
     #[must_use]
     pub fn is_bounded_buffer(&self, ty: TypeId) -> bool {
         let (_, carrier) = self.peel_access_marker(ty);
         match self.get(carrier) {
             Type::Alias(_, inner) => self.is_bounded_buffer(*inner),
-            Type::BoundedArray { .. } => true,
-            Type::RangedArray { .. } => true,
+            Type::BoundedArray { .. } | Type::RangedArray { max: Some(_), .. } => true,
             Type::BoundedBytes { .. } => true,
             Type::BoundedString { .. } => true,
             Type::BoundedAscii { .. } => true,
@@ -1605,9 +1751,13 @@ impl TypeTable {
         self.intern(Type::Promise(inner))
     }
 
-    /// Allocate a `promissum<T ⇥ E>` failable promise (two channels).
+    /// Allocate a promise, canonicalizing an uninhabited alternate channel away.
     pub fn promissum_failable(&mut self, success: TypeId, alternate: TypeId) -> TypeId {
-        self.intern(Type::PromiseFailable(success, alternate))
+        if self.equals(alternate, self.primitive(Primitive::Never)) {
+            self.promissum(success)
+        } else {
+            self.intern(Type::PromiseFailable(success, alternate))
+        }
     }
 
     /// Allocate a `cursor<T>` semantic collection.
@@ -2219,6 +2369,13 @@ impl TypeTable {
             matches!(ty, Type::SizedNumeric(p, w) if *p == prim && *w == width)
                 .then_some(TypeId(index as u32))
         })
+    }
+
+    /// Remove an uninhabited optional error channel, including transparent aliases.
+    /// Open type parameters remain present until their substitution is known.
+    #[must_use]
+    pub fn inhabited_error_channel(&self, err: Option<TypeId>) -> Option<TypeId> {
+        err.filter(|&ty| !self.equals(ty, self.primitive(Primitive::Never)))
     }
 
     /// Intern a callable's contract type from `sig`; a structurally identical
@@ -4588,7 +4745,11 @@ pub fn is_intervallum_bound_type(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
         Type::Primitive(
-            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Instant
+            Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
+                | Primitive::Decimal
+                | Primitive::Instant
         ) | Type::SizedNumeric(Primitive::Int, _)
             | Type::RangedInt {
                 policy: IntPolicy::Trapping,
@@ -4953,14 +5114,51 @@ impl GenericPolicyArg {
     }
 }
 
+/// Identity rule a resolved scoped policy domain carries for its members.
+///
+/// The written domain kind decides how witnesses compare against members: a
+/// named enum domain holds authored variant identities that compare
+/// literally, while a listed domain `[a, b]` resolves recognized reduction
+/// words to their builtin identities at declaration and resolves explicit
+/// witnesses through the reader locale pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PolicyDomainKind {
+    /// `via P ∈ [a, b]` (or an unrestricted flattened row): reduction members
+    /// carry builtin identities and witnesses resolve through the reader pack.
+    Listed,
+    /// `via P ∈ MyEnum`: members are authored enum variant identities and
+    /// witnesses compare literally.
+    Named,
+}
+
 /// Resolved members of a scoped policy parameter's domain.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PolicyDomain {
     /// Bare policy member symbols in declaration order.
     pub members: Vec<LexSymbol>,
+    /// Identity rule carried by the domain's members.
+    pub kind: PolicyDomainKind,
 }
 
 impl PolicyDomain {
+    /// A listed domain whose reduction members carry builtin identities.
+    #[must_use]
+    pub fn listed(members: Vec<LexSymbol>) -> Self {
+        Self {
+            members,
+            kind: PolicyDomainKind::Listed,
+        }
+    }
+
+    /// A named enum domain whose members are authored variant identities.
+    #[must_use]
+    pub fn named(members: Vec<LexSymbol>) -> Self {
+        Self {
+            members,
+            kind: PolicyDomainKind::Named,
+        }
+    }
+
     /// Whether a concrete policy belongs to this domain.
     pub fn contains(&self, member: LexSymbol) -> bool {
         self.members.contains(&member)

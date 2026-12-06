@@ -6,7 +6,7 @@ kind = "concept"
 category = "loop"
 grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
 canonical = false
-summary = "Dynamic empty implied ranges make unequal lockstep walks empty."
+summary = "Equal dynamic lockstep ranges include empty walks and aligned nonempty walks."
 syntax = "for exclusive <end> with inclusive <end> let <i> with <j> { ... }"
 related = ["for", "exclusive", "inclusive", "range"]
 
@@ -27,15 +27,15 @@ fn zero() → int {
 }
 
 main {
-    for exclusive negative() with inclusive positive() let i with j {
+    for exclusive negative() with inclusive negative() let i with j {
         print i, j
     }
 
-    for inclusive positive() with inclusive negative() let i with j {
+    for exclusive positive() with exclusive positive() let i with j {
         print i, j
     }
 
-    for exclusive zero() with 2 ‥ 0 let i with j {
+    for exclusive zero() with 2 ‥ 2 let i with j {
         print i, j
     }
 
@@ -46,9 +46,11 @@ main {
 
 +++ text stdout
 negative
-positive
-positive
 negative
+positive
+positive
+0 0
+1 1
 zero
 positive
 0 0

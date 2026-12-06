@@ -25,9 +25,119 @@ use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
 use crate::ty::{Elem, Inner, IntWidth, Ty, classify};
 use radix_codegen_shared::CodegenError;
-use radix_hir::{HirExpression, HirExpressionKind, HirLiteral};
+use radix_hir::{HirBinOp, HirExpression, HirExpressionKind, HirLiteral};
 
 impl Emitter<'_> {
+    /// Compare optional carriers by presence and, when present, by payload value.
+    pub(crate) fn optional_comparison(
+        &mut self,
+        op: HirBinOp,
+        inner: Inner,
+        left: Operand,
+        right: Operand,
+    ) -> Result<Operand, CodegenError> {
+        let n = self.temps;
+        self.temps += 1;
+        let a = format!("faber_opt_a{n}");
+        let b = format!("faber_opt_b{n}");
+        let ty = self.c_type(Ty::Opt(inner))?;
+        let equal = self.optional_equal_text(inner, &a, &b, &mut Vec::new())?;
+        let equal = if matches!(op, HirBinOp::NotEq | HirBinOp::StrictNotEq) {
+            format!("!({equal})")
+        } else {
+            equal
+        };
+        Ok(Operand::new(
+            format!(
+                "(__extension__ ({{ {ty} {a} = {}; {ty} {b} = {}; {equal}; }}))",
+                left.text, right.text
+            ),
+            Value::Truth,
+        )
+        .with_effect(left.effect || right.effect))
+    }
+
+    fn optional_equal_text(
+        &mut self,
+        inner: Inner,
+        a: &str,
+        b: &str,
+        active: &mut Vec<radix_hir::DefId>,
+    ) -> Result<String, CodegenError> {
+        let (pa, pb, va, vb) = if inner.value_opt_struct().is_some() {
+            (
+                format!("({a}).has"),
+                format!("({b}).has"),
+                format!("({a}).value"),
+                format!("({b}).value"),
+            )
+        } else {
+            (
+                format!("({a} != NULL)"),
+                format!("({b} != NULL)"),
+                a.to_owned(),
+                b.to_owned(),
+            )
+        };
+        let value = self.optional_payload_equal(inner.ty(), &va, &vb, active)?;
+        Ok(format!("(({pa}) == ({pb}) && (!({pa}) || ({value})))"))
+    }
+
+    fn optional_payload_equal(
+        &mut self,
+        ty: Ty,
+        a: &str,
+        b: &str,
+        active: &mut Vec<radix_hir::DefId>,
+    ) -> Result<String, CodegenError> {
+        match ty {
+            Ty::Opt(inner) => self.optional_equal_text(inner, a, b, active),
+            Ty::Class(id) => {
+                let genus = self
+                    .genera
+                    .get(&id)
+                    .ok_or_else(|| unsupported("class outside the program"))?;
+                if matches!(genus.shape, crate::genus::Shape::Enum { .. }) {
+                    return self.enum_equal(id, a, b);
+                }
+                if active.contains(&id) {
+                    return Err(not_yet("equality of recursive class values"));
+                }
+                let fields = genus.fields.clone();
+                active.push(id);
+                let mut parts = Vec::new();
+                for field in fields {
+                    parts.push(self.optional_payload_equal(
+                        field.ty,
+                        &format!("({a})->{}", field.c_name),
+                        &format!("({b})->{}", field.c_name),
+                        active,
+                    )?);
+                }
+                active.pop();
+                Ok(if parts.is_empty() {
+                    "true".to_owned()
+                } else {
+                    format!("({})", parts.join(" && "))
+                })
+            }
+            Ty::Text => {
+                self.support.need_stdio();
+                Ok(format!("(strcmp({a}, {b}) == 0)"))
+            }
+            Ty::Int
+            | Ty::Char
+            | Ty::Sized(_)
+            | Ty::Bool
+            | Ty::Float
+            | Ty::Float32
+            | Ty::Modular(_)
+            | Ty::Saturating(_)
+            | Ty::Bits(_) => Ok(format!("({a} == {b})")),
+            _ => Err(not_yet("equality of optional payload values")),
+        }
+    }
+
     /// Emit optional member access, or dispatch an optional index to collection lookup.
     /// A bare-none receiver passes through without resolving a member. Otherwise member access
     /// requires a genus/optional-genus receiver and an optional result type on `expr`; field

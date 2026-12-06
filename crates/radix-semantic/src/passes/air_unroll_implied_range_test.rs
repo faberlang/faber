@@ -24,6 +24,11 @@ fn range(end: i64, kind: HirRangeKind, implied_start: bool, step: Option<i64>) -
         start: Box::new(integer(0)),
         end: Box::new(integer(end)),
         step: step.map(|n| Box::new(integer(n))),
+        step_fact: if step.is_some() {
+            radix_hir::HirRangeStepFact::Unknown
+        } else {
+            radix_hir::HirRangeStepFact::Absent
+        },
         kind,
         implied_start,
     })

@@ -53,6 +53,17 @@ mod scalar_octeti;
 
 pub(crate) use radix_mir_values::MissingFieldPolicy;
 
+// The historical issue slug is machine-readable identity, not user-facing prose.
+fn internal_with_legacy_issue(
+    span: Span,
+    message: impl Into<String>,
+    issue: String,
+) -> RunnerError {
+    let mut error = RunnerError::internal(span, message);
+    error.issue = issue;
+    error
+}
+
 impl<H: super::Host + ?Sized> Runner<'_, H> {
     /// Normalize a value whose MIR type has decimal width using the matching type table.
     ///
@@ -138,7 +149,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let bytes = match value {
-            Value::Bytes(bytes) => bytes,
+            Value::Bytes(bytes) => Rc::unwrap_or_clone(bytes),
             Value::Array(cell) if self.is_bytes_list_type(conversion.source_ty.semantic_id()) => {
                 bytes_of_list(&cell.borrow(), span)?
             }
@@ -247,7 +258,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .iter()
                     .map(|item| bits_pattern(item).and_then(|p| u8::try_from(p).ok()))
                     .collect::<Option<Vec<u8>>>()
-                    .map_or_else(|| value.clone(), Value::Bytes)
+                    .map_or_else(|| value.clone(), |bytes| Value::Bytes(bytes.into()))
             }
             _ => value,
         };
@@ -423,9 +434,15 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             Type::Cursor(_) | Type::Tensor(_, _) | Type::Sparse(_, _) => match value {
                 // `octeti ↦ tensor<E, [shape]> via le|be`: faithful bulk
                 // reinterpretation; the `via` hint rides in `params`.
-                Value::Bytes(bytes) if matches!(target, Type::Tensor(_, _)) => {
-                    self.convert_octeti_to_tensor(bytes, target_ty, None, params, recovery, span)
-                }
+                Value::Bytes(bytes) if matches!(target, Type::Tensor(_, _)) => self
+                    .convert_octeti_to_tensor(
+                        Rc::unwrap_or_clone(bytes),
+                        target_ty,
+                        None,
+                        params,
+                        recovery,
+                        span,
+                    ),
                 // The same row over a `lista<b8>` value held as a list of
                 // byte patterns rather than the opaque byte carrier.
                 Value::Array(cell)
@@ -902,7 +919,8 @@ pub(crate) fn octeti_into_bits_list(value: Value) -> Value {
     match value {
         Value::Bytes(bytes) => Value::Array(Rc::new(RefCell::new(
             bytes
-                .into_iter()
+                .iter()
+                .copied()
                 .map(|byte| Value::UInt(u64::from(byte)))
                 .collect(),
         ))),
@@ -1030,3 +1048,7 @@ fn instans_precision(target: &Type) -> InstansPraecisio {
         _ => InstansPraecisio::Secunda,
     }
 }
+
+#[cfg(test)]
+#[path = "conversio/english_error_test.rs"]
+mod english_error_tests;

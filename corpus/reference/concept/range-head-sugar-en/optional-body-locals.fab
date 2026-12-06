@@ -37,6 +37,34 @@ main {
 
         return x
     }
+    print reduce via max from 3 … 0 step 2 let k {
+        mut int x ← k
+        x ← x * 2
+
+        if k ≻ 2 {
+            x ← -5
+        }
+
+        return x
+    }
+    print reduce via max from 0 … 3 step 2 let k {
+        return k
+    }
+    print reduce via min from 3 ‥ 0 step 2 let k {
+        return k
+    }
+    print reduce via max from 2 ‥ 2 step 2 let k {
+        return k
+    }
+    print reduce via max from 2 … 2 step 2 let k {
+        return k
+    }
+    print reduce via max from -2 … 2 step 9223372036854775807 let k {
+        return k
+    }
+    print reduce via min from 2 … -2 step 9223372036854775807 let k {
+        return k
+    }
     print reduce via first inclusive 3 let k {
         let int x ← k + 1
         return x ≻ 2
@@ -70,6 +98,13 @@ main {
 none
 none
 -5
+2
+2
+1
+none
+2
+-2
+2
 2
 10
 false

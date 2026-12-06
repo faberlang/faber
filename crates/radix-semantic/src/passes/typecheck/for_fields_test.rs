@@ -977,6 +977,7 @@ functio count_fields<T>(T res) → numerus {
             mutates_receiver: Some(false),
             type_params: vec![InterfaceCallableParam {
                 domain: None,
+                domain_named: false,
                 name: "T".to_owned(),
                 kind: GenericParamKind::Type,
                 constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,
@@ -1092,6 +1093,7 @@ fn cross_package_template_call_without_body_reports_template_call_unresolved() {
             mutates_receiver: Some(false),
             type_params: vec![InterfaceCallableParam {
                 domain: None,
+                domain_named: false,
                 name: "T".to_owned(),
                 kind: GenericParamKind::Type,
                 constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,

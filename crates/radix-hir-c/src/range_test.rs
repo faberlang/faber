@@ -387,6 +387,7 @@ fn direct_lockstep_error(
         scope: Namer::program_scope(),
         items_scope: Namer::program_scope(),
         locals: FxHashMap::default(),
+        range_bounds: FxHashMap::default(),
         functions: FxHashMap::default(),
         scalar_helpers: FxHashMap::default(),
         generator_functions: hir
@@ -453,6 +454,7 @@ fn direct_lockstep_error(
         thunk_names: FxHashMap::default(),
         mutable_defs: FxHashSet::default(),
         captured_cells,
+        captured_values: Default::default(),
         text_literals: Vec::new(),
         text_literal_index: FxHashMap::default(),
         modular_mode: crate::expr::ModularMode::PreserveWide,
@@ -512,6 +514,7 @@ fn direct_range_source(numerus: radix_types::TypeId) -> HirExpression {
             start: Box::new(literal(0, HirId(53))),
             end: Box::new(literal(2, HirId(54))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             implied_start: true,
             kind: radix_hir::HirRangeKind::Exclusive,
         },
@@ -529,8 +532,8 @@ fn lockstep_range_lengths_walk_to_shortest() {
 }
 
 /// Run the checked-in statement walks verbatim; C does not yet emit the
-/// carried-reduction tail, which is outside the statement policy. The full
-/// main currently encounters a wide-integer C refusal before emission.
+/// carried-reduction tail, which is outside the statement policy, so the full
+/// main refuses with the carried-reduction gap before emission.
 #[test]
 fn lockstep_dynamic_range_shortest_corpus_statements() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -542,10 +545,10 @@ fn lockstep_dynamic_range_shortest_corpus_statements() {
     let full = crate::test_support::compile_c("dynamic-range-shortest.fab", full_main);
     assert!(full.output.is_none());
     assert!(full.diagnostics.iter().any(|d| {
-        d.code == Some("E1765")
-            && d.args.iter().any(|a| {
-                a.name == "issue" && a.value == "wide_int_width_target_unsupported_not_yet"
-            })
+        d.code == Some("E0019")
+            && d.args
+                .iter()
+                .any(|a| a.name == "target" && a.value == "HirC")
     }));
     let (_, oracle) = corpus.split_once("+++ text stdout\n").unwrap();
     let expected = oracle.strip_suffix("103\n").unwrap();
@@ -779,11 +782,9 @@ fn lockstep_empty_implied_range_rejects_nonpositive_step() {
     }
 }
 
-/// A statically empty implied axis makes an all-range lockstep head a clean
-/// no-op even when the companion length differs. Nonempty all-range heads walk
-/// to the shortest length; a mixed list companion keeps the equal-length guard.
+/// Unequal literal extents, including empty implied ranges, are rejected.
 #[test]
-fn lockstep_empty_implied_head_is_a_no_op() {
+fn lockstep_empty_implied_head_rejects_unequal_lengths() {
     for head in [
         "exclusive 0 with exclusive 2",
         "inclusive -1 with inclusive 6",
@@ -791,13 +792,15 @@ fn lockstep_empty_implied_head_is_a_no_op() {
         "exclusive 0 with inclusive 0",
     ] {
         let source = format!("main {{\n for {head} let i with j {{ print i, j }}\n print 9\n}}");
-        assert_eq!(run_c(&source), "9\n", "{head}");
+        let result = crate::test_support::compile_c("empty-lockstep-mismatch.fab", &source);
+        assert!(result.output.is_none(), "{head}");
         assert!(
-            !emitted(&source).contains("iteration sources must have equal length"),
-            "{head}"
+            result.diagnostics.iter().any(|d| d.code == Some("E0924")),
+            "{head}: {:?}",
+            result.diagnostics
         );
     }
-    let dynamic_step = "fn stride() → int { print 7\n return 1 }\nmain {\n for exclusive -1 step stride() with exclusive 2 let i with j { print i, j }\n print 9\n}";
+    let dynamic_step = "fn stride() → int { print 7\n return 1 }\nmain {\n for exclusive -1 step stride() with exclusive 0 let i with j { print i, j }\n print 9\n}";
     assert_eq!(run_c(dynamic_step), "7\n9\n");
     let aligned = "main {\n for exclusive 2 with inclusive 1 let i with j { print i, j }\n}";
     assert_eq!(run_c(aligned), "0 0\n1 1\n");
@@ -1294,4 +1297,101 @@ main {
         String::from_utf8_lossy(&run.stdout),
         case.split_once("+++ text stdout\n").unwrap().1
     );
+}
+
+/// An inner range whose start is a constant offset of an enclosing bounded
+/// binder narrows to a plain native walk, including its empty final iteration.
+#[test]
+fn triangular_range_with_bounded_dynamic_start_narrows_to_a_plain_native_loop() {
+    let source = "main {\n    let int bodies ← 4\n    for exclusive bodies let i {\n        for range i + 1 ‥ bodies let j {\n            print j\n        }\n    }\n}";
+    let code = emitted(source);
+    assert!(
+        code.contains("for (int64_t faber_r1 = (int64_t)faber_a1; faber_r1 < (int64_t)faber_e1; faber_r1 += 1)"),
+        "{code}"
+    );
+    assert!(!code.contains("faber_range_advance(faber_r1"), "{code}");
+    assert!(!code.contains("faber_range_advance_i64(faber_r1"), "{code}");
+    assert_eq!(run_c(source), "1\n2\n3\n2\n3\n3\n");
+}
+
+/// A descending constant offset of an enclosing binder proves the other direction
+/// and still lowers to a plain native walk.
+#[test]
+fn descending_offset_range_with_bounded_dynamic_start_narrows_and_runs() {
+    let source = "main {\n    for exclusive 4 let i {\n        for range 4 - i ‥ 0 let j {\n            print j\n        }\n    }\n}";
+    let code = emitted(source);
+    assert!(
+        code.contains("for (int64_t faber_r1 = (int64_t)faber_a1; faber_r1 > (int64_t)faber_e1; faber_r1 -= 1)"),
+        "{code}"
+    );
+    assert_eq!(run_c(source), "4\n3\n2\n1\n3\n2\n1\n2\n1\n1\n");
+}
+
+/// An unprovable endpoint interval keeps the checked native advance, and an
+/// inclusive endpoint at the cap keeps the exact fallback rather than overflow.
+#[test]
+fn bounded_dynamic_start_keeps_checked_walks_when_narrowing_is_unproven() {
+    let dynamic_end = "fn walk(int n) {\n    for exclusive 4 let i {\n        for range i + 1 ‥ n let j {\n            print j\n        }\n    }\n}\nmain { walk(4) }";
+    let code = emitted(dynamic_end);
+    assert!(code.contains("faber_range_advance(faber_r1"), "{code}");
+
+    let cap = "main {\n    for exclusive 4 let i {\n        for range i + 1 … 9223372036854775807 let j {\n            print j\n        }\n    }\n}";
+    let code = emitted(cap);
+    assert!(code.contains("faber_range_advance(faber_r1"), "{code}");
+    assert!(
+        !code.contains("for (int64_t faber_r1 = (int64_t)faber_a1; faber_r1 <= (int64_t)faber_e1"),
+        "{code}"
+    );
+
+    let straddling = "main {\n    for exclusive 4 let i {\n        for range i + 2 ‥ 4 let j {\n            print j\n        }\n    }\n}";
+    let code = emitted(straddling);
+    assert!(!code.contains("faber_r1 < (int64_t)faber_e1"), "{code}");
+    assert!(!code.contains("faber_r1 > (int64_t)faber_e1"), "{code}");
+    assert!(
+        code.contains("const bool faber_u1 = faber_a1 <= faber_e1;"),
+        "{code}"
+    );
+    assert_eq!(run_c(straddling), "2\n3\n3\n5\n");
+}
+
+/// A binder-minus-constant start and a local constant far bound both narrow.
+#[test]
+fn bounded_offset_range_with_local_bound_narrows_a_subtracted_start() {
+    let source = "main {\n    let int bodies ← 4\n    for range 1 ‥ bodies let i {\n        for range i - 1 ‥ bodies let j {\n            print j\n        }\n    }\n}";
+    let code = emitted(source);
+    assert!(
+        code.contains("for (int64_t faber_r1 = (int64_t)faber_a1; faber_r1 < (int64_t)faber_e1; faber_r1 += 1)"),
+        "{code}"
+    );
+    assert_eq!(run_c(source), "0\n1\n2\n3\n1\n2\n3\n2\n3\n");
+}
+
+/// A mutable enclosing binder no longer carries its entry interval, so the
+/// nested walk keeps the checked runtime-direction form.
+#[test]
+fn mutable_enclosing_binder_does_not_narrow_a_nested_range() {
+    let source = "main {\n    for exclusive 4 let mut i {\n        i ← 3\n        for range i + 1 ‥ 4 let j {\n            print j\n        }\n    }\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_range_advance(faber_r1"), "{code}");
+    assert_eq!(run_c(source), "");
+}
+
+/// The float-nbody bench skeleton: two triangular `i + 1 ‥ bodies` sites (one
+/// nested inside the outer step walk) over a main-level `bodies` constant all
+/// narrow to plain native walks, beside the constant `1 ‥ bodies` head.
+#[test]
+fn float_nbody_bench_skeleton_narrows_both_triangular_sites_to_plain_native_walks() {
+    let source = "main {\n    let int bodies ← 4\n    mut int pairs ← 0\n    for exclusive 3 let step {\n        for exclusive bodies let i {\n            for range i + 1 ‥ bodies let j {\n                pairs ← pairs + j\n            }\n        }\n    }\n    for range 1 ‥ bodies let b {\n        pairs ← pairs + b\n    }\n    for exclusive bodies let i {\n        for range i + 1 ‥ bodies let j {\n            pairs ← pairs + j\n        }\n    }\n    print pairs\n}";
+    let code = emitted(source);
+    assert_eq!(run_c(source), "62\n");
+    assert!(
+        code.contains("for (int64_t faber_r2 = (int64_t)faber_a2; faber_r2 < (int64_t)faber_e2; faber_r2 += 1)"),
+        "{code}"
+    );
+    assert!(
+        code.contains("for (int64_t faber_r5 = (int64_t)faber_a5; faber_r5 < (int64_t)faber_e5; faber_r5 += 1)"),
+        "{code}"
+    );
+    assert!(!code.contains("faber_range_advance("), "{code}");
+    assert!(!code.contains("faber_store_i64(faber_r"), "{code}");
 }

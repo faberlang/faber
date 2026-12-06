@@ -60,12 +60,34 @@ pub mod test_support;
 mod corpus_u64_jit_test;
 
 #[cfg(all(test, feature = "mir-clif"))]
+mod u64_regression_jit_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
+mod cpu_dispatch_corpus_jit_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "corpus_overflow_trap_jit_test.rs"]
+mod corpus_overflow_trap_jit_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
 #[path = "corpus_euler_jit_test.rs"]
 mod corpus_euler_jit_test;
 
 #[cfg(all(test, feature = "mir-clif"))]
+#[path = "wide_power_jit_test.rs"]
+mod wide_power_jit_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
 #[path = "corpus_lockstep_jit_test.rs"]
 mod corpus_lockstep_jit_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "corpus_range_lockstep_jit_test.rs"]
+mod corpus_range_lockstep_jit_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "optional_first_f32_arithmetic_jit_test.rs"]
+mod optional_first_f32_arithmetic_jit_test;
 
 #[cfg(test)]
 #[path = "fmir_target_delegation_test.rs"]
@@ -520,3 +542,7 @@ mod visit_unit;
 #[cfg(all(test, feature = "interpreter"))]
 #[path = "eligible_scope_test.rs"]
 mod eligible_scope_tests;
+
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "negative_power_jit_test.rs"]
+mod negative_power_jit_test;

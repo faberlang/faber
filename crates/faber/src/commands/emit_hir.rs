@@ -1,0 +1,418 @@
+//! Product-side portable HIR document emission, explicit cache refresh,
+//! read-only verification, and source-mode debug payload handlers.
+//!
+//! All four entry points construct the same locale/edition/policy config and
+//! delegate source selection, freshness stamping, canonical serialization, and
+//! byte-for-byte verification to `radix::services` rather than implementing
+//! CLI-local hashing or cache selection.
+
+use std::path::Path;
+
+use faber_cli::exit_status;
+use faber_cli::package::{self, KernelPolicy};
+use radix::diagnostics::Edition;
+use radix::module::codegen::Target;
+use radix::module::driver::DiagnosticPolicy;
+
+/// Shared configuration inputs for portable HIR emit, refresh, and verification.
+#[cfg(feature = "hir-fhir")]
+struct PortableHirConfigRequest<'a> {
+    input: &'a [String],
+    file_path: Option<&'a Path>,
+    locale: Option<&'a str>,
+    diagnostics_locale: Option<&'a str>,
+    diagnostic_mode: radix::services::DiagnosticMode,
+    diagnostic_policy: &'a DiagnosticPolicy,
+    edition: Option<Edition>,
+    kernel: KernelPolicy,
+    no_package: bool,
+    library_home: Option<&'a Path>,
+}
+
+/// Build the shared compiler configuration and optional diagnostic locale pack
+/// for portable HIR operations.
+#[cfg(feature = "hir-fhir")]
+fn build_portable_hir_config(
+    request: &PortableHirConfigRequest<'_>,
+) -> (
+    radix::module::Config,
+    Option<radix::module::locale::LocalePack>,
+) {
+    let locale_input: &[String] = if request.no_package || request.file_path.is_none() {
+        &[]
+    } else {
+        request.input
+    };
+    let code_pack =
+        match package::locale_pack_for_emit_with_diagnostic(locale_input, request.locale) {
+            Ok(pack) => pack,
+            Err(diagnostic) => {
+                if diagnostic.issue() == Some("package_path_missing") {
+                    eprintln!("{}", radix::module::diagnostics::render_plain(&diagnostic));
+                } else {
+                    eprintln!("error: {}", diagnostic.message);
+                }
+                exit_status::exit_for_diagnostic(&diagnostic);
+            }
+        };
+    let diagnostic_pack = match request.diagnostics_locale {
+        Some(locale) => {
+            match package::locale_pack_for_emit_with_diagnostic(locale_input, Some(locale)) {
+                Ok(pack) => pack,
+                Err(diagnostic) => {
+                    eprintln!("error: {}", diagnostic.message);
+                    exit_status::exit_for_diagnostic(&diagnostic);
+                }
+            }
+        }
+        None => code_pack.clone(),
+    };
+    let effective_policy = match request.file_path {
+        Some(path) if !request.no_package => {
+            match package::resolve_diagnostic_policy(request.diagnostic_policy, path) {
+                Ok(policy) => policy,
+                Err(diagnostic) => {
+                    let diagnostic = *diagnostic;
+                    faber_cli::postprocess::print_diagnostics(
+                        std::slice::from_ref(&diagnostic),
+                        request.diagnostic_mode,
+                        diagnostic_pack.as_ref(),
+                    );
+                    exit_status::exit_for_diagnostic(&diagnostic);
+                }
+            }
+        }
+        _ => request.diagnostic_policy.clone(),
+    };
+    let mut base = package::product_locale_base()
+        .with_target(Target::HirFhir)
+        .with_diagnostic_policy(effective_policy);
+    if let Some(edition) = request.edition {
+        base = base.with_edition(edition);
+    }
+    if let Some(home) = request.library_home {
+        base = base.with_library_home(package::absolutize_path(home));
+    }
+    let base = request
+        .kernel
+        .apply(base, request.file_path.filter(|_| !request.no_package));
+    let config = match code_pack {
+        Some(pack) if request.locale.is_some() => base.with_resolved_locale_pack(pack),
+        Some(pack) => base.with_locale_pack(pack),
+        None => base,
+    };
+    (config, diagnostic_pack)
+}
+
+/// Handle `faber emit --target hir [--cache] <file.fab>`.
+pub(super) fn cmd_emit_portable_hir(
+    args: &crate::cli::EmitArgs,
+    diagnostic_policy: &DiagnosticPolicy,
+    kernel: KernelPolicy,
+) {
+    if args.kir_target.is_some()
+        || args.format
+        || args.linter
+        || args.reflection
+        || args.threads.is_some()
+        || args.routing.package
+        || args.input.len() != 1
+    {
+        eprintln!(
+            "error: `emit --target hir` accepts one input and no `--package`, `--kir-target`, `--format`, `--linter`, `--reflection`, or `--threads` options"
+        );
+        exit_status::exit_usage();
+    }
+    if args.cache {
+        if args.output.is_some() {
+            eprintln!(
+                "error: `emit --target hir --cache` rewrites the input file in place and cannot be combined with `-o` / `--output`"
+            );
+            exit_status::exit_usage();
+        }
+        if args.input[0] == "-" {
+            eprintln!(
+                "error: `emit --target hir --cache` requires an authored file path, not stdin"
+            );
+            exit_status::exit_usage();
+        }
+        let path = Path::new(&args.input[0]);
+        if path.is_dir() || path.file_name().is_some_and(|name| name == "faber.toml") {
+            eprintln!(
+                "error: `emit --target hir --cache` requires a single `.fab` source file, not a directory or manifest"
+            );
+            exit_status::exit_usage();
+        }
+        cmd_refresh_portable_hir_cache(args, path, diagnostic_policy, kernel);
+        return;
+    }
+    cmd_emit_portable_hir_document(args, diagnostic_policy, kernel);
+}
+
+#[cfg(feature = "hir-fhir")]
+fn cmd_emit_portable_hir_document(
+    args: &crate::cli::EmitArgs,
+    diagnostic_policy: &DiagnosticPolicy,
+    kernel: KernelPolicy,
+) {
+    super::configure_embedded_library_fallback_if_needed(true);
+    let (name, source) = super::read_source(&args.input);
+    let file_path = args
+        .input
+        .first()
+        .filter(|first| first.as_str() != "-")
+        .map(Path::new);
+    let mode = super::diagnostic_mode(args.diagnostics.no_diagnostics);
+    let (config, diagnostic_pack) = build_portable_hir_config(&PortableHirConfigRequest {
+        input: &args.input,
+        file_path,
+        locale: args.source.locale.as_deref(),
+        diagnostics_locale: args.diagnostics.diagnostics_locale.as_deref(),
+        diagnostic_mode: mode,
+        diagnostic_policy,
+        edition: None,
+        kernel,
+        no_package: args.routing.no_package,
+        library_home: args.library.library_home.as_deref(),
+    });
+    match radix::services::emit_portable_hir_document_with_host_float_widen(
+        &config,
+        &name,
+        &source,
+        args.internal_hir_host_float_widen,
+    ) {
+        Ok(output) => {
+            if !output.diagnostics.is_empty() {
+                faber_cli::postprocess::print_diagnostics(
+                    &output.diagnostics,
+                    mode,
+                    diagnostic_pack.as_ref(),
+                );
+            }
+            if let Some(path) = &args.output {
+                faber_cli::postprocess::write_text_artifact(path, &output.text);
+            } else {
+                use std::io::Write;
+                if let Err(error) = std::io::stdout().lock().write_all(output.text.as_bytes())
+                    && error.kind() != std::io::ErrorKind::BrokenPipe
+                {
+                    eprintln!("error: failed to write portable HIR document: {error}");
+                    exit_status::exit_cant_create();
+                }
+            }
+        }
+        Err(diagnostics) => {
+            faber_cli::postprocess::print_diagnostics(&diagnostics, mode, diagnostic_pack.as_ref());
+            exit_status::exit_for_compile_failure(&diagnostics);
+        }
+    }
+}
+
+#[cfg(not(feature = "hir-fhir"))]
+fn cmd_emit_portable_hir_document(
+    _args: &crate::cli::EmitArgs,
+    _diagnostic_policy: &DiagnosticPolicy,
+    _kernel: KernelPolicy,
+) {
+    package::target_gate::exit_target_not_in_this_build(Target::HirFhir);
+}
+
+#[cfg(feature = "hir-fhir")]
+fn cmd_refresh_portable_hir_cache(
+    args: &crate::cli::EmitArgs,
+    path: &Path,
+    diagnostic_policy: &DiagnosticPolicy,
+    kernel: KernelPolicy,
+) {
+    super::configure_embedded_library_fallback_if_needed(true);
+    let source = std::fs::read_to_string(path).unwrap_or_else(|error| {
+        eprintln!("error: failed to read '{}': {error}", path.display());
+        exit_status::exit_no_input();
+    });
+    let mode = super::diagnostic_mode(args.diagnostics.no_diagnostics);
+    let (config, diagnostic_pack) = build_portable_hir_config(&PortableHirConfigRequest {
+        input: &args.input,
+        file_path: Some(path),
+        locale: args.source.locale.as_deref(),
+        diagnostics_locale: args.diagnostics.diagnostics_locale.as_deref(),
+        diagnostic_mode: mode,
+        diagnostic_policy,
+        edition: None,
+        kernel,
+        no_package: args.routing.no_package,
+        library_home: args.library.library_home.as_deref(),
+    });
+    match radix::services::refresh_portable_hir_cache(&config, path, &source) {
+        Ok(output) => {
+            if !output.diagnostics.is_empty() {
+                faber_cli::postprocess::print_diagnostics(
+                    &output.diagnostics,
+                    mode,
+                    diagnostic_pack.as_ref(),
+                );
+            }
+            if let Err(error) = std::fs::write(path, output.text.as_bytes()) {
+                eprintln!("error: failed to write '{}': {error}", path.display());
+                exit_status::exit_cant_create();
+            }
+        }
+        Err(diagnostics) => {
+            faber_cli::postprocess::print_diagnostics(&diagnostics, mode, diagnostic_pack.as_ref());
+            exit_status::exit_for_compile_failure(&diagnostics);
+        }
+    }
+}
+
+#[cfg(not(feature = "hir-fhir"))]
+fn cmd_refresh_portable_hir_cache(
+    _args: &crate::cli::EmitArgs,
+    _path: &Path,
+    _diagnostic_policy: &DiagnosticPolicy,
+    _kernel: KernelPolicy,
+) {
+    package::target_gate::exit_target_not_in_this_build(Target::HirFhir);
+}
+
+/// Handle read-only `faber check --verify-hir <file.fab>`.
+pub(super) fn cmd_verify_portable_hir(
+    args: &crate::cli::CheckArgs,
+    diagnostic_policy: &DiagnosticPolicy,
+    cli_edition: Option<Edition>,
+    kernel: KernelPolicy,
+) {
+    if args.routing.package || args.input.len() != 1 || args.input[0] == "-" {
+        eprintln!(
+            "error: `check --verify-hir` requires a single `.fab` file path (not stdin or `--package`)"
+        );
+        exit_status::exit_usage();
+    }
+    let path = Path::new(&args.input[0]);
+    if path.is_dir() || path.file_name().is_some_and(|name| name == "faber.toml") {
+        eprintln!(
+            "error: `check --verify-hir` requires a single `.fab` file, not a directory or manifest"
+        );
+        exit_status::exit_usage();
+    }
+    cmd_verify_portable_hir_inner(args, path, diagnostic_policy, cli_edition, kernel);
+}
+
+#[cfg(feature = "hir-fhir")]
+fn cmd_verify_portable_hir_inner(
+    args: &crate::cli::CheckArgs,
+    path: &Path,
+    diagnostic_policy: &DiagnosticPolicy,
+    cli_edition: Option<Edition>,
+    kernel: KernelPolicy,
+) {
+    super::configure_embedded_library_fallback_if_needed(true);
+    let source = std::fs::read_to_string(path).unwrap_or_else(|error| {
+        eprintln!("error: failed to read '{}': {error}", path.display());
+        exit_status::exit_no_input();
+    });
+    let mode = super::diagnostic_mode(args.diagnostics.no_diagnostics);
+    let (config, diagnostic_pack) = build_portable_hir_config(&PortableHirConfigRequest {
+        input: &args.input,
+        file_path: Some(path),
+        locale: args.source.locale.as_deref(),
+        diagnostics_locale: args.diagnostics.diagnostics_locale.as_deref(),
+        diagnostic_mode: mode,
+        diagnostic_policy,
+        edition: cli_edition,
+        kernel,
+        no_package: args.routing.no_package,
+        library_home: None,
+    });
+    match radix::services::verify_portable_hir_cache(&config, path, &source) {
+        Ok(diagnostics) => {
+            if !diagnostics.is_empty() {
+                faber_cli::postprocess::print_diagnostics(
+                    &diagnostics,
+                    mode,
+                    diagnostic_pack.as_ref(),
+                );
+            }
+        }
+        Err(radix::services::PortableHirVerifyFailure::MissingSource(diagnostics))
+        | Err(radix::services::PortableHirVerifyFailure::AnalysisFailed(diagnostics)) => {
+            faber_cli::postprocess::print_diagnostics(&diagnostics, mode, diagnostic_pack.as_ref());
+            exit_status::exit_for_compile_failure(&diagnostics);
+        }
+        Err(radix::services::PortableHirVerifyFailure::MissingCache(reason)) => {
+            eprintln!(
+                "error: portable HIR verification failed for '{}': {reason}",
+                path.display()
+            );
+            exit_status::exit_data_error();
+        }
+        Err(radix::services::PortableHirVerifyFailure::StaleStamp { stored, expected }) => {
+            eprintln!(
+                "error: stale portable HIR cache in '{}': stored sha256:{stored}, expected sha256:{expected}",
+                path.display()
+            );
+            exit_status::exit_data_error();
+        }
+        Err(radix::services::PortableHirVerifyFailure::PayloadMismatch) => {
+            eprintln!(
+                "error: portable HIR verification failed for '{}': cached payload bytes differ from fresh canonical serialization",
+                path.display()
+            );
+            exit_status::exit_data_error();
+        }
+    }
+}
+
+#[cfg(not(feature = "hir-fhir"))]
+fn cmd_verify_portable_hir_inner(
+    _args: &crate::cli::CheckArgs,
+    _path: &Path,
+    _diagnostic_policy: &DiagnosticPolicy,
+    _cli_edition: Option<Edition>,
+    _kernel: KernelPolicy,
+) {
+    package::target_gate::exit_target_not_in_this_build(Target::HirFhir);
+}
+
+/// Handle source-mode `faber debug hir <file.fab>` by printing the canonical
+/// S-expression HIR payload rather than inspection JSON.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn cmd_debug_portable_hir(input: &[String]) {
+    super::configure_embedded_library_fallback_if_needed(true);
+    let (name, source) = super::read_source(input);
+    let config = super::single_file_locale_config(input).with_target(Target::HirFhir);
+    match radix::services::debug_portable_hir_payload(&config, &name, &source) {
+        Ok(output) => {
+            if !output.diagnostics.is_empty() {
+                faber_cli::postprocess::print_diagnostics(
+                    &output.diagnostics,
+                    radix::services::DiagnosticMode::Normal,
+                    None,
+                );
+            }
+            use std::io::Write;
+            if let Err(error) = std::io::stdout().lock().write_all(output.text.as_bytes())
+                && error.kind() != std::io::ErrorKind::BrokenPipe
+            {
+                eprintln!("error: failed to write portable HIR payload: {error}");
+                exit_status::exit_cant_create();
+            }
+        }
+        Err(diagnostics) => {
+            faber_cli::postprocess::print_diagnostics(
+                &diagnostics,
+                radix::services::DiagnosticMode::Normal,
+                None,
+            );
+            exit_status::exit_for_compile_failure(&diagnostics);
+        }
+    }
+}
+
+#[cfg(not(feature = "hir-fhir"))]
+pub(super) fn cmd_debug_portable_hir(input: &[String]) {
+    let (name, source) = super::read_source(input);
+    super::print_inspection(&radix::services::hir_inspection_for_source_with_config(
+        &name,
+        &source,
+        &super::single_file_locale_config(input),
+    ));
+}

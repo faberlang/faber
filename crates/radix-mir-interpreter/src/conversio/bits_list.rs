@@ -158,7 +158,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         let (from_bytes, to_bytes) = ((from.bits() / 8) as usize, (to.bits() / 8) as usize);
         let bytes = match value {
             Value::Bytes(bytes) if matches!(source, Type::Primitive(Primitive::Bytes)) => {
-                bytes.clone()
+                bytes.to_vec()
             }
             Value::Array(cell) => {
                 let mut bytes = Vec::with_capacity(cell.borrow().len() * from_bytes);
@@ -183,7 +183,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             _ => return None,
         };
         if matches!(target, Type::Primitive(Primitive::Bytes)) {
-            return Some(Ok(Value::Bytes(bytes)));
+            return Some(Ok(Value::Bytes(bytes.into())));
         }
         // Require whole groups before decoding: otherwise chunks_exact would silently discard
         // a trailing partial element, violating the pattern-preserving conversion contract.
@@ -304,7 +304,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             None => self.recover_or_fail(
                 recovery,
                 span,
-                trap_text::conversion_failed("bits list", "textus"),
+                if width == 8 {
+                    trap_text::BYTES_TO_TEXT_FAILED.to_owned()
+                } else {
+                    trap_text::conversion_failed("bits list", "textus")
+                },
             ),
         }
     }

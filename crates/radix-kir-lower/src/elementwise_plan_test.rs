@@ -989,7 +989,7 @@ fn output_local_redefinition_is_barrier() {
     }
 }
 
-// PGC-R6 (OF-3 consumer surface): coverage facts and the plan summary.
+// Coverage consumer surface: coverage facts and the plan summary.
 
 #[test]
 fn composed_locals_cover_chain_and_exclude_params() {

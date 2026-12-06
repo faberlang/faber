@@ -101,7 +101,7 @@ program busy target=metal tier=default determinism=bounded
 select (in.0 == 1)
 scratch partials: f32[1024] init=zero
 extent in.1 <- in.0
-stage 0
+stage\x200
   launch workgroup=[64, 1, 1] grid=[1, 1, 1]
   kernel k
     param buffer in: f32 read align=element

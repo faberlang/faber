@@ -306,8 +306,13 @@ fn declared_operands_from(
     let term = lower_declared_term(reduce, emission, functions, context)?;
     Ok(GridOperands {
         ordered: false,
+        declared_body: false,
         term,
         group: None,
+        group_empty: None,
+        group_captures: Vec::new(),
+        cpu_only_group_key: false,
+        cpu_only_group_copy: false,
         source: source_resource.binding,
         output: emission.signature.output.binding,
         op: reduce.op,

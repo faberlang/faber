@@ -429,7 +429,15 @@ impl FunctionBuilder<'_> {
                 return Some(value);
             }
             let integer = self.types.primitive(Primitive::Int);
-            return Some(if self.types.is_assignable(source.semantic_id(), integer) {
+            // A scalar u64 index is accepted by MIR and must retain its unsigned type so
+            // the backend can report a bounds failure instead of a conversion failure.
+            let unsigned_index = matches!(
+                self.normalized_type(source.semantic_id()),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
+                    | Type::RangedInt { width: NumericWidth::U64, .. }
+                    | Type::WitnessRangedInt { width: NumericWidth::U64, .. }
+            );
+            return Some(if self.types.is_assignable(source.semantic_id(), integer) || unsigned_index {
                 value
             } else {
                 self.convert_operand_to(value, source, integer, index.span)
@@ -1353,10 +1361,12 @@ impl FunctionBuilder<'_> {
     /// Recover addressable storage for a HIR use, materializing rvalues where necessary.
     ///
     /// Paths must resolve to captured or lexical bindings in this function and are adapted to any
-    /// flow-narrowed use type. Imported constants and union-field results are materialized before
-    /// further projection. A host record-tensor element is a decoded copy, registered for later
-    /// `TensorSet` only while `element_writebacks` collection is active. Other field/index cases
-    /// append projections; other expression kinds lower as values and acquire a temp if needed.
+    /// flow-narrowed use type. Field bases are likewise adapted, and sponte field payloads are
+    /// materialized before further projection. Imported constants and union-field results are
+    /// materialized before further projection. A host record-tensor element is a decoded copy,
+    /// registered for later `TensorSet` only while `element_writebacks` collection is active.
+    /// Other field/index cases append projections; other expression kinds lower as values and
+    /// acquire a temp if needed.
     /// Existing places retain their projections, and a bare temp becomes a temp-based place.
     /// The helper does not uniformly snapshot reads: locals and captures can remain live storage.
     ///
@@ -1440,7 +1450,31 @@ impl FunctionBuilder<'_> {
                 place
                     .projections
                     .push(self.lower_field_projection(object.ty, *name));
-                Some(place)
+                let storage_ty = self.place_ty(&place);
+                // Sponte fields have a plain declared MIR type but an optional storage carrier.
+                // Materialize the payload before adding another projection, just as for narrowed
+                // optional parameters; the backend's typed store unwraps the carrier.
+                let sponte = object
+                    .ty
+                    .and_then(|ty| self.method_receiver_struct_def(ty))
+                    .is_some_and(|def| {
+                        self.context
+                            .body_tables
+                            .nullable_struct_fields
+                            .get(&def)
+                            .is_some_and(|fields| fields.contains(name))
+                    });
+                if sponte
+                    && let Some(ty) = storage_ty
+                    && self.types.nullable_inner(ty.semantic_id()).is_none()
+                {
+                    return Some(self.assign_temp_place(
+                        MirValueKind::Operand(MirOperand::Place(place)),
+                        ty,
+                        expr.span,
+                    ));
+                }
+                Some(self.adapt_narrowed_place(place, storage_ty, expr))
             }
             HirExpressionKind::Index(object, index) => {
                 if self.is_tensor_window(expr) {
@@ -1504,7 +1538,9 @@ impl FunctionBuilder<'_> {
         let operands_effect_free = match chain {
             HirOptionalChainKind::Member(_) => true,
             HirOptionalChainKind::Index(index) => index.is_effect_free_operand(),
-            HirOptionalChainKind::Call(args) => args.iter().all(|arg| arg.expr.is_effect_free_operand()),
+            HirOptionalChainKind::Call(args) => args
+                .iter()
+                .all(|arg| arg.marker != Some(radix_hir::HirArgMarker::Copy) && arg.expr.is_effect_free_operand()),
         };
         self.lower_option_chain_guarded(&base, object.ty, operands_effect_free, ty, expr.span, |this, captured_base| {
             this.lower_optional_chain_link(captured_base.clone(), object.ty, chain, expr.span)
@@ -1529,7 +1565,7 @@ impl FunctionBuilder<'_> {
             HirOptionalChainKind::Call(args) => {
                 let mut lowered_args = Vec::with_capacity(args.len());
                 for arg in args {
-                    lowered_args.push(self.lower_expr_value(&arg.expr)?);
+                    lowered_args.push(self.lower_marked_call_arg(arg)?);
                 }
                 self.coerce_call_args_for_callable_ty(object_ty, args, &mut lowered_args, span);
                 Some(MirOptionChainLink::Call { callee: MirCallee::Value(base), args: lowered_args })

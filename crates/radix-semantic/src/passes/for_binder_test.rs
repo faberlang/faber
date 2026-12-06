@@ -433,16 +433,11 @@ functio implied(numerus n, numerus m) → vacuum {
 }
 "#,
     );
-    for source in [r#"functio explicit(numerus n, numerus m) → vacuum {
+    let _ = test_support::analyze_ok_la(
+        r#"functio explicit(numerus n, numerus m) → vacuum {
     itera ab 0 ‥ n cum 0 ‥ m sit x cum y { nota x, y }
-}"#]
-    {
-        assert_diagnostic_kind(
-            source,
-            crate::SemanticErrorKind::TypeMismatch,
-            DiagnosticId::ForLoopLockstepLengthUnproven,
-        );
-    }
+}"#,
+    );
     let _ = test_support::analyze_ok_la(
         r#"functio mixed(numerus n, numerus m) → vacuum {
     itera ante n cum 0 ‥ m sit x cum y { nota x, y }
@@ -458,6 +453,69 @@ functio implied(numerus n, numerus m) → vacuum {
 }
 
 #[test]
+fn explicit_dynamic_range_admission_preserves_unguarded_target_refusal() {
+    let source = r#"functio walk(numerus n, numerus m) → vacuum {
+    itera ab 0 ‥ n cum 0 ‥ m sit x cum y { nota x, y }
+}"#;
+    for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
+        let result = test_support::analyze_source_with_config_la(
+            source,
+            crate::PassConfig::for_target(target),
+        );
+        assert!(result.success(), "{target:?}: {:?}", result.diagnostics);
+    }
+    let result = test_support::analyze_source_with_config_la(
+        source,
+        crate::PassConfig::for_target(radix_target::Target::HirSwift),
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthUnproven)),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn lockstep_full_width_literal_lengths_are_compared_before_dynamic_admission() {
+    let full = "-9223372036854775808 … 9223372036854775807";
+    let reverse = "9223372036854775807 … -9223372036854775808";
+    for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
+        for (head, bindings) in [
+            (format!("{full} cum 0 … 0"), "x cum y"),
+            (format!("0 … 0 cum {reverse}"), "x cum y"),
+            (format!("0 ‥ n cum {full} cum 0 … 0"), "x cum y cum z"),
+        ] {
+            let source = format!(
+                "functio walk(numerus n) → vacuum {{ itera ab {head} sit {bindings} {{ }} }}"
+            );
+            let result = test_support::analyze_source_with_config_la(
+                &source,
+                crate::PassConfig::for_target(target),
+            );
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch)),
+                "{target:?}, {head}: {:?}",
+                result.diagnostics
+            );
+        }
+        let source = format!(
+            "functio walk() → vacuum {{ itera ab {full} cum {reverse} sit x cum y {{ }} }}"
+        );
+        let result = test_support::analyze_source_with_config_la(
+            &source,
+            crate::PassConfig::for_target(target),
+        );
+        assert!(result.success(), "{target:?}: {:?}", result.diagnostics);
+    }
+}
+
+#[test]
 fn lockstep_range_cardinality_admission_preserves_boundaries() {
     let _ = test_support::analyze_ok_la(
         r#"
@@ -470,12 +528,15 @@ functio inclusive_zero() → vacuum {
 functio dynamic_steps(numerus n, numerus m, numerus stride) → vacuum {
     itera ante n per stride cum usque m per stride sit x cum y { nota x, y }
 }
-functio empty_implied_unequal() → vacuum {
-    itera ante -1 cum usque 0 sit x cum y { nota x, y }
-    itera ante 0 cum ante 2 sit x cum y { nota x, y }
-}
 "#,
     );
+    for head in ["ante -1 cum usque 0", "ante 0 cum ante 2"] {
+        assert_diagnostic_kind(
+            &format!("functio unequal() → vacuum {{ itera {head} sit x cum y {{ nota x, y }} }}"),
+            crate::SemanticErrorKind::TypeMismatch,
+            DiagnosticId::ForLoopLockstepLengthMismatch,
+        );
+    }
     assert_diagnostic_kind(
         r#"functio mismatch() → vacuum {
     itera ante 2 cum ante 3 sit x cum y { nota x, y }
@@ -483,8 +544,7 @@ functio empty_implied_unequal() → vacuum {
         crate::SemanticErrorKind::TypeMismatch,
         DiagnosticId::ForLoopLockstepLengthMismatch,
     );
-    // The empty-implied admission needs constant bounds and step on every
-    // range source; a dynamic companion keeps the known unequal lengths.
+    // Known unequal lengths remain a mismatch even with a dynamic companion.
     assert_diagnostic_kind(
         r#"functio dynamic_mismatch(numerus n) → vacuum {
     itera ante 0 cum usque 2 cum 0 ‥ n sit x cum y cum z { nota x, y, z }
@@ -931,13 +991,12 @@ functio bad() → vacuum {
         "length issue carries both counts: {:?}",
         mismatch.args
     );
-    test_support::assert_rejects_with_id_la(
+    let _ = test_support::analyze_ok_la(
         r"
-functio unproven(numerus m, numerus n) → vacuum {
+functio dynamic(numerus m, numerus n) → vacuum {
     itera ab 0‥m cum 0‥n sit i cum j { nota i, j }
 }
 ",
-        radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
     );
 }
 
@@ -951,10 +1010,15 @@ functio empty() → vacuum {
 functio descending() → vacuum {
     itera ab 3‥0 cum ante 3 sit i cum j { nota i, j }
 }
+",
+    );
+    test_support::assert_rejects_with_id_la(
+        r"
 functio empty_implied_mismatch() → vacuum {
     itera ab 0‥-3 cum ante -3 sit i cum j { nota i, j }
 }
 ",
+        radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch,
     );
     test_support::assert_rejects_with_id_la(
         r"

@@ -236,7 +236,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
 
     fn extract_source_bytes(&self, value: &Value, span: Span) -> Result<Vec<u8>, RunnerError> {
         match value {
-            Value::Bytes(bytes) => Ok(bytes.clone()),
+            Value::Bytes(bytes) => Ok(bytes.to_vec()),
             Value::Array(cell) => bytes_of_list(&cell.borrow(), span),
             other => Err(RunnerError::internal(
                 span,
@@ -250,7 +250,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             self.types.get(dst_ty),
             Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. }
         ) {
-            Value::Bytes(bytes)
+            Value::Bytes(bytes.into())
         } else {
             let items: Vec<Value> = bytes
                 .into_iter()

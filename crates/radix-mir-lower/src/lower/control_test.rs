@@ -248,6 +248,7 @@ fn lower_range_walk_for_role(
             start: Box::new(int_literal(start, range_ty, HirId(1))),
             end: Box::new(int_literal(end, range_ty, HirId(2))),
             step: step.map(|stride| Box::new(int_literal(stride, range_ty, HirId(5)))),
+            step_fact: radix_hir::HirRangeStepFact::Unknown,
             kind,
             implied_start: false,
         },
@@ -767,6 +768,7 @@ fn range_reduction_evaluates_bounds_and_step_before_explicit_identity() {
             start: Box::new(start),
             end: Box::new(end),
             step: Some(Box::new(step)),
+            step_fact: radix_hir::HirRangeStepFact::Unknown,
             kind: HirRangeKind::Exclusive,
             implied_start: false,
         },
@@ -799,20 +801,20 @@ fn range_reduction_evaluates_bounds_and_step_before_explicit_identity() {
     builder.switch_to(entry);
 
     builder
-        .lower_reduction_expr(
-            radix_hir::HirReductionOp::Max,
-            &source,
-            &[],
-            &[],
-            None,
-            false,
-            Some(&binding),
-            None,
-            Some(&body),
-            Some(&identity),
-            None,
-            &expression,
-        )
+        .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Max,
+            source: &source,
+            lockstep: &[],
+            coordinates: &[],
+            group: None,
+            filum: false,
+            binding: Some(&binding),
+            filter: None,
+            body: Some(&body),
+            identity: Some(&identity),
+            conversion: None,
+            expr: &expression,
+        })
         .expect("range reduction lowers");
 
     let calls: Vec<_> = builder
@@ -859,6 +861,7 @@ fn bodyless_range_reduction_folds_the_counter_without_a_source_binder() {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(int_literal(4, integer, HirId(2))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Inclusive,
             implied_start: false,
         },
@@ -891,23 +894,23 @@ fn bodyless_range_reduction_folds_the_counter_without_a_source_binder() {
     builder.switch_to(entry);
 
     let lowered = builder
-        .lower_reduction_expr(
-            radix_hir::HirReductionOp::Sum,
-            match &reduction.kind {
+        .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Sum,
+            source: match &reduction.kind {
                 HirExpressionKind::Reduction { source, .. } => source,
                 _ => unreachable!(),
             },
-            &[],
-            &[],
-            None,
-            false,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &reduction,
-        )
+            lockstep: &[],
+            coordinates: &[],
+            group: None,
+            filum: false,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            conversion: None,
+            expr: &reduction,
+        })
         .expect("bodyless range reduction lowers");
     assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
     assert!(matches!(lowered, MirOperand::Temp(_)));
@@ -1531,20 +1534,20 @@ fn host_kernel_bodyless_matrix_sum_uses_sequential_fold() {
     builder.switch_to(entry);
     builder.add_test_binding(source_def, MirType::semantic(matrix), false);
 
-    let lowered = builder.lower_reduction_expr(
-        radix_hir::HirReductionOp::Sum,
-        &source,
-        &[],
-        &[],
-        None,
-        false,
-        None,
-        None,
-        None,
-        None,
-        None,
-        &result,
-    );
+    let lowered = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+        op: radix_hir::HirReductionOp::Sum,
+        source: &source,
+        lockstep: &[],
+        coordinates: &[],
+        group: None,
+        filum: false,
+        binding: None,
+        filter: None,
+        body: None,
+        identity: None,
+        conversion: None,
+        expr: &result,
+    });
 
     assert!(lowered.is_some(), "matrix sum should lower through the sequential fold");
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
@@ -1683,6 +1686,7 @@ fn lockstep_reduction_refuses_by_name_without_lowering_the_source() {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(int_literal(4, integer, HirId(2))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Inclusive,
             implied_start: false,
         },
@@ -1724,20 +1728,20 @@ fn lockstep_reduction_refuses_by_name_without_lowering_the_source() {
     let HirExpressionKind::Reduction { lockstep, source, .. } = &reduction.kind else {
         unreachable!()
     };
-    let lowered = builder.lower_reduction_expr(
-        radix_hir::HirReductionOp::Sum,
+    let lowered = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+        op: radix_hir::HirReductionOp::Sum,
         source,
         lockstep,
-        &[],
-        None,
-        false,
-        None,
-        None,
-        None,
-        None,
-        None,
-        &reduction,
-    );
+        coordinates: &[],
+        group: None,
+        filum: false,
+        binding: None,
+        filter: None,
+        body: None,
+        identity: None,
+        conversion: None,
+        expr: &reduction,
+    });
     assert!(lowered.is_none(), "a lockstep reduction does not lower");
     assert_eq!(builder.errors.len(), 1, "one named refusal: {:?}", builder.errors);
     assert_eq!(builder.errors[0].issue, "reducta_lockstep_unsupported");
@@ -1766,6 +1770,7 @@ fn lockstep_reduction_refuses_mixed_and_converted_extras_before_lowering() {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(int_literal(4, integer, HirId(2))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },
@@ -1790,20 +1795,20 @@ fn lockstep_reduction_refuses_mixed_and_converted_extras_before_lowering() {
         let mut builder = FunctionBuilder::new(&types);
         let entry = builder.fresh_block(Span::default());
         builder.switch_to(entry);
-        let result = builder.lower_reduction_expr(
-            radix_hir::HirReductionOp::Sum,
-            &source,
-            &lockstep,
-            &[],
-            None,
-            false,
-            Some(&(DefId(8), Symbol(10))),
-            None,
-            Some(&body),
-            None,
-            None,
-            &expr,
-        );
+        let result = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Sum,
+            source: &source,
+            lockstep: &lockstep,
+            coordinates: &[],
+            group: None,
+            filum: false,
+            binding: Some(&(DefId(8), Symbol(10))),
+            filter: None,
+            body: Some(&body),
+            identity: None,
+            conversion: None,
+            expr: &expr,
+        });
         assert!(result.is_none(), "unsupported extra must not lower (converted={converted})");
         assert_eq!(builder.errors.len(), 1);
         assert_eq!(builder.errors[0].issue, "reducta_lockstep_unsupported");
@@ -1858,6 +1863,7 @@ fn lower_implied_range_walk(
             start: Box::new(int_literal(0, numerus, HirId(1))),
             end: Box::new(end),
             step: step.map(Box::new),
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind,
             implied_start: true,
         },
@@ -2296,6 +2302,7 @@ fn implied_product_and_reduction_validate_step_before_admission() {
                         start: Box::new(int_literal(0, integer, HirId(1))),
                         end: Box::new(end),
                         step: Some(Box::new(step)),
+                        step_fact: radix_hir::HirRangeStepFact::Unknown,
                         kind,
                         implied_start: true,
                     },
@@ -2314,6 +2321,7 @@ fn implied_product_and_reduction_validate_step_before_admission() {
                             start: Box::new(int_literal(0, integer, HirId(11))),
                             end: Box::new(int_literal(2, integer, HirId(12))),
                             step: None,
+                            step_fact: radix_hir::HirRangeStepFact::Absent,
                             kind: HirRangeKind::Exclusive,
                             implied_start: true,
                         },
@@ -2360,20 +2368,20 @@ fn implied_product_and_reduction_validate_step_before_admission() {
                         span: Span::default(),
                     };
                     builder
-                        .lower_reduction_expr(
-                            radix_hir::HirReductionOp::Sum,
-                            &source,
-                            &[],
-                            &[],
-                            None,
-                            false,
-                            None,
-                            None,
-                            None,
-                            None,
-                            None,
-                            &expression,
-                        )
+                        .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+                            op: radix_hir::HirReductionOp::Sum,
+                            source: &source,
+                            lockstep: &[],
+                            coordinates: &[],
+                            group: None,
+                            filum: false,
+                            binding: None,
+                            filter: None,
+                            body: None,
+                            identity: None,
+                            conversion: None,
+                            expr: &expression,
+                        })
                         .expect("reduction lowers");
                 }
                 assert!(builder.errors.is_empty(), "{:?}", builder.errors);
@@ -2423,6 +2431,7 @@ fn a_bodyless_implied_reduction_over_a_negative_bound_walks_ascending() {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(neg_int_literal(3, integer, HirId(2))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Inclusive,
             implied_start: true,
         },
@@ -2454,23 +2463,23 @@ fn a_bodyless_implied_reduction_over_a_negative_bound_walks_ascending() {
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     let lowered = builder
-        .lower_reduction_expr(
-            radix_hir::HirReductionOp::Sum,
-            match &reduction.kind {
+        .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Sum,
+            source: match &reduction.kind {
                 HirExpressionKind::Reduction { source, .. } => source,
                 _ => unreachable!(),
             },
-            &[],
-            &[],
-            None,
-            false,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &reduction,
-        )
+            lockstep: &[],
+            coordinates: &[],
+            group: None,
+            filum: false,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            conversion: None,
+            expr: &reduction,
+        })
         .expect("bodyless implied range reduction lowers");
     assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
     assert!(matches!(lowered, MirOperand::Temp(_)));
@@ -2492,6 +2501,7 @@ fn an_empty_bodyless_implied_reduction_validates_its_step() {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(neg_int_literal(3, integer, HirId(2))),
             step: Some(Box::new(neg_int_literal(2, integer, HirId(9)))),
+            step_fact: radix_hir::HirRangeStepFact::Unknown,
             kind: HirRangeKind::Inclusive,
             implied_start: true,
         },
@@ -2523,23 +2533,23 @@ fn an_empty_bodyless_implied_reduction_validates_its_step() {
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     let lowered = builder
-        .lower_reduction_expr(
-            radix_hir::HirReductionOp::Sum,
-            match &reduction.kind {
+        .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Sum,
+            source: match &reduction.kind {
                 HirExpressionKind::Reduction { source, .. } => source,
                 _ => unreachable!(),
             },
-            &[],
-            &[],
-            None,
-            false,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &reduction,
-        )
+            lockstep: &[],
+            coordinates: &[],
+            group: None,
+            filum: false,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            conversion: None,
+            expr: &reduction,
+        })
         .expect("bodyless implied range reduction lowers");
     assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
     assert!(matches!(lowered, MirOperand::Temp(_)));
@@ -2582,6 +2592,7 @@ fn a_range_product_with_a_proven_empty_implied_axis_stays_ascending() {
                 start: Box::new(int_literal(0, numerus, HirId(11))),
                 end: Box::new(int_literal(2, numerus, HirId(12))),
                 step: None,
+                step_fact: radix_hir::HirRangeStepFact::Absent,
                 kind: HirRangeKind::Exclusive,
                 implied_start: true,
             },
@@ -2594,6 +2605,7 @@ fn a_range_product_with_a_proven_empty_implied_axis_stays_ascending() {
                 start: Box::new(int_literal(0, numerus, HirId(21))),
                 end: Box::new(neg_int_literal(3, numerus, HirId(22))),
                 step: None,
+                step_fact: radix_hir::HirRangeStepFact::Absent,
                 kind: HirRangeKind::Exclusive,
                 implied_start: true,
             },
@@ -2690,6 +2702,7 @@ fn range_product_stops_evaluating_extents_after_a_return() {
                     int_literal(0, integer, HirId(14))
                 }),
                 step: Some(Box::new(if return_position == 2 { returning } else { call.clone() })),
+                step_fact: radix_hir::HirRangeStepFact::Unknown,
                 kind: HirRangeKind::Exclusive,
                 implied_start,
             },
@@ -2702,6 +2715,7 @@ fn range_product_stops_evaluating_extents_after_a_return() {
                 start: Box::new(int_literal(0, integer, HirId(16))),
                 end: Box::new(call),
                 step: None,
+                step_fact: radix_hir::HirRangeStepFact::Absent,
                 kind: HirRangeKind::Inclusive,
                 implied_start: true,
             },
@@ -2760,6 +2774,7 @@ fn an_empty_implied_product_still_validates_later_axis_step() {
                 start: Box::new(int_literal(0, numerus, HirId(11))),
                 end: Box::new(int_literal(0, numerus, HirId(12))),
                 step: None,
+                step_fact: radix_hir::HirRangeStepFact::Absent,
                 kind: HirRangeKind::Exclusive,
                 implied_start: true,
             },
@@ -2772,6 +2787,7 @@ fn an_empty_implied_product_still_validates_later_axis_step() {
                 start: Box::new(int_literal(0, numerus, HirId(21))),
                 end: Box::new(neg_int_literal(3, numerus, HirId(22))),
                 step: Some(Box::new(neg_int_literal(2, numerus, HirId(23)))),
+                step_fact: radix_hir::HirRangeStepFact::Unknown,
                 kind: HirRangeKind::Exclusive,
                 implied_start: true,
             },
@@ -2882,6 +2898,7 @@ fn mixed_lockstep_range_is_refused_before_an_earlier_collection_is_lowered() {
             start: Box::new(int_literal(0, numerus, HirId(3))),
             end: Box::new(int_literal(2, numerus, HirId(4))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: false,
         },
@@ -3007,6 +3024,7 @@ fn implied_lockstep_source(
             start: Box::new(int_literal(0, numerus, HirId(90))),
             end: Box::new(end_literal),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind,
             implied_start: true,
         },
@@ -3121,10 +3139,7 @@ fn implied_lockstep_ranges_walk_aligned_members() {
 }
 
 #[test]
-fn implied_lockstep_with_an_empty_axis_is_a_no_op() {
-    // Any provably empty implied axis walks no shared member, so unequal
-    // literal lengths never pair mismatched elements (the ruling's zero-run
-    // guarantee) and no admission branch is emitted.
+fn implied_lockstep_with_unequal_empty_axis_is_refused() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
@@ -3140,14 +3155,12 @@ fn implied_lockstep_with_an_empty_axis_is_a_no_op() {
     let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let result =
         builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
-    assert!(result.is_some(), "an empty implied axis admits the aligned head");
-    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
-    assert_eq!(builder.blocks.len(), 1, "the no-op walk adds no loop block");
-    assert!(builder.blocks[entry.0 as usize].statements.is_empty(), "no member is bound");
+    assert!(result.is_none());
+    assert_eq!(builder.errors.len(), 1);
 }
 
 #[test]
-fn implied_lockstep_ranges_with_unequal_literal_lengths_use_shortest() {
+fn implied_lockstep_ranges_with_unequal_literal_lengths_are_refused() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
@@ -3163,29 +3176,8 @@ fn implied_lockstep_ranges_with_unequal_literal_lengths_use_shortest() {
     let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let result =
         builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
-    assert!(result.is_some(), "unequal literal lengths must lower");
-    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
-    assert!(
-        builder
-            .blocks
-            .iter()
-            .flat_map(|block| &block.statements)
-            .any(|statement| matches!(
-                &statement.kind,
-                MirStatementKind::Assign {
-                    value: MirValue {
-                        kind: MirValueKind::Binary {
-                            op: MirBinOp::Lt,
-                            rhs: MirOperand::Constant(MirConstant::Int(2)),
-                            ..
-                        },
-                        ..
-                    },
-                    ..
-                }
-            )),
-        "the shared walk must stop at the shortest length"
-    );
+    assert!(result.is_none());
+    assert_eq!(builder.errors.len(), 1);
 }
 
 #[test]
@@ -3293,6 +3285,7 @@ fn explicit_lockstep_source(
             start: Box::new(bound(start, 2 * id)),
             end: Box::new(bound(end, 2 * id + 1)),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: false,
         },
@@ -3499,6 +3492,7 @@ fn range_first_lowering_builds_optional_counter_for_both_forms() {
                     start: Box::new(int_literal(0, integer, HirId(1))),
                     end: Box::new(neg_int_literal(3, integer, HirId(2))),
                     step: None,
+                    step_fact: radix_hir::HirRangeStepFact::Absent,
                     kind: HirRangeKind::Exclusive,
                     implied_start,
                 },
@@ -3536,20 +3530,20 @@ fn range_first_lowering_builds_optional_counter_for_both_forms() {
             let entry = builder.fresh_block(Span::default());
             builder.switch_to(entry);
             builder
-                .lower_reduction_expr(
-                    HirReductionOp::First,
-                    &source,
-                    &[],
-                    &[],
-                    None,
-                    false,
-                    body_present.then_some(&binding),
-                    filter_present.then_some(&filter),
-                    body_present.then_some(&body),
-                    None,
-                    None,
-                    &result,
-                )
+                .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+                    op: HirReductionOp::First,
+                    source: &source,
+                    lockstep: &[],
+                    coordinates: &[],
+                    group: None,
+                    filum: false,
+                    binding: body_present.then_some(&binding),
+                    filter: filter_present.then_some(&filter),
+                    body: body_present.then_some(&body),
+                    identity: None,
+                    conversion: None,
+                    expr: &result,
+                })
                 .expect("first range lowering");
             assert!(builder.errors.is_empty(), "{:?}", builder.errors);
             let (_, counter, _) = advance_block(&builder);
@@ -3865,6 +3859,7 @@ fn lockstep_reduction_lowers_sized_range_carriers_at_their_own_types() {
             start: Box::new(int_literal(0, numerus, HirId(90))),
             end: Box::new(int_literal(4, numerus, HirId(91))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },
@@ -3893,20 +3888,20 @@ fn lockstep_reduction_lowers_sized_range_carriers_at_their_own_types() {
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     let lowered = builder
-        .lower_reduction_expr(
-            radix_hir::HirReductionOp::Sum,
-            &source,
-            &lockstep,
-            &[],
-            None,
-            false,
-            Some(&(BINDER, ITEM)),
-            None,
-            Some(&body),
-            None,
-            None,
-            &expr,
-        )
+        .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Sum,
+            source: &source,
+            lockstep: &lockstep,
+            coordinates: &[],
+            group: None,
+            filum: false,
+            binding: Some(&(BINDER, ITEM)),
+            filter: None,
+            body: Some(&body),
+            identity: None,
+            conversion: None,
+            expr: &expr,
+        })
         .expect("a sized joined carrier lowers");
     assert!(builder.errors.is_empty(), "{:?}", builder.errors);
     assert!(matches!(lowered, MirOperand::Temp(_)));
@@ -3952,6 +3947,9 @@ fn lockstep_reduction_lowers_sized_range_carriers_at_their_own_types() {
 
 #[test]
 fn lockstep_refuses_sized_extra_members_outside_their_carrier() {
+    // The axes are length-aligned (80 members each); the extra's last member
+    // (199) sits outside its `i8` carrier, so the sizing gate refuses by name
+    // before any walk is emitted.
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let narrow = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I8);
@@ -3961,8 +3959,9 @@ fn lockstep_refuses_sized_extra_members_outside_their_carrier() {
         id: HirId(3),
         kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, numerus, HirId(1))),
-            end: Box::new(int_literal(4, numerus, HirId(2))),
+            end: Box::new(int_literal(80, numerus, HirId(2))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },
@@ -3972,9 +3971,10 @@ fn lockstep_refuses_sized_extra_members_outside_their_carrier() {
     let extra = HirExpression {
         id: HirId(6),
         kind: HirExpressionKind::Range {
-            start: Box::new(int_literal(0, narrow, HirId(4))),
+            start: Box::new(int_literal(120, narrow, HirId(4))),
             end: Box::new(int_literal(200, narrow, HirId(5))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: false,
         },
@@ -3987,20 +3987,20 @@ fn lockstep_refuses_sized_extra_members_outside_their_carrier() {
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    let lowered = builder.lower_reduction_expr(
-        radix_hir::HirReductionOp::Sum,
-        &source,
-        &lockstep,
-        &[],
-        None,
-        false,
-        Some(&(BINDER, ITEM)),
-        None,
-        Some(&body),
-        None,
-        None,
-        &expr,
-    );
+    let lowered = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+        op: radix_hir::HirReductionOp::Sum,
+        source: &source,
+        lockstep: &lockstep,
+        coordinates: &[],
+        group: None,
+        filum: false,
+        binding: Some(&(BINDER, ITEM)),
+        filter: None,
+        body: Some(&body),
+        identity: None,
+        conversion: None,
+        expr: &expr,
+    });
     assert!(lowered.is_none(), "an oversized member must not lower");
     assert_eq!(builder.errors.len(), 1, "{:?}", builder.errors);
     assert_eq!(
@@ -4024,6 +4024,7 @@ fn lockstep_refuses_non_integer_range_carriers() {
                 start: Box::new(int_literal(0, numerus, HirId(1))),
                 end: Box::new(int_literal(4, numerus, HirId(2))),
                 step: None,
+                step_fact: radix_hir::HirRangeStepFact::Absent,
                 kind: HirRangeKind::Exclusive,
                 implied_start: true,
             },
@@ -4040,6 +4041,7 @@ fn lockstep_refuses_non_integer_range_carriers() {
                 start: Box::new(int_literal(0, numerus, HirId(4))),
                 end: Box::new(int_literal(4, numerus, HirId(5))),
                 step: None,
+                step_fact: radix_hir::HirRangeStepFact::Absent,
                 kind: HirRangeKind::Exclusive,
                 implied_start: true,
             },
@@ -4057,20 +4059,20 @@ fn lockstep_refuses_non_integer_range_carriers() {
         let mut builder = FunctionBuilder::new(&types);
         let entry = builder.fresh_block(Span::default());
         builder.switch_to(entry);
-        let lowered = builder.lower_reduction_expr(
-            radix_hir::HirReductionOp::Sum,
-            &source,
-            &lockstep,
-            &[],
-            None,
-            false,
-            Some(&(BINDER, ITEM)),
-            None,
-            Some(&body),
-            None,
-            None,
-            &expr,
-        );
+        let lowered = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Sum,
+            source: &source,
+            lockstep: &lockstep,
+            coordinates: &[],
+            group: None,
+            filum: false,
+            binding: Some(&(BINDER, ITEM)),
+            filter: None,
+            body: Some(&body),
+            identity: None,
+            conversion: None,
+            expr: &expr,
+        });
         assert!(
             lowered.is_none(),
             "a non-integer carrier must not lower (primary={primary_float})"
@@ -4281,6 +4283,7 @@ fn range_reduction_filter_return_does_not_lower_the_term() {
                     int_literal(end.unsigned_abs(), integer, HirId(3))
                 }),
                 step: None,
+                step_fact: radix_hir::HirRangeStepFact::Absent,
                 kind,
                 implied_start,
             },
@@ -4316,20 +4319,20 @@ fn range_reduction_filter_return_does_not_lower_the_term() {
         let entry = builder.fresh_block(Span::default());
         builder.switch_to(entry);
         builder
-            .lower_reduction_expr(
-                radix_hir::HirReductionOp::Sum,
-                &source,
-                &[],
-                &[],
-                None,
-                false,
-                Some(&(BINDER, ITEM)),
-                Some(&filter),
-                Some(&body),
-                None,
-                None,
-                &expr,
-            )
+            .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+                op: radix_hir::HirReductionOp::Sum,
+                source: &source,
+                lockstep: &[],
+                coordinates: &[],
+                group: None,
+                filum: false,
+                binding: Some(&(BINDER, ITEM)),
+                filter: Some(&filter),
+                body: Some(&body),
+                identity: None,
+                conversion: None,
+                expr: &expr,
+            })
             .expect("range reduction lowers despite a terminating filter");
         assert!(builder.errors.is_empty(), "{:?}", builder.errors);
         assert_eq!(
@@ -4377,6 +4380,7 @@ fn bodyless_range_count_folds_true_boolean_predicate() {
             start: Box::new(int_literal(0, integer, HirId(2))),
             end: Box::new(neg_int_literal(3, integer, HirId(3))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },
@@ -4388,20 +4392,20 @@ fn bodyless_range_count_folds_true_boolean_predicate() {
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     builder
-        .lower_reduction_expr(
-            radix_hir::HirReductionOp::Count,
-            &source,
-            &[],
-            &[],
-            None,
-            false,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &expr,
-        )
+        .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Count,
+            source: &source,
+            lockstep: &[],
+            coordinates: &[],
+            group: None,
+            filum: false,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            conversion: None,
+            expr: &expr,
+        })
         .expect("bodyless range count lowers");
     assert!(builder.errors.is_empty(), "{:?}", builder.errors);
     assert!(
@@ -4441,6 +4445,7 @@ fn bodyless_implied_range_reductions_lower_for_negative_and_zero_bounds() {
                 start: Box::new(int_literal(0, integer, HirId(6))),
                 end: Box::new(end),
                 step: None,
+                step_fact: radix_hir::HirRangeStepFact::Absent,
                 kind,
                 implied_start: true,
             },
@@ -4458,7 +4463,20 @@ fn bodyless_implied_range_reductions_lower_for_negative_and_zero_bounds() {
             let entry = builder.fresh_block(Span::default());
             builder.switch_to(entry);
             let lowered = builder
-                .lower_reduction_expr(op, &source, &[], &[], None, false, None, None, None, None, None, &expr)
+                .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+                    op,
+                    source: &source,
+                    lockstep: &[],
+                    coordinates: &[],
+                    group: None,
+                    filum: false,
+                    binding: None,
+                    filter: None,
+                    body: None,
+                    identity: None,
+                    conversion: None,
+                    expr: &expr,
+                })
                 .unwrap_or_else(|| panic!("bodyless implied range {op:?} ({kind:?}) should lower"));
             assert!(
                 builder.errors.is_empty(),
@@ -4593,6 +4611,7 @@ fn range_reduction_binder_conversion_lowers_the_prelude_leaf() {
             start: Box::new(int_literal(0, integer, HirId(2))),
             end: Box::new(int_literal(4, integer, HirId(3))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },
@@ -4650,20 +4669,20 @@ fn range_reduction_binder_conversion_lowers_the_prelude_leaf() {
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     let lowered = builder
-        .lower_reduction_expr(
-            radix_hir::HirReductionOp::Sum,
-            &source,
-            &[],
-            &[],
-            None,
-            false,
-            Some(&converted_binding),
-            None,
-            Some(&body),
-            None,
-            Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
-            &expr,
-        )
+        .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Sum,
+            source: &source,
+            lockstep: &[],
+            coordinates: &[],
+            group: None,
+            filum: false,
+            binding: Some(&converted_binding),
+            filter: None,
+            body: Some(&body),
+            identity: None,
+            conversion: Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
+            expr: &expr,
+        })
         .expect("conversion range reduction lowers");
     assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
     assert!(matches!(lowered, MirOperand::Temp(_)));
@@ -4723,6 +4742,7 @@ fn range_reduction_fallible_binder_conversion_keeps_recovery() {
             start: Box::new(int_literal(0, integer, HirId(2))),
             end: Box::new(int_literal(4, integer, HirId(3))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },
@@ -4780,20 +4800,20 @@ fn range_reduction_fallible_binder_conversion_keeps_recovery() {
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     let lowered = builder
-        .lower_reduction_expr(
-            radix_hir::HirReductionOp::Sum,
-            &source,
-            &[],
-            &[],
-            None,
-            false,
-            Some(&converted_binding),
-            None,
-            Some(&body),
-            None,
-            Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
-            &expr,
-        )
+        .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Sum,
+            source: &source,
+            lockstep: &[],
+            coordinates: &[],
+            group: None,
+            filum: false,
+            binding: Some(&converted_binding),
+            filter: None,
+            body: Some(&body),
+            identity: None,
+            conversion: Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
+            expr: &expr,
+        })
         .expect("conversion range reduction lowers");
     assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
     assert!(matches!(lowered, MirOperand::Temp(_)));
@@ -4884,20 +4904,20 @@ fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
     builder.add_test_binding(source_def, MirType::semantic(tensor), false);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    let lowered = builder.lower_reduction_expr(
-        radix_hir::HirReductionOp::Sum,
-        &source,
-        &[],
-        &[],
-        None,
-        false,
-        Some(&converted_binding),
-        None,
-        Some(&body),
-        None,
-        Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
-        &expr,
-    );
+    let lowered = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+        op: radix_hir::HirReductionOp::Sum,
+        source: &source,
+        lockstep: &[],
+        coordinates: &[],
+        group: None,
+        filum: false,
+        binding: Some(&converted_binding),
+        filter: None,
+        body: Some(&body),
+        identity: None,
+        conversion: Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
+        expr: &expr,
+    });
     assert!(lowered.is_some(), "lowering errors: {:?}", builder.errors);
     let lowered = lowered.unwrap();
     assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
@@ -4909,20 +4929,20 @@ fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
     let entry = device.fresh_block(Span::default());
     device.switch_to(entry);
     let lowered = device
-        .lower_reduction_expr(
-            radix_hir::HirReductionOp::Sum,
-            &source,
-            &[],
-            &[],
-            None,
-            false,
-            Some(&converted_binding),
-            None,
-            Some(&body),
-            None,
-            Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
-            &expr,
-        )
+        .lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Sum,
+            source: &source,
+            lockstep: &[],
+            coordinates: &[],
+            group: None,
+            filum: false,
+            binding: Some(&converted_binding),
+            filter: None,
+            body: Some(&body),
+            identity: None,
+            conversion: Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
+            expr: &expr,
+        })
         .expect("the device node form lowers the converted binder");
     assert!(device.errors.is_empty(), "device lowering errors: {:?}", device.errors);
     assert!(matches!(lowered, MirOperand::Place(_)));
@@ -5072,20 +5092,20 @@ fn filtered_tensor_binder_conversion_runs_once_and_feeds_filter_and_term() {
     builder.add_test_binding(source_def, MirType::semantic(tensor), false);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    let lowered = builder.lower_reduction_expr(
-        radix_hir::HirReductionOp::Sum,
-        &source,
-        &[],
-        &[],
-        None,
-        false,
-        Some(&converted_binding),
-        Some(&filter),
-        Some(&body),
-        None,
-        Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
-        &expr,
-    );
+    let lowered = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+        op: radix_hir::HirReductionOp::Sum,
+        source: &source,
+        lockstep: &[],
+        coordinates: &[],
+        group: None,
+        filum: false,
+        binding: Some(&converted_binding),
+        filter: Some(&filter),
+        body: Some(&body),
+        identity: None,
+        conversion: Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
+        expr: &expr,
+    });
     assert!(lowered.is_some(), "lowering errors: {:?}", builder.errors);
     assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
     let conversions = builder
@@ -5331,20 +5351,20 @@ fn extras_only_prelude_binds_the_primary_binder() {
     builder.add_test_binding(extra_raw, MirType::semantic(integer), false);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    let lowered = builder.lower_reduction_expr(
-        radix_hir::HirReductionOp::Sum,
-        &source,
-        &[],
-        &[],
-        None,
-        false,
-        Some(&(BINDER, ITEM)),
-        None,
-        Some(&body),
-        None,
-        Some((prelude.as_slice(), None)),
-        &expr,
-    );
+    let lowered = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+        op: radix_hir::HirReductionOp::Sum,
+        source: &source,
+        lockstep: &[],
+        coordinates: &[],
+        group: None,
+        filum: false,
+        binding: Some(&(BINDER, ITEM)),
+        filter: None,
+        body: Some(&body),
+        identity: None,
+        conversion: Some((prelude.as_slice(), None)),
+        expr: &expr,
+    });
     assert!(lowered.is_some(), "lowering errors: {:?}", builder.errors);
     assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
     assert!(matches!(lowered.unwrap(), MirOperand::Temp(_)));
@@ -5389,6 +5409,7 @@ fn range_reduction_binder_conversion_without_a_body_is_refused() {
             start: Box::new(int_literal(0, integer, HirId(2))),
             end: Box::new(int_literal(4, integer, HirId(3))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },
@@ -5399,20 +5420,20 @@ fn range_reduction_binder_conversion_without_a_body_is_refused() {
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    let lowered = builder.lower_reduction_expr(
-        radix_hir::HirReductionOp::Sum,
-        &source,
-        &[],
-        &[],
-        None,
-        false,
-        None,
-        None,
-        None,
-        None,
-        Some((prelude.as_slice(), Some(&raw))),
-        &expr,
-    );
+    let lowered = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+        op: radix_hir::HirReductionOp::Sum,
+        source: &source,
+        lockstep: &[],
+        coordinates: &[],
+        group: None,
+        filum: false,
+        binding: None,
+        filter: None,
+        body: None,
+        identity: None,
+        conversion: Some((prelude.as_slice(), Some(&raw))),
+        expr: &expr,
+    });
     assert!(lowered.is_none(), "a conversion without a term body must not lower");
     assert_eq!(builder.errors.len(), 1, "one named refusal: {:?}", builder.errors);
     assert!(
@@ -5438,6 +5459,7 @@ fn joined_range_reduction_refuses_incompatible_carriers() {
                 start: Box::new(int_literal(0, integer, HirId(1))),
                 end: Box::new(int_literal(4, integer, HirId(2))),
                 step: None,
+                step_fact: radix_hir::HirRangeStepFact::Absent,
                 kind: HirRangeKind::Exclusive,
                 implied_start: true,
             },
@@ -5472,20 +5494,20 @@ fn joined_range_reduction_refuses_incompatible_carriers() {
         let mut builder = FunctionBuilder::new(&types);
         let entry = builder.fresh_block(Span::default());
         builder.switch_to(entry);
-        let result = builder.lower_reduction_expr(
-            radix_hir::HirReductionOp::Sum,
-            &source,
-            &extras,
-            &[],
-            None,
-            false,
-            Some(&(BINDER, ITEM)),
-            None,
-            Some(&body),
-            None,
-            None,
-            &expr,
-        );
+        let result = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Sum,
+            source: &source,
+            lockstep: &extras,
+            coordinates: &[],
+            group: None,
+            filum: false,
+            binding: Some(&(BINDER, ITEM)),
+            filter: None,
+            body: Some(&body),
+            identity: None,
+            conversion: None,
+            expr: &expr,
+        });
         assert!(result.is_none());
         assert_eq!(builder.errors[0].issue, "reducta_lockstep_unsupported");
         assert!(builder.blocks[entry.0 as usize].statements.is_empty());
@@ -5503,6 +5525,7 @@ fn joined_range_reduction_refuses_ordinal_larger_than_carrier() {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(int_literal(i64::MAX as u64, integer, HirId(2))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Inclusive,
             implied_start: true,
         },
@@ -5515,20 +5538,20 @@ fn joined_range_reduction_refuses_ordinal_larger_than_carrier() {
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    let result = builder.lower_reduction_expr(
-        radix_hir::HirReductionOp::Sum,
-        &source,
-        &extras,
-        &[],
-        None,
-        false,
-        None,
-        None,
-        None,
-        None,
-        None,
-        &expr,
-    );
+    let result = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+        op: radix_hir::HirReductionOp::Sum,
+        source: &source,
+        lockstep: &extras,
+        coordinates: &[],
+        group: None,
+        filum: false,
+        binding: None,
+        filter: None,
+        body: None,
+        identity: None,
+        conversion: None,
+        expr: &expr,
+    });
     assert!(result.is_none());
     assert!(
         builder.errors[0].issue == "reducta_lockstep_unsupported",
@@ -5555,6 +5578,7 @@ fn joined_range_reduction_invalid_extra_stride_traps_before_empty_walk() {
                         int_literal(end as u64, integer, HirId(2))
                     }),
                     step: None,
+                    step_fact: radix_hir::HirRangeStepFact::Absent,
                     kind: HirRangeKind::Exclusive,
                     implied_start: true,
                 },
@@ -5581,20 +5605,20 @@ fn joined_range_reduction_invalid_extra_stride_traps_before_empty_walk() {
             let mut builder = FunctionBuilder::new(&types);
             let entry = builder.fresh_block(Span::default());
             builder.switch_to(entry);
-            let result = builder.lower_reduction_expr(
-                radix_hir::HirReductionOp::Sum,
-                &source,
-                &extras,
-                &[],
-                None,
-                false,
-                None,
-                None,
-                None,
-                None,
-                None,
-                &expr,
-            );
+            let result = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+                op: radix_hir::HirReductionOp::Sum,
+                source: &source,
+                lockstep: &extras,
+                coordinates: &[],
+                group: None,
+                filum: false,
+                binding: None,
+                filter: None,
+                body: None,
+                identity: None,
+                conversion: None,
+                expr: &expr,
+            });
             assert!(result.is_some(), "{:?}", builder.errors);
             let entry_block = &builder.blocks[entry.0 as usize];
             let traps = entry_block.statements.iter().any(|stmt| matches!(&stmt.kind,
@@ -5622,6 +5646,7 @@ fn joined_range_reduction_refuses_unhandled_clauses_before_source() {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(int_literal(1, integer, HirId(2))),
             step: None,
+            step_fact: radix_hir::HirRangeStepFact::Absent,
             kind: HirRangeKind::Exclusive,
             implied_start: true,
         },
@@ -5640,20 +5665,20 @@ fn joined_range_reduction_refuses_unhandled_clauses_before_source() {
         let mut builder = FunctionBuilder::new(&types);
         let entry = builder.fresh_block(Span::default());
         builder.switch_to(entry);
-        let result = builder.lower_reduction_expr(
-            radix_hir::HirReductionOp::Sum,
-            &source,
-            std::slice::from_ref(&extra),
+        let result = builder.lower_reduction_expr(crate::lower::control::reduction::ReductionExpr {
+            op: radix_hir::HirReductionOp::Sum,
+            source: &source,
+            lockstep: std::slice::from_ref(&extra),
             coordinates,
             group,
             filum,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &expr,
-        );
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            conversion: None,
+            expr: &expr,
+        });
         assert!(result.is_none());
         assert_eq!(builder.errors[0].issue, "reducta_lockstep_unsupported");
         assert!(builder.blocks[entry.0 as usize].statements.is_empty());
@@ -5662,3 +5687,6 @@ fn joined_range_reduction_refuses_unhandled_clauses_before_source() {
 
 #[path = "joined_range_length_test.rs"]
 mod joined_range_length_test;
+
+#[path = "control/reduction_lockstep_test.rs"]
+mod reduction_lockstep_test;

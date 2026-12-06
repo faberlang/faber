@@ -24,7 +24,7 @@ fn list_bisect_executes_both_bounds_on_clif() {
         (
             "la",
             include_str!("../../../corpus/behavior/list-bisect-position-la/main.fab"),
-            "1\n3\n0\n4\n1\nnone\n1\n0\n0\n",
+            "1\n3\n0\n4\n1\nnihil\n1\n0\n0\n",
         ),
     ];
     if let Ok(index) = std::env::var(CHILD) {

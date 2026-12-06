@@ -94,7 +94,7 @@ impl TypeChecker<'_> {
         let Some(source) = self.length_source(through_store(receiver)) else {
             return false;
         };
-        let len = self.range_flow.live_length(source);
+        let len = self.flow.range_flow.live_length(source);
         let zero = BoundKey::Const(0);
         match (
             radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name),
@@ -175,7 +175,7 @@ impl TypeChecker<'_> {
                 if self.is_pure_length_call(receiver, *name, args) =>
             {
                 let source = self.length_source(through_store(receiver))?;
-                Some(self.range_flow.live_length(source))
+                Some(self.flow.range_flow.live_length(source))
             }
             _ => None,
         }

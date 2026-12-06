@@ -457,7 +457,13 @@ fn package_check_refuses_the_manifest_target_build_refuses() {
         .output()
         .expect("run explicit build probe");
     assert!(output.status.success(), "valid explicit build: {output:?}");
-    assert!(dir.join("target/faber-fhir/package.fhirpkg").is_file());
+    let bundle = dir.join("target/faber-hir");
+    assert!(bundle.is_dir());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        bundle.to_str().expect("bundle path")
+    );
+    assert!(bundle.join("faber-hir.toml").is_file());
 }
 
 #[derive(Debug)]

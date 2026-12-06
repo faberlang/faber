@@ -41,6 +41,13 @@ pub mod faber_format;
 mod file_frontmatter;
 mod frontmatter;
 mod insere;
+#[cfg(feature = "hir-fhir")]
+mod portable_hir_input;
+#[cfg(feature = "hir-fhir")]
+pub use portable_hir_input::{
+    load_portable_hir_document, portable_hir_freshness_stamp, portable_hir_imported_interface_digests,
+    portable_hir_interface_digest, portable_hir_payload_digest,
+};
 mod praefixum;
 mod qualify;
 mod session;
@@ -56,6 +63,8 @@ mod target_policy;
 // paths keep resolving.
 #[cfg(feature = "device")]
 mod air_backward;
+#[cfg(feature = "air-stablehlo")]
+mod stablehlo_output;
 #[cfg(feature = "mir-wgsl")]
 mod wgsl_output;
 #[cfg(feature = "device")]
@@ -81,11 +90,14 @@ pub use file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 /// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.
 pub use frontmatter::{
     BASE64_SECTION_CAP, FrontmatterError, IrSection, SectionFormat, SectionStream, SectionWarning, SexpIrKind,
-    SplitFrontmatter, StreamSection, TestSection, normalize_section_text, split_frontmatter, stream_section_text,
+    SplitFrontmatter, StreamSection, TestSection, body_after_hir_splice, normalize_section_text,
+    splice_hir_cache_section, splice_hir_section, split_frontmatter, stream_section_text,
 };
 /// Linked build-time constant evaluation operations implemented in `praefixum`.
 #[cfg(feature = "mir-clif")]
 pub use praefixum::{evaluate_deferred, run_linked_function};
+#[cfg(feature = "hir-fhir")]
+pub(crate) use qualify::widen_portable_host_floats;
 /// Target qualification and authored-form policy implemented in `qualify`.
 pub use qualify::{evaluate_praefixum_for_importers, keeps_authored_form, qualify_for_target};
 /// Kernel-lowering posture owned by `radix_types`.
@@ -96,8 +108,8 @@ pub use session::{
     SessionMemos, is_known_diagnostic_selector, resolve_diagnostic_entry,
 };
 pub use source::{
-    PeeledSource, SourceFile, SourceLoadError, SourceSectionRange, peel_raw_source, section_warning_diagnostics,
-    source_load_diagnostic,
+    PeeledSource, SourceFile, SourceIrSectionRange, SourceLoadError, SourceSectionRange, peel_raw_source,
+    section_warning_diagnostics, source_load_diagnostic,
 };
 /// Caller-resolved target binding contracts implemented in `target_bindings`.
 pub use target_bindings::TargetBindings;
@@ -243,6 +255,10 @@ pub struct ProviderUnit {
     pub resolver: Resolver,
     /// Provider dispatch facts retained from this unit's semantic analysis.
     pub tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
+    /// Lane requests retained from semantic analysis.
+    pub radix_lanes: RadixLaneMetadata,
+    /// Helper eligibility from the original analyzed bodies.
+    pub kernel_eligibility: semantic::passes::kernel_eligibility::KernelEligibilityReport,
     /// Runtime tensor shape guards retained from this unit's semantic analysis.
     pub shape_obligations: semantic::ShapeObligationTable,
     /// Warnings and informational diagnostics from the provider's analysis;
@@ -292,6 +308,20 @@ impl CarriedProviderUnit {
                 unit.lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner),
             )),
+            Self::Failed { .. } => None,
+        }
+    }
+
+    /// Lock and mutably borrow the analyzed unit, or return `None` for a failure marker.
+    ///
+    /// Uses the same poison-recovery policy as [`Self::lock_unit`].
+    #[must_use]
+    pub(crate) fn lock_unit_mut(&self) -> Option<std::sync::MutexGuard<'_, ProviderUnit>> {
+        match self {
+            Self::Unit(unit) => Some(
+                unit.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ),
             Self::Failed { .. } => None,
         }
     }
@@ -437,7 +467,9 @@ pub fn compile(session: &Session, name: &str, source: &str, request: ModuleCompi
     let analysis = match analyze_source(session, name, source, AnalyzeRequest { cli_program: None, contract }) {
         Ok(mut analysis) => {
             analysis.package_import_identities = package_identities;
-            analysis.provider_units = provider_units;
+            if !provider_units.is_empty() || analysis.provider_units.is_empty() {
+                analysis.provider_units = provider_units;
+            }
             analysis
         }
         Err(mut diagnostics) => {
@@ -876,6 +908,7 @@ impl From<codegen::CodegenError> for SpannedCodegenError {
     not(feature = "mir-basic"),
     not(feature = "mir-wasm"),
     not(feature = "mir-wgsl"),
+    not(feature = "air-stablehlo"),
     not(feature = "mir-evm"),
     not(feature = "mir-clif")
 ))]
@@ -992,10 +1025,13 @@ fn compile_codegen_error(
             )
     });
     let mut diagnostic = Diagnostic::codegen_error(&err.message).with_args(err.args);
-    // CODEGEN001 is an uncatalogued backend envelope. EVM and kernel target
-    // requirement refusals use the catalogued lowering/package family so packs
-    // can render their structured reason and shape.
-    if is_pkg_refusal {
+    // CLIF policy gaps use the unsupported-codegen identity; EVM and kernel
+    // target requirements use their catalogued lowering/package identities.
+    if diagnostic.issue() == Some("clif-policy") {
+        diagnostic = diagnostic
+            .with_bridged_id(crate::diagnostics::DiagnosticId::CodegenUnsupportedNotYet)
+            .with_arg("issue", "clif-policy");
+    } else if is_pkg_refusal {
         let id = match diagnostic.issue() {
             Some("contract_target_mismatch") => crate::diagnostics::DiagnosticId::ContractTargetMismatch,
             Some("kernel_target_requirements_not_met") => {
@@ -1056,6 +1092,10 @@ fn generate_output(
     radix_codegen_shared::reject_reduction_binder_conversion(&analysis.hir, target)?;
     radix_codegen_shared::reject_unbounded_range_loop(&analysis.hir, target)?;
     match target {
+        #[cfg(feature = "air-stablehlo")]
+        Target::AirStableHlo => stablehlo_output::generate(analysis, module_name),
+        #[cfg(not(feature = "air-stablehlo"))]
+        Target::AirStableHlo => Err(unavailable_target_spanned(Target::AirStableHlo)),
         #[cfg(feature = "mir-evm")]
         Target::MirEvm => generate_evm_output(analysis, no_fuse, device_mode),
         #[cfg(not(feature = "mir-evm"))]
@@ -1363,6 +1403,44 @@ fn generate_evm_output(
     }))
 }
 
+#[cfg(feature = "mir-clif")]
+fn clif_codegen_error(error: radix_mir_clif::ClifError) -> codegen::CodegenError {
+    codegen::CodegenError {
+        message: error.message,
+        args: vec![
+            DiagnosticArg::new("issue", error.category.clone()),
+            DiagnosticArg::new("category", error.category),
+            DiagnosticArg::new("shape", error.shape),
+            DiagnosticArg::new("detail", error.detail),
+        ],
+    }
+}
+
+// Per-thread so a no-route regression cannot affect concurrent compiler tests.
+#[cfg(feature = "mir-clif")]
+thread_local! {
+    static CLIF_TEST_NO_TENSOR_ROUTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test seam: run one compilation with the CLIF object route absent.
+///
+/// The object route otherwise always supplies the default device route, whose
+/// empty form still binds the runtime archive's host-tensor entries. A
+/// source-level no-route regression needs the route-less leaf through the real
+/// [`crate::Compiler`] path, so this thread-local selects it for the duration
+/// of one closure and resets it after; the normal host route is untouched and
+/// production code never calls this.
+#[cfg(feature = "mir-clif")]
+#[doc(hidden)]
+pub fn with_clif_no_tensor_route<R>(body: impl FnOnce() -> R) -> R {
+    CLIF_TEST_NO_TENSOR_ROUTE.with(|route| {
+        route.set(true);
+        let result = body();
+        route.set(false);
+        result
+    })
+}
+
 /// Lower one unit with the Cranelift backend (public `clif` target): a native
 /// object for the linker, or an in-memory image, per the configured engine.
 #[cfg(feature = "mir-clif")]
@@ -1379,23 +1457,20 @@ fn generate_clif_output(
         .as_ref()
         .and_then(codegen::cli_ir::native_entry_help);
     let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
-    let codegen_error = |error: radix_mir_clif::ClifError| codegen::CodegenError {
-        message: error.message,
-        args: vec![
-            DiagnosticArg::new("issue", error.category.clone()),
-            DiagnosticArg::new("category", error.category),
-            DiagnosticArg::new("shape", error.shape),
-            DiagnosticArg::new("detail", error.detail),
-        ],
-    };
     match engine {
         crate::ClifEngine::Object => {
             // The empty route binds the runtime archive's host-tensor entries
             // (dense tensor values, the tensor collection and arithmetic
-            // operations); kernel dispatch stays refused by name.
+            // operations); kernel dispatch stays refused by name. The
+            // [`with_clif_no_tensor_route`] seam selects the route-less leaf for
+            // no-route regressions; the flag defaults to false.
+            if CLIF_TEST_NO_TENSOR_ROUTE.with(std::cell::Cell::get) {
+                let object = radix_mir_clif::emit_object(&mir.validated, &mir.interner).map_err(clif_codegen_error)?;
+                return Ok(crate::Output::ClifObject(crate::ClifObjectOutput { bytes: object.bytes }));
+            }
             let route = radix_mir_clif::capability::DeviceRoute::default();
             let object = radix_mir_clif::emit_object_with_cli_help(&mir.validated, &mir.interner, &route, cli_help)
-                .map_err(codegen_error)?;
+                .map_err(clif_codegen_error)?;
             Ok(crate::Output::ClifObject(crate::ClifObjectOutput { bytes: object.bytes }))
         }
         crate::ClifEngine::Jit(runtime) => {
@@ -1404,7 +1479,7 @@ fn generate_clif_output(
             let route = radix_mir_clif::capability::DeviceRoute::default();
             let program =
                 radix_mir_clif::emit_jit_with_device(&mir.validated, &mir.interner, &runtime.symbols(), &route)
-                    .map_err(codegen_error)?;
+                    .map_err(clif_codegen_error)?;
             Ok(crate::Output::ClifJit(crate::ClifJitOutput { program }))
         }
     }
@@ -2051,6 +2126,8 @@ fn is_cli_scalar_type(ty: &crate::cli::CliType) -> bool {
 /// bypassing that entry must enforce their own required gates.
 #[derive(Clone)]
 pub struct AnalyzedModule {
+    /// Source driver certification for portable dual-cache policy; never inferred from loaded HIR.
+    pub(crate) portable_policy: String,
     /// Coherence stamp shared by every fact family on this unit.
     pub analysis_stamp: semantic::AnalysisStamp,
 
@@ -2189,6 +2266,43 @@ pub struct AnalyzedModule {
 }
 
 impl AnalyzedModule {
+    /// Promote a carried [`ProviderUnit`] into a standalone [`AnalyzedModule`]
+    /// so package linking and MIR lowering can consume it without reading
+    /// provider source from disk.
+    #[must_use]
+    pub fn from_carried_provider(
+        provider: &ProviderUnit,
+        display_tokens: crate::runtime_contract::display_tokens::DisplayTokens,
+    ) -> Self {
+        let mut hir = provider.hir.clone();
+        hir.entry = None;
+        let mut unit = Self::from_loaded(
+            semantic::AnalysisStamp::from_persisted(0),
+            provider.interner.clone(),
+            provider.types.clone(),
+            provider.resolver.clone(),
+            hir,
+            None,
+            LibraryRegistry::default(),
+            semantic::AnnotationContractMetadata::default(),
+            semantic::FunctionFactTable::default(),
+            semantic::ResolvedUseIndex::default(),
+            semantic::QualifiedIdentityTable::default(),
+            semantic::FunctionProvenanceTable::default(),
+            provider.radix_lanes.clone(),
+            Vec::new(),
+            provider.tensor_edge_policies.clone(),
+            provider.kernel_eligibility.clone(),
+            #[cfg(feature = "mir-core")]
+            GraphicsSourceFacts::default(),
+            provider.diagnostics.clone(),
+        );
+        unit.shape_obligations = provider.shape_obligations.clone();
+        unit.provider_units = provider.nested.clone();
+        unit.display_tokens = display_tokens;
+        unit
+    }
+
     /// Construct an [`AnalyzedModule`] from individually reconstructed arenas.
     ///
     /// Caller must reconstruct mutually consistent arenas and semantic tables,
@@ -2279,6 +2393,7 @@ impl AnalyzedModule {
         diagnostics: Vec<Diagnostic>,
     ) -> Self {
         Self {
+            portable_policy: String::new(),
             analysis_stamp,
             graphics_stage_roots: handroll::FxHashSet::default(),
             interner,
@@ -2652,7 +2767,14 @@ impl PackageKernelTemplateAdmissions {
 /// Run the frontend pipeline without emitting target code.
 ///
 /// This is the analysis-only contract for compiler internals that need the
-/// typed HIR and diagnostics but not a backend artifact. It performs the same
+/// typed HIR and diagnostics but not a backend artifact. With `hir-fhir`, an
+/// IR-only document without provider imports is decoded and qualified before
+/// any source frontend stage. Source-less provider imports are refused until
+/// their target qualification and MIR linking are available. For a dual document,
+/// a stamped, valid import-free cache can be used for neutral analysis when the
+/// reader and semantic policy are default and no string-path embed is possible. Other dual
+/// documents use authored source until their freshness can be established.
+/// Source analysis performs the same
 /// lex, parse, target-policy, CLI, and semantic phases as [`compile`], followed
 /// by target qualification, Rust borrow checks when selected, and kernel-template
 /// admission. The session target therefore affects analysis even without emission.
@@ -2670,7 +2792,7 @@ impl PackageKernelTemplateAdmissions {
 ///
 /// # Errors
 ///
-/// Returns diagnostic errors when lexing, parsing, target-policy checks,
+/// Returns diagnostic errors for invalid or unsupported IR, or when lexing, parsing, target-policy checks,
 /// CLI analysis, semantic analysis, qualification, borrow checks, or template
 /// admission fail. Recovered parse errors can co-report with semantic errors;
 /// internal phase-contract violations also become diagnostics.
@@ -2681,6 +2803,29 @@ pub fn analyze_source(
     request: AnalyzeRequest,
 ) -> Result<AnalyzedModule, Vec<Diagnostic>> {
     analyze_source_with_kernel_template_admissions(
+        session,
+        name,
+        source,
+        request,
+        &PackageKernelTemplateAdmissions::default(),
+    )
+}
+
+/// Analyze the authored program without selecting a portable HIR cache.
+///
+/// The session, reader locale, edition, import contract, and target admission are
+/// identical to source analysis through [`analyze_source`]. Test sections are not
+/// program bodies. An IR-only document has no source to force.
+///
+/// # Errors
+/// Returns diagnostics when the document has no authored program or source analysis fails.
+pub fn analyze_source_forced(
+    session: &Session,
+    name: &str,
+    source: &str,
+    request: AnalyzeRequest,
+) -> Result<AnalyzedModule, Vec<Diagnostic>> {
+    analyze_source_forced_with_kernel_template_admissions(
         session,
         name,
         source,
@@ -2712,7 +2857,157 @@ pub fn analyze_source_with_kernel_template_admissions(
     request: AnalyzeRequest,
     admissions: &PackageKernelTemplateAdmissions,
 ) -> Result<AnalyzedModule, Vec<Diagnostic>> {
+    analyze_source_impl(session, name, source, request, admissions, false)
+}
+
+/// Force source analysis with the same package admission facts as ordinary analysis.
+///
+/// # Errors
+/// Returns diagnostics when the document has no authored program or source analysis fails.
+pub fn analyze_source_forced_with_kernel_template_admissions(
+    session: &Session,
+    name: &str,
+    source: &str,
+    request: AnalyzeRequest,
+    admissions: &PackageKernelTemplateAdmissions,
+) -> Result<AnalyzedModule, Vec<Diagnostic>> {
+    analyze_source_impl(session, name, source, request, admissions, true)
+}
+
+#[cfg(all(test, feature = "hir-fhir"))]
+pub(crate) fn can_select_import_free_dual(session: &Session, name: &str, source: &str) -> bool {
+    let Ok(peeled) = peel_raw_source(name, source) else {
+        return false;
+    };
+    portable_hir_input::decode_import_free_dual(session, &peeled, &AnalyzeRequest::default()).is_some()
+}
+
+/// Whether a loaded IR-only entry unit is self-contained via its carried
+/// `provider_units` and declares no package exports or CLI entry graph.
+#[cfg(feature = "hir-fhir")]
+#[must_use]
+pub fn portable_hir_has_carried_entry_graph(unit: &AnalyzedModule) -> bool {
+    unit.cli_program.is_none()
+        && unit.hir.items.iter().all(|item| match &item.kind {
+            HirItemKind::Import(import) => {
+                import.target.is_none()
+                    && import.visibility == crate::syntax::Visibility::Private
+                    && unit
+                        .provider_units
+                        .get(unit.interner.resolve(import.path))
+                        .is_some()
+            }
+            HirItemKind::Function(function) => {
+                item.annotations.is_empty()
+                    && function.type_params.is_empty()
+                    && function.cli_args.is_none()
+                    && !function.is_kernel
+                    && function.test.is_none()
+                    && !function.field_walk_template
+                    && !function.field_walk_instance
+            }
+            HirItemKind::Struct(_)
+            | HirItemKind::Enum(_)
+            | HirItemKind::Interface(_)
+            | HirItemKind::Constant(_)
+            | HirItemKind::TypeAlias(_) => item.annotations.is_empty(),
+            // Schema declarations require package-level relational view resolution
+            // and are not admitted as standalone carried entry graphs.
+            HirItemKind::Schema(_) => false,
+        })
+}
+
+#[cfg(feature = "hir-fhir")]
+pub(crate) fn decode_dual_header_for_preparation(
+    session: &Session,
+    peeled: &PeeledSource<'_>,
+) -> Option<(String, AnalyzedModule)> {
+    portable_hir_input::decode_dual_header_for_preparation(session, peeled)
+}
+
+#[cfg(feature = "hir-fhir")]
+pub(crate) fn portable_hir_freshness_matches(
+    stamp: &str,
+    body: &str,
+    hir: &crate::hir::HirModule,
+    interner: &crate::lexer::Interner,
+    contract: &ModuleImportContract,
+) -> bool {
+    portable_hir_input::portable_hir_freshness_matches(stamp, body, hir, interner, contract)
+}
+
+/// Whether the loaded HIR needs no package graph declarations or import edges.
+///
+/// This deliberately accepts only unannotated, non-generic private functions;
+/// other declarations may contribute exports, routes, tests, or package policy.
+/// It is not an admission or integrity check.
+#[cfg(feature = "hir-fhir")]
+#[must_use]
+pub fn portable_hir_has_standalone_graph(unit: &AnalyzedModule) -> bool {
+    unit.cli_program.is_none()
+        && unit.hir.items.iter().all(|item| {
+            item.annotations.is_empty()
+                && matches!(&item.kind, HirItemKind::Function(function)
+                    if function.type_params.is_empty()
+                        && function.cli_args.is_none()
+                        && !function.is_kernel
+                        && function.test.is_none()
+                        && !function.field_walk_template
+                        && !function.field_walk_instance)
+        })
+}
+
+/// Check the narrower case in which a standalone package entry needs no
+/// declarations or CLI graph for package discovery. Admission remains the
+/// driver's responsibility; `false` requires normal source discovery.
+#[cfg(feature = "hir-fhir")]
+#[must_use]
+pub fn can_select_standalone_dual(session: &Session, name: &str, source: &str) -> bool {
+    let Ok(peeled) = peel_raw_source(name, source) else {
+        return false;
+    };
+    portable_hir_input::decode_import_free_dual(session, &peeled, &AnalyzeRequest::default())
+        .is_some_and(|unit| portable_hir_has_standalone_graph(&unit))
+}
+
+fn analyze_source_impl(
+    session: &Session,
+    name: &str,
+    source: &str,
+    request: AnalyzeRequest,
+    admissions: &PackageKernelTemplateAdmissions,
+    force_source: bool,
+) -> Result<AnalyzedModule, Vec<Diagnostic>> {
     let peeled = peel_raw_source(name, source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
+    #[cfg(feature = "hir-fhir")]
+    if !force_source && !peeled.has_program && !peeled.ir.is_empty() {
+        return portable_hir_input::load_ir_only(session, name, &peeled, &request, admissions);
+    }
+    #[cfg(feature = "hir-fhir")]
+    if !force_source
+        && peeled.has_program
+        && let Some(result) = portable_hir_input::try_load_dual(session, name, &peeled, &request, admissions)
+    {
+        return result;
+    }
+    if !peeled.has_program && (force_source || !peeled.ir.is_empty()) {
+        return Err(vec![
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::MissingFaberSection,
+                "document does not contain an authored program",
+            )
+            .with_phase(DiagnosticPhase::Parse)
+            .with_file(name.to_owned()),
+        ]);
+    }
+    #[cfg(feature = "hir-fhir")]
+    let producer_policy = if admissions.exports.is_empty() {
+        portable_hir_input::neutral_policy(session, &peeled, &request)
+    } else {
+        None
+    };
+    #[cfg(feature = "hir-fhir")]
+    let policy_request = request.clone();
     let body_byte_offset = peeled.body_byte_offset;
     let section_warnings = section_warning_diagnostics(name, &peeled.warnings);
     // Reader-locale suggestions wait here until the analysis result is known:
@@ -2732,6 +3027,22 @@ pub fn analyze_source_with_kernel_template_admissions(
             adjust_diagnostic_lines_for_body(&mut analysis.diagnostics, source, body_byte_offset);
             // Section warnings already carry physical lines; append them after the adjustment.
             analysis.diagnostics.extend(section_warnings);
+            // Diagnostics are not serialized in portable HIR. Certify only a
+            // warning-free producer so a hit cannot silently suppress them.
+            #[cfg(feature = "hir-fhir")]
+            if producer_policy.is_some()
+                && producer_policy == portable_hir_input::neutral_policy(session, &peeled, &policy_request)
+                && producer_policy.as_deref() == Some(analysis.portable_policy.as_str())
+                && analysis.diagnostics.is_empty()
+                && analysis.embedded_inputs.is_empty()
+                && !analysis.hir.items.iter().any(
+                    |item| matches!(&item.kind, crate::hir::HirItemKind::Import(import) if import.target.is_some()),
+                )
+            {
+                analysis.portable_policy = producer_policy.unwrap_or_default();
+            } else {
+                analysis.portable_policy.clear();
+            }
             Ok(analysis)
         }
         Err(mut diagnostics) => {
@@ -2937,6 +3248,10 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
     else {
         return Err(diagnostics);
     };
+    #[cfg(feature = "hir-fhir")]
+    let actual_reader_policy = lex_pack
+        .as_ref()
+        .and_then(portable_hir_input::reader_policy);
     crate::program::apply_default_import_names(&mut program, &mut interner, &contract.default_import_names);
 
     collect_target_policy_diagnostics(session.config.target, &program, name, &mut diagnostics);
@@ -3003,6 +3318,10 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
     let mut unit =
         analyzed_unit_from_semantic(interner, cli_program, semantic_result, display_tokens, name, &mut diagnostics)
             .map_err(|()| diagnostics)?;
+    #[cfg(feature = "hir-fhir")]
+    {
+        unit.portable_policy = actual_reader_policy.unwrap_or_default();
+    }
     unit.embedded_inputs = insere.inputs;
     // Target qualification settles import bindings and, where enabled, float
     // folds and build-time evaluation before emission. Source-preserving Faber
@@ -3535,7 +3854,8 @@ fn collect_target_policy_diagnostics(target: Target, program: &Program, name: &s
         | Target::HirC
         | Target::HirTypeScript
         | Target::MirWasm
-        | Target::MirWgsl => {}
+        | Target::MirWgsl
+        | Target::AirStableHlo => {}
     }
 }
 
@@ -4013,6 +4333,7 @@ fn analyzed_unit_from_semantic(
     let graphics_source =
         collect_graphics_source_facts(&fields.hir, &fields.types, &interner, &fields.resolver, name, diagnostics);
     Ok(AnalyzedModule {
+        portable_policy: String::new(),
         analysis_stamp: fields.stamp,
         graphics_stage_roots: handroll::FxHashSet::default(),
         interner,
@@ -4257,8 +4578,18 @@ mod gather_intrinsic_tests;
 
 #[cfg(test)]
 #[cfg(feature = "device")]
+#[path = "indexed_axis_corpus_test.rs"]
+mod indexed_axis_corpus_tests;
+
+#[cfg(test)]
+#[cfg(feature = "device")]
 #[path = "scaled_cross_entropy_ad_test.rs"]
 mod scaled_cross_entropy_ad_test;
+
+#[cfg(test)]
+#[cfg(feature = "device")]
+#[path = "distill_backward_ad_test.rs"]
+mod distill_backward_ad_test;
 
 #[cfg(test)]
 #[cfg(feature = "device")]
@@ -4335,5 +4666,17 @@ mod driver_behavior_tests;
 mod carried_reduce_refusal_tests;
 
 #[cfg(test)]
+#[path = "portable_hir_test.rs"]
+mod portable_hir_tests;
+
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "portable_hir_policy_test.rs"]
+mod portable_hir_policy_tests;
+
+#[cfg(test)]
 #[path = "faber_annotation_test.rs"]
 mod faber_annotation_tests;
+
+#[cfg(all(test, feature = "hir-rust"))]
+#[path = "rust_carried_range_test.rs"]
+mod rust_carried_range_tests;

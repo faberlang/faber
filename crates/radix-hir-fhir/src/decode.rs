@@ -102,7 +102,7 @@ pub fn decode(bytes: &[u8]) -> Result<HirArtifact, HirArtifactError> {
     // Re-read the full record, including the accepted header, through its derived
     // deserializer. Exactly one unit is allowed; leftover bytes are not an extension
     // mechanism and could otherwise hide a concatenated or corrupted payload.
-    let (artifact, rest) = postcard::take_from_bytes::<HirArtifact>(bytes).map_err(to_error)?;
+    let (mut artifact, rest) = postcard::take_from_bytes::<HirArtifact>(bytes).map_err(to_error)?;
     if !rest.is_empty() {
         return Err(HirArtifactError::MalformedSnapshot {
             kind: "artifact",
@@ -116,6 +116,9 @@ pub fn decode(bytes: &[u8]) -> Result<HirArtifact, HirArtifactError> {
     let type_count = artifact.types.type_count();
     let interner_len = artifact.interner.len();
     validate_referential_integrity(&artifact, type_count, interner_len)?;
+    // The step fact is producer data, not a proof: re-derive it from the
+    // authored step so an unprovable wire claim cannot skip a runtime guard.
+    crate::step_fact::normalize_range_step_facts(&mut artifact);
 
     Ok(artifact)
 }

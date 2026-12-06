@@ -39,10 +39,14 @@ use radix_lexer::{Span, Symbol};
 use radix_syntax::{GenericParamKind, NumericParamKind};
 use radix_target::Target;
 use radix_types::ContractRef;
+use std::cell::RefCell;
 use std::hash::Hash;
 use std::sync::Arc;
 
-use super::{BindingInfo, flow_range, store};
+use super::{
+    BindingInfo, FuncSig, ImportedFieldWalkCall, InterfaceMethodInfo, StructInfo, channel_route,
+    enum_conversion, flow_range, store, tensor_edge_policy_generic,
+};
 
 /// Async and generator suspension posture of a callable body.
 ///
@@ -345,6 +349,8 @@ pub(crate) enum ErrorSink<T = TypeId, V = InferVar> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct BodyFrame<T = TypeId, V = InferVar> {
     pub(crate) posture: BodyPosture,
+    /// Keep inferred wide operands in a range product whose backend supports them.
+    pub(crate) preserve_wide_integers: bool,
     pub(crate) return_channel: ReturnChannel<T>,
     pub(crate) error_sink: Option<ErrorSink<T, V>>,
 }
@@ -357,6 +363,7 @@ impl<T: Copy, V: Copy + PartialEq> BodyFrame<T, V> {
             posture: BodyPosture::default_host(),
             return_channel: ReturnChannel::Disallowed,
             error_sink: None,
+            preserve_wide_integers: false,
         }
     }
 
@@ -367,6 +374,7 @@ impl<T: Copy, V: Copy + PartialEq> BodyFrame<T, V> {
             posture: BodyPosture::for_main_entry(is_async),
             return_channel: ReturnChannel::Disallowed,
             error_sink: None,
+            preserve_wide_integers: false,
         }
     }
 
@@ -386,6 +394,7 @@ impl<T: Copy, V: Copy + PartialEq> BodyFrame<T, V> {
                 None => ReturnChannel::Disallowed,
             },
             error_sink: err_ty.map(ErrorSink::Function),
+            preserve_wide_integers: false,
         }
     }
 
@@ -404,6 +413,7 @@ impl<T: Copy, V: Copy + PartialEq> BodyFrame<T, V> {
             posture: self.posture.nested(),
             return_channel,
             error_sink,
+            preserve_wide_integers: false,
         }
     }
 
@@ -485,6 +495,10 @@ pub(crate) enum IntervallumMode {
     Stored,
     /// Direct consumer (range loop head or slice window): dynamic `per` step admitted; bounded endpoints only.
     DirectStep,
+    /// Direct walk source whose consumer traps `RangeStep` at entry (a range
+    /// reduction source): dynamic `per` steps admitted and a literal nonpositive
+    /// step is deferred to that entry trap instead of the static rejection.
+    DirectWalkSource,
     /// Direct host `itera` range loop head: both dynamic `per` step and root `±∞` endpoint admitted.
     DirectUnboundedLoopHead,
 }
@@ -495,8 +509,17 @@ impl IntervallumMode {
     pub(crate) const fn allows_direct_step(self) -> bool {
         match self {
             Self::Stored => false,
-            Self::DirectStep | Self::DirectUnboundedLoopHead => true,
+            Self::DirectStep | Self::DirectWalkSource | Self::DirectUnboundedLoopHead => true,
         }
+    }
+
+    /// Whether a literal nonpositive `per` step is admitted because the
+    /// consuming walk traps `RangeStep` at entry (range ruling) — either a
+    /// direct walk source, or an implied-zero range in any direct consumer
+    /// whose runtime validation covers it.
+    #[must_use]
+    pub(crate) const fn defers_nonpositive_step_to_entry(self, implied_start: bool) -> bool {
+        (implied_start && self.allows_direct_step()) || matches!(self, Self::DirectWalkSource)
     }
 
     /// Whether the current root interval expression may use an unbounded `±∞` endpoint.
@@ -504,7 +527,7 @@ impl IntervallumMode {
     #[must_use]
     pub(crate) const fn allows_unbounded(self) -> bool {
         match self {
-            Self::Stored | Self::DirectStep => false,
+            Self::Stored | Self::DirectStep | Self::DirectWalkSource => false,
             Self::DirectUnboundedLoopHead => true,
         }
     }
@@ -513,8 +536,20 @@ impl IntervallumMode {
     /// Returns the previous mode for exact restoration.
     pub(crate) fn enter_direct_step(&mut self) -> Self {
         let next = match *self {
-            Self::Stored | Self::DirectStep => Self::DirectStep,
+            Self::Stored | Self::DirectStep | Self::DirectWalkSource => Self::DirectStep,
             Self::DirectUnboundedLoopHead => Self::DirectUnboundedLoopHead,
+        };
+        std::mem::replace(self, next)
+    }
+
+    /// Enter direct walk-source admission: dynamic steps admitted and literal
+    /// nonpositive steps deferred to the consumer's `RangeStep` entry trap.
+    /// An active root unbounded loop-head admission is preserved. Returns the
+    /// previous mode for exact restoration.
+    pub(crate) fn enter_walk_source(&mut self) -> Self {
+        let next = match *self {
+            Self::DirectUnboundedLoopHead => Self::DirectUnboundedLoopHead,
+            Self::Stored | Self::DirectStep | Self::DirectWalkSource => Self::DirectWalkSource,
         };
         std::mem::replace(self, next)
     }
@@ -534,12 +569,12 @@ impl IntervallumMode {
                 *self = Self::DirectStep;
                 true
             }
-            Self::Stored | Self::DirectStep => false,
+            Self::Stored | Self::DirectStep | Self::DirectWalkSource => false,
         }
     }
 
-    /// Restore a mode previously returned by [`Self::enter_direct_step`] or
-    /// [`Self::enter_unbounded_loop_head`].
+    /// Restore a mode previously returned by [`Self::enter_direct_step`],
+    /// [`Self::enter_walk_source`], or [`Self::enter_unbounded_loop_head`].
     pub(crate) fn restore(&mut self, previous: Self) {
         *self = previous;
     }
@@ -1445,6 +1480,8 @@ impl AccessCheckState {
 pub(crate) struct ExprHandoffState {
     /// Synthesized type of the last expression before expected-type unification replaced it with `error_type`.
     pub(crate) last_synthesized_type: Option<TypeId>,
+    /// Node that produced the last synthesized type, if the ordinary exit ran.
+    pub(crate) last_synthesized_expr: Option<HirId>,
     /// Receiver already checked by a method-rewrite probe to avoid double-checking.
     pub(crate) twin_probed_receiver: Option<(HirId, TypeId)>,
     /// Conversion arm selected by the innermost checked failable call.
@@ -1490,3 +1527,378 @@ impl Default for SyntheticIds {
 /// Type alias for the concrete per-checker assertion undo stack.
 pub(super) type CheckerAssertStack =
     AssertRefinementStack<DefId, BindingInfo, flow_range::RangeUndo, ((DefId, u32), (DefId, u32))>;
+
+// ── Declarative collection and inference sub-tables for `TypeChecker` ─────
+
+/// Cohesive `TypeChecker` sub-table: InferState.
+#[derive(Default)]
+pub(crate) struct InferState {
+    /// Monotonic counter for fresh inference variables within this checker.
+    pub(crate) next_infer: u32,
+
+    /// Reverse map from inference variable token to its table-local `TypeId`.
+    pub(crate) infer_ids: FxHashMap<InferVar, TypeId>,
+
+    /// Inference substitutions established by unification.
+    /// Interior-mutable so `resolve_inferred_type` can path-compress under `&self`.
+    pub(crate) substitutions: RefCell<FxHashMap<InferVar, TypeId>>,
+
+    /// Finalization memo from input `TypeId` to canonical `TypeId`.
+    /// Reuse assumes the relevant substitutions are settled before canonicalization.
+    pub(crate) canonical_cache: FxHashMap<TypeId, TypeId>,
+
+    /// Memo for `occurs_in` results keyed by `(InferVar, resolved TypeId)`.
+    /// Cleared when substitutions change (each successful bind).
+    pub(crate) occurs_cache: FxHashMap<(InferVar, TypeId), bool>,
+
+    /// Union-hole member accumulation for `Type::InferUnion` (`∪` holes).
+    ///
+    /// A `∪` hole is solved by accumulation, not binding: every direct flow
+    /// into the slot contributes a member type here (deduped via
+    /// `TypeTable::equals`), and finalization solves the accumulated set into
+    /// a `Union` or a missing-annotation error. Unlike `substitutions`, this
+    /// map is never read by `resolve_inferred_type` — union holes stay open
+    /// until finalize so later flows keep accumulating.
+    pub(crate) union_members: RefCell<FxHashMap<InferVar, Vec<TypeId>>>,
+
+    /// Union holes synthesized as a `capta` boundary's `T` slot (the trapped
+    /// error channel). The slot solves to exactly the escaping error types, so
+    /// WARN017's single-member cross-shape warning never applies to it; the
+    /// empty channel carries `trap_error_channel_empty` instead.
+    pub(crate) trap_error_holes: FxHashSet<InferVar>,
+}
+
+/// Cohesive `TypeChecker` sub-table: CallableDecls.
+#[derive(Default)]
+pub(crate) struct CallableDecls {
+    /// Function signatures collected before body checking so calls can be
+    /// checked regardless of declaration order.
+    pub(crate) functions: FxHashMap<DefId, FuncSig>,
+
+    /// Same-module top-level functions with bodies; eligible for higher-order
+    /// `{is_pure, is_static}` coercion against expected function types.
+    pub(crate) local_body_functions: FxHashSet<DefId>,
+
+    /// Deferred higher-order `{is_pure, is_static}` coercions recorded during typecheck
+    /// and discharged once `callable_discipline::infer` settles module flags.
+    pub(crate) callable_coercions:
+        Vec<crate::passes::callable_discipline::CallableCoercionObligation>,
+
+    /// Nucleus roles keyed by function/method `DefId`. Call legality belongs to MIR
+    /// instantiation/composition rather than rejection of fragment calls during typecheck.
+    pub(crate) kernel_defs: FxHashSet<DefId>,
+
+    /// Synchronous, infallible `@ nucleum` functions/methods eligible as reduction callees.
+    /// This set admits the call signature; the later independence pass checks body effects.
+    pub(crate) inlinable_kernels: FxHashSet<DefId>,
+    /// Per declared function or method, which parameters are `axis`
+    /// markers: the call must echo `axis` on exactly those positions.
+    pub(crate) axis_params: FxHashMap<DefId, Vec<bool>>,
+
+    /// Method kernel roles keyed by (struct-or-interface def, method name).
+    pub(crate) kernel_methods: FxHashSet<(DefId, Symbol)>,
+
+    /// Source method identities keyed by (owning class, method name).
+    /// Intrinsic-selected callbacks such as tensor edge policies keep their
+    /// ordinary method identity without introducing a synthetic call edge.
+    pub(crate) method_defs: FxHashMap<(DefId, Symbol), DefId>,
+
+    /// Class methods that have an ordinary instance receiver. Intrinsics that
+    /// select policy callbacks must not accidentally admit static methods.
+    pub(crate) instance_method_defs: FxHashSet<(DefId, Symbol)>,
+
+    /// Local free functions marked `@ nondum`, keyed by item definition.
+    /// Every use is refused (SEM017 `nondum_function_for_target`) on a target
+    /// the gate covers; the declaration itself is fine.
+    pub(crate) unavailable_functions:
+        FxHashMap<DefId, Vec<crate::file_interface::InterfaceUnavailable>>,
+
+    /// `genus` methods marked `@ nondum`, keyed by (owning class, method
+    /// name) like `method_defs`. Every call is refused the same way.
+    pub(crate) unavailable_methods:
+        FxHashMap<(DefId, Symbol), Vec<crate::file_interface::InterfaceUnavailable>>,
+}
+
+/// Cohesive `TypeChecker` sub-table: NominalDecls.
+#[derive(Default)]
+pub(crate) struct NominalDecls {
+    /// Struct field and method contracts available to literals/access/calls.
+    pub(crate) structs: FxHashMap<DefId, StructInfo>,
+
+    /// Struct declarations explicitly marked with compiler-owned `@ json`.
+    pub(crate) json_structs: FxHashSet<DefId>,
+
+    /// Number of per-instance fields on each struct. Static `generis` fields
+    /// do not occupy the runtime policy value selected by `tensor.limes`.
+    pub(crate) instance_field_counts: FxHashMap<DefId, usize>,
+
+    /// Per-instance field names of each struct in declaration source order,
+    /// with static (`fixum`) fields excluded. A concrete field walk unrolls in
+    /// this order for determinism only; no field order is promised.
+    pub(crate) struct_field_order: FxHashMap<DefId, Vec<Symbol>>,
+
+    /// Generic type parameters keyed by their declaring struct/enum def, in
+    /// declaration order. Absent or empty means the nominal is not generic.
+    pub(crate) type_params_by_def: FxHashMap<DefId, Vec<Symbol>>,
+
+    /// Size generics whose positivity is implied by the active tensor lane domain.
+    pub(crate) lane_positive_size_params: FxHashSet<DefId>,
+
+    /// Type-alias declaration parameter names keyed by alias def-id, in
+    /// declaration order. Populated from HIR items so applied alias types
+    /// (`Type::Applied(Alias, args)`) can be expanded at the unification
+    /// boundary by substituting each argument for its parameter name.
+    pub(crate) alias_type_params: FxHashMap<DefId, Vec<Symbol>>,
+}
+
+/// Cohesive `TypeChecker` sub-table: ContractDecls.
+#[derive(Default)]
+pub(crate) struct ContractDecls {
+    /// Interface method contracts available to method lookup.
+    pub(crate) interfaces: FxHashMap<DefId, FxHashMap<Symbol, InterfaceMethodInfo>>,
+
+    /// Locally declared associated size requirements, in declaration order.
+    pub(crate) interface_sizes: FxHashMap<DefId, Vec<Symbol>>,
+
+    /// Declared `implet` contracts of local genus declarations in item order,
+    /// with their spans, so contract resolution reports deterministically.
+    pub(crate) struct_implements: Vec<(DefId, radix_lexer::Span, Vec<radix_types::ContractRef>)>,
+
+    /// Kind-checked `implet` contract identities keyed by struct definition.
+    /// Conformance comes from the struct's own declaration, not inferred structural similarity.
+    pub(crate) implemented_interfaces: FxHashMap<DefId, FxHashSet<DefId>>,
+
+    /// Well-formed `implet` contracts with their type arguments, keyed by
+    /// struct definition. Bound satisfaction compares instantiated arguments against these.
+    pub(crate) implemented_contracts: FxHashMap<DefId, Vec<radix_types::ContractRef>>,
+}
+
+/// Cohesive `TypeChecker` sub-table: EnumVariantDecls.
+#[derive(Default)]
+pub(crate) struct EnumVariantDecls {
+    /// Enum constructor payload types, including shared `commune` fields before variant fields.
+    /// Parallel to `variant_field_names` in constructor order; empty means a payload-free variant.
+    pub(crate) variant_fields: FxHashMap<DefId, Vec<TypeId>>,
+
+    /// Payload names in the same order and with the same length as `variant_fields`.
+    pub(crate) variant_field_names: FxHashMap<DefId, Vec<Symbol>>,
+
+    /// Parent enum for each known variant constructor, mirrored in `TypeTable::variant_parent`.
+    /// Missing entries mean no registered constructor relationship, not a root-level enum.
+    pub(crate) variant_parent: FxHashMap<DefId, DefId>,
+
+    /// Local `ordo` members in declaration order, keyed by enum definition for conversion lookup.
+    pub(crate) ordo_members: FxHashMap<DefId, Vec<enum_conversion::OrdoMemberFact>>,
+}
+
+/// Cohesive `TypeChecker` sub-table: ImportDecls.
+#[derive(Default)]
+pub(crate) struct ImportDecls {
+    /// Import bindings that behave like module/provider receivers.
+    pub(crate) import_receivers: FxHashSet<DefId>,
+
+    /// Bindings introduced by target-native imports (`import python "math"
+    /// m`): trusted `ignotum` roots whose calls and member accesses are
+    /// admitted unchecked.
+    pub(crate) trusted_imports: FxHashSet<DefId>,
+
+    /// Imported `genus` declarations defined in another module (excluding a
+    /// co-located `+++ faber test` section's own program section); their
+    /// `@ privata` members are unreachable here.
+    pub(crate) other_module_structs: FxHashSet<DefId>,
+
+    /// Imported `genus` declarations from another package; their `@ interna`
+    /// members are unreachable here.
+    pub(crate) cross_package_structs: FxHashSet<DefId>,
+
+    /// Locals initialized directly from a module binding. `check_path` gives
+    /// namespaces an `ignotum` type to keep qualified member lookup moving, so
+    /// their identity must be kept separately to refuse calls through aliases.
+    pub(crate) namespace_aliases: FxHashSet<DefId>,
+
+    /// Conversation types of the `@ ad` routes this module can see, keyed
+    /// by route. Routes absent here type as bare `sermo`.
+    pub(crate) ad_routes: FxHashMap<Symbol, channel_route::AdRouteTypes>,
+}
+
+/// Cohesive `TypeChecker` sub-table: ConstValueDecls.
+#[derive(Default)]
+pub(crate) struct ConstValueDecls {
+    /// Constant declaration types available to path lookup.
+    pub(crate) consts: FxHashMap<DefId, TypeId>,
+    /// Exact values of compile-time integer bindings (immutable `const int`
+    /// locals and module constants), keyed by binding `DefId`. The `axis`
+    /// argument of an axis reduction accepts one of these.
+    pub(crate) const_int_values: FxHashMap<radix_hir::DefId, i128>,
+    /// The module constants among `const_int_values`: with the
+    /// `compile_time_locals`, the bindings whose value is a compile-time
+    /// fact, so an index naming one is proven like the literal it holds.
+    pub(crate) module_const_ints: FxHashSet<radix_hir::DefId>,
+    /// Static `const size N = 3` values keyed by binding `DefId`: figura
+    /// references to a declared size lower as `Runtime(ScalarBinding(def))`,
+    /// so the fold keys on the binding; an affine extent over a static size
+    /// that folds provably negative fails its lift obligation at the store.
+    pub(crate) static_size_values: FxHashMap<radix_hir::DefId, u64>,
+    /// Locals declared `fixum T x = e`: their initializer is an `=`
+    /// position, a compile-time store.
+    pub(crate) compile_time_locals: FxHashSet<DefId>,
+
+    /// Compile-time `lista<numerus>` shape witnesses for index constraint sources.
+    pub(crate) shape_witnesses: FxHashMap<DefId, crate::index::IndexId>,
+    /// List lengths recorded from initializers, for lockstep length proofs and
+    /// shape-hole inference. Only immutable bindings' entries are read: a mutable
+    /// binding's entry is its initializer count, not its live length.
+    pub(crate) static_collection_lengths: FxHashMap<DefId, u64>,
+}
+
+/// Cohesive `TypeChecker` sub-table: PresentationOutputs.
+#[derive(Default)]
+pub(crate) struct PresentationOutputs {
+    /// Node IDs of expressions normalized from numeric twin methods: the outer operator,
+    /// assignment, or effect-hoisted block retains the authored call's identity. Appended to
+    /// presentation when supplied, even after diagnostics; empty means no rewrite was recorded,
+    /// not that the module has no numeric operators. This is provenance, not a validity proof.
+    pub(crate) numeric_twin_ids: Vec<HirId>,
+    /// Node ids of `empty` literals rewritten into the typed zero, handed to
+    /// the presentation sidecar when the check finishes.
+    pub(crate) empty_dense_ids: Vec<HirId>,
+    /// Node ids of inferred-constructor holes `_ { … }` the checker rewrote,
+    /// handed to the presentation sidecar when the check finishes.
+    pub(crate) inferred_constructor_ids: Vec<HirId>,
+    /// Authored axis and method of each `t.sum(axis n)` / `t.mean(axis n)`
+    /// expansion, keyed by the expanded node id; handed to
+    /// the presentation sidecar so emission can restore the authored call.
+    pub(crate) axis_sugar: Vec<radix_hir::HirAxisSugar>,
+    /// Presentation witnesses for range-clause `apud` coordinates materialized as
+    /// leading immutable locals during typecheck.
+    pub(crate) range_coordinates: Vec<radix_hir::HirRangeCoordinate>,
+
+    /// Authored types for discard-binding initializer expressions. Name-hole and wildcard
+    /// declarations retain no local HIR node, so type checking consults this side table when
+    /// visiting the expression statement that evaluates their initializer.
+    pub(crate) discard_binding_types: FxHashMap<HirId, TypeId>,
+    /// Paths whose checked source type was none before contextual widening.
+    pub(crate) none_only_paths: FxHashSet<HirId>,
+    /// Await-spelled discard bindings, keyed by their initializer expression id. Their
+    /// initializer is a promissum, so the slot comparison uses its success payload rather
+    /// than the future type.
+    pub(crate) discard_binding_awaits: FxHashSet<HirId>,
+}
+
+/// Cohesive `TypeChecker` sub-table: LoopLockstepFacts.
+#[derive(Default)]
+pub(crate) struct LoopLockstepFacts {
+    /// Locals and parameters iterated by the loops enclosing the expression
+    /// being checked; the loop shape rule reads it (`loop_shape`).
+    pub(crate) loop_iterated: Vec<DefId>,
+    /// Immutable local bindings initialized directly from a path, used to
+    /// resolve lockstep tensor source storage through an alias chain.
+    pub(crate) lockstep_path_aliases: FxHashMap<DefId, DefId>,
+    /// Local bindings whose storage identity is not stable through a path
+    /// initializer (a mutable alias can be rebound), so lockstep refuses them.
+    pub(crate) lockstep_alias_unknown: FxHashSet<DefId>,
+
+    /// Loop coordinate binders (`apud [i, j]`) of a tensor iteration, mapped
+    /// to the extent of the axis each one walks. A binder is in range of any
+    /// tensor whose same axis has that extent; used to suppress unproven-index warnings.
+    pub(crate) coordinate_binder_extents: FxHashMap<DefId, IndexId>,
+    /// Every `apud` coordinate binder (`at [j]`), host and kernel. With `size N` value
+    /// reads these are widthless dimensions: beside a typed integer peer they adopt it.
+    pub(crate) dimension_binders: FxHashSet<DefId>,
+    /// Range binders whose computed endpoints can widen integer arithmetic.
+    pub(crate) computed_range_binders: FxHashSet<DefId>,
+
+    /// State type and head clause IDs for active carried reductions (innermost last).
+    pub(crate) carried_reduce_stack: Vec<(TypeId, Vec<HirId>)>,
+}
+
+/// Cohesive `TypeChecker` sub-table: TensorEdgePolicyState.
+#[derive(Default)]
+pub(crate) struct TensorEdgePolicyState {
+    /// Resolved edge-policy callbacks selected by tensor `limes` calls.
+    pub(crate) tensor_edge_policies: crate::TensorEdgePolicyTable,
+    /// Generic call bindings retained until deferred edge-policy obligations
+    /// can be discharged after every local body has been checked.
+    pub(super) tensor_edge_generic_calls: Vec<tensor_edge_policy_generic::GenericPolicyCall>,
+    /// Generic edge-policy obligations imported with namespace functions.
+    /// These remain separate from local HIR summaries and carry only
+    /// consumer-arena type identities.
+    pub(crate) tensor_edge_policy_imported_requirements:
+        FxHashMap<DefId, Vec<radix_hir::TensorEdgePolicyRequirement>>,
+    /// Generic type parameters observed in runtime type positions. Builtin
+    /// edge-policy markers may bind only parameters with no such use.
+    pub(crate) tensor_edge_policy_runtime_params: FxHashSet<(DefId, Symbol)>,
+    /// Cross-module/cross-package calls to imported `field_walk_template`s recorded for
+    /// per-concrete-type instantiation at the end of typechecking.
+    pub(super) imported_field_walk_calls: Vec<ImportedFieldWalkCall>,
+}
+
+/// Cohesive `TypeChecker` sub-table: FlowRefinementTables.
+#[derive(Default)]
+pub(crate) struct FlowRefinementTables {
+    /// Declared binding state remembered when a cross-statement fact first
+    /// narrows a binding. Assignment invalidation restores this state instead
+    /// of treating the narrowed type as the binding's new declaration.
+    pub(crate) flow_bases: FxHashMap<DefId, BindingInfo>,
+
+    /// Field-path narrowing facts in force for the current branch body:
+    /// (base binding, root-to-leaf path) -> narrowed type. Inserted
+    /// by `check_block_with_refinement`, removed at block exit. Persistent
+    /// post-guard facts live separately in `persistent_field_facts`.
+    pub(crate) field_facts: FxHashMap<(DefId, Vec<Symbol>), TypeId>,
+
+    /// Field-path narrowing facts armed by a diverging guard's fallthrough:
+    /// (base binding, root-to-leaf path) -> narrowed type. Only immutable
+    /// fields rooted at immutable bindings are armed; any call or store into
+    /// the root ends them, and block exit drops facts armed inside while
+    /// keeping the kills made inside.
+    pub(crate) persistent_field_facts: FxHashMap<(DefId, Vec<Symbol>), TypeId>,
+
+    /// Integer interval facts in force at the current point, with the mutation
+    /// versions of the sources their bounds name. Snapshotted,
+    /// restored and joined with the type facts at every branch edge.
+    pub(super) range_flow: flow_range::RangeFlow,
+
+    /// Synchronized stack of per-block assertion-refinement undo frames.
+    pub(super) assert_stack: CheckerAssertStack,
+}
+
+impl InferState {
+    /// Allocate the next inference token without interning a type or recording a binding.
+    ///
+    /// The counter is monotonic; callers must keep it below `u32` exhaustion.
+    pub(crate) fn allocate_var(&mut self) -> InferVar {
+        let var = InferVar(self.next_infer);
+        self.next_infer += 1;
+        var
+    }
+
+    /// Bind an unbound variable, clearing the occurs memo first.
+    ///
+    /// Returns `false` when a binding already exists, leaving it and the memo untouched.
+    /// Callers resolve `resolved` and run the occurs check before invoking this transition.
+    pub(crate) fn bind(&mut self, var: InferVar, resolved: TypeId) -> bool {
+        if self.substitutions.borrow().contains_key(&var) {
+            return false;
+        }
+        self.occurs_cache.clear();
+        self.substitutions.borrow_mut().insert(var, resolved);
+        true
+    }
+
+    /// Append a union-hole member unless the caller proved it duplicates an existing one.
+    ///
+    /// Returns `true` when a member was appended. Duplicate detection stays with the caller
+    /// because it needs the type arena's structural equality.
+    pub(crate) fn accumulate_member(&mut self, var: InferVar, ty: TypeId, duplicate: bool) -> bool {
+        if duplicate {
+            return false;
+        }
+        self.union_members
+            .borrow_mut()
+            .entry(var)
+            .or_default()
+            .push(ty);
+        true
+    }
+}

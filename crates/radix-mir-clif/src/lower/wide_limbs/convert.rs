@@ -108,6 +108,21 @@ impl FunctionLower<'_, '_> {
             return Ok(true);
         }
 
+        // Box a wide integer exactly through the same arbitrary-precision carrier as inf.
+        // Wide bits and policy words do not implicitly widen to value.
+        if matches!(src_ty, Type::SizedNumeric(Primitive::Int, width) if width.is_wide_int())
+            && matches!(dst_ty, Type::Primitive(Primitive::Value))
+        {
+            let inf = self
+                .call_runtime(&abi::WIDE_LIMBS_TO_INF, &[value])?
+                .ok_or_else(|| Decline::new("wide to inf result"))?;
+            let boxed = self
+                .call_runtime(&abi::INF_BOX, &[inf])?
+                .ok_or_else(|| Decline::new("wide value result"))?;
+            self.builder.def_var(variable, boxed);
+            return Ok(true);
+        }
+
         // 3. Wide integer to `inf` (arena `inf` allocation).
         if matches!(
             dst_ty,

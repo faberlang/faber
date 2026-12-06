@@ -996,12 +996,31 @@ fn canary_complexity_report_fab_passes_tests_and_runs_via_fsh_shebang() {
 #[test]
 fn ir_only_input_is_refused_by_run_and_shell_routes() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("ir.fab");
-    fs::write(&path, "+++ sexp hir\n(hir)\n").unwrap();
+    let hir_path = dir.path().join("hir.fab");
+    fs::write(&hir_path, "+++ sexp hir\n(hir)\n").unwrap();
+    let shell_hir = Command::new(faber_bin())
+        .args(["shell"])
+        .arg(&hir_path)
+        .output()
+        .unwrap();
+    assert!(!shell_hir.status.success(), "{shell_hir:?}");
+    assert!(String::from_utf8_lossy(&shell_hir.stderr).contains("cannot run an IR-only file"));
+
+    // Invalid IR-only HIR enters the portable HIR loader and fails closed without source fallback.
+    let run_bad_hir = Command::new(faber_bin())
+        .args(["run"])
+        .arg(&hir_path)
+        .output()
+        .unwrap();
+    assert!(!run_bad_hir.status.success(), "{run_bad_hir:?}");
+
+    // Non-HIR IR-only sections remain refused at the CLI boundary.
+    let mir_path = dir.path().join("mir.fab");
+    fs::write(&mir_path, "+++ sexp mir\n(mir)\n").unwrap();
     for command in ["run", "shell"] {
         let output = Command::new(faber_bin())
             .arg(command)
-            .arg(&path)
+            .arg(&mir_path)
             .output()
             .unwrap();
         assert!(!output.status.success(), "{command}: {output:?}");

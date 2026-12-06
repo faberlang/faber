@@ -242,7 +242,7 @@ impl FunctionLower<'_, '_> {
             return Ok((tag, raw));
         }
         let tag = self.cell_tag_value(rep, element)?;
-        let bits = self.element_bits(value, rep);
+        let bits = self.element_bits(value, rep)?;
         Ok((tag, bits))
     }
 
@@ -1084,7 +1084,7 @@ impl FunctionLower<'_, '_> {
         let element_ty = MirType::semantic(element);
         let (value, rep) = self.element_operand(fill, element_ty)?;
         let tag = self.cell_tag_value(rep, element_ty)?;
-        let bits = self.element_bits_unpinned(value, rep);
+        let bits = self.element_bits_unpinned(value, rep)?;
         Ok((tag, bits, 1))
     }
 
@@ -1135,7 +1135,13 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::LIST_NEW, &[])?
             .ok_or_else(|| Decline::new("list new result"))?;
         for argument in args {
-            let (value, rep) = self.scalar(argument)?;
+            // Only a plain parameter read needs the box. Projected operands may contain index
+            // expressions that must retain ordinary optional-parameter read semantics.
+            let raw = matches!(argument, MirOperand::Place(place) if place.projections.is_empty());
+            let previous = self.optional_reads.enter_raw_if(raw);
+            let read = self.scalar(argument);
+            self.optional_reads.restore(previous);
+            let (value, rep) = read?;
             let tag = self
                 .builder
                 .ins()

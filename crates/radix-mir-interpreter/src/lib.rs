@@ -597,7 +597,7 @@ enum StatementOutcome {
     FrameReturned,
 }
 
-/// Snapshot of a run that passed setup, with optional statistics and kernel tracing.
+/// Snapshot of a run that passed setup, with optional statistics, tracing and designated counts.
 ///
 /// Setup checks the interner, requested function, and initial kernel-refusal policy; it does not
 /// perform a whole-program capability scan. Setup failures use the execution API's outer `Err`.
@@ -623,6 +623,8 @@ pub struct RunnerRunOutcome {
     /// The kernel calls captured by a traced run
     /// ([`run_function_with_kernel_trace`]); `None` when tracing was off.
     pub kernel_trace: Option<kernel_trace::KernelTrace>,
+    /// Entry counts for the designated function IDs, including uncalled functions.
+    pub designated_counts: std::collections::BTreeMap<MirFunctionId, u64>,
 }
 
 /// Interned raw pattern plus optional flags identify a compiled literal within one runner.
@@ -911,6 +913,7 @@ pub(crate) struct Runner<'a, H: Host + ?Sized> {
     /// Optional diagnostic meter. `None` is the unmetered fast path: no
     /// statistics clock reads, active-stack work, or row lookups occur.
     stats: Option<stats::StatsCollector>,
+    designated_counts: std::collections::BTreeMap<MirFunctionId, u64>,
     errors: Vec<RunnerError>,
     /// Maximum permitted main-loop block visits; `None` means unlimited. This limit is fixed,
     /// not decremented: `steps_taken` counts the visits consumed across nested calls.
@@ -969,6 +972,12 @@ pub(crate) struct Runner<'a, H: Host + ?Sized> {
 }
 
 impl<'a, H: Host + ?Sized> Runner<'a, H> {
+    fn count_designated_entry(&mut self, id: MirFunctionId) {
+        if let Some(count) = self.designated_counts.get_mut(&id) {
+            *count = count.saturating_add(1);
+        }
+    }
+
     /// Build a runner with O(1) lookup indexes for functions, defs, and blocks.
     ///
     /// The indexes are built for this runner alone; callers that start many
@@ -1039,6 +1048,7 @@ impl<'a, H: Host + ?Sized> Runner<'a, H> {
             ascii_literals: RefCell::new(FxHashMap::default()),
             kernel_policy: RunnerKernelPolicy::Refuse,
             kernel_dispatcher: None,
+            designated_counts: Default::default(),
             kernel_trace: None,
             kernel_call_ordinal: 0,
             kernel_trace_depth: 0,
@@ -1788,6 +1798,7 @@ pub fn run_function_with_kernel_dispatcher<H: Host + ?Sized>(
         Some(Rc::clone(dispatcher)),
         false,
         &[],
+        &[],
     )?
     .result
 }
@@ -1818,6 +1829,7 @@ pub fn run_function_with_kernel_dispatcher_and_stats<H: Host + ?Sized>(
         RunnerKernelPolicy::Dispatch,
         Some(Rc::clone(dispatcher)),
         false,
+        &[],
         &[],
     )
 }
@@ -1857,6 +1869,7 @@ pub fn run_function_with_limits_and_kernel_dispatcher<H: Host + ?Sized>(
         Some(Rc::clone(dispatcher)),
         false,
         &[],
+        &[],
     )
 }
 
@@ -1881,6 +1894,7 @@ fn run_function_with_explicit_limits_and_stats<H: Host + ?Sized>(
         kernel_policy,
         None,
         false,
+        &[],
         &[],
     )
 }
@@ -1932,6 +1946,36 @@ pub fn run_function_with_kernel_trace<H: Host + ?Sized>(
         dispatcher.map(Rc::clone),
         true,
         inferred_candidates,
+        &[],
+    )
+}
+
+/// Run a device session with opt-in per-function entry counting. Designated IDs are
+/// initialized to zero; counts are independent of the diagnostic meter and trace.
+///
+/// # Errors
+/// Returns setup errors, with recorded runtime errors retained in the outcome.
+pub fn run_function_with_designated_counts<H: Host + ?Sized>(
+    validated: &ValidatedMir<'_>,
+    function_id: MirFunctionId,
+    host: &mut H,
+    dispatcher: &kernel_dispatch::ResidencyHook,
+    trace: bool,
+    inferred_candidates: &[MirFunctionId],
+    designated: &[MirFunctionId],
+) -> Result<RunnerRunOutcome, Vec<RunnerError>> {
+    run_function_dispatching(
+        validated,
+        function_id,
+        host,
+        None,
+        None,
+        !trace,
+        RunnerKernelPolicy::Dispatch,
+        Some(Rc::clone(dispatcher)),
+        trace,
+        inferred_candidates,
+        designated,
     )
 }
 
@@ -1950,6 +1994,7 @@ fn run_function_dispatching<H: Host + ?Sized>(
     dispatcher: Option<kernel_dispatch::ResidencyHook>,
     trace_kernels: bool,
     inferred_candidates: &[MirFunctionId],
+    designated: &[MirFunctionId],
 ) -> Result<RunnerRunOutcome, Vec<RunnerError>> {
     check_program_execution_gate()?;
     let context = validated.validation();
@@ -1972,6 +2017,7 @@ fn run_function_dispatching<H: Host + ?Sized>(
         return Err(vec![kernel_refused(function.span)]);
     }
     let mut runner = Runner::new(program, context, context.types.as_table(), interner, host);
+    runner.designated_counts = designated.iter().copied().map(|id| (id, 0)).collect();
     runner.step_limit = step_limit;
     runner.deadline = deadline;
     runner.kernel_policy = kernel_policy;
@@ -2011,6 +2057,7 @@ fn run_function_dispatching<H: Host + ?Sized>(
         conversations,
         return_value,
         kernel_trace: runner.kernel_trace.take(),
+        designated_counts: runner.designated_counts,
     })
 }
 

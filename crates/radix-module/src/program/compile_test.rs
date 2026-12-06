@@ -1,5 +1,11 @@
 //! Provider-import contract tests (Triga SEM002 residual).
 
+#[path = "corpus_cpu_imports_test.rs"]
+mod corpus_cpu_imports_test;
+
+#[path = "compile_policy_identity_test.rs"]
+mod policy_identity_test;
+
 use super::import_contract_for_file;
 use super::package_identity_facts_for_path;
 use super::reader_locale_from_manifest;
@@ -5672,6 +5678,78 @@ locale = "ar"
 }
 
 #[test]
+fn imported_english_policy_reduction_domain_resolves_in_arabic_reader() {
+    let (_temp, root) = temp_dir("imported-english-reduction-domain");
+    let provider = root.join("lib.fab");
+    fs::write(
+        &provider,
+        r#"+++
+locale = "en"
++++
+@ public
+fn wrapper<via V ∈ [sum, max] = sum>(int x) → int {
+    return x
+}
+"#,
+    )
+    .unwrap();
+    let consumer = root.join("main.fab");
+    let source = r#"+++
+locale = "ar"
++++
+استورد من "./lib" lib
+
+دالة forward<عبر V ∈ [المجموع]>(عدد x) → عدد {
+    أعد lib.wrapper<عبر V>(x)
+}
+
+بداية {
+    اعرض lib.wrapper<عبر المجموع>(7)
+    اعرض lib.wrapper<عبر الأقصى>(9)
+    اعرض forward<عبر المجموع>(8)
+    اعرض lib.wrapper(3)
+}
+"#;
+    fs::write(&consumer, source).unwrap();
+    let session = crate::driver::Session::new(
+        crate::driver::Config::default()
+            .with_target(crate::codegen::Target::MirWasm)
+            .with_dev_locale_root()
+            .with_cross_module_numeric_specialize_policy(
+                crate::driver::CrossModuleNumericSpecializePolicy::DeferToPackage,
+            ),
+    );
+    let unit = super::analyze_prepared_program_path(&session, &consumer, source)
+        .expect("English reduction domain must resolve for an Arabic reader");
+    assert!(!unit.diagnostics.iter().any(|d| d.is_error()), "{:?}", unit.diagnostics);
+    let witnesses = unit
+        .types
+        .resolved_generic_calls
+        .iter()
+        .filter_map(|row| match row.policy_argument(&unit.interner, "V") {
+            Some(radix_types::GenericPolicyArg::Policy(sym)) => Some(unit.interner.resolve(sym)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(witnesses.contains(&"summa"), "{witnesses:?}");
+    assert!(witnesses.contains(&"maxima"), "{witnesses:?}");
+    assert!(unit.types.resolved_generic_calls.iter().flat_map(|row| &row.bindings).any(|binding| {
+        binding.source == radix_types::GenericBindingSource::Defaulted
+            && matches!(binding.witness, radix_types::GenericWitness::Policy(radix_types::GenericPolicyArg::Policy(sym)) if unit.interner.resolve(sym) == "summa")
+    }), "missing provider-resolved default");
+    let bad = source.replace("lib.wrapper<عبر المجموع>", "lib.wrapper<عبر تصاعدي>");
+    let errors = super::analyze_prepared_program_path(&session, &consumer, &bad)
+        .err()
+        .expect("a direction is outside the reduction domain");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::PolicyArgOutsideDomain)),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn assoc_size_syntax_exports_preserve_requirements() {
     let (program, interner) = super::parse_program_for_namespace_exports(
         "provider.fab",
@@ -5682,4 +5760,145 @@ fn assoc_size_syntax_exports_preserve_requirements() {
     let interface = super::file_interface_for_program(&program, &interner, None);
     assert_eq!(interface.assoc_size_requirements.get("Forma"), Some(&vec!["N".to_owned()]));
     assert_eq!(interface.assoc_size_requirements.get("Vacuum"), Some(&vec![]));
+}
+
+#[test]
+fn imported_english_policy_snapshot_preserves_named_and_listed_slots() {
+    use crate::file_interface::{InterfaceAppliedArg, InterfaceGenericParamDefault, InterfacePolicyArg};
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap();
+    let (program, interner) = super::parse_program_for_namespace_exports(
+        "producer.fab",
+        r#"
+enum Strategy { sum, custom, asc }
+@ public
+class Named<via V ∈ Strategy = sum> { mut int value }
+@ public
+class Direction<via V ∈ Strategy = asc> { mut int value }
+@ public
+class Listed<via V ∈ [sum] = sum> { mut int value }
+@ public
+class Pair<T, via V ∈ [sum]> { mut T value }
+@ public
+fn forwarded<via V ∈ [sum]>(Listed<via V> x) → int { return 0 }
+@ public
+fn direction(Direction<via asc> x) → int { return 0 }
+@ public
+fn positioned(Pair<int, via sum> x) → int { return 0 }
+@ public
+fn named<via V ∈ Strategy = sum>(Named<via sum> x) → int { return 0 }
+@ public
+fn listed<via V ∈ [sum] = sum>(Listed<via sum> x) → int { return 0 }
+"#,
+        Some(&pack),
+    )
+    .expect("parse declarations");
+    let interface = super::file_interface_for_program_with_access_markers(&program, &interner, None, true, Some(&pack));
+    for (class, function, expected) in [("Named", "named", "sum"), ("Listed", "listed", "summa")] {
+        let FileExportKind::Struct(nominal) = &interface.exports[class].kind else {
+            panic!("nominal")
+        };
+        assert_eq!(
+            nominal.params[0].default,
+            Some(InterfaceGenericParamDefault::Via(expected.into()))
+        );
+        let FileExportKind::Function(callable) = &interface.exports[function].kind else {
+            panic!("function")
+        };
+        assert_eq!(
+            callable.type_params[0].default,
+            Some(InterfaceGenericParamDefault::Via(expected.into()))
+        );
+        let InterfaceTypeSnapshot::Applied(_, args) = &callable.params[0].ty else {
+            panic!("applied")
+        };
+        assert_eq!(args[0], InterfaceAppliedArg::Via(InterfacePolicyArg::Policy(expected.into())));
+    }
+    let FileExportKind::Struct(direction) = &interface.exports["Direction"].kind else {
+        panic!("direction")
+    };
+    assert_eq!(
+        direction.params[0].default,
+        Some(InterfaceGenericParamDefault::Via("asc".into()))
+    );
+    let FileExportKind::Function(direction) = &interface.exports["direction"].kind else {
+        panic!("direction")
+    };
+    let InterfaceTypeSnapshot::Applied(_, args) = &direction.params[0].ty else {
+        panic!("applied")
+    };
+    assert_eq!(args[0], InterfaceAppliedArg::Via(InterfacePolicyArg::Policy("asc".into())));
+    let FileExportKind::Function(forwarded) = &interface.exports["forwarded"].kind else {
+        panic!("forwarded")
+    };
+    let InterfaceTypeSnapshot::Applied(_, args) = &forwarded.params[0].ty else {
+        panic!("applied")
+    };
+    assert_eq!(args[0], InterfaceAppliedArg::Via(InterfacePolicyArg::Param("V".into())));
+    let FileExportKind::Function(positioned) = &interface.exports["positioned"].kind else {
+        panic!("positioned")
+    };
+    let InterfaceTypeSnapshot::Applied(_, args) = &positioned.params[0].ty else {
+        panic!("applied")
+    };
+    assert_eq!(args[1], InterfaceAppliedArg::Via(InterfacePolicyArg::Policy("summa".into())));
+    let FileExportKind::Struct(named_nominal) = &interface.exports["Named"].kind else {
+        panic!("Named")
+    };
+    assert_eq!(
+        named_nominal.params[0].domain.as_deref(),
+        Some(&["sum".to_owned(), "custom".to_owned(), "asc".to_owned()][..])
+    );
+    let FileExportKind::Function(named) = &interface.exports["named"].kind else {
+        panic!("named")
+    };
+    assert_eq!(
+        named.type_params[0].domain.as_deref(),
+        Some(&["sum".to_owned(), "custom".to_owned(), "asc".to_owned()][..])
+    );
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn portable_hir_preparation_installs_product_target_bindings() {
+    use crate::driver::{AnalyzeRequest, Config, Session, TargetBindings};
+    let (_td, dir) = temp_dir("portable-hir-product-bindings");
+    let path = dir.join("main.fab");
+    let session = Session::new(Config::default().with_target(crate::codegen::Target::HirFhir));
+    let original =
+        crate::driver::analyze_source_forced(&session, "main.fab", "main {}\n", AnalyzeRequest::default()).unwrap();
+    let payload =
+        radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&original, "", "main.fab")).unwrap();
+    let document = format!("+++ sexp hir\n{payload}");
+    fs::write(&path, &document).unwrap();
+    let resolve = |roots: &std::collections::BTreeSet<PathBuf>| {
+        assert!(roots.is_empty());
+        let mut bindings = TargetBindings::default();
+        bindings
+            .annotations
+            .insert("provider:module.Stage".to_owned(), "vertex".to_owned());
+        bindings
+    };
+    super::DISCOVERY_PARSE_COUNT.with(|count| count.set(0));
+    let prepared =
+        super::prepare_program_module_with_bindings(&path, &document, &session, Some(&resolve), true).unwrap();
+    super::DISCOVERY_PARSE_COUNT.with(|count| assert_eq!(count.get(), 0));
+    assert!(prepared.session.config.has_explicit_target_bindings());
+    assert_eq!(
+        prepared
+            .session
+            .config
+            .target_bindings
+            .annotations
+            .get("provider:module.Stage")
+            .map(String::as_str),
+        Some("vertex")
+    );
+    let loaded = crate::driver::analyze_source(
+        &prepared.session,
+        &path.display().to_string(),
+        &document,
+        AnalyzeRequest::default(),
+    )
+    .unwrap();
+    assert_eq!(loaded.hir, original.hir);
 }

@@ -1,0 +1,909 @@
+//! External emitter protocol exercised through the product CLI and real IR preparation.
+#![cfg(all(
+    unix,
+    feature = "hir-fhir",
+    feature = "run",
+    feature = "device",
+    feature = "device-runtime"
+))]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
+
+fn schema_fixture(text: &str) -> String {
+    text.replace(
+        "HIR_SCHEMA_FIXTURE",
+        &radix_hir_fhir::SCHEMA_VERSION.to_string(),
+    )
+    .replace(
+        "MIR_SCHEMA_FIXTURE",
+        &radix_mir::sexp::SCHEMA_VERSION.to_string(),
+    )
+    .replace(
+        "KIR_SCHEMA_FIXTURE",
+        &radix_kir::program_codec::SCHEMA_VERSION.to_string(),
+    )
+}
+
+fn plugin(dir: &Path, name: &str, tiers: &str, extra: &str) {
+    let descriptor =
+        format!(r#"{{"protocol_version":1,"target":"{name}","input_tiers":[{tiers}]{extra}}}"#);
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then\n  printf '%s\\n' '{descriptor}'\nelse\n  cat\nfi\n"
+    );
+    let path = dir.join(format!("faber-emit-{name}"));
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn command(dir: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    // Isolate discovery from the operator's installed plugins while retaining POSIX tools.
+    let paths = [dir, Path::new("/usr/bin"), Path::new("/bin")];
+    command.env("HOME", dir);
+    command.env("PATH", std::env::join_paths(paths).unwrap());
+    command
+}
+
+#[test]
+fn real_pipeline_prepares_single_and_hybrid_tiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/product/kernel-scale-add/src/main.fab");
+    for (name, tiers, extra, expected) in [
+        (
+            "mockhir",
+            &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+            "",
+            vec!["hir"],
+        ),
+        (
+            "mockmir",
+            &schema_fixture(r#"{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#),
+            r#", "mir_options":["range_guard_i64_edges"]"#,
+            vec!["mir"],
+        ),
+        (
+            "mockkir",
+            &schema_fixture(r#"{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#),
+            r#", "kir_target":"metal""#,
+            vec!["kir"],
+        ),
+        (
+            "mockhybrid",
+            &schema_fixture(
+                r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE},{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#,
+            ),
+            r#", "kir_target":"metal""#,
+            vec!["hir", "kir"],
+        ),
+    ] {
+        plugin(dir.path(), name, tiers, extra);
+        let output = command(dir.path())
+            .args(["emit", "--target", name])
+            .arg(&fixture)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        for tier in ["hir", "mir", "kir"] {
+            assert_eq!(
+                text.contains(&format!("+++ sexp {tier}\n")),
+                expected.contains(&tier),
+                "{name}: {text}"
+            );
+        }
+        // The plugin must receive decodable payloads, not merely the requested markers.
+        let document = radix::module::driver::split_frontmatter(&text).expect("valid bundled .fab");
+        if let Some(section) = document.hir_section() {
+            radix_hir_fhir::decode_sexp(section.content).expect("valid HIR payload");
+        }
+        if let Some(section) = document.mir_section() {
+            radix_mir::sexp::serde_codec::decode_document(section.content)
+                .expect("valid MIR payload");
+        }
+        if let Some(section) = document.kir_section() {
+            let programs = radix_kir::program_codec::decode_programs(section.content)
+                .expect("valid KIR payload");
+            assert!(!programs.is_empty());
+        }
+    }
+    let output = command(dir.path()).arg("targets").output().unwrap();
+    assert!(output.status.success());
+    let rows = String::from_utf8(output.stdout).unwrap();
+    for name in ["mockhir", "mockmir", "mockkir", "mockhybrid"] {
+        assert!(
+            rows.lines()
+                .any(|line| line.starts_with(&format!("{name} available=yes")))
+        );
+    }
+}
+
+#[test]
+fn negotiated_mir_edge_guard_reaches_real_lowering() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("range.fab");
+    std::fs::write(
+        &source,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { for range 0 ‥ 4 let i { print i } }\n",
+    )
+    .unwrap();
+    for (name, enabled) in [("guarded", true), ("unguarded", false)] {
+        plugin(
+            dir.path(),
+            name,
+            &schema_fixture(
+                r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE},{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#,
+            ),
+            &format!(r#", "mir_options":{{"range_guard_i64_edges":{enabled}}}"#),
+        );
+        let output = command(dir.path())
+            .args(["emit", "--target", name])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        let split = radix::module::driver::split_frontmatter(&text).unwrap();
+        radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).expect("neutral HIR");
+        let mir =
+            radix_mir::sexp::serde_codec::decode_document(split.mir_section().unwrap().content)
+                .unwrap();
+        let dump = radix::module::mir::dump_program(&mir);
+        assert_eq!(dump.contains("9223372036854775807"), enabled, "{dump}");
+    }
+    plugin(
+        dir.path(),
+        "unknownprofile",
+        &schema_fixture(r#"{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#),
+        r#", "mir_options":{"unknown":false}"#,
+    );
+    let output = command(dir.path())
+        .args(["emit", "--target", "unknownprofile"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown"));
+    plugin(
+        dir.path(),
+        "duplicateprofile",
+        &schema_fixture(r#"{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#),
+        r#", "mir_options":{"range_guard_i64_edges":true,"range_guard_i64_edges":false}"#,
+    );
+    let output = command(dir.path())
+        .args(["emit", "--target", "duplicateprofile"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn stdin_and_options_are_handled_by_normal_emit_parser() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = tempfile::tempdir().unwrap();
+    plugin(
+        dir.path(),
+        "stdinmock",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        "",
+    );
+    let mut child = command(dir.path())
+        .args(["emit", "--target=stdinmock", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("+++ sexp hir\n"));
+
+    let output = command(dir.path())
+        .args(["emit", "--target", "stdinmock", "--locale", "en", "-"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(64));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--locale"));
+}
+
+#[test]
+fn unsupported_schema_and_plugin_refusal_fail_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = dir.path().join("input.fab");
+    std::fs::write(
+        &fixture,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {}\n",
+    )
+    .unwrap();
+    plugin(
+        dir.path(),
+        "badversion",
+        r#"{"tier":"hir","schema_version":99}"#,
+        "",
+    );
+    let output = command(dir.path())
+        .args(["emit", "--target", "badversion"])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("schema version"));
+    let bad_protocol = dir.path().join("faber-emit-badprotocol");
+    std::fs::write(&bad_protocol, &schema_fixture("#!/bin/sh\necho '{\"protocol_version\":2,\"target\":\"badprotocol\",\"input_tiers\":[{\"tier\":\"hir\",\"schema_version\":HIR_SCHEMA_FIXTURE}]}'\n")).unwrap();
+    std::fs::set_permissions(&bad_protocol, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = command(dir.path())
+        .args(["emit", "--target", "badprotocol"])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("protocol version"));
+    let duplicate_schema = dir.path().join("faber-emit-dupschema");
+    std::fs::write(&duplicate_schema, &schema_fixture("#!/bin/sh\necho '{\"protocol_version\":1,\"target\":\"dupschema\",\"input_tiers\":[\"hir\"],\"schema_versions\":{\"hir\":99,\"hir\":HIR_SCHEMA_FIXTURE}}'\n")).unwrap();
+    std::fs::set_permissions(&duplicate_schema, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = command(dir.path())
+        .args(["emit", "--target", "dupschema"])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(output.stdout.is_empty());
+    let path = dir.path().join("faber-emit-refuses");
+    std::fs::write(&path, &schema_fixture("#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{\"protocol_version\":1,\"target\":\"refuses\",\"input_tiers\":[{\"tier\":\"hir\",\"schema_version\":HIR_SCHEMA_FIXTURE}]}'; else echo '{\"kind\":\"refusal\",\"category\":\"E_PLUGIN\",\"message\":\"no output\",\"file\":\"input.fab\",\"span\":{\"start\":1,\"end\":2}}' >&2; exit 1; fi\n")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = command(dir.path())
+        .args(["emit", "--target", "refuses"])
+        .arg(fixture)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("E_PLUGIN") && stderr.contains("no output") && stderr.contains("input.fab"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn targets_use_dispatch_precedence_and_do_not_advertise_unwired_routes() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let home_emitters = home.join(".faber/emitters");
+    let path = root.path().join("path");
+    std::fs::create_dir_all(&home_emitters).unwrap();
+    std::fs::create_dir_all(&path).unwrap();
+    let tiers = &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#);
+    plugin(
+        &home_emitters,
+        "precedence",
+        tiers,
+        r#", "description":"home-wins", "output_extension":"out", "supports_build":true, "supports_run":true, "supports_package":true"#,
+    );
+    plugin(
+        &path,
+        "precedence",
+        tiers,
+        r#", "description":"path-loses""#,
+    );
+    plugin(&path, "pathonly", tiers, "");
+    let output = command(&path)
+        .env("HOME", home)
+        .arg("targets")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let table = String::from_utf8(output.stdout).unwrap();
+    let rows: Vec<_> = table
+        .lines()
+        .filter(|line| line.starts_with("precedence "))
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].contains("home-wins") && !rows[0].contains("path-loses"));
+    assert!(rows[0].contains("build=yes run=no package=yes"));
+    assert!(
+        table
+            .lines()
+            .any(|line| line.starts_with("pathonly available=yes"))
+    );
+}
+
+#[test]
+fn successful_stderr_and_refusal_are_not_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = dir.path().join("warning.fab");
+    std::fs::write(&fixture, "main {\n    let int unused ← 1\n    print 2\n}\n").unwrap();
+    let path = dir.path().join("faber-emit-diagnosticmock");
+    let caps = &schema_fixture(
+        r#"{"protocol_version":1,"target":"diagnosticmock","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+    );
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{caps}'; else cat >/dev/null; echo 'plugin warning' >&2; echo artifact; fi\n"
+    );
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = command(dir.path())
+        .args(["emit", "--target", "diagnosticmock"])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("plugin warning"), "{stderr}");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: verify preparation diagnostics reach the CLI stderr stream.
+    assert!(
+        stderr.contains("W0014"),
+        "preparation warning missing: {stderr}"
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("artifact"));
+
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{caps}'; else cat >/dev/null; echo '{{\"kind\":\"refusal\",\"category\":\"E_PLUGIN\",\"message\":\"refused despite success\"}}' >&2; echo artifact; fi\n"
+    );
+    std::fs::write(&path, script).unwrap();
+    let destination = dir.path().join("output");
+    std::fs::write(&destination, "previous artifact").unwrap();
+    let output = command(dir.path())
+        .args(["emit", "--target", "diagnosticmock", "-o"])
+        .arg(&destination)
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("refused despite success"));
+    assert_eq!(
+        std::fs::read_to_string(&destination).unwrap(),
+        "previous artifact"
+    );
+    assert!(output.stdout.is_empty());
+
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{caps}'; else cat >/dev/null; echo '{{\"kind\":\"refusal\",\"message\":\"missing category\"}}' >&2; echo artifact; fi\n"
+    );
+    std::fs::write(&path, script).unwrap();
+    let output = command(dir.path())
+        .args(["emit", "--target", "diagnosticmock", "-o"])
+        .arg(&destination)
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("malformed plugin refusal"));
+    assert_eq!(
+        std::fs::read_to_string(&destination).unwrap(),
+        "previous artifact"
+    );
+
+    for record in [
+        r#"{"category":"E_PLUGIN","message":""}"#,
+        r#"{"category":"E_PLUGIN","message":"missing kind"}"#,
+        r#"{"kind":42,"category":"E_PLUGIN","message":"wrong kind"}"#,
+        r#"{"kind":"","category":"E_PLUGIN","message":""}"#,
+    ] {
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{caps}'; else cat >/dev/null; echo '{record}' >&2; echo artifact; fi\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        let output = command(dir.path())
+            .args(["emit", "--target", "diagnosticmock", "-o"])
+            .arg(&destination)
+            .arg(&fixture)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(70));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("malformed plugin refusal"));
+        assert_eq!(
+            std::fs::read_to_string(&destination).unwrap(),
+            "previous artifact"
+        );
+    }
+}
+
+#[test]
+fn external_dispatch_preserves_exit_classes() {
+    let dir = tempfile::tempdir().unwrap();
+    plugin(
+        dir.path(),
+        "statusmock",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        "",
+    );
+    let home = dir.path().join("home");
+    let missing = dir.path().join("missing.fab");
+    let invoke = |target: &str, input: &Path| {
+        command(dir.path())
+            .env("HOME", &home)
+            .args(["emit", "--target", target])
+            .arg(input)
+            .output()
+            .unwrap()
+    };
+    let output = invoke("statusmock", &missing);
+    assert_eq!(
+        output.status.code(),
+        Some(66),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = command(dir.path())
+        .env("HOME", &home)
+        .env("PATH", dir.path())
+        .args(["emit", "--target", "nonexistent-emitter-8811"])
+        .arg(&missing)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(69),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let invalid = dir.path().join("invalid.fab");
+    std::fs::write(&invalid, "main {\n    print undefined_name\n}\n").unwrap();
+    let output = invoke("statusmock", &invalid);
+    assert_eq!(
+        output.status.code(),
+        Some(65),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let valid = dir.path().join("valid.fab");
+    std::fs::write(&valid, "main { print 2 }\n").unwrap();
+    let output = command(dir.path())
+        .env("HOME", &home)
+        .args(["emit", "--target", "statusmock", "-o"])
+        .arg(dir.path())
+        .arg(valid)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(73),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn plugin_failure_exit_classes_reach_the_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("valid.fab");
+    let artifact = dir.path().join("artifact");
+    std::fs::write(&input, "main { print 2 }\n").unwrap();
+    let path = dir.path().join("faber-emit-exitmock");
+    for (exit, expected, refusal) in [
+        ("64", 64, true),
+        ("65", 65, true),
+        ("66", 66, true),
+        ("69", 69, true),
+        ("70", 70, true),
+        ("73", 73, true),
+        ("78", 78, true),
+        ("7", 70, true),
+        ("0", 70, true),
+        ("65", 65, false),
+        ("signal", 70, true),
+    ] {
+        let diagnostic = if refusal {
+            "echo '{\"kind\":\"refusal\",\"category\":\"E_PLUGIN\",\"message\":\"refused\"}' >&2;"
+        } else {
+            "echo ordinary-error >&2;"
+        };
+        let terminate = if exit == "signal" {
+            "kill -TERM $$".to_owned()
+        } else {
+            format!("exit {exit}")
+        };
+        let hir_schema = radix_hir_fhir::SCHEMA_VERSION;
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{{\"protocol_version\":1,\"target\":\"exitmock\",\"input_tiers\":[{{\"tier\":\"hir\",\"schema_version\":{hir_schema}}}]}}'; else cat >/dev/null; {diagnostic} echo unwanted-artifact; {terminate}; fi\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&artifact, "previous artifact").unwrap();
+        let output = command(dir.path())
+            .args(["emit", "--target", "exitmock", "-o"])
+            .arg(&artifact)
+            .arg(&input)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "exit={exit}, refusal={refusal}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            std::fs::read_to_string(&artifact).unwrap(),
+            "previous artifact"
+        );
+    }
+}
+
+#[test]
+fn capabilities_failure_exit_classes_reach_the_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("valid.fab");
+    std::fs::write(&input, "main { print 2 }\n").unwrap();
+    let path = dir.path().join("faber-emit-capstatus");
+    for (exit, expected) in [(65, 65), (66, 66), (69, 69), (73, 73), (7, 70), (0, 70)] {
+        let script = format!(
+            "#!/bin/sh\necho '{{\"kind\":\"refusal\",\"category\":\"E_PLUGIN\",\"message\":\"cannot negotiate\"}}' >&2\nexit {exit}\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let output = command(dir.path())
+            .args(["emit", "--target", "capstatus"])
+            .arg(&input)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "exit={exit}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn capabilities_stderr_and_zero_exit_refusal_are_preserved() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = dir.path().join("input.fab");
+    std::fs::write(&fixture, "main { print 2 }\n").unwrap();
+    let path = dir.path().join("faber-emit-capstderr");
+    let caps = &schema_fixture(
+        r#"{"protocol_version":1,"target":"capstderr","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+    );
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo 'capability warning' >&2; echo '{caps}'; else cat; fi\n"
+    );
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = command(dir.path())
+        .args(["emit", "--target", "capstderr"])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("capability warning"));
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then echo '{{\"kind\":\"refusal\",\"category\":\"E_PLUGIN\",\"message\":\"cannot negotiate\"}}' >&2; echo '{caps}'; else echo artifact; fi\n"
+    );
+    std::fs::write(&path, script).unwrap();
+    let output = command(dir.path())
+        .args(["emit", "--target", "capstderr"])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot negotiate"));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn external_preparation_forwards_library_home() {
+    let work = tempfile::tempdir().unwrap();
+    let home = work.path().join("vendor");
+    let provider = home.join("pluginfixture8811");
+    let consumer = work.path().join("consumer");
+    std::fs::create_dir_all(provider.join("src")).unwrap();
+    std::fs::create_dir_all(consumer.join("src")).unwrap();
+    std::fs::write(provider.join("faber.toml"), "[package]\nname = \"pluginfixture8811\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"pluginfixture8811\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n").unwrap();
+    std::fs::write(
+        provider.join("src/gradient.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn marker() → int { return 1 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        consumer.join("faber.toml"),
+        "[package]\nname = \"consumer\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .unwrap();
+    let fixture = consumer.join("src/main.fab");
+    std::fs::write(
+        &fixture,
+        "import from \"pluginfixture8811:gradient\" gradient\n\nmain { print gradient.marker() }\n",
+    )
+    .unwrap();
+    plugin(
+        work.path(),
+        "libhome",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        "",
+    );
+    let missing = command(work.path())
+        .args(["emit", "--target", "libhome"])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert!(
+        !missing.status.success(),
+        "provider unexpectedly resolved without the flag"
+    );
+    let output = command(work.path())
+        .args(["emit", "--target", "libhome", "--library-home"])
+        .arg(&home)
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let document = String::from_utf8(output.stdout).unwrap();
+    let split = radix::module::driver::split_frontmatter(&document).unwrap();
+    radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content)
+        .expect("provider-bearing HIR");
+}
+
+#[test]
+fn negotiated_host_float_widen_reaches_hir_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("float.fab");
+    std::fs::write(&source, "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain {}\n").unwrap();
+    for (name, widen) in [("neutralfloat", false), ("widefloat", true)] {
+        plugin(
+            dir.path(),
+            name,
+            &schema_fixture(
+                r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE},{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#,
+            ),
+            &format!(r#", "host_float_widen":{widen}"#),
+        );
+    }
+    let emit = |name| {
+        let output = command(dir.path())
+            .args(["emit", "--target", name])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let neutral = emit("neutralfloat");
+    let wide = emit("widefloat");
+    let decode = |text: &str| {
+        let doc = radix::module::driver::split_frontmatter(text).unwrap();
+        let unit = radix_hir_fhir::decode_sexp(doc.hir_section().unwrap().content).unwrap();
+        let mir = doc.mir_section().unwrap().content.to_owned();
+        (format!("{:?}", unit.hir), mir)
+    };
+    let (neutral_hir, neutral_mir) = decode(&neutral);
+    let (wide_hir, wide_mir) = decode(&wide);
+    assert!(!neutral_hir.contains("Conversion"));
+    assert!(wide_hir.contains("Conversion"));
+    assert_eq!(
+        neutral_mir, wide_mir,
+        "HIR profile must not alter MIR preparation"
+    );
+}
+
+#[test]
+fn external_build_negotiates_and_writes_the_real_pipeline_artifact() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/product/kernel-scale-add/src/main.fab");
+    let script = dir.path().join("faber-emit-mockbuild");
+    std::fs::write(&script, &schema_fixture(r##"#!/bin/sh
+if [ "$1" = capabilities ]; then
+  printf '%s\n' '{"protocol_version":1,"target":"mockbuild","supports_build":true,"output_extension":"out","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}'
+else
+  cat > "$PLUGIN_CAPTURE"
+  printf '#!/bin/sh\nprintf "built artifact\\n"\n'
+fi
+"##)).unwrap();
+    std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let capture = dir.path().join("received.fab");
+    let output = command(dir.path())
+        .env("PLUGIN_CAPTURE", &capture)
+        .args(["build", "--target", "mockbuild", "--out-dir"])
+        .arg(dir.path())
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("main.out"));
+    let artifact_path = dir.path().join("main.out");
+    assert_ne!(
+        std::fs::metadata(&artifact_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o100,
+        0
+    );
+    let artifact = Command::new(artifact_path).output().unwrap();
+    assert!(artifact.status.success());
+    assert_eq!(artifact.stdout, b"built artifact\n");
+    let received = std::fs::read_to_string(&capture).unwrap();
+    let document = radix::module::driver::split_frontmatter(&received).unwrap();
+    radix_hir_fhir::decode_sexp(document.hir_section().unwrap().content).unwrap();
+
+    let dotted_source = dir.path().join("foo.bar.fab");
+    std::fs::copy(&source, &dotted_source).unwrap();
+    let other_artifact = dir.path().join("foo.out");
+    std::fs::write(&other_artifact, "keep existing artifact").unwrap();
+    let dotted_build = command(dir.path())
+        .env("PLUGIN_CAPTURE", &capture)
+        .args(["build", "--target", "mockbuild", "--out-dir"])
+        .arg(dir.path())
+        .arg(&dotted_source)
+        .output()
+        .unwrap();
+    assert!(
+        dotted_build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dotted_build.stderr)
+    );
+    assert!(dir.path().join("foo.bar.out").is_file());
+    assert_eq!(
+        std::fs::read_to_string(other_artifact).unwrap(),
+        "keep existing artifact"
+    );
+
+    plugin(
+        dir.path(),
+        "nobuild",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        "",
+    );
+    let denied = command(dir.path())
+        .args(["build", "--target", "nobuild", "--out-dir"])
+        .arg(dir.path())
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(denied.status.code(), Some(69));
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("does not support build"));
+
+    let missing = command(dir.path())
+        .args(["build", "--target", "not-installed-8811", "--out-dir"])
+        .arg(dir.path())
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(69));
+
+    let refusal = dir.path().join("faber-emit-refusebuild");
+    std::fs::write(&refusal, &schema_fixture(r##"#!/bin/sh
+if [ "$1" = capabilities ]; then
+  printf '%s\n' '{"protocol_version":1,"target":"refusebuild","supports_build":true,"output_extension":"denied","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}'
+else
+  cat >/dev/null
+  printf '%s\n' '{"kind":"refusal","category":"E_PLUGIN","message":"no artifact"}' >&2
+  printf 'bad artifact'
+fi
+"##)).unwrap();
+    std::fs::set_permissions(refusal, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let refused = command(dir.path())
+        .args(["build", "--target", "refusebuild", "--out-dir"])
+        .arg(dir.path())
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(70));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("E_PLUGIN"));
+    assert!(!dir.path().join("main.denied").exists());
+}
+
+#[test]
+fn external_kir_package_emit_and_build_use_the_real_package_pipeline() {
+    let dir = tempfile::tempdir().unwrap();
+    let package =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/kernel-scale-add");
+    plugin(
+        dir.path(),
+        "pkgkir",
+        &schema_fixture(r#"{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#),
+        r#", "kir_target":"metal", "supports_package":true, "supports_build":true, "output_extension":"out""#,
+    );
+    let targets = command(dir.path()).arg("targets").output().unwrap();
+    assert!(targets.status.success());
+    assert!(
+        String::from_utf8_lossy(&targets.stdout)
+            .lines()
+            .any(|line| line.starts_with("pkgkir available=yes")
+                && line.contains("build=yes run=no package=yes"))
+    );
+    let emitted = command(dir.path())
+        .args(["emit", "--target", "pkgkir", "--package"])
+        .arg(&package)
+        .output()
+        .unwrap();
+    assert!(
+        emitted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emitted.stderr)
+    );
+    let text = String::from_utf8(emitted.stdout).unwrap();
+    let doc = radix::module::driver::split_frontmatter(&text).unwrap();
+    assert!(
+        !radix_kir::program_codec::decode_programs(doc.kir_section().unwrap().content)
+            .unwrap()
+            .is_empty()
+    );
+    let built = command(dir.path())
+        .args(["build", "--target", "pkgkir", "--out-dir"])
+        .arg(dir.path())
+        .arg(&package)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let text = std::fs::read_to_string(dir.path().join("kernel-scale-add.out")).unwrap();
+    let doc = radix::module::driver::split_frontmatter(&text).unwrap();
+    assert!(
+        !radix_kir::program_codec::decode_programs(doc.kir_section().unwrap().content)
+            .unwrap()
+            .is_empty()
+    );
+
+    plugin(
+        dir.path(),
+        "pkghir",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        r#", "supports_build":true, "output_extension":"out""#,
+    );
+    let denied = command(dir.path())
+        .args(["build", "--target", "pkghir", "--out-dir"])
+        .arg(dir.path())
+        .arg(&package)
+        .output()
+        .unwrap();
+    assert_eq!(denied.status.code(), Some(69));
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("does not support packages"));
+}
+
+#[path = "emitter_package_integration_test.rs"]
+mod package_tests;

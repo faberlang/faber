@@ -471,7 +471,7 @@ impl Emitter<'_> {
                 return Err(not_yet("conversion to a bounded list from a non-list"));
             };
             if classify(self.type_view(), element)? != elem.ty() {
-                return Err(unsupported(
+                return Err(not_yet(
                     "conversion to a bounded list of another element class",
                 ));
             }
@@ -2149,9 +2149,7 @@ impl Emitter<'_> {
             format!("if ({status} != FABER_CONV_OK) {{ {failure} }} {parsed}")
         };
         let text = format!(
-            "(__extension__ ({{ bool {ok} = false; faber_magnus {parsed} = \\
-             faber_magnus_parse(faber_a, {}, {radix}, &{ok}); \\
-             int {status} = {ok} ? FABER_CONV_OK : FABER_CONV_SYNTAX; {tail}; }}))",
+            "(__extension__ ({{ bool {ok} = false; faber_magnus {parsed} = faber_magnus_parse(faber_a, {}, {radix}, &{ok}); int {status} = {ok} ? FABER_CONV_OK : FABER_CONV_SYNTAX; {tail}; }}))",
             value.text,
         );
         Ok(Operand::new(text, Value::BigInt).with_effect(effect))
@@ -2226,7 +2224,7 @@ impl Emitter<'_> {
                 fallback.text
             )
         } else {
-            let failure = self.conversion_failure(Kind::IntInt, &status);
+            let failure = self.decimal_store_failure()?;
             format!("if ({status} != FABER_CONV_OK) {{ {failure} }} faber_dec_of({cell})")
         };
         let text = format!(

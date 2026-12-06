@@ -72,6 +72,7 @@ pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
 
     HirArtifact {
         schema_version: SCHEMA_VERSION,
+        portable_policy: unit.portable_policy.clone(),
         shape_hash: radix_hir_fhir::wire_shape_hash(),
         source_identity: SourceIdentity {
             content_hash: content_hash.to_string(),
@@ -80,30 +81,16 @@ pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
         hir: unit.hir.clone(),
         presentation,
         cli_program: unit.cli_program.as_ref().map(cli_program_wire),
-        types: unit.types.snapshot(),
+        types: unit.types.snapshot_with_resolved_policies(),
+        authored_wide_int: authored_wide_int_wire(&unit.types),
         resolved_generic_calls: unit.types.resolved_generic_calls.clone(),
-        radix_lanes: unit
-            .radix_lanes
-            .snapshot()
-            .into_iter()
-            .map(|(def_id, lane, backward)| RadixLaneEntryWire {
-                def_id,
-                lane: match lane {
-                    crate::semantic::RadixLane::Air => RadixLaneWire::Air,
-                    crate::semantic::RadixLane::Mir => RadixLaneWire::Mir,
-                    crate::semantic::RadixLane::HirDirect => RadixLaneWire::HirDirect,
-                },
-                backward: backward.map(|backward| RadixBackwardWire {
-                    companion_name: backward.companion_name,
-                    companion_def_id: backward.companion_def_id,
-                    selected_params: backward.selected_params,
-                }),
-            })
-            .collect(),
+        conversion_policy_verdicts: radix_hir_fhir::conversion_policy_verdicts(&unit.hir, &unit.types),
+        radix_lanes: radix_lanes_wire(&unit.radix_lanes),
         interner: unit.interner.to_string_table(),
         resolver: unit.resolver.to_snapshot(),
         libraries: unit.libraries.clone(),
         function_facts: function_fact_table_to_wire(&unit.function_facts),
+        callable_discipline: callable_discipline_wire(unit),
         resolved_uses: unit
             .resolved_uses
             .to_snapshot()
@@ -138,6 +125,39 @@ pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
     }
 }
 
+/// The arena alone cannot distinguish inferred wide widths from widths written in source.
+fn authored_wide_int_wire(types: &radix_types::TypeTable) -> Option<radix_hir_fhir::AuthoredWideIntWire> {
+    types
+        .first_wide_int()
+        .map(|_| radix_hir_fhir::AuthoredWideIntWire { first: types.first_authored_wide_int() })
+}
+
+/// Use original analysis results for the callable identities that survive into the snapshot.
+fn callable_discipline_wire(unit: &AnalyzedModule) -> Vec<radix_hir_fhir::CallableDisciplineWire> {
+    use crate::semantic::passes::callable_discipline::CallableKey;
+    use radix_hir_fhir::{CallableDisciplineKeyWire as Key, CallableDisciplineWire};
+
+    Key::in_module(&unit.hir)
+        .into_iter()
+        .filter_map(|key| {
+            let live_key = match key {
+                Key::Function(id) => CallableKey::Function(id),
+                Key::Method(owner, name) => CallableKey::Method(owner, name),
+                Key::InterfaceMethod(owner, name) => CallableKey::InterfaceMethod(owner, name),
+                Key::Closure(id) => CallableKey::Closure(id),
+            };
+            let fact = unit.callable_discipline.get(&live_key)?;
+            Some(CallableDisciplineWire {
+                key,
+                authored_pure: fact.authored.is_pure,
+                authored_static: fact.authored.is_static,
+                settled_pure: fact.settled.is_pure,
+                settled_static: fact.settled.is_static,
+            })
+        })
+        .collect()
+}
+
 /// Record the size arguments a size-generic genus application binds
 /// (`Box<3>`) in the authored form.
 ///
@@ -163,7 +183,7 @@ fn record_named_size_args_in_form(form: &mut radix_hir::HirTypeForm, types: &rad
         && let radix_types::Type::Applied(_, applied) = types.get(form.ty)
     {
         let applied = applied.clone();
-        align_named_form_args(form, &applied);
+        align_named_form_args(form, &applied, types);
     }
     for arg in &mut form.args {
         if let radix_hir::HirTypeFormArg::Type(child) = arg {
@@ -173,32 +193,52 @@ fn record_named_size_args_in_form(form: &mut radix_hir::HirTypeForm, types: &rad
 }
 
 /// Insert the witness's size arguments into a `Named` form's authored argument
-/// list at their declaration positions, leaving the authored type children in
-/// order. A size argument the producer already recorded is kept as authored, so
-/// repeated serialization is idempotent. Excess children are retained; malformed argument lists
-/// are left to wire validation rather than silently truncated.
-fn align_named_form_args(form: &mut radix_hir::HirTypeForm, applied: &[radix_types::AppliedArg]) {
+/// list in declaration order, retaining explicit children and omitted policy defaults.
+/// Inference placeholders use the settled witness, just like shape arguments.
+/// Excess children are retained for wire validation.
+fn align_named_form_args(
+    form: &mut radix_hir::HirTypeForm,
+    applied: &[radix_types::AppliedArg],
+    types: &radix_types::TypeTable,
+) {
+    use radix_hir::HirTypeFormArg;
+    use radix_types::{AppliedArg, GenericPolicyArg, IndexExpr};
+
     let mut authored = std::mem::take(&mut form.args).into_iter().peekable();
     let mut rebuilt = Vec::with_capacity(applied.len());
     for expected in applied {
         match expected {
-            radix_types::AppliedArg::Type(_) => {
-                if matches!(authored.peek(), Some(radix_hir::HirTypeFormArg::Type(_)))
+            AppliedArg::Type(_) => {
+                if matches!(authored.peek(), Some(HirTypeFormArg::Type(_)))
                     && let Some(arg) = authored.next()
                 {
                     rebuilt.push(arg);
                 }
             }
-            radix_types::AppliedArg::Size(index) => {
-                if matches!(authored.peek(), Some(radix_hir::HirTypeFormArg::Size(_))) {
-                    if let Some(arg) = authored.next() {
-                        rebuilt.push(arg);
-                    }
+            AppliedArg::Size(index) => {
+                if let Some(HirTypeFormArg::Size(written)) = authored.peek() {
+                    let witness = if matches!(types.get_index(*written), IndexExpr::Infer(_)) {
+                        *index
+                    } else {
+                        *written
+                    };
+                    authored.next();
+                    rebuilt.push(HirTypeFormArg::Size(witness));
                 } else {
-                    rebuilt.push(radix_hir::HirTypeFormArg::Size(*index));
+                    rebuilt.push(HirTypeFormArg::Size(*index));
                 }
             }
-            radix_types::AppliedArg::Policy(_) => {}
+            AppliedArg::Policy(settled) => {
+                if let Some(HirTypeFormArg::Policy(written)) = authored.peek() {
+                    let witness = if matches!(written, GenericPolicyArg::Infer(_)) {
+                        *settled
+                    } else {
+                        *written
+                    };
+                    authored.next();
+                    rebuilt.push(HirTypeFormArg::Policy(witness));
+                }
+            }
         }
     }
     rebuilt.extend(authored);
@@ -607,6 +647,27 @@ fn shape_obligations_wire(
 
 // ── Provider snapshots retain nested import carriage ──────────────────────
 
+/// Snapshot lane requests and backward identities in definition order.
+fn radix_lanes_wire(lanes: &crate::semantic::RadixLaneMetadata) -> Vec<RadixLaneEntryWire> {
+    lanes
+        .snapshot()
+        .into_iter()
+        .map(|(def_id, lane, backward)| RadixLaneEntryWire {
+            def_id,
+            lane: match lane {
+                crate::semantic::RadixLane::Air => RadixLaneWire::Air,
+                crate::semantic::RadixLane::Mir => RadixLaneWire::Mir,
+                crate::semantic::RadixLane::HirDirect => RadixLaneWire::HirDirect,
+            },
+            backward: backward.map(|backward| RadixBackwardWire {
+                companion_name: backward.companion_name,
+                companion_def_id: backward.companion_def_id,
+                selected_params: backward.selected_params,
+            }),
+        })
+        .collect()
+}
+
 /// Copy provider carriage by import-path spelling, recursively retaining nested views.
 ///
 /// The `BTreeMap` preserves path-key order. Failure messages remain explicit failure markers, not
@@ -631,12 +692,19 @@ fn provider_units_wire(
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     radix_hir_fhir::ProviderCarriageEntryWire::Unit(Box::new(radix_hir_fhir::ProviderUnitWire {
                         hir: provider.hir.clone(),
-                        types: provider.types.snapshot(),
+                        types: provider.types.snapshot_with_resolved_policies(),
+                        authored_wide_int: authored_wide_int_wire(&provider.types),
                         resolved_generic_calls: provider.types.resolved_generic_calls.clone(),
+                        conversion_policy_verdicts: radix_hir_fhir::conversion_policy_verdicts(
+                            &provider.hir,
+                            &provider.types,
+                        ),
                         interner: provider.interner.to_string_table(),
                         resolver: provider.resolver.to_snapshot(),
                         tensor_edge_policies: tensor_edge_policies_wire(&provider.tensor_edge_policies),
                         shape_obligations: shape_obligations_wire(&provider.shape_obligations),
+                        radix_lanes: radix_lanes_wire(&provider.radix_lanes),
+                        kernel_eligibility: kernel_eligibility_wire(&provider.kernel_eligibility),
                         nested: provider_units_wire(&provider.nested),
                     }))
                 }
@@ -653,7 +721,12 @@ fn returned_borrow_to_wire(p: crate::semantic::ReturnedBorrowProvenance) -> Retu
     match p {
         crate::semantic::ReturnedBorrowProvenance::None => ReturnedBorrowWire::None,
         crate::semantic::ReturnedBorrowProvenance::Parameter(def_id) => ReturnedBorrowWire::Parameter(def_id),
+        crate::semantic::ReturnedBorrowProvenance::Parameters(def_ids) => ReturnedBorrowWire::Parameters(def_ids),
         crate::semantic::ReturnedBorrowProvenance::Definition(def_id) => ReturnedBorrowWire::Definition(def_id),
+        crate::semantic::ReturnedBorrowProvenance::Receiver(def_id) => ReturnedBorrowWire::Receiver(def_id),
+        crate::semantic::ReturnedBorrowProvenance::ReceiverAndParameters { receiver, parameters } => {
+            ReturnedBorrowWire::ReceiverAndParameters { receiver, parameters }
+        }
     }
 }
 
@@ -665,7 +738,7 @@ fn provenance_table_to_wire(table: &crate::semantic::FunctionProvenanceTable) ->
             .iter()
             .map(|row| FunctionProvenanceWire {
                 function: row.function,
-                returned_borrow: returned_borrow_to_wire(row.returned_borrow),
+                returned_borrow: returned_borrow_to_wire(row.returned_borrow.clone()),
                 required_regions: row
                     .required_regions
                     .iter()

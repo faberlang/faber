@@ -193,6 +193,7 @@ fn imported_compiled_device_mode_is_checked_before_any_target_output() {
                 identity: None,
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                tensor_edge_policy_requirements: Vec::new(),
                 field_walk_templates: Vec::new(),
                 air_callables: Vec::new(),
                 exports: Vec::new(),
@@ -419,5 +420,211 @@ fn a_host_only_helper_widens_while_a_device_demanded_one_keeps_per_operation_rou
                 assert_eq!(count.counts.f32_binary, 2, "{label}: the authored f32 operations stay");
             }
         }
+    }
+}
+
+fn widths(
+    hir: &crate::hir::HirModule,
+    types: &crate::semantic::TypeTable,
+    interner: &crate::lexer::Interner,
+    name: &str,
+) -> Vec<radix_types::NumericWidth> {
+    struct Widths<'a> {
+        types: &'a crate::semantic::TypeTable,
+        widths: Vec<radix_types::NumericWidth>,
+    }
+    impl HirVisitor for Widths<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(expr.kind, HirExpressionKind::Binary(..)) {
+                if let Some(w) = expr
+                    .ty
+                    .and_then(|ty| radix_types::effective_width(self.types, ty))
+                {
+                    self.widths.push(w);
+                }
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let f = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            crate::hir::HirItemKind::Function(f) if interner.resolve(f.name) == name => Some(f),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "missing {name}; items: {:?}",
+                hir.items
+                    .iter()
+                    .filter_map(|item| match &item.kind {
+                        crate::hir::HirItemKind::Function(f) => Some(interner.resolve(f.name)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            )
+        });
+    let mut visit = Widths { types, widths: Vec::new() };
+    visit.visit_function(f);
+    visit.widths
+}
+
+#[test]
+fn carried_provider_qualification_matches_source_constants_and_device_rounding() {
+    use crate::driver::{CarriedProviderUnit, ProviderUnit};
+    use radix_types::DeviceMode;
+    use std::sync::{Arc, Mutex};
+
+    let source = "fixum numerus CINQUE = praefixum { redde 2 + 3 }\n\
+@ radix lane \"air\"\nfunctio via(f32 a, f32 b) → f32 { redde a + b - a }\n\
+functio catena(f32 a, f32 b) → f32 { redde a + b - a }\n";
+    for has_entry in [false, true] {
+        let source = format!("{source}{}", if has_entry { "incipit {}\n" } else { "" });
+        for mode in [DeviceMode::Explicit, DeviceMode::Eligible] {
+            let cfg = config(Target::MirClif).with_device_mode(mode);
+            let direct = analyze_source(&Session::new(cfg.clone()), "provider.fab", &source, AnalyzeRequest::default())
+                .expect("source provider");
+            for evaluated in [false, true] {
+                let mut neutral = analyze(Target::HirFhir, &source).expect("neutral provider");
+                if evaluated {
+                    super::evaluate_praefixum_for_importers(&mut neutral, &cfg, "provider.fab", &source)
+                        .expect("evaluate for importer");
+                }
+                let provider = ProviderUnit {
+                    hir: neutral.hir,
+                    types: neutral.types,
+                    interner: neutral.interner,
+                    resolver: neutral.resolver,
+                    tensor_edge_policies: neutral.tensor_edge_policies,
+                    radix_lanes: neutral.radix_lanes,
+                    kernel_eligibility: neutral.kernel_eligibility,
+                    shape_obligations: neutral.shape_obligations,
+                    diagnostics: neutral.diagnostics,
+                    nested: neutral.provider_units,
+                };
+                let mut root = analyze(Target::HirFhir, "incipit {}\n").unwrap();
+                root.provider_units
+                    .insert("provider", CarriedProviderUnit::Unit(Arc::new(Mutex::new(provider))));
+                let root = loaded(&root);
+                let handle = root.provider_units.get("provider").unwrap().clone();
+                let mut provider = handle.lock_unit_mut().unwrap();
+                let neutral_hir = provider.hir.clone();
+                super::qualify_provider_unit_for_target(&mut provider, &config(Target::HirFhir), "provider", false)
+                    .expect("preserve neutral provider");
+                assert_eq!(provider.hir, neutral_hir);
+                assert_eq!(
+                    evaluation_order(&provider.hir, &provider.types)
+                        .unwrap()
+                        .len(),
+                    usize::from(!evaluated)
+                );
+                super::qualify_provider_unit_for_target(&mut provider, &cfg, "provider", false)
+                    .expect("qualify carried");
+                assert_eq!(
+                    evaluation_order(&provider.hir, &provider.types)
+                        .unwrap()
+                        .len(),
+                    0
+                );
+                let first_hir = provider.hir.clone();
+                super::qualify_provider_unit_for_target(&mut provider, &cfg, "provider", false)
+                    .expect("requalify carried");
+                assert_eq!(
+                    provider.hir, first_hir,
+                    "already installed initializers must not be evaluated again"
+                );
+                let constant = |hir: &crate::hir::HirModule| {
+                    hir.items
+                        .iter()
+                        .find_map(|item| match &item.kind {
+                            crate::hir::HirItemKind::Constant(c) => Some(format!("{:?}", c.value.kind)),
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                assert_eq!(constant(&provider.hir), constant(&direct.hir));
+                for name in ["via", "catena"] {
+                    let expected = widths(&direct.hir, &direct.types, &direct.interner, name);
+                    assert_eq!(
+                        widths(&provider.hir, &provider.types, &provider.interner, name),
+                        expected,
+                        "{name}, {mode:?}"
+                    );
+                    let width = if name == "via" || !has_entry {
+                        radix_types::NumericWidth::F32
+                    } else {
+                        radix_types::NumericWidth::F64
+                    };
+                    assert_eq!(expected, vec![width; 2]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn carried_provider_source_less_constant_matches_prepared_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("main.fab");
+    let provider_path = dir.path().join("provider.fab");
+    let source = "import from \"./provider\" provider\nmain { print provider.value() }\n";
+    std::fs::write(&root, source).unwrap();
+    let provider_source = "const int K = comptime { return 2 + 3 }\n@ public\nfn value() → int { return K }\n@ radix lane \"air\"\nfn via(f32 a, f32 b) → f32 { return a + b - a }\n";
+    std::fs::write(&provider_path, provider_source).unwrap();
+    let neutral = Session::new(Config::default().with_target(Target::HirFhir));
+    let rust = Session::new(Config::default().with_target(Target::HirRust));
+    let original = crate::program::analyze_prepared_program_path(&neutral, &root, source).unwrap();
+    let direct = crate::program::compile_prepared_program_path(&rust, &root, source);
+    let Some(crate::Output::Rust(direct)) = direct.output else {
+        panic!("{:?}", direct.diagnostics)
+    };
+    let payload = radix_hir_fhir::encode_sexp(&from_analyzed(&original, "", "main.fab")).unwrap();
+    std::fs::remove_file(provider_path).unwrap();
+    let document = format!("+++ sexp hir\n{payload}");
+    let loaded = crate::program::compile_prepared_program_path(&rust, &root, &document);
+    let Some(crate::Output::Rust(loaded)) = loaded.output else {
+        panic!("{:?}", loaded.diagnostics)
+    };
+    assert_eq!(loaded.code, direct.code);
+}
+
+#[test]
+fn carried_provider_device_demand_reaches_helpers_but_not_host_calls() {
+    use crate::driver::{CarriedProviderUnit, ProviderUnit};
+    use std::sync::{Arc, Mutex};
+    let source = "functio catena(f32 a, f32 b) → f32 { redde a + b - a }\n\
+functio host(f32 a, f32 b) → f32 { redde a + b - a }\n\
+functio via(f32 a, f32 b) → f32 { redde catena(a, b) }\n\
+incipit { sit f32 a ← 1.0\n nota host(a, a)\n fac idonea { nota via(a, a) } }\n";
+    let cfg = config(Target::MirClif).with_device_mode(radix_types::DeviceMode::Eligible);
+    let direct = analyze_source(&Session::new(cfg.clone()), "provider.fab", source, AnalyzeRequest::default()).unwrap();
+    let neutral = analyze(Target::HirFhir, source).unwrap();
+    let provider = ProviderUnit {
+        hir: neutral.hir,
+        types: neutral.types,
+        interner: neutral.interner,
+        resolver: neutral.resolver,
+        tensor_edge_policies: neutral.tensor_edge_policies,
+        radix_lanes: neutral.radix_lanes,
+        kernel_eligibility: neutral.kernel_eligibility,
+        shape_obligations: neutral.shape_obligations,
+        diagnostics: neutral.diagnostics,
+        nested: neutral.provider_units,
+    };
+    let mut root = analyze(Target::HirFhir, "incipit {}\n").unwrap();
+    root.provider_units
+        .insert("provider", CarriedProviderUnit::Unit(Arc::new(Mutex::new(provider))));
+    let root = loaded(&root);
+    let handle = root.provider_units.get("provider").unwrap().clone();
+    let mut provider = handle.lock_unit_mut().unwrap();
+    super::qualify_provider_unit_for_target(&mut provider, &cfg, "provider", false).unwrap();
+    for (name, width) in [
+        ("catena", radix_types::NumericWidth::F32),
+        ("host", radix_types::NumericWidth::F64),
+    ] {
+        let expected = widths(&direct.hir, &direct.types, &direct.interner, name);
+        assert_eq!(expected, vec![width; 2]);
+        assert_eq!(widths(&provider.hir, &provider.types, &provider.interner, name), expected);
     }
 }

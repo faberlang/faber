@@ -831,7 +831,7 @@ impl Emitter<'_> {
     ///
     /// Explicit fields execute in `given` order. Without `base`, omitted fields use defaults or
     /// optional none in declaration order. With `base`, it is evaluated after explicit fields
-    /// and omitted fields are shallow-copied from it; defaults are bypassed. A `creo` hook, if
+    /// and omitted fields are copied from it with a shared copy context; defaults are bypassed. A `creo` hook, if
     /// collected, runs after all fields are assigned. Records allocation and any hook call.
     ///
     /// Callers provide a class definition and semantically checked, nonduplicate field names.
@@ -887,9 +887,7 @@ impl Emitter<'_> {
                 continue;
             }
             if base.is_some() {
-                // Copy-with-changes: an omitted field is a shallow copy of the
-                // base field (pointers alias, scalars copy), so the default is
-                // never evaluated.
+                // The base supplies omitted fields after explicit initializers.
                 continue;
             }
             let operand = match (&field.default, field.sponte) {
@@ -905,20 +903,66 @@ impl Emitter<'_> {
         }
         if let Some(base) = base {
             let base_operand = self.expr(base)?;
+            let has_omissions = fields.iter().any(|field| !assigned.contains(&field.name));
             effect |= base_operand.effect;
-            let base_target = format!("faber_t{}", self.temps);
-            self.temps += 1;
-            write!(body, "{c_name} *{base_target} = {}; ", base_operand.text).ok();
-            for field in &fields {
-                if assigned.contains(&field.name) {
-                    continue;
+            if !has_omissions {
+                write!(body, "(void)({}); ", base_operand.text).ok();
+            } else if self.current_is_static_body() {
+                let base_target = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                write!(body, "{c_name} *{base_target} = {}; ", base_operand.text).ok();
+                // One stack copy map is shared by all inherited fields, including nested sret
+                // stores. The combined slot sizes bound the number of mapped identities.
+                let mut assignments = String::new();
+                let mut sizes = String::new();
+                for field in &fields {
+                    if assigned.contains(&field.name) {
+                        continue;
+                    }
+                    let lhs = format!("{target}->{}", field.c_name);
+                    let read = format!("{base_target}->{}", field.c_name);
+                    if let Some(sret) =
+                        self.static_sret_for_type(Some(field.type_id), Some(field.ty))?
+                    {
+                        let slot = self.alloc_static_stack_slot(
+                            sret.c_type(),
+                            "escaping inherited aggregate in an arena-elided static construction",
+                        )?;
+                        write!(sizes, " + sizeof({})", sret.c_type()).ok();
+                        let stmt =
+                            self.sret_inline_store_stmt(&sret, &lhs, &format!("&{slot}"), &read)?;
+                        write!(assignments, "{stmt} ").ok();
+                    } else if matches!(field.ty, Ty::List(_) | Ty::Opt(Inner::List(_))) {
+                        return Err(not_yet(
+                            "unbounded list copy in an arena-elided static function",
+                        ));
+                    } else {
+                        write!(assignments, "{lhs} = {read}; ").ok();
+                    }
                 }
-                write!(
-                    body,
-                    "{target}->{} = {base_target}->{}; ",
-                    field.c_name, field.c_name
-                )
-                .ok();
+                if !sizes.is_empty() {
+                    write!(body, "faber_sret_entry faber_entries[1{sizes}]; faber_sret_entry *entries = faber_entries; size_t faber_used = 0; size_t *used = &faber_used; const void *const *borrowed = NULL; size_t count = 0; ").ok();
+                }
+                body.push_str(&assignments);
+            } else {
+                let base_target = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                write!(body, "{c_name} *{base_target} = {}; ", base_operand.text).ok();
+                // copy_field requests a helper whenever it needs the shared genus map.
+                let copies_before = self.copies.len();
+                let mut assignments = String::new();
+                for field in &fields {
+                    if assigned.contains(&field.name) {
+                        continue;
+                    }
+                    let read = format!("{base_target}->{}", field.c_name);
+                    let copied = self.copy_field(&read, field.ty)?;
+                    write!(assignments, "{target}->{} = {copied}; ", field.c_name).ok();
+                }
+                if self.copies.len() != copies_before {
+                    body.push_str("faber_copy_entry *faber_copy_seen = NULL; faber_copy_entry **faber_seen = &faber_copy_seen; ");
+                }
+                body.push_str(&assignments);
             }
         }
         // The hook must observe a complete object, never partially initialized fields.
@@ -1026,7 +1070,7 @@ impl Emitter<'_> {
                 .ok_or_else(|| unsupported("field the record does not declare"));
         }
         let Value::Class(def_id) = base.value else {
-            return Err(unsupported(
+            return Err(not_yet(
                 "field access on a value that is not a genus or record",
             ));
         };
@@ -1277,7 +1321,7 @@ impl Emitter<'_> {
             .find(|(method_name, _)| method_name == name)
             .map(|(_, def)| *def)
         else {
-            return Err(unsupported("method the genus does not declare"));
+            return Err(not_yet("method the genus does not declare"));
         };
         // A concrete instance layout owns its own copy of every declared method.
         let method_def = self

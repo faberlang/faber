@@ -190,7 +190,7 @@ fn optional_chain_method_wraps_result_once_and_annotates_callee() {
     methods.insert(opt_name, simple_sig(Vec::new(), opt_num_ty));
 
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.structs.insert(
+    checker.nominals.structs.insert(
         struct_def,
         StructInfo {
             fields: FxHashMap::default(),
@@ -260,7 +260,7 @@ fn optional_chain_unavailable_method_rejects_and_checks_args() {
     methods.insert(method_name, simple_sig(vec![num_ty], num_ty));
 
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.structs.insert(
+    checker.nominals.structs.insert(
         struct_def,
         StructInfo {
             fields: FxHashMap::default(),
@@ -268,7 +268,7 @@ fn optional_chain_unavailable_method_rejects_and_checks_args() {
             method_visibility: FxHashMap::default(),
         },
     );
-    checker.unavailable_methods.insert(
+    checker.callables.unavailable_methods.insert(
         (struct_def, method_name),
         vec![InterfaceUnavailable {
             target: None,
@@ -372,9 +372,10 @@ fn unavailable_path_rejects_and_checks_args() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     checker
+        .callables
         .functions
         .insert(fn_def, simple_sig(vec![num_ty], num_ty));
-    checker.unavailable_functions.insert(
+    checker.callables.unavailable_functions.insert(
         fn_def,
         vec![InterfaceUnavailable {
             target: None,
@@ -414,9 +415,11 @@ fn direct_function_call_checks_with_and_without_symbol_metadata() {
 
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
     checker
+        .callables
         .functions
         .insert(named_fn, simple_sig(vec![num_ty], bool_ty));
     checker
+        .callables
         .functions
         .insert(unnamed_fn, simple_sig(vec![num_ty], num_ty));
 
@@ -452,12 +455,22 @@ fn variant_constructor_generic_substitutes_witnesses_and_checks_positional_args(
 
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.variant_parent.insert(variant_def, enum_def);
-    checker.variant_fields.insert(variant_def, vec![t_param]);
     checker
+        .variants
+        .variant_parent
+        .insert(variant_def, enum_def);
+    checker
+        .variants
+        .variant_fields
+        .insert(variant_def, vec![t_param]);
+    checker
+        .variants
         .variant_field_names
         .insert(variant_def, vec![field_sym]);
-    checker.type_params_by_def.insert(enum_def, vec![t_sym]);
+    checker
+        .nominals
+        .type_params_by_def
+        .insert(enum_def, vec![t_sym]);
 
     // Explicit witness matches positional integer argument.
     let mut callee = expr(0, HirExpressionKind::Path(variant_def));
@@ -493,9 +506,16 @@ fn variant_constructor_non_generic_rejects_type_args_and_wrong_arity() {
 
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.variant_parent.insert(variant_def, enum_def);
-    checker.variant_fields.insert(variant_def, vec![num_ty]);
     checker
+        .variants
+        .variant_parent
+        .insert(variant_def, enum_def);
+    checker
+        .variants
+        .variant_fields
+        .insert(variant_def, vec![num_ty]);
+    checker
+        .variants
         .variant_field_names
         .insert(variant_def, vec![field_sym]);
 
@@ -524,11 +544,16 @@ fn variant_constructor_named_args_validates_fields_and_errors() {
 
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    checker.variant_parent.insert(variant_def, enum_def);
     checker
+        .variants
+        .variant_parent
+        .insert(variant_def, enum_def);
+    checker
+        .variants
         .variant_fields
         .insert(variant_def, vec![num_ty, bool_ty]);
     checker
+        .variants
         .variant_field_names
         .insert(variant_def, vec![a_sym, b_sym]);
 

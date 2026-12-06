@@ -484,12 +484,55 @@ impl Validator<'_, '_> {
         call: &MirRuntimeCall,
         span: Span,
     ) {
-        // A deferred vector method must not reach executable MIR. Check the arity and
-        // result category before reporting the survivor, so malformed calls retain useful
-        // diagnostics too. Validation rejects the survivor rather than expanding it.
+        // Shader integer dots have a KIR lowering; all other deferred vector methods
+        // must not reach executable MIR. Check arity and operand references in either case.
         self.require_arg_count(call.args.len(), op.arity(), span, "vector op runtime call");
-        for arg in &call.args {
-            self.validate_operand(scope, arg, span);
+        let operand_types: Vec<_> = call
+            .args
+            .iter()
+            .map(|arg| self.validate_operand(scope, arg, span))
+            .collect();
+        if let MirVectorOp::IntDot { a_signed, b_signed } = op
+            && scope.function.shader_stage.is_some()
+        {
+            for (ty, signed) in operand_types.iter().zip([a_signed, b_signed]) {
+                if let Some(ty) = ty {
+                    let types = &self.context.types;
+                    let mut kind = types.get(ty.semantic_id());
+                    while let Type::Alias(_, inner) = kind {
+                        kind = types.get(*inner);
+                    }
+                    let valid = if let Type::Vector(element, width) = kind {
+                        let mut element = types.get(*element);
+                        while let Type::Alias(_, inner) = element {
+                            element = types.get(*inner);
+                        }
+                        let expected = if *signed {
+                            NumericWidth::I8
+                        } else {
+                            NumericWidth::U8
+                        };
+                        crate::vector_width::literal_vector_width(*width, types) == Some(4)
+                            && matches!(element, Type::SizedNumeric(Primitive::Int, actual) if *actual == expected)
+                    } else {
+                        false
+                    };
+                    if !valid {
+                        self.error(span, "dot4 operand is not a four-lane byte vector of the expected signedness");
+                    }
+                }
+            }
+            let mut result = self.type_kind(call.return_ty);
+            while let Type::Alias(_, inner) = result {
+                result = self.context.types.get(*inner);
+            }
+            if !matches!(
+                result,
+                Type::SizedNumeric(Primitive::Int, NumericWidth::I32)
+            ) {
+                self.error(span, "dot4 result is not i32");
+            }
+            return;
         }
         if op.returns_vector() && !matches!(self.type_kind(call.return_ty), Type::Vector(..)) {
             self.error(span, "vector op runtime call does not return a vector");

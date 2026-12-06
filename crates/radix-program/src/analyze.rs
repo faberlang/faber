@@ -35,6 +35,9 @@
 //! Product callbacks own their configuration and installed-data effects; their panics are not
 //! caught here. Sessions and interface caches are run-scoped, with no persistent package cache.
 
+#[path = "analyze_carried.rs"]
+mod analyze_carried;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -55,6 +58,7 @@ use radix_module::driver::ProviderUnit;
 use radix_module::driver::{
     AnalyzeRequest, AnalyzedModule, CarriedProviderUnit, Config, ModuleImportContract,
     PackageKernelTemplateAdmissions, ProviderUnitView, Session,
+    analyze_source_forced_with_kernel_template_admissions,
     analyze_source_with_kernel_template_admissions,
 };
 use radix_module::lexer::{Interner, Span};
@@ -239,6 +243,9 @@ pub struct AnalyzedProgram {
     /// Package-level reader locale pack from analysis config, used as fallback when a
     /// specialized provider carries no file-specific pack.
     pub locale_pack: Option<radix_module::locale::LocalePack>,
+    /// Explicit caller-path/binding-to-target-path links for carried providers
+    /// expanded from a source-less portable HIR entry; `None` for normal packages.
+    pub carried_links: Option<BTreeMap<PathBuf, BTreeMap<String, PathBuf>>>,
 }
 
 impl AnalyzedProgram {
@@ -263,6 +270,7 @@ impl AnalyzedProgram {
             device_mode: radix_types::DeviceMode::default(),
             keep_authored_constants: false,
             locale_pack: None,
+            carried_links: None,
         }
     }
 
@@ -299,6 +307,7 @@ impl AnalyzedProgram {
             device_mode: self.device_mode,
             keep_authored_constants: self.keep_authored_constants,
             locale_pack: self.locale_pack.clone(),
+            carried_links: self.carried_links.clone(),
         }
     }
 
@@ -394,6 +403,9 @@ pub struct AnalyzedProgramNode {
     /// Includes local and expanded library imports, not this module's own exports;
     /// empty means no namespace export facts were installed.
     pub namespace_exports: BTreeMap<String, BTreeMap<String, VisibilityTier>>,
+    /// Resolved direct-import digests captured during forced source analysis for a
+    /// dual-document cache. `None` means freshness could not be established.
+    pub portable_hir_import_digests: Option<Vec<String>>,
     /// Library import closure in dependency-first order, deduplicated by library
     /// identity. Empty when no library imports are reachable.
     pub expanded_library_imports: Vec<LibraryImportBinding>,
@@ -471,6 +483,29 @@ pub fn analyze_package(
     analyze_package_retaining_library_cache(config, input, seams).map(|(package, _)| package)
 }
 
+/// Analyze every authored package unit without selecting a portable HIR cache.
+///
+/// Discovery, reader and edition selection, import resolution, and target policy match
+/// [`analyze_package`]. A source-less IR unit cannot satisfy this request.
+///
+/// # Errors
+/// Returns the same setup and analysis diagnostics as [`analyze_package`], including
+/// a source-required diagnostic for a source-less unit.
+pub fn analyze_package_forced_source(
+    config: &Config,
+    input: &Path,
+    seams: &AnalysisSeams,
+) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
+    analyze_package_with_selection(config, input, seams, SourceSelection::Forced)
+        .map(|(package, _)| package)
+}
+
+#[derive(Clone, Copy)]
+enum SourceSelection {
+    Automatic,
+    Forced,
+}
+
 /// Redirect a staged inline/stdin entry's package and source roots to the caller's anchor
 /// directory so relative imports (`./helper`) resolve and contain against CWD even when CWD is
 /// read-only and the staged source lives in a temporary directory.
@@ -497,6 +532,15 @@ pub(crate) fn analyze_package_retaining_library_cache(
     input: &Path,
     seams: &AnalysisSeams,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
+    analyze_package_with_selection(config, input, seams, SourceSelection::Automatic)
+}
+
+fn analyze_package_with_selection(
+    config: &Config,
+    input: &Path,
+    seams: &AnalysisSeams,
+    selection: SourceSelection,
+) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     let config = effective_package_config(config, input, seams.locale_loader)?;
     let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
     apply_import_base_override(&config, &mut spec);
@@ -509,6 +553,7 @@ pub(crate) fn analyze_package_retaining_library_cache(
         false,
         None,
         seams,
+        selection,
     )
 }
 
@@ -681,6 +726,7 @@ pub fn analyze_package_spec(
         include_proba,
         proba_filter,
         seams,
+        SourceSelection::Automatic,
     )
     .map(|(package, _)| package)
 }
@@ -696,6 +742,7 @@ fn analyze_package_spec_retaining_library_cache(
     include_proba: bool,
     proba_filter: Option<&TestSourceFilter>,
     seams: &AnalysisSeams,
+    selection: SourceSelection,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     let deadline = include_proba.then(|| Instant::now() + PACKAGE_TEST_ANALYSIS_BUDGET);
     analyze_package_spec_with_deadline(
@@ -706,6 +753,7 @@ fn analyze_package_spec_retaining_library_cache(
         proba_filter,
         deadline,
         seams,
+        selection,
     )
 }
 
@@ -729,17 +777,19 @@ fn analyze_package_spec_with_deadline(
     proba_filter: Option<&TestSourceFilter>,
     deadline: Option<Instant>,
     seams: &AnalysisSeams,
+    selection: SourceSelection,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     // Sharing one session's memo identity avoids repeating import-target parsing
     // and package-root discovery when loading and per-file analysis revisit paths.
     let session = Session::new(config.clone());
-    let files = load_package_with_session(
+    let (files, mut portable_standalone) = load_package_with_session(
         &spec,
         library_resolver,
         &session,
         include_proba,
         proba_filter,
         seams,
+        matches!(selection, SourceSelection::Automatic),
     )?;
     if let Some(diagnostic) = analysis_deadline_diagnostic(&spec, deadline, None, "load") {
         return Err(vec![diagnostic]);
@@ -795,6 +845,10 @@ fn analyze_package_spec_with_deadline(
             )
         })
         .collect::<BTreeMap<_, _>>();
+    let real_nodes = path_to_id
+        .iter()
+        .map(|(path, id)| (id.clone(), path.clone()))
+        .collect::<BTreeMap<_, _>>();
     let files_by_path = files
         .iter()
         .map(|file| (file.path.clone(), file))
@@ -826,7 +880,8 @@ fn analyze_package_spec_with_deadline(
     // Keep dependency edges even when a later module fails: deferred evaluation
     // needs the complete loaded graph while successful dependency nodes accrue.
     // Error-bearing graphs are still discarded at the package boundary.
-    let imports = build_module_graph(&spec, &files, &path_to_id, library_resolver);
+    let mut imports = build_module_graph(&spec, &files, &path_to_id, library_resolver);
+    let mut carried_links: Option<BTreeMap<PathBuf, BTreeMap<String, PathBuf>>> = None;
 
     for file in package_analysis_order(&spec, &files, &files_by_path, library_resolver) {
         if let Some(diagnostic) =
@@ -870,7 +925,10 @@ fn analyze_package_spec_with_deadline(
                 continue;
             }
         };
-        let analysis_source =
+        let selected_portable = portable_standalone.contains_key(&file.path);
+        let analysis_source = if selected_portable {
+            file.raw_source.clone()
+        } else {
             match analysis_source_for_file(file, library_resolver, &mut library_cache) {
                 Ok(source) => source,
                 Err(diag) => {
@@ -878,7 +936,8 @@ fn analyze_package_spec_with_deadline(
                     failed_interface_paths.insert(file.path.clone());
                     continue;
                 }
-            };
+            }
+        };
         let namespace_seams = namespace_seams_for_file(&spec, file, library_resolver);
         let namespace_declarations = match namespace_declarations_for_file(
             &spec,
@@ -940,7 +999,14 @@ fn analyze_package_spec_with_deadline(
         let file_config = file_config.with_defer_imported_praefixum();
         let numeric_policy = crate::qualify::package_numeric_specialize_policy(file_config.target);
         let file_config = file_config.with_cross_module_numeric_specialize_policy(numeric_policy);
-        let file_session = session.re_wrap(file_config);
+        let file_session = if selected_portable {
+            // The selection was certified against this unchanged session. The
+            // package-only deferral settings concern imports, which this narrow
+            // path has already proved absent.
+            session.re_wrap(session.config.clone())
+        } else {
+            session.re_wrap(file_config)
+        };
         // A public kernel template can be demanded by a later importer even
         // without a same-unit caller. Supply the package export fact before
         // the driver's orphan check; a missing surface grants no admissions.
@@ -952,34 +1018,46 @@ fn analyze_package_spec_with_deadline(
         // module has `comptime` sites whose values importers read through the
         // interface. The published node keeps the authored unit.
         let mut evaluated_shadow: Option<AnalyzedModule> = None;
-        let analyzed = analyze_source_with_kernel_template_admissions(
-            &file_session,
-            &file.path.display().to_string(),
-            &analysis_source,
-            AnalyzeRequest {
-                cli_program: file_cli,
-                contract: ModuleImportContract {
-                    namespace_exports: namespace_exports.clone(),
-                    file_interfaces,
-                    namespace_seams,
-                    namespace_declarations,
-                    default_import_names: file.default_import_names.clone(),
-                    // A test-section unit self-imports its program section's public
-                    // items under the sibling specifier; only units with a program
-                    // section beside the tests get the implicit import.
-                    self_test_import: (crate::test_sections::is_test_section_unit_path(&file.path))
-                        .then(|| {
-                            crate::test_sections::program_path_of_test_unit(&file.path)
-                                .filter(|program_path| files_by_path.contains_key(program_path))
-                                .and_then(|program_path| {
-                                    crate::test_sections::self_import_path(&program_path)
-                                })
+        let analyze_unit = match selection {
+            SourceSelection::Automatic => analyze_source_with_kernel_template_admissions,
+            SourceSelection::Forced => analyze_source_forced_with_kernel_template_admissions,
+        };
+        let contract = ModuleImportContract {
+            namespace_exports: namespace_exports.clone(),
+            file_interfaces,
+            namespace_seams,
+            namespace_declarations,
+            default_import_names: file.default_import_names.clone(),
+            // A test-section unit self-imports its program section's public
+            // items under the sibling specifier; only units with a program
+            // section beside the tests get the implicit import.
+            self_test_import: (crate::test_sections::is_test_section_unit_path(&file.path))
+                .then(|| {
+                    crate::test_sections::program_path_of_test_unit(&file.path)
+                        .filter(|program_path| files_by_path.contains_key(program_path))
+                        .and_then(|program_path| {
+                            crate::test_sections::self_import_path(&program_path)
                         })
-                        .flatten(),
+                })
+                .flatten(),
+        };
+        #[cfg(feature = "hir-fhir")]
+        let freshness_contract =
+            matches!(selection, SourceSelection::Forced).then(|| contract.clone());
+        let analyzed = if let Some(Some(unit)) = portable_standalone.remove(&file.path) {
+            Ok(unit)
+        } else {
+            analyze_unit(
+                &file_session,
+                &file.path.display().to_string(),
+                &analysis_source,
+                AnalyzeRequest {
+                    cli_program: file_cli,
+                    contract,
                 },
-            },
-            &kernel_template_admissions,
-        )
+                &kernel_template_admissions,
+            )
+        }
         .and_then(|unit| {
             // Importers read this module's exported constants while they are
             // analyzed, so under the neutral target (a manifest's implicit
@@ -1008,37 +1086,54 @@ fn analyze_package_spec_with_deadline(
                 // Analysis received the peeled body. Restore physical line
                 // numbers once here, while leaving spans body-relative for
                 // interface snapshots and later source-context reconstruction.
-                radix_module::driver::adjust_diagnostic_lines_for_body(
-                    &mut analysis.diagnostics,
-                    &file.raw_source,
-                    file.body_byte_offset,
-                );
+                if !selected_portable {
+                    radix_module::driver::adjust_diagnostic_lines_for_body(
+                        &mut analysis.diagnostics,
+                        &file.raw_source,
+                        file.body_byte_offset,
+                    );
+                }
                 // Emission receives provider analyses with the import edge so
                 // it can consume their facts without reopening the front end.
                 // A carried failure remains a later emission refusal, not an
-                // additional package-analysis diagnostic here.
-                analysis.provider_units = provider_carriage_for_file(
-                    &spec,
-                    file,
-                    &files_by_path,
-                    library_resolver,
-                    &mut library_cache,
-                    &session,
-                    &mut provider_carriage_minted,
-                );
+                // additional package-analysis diagnostic here. Preserve carried
+                // providers already reconstructed from an IR-only artifact.
+                if !selected_portable || analysis.provider_units.is_empty() {
+                    analysis.provider_units = provider_carriage_for_file(
+                        &spec,
+                        file,
+                        &files_by_path,
+                        library_resolver,
+                        &mut library_cache,
+                        &session,
+                        &mut provider_carriage_minted,
+                    );
+                }
                 analysis
             }
             Err(mut file_diagnostics) => {
-                radix_module::driver::adjust_diagnostic_lines_for_body(
-                    &mut file_diagnostics,
-                    &file.raw_source,
-                    file.body_byte_offset,
-                );
+                if !selected_portable {
+                    radix_module::driver::adjust_diagnostic_lines_for_body(
+                        &mut file_diagnostics,
+                        &file.raw_source,
+                        file.body_byte_offset,
+                    );
+                }
                 diagnostics.extend(file_diagnostics);
                 failed_interface_paths.insert(file.path.clone());
                 continue;
             }
         };
+        #[cfg(feature = "hir-fhir")]
+        let portable_hir_import_digests = freshness_contract.as_ref().and_then(|contract| {
+            radix_module::driver::portable_hir_imported_interface_digests(
+                &analysis.hir,
+                &analysis.interner,
+                contract,
+            )
+        });
+        #[cfg(not(feature = "hir-fhir"))]
+        let portable_hir_import_digests = None;
         let provenance_imports = file.library_imports.clone();
         if let Err(diag) = attach_library_provenance_with_links(
             &mut analysis,
@@ -1167,6 +1262,7 @@ fn analyze_package_spec_with_deadline(
                     file_interface: file_interface.clone(),
                     export_names: export_names.clone(),
                     namespace_exports: namespace_exports.clone(),
+                    portable_hir_import_digests: None,
                     expanded_library_imports: file.expanded_library_imports.clone(),
                     locale_pack: file.locale_pack.clone(),
                 },
@@ -1244,10 +1340,42 @@ fn analyze_package_spec_with_deadline(
                     file_interface: file_interface.clone(),
                     export_names: export_names.clone(),
                     namespace_exports: namespace_exports.clone(),
+                    portable_hir_import_digests: None,
                     expanded_library_imports: file.expanded_library_imports.clone(),
                     locale_pack: file.locale_pack.clone(),
                 },
             );
+        }
+        let mut node_namespace_exports = namespace_exports;
+        if selected_portable && !analysis.provider_units.is_empty() {
+            let links_map = carried_links.get_or_insert_with(BTreeMap::new);
+            let mut visited = BTreeSet::new();
+            visited.insert(file.path.clone());
+            let mut expand_ctx = analyze_carried::CarriedExpandCtx {
+                spec: &spec,
+                package_name: package_name.as_ref(),
+                locale_pack: file.locale_pack.as_ref(),
+                nodes: &mut nodes,
+                real_nodes: &real_nodes,
+                imports: &mut imports,
+                carried_links: links_map,
+                visited: &mut visited,
+            };
+            match analyze_carried::expand_carried_provider_nodes(
+                &mut expand_ctx,
+                &module_id,
+                &file.path,
+                &analysis,
+            ) {
+                Ok(expanded_exports) => {
+                    node_namespace_exports = expanded_exports;
+                }
+                Err(expand_diags) => {
+                    diagnostics.extend(expand_diags);
+                    failed_interface_paths.insert(file.path.clone());
+                    continue;
+                }
+            }
         }
         nodes.insert(
             module_id,
@@ -1258,7 +1386,8 @@ fn analyze_package_spec_with_deadline(
                 analysis,
                 file_interface,
                 export_names,
-                namespace_exports,
+                namespace_exports: node_namespace_exports,
+                portable_hir_import_digests,
                 expanded_library_imports: file.expanded_library_imports.clone(),
                 locale_pack: file.locale_pack.clone(),
             },
@@ -1306,6 +1435,7 @@ fn analyze_package_spec_with_deadline(
         device_mode: session.config.device_mode,
         keep_authored_constants: session.config.keep_authored_constants,
         locale_pack: session.config.locale_pack.clone(),
+        carried_links,
     };
 
     #[cfg(feature = "hir-rust")]
@@ -1361,6 +1491,8 @@ fn carried_provider_unit_from_evaluated(analysis: AnalyzedModule) -> CarriedProv
         interner,
         resolver,
         tensor_edge_policies,
+        radix_lanes,
+        kernel_eligibility,
         shape_obligations,
         mut diagnostics,
         provider_units,
@@ -1373,6 +1505,8 @@ fn carried_provider_unit_from_evaluated(analysis: AnalyzedModule) -> CarriedProv
         interner,
         resolver,
         tensor_edge_policies,
+        radix_lanes,
+        kernel_eligibility,
         shape_obligations,
         diagnostics,
         nested: provider_units,
@@ -1678,7 +1812,9 @@ pub fn load_package_with_config(
         include_proba,
         proba_filter,
         seams,
+        false,
     )
+    .map(|(files, _)| files)
 }
 
 /// Load with the caller's session so library-locale package-root walks share
@@ -1692,7 +1828,8 @@ fn load_package_with_session(
     include_proba: bool,
     proba_filter: Option<&TestSourceFilter>,
     seams: &AnalysisSeams,
-) -> Result<Vec<PackageFile>, Vec<Diagnostic>> {
+    #[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))] allow_portable_standalone: bool,
+) -> Result<(Vec<PackageFile>, BTreeMap<PathBuf, Option<AnalyzedModule>>), Vec<Diagnostic>> {
     // Revalidate at load time: discovery does not guarantee that a manifest is
     // still readable. Product-only field validation belongs to this callback.
     if let Err(diag) = (seams.manifest_validator)(spec) {
@@ -1794,6 +1931,7 @@ fn load_package_with_session(
     let mut queue = VecDeque::from(initial_files);
     let mut seen = BTreeSet::new();
     let mut files = Vec::new();
+    let mut portable_standalone = BTreeMap::new();
     let mut file_import_targets = Vec::new();
     let mut diagnostics = Vec::new();
     // Synthesized `+++ faber test` units wait here for their queue turn; their
@@ -1818,20 +1956,46 @@ fn load_package_with_session(
         {
             (unit, Some(segments))
         } else {
-            let Some(loaded) = load_package_source(
-                &canonical,
-                compiler_manifest.as_ref(),
-                &session.config,
-                seams.locale_loader,
-                &mut diagnostics,
-            ) else {
+            #[cfg(feature = "hir-fhir")]
+            let cached = if allow_portable_standalone
+                && !include_proba
+                && spec.explicit_file_input
+                && !spec.manifest_backed
+                && spec.templates.is_empty()
+                && canonical == spec.entry
+                && compiler_manifest.is_none()
+            {
+                crate::source_files::load_portable_standalone(
+                    &canonical,
+                    session,
+                    seams.locale_loader,
+                )?
+            } else {
+                None
+            };
+            #[cfg(not(feature = "hir-fhir"))]
+            let cached = None;
+            let loaded = if let Some((loaded, preloaded)) = cached {
+                portable_standalone.insert(canonical.clone(), preloaded);
+                Some(loaded)
+            } else {
+                load_package_source(
+                    &canonical,
+                    compiler_manifest.as_ref(),
+                    &session.config,
+                    seams.locale_loader,
+                    &mut diagnostics,
+                )
+            };
+            let Some(loaded) = loaded else {
                 continue;
             };
             // A real file may carry a `+++ faber test` section. Test mode exposes
             // it as a synthesized unit; import of a test-only file is refused;
             // build-mode discovery skips test-only files entirely.
             let split = radix_module::driver::split_frontmatter(&loaded.raw_source).ok();
-            let test_only = split.as_ref().is_some_and(|split| split.is_test_only());
+            let test_only = split.as_ref().is_some_and(|split| split.is_test_only())
+                && !portable_standalone.contains_key(&canonical);
             if split.as_ref().is_some_and(|split| split.test.is_some())
                 && fab_test_section_allowed(&canonical)
             {
@@ -1973,6 +2137,8 @@ fn load_package_with_session(
             raw_source: loaded.raw_source,
             source: loaded.body,
             body_byte_offset: loaded.body_byte_offset,
+            has_program: loaded.has_program,
+            ir_sections: loaded.ir_sections,
             frontmatter: loaded.frontmatter,
             locale_pack: loaded.locale_pack,
             locale_declared: loaded.locale_declared,
@@ -2020,7 +2186,7 @@ fn load_package_with_session(
         if diagnostics.iter().any(radix_module::Diagnostic::is_error) {
             return Err(diagnostics);
         }
-        Ok(files)
+        Ok((files, portable_standalone))
     }
 }
 

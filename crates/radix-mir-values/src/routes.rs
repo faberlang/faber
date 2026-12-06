@@ -178,7 +178,7 @@ fn value_to_arg(value: &Value) -> Option<Arg> {
         Value::Int(n) => Some(Arg::Int(*n)),
         Value::Float(value) => Some(Arg::Float(*value)),
         Value::Bool(value) => Some(Arg::Bool(*value)),
-        Value::Bytes(bytes) => Some(Arg::Bytes(bytes.clone())),
+        Value::Bytes(bytes) => Some(Arg::Bytes(bytes.to_vec())),
         Value::Array(items) => {
             let items = items.borrow();
             if items.iter().all(|item| matches!(item, Value::Str(_))) {
@@ -240,7 +240,7 @@ fn value_to_arg(value: &Value) -> Option<Arg> {
 /// as bytes at all, since ordinary positional and SQL lists must not always take this path.
 fn octeti_bytes(value: &Value) -> Option<Vec<u8>> {
     match value {
-        Value::Bytes(bytes) => Some(bytes.clone()),
+        Value::Bytes(bytes) => Some(bytes.to_vec()),
         Value::Array(items) => items
             .borrow()
             .iter()
@@ -285,7 +285,7 @@ fn reply_to_value(reply: Reply) -> Option<Value> {
         Reply::Int(value) => Some(Value::Int(value)),
         Reply::Float(value) => Some(Value::Float(value)),
         Reply::Str(value) => Some(Value::Str(value.into())),
-        Reply::Bytes(value) => Some(Value::Bytes(value)),
+        Reply::Bytes(value) => Some(Value::Bytes(value.into())),
         Reply::Strs(values) => Some(Value::Array(Rc::new(RefCell::new(
             values
                 .into_iter()
@@ -345,7 +345,7 @@ fn db_value_to_arg(value: &Value) -> Result<Arg, &'static str> {
         Value::Int(value) => Ok(Arg::Int(*value)),
         Value::Float(value) => Ok(Arg::Float(*value)),
         Value::Str(value) => Ok(Arg::Str(value.to_string())),
-        Value::Bytes(value) => Ok(Arg::Bytes(value.clone())),
+        Value::Bytes(value) => Ok(Arg::Bytes(value.to_vec())),
         Value::Array(values) => values
             .borrow()
             .iter()
@@ -377,7 +377,7 @@ fn db_tagged_blob(fields: &Rc<RefCell<FxHashMap<MapKey, Value>>>) -> Result<Arg,
         .get(&MapKey::Str("value".to_owned()))
         .ok_or("database Blob tag is missing value")?;
     let bytes = match value {
-        Value::Bytes(bytes) => bytes.clone(),
+        Value::Bytes(bytes) => bytes.to_vec(),
         Value::Array(values) => values
             .borrow()
             .iter()

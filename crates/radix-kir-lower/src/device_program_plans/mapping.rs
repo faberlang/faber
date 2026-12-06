@@ -243,6 +243,22 @@ fn kernel_plan_for_function_with_options(
             storage_buffer_limit_error(buffer_count, limit).message,
         ));
     }
+    if let Some((local, field)) = radix_mir::device_copy_into::pointwise_class_copy(function) {
+        let output = &signature.output;
+        if output.source_local != Some(local)
+            || output.source_field() != Some(field)
+            || output.access != radix_mir::MirKernelResourceAccess::ReadWrite
+            || !signature.extra_outputs.is_empty()
+            || signature.resources().any(|resource| {
+                resource.element_count == radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT
+            })
+        {
+            return Err(PlanMappingError::mapping(
+                "pointwise class-field copy requires a single writable field and concrete tensor extents",
+            ));
+        }
+        return Ok(Some(CollectionKernelPlan::Elementwise));
+    }
     // The shared-GEMV cross-check runs under the target-entry policy: a
     // host-owned host-locus parameter can only appear in a signature that was
     // built with that opt-in (the no-opt-in constructors refuse the body

@@ -543,6 +543,68 @@ fn complex_tensor_gather_still_lowers() {
 }
 
 #[test]
+fn complex_indexed_scatter_only_admits_overwrite() {
+    for width in [
+        NumericWidth::F32,
+        NumericWidth::F64,
+        NumericWidth::F16,
+        NumericWidth::BF16,
+        NumericWidth::FloatBits(radix_types::FloatFormat::new(true, 4, 3).unwrap()),
+    ] {
+        for policy in 0..=4 {
+            let mut types = TypeTable::new();
+            let float = types.sized_numeric(Primitive::Float, width);
+            let complex = types.complex(float);
+            let int = types.primitive(Primitive::Int);
+            let two = types.intern_index(IndexExpr::Literal(2));
+            let shape = types.intern_index(IndexExpr::Tuple(vec![two]));
+            let tensor = MirType::semantic(types.intern(Type::Tensor(complex, shape)));
+            let ids = MirType::semantic(types.intern(Type::Tensor(int, shape)));
+            let program = single_function(FunctionShape {
+                params: Vec::new(),
+                locals: vec![
+                    local(0, tensor),
+                    local(1, ids),
+                    local(2, tensor),
+                    local(3, tensor),
+                ],
+                temps: Vec::new(),
+                statements: vec![runtime_call(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorIndexedScatter),
+                    vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                        MirOperand::Constant(MirConstant::Int(0)),
+                        MirOperand::Constant(MirConstant::Int(policy)),
+                    ],
+                    Some(MirPlace::local(MirLocalId(3))),
+                    tensor,
+                )],
+                terminator: MirTerminatorKind::Return(None),
+                return_ty: ty(&types, Primitive::Void),
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+            });
+            let interner = Interner::new();
+            let structs = StructMeta::default();
+            let input = complex_entry_input(&types, &interner, &program, &structs);
+            if policy == 0 {
+                let object = lower_program(&input).expect("complex overwrite scatter lowers");
+                assert!(names(&object, crate::abi::device::TENSOR_ROWS.name));
+            } else {
+                let error = lower_program(&input).expect_err("complex reduction scatter declines");
+                assert_eq!(
+                    error.slug,
+                    Some("clif_complex_tensor_row_operation_not_yet")
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn complex_tensor_matmul_and_real_neighbor_lower() {
     let mut types = TypeTable::new();
     let shape = types.intern_index(IndexExpr::Literal(2));

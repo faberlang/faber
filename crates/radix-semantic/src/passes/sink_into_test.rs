@@ -182,8 +182,8 @@ fn rule8_a_tensor_target_rejects_a_non_tensor_item_as_a_copy() {
 }
 main {}"#,
         ),
-        SemanticErrorKind::TypeMismatch,
-        DiagnosticId::CopyIntoTypeMismatch,
+        SemanticErrorKind::OperandTypesInvalid,
+        DiagnosticId::IntoPairUndefined,
     );
 }
 

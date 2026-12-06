@@ -108,7 +108,8 @@ const NORMALIZE_EPSILON: f64 = 0.000_001;
 /// `types` must resolve the function's semantic/index IDs after shape substitution. Operand
 /// and result types must already obey the operation's semantic contract; this pass checks
 /// arity, storage resolvability, receiver width, and cross/swizzle restrictions, not every
-/// peer type or result-width relation. Temporary IDs must be dense in allocation order;
+/// peer type or result-width relation. Shader-stage integer dots are left for KIR lowering
+/// and checked by MIR validation instead. Temporary IDs must be dense in allocation order;
 /// value IDs must identify unique assignments, and all generated IDs must fit `u32`.
 ///
 /// Inline rewrites preserve the block's terminator. `select` and `normalized` append blocks
@@ -119,7 +120,7 @@ const NORMALIZE_EPSILON: f64 = 0.000_001;
 ///
 /// # Errors
 /// Returns one [`MirValidationError`] per refused site, in traversal order, with the issue
-/// codes defined in this module. Empty means every encountered site expanded, not that the
+/// codes defined in this module. Empty means every eligible site expanded, not that the
 /// resulting function passed validation. Refused sites are untouched; successful sites,
 /// appended temps, and block splits are not rolled back. Validate before consuming output.
 ///
@@ -239,6 +240,9 @@ fn expand_site(
     index: usize,
     site: &Site,
 ) -> Result<Expansion, MirValidationError> {
+    if function.shader_stage.is_some() && matches!(site.op, MirVectorOp::IntDot { .. }) {
+        return Ok(Expansion::Inline(1));
+    }
     if site.args.len() != site.op.arity() {
         return Err(site_error(
             site,

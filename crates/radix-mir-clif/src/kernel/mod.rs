@@ -147,6 +147,10 @@ pub fn compile_lane_kernel(request: &LaneKernelRequest<'_>) -> Result<LaneKernel
 mod lower_tests;
 
 #[cfg(test)]
+#[path = "entry_lower_test.rs"]
+mod entry_lower_tests;
+
+#[cfg(test)]
 #[path = "matmul_test.rs"]
 mod matmul_tests;
 

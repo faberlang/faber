@@ -1,0 +1,44 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Unequal dynamic ranges trap after all entry expressions and before any body effect."
+syntax = "for range <start> … <end> step <step> with <range> let <i> with <j> { ... }"
+related = ["for", "exclusive", "inclusive"]
+
+[build]
+target = "clif"
+
+[case.expect]
+exit = 70
+stderr_contains = "iteration sources must have equal length"
+
++++ faber
+fn bound(int n) → int {
+    print "bound", n
+    return n
+}
+
+fn stride(int n) → int {
+    print "step", n
+    return n
+}
+
+main {
+    for range bound(10) … bound(0) step stride(3) with exclusive bound(3) step stride(1) with inclusive bound(0) step stride(2) let i with j with k {
+        print "unreachable"
+    }
+}
+
++++ text stdout
+bound 10
+bound 0
+step 3
+bound 3
+step 1
+bound 0
+step 2

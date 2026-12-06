@@ -22,15 +22,6 @@
 //! `md3h_distributed_test.rs` (this module stays the MD2-W1 two-partition
 //! admission surface).
 
-#[cfg(feature = "kir")]
-use super::{
-    FMIR_TARGET_NAME, FmirBinaryImageFile, FmirTextRuntimeSection, FmirTextSourceIdentity,
-    FmirTextSourcesSection, FmirTextToolchainSection, FmirTextTypesSection,
-    PACKAGE_MIR_ARTIFACT_VERSION, SHA256_IDENTITY_PREFIX, WIRE_DISTRIBUTED_SECTION_VERSION,
-    WireExecutionOperation, WirePlacementContract, WirePlacementFact, admit_distributed_section,
-    canonical_program_bytes, device_identity_hash, equivalence_gate, logical_distributed_plan_hash,
-    plan_to_wire_plan, wire_facts_to_facts, wire_plan_to_plan, wire_program_to_program,
-};
 use super::{
     FmirDeviceArtifactsSection, FmirDeviceProgramSection, FmirDeviceSection, FmirDeviceSelection,
     FmirDistributedExecutionSection, WIRE_DEVICE_PROGRAM_VERSION, WireBinding, WireBufferIdentity,
@@ -42,18 +33,19 @@ use super::{
     WireWorkgroupSize, admit_device_section,
 };
 #[cfg(feature = "kir")]
-use crate::error::FmirImageError;
+use super::{
+    SHA256_IDENTITY_PREFIX, WIRE_DISTRIBUTED_SECTION_VERSION, WireExecutionOperation,
+    WirePlacementContract, WirePlacementFact, admit_distributed_section, canonical_program_bytes,
+    device_identity_hash, equivalence_gate, logical_distributed_plan_hash, plan_to_wire_plan,
+    wire_facts_to_facts, wire_plan_to_plan, wire_program_to_program,
+};
 #[cfg(feature = "kir")]
-use crate::{decode_binary_image, encode_binary_image};
+use crate::error::FmirImageError;
 #[cfg(feature = "kir")]
 use radix_kir_lower::distributed::{
     DeclaredPlacement, DistributedExecutionPlan, LOGICAL_PLAN_VERSION, LogicalPlacement,
     PartitionId, PlacementConstraint, PlacementObjective, PlanVersion,
 };
-#[cfg(feature = "kir")]
-use radix_mir::MirProgram;
-#[cfg(feature = "kir")]
-use radix_types::TypeTable;
 
 /// The single-device program fixture (the section-level A10 substrate): the
 /// two-partition CS-1-style mechanics shape — `w` (P0), `m` (P0, cross-read
@@ -344,46 +336,13 @@ fn distributed_section_round_trips_through_admission() {
 
 #[test]
 #[cfg(feature = "kir")]
-fn distributed_image_round_trips_through_the_binary_codec() {
-    let image = FmirBinaryImageFile {
-        version: PACKAGE_MIR_ARTIFACT_VERSION,
-        target: FMIR_TARGET_NAME.to_owned(),
-        package_root: ".".to_owned(),
-        entry: "main.fab".to_owned(),
-        entry_function: "run_entry".to_owned(),
-        toolchain: FmirTextToolchainSection {
-            device_mode: radix_types::DeviceMode::Explicit,
-            faber_cli_version: "0.79.0".to_owned(),
-        },
-        runtime: FmirTextRuntimeSection {
-            requirement: vec!["host:argv".to_owned()],
-        },
-        sources: FmirTextSourcesSection {
-            source: vec![FmirTextSourceIdentity {
-                file: "main.fab".to_owned(),
-                hash: "fnv64:0000000000000000".to_owned(),
-            }],
-        },
-        cli: None,
-        exit_code: Some(0),
-        types: FmirTextTypesSection {
-            table: TypeTable::new().snapshot(),
-        },
-        interner: vec!["main".to_owned()],
-        device_function_metadata: Vec::new(),
-        program: MirProgram::new(),
-        device: Some(device_section_with_distributed(Some(honest_section()))),
-    };
-    let bytes = encode_binary_image(&image).expect("encode binary image");
-    let decoded =
-        decode_binary_image(&bytes, "0.79.0").expect("distributed image decodes and admits");
-    assert!(decoded.device.is_some());
+fn distributed_section_round_trips_through_postcard_admission() {
+    let device = device_section_with_distributed(Some(honest_section()));
+    let bytes = postcard::to_allocvec(&device).expect("device section serializes");
+    let decoded: FmirDeviceSection = postcard::from_bytes(&bytes).expect("device section decodes");
+    admit_device_section(&decoded).expect("distributed device section decodes and admits");
     assert_eq!(
-        decoded
-            .device
-            .as_ref()
-            .and_then(|device| device.distributed.as_ref())
-            .map(|section| section.v),
+        decoded.distributed.as_ref().map(|section| section.v),
         Some(WIRE_DISTRIBUTED_SECTION_VERSION)
     );
 }

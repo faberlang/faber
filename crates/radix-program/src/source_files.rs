@@ -26,6 +26,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Generated portable package tree, excluded from source discovery.
+pub(crate) const FHIR_BUNDLE_DIR: &str = "target/faber-hir";
+
 /// Maximum selected source-path count accepted by one directory discovery.
 ///
 /// Both `.fab` and included `.proba` paths count, including aliases of the same
@@ -41,8 +44,8 @@ pub const MAX_PACKAGE_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
 use radix_module::diagnostics::Diagnostic;
 use radix_module::driver::{
-    Config, FileFrontmatter, peel_raw_source, section_warning_diagnostics, source_load_diagnostic,
-    source_reads_as_other_locale, split_frontmatter,
+    Config, FileFrontmatter, SourceIrSectionRange, peel_raw_source, section_warning_diagnostics,
+    source_load_diagnostic, source_reads_as_other_locale, split_frontmatter,
 };
 use radix_module::lexer::Interner;
 use radix_module::syntax::Program;
@@ -76,6 +79,10 @@ pub struct LoadedPackageSource {
     /// may follow it, so it is not necessarily the source suffix.
     /// Add this offset to a body-relative span to locate the same bytes in the raw file.
     pub body_byte_offset: u32,
+    /// Whether this unit is an authored program body, not a synthesized test section.
+    pub has_program: bool,
+    /// IR payload ranges and marker digests in `raw_source`, in file order.
+    pub ir_sections: Vec<SourceIrSectionRange>,
     /// Parsed `+++` metadata, or `None` when the file has no frontmatter block.
     /// `Some` may contain an empty table; presence does not imply a locale declaration.
     pub frontmatter: Option<FileFrontmatter>,
@@ -104,7 +111,8 @@ pub struct LoadedPackageSource {
 /// Discover selected source paths recursively beneath `source_root`.
 ///
 /// Includes lowercase `.fab` extensions and, when `include_proba` is true,
-/// lowercase `.proba` extensions. Hidden directories are not skipped. Results
+/// lowercase `.proba` extensions. The generated `target/faber-hir` tree is
+/// skipped; hidden directories are not. Results
 /// are sorted by path and retain the input root's spelling; an empty tree
 /// succeeds with an empty vector. The caller must provide a directory tree
 /// without directory-symlink cycles: canonical containment is checked for every
@@ -131,6 +139,7 @@ pub fn package_source_files(
 ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
     let canonical_root = fs::canonicalize(source_root)
         .map_err(|error| vec![Diagnostic::io_error(source_root, &error)])?;
+    let bundle_dir = source_root.join(FHIR_BUNDLE_DIR);
     let mut pending = vec![source_root.to_path_buf()];
     let mut files = Vec::new();
     let mut total_bytes = 0_u64;
@@ -170,6 +179,10 @@ pub fn package_source_files(
                     .with_file(path.display().to_string())
                     .with_arg("issue", "package_source_symlink_escape"),
                 );
+                continue;
+            }
+            // Root-layout packages must not rediscover their emitted `.fab` copies.
+            if path == bundle_dir {
                 continue;
             }
             if path.is_dir() {
@@ -337,6 +350,19 @@ pub fn load_package_source(
             return None;
         }
     };
+    // Package graph construction currently requires parsed source imports. Do not
+    // parse an empty body and publish it as a successfully analyzed IR-only unit.
+    // Test sections are not a substitute for an authored program either.
+    if !peeled.has_program && !peeled.ir.is_empty() {
+        diagnostics.push(
+            crate::package_diagnostic_error(
+                "package discovery cannot yet analyze a source-less IR unit",
+            )
+            .with_file(display_name.clone())
+            .with_arg("issue", "portable_hir_source_required"),
+        );
+        return None;
+    }
     // Section warnings carry physical lines, so they go in before the body-relative adjustment range.
     diagnostics.extend(section_warning_diagnostics(
         &path.display().to_string(),
@@ -346,8 +372,11 @@ pub fn load_package_source(
         body,
         frontmatter,
         body_byte_offset,
+        has_program,
+        ir,
         ..
     } = peeled;
+    let ir_sections = ir.into_iter().map(SourceIrSectionRange::from).collect();
     let body = body.to_owned();
     load_peeled_body(
         path,
@@ -357,12 +386,160 @@ pub fn load_package_source(
             frontmatter,
             body,
             body_byte_offset,
+            has_program,
+            ir_sections,
         },
         manifest,
         config,
         locale_loader,
         diagnostics,
     )
+}
+
+/// Select an import-free standalone entry whose HIR contributes no package graph
+/// declarations before parsing. Other graph shapes still require the syntax loader.
+/// The ordinary public source loader never returns the placeholder syntax used here.
+#[cfg(feature = "hir-fhir")]
+pub(crate) fn load_portable_standalone(
+    path: &Path,
+    session: &radix_module::driver::Session,
+    locale_loader: LocaleLoader,
+) -> Result<
+    Option<(
+        LoadedPackageSource,
+        Option<radix_module::driver::AnalyzedModule>,
+    )>,
+    Vec<Diagnostic>,
+> {
+    let Ok(raw_source) = fs::read_to_string(path) else {
+        return Ok(None);
+    };
+    let name = path.display().to_string();
+    let Ok(peeled) = peel_raw_source(&name, &raw_source) else {
+        return Ok(None);
+    };
+    let ir_only = !peeled.has_program && !peeled.ir.is_empty();
+    if !ir_only
+        && (peeled.frontmatter.is_some()
+            || !radix_module::driver::can_select_standalone_dual(session, &name, &raw_source))
+    {
+        return Ok(None);
+    }
+    // Resolve reader and edition exactly as the package source loader does;
+    // malformed metadata must fail before any artifact is admitted.
+    let mut setup_diagnostics = Vec::new();
+    let edition = match resolve_source_edition(
+        path,
+        &session.config,
+        None,
+        peeled.frontmatter.as_ref(),
+        &mut setup_diagnostics,
+    ) {
+        Ok(edition) => edition,
+        Err(()) => return Err(setup_diagnostics),
+    };
+    let resolved = match resolve_locale_pack(
+        path,
+        &session.config,
+        locale_loader,
+        peeled.frontmatter.as_ref(),
+        &mut setup_diagnostics,
+    ) {
+        Ok(pack) => pack,
+        Err(()) => return Err(setup_diagnostics),
+    };
+    let locale_declared = session.config.locale_pack_explicit
+        || peeled
+            .frontmatter
+            .as_ref()
+            .and_then(FileFrontmatter::locale_result)
+            .is_some();
+    let pack = match resolved {
+        Some(pack) => pack,
+        None => match radix_module::driver::default_code_pack(&session.config) {
+            Ok(pack) => pack,
+            Err(diagnostic) => return Err(vec![(*diagnostic).with_file(name.clone())]),
+        },
+    };
+    // For dual documents the producer and package must use the same reader.
+    if !ir_only {
+        let reader = session
+            .config
+            .locale_pack
+            .clone()
+            .or_else(|| radix_module::driver::default_code_pack(&session.config).ok());
+        if reader
+            .as_ref()
+            .is_none_or(|reader| reader.to_image() != pack.to_image())
+        {
+            return Ok(None);
+        }
+    }
+    let preloaded = if ir_only {
+        // Match the package's per-file qualification policy, including its
+        // imported-initializer deferral, before deciding the graph is empty.
+        let config = if locale_declared {
+            session
+                .config
+                .clone()
+                .with_resolved_locale_pack(pack.clone())
+        } else {
+            session.config.clone().with_locale_pack(pack.clone())
+        }
+        .with_explicit_edition(edition);
+        #[cfg(feature = "mir-clif")]
+        let config = config.with_defer_imported_praefixum();
+        let numeric_policy = crate::qualify::package_numeric_specialize_policy(config.target);
+        let config = config.with_cross_module_numeric_specialize_policy(numeric_policy);
+        let loaded = radix_module::driver::analyze_source(
+            &session.re_wrap(config),
+            &name,
+            &raw_source,
+            radix_module::driver::AnalyzeRequest::default(),
+        )?;
+        if !radix_module::driver::portable_hir_has_standalone_graph(&loaded)
+            && !radix_module::driver::portable_hir_has_carried_entry_graph(&loaded)
+        {
+            return Ok(None);
+        }
+        Some(loaded)
+    } else {
+        None
+    };
+    // Section warnings are not appended here. A selected portable file always
+    // reaches the package list through its analyzed unit: an IR-only preload
+    // carries them from `admit_loaded`, and a dual document's own analysis
+    // reports them. Loader diagnostics are also discarded when loading succeeds,
+    // so appending them here would only duplicate the analyzed unit's copy.
+    let body = peeled.body.to_owned();
+    let body_byte_offset = peeled.body_byte_offset;
+    let frontmatter = peeled.frontmatter;
+    let ir_sections = peeled
+        .ir
+        .into_iter()
+        .map(SourceIrSectionRange::from)
+        .collect();
+    Ok(Some((
+        LoadedPackageSource {
+            raw_source,
+            body,
+            body_byte_offset,
+            has_program: !ir_only,
+            ir_sections,
+            frontmatter,
+            locale_pack: Some(pack),
+            locale_declared,
+            edition,
+            program: Program {
+                statements: Vec::new(),
+                end_trivia: Vec::new(),
+                span: radix_module::lexer::Span::new(0, 0),
+                region: None,
+            },
+            interner: Interner::new(),
+        },
+        preloaded,
+    )))
 }
 
 /// Load and parse the `+++ faber test` section of an already-read source file.
@@ -415,6 +592,8 @@ pub fn load_package_test_section(
             frontmatter,
             body: test.content.to_owned(),
             body_byte_offset: test.byte_offset,
+            has_program: false,
+            ir_sections: Vec::new(),
         },
         manifest,
         config,
@@ -462,6 +641,8 @@ pub fn append_test_section_source(
             frontmatter: unit.frontmatter.clone(),
             body,
             body_byte_offset,
+            has_program: false,
+            ir_sections: Vec::new(),
         },
         manifest,
         config,
@@ -477,6 +658,8 @@ struct PeeledBody {
     frontmatter: Option<FileFrontmatter>,
     body: String,
     body_byte_offset: u32,
+    has_program: bool,
+    ir_sections: Vec<SourceIrSectionRange>,
 }
 
 /// Shared body of the program and test-section loaders: validate, lex, parse.
@@ -498,6 +681,8 @@ fn load_peeled_body(
         frontmatter,
         body,
         body_byte_offset,
+        has_program,
+        ir_sections,
     } = peeled;
     let display_name = path.display().to_string();
     if let Some(manifest) = manifest
@@ -655,6 +840,8 @@ fn load_peeled_body(
         raw_source,
         body,
         body_byte_offset,
+        has_program,
+        ir_sections,
         frontmatter,
         locale_pack,
         locale_declared,

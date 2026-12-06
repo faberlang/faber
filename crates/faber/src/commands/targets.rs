@@ -4,7 +4,7 @@
 //! capability table into text rows; it takes no source, analyzed HIR, MIR, or companion arenas.
 //! Target identity and backend dispatch live in `radix-target` and `radix-module`; actual build
 //! and execution routes live in the neighbouring commands and the product's package layer. This
-//! module neither compiles source nor probes installed tools or device admission.
+//! module does not compile source or probe device admission; it queries discovered emitter tools.
 //!
 //! Emit rows follow CLI variant order, excluding hidden execution spellings, with an extra
 //! `wasm` compatibility row. Uncompiled emit targets remain visible with `available=no` and no
@@ -162,8 +162,8 @@ fn target_rows(compiled: &BTreeSet<&'static str>) -> Result<Vec<TargetRow>, Stri
 ///
 /// Each line contains a name, lowercase yes/no availability and command flags, a comma-separated
 /// leaf label (`-` for none), and a free-form note. Row order follows `FaberCliTarget` with
-/// compatibility/support additions, not alphabetical order or backend preference. No filesystem,
-/// external tool, or runtime is consulted; unavailable targets remain in the result.
+/// compatibility/support additions, followed by discovered external plugins. Plugin capabilities
+/// are queried from the filesystem and external executables; unavailable targets remain visible.
 ///
 /// # Errors
 ///
@@ -171,11 +171,55 @@ fn target_rows(compiled: &BTreeSet<&'static str>) -> Result<Vec<TargetRow>, Stri
 /// written here, so callers cannot receive a partially printed table on that failure.
 pub(crate) fn rendered_targets_table() -> Result<String, String> {
     let compiled = compiled_features();
-    Ok(target_rows(&compiled)?
+    let mut rows = target_rows(&compiled)?
         .iter()
         .map(TargetRow::render)
-        .collect::<Vec<_>>()
-        .join("\n"))
+        .collect::<Vec<_>>();
+    rows.extend(external_plugin_rows());
+    Ok(rows.join("\n"))
+}
+
+/// Report discovered `faber-emit-*` plugins as external target rows.
+///
+/// Builds and HIR/KIR package emission are available when their routes are compiled; run remains unavailable.
+/// The declared flags stay visible in the note. A plugin whose
+/// capabilities cannot be read is still listed with its discovery path, so an installed but
+/// broken emitter is visible rather than silently omitted.
+fn external_plugin_rows() -> Vec<String> {
+    super::emitter_plugin::discover_all()
+        .into_iter()
+        .map(|plugin| {
+            match super::emitter_plugin::capabilities(&plugin.path, &plugin.name) {
+                Ok(caps) => {
+                    let tiers = caps
+                        .input_tiers
+                        .iter()
+                        .map(|request| request.tier.spelling())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    format!(
+                        "{} available=yes check=no build={} run=no package={} leaves=- note={} output_extension={} declares_build={} declares_run={} declares_package={} input_tiers={} plugin={}",
+                        plugin.name,
+                        yes_no(caps.supports_build && caps.build_extension().is_some() && caps.preparation_available()),
+                        yes_no(caps.supports_package_dispatch()),
+                        caps.description,
+                        caps.output_extension,
+                        yes_no(caps.supports_build),
+                        yes_no(caps.supports_run),
+                        yes_no(caps.supports_package),
+                        tiers,
+                        plugin.path.display()
+                    )
+                }
+                Err(error) => format!(
+                    "{} available=no check=no build=no run=no package=no leaves=- note=external plugin unavailable: {} plugin={}",
+                    plugin.name,
+                    error,
+                    plugin.path.display()
+                ),
+            }
+        })
+        .collect()
 }
 
 /// Print the complete target table to stdout, adding exactly one final newline.

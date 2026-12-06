@@ -1,0 +1,482 @@
+//! Shared portable HIR document emission, cache refresh, verification, and debug payload services.
+//!
+//! Both `faber` and `radix` delegate to this single service layer so portable
+//! IR-only `.fab` documents, freshness stamps, in-place `--cache` updates,
+//! read-only `--verify-hir` checks, and `faber debug hir` payloads share one
+//! driver-owned contract without CLI-local hashing or source selection.
+
+use std::path::Path;
+
+use crate::codegen::Target;
+use crate::diagnostics::{Diagnostic, DiagnosticId, DiagnosticPhase};
+use crate::driver::{
+    AnalyzedModule, CarriedProviderUnit, Config, ModuleImportContract, ProviderUnitView, Session,
+    body_after_hir_splice, peel_raw_source, portable_hir_freshness_stamp, portable_hir_imported_interface_digests,
+    portable_hir_payload_digest, source_load_diagnostic, splice_hir_section, split_frontmatter,
+};
+use crate::program::compile::analyze_prepared_program_with_contract;
+
+/// Canonical portable HIR text plus any non-error diagnostics for stderr.
+#[derive(Debug, Clone)]
+pub struct PortableHirOutput {
+    /// Canonical UTF-8 text (full IR-only `.fab` document, spliced dual `.fab`,
+    /// or bare canonical S-expression payload).
+    pub text: String,
+    /// Non-error diagnostics (such as warnings) retained from analysis.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Deterministic failure reason from [`verify_portable_hir_cache`].
+#[derive(Debug, Clone)]
+pub enum PortableHirVerifyFailure {
+    /// Input lacks an authored Faber program section.
+    MissingSource(Vec<Diagnostic>),
+    /// Input lacks a `+++ sexp hir` section or a `sha256:` freshness stamp.
+    MissingCache(String),
+    /// Stored marker stamp differs from the fresh driver stamp (source or imported interface changed).
+    StaleStamp {
+        /// Stored 64-hex digest from the file's `+++ sexp hir sha256:<hex>` marker.
+        stored: String,
+        /// Recomputed 64-hex freshness digest from fresh source analysis and imports.
+        expected: String,
+    },
+    /// Stored marker stamp matched, but stored payload bytes differ from fresh canonical serialization.
+    PayloadMismatch,
+    /// Peeling, import preparation, forced source analysis, or canonical encoding failed.
+    AnalysisFailed(Vec<Diagnostic>),
+}
+
+/// Whether canonical HIR serialization embeds transitive carried providers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProviderCarriageMode {
+    /// Self-contained IR-only `.fab` artifact: embed all carried provider units
+    /// so downstream consumers can compile and run without provider source on disk.
+    IncludeCarried,
+    /// Per-file dual cache (`--cache` / `--verify-hir` / authored `debug hir`):
+    /// omit carried provider bodies because dual cache hits always supply fresh
+    /// providers from the caller, and provider body-only edits must not drift
+    /// cached payload bytes.
+    OmitCarried,
+}
+
+/// Emit a canonical IR-only `.fab` document (`+++ toml` + `+++ sexp hir`) using
+/// the normal driver source/cache selection path.
+///
+/// # Errors
+///
+/// Returns compiler diagnostics when peeling, preparation, analysis, carried
+/// provider validation, or canonical S-expression encoding fails, or when
+/// retained analysis diagnostics contain any error.
+pub fn emit_portable_hir_document(
+    config: &Config,
+    name: &str,
+    source: &str,
+) -> Result<PortableHirOutput, Vec<Diagnostic>> {
+    emit_portable_hir_document_with_host_float_widen(config, name, source, false)
+}
+
+/// Emit portable HIR with an optional host-float adaptation for an external emitter.
+///
+/// # Errors
+/// Returns the same analysis and encoding diagnostics as portable HIR emission.
+pub fn emit_portable_hir_document_with_host_float_widen(
+    config: &Config,
+    name: &str,
+    source: &str,
+    host_float_widen: bool,
+) -> Result<PortableHirOutput, Vec<Diagnostic>> {
+    let peeled = peel_raw_source(name, source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
+    let session = Session::new(config.clone().with_target(Target::HirFhir));
+    let (mut unit, contract) = analyze_prepared_program_with_contract(&session, name, source, false)?;
+    validate_analyzed_for_portable_hir(name, &unit)?;
+    if host_float_widen {
+        crate::driver::widen_portable_host_floats(&mut unit, config);
+    }
+    let content_hash = if peeled.has_program {
+        portable_hir_imported_interface_digests(&unit.hir, &unit.interner, &contract).map_or_else(
+            || portable_hir_freshness_stamp(peeled.body, &[]),
+            |digests| portable_hir_freshness_stamp(peeled.body, &digests),
+        )
+    } else {
+        String::new()
+    };
+    let edition = peeled
+        .frontmatter
+        .as_ref()
+        .and_then(crate::driver::FileFrontmatter::edition);
+    let text = encode_portable_hir_document(name, &unit, &content_hash, edition)?;
+    Ok(PortableHirOutput { text, diagnostics: unit.diagnostics })
+}
+
+/// Encode an already analyzed unit as an IR-only `.fab` document with carried providers.
+///
+/// # Errors
+/// Returns compiler diagnostics if canonical payload encoding fails.
+pub fn encode_portable_hir_document(
+    name: &str,
+    unit: &AnalyzedModule,
+    content_hash: &str,
+    edition: Option<&str>,
+) -> Result<String, Vec<Diagnostic>> {
+    let payload = encode_canonical_payload(
+        name,
+        unit,
+        content_hash,
+        &portable_relative_path(name),
+        ProviderCarriageMode::IncludeCarried,
+    )?;
+    Ok(format_ir_only_document(edition, &payload))
+}
+
+/// Encode a package-analyzed module with the negotiated portable host-float policy.
+///
+/// The unit and all of its arenas must come from the same package analysis. The
+/// optional adaptation runs on a clone, leaving the package graph unchanged.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module or a carried provider is invalid.
+pub fn encode_package_portable_hir_document(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+) -> Result<String, Vec<Diagnostic>> {
+    validate_analyzed_for_portable_hir(name, unit)?;
+    let mut unit = unit.clone();
+    if host_float_widen {
+        // AnalyzedModule::clone shares provider handles; detach their arenas before
+        // adaptation so this tier cannot mutate the package graph or MIR input.
+        unit.provider_units = clone_provider_graph(&unit.provider_units, &mut std::collections::HashMap::new());
+        crate::driver::widen_portable_host_floats(&mut unit, config);
+    }
+    encode_portable_hir_document(name, &unit, "", None)
+}
+
+fn clone_provider_graph(
+    view: &ProviderUnitView,
+    copies: &mut std::collections::HashMap<usize, std::sync::Arc<std::sync::Mutex<crate::driver::ProviderUnit>>>,
+) -> ProviderUnitView {
+    use std::sync::{Arc, Mutex};
+    let mut cloned = ProviderUnitView::default();
+    for (path, carried) in &view.units {
+        let result = match carried {
+            CarriedProviderUnit::Failed { message } => CarriedProviderUnit::Failed { message: message.clone() },
+            CarriedProviderUnit::Unit(shared) => {
+                let key = Arc::as_ptr(shared) as usize;
+                if let Some(existing) = copies.get(&key) {
+                    CarriedProviderUnit::Unit(existing.clone())
+                } else {
+                    let (copy, nested) = {
+                        let unit = shared
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        (
+                            crate::driver::ProviderUnit {
+                                hir: unit.hir.clone(),
+                                types: unit.types.clone(),
+                                interner: unit.interner.clone(),
+                                resolver: unit.resolver.clone(),
+                                tensor_edge_policies: unit.tensor_edge_policies.clone(),
+                                radix_lanes: unit.radix_lanes.clone(),
+                                kernel_eligibility: unit.kernel_eligibility.clone(),
+                                shape_obligations: unit.shape_obligations.clone(),
+                                diagnostics: unit.diagnostics.clone(),
+                                nested: ProviderUnitView::default(),
+                            },
+                            unit.nested.clone(),
+                        )
+                    };
+                    let copy = Arc::new(Mutex::new(copy));
+                    copies.insert(key, copy.clone());
+                    let nested = clone_provider_graph(&nested, copies);
+                    copy.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .nested = nested;
+                    CarriedProviderUnit::Unit(copy)
+                }
+            }
+        };
+        cloned.insert(path, result);
+    }
+    cloned
+}
+
+/// Produce the canonical S-expression HIR payload for source-mode `faber debug hir`.
+///
+/// Forces fresh source analysis when an authored program is present so the
+/// printed payload is byte-identical to `--cache` and `--verify-hir`; loads
+/// IR-only `.fab` inputs directly through the normal driver path.
+///
+/// # Errors
+///
+/// Returns compiler diagnostics on peeling, preparation, analysis, or encoding failure.
+pub fn debug_portable_hir_payload(
+    config: &Config,
+    name: &str,
+    source: &str,
+) -> Result<PortableHirOutput, Vec<Diagnostic>> {
+    let split = split_frontmatter(source).map_err(|error| {
+        vec![source_load_diagnostic(
+            name,
+            &crate::driver::SourceLoadError::Frontmatter(name.to_owned(), error),
+        )]
+    })?;
+    let effective_source = source_for_hir_cache(source, &split);
+    let peeled =
+        peel_raw_source(name, &effective_source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
+    let force_source = peeled.has_program && !peeled.body.trim().is_empty();
+    let session = Session::new(config.clone().with_target(Target::HirFhir));
+    let (unit, contract) = analyze_prepared_program_with_contract(&session, name, &effective_source, force_source)?;
+    validate_analyzed_for_portable_hir(name, &unit)?;
+    let relative_path = portable_relative_path(name);
+    let content_hash = if peeled.has_program {
+        portable_hir_imported_interface_digests(&unit.hir, &unit.interner, &contract).map_or_else(
+            || portable_hir_freshness_stamp(peeled.body, &[]),
+            |digests| portable_hir_freshness_stamp(peeled.body, &digests),
+        )
+    } else {
+        String::new()
+    };
+    let carriage = if peeled.has_program {
+        ProviderCarriageMode::OmitCarried
+    } else {
+        ProviderCarriageMode::IncludeCarried
+    };
+    let text = encode_canonical_payload(name, &unit, &content_hash, &relative_path, carriage)?;
+    Ok(PortableHirOutput { text, diagnostics: unit.diagnostics })
+}
+
+/// Force fresh source analysis on an authored `.fab` document and splice or
+/// append a freshness-stamped `+++ sexp hir sha256:<stamp>` section while
+/// preserving every byte outside the HIR section.
+///
+/// # Errors
+///
+/// Returns diagnostics if the document lacks authored source, fails forced
+/// source analysis (including retained error diagnostics), declares imports
+/// incompatible with portable freshness stamps, or fails canonical encoding.
+pub fn refresh_portable_hir_cache(
+    config: &Config,
+    path: &Path,
+    source: &str,
+) -> Result<PortableHirOutput, Vec<Diagnostic>> {
+    let name = path.display().to_string();
+    let split = split_frontmatter(source).map_err(|error| {
+        vec![source_load_diagnostic(
+            &name,
+            &crate::driver::SourceLoadError::Frontmatter(name.clone(), error),
+        )]
+    })?;
+    if !split.has_program || split.body.trim().is_empty() {
+        return Err(vec![missing_authored_source_diagnostic(&name)]);
+    }
+    let effective_source = source_for_hir_cache(source, &split);
+    let effective_body = body_after_hir_splice(source, &split);
+    let session = Session::new(config.clone().with_target(Target::HirFhir));
+    let (unit, contract) = analyze_prepared_program_with_contract(&session, &name, &effective_source, true)?;
+    validate_analyzed_for_portable_hir(&name, &unit)?;
+    let stamp = compute_required_freshness_stamp(&name, &effective_body, &unit, &contract)?;
+    let relative_path = portable_relative_path(&name);
+    let payload = encode_canonical_payload(&name, &unit, &stamp, &relative_path, ProviderCarriageMode::OmitCarried)?;
+    let text = splice_hir_section(source, &stamp, &payload).map_err(|error| {
+        vec![source_load_diagnostic(
+            &name,
+            &crate::driver::SourceLoadError::Frontmatter(name.clone(), error),
+        )]
+    })?;
+    Ok(PortableHirOutput { text, diagnostics: unit.diagnostics })
+}
+
+/// Independently verify a dual `.fab` document's cached `+++ sexp hir` section
+/// without modifying the file.
+///
+/// Bypasses the cache, forces fresh source analysis, recomputes the driver
+/// freshness stamp, and compares the stored payload bytes byte-for-byte against
+/// fresh canonical serialization.
+///
+/// # Errors
+///
+/// Returns a structured [`PortableHirVerifyFailure`] when authored source or
+/// cached HIR is missing, forced analysis fails, the freshness stamp is stale,
+/// or stored payload bytes differ from fresh canonical serialization.
+pub fn verify_portable_hir_cache(
+    config: &Config,
+    path: &Path,
+    source: &str,
+) -> Result<Vec<Diagnostic>, PortableHirVerifyFailure> {
+    let name = path.display().to_string();
+    let split = split_frontmatter(source).map_err(|error| {
+        PortableHirVerifyFailure::AnalysisFailed(vec![source_load_diagnostic(
+            &name,
+            &crate::driver::SourceLoadError::Frontmatter(name.clone(), error),
+        )])
+    })?;
+    if !split.has_program || split.body.trim().is_empty() {
+        return Err(PortableHirVerifyFailure::MissingSource(vec![
+            missing_authored_source_diagnostic(&name),
+        ]));
+    }
+    let Some(hir_section) = split.hir_section() else {
+        return Err(PortableHirVerifyFailure::MissingCache(
+            "missing `+++ sexp hir` cache section".to_owned(),
+        ));
+    };
+    let Some(stored_stamp) = hir_section.digest else {
+        return Err(PortableHirVerifyFailure::MissingCache(
+            "`+++ sexp hir` section has no `sha256:` freshness stamp".to_owned(),
+        ));
+    };
+    let session = Session::new(config.clone().with_target(Target::HirFhir));
+    let (unit, contract) = analyze_prepared_program_with_contract(&session, &name, source, true)
+        .map_err(PortableHirVerifyFailure::AnalysisFailed)?;
+    validate_analyzed_for_portable_hir(&name, &unit).map_err(PortableHirVerifyFailure::AnalysisFailed)?;
+    let expected_stamp = compute_required_freshness_stamp(&name, split.body, &unit, &contract)
+        .map_err(PortableHirVerifyFailure::AnalysisFailed)?;
+    if stored_stamp != expected_stamp {
+        return Err(PortableHirVerifyFailure::StaleStamp { stored: stored_stamp.to_owned(), expected: expected_stamp });
+    }
+    let relative_path = portable_relative_path(&name);
+    let expected_payload =
+        encode_canonical_payload(&name, &unit, &expected_stamp, &relative_path, ProviderCarriageMode::OmitCarried)
+            .map_err(PortableHirVerifyFailure::AnalysisFailed)?;
+    if hir_section.content.as_bytes() != expected_payload.as_bytes() {
+        return Err(PortableHirVerifyFailure::PayloadMismatch);
+    }
+    Ok(unit.diagnostics)
+}
+
+fn source_for_hir_cache<'a>(source: &'a str, split: &crate::driver::SplitFrontmatter<'a>) -> std::borrow::Cow<'a, str> {
+    if split.has_program
+        && split.hir_section().is_none()
+        && !source.ends_with('\n')
+        && (split.body_byte_offset as usize).saturating_add(split.body.len()) == source.len()
+    {
+        let mut owned = String::with_capacity(source.len() + 1);
+        owned.push_str(source);
+        owned.push('\n');
+        std::borrow::Cow::Owned(owned)
+    } else {
+        std::borrow::Cow::Borrowed(source)
+    }
+}
+
+fn portable_relative_path(name: &str) -> String {
+    if name == "-" || name == "<stdin>" {
+        return "<stdin>".to_owned();
+    }
+    Path::new(name)
+        .file_name()
+        .and_then(|file| file.to_str())
+        .unwrap_or(name)
+        .to_owned()
+}
+
+fn missing_authored_source_diagnostic(name: &str) -> Diagnostic {
+    Diagnostic::from_id_bridged_with_message(
+        DiagnosticId::MissingFaberSection,
+        "portable HIR cache operation requires an authored Faber program section",
+    )
+    .with_phase(DiagnosticPhase::Parse)
+    .with_file(name.to_owned())
+}
+
+/// Check the producer's analysis admission separately from wire encoding.
+///
+/// # Errors
+/// Returns analysis diagnostics for a failed root or carried provider.
+pub fn validate_analyzed_for_portable_hir(name: &str, unit: &AnalyzedModule) -> Result<(), Vec<Diagnostic>> {
+    if unit.diagnostics.iter().any(Diagnostic::is_error) {
+        return Err(unit.diagnostics.clone());
+    }
+    check_provider_units_healthy(name, &unit.provider_units)
+}
+
+fn check_provider_units_healthy(name: &str, providers: &ProviderUnitView) -> Result<(), Vec<Diagnostic>> {
+    for (import_path, carried) in &providers.units {
+        match carried {
+            CarriedProviderUnit::Failed { message } => {
+                return Err(vec![
+                    Diagnostic::error(format!("carried provider `{import_path}` failed analysis: {message}"))
+                        .with_phase(DiagnosticPhase::Typecheck)
+                        .with_file(name.to_owned()),
+                ]);
+            }
+            CarriedProviderUnit::Unit(_) => {
+                if let Some(provider) = carried.lock_unit() {
+                    if provider.diagnostics.iter().any(Diagnostic::is_error) {
+                        return Err(provider.diagnostics.clone());
+                    }
+                    check_provider_units_healthy(import_path, &provider.nested)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn compute_required_freshness_stamp(
+    name: &str,
+    body: &str,
+    unit: &AnalyzedModule,
+    contract: &ModuleImportContract,
+) -> Result<String, Vec<Diagnostic>> {
+    let Some(digests) = portable_hir_imported_interface_digests(&unit.hir, &unit.interner, contract) else {
+        return Err(vec![
+            Diagnostic::error("cannot compute portable HIR freshness stamp for imports outside the portable contract")
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned())
+                .with_arg("issue", "portable_hir_unproven_imports"),
+        ]);
+    };
+    Ok(portable_hir_freshness_stamp(body, &digests))
+}
+
+fn encode_canonical_payload(
+    name: &str,
+    unit: &AnalyzedModule,
+    content_hash: &str,
+    relative_path: &str,
+    carriage: ProviderCarriageMode,
+) -> Result<String, Vec<Diagnostic>> {
+    let mut artifact = crate::hir::serialize::from_analyzed(unit, content_hash, relative_path);
+    // Live-process atomic counters are not content identity; zeroing keeps
+    // canonical payloads byte-identical across processes and repeated refreshes.
+    artifact.analysis_stamp = 0;
+    if carriage == ProviderCarriageMode::OmitCarried {
+        artifact.provider_units.clear();
+    }
+    let mut payload = radix_hir_fhir::encode_sexp(&artifact).map_err(|error| {
+        vec![
+            Diagnostic::error(format!("failed to encode canonical portable HIR: {error}"))
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned()),
+        ]
+    })?;
+    if !payload.ends_with('\n') {
+        payload.push('\n');
+    }
+    Ok(payload)
+}
+
+fn format_ir_only_document(edition: Option<&str>, payload: &str) -> String {
+    let digest = portable_hir_payload_digest(payload);
+    let mut out = String::with_capacity(payload.len() + 128);
+    out.push_str("+++ toml\nlocale = \"en\"\n");
+    if let Some(edition) = edition {
+        let trimmed = edition.trim();
+        if !trimmed.is_empty() {
+            out.push_str("edition = ");
+            out.push_str(&toml::Value::String(trimmed.to_owned()).to_string());
+            out.push('\n');
+        }
+    }
+    out.push_str("\n+++ sexp hir sha256:");
+    out.push_str(&digest);
+    out.push('\n');
+    out.push_str(payload);
+    out
+}
+
+#[cfg(test)]
+#[path = "portable_hir_widen_test.rs"]
+mod widen_tests;

@@ -14,6 +14,7 @@ mod backward_skip_test;
 mod bare_block_ts_test;
 #[cfg(feature = "hir-ts")]
 mod bits_list_conversion_test;
+mod bounded_ref_carrier_test;
 mod c_binder_conversion_test;
 mod c_discard_binding_test;
 mod conversio_assign_backend_test;
@@ -23,6 +24,8 @@ mod fhir_explicit_size_roundtrip;
 mod fhir_locale_roundtrip;
 mod fhir_malformed;
 mod for_until_guard_test;
+#[cfg(feature = "hir-go")]
+mod go_import_reference_test;
 #[cfg(feature = "hir-go")]
 mod go_lockstep_pipeline_test;
 mod hir_artifact_adversarial;
@@ -35,6 +38,8 @@ mod math_word_locale002;
 mod numeric_list_conversion_test;
 mod pipeline_smoke_test;
 mod reduction_swift_nan_test;
+#[cfg(feature = "mir-clif")]
+mod source_math_refusal;
 mod swift_bounded_bits_test;
 mod types_test;
 #[cfg(feature = "mir-clif")]
@@ -43,3 +48,7 @@ mod wide_signed_promotion_test;
 mod mask_equality_emit_test;
 
 mod intersection_map_test;
+
+mod value_ascii_clif_test;
+
+mod optional_nested_shared_clif_test;

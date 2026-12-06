@@ -143,7 +143,17 @@ impl TypeChecker<'_> {
                 tc.warn_union_annotation_guardrails(param.ty, param.span);
                 tc.check_hashable_keys(param.ty, param.span);
                 tc.record_binding_name(param.def_id, param.name);
-                tc.insert_binding_with_scalar(param.def_id, param.ty, scalar_text, mutable);
+                // A bare optional parameter receives none when omitted. A defaulted
+                // parameter instead receives its default and keeps the declared type.
+                let binding_ty = if param.optional
+                    && param.default.is_none()
+                    && tc.types.nullable_inner(param.ty).is_none()
+                {
+                    tc.types.option(param.ty)
+                } else {
+                    param.ty
+                };
+                tc.insert_binding_with_scalar(param.def_id, binding_ty, scalar_text, mutable);
             }
             if let Some(param) = &func.cli_args {
                 tc.record_binding_name(param.def_id, param.name);
@@ -193,7 +203,7 @@ impl TypeChecker<'_> {
                     func.is_async,
                     func.is_generator,
                 );
-                if let Some(sig) = tc.functions.get_mut(&def_id) {
+                if let Some(sig) = tc.callables.functions.get_mut(&def_id) {
                     sig.ret = ret;
                     sig.err = err;
                 }
@@ -261,7 +271,7 @@ impl TypeChecker<'_> {
         };
 
         const_item.ty = Some(ty);
-        self.consts.insert(def_id, ty);
+        self.const_values.consts.insert(def_id, ty);
     }
 
     /// Type a `praefixum` initializer in a synchronous return context.
@@ -454,30 +464,12 @@ fn collect_policy_domains(
     let mut domains = FxHashMap::default();
     for param in genus_type_params {
         if let Some(domain) = param.domain.as_ref() {
-            let members = match domain {
-                radix_hir::HirTypeParamDomain::Named { members, .. }
-                | radix_hir::HirTypeParamDomain::Members(members) => members,
-            };
-            domains.insert(
-                param.name,
-                radix_types::PolicyDomain {
-                    members: members.clone(),
-                },
-            );
+            domains.insert(param.name, policy_domain_of_hir_param(domain));
         }
     }
     for param in func_type_params {
         if let Some(domain) = param.domain.as_ref() {
-            let members = match domain {
-                radix_hir::HirTypeParamDomain::Named { members, .. }
-                | radix_hir::HirTypeParamDomain::Members(members) => members,
-            };
-            domains.insert(
-                param.name,
-                radix_types::PolicyDomain {
-                    members: members.clone(),
-                },
-            );
+            domains.insert(param.name, policy_domain_of_hir_param(domain));
         } else {
             // A method parameter shadowing a genus parameter must not inherit the
             // enclosing genus's policy domain.
@@ -485,6 +477,20 @@ fn collect_policy_domains(
         }
     }
     domains
+}
+
+/// Resolved domain of one declared generic parameter, carrying the written
+/// domain kind: a named enum domain keeps authored member identities while a
+/// listed domain resolves reduction members to builtin identities.
+fn policy_domain_of_hir_param(domain: &radix_hir::HirTypeParamDomain) -> radix_types::PolicyDomain {
+    match domain {
+        radix_hir::HirTypeParamDomain::Named { members, .. } => {
+            radix_types::PolicyDomain::named(members.clone())
+        }
+        radix_hir::HirTypeParamDomain::Members(members) => {
+            radix_types::PolicyDomain::listed(members.clone())
+        }
+    }
 }
 
 #[cfg(test)]

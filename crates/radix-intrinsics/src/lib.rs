@@ -570,6 +570,8 @@ pub fn is_allocating_intrinsic(entry: &MethodIntrinsic) -> bool {
                 | MirCollectionOp::AppendImmutable
                 | MirCollectionOp::Reverse
                 | MirCollectionOp::Sort
+                | MirCollectionOp::Argsort
+                | MirCollectionOp::TopK
                 | MirCollectionOp::SortByKeys
                 | MirCollectionOp::Union
                 | MirCollectionOp::Intersection

@@ -214,7 +214,9 @@ pub fn resolve(
 }
 
 /// Extract the declaration name and generic parameter list of a named type declaration.
-fn named_type_decl_params(kind: &StmtKind) -> Option<(&radix_syntax::Ident, &[TypeParam])> {
+pub(crate) fn named_type_decl_params(
+    kind: &StmtKind,
+) -> Option<(&radix_syntax::Ident, &[TypeParam])> {
     match kind {
         StmtKind::TypeAlias(decl) => Some((&decl.name, &decl.type_params)),
         StmtKind::Class(decl) => Some((&decl.name, &decl.type_params)),
@@ -480,6 +482,7 @@ pub(crate) fn lowering_diagnostic_id(issue: &'static str) -> radix_diagnostics::
         crate::numeric_width::TENSOR_ELEMENT_UNBOUNDED_ISSUE => {
             DiagnosticId::TensorElementUnbounded
         }
+        "tensor_element_never" => DiagnosticId::TensorElementNever,
         "tensor_incomplete" => DiagnosticId::SemanticTensorIncomplete,
         "tensor_missing_figura" => DiagnosticId::SemanticTensorMissingShape,
         WidthLowerIssue::TRAPPING_WORD_WIDTH_REQUIRED => DiagnosticId::TrappingWordWidthRequired,

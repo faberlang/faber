@@ -3129,3 +3129,6 @@ fn host_lane_launch_is_capable_with_its_body_reachable() {
     let verdict = classify_with_types(&program, &types);
     assert!(verdict.is_capable(), "{verdict:?}");
 }
+
+#[path = "capability_elementary_math_test.rs"]
+mod capability_elementary_math_test;

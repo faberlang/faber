@@ -51,13 +51,16 @@ handroll = { path = "../handroll" }
 # format); faber's package test suite consumes the summaries as a dependent.
 postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 
+radix-hir-fhir = { path = "../radix-hir-fhir", optional = true }
+
 [dev-dependencies]
+radix-hir-fhir = { path = "../radix-hir-fhir" }
 radix-kir = { path = "../radix-kir" }
 radix-kir-lower = { path = "../radix-kir-lower" }
 # Build-time `praefixum` evaluation runs the lowered MIR on the Cranelift JIT in this process, which
 # needs the runtime's symbols and host calls. This crate never links a `runtime/*` crate, so its
 # tests take them from the product that does; the dev-dependency cycle back to this crate is
-# allowed by Cargo and used only by `mir-clif` tests.
+# allowed by Cargo. The TypeScript source-plan test also uses the product's package planner.
 faber = { path = "../faber", default-features = false, features = ["run", "hir-faber"] }
 # RP5: moved mir tests build temp package fixtures (`test_temp_dir`).
 tempfile = "3"
@@ -69,12 +72,13 @@ wasmparser = "0.261"
 
 [features]
 default = ["full-targets"]
-full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "interpreter"]
+full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "air-stablehlo", "mir-clif", "interpreter"]
 package-mir = ["radix-module/mir-core", "dep:radix-mir-fmir", "dep:radix-mir", "dep:radix-mir-lower", "dep:radix-mir-values"]
 hir-faber = ["radix-module/hir-faber"]
 hir-c = ["radix-module/hir-c"]
-hir-fhir = ["radix-module/hir-fhir", "dep:radix-mir-lower"]
+hir-fhir = ["radix-module/hir-fhir", "dep:radix-hir-fhir", "dep:radix-mir-lower"]
 mir-fmir = ["package-mir", "radix-module/mir-fmir"]
+air-stablehlo = ["radix-module/air-stablehlo"]
 mir-clif = ["package-mir", "radix-module/mir-clif", "dep:radix-mir-clif", "dep:radix-mir-values"]
 interpreter = ["package-mir", "radix-module/interpreter", "dep:radix-mir-interpreter"]
 

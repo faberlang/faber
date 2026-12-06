@@ -49,6 +49,8 @@ pub struct UnitMetadata {
     pub libraries: radix_hir::LibraryRegistry,
     /// Carried function facts.
     pub function_facts: crate::FunctionFactTableWire,
+    /// Carried callable discipline.
+    pub callable_discipline: Vec<crate::CallableDisciplineWire>,
     /// Carried resolved uses.
     pub resolved_uses: Vec<crate::ResolvedUseWire>,
     /// Carried analysis stamp.
@@ -99,6 +101,10 @@ pub struct LoadedProvider {
     pub tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
     /// Rebuilt runtime shape obligations and bounds proofs.
     pub shape_obligations: radix_hir::shape_obligations::ShapeObligationTable,
+    /// Lane metadata in the provider definition namespace.
+    pub radix_lanes: Vec<crate::RadixLaneEntryWire>,
+    /// Semantic helper proofs for the provider.
+    pub kernel_eligibility: crate::KernelEligibilityWire,
     /// Nested carried providers.
     pub nested: BTreeMap<String, LoadedProviderEntry>,
 }
@@ -124,7 +130,9 @@ pub fn load_sexp(text: &str) -> Result<LoadedUnit, HirArtifactError> {
 pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError> {
     let HirArtifact {
         types,
+        authored_wide_int,
         resolved_generic_calls,
+        conversion_policy_verdicts,
         interner,
         tensor_edge_policies,
         provider_units,
@@ -133,6 +141,7 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         schema_version,
         shape_hash,
         source_identity,
+        portable_policy: _,
         hir,
         presentation,
         cli_program,
@@ -140,6 +149,7 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         resolver,
         libraries,
         function_facts,
+        callable_discipline,
         resolved_uses,
         analysis_stamp,
         gpu_builtins,
@@ -151,12 +161,13 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         discard_binding_exprs,
         deprecations,
     } = artifact;
-    let mut types =
-        TypeTable::from_snapshot(types).map_err(|detail| HirArtifactError::MalformedSnapshot {
-            kind: "types",
-            detail,
-        })?;
-    types.resolved_generic_calls = resolved_generic_calls;
+    let mut types = rebuild_types(
+        types,
+        authored_wide_int,
+        resolved_generic_calls,
+        conversion_policy_verdicts,
+    )?;
+    restore_field_walk_origins(&hir, &mut types);
     types.ordering_contract = contract_roles.ordering;
     types.ordering_contract_bindings = contract_roles.ordering_bindings.into_iter().collect();
     types.closing_contract = contract_roles.closing;
@@ -185,6 +196,7 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         resolver,
         libraries,
         function_facts,
+        callable_discipline,
         resolved_uses,
         analysis_stamp,
         gpu_builtins,
@@ -209,6 +221,88 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
     })
 }
 
+/// Concrete local field walks keep their original callee in the generic-call
+/// row while the executable call points to the checked instance. Rebuild the
+/// presentation lookup from this exact link, not from mangled names.
+fn restore_field_walk_origins(hir: &radix_hir::HirModule, types: &mut TypeTable) {
+    use handroll::{FxHashMap, FxHashSet};
+    use radix_hir::visit::{HirVisitor, walk_expr};
+    use radix_hir::{HirExpression, HirExpressionKind, HirId, HirItemKind};
+    use radix_types::DefId;
+
+    struct Origins<'a> {
+        templates_by_call: FxHashMap<HirId, DefId>,
+        instances: FxHashSet<DefId>,
+        origins: &'a mut FxHashMap<DefId, DefId>,
+    }
+    impl HirVisitor for Origins<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Call(callee, _, _, _) = &expr.kind
+                && let HirExpressionKind::Path(instance) = &callee.kind
+                && self.instances.contains(instance)
+                && let Some(template) = self.templates_by_call.get(&expr.id)
+            {
+                self.origins.insert(*instance, *template);
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut templates = FxHashSet::default();
+    let mut instances = FxHashSet::default();
+    for item in &hir.items {
+        if let HirItemKind::Function(function) = &item.kind {
+            if function.field_walk_template {
+                templates.insert(item.def_id);
+            }
+            if function.field_walk_instance {
+                instances.insert(item.def_id);
+            }
+        }
+    }
+    if instances.is_empty() || templates.is_empty() {
+        return;
+    }
+    let templates_by_call = types
+        .resolved_generic_calls
+        .iter()
+        .filter_map(|row| {
+            let template = row.callee?;
+            templates
+                .contains(&template)
+                .then_some((row.call_id?, template))
+        })
+        .collect();
+    Origins {
+        templates_by_call,
+        instances,
+        origins: &mut types.field_walk_instance_templates,
+    }
+    .visit_program(hir);
+}
+
+fn rebuild_types(
+    mut snapshot: radix_types::TypeTableSnapshot,
+    authored_wide_int: Option<crate::AuthoredWideIntWire>,
+    resolved_generic_calls: Vec<radix_types::ResolvedGenericCall>,
+    conversion_policy_verdicts: Vec<(radix_hir::HirId, u16)>,
+) -> Result<TypeTable, HirArtifactError> {
+    if let Some(record) = authored_wide_int {
+        snapshot = snapshot.with_authored_wide_int(record.first);
+    }
+    let mut types = TypeTable::from_snapshot(snapshot).map_err(|detail| {
+        HirArtifactError::MalformedSnapshot {
+            kind: "types",
+            detail,
+        }
+    })?;
+    types.resolved_generic_calls = resolved_generic_calls;
+    types.conversion_policy_verdicts = conversion_policy_verdicts
+        .into_iter()
+        .map(|(id, mask)| (id.0, mask))
+        .collect();
+    Ok(types)
+}
+
 fn providers(
     entries: BTreeMap<String, ProviderCarriageEntryWire>,
 ) -> Result<BTreeMap<String, LoadedProviderEntry>, HirArtifactError> {
@@ -222,21 +316,24 @@ fn providers(
                 ProviderCarriageEntryWire::Unit(artifact) => {
                     let ProviderUnitWire {
                         types,
+                        authored_wide_int,
                         resolved_generic_calls,
+                        conversion_policy_verdicts,
                         interner,
                         tensor_edge_policies,
                         nested,
                         hir,
                         resolver,
                         shape_obligations,
+                        radix_lanes,
+                        kernel_eligibility,
                     } = *artifact;
-                    let mut types = TypeTable::from_snapshot(types).map_err(|detail| {
-                        HirArtifactError::MalformedSnapshot {
-                            kind: "types",
-                            detail,
-                        }
-                    })?;
-                    types.resolved_generic_calls = resolved_generic_calls;
+                    let types = rebuild_types(
+                        types,
+                        authored_wide_int,
+                        resolved_generic_calls,
+                        conversion_policy_verdicts,
+                    )?;
                     let interner = Interner::from_string_table(interner);
                     let tensor_edge_policies = map_tensor_edge_policy_table(tensor_edge_policies);
                     let nested = providers(nested)?;
@@ -248,6 +345,8 @@ fn providers(
                         interner,
                         tensor_edge_policies,
                         shape_obligations,
+                        radix_lanes,
+                        kernel_eligibility,
                         nested,
                     }))
                 }

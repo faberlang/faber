@@ -7,8 +7,8 @@ use super::{
     MirOperand, MirParamMode, MirPlace, MirPlaceBase, MirProviderKind, MirRuntimeCall, MirSermoOp,
     MirStatementKind, MirTerminatorKind, MirType, Module, ModuleState, NumericWidth, Rep,
     SemanticMutability, Signature, Slot, StackSlot, StackSlotData, StackSlotKind, TryCallInfo,
-    TryTarget, Type, TypeTable, Value, abi, cranelift_error, direct_slot_rep, member_tests,
-    param_value_type, rep_of, resolve, trap_text, types,
+    TryTarget, Type, TypeTable, Value, abi, cranelift_error, member_tests, rep_of, resolve,
+    trap_text, types,
 };
 use cranelift_codegen::ir::FuncRef;
 
@@ -150,8 +150,9 @@ impl ModuleState<'_> {
                     )
                 ));
             }
-            let rep = direct_slot_rep(
+            let rep = super::direct_param_rep(
                 self.input.types,
+                param.mode,
                 self.param_type(function.id, index, param.ty),
                 self.opaque_maps_safe,
             )?;
@@ -164,6 +165,9 @@ impl ModuleState<'_> {
                 signature.params.push(AbiParam::new(types::I64));
             } else {
                 signature.params.push(AbiParam::new(cl));
+                if rep == Rep::ByteRef {
+                    signature.params.push(AbiParam::new(types::I64));
+                }
             }
         }
         let rep = rep_of(self.input.types, function.return_ty)?;
@@ -184,9 +188,14 @@ impl ModuleState<'_> {
             signature.params.push(AbiParam::new(self.pointer));
         } else if let Some(cl) = rep.cl_type() {
             signature.returns.push(AbiParam::new(cl));
+            if rep == Rep::ByteRef {
+                signature.returns.push(AbiParam::new(types::I64));
+            }
         }
         if let Some(error_ty) = function.error_ty {
-            rep_of(self.input.types, error_ty)?;
+            if rep_of(self.input.types, error_ty)? == Rep::ByteRef {
+                return Err(Decline::new("byte-list carrier error payload"));
+            }
             signature.returns.push(AbiParam::new(types::I64));
         }
         Ok(signature)
@@ -290,8 +299,9 @@ impl FunctionLower<'_, '_> {
                 .iter()
                 .enumerate()
                 .map(|(index, param)| {
-                    direct_slot_rep(
+                    super::direct_param_rep(
                         self.state.input.types,
+                        param.mode,
                         self.state.param_type(id, index, param.ty),
                         self.state.opaque_maps_safe,
                     )
@@ -347,6 +357,15 @@ impl FunctionLower<'_, '_> {
         let call = self.builder.ins().call(reference, &values);
         let results = self.builder.inst_results(call).to_vec();
         self.read_back_arguments(args, &returns)?;
+        if result_rep == Rep::ByteRef {
+            if let Some(destination) = destination {
+                let [kind, handle] = results.as_slice() else {
+                    return Err(Decline::new("byte-list carrier call result"));
+                };
+                self.define_byte_ref_result(destination, *kind, *handle)?;
+            }
+            return Ok(());
+        }
         if let Some(destination) = destination
             && let Some(result) = wide_sret.or_else(|| results.first().copied())
         {
@@ -415,9 +434,11 @@ impl FunctionLower<'_, '_> {
             .iter()
             .enumerate()
             .map(|(index, param)| {
-                rep_of(
+                super::direct_param_rep(
                     self.state.input.types,
+                    param.mode,
                     self.state.param_type(id, index, param.ty),
+                    self.state.opaque_maps_safe,
                 )
             })
             .collect::<Lowered<_>>()?;
@@ -436,6 +457,9 @@ impl FunctionLower<'_, '_> {
         let call = self.builder.ins().call(reference, &values);
         let results = self.builder.inst_results(call).to_vec();
         self.read_back_arguments(args, &returns)?;
+        if result_rep == Rep::ByteRef {
+            return Err(Decline::new("byte-list carrier in scalar call result"));
+        }
         Ok(wide_sret
             .or_else(|| results.first().copied())
             .map(|result| (result, result_rep)))
@@ -473,9 +497,11 @@ impl FunctionLower<'_, '_> {
             .iter()
             .enumerate()
             .map(|(index, param)| {
-                rep_of(
+                super::direct_param_rep(
                     self.state.input.types,
+                    param.mode,
                     self.state.param_type(prelaunch_id, index, param.ty),
+                    self.state.opaque_maps_safe,
                 )
             })
             .collect::<Lowered<Vec<_>>>()?;
@@ -845,7 +871,7 @@ impl FunctionLower<'_, '_> {
         if have != Rep::Opt || rep != Rep::Tensor {
             let value = self.coerce(value, have, rep)?;
             let tag = self.cell_tag_value(rep, ty)?;
-            let bits = self.element_bits_unpinned(value, rep);
+            let bits = self.element_bits_unpinned(value, rep)?;
             self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
             return Ok(());
         }
@@ -863,7 +889,7 @@ impl FunctionLower<'_, '_> {
         self.builder.switch_to_block(present_block);
         let value = self.coerce(value, have, rep)?;
         let tag = self.cell_tag_value(rep, ty)?;
-        let bits = self.element_bits_unpinned(value, rep);
+        let bits = self.element_bits_unpinned(value, rep)?;
         self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
         self.builder.ins().jump(merge, &[]);
         self.builder.switch_to_block(merge);
@@ -1121,9 +1147,11 @@ impl FunctionLower<'_, '_> {
             .iter()
             .enumerate()
             .map(|(index, param)| {
-                rep_of(
+                super::direct_param_rep(
                     self.state.input.types,
+                    param.mode,
                     self.state.param_type(id, index, param.ty),
+                    self.state.opaque_maps_safe,
                 )
             })
             .collect::<Lowered<_>>()?;
@@ -1137,6 +1165,11 @@ impl FunctionLower<'_, '_> {
             // operand for its placeholder anyway, as an ordinary call does.
             if params.get(position) == Some(&Rep::Unit) {
                 self.scalar_pattern(arg)?;
+                continue;
+            }
+            if params.get(position) == Some(&Rep::ByteRef) {
+                let (kind, handle) = self.byte_ref_operand(arg)?;
+                values.extend([kind, handle]);
                 continue;
             }
             let (value, have) = self.scalar(arg)?;
@@ -1170,8 +1203,15 @@ impl FunctionLower<'_, '_> {
         let ty = self.operand_type(callee)?;
         let result = self.indirect_call_value(object, ty, args)?;
         if let Some(destination) = destination
-            && let Some((result, result_rep)) = result
+            && let Some((result, second, result_rep)) = result
         {
+            if result_rep == Rep::ByteRef {
+                return self.define_byte_ref_result(
+                    destination,
+                    result,
+                    second.ok_or_else(|| Decline::new("indirect byte-list carrier result"))?,
+                );
+            }
             let (variable, slot_rep) = self.place_slot(destination)?;
             let result = self.coerce(result, result_rep, slot_rep)?;
             let result = self.copy_wide_into_place(destination, result, slot_rep)?;
@@ -1310,17 +1350,27 @@ impl FunctionLower<'_, '_> {
         self.builder.switch_to_block(succeeded);
         self.read_back_arguments(args, &returns)?;
         if let (Some(destination), true) = (destination, result_rep != Rep::Unit) {
-            let result = match wide_sret {
-                Some(sret) => sret,
-                None => *results
+            if result_rep == Rep::ByteRef {
+                let kind = *results
                     .get(1)
-                    .ok_or_else(|| Decline::new("failable call result"))?,
-            };
-            let (variable, slot_rep) = self.place_slot(destination)?;
-            let result = self.coerce(result, result_rep, slot_rep)?;
-            let result = self.pattern_result(destination, result);
-            let result = self.copy_wide_into_place(destination, result, slot_rep)?;
-            self.define_slot(variable, result);
+                    .ok_or_else(|| Decline::new("failable byte-list carrier kind"))?;
+                let handle = *results
+                    .get(2)
+                    .ok_or_else(|| Decline::new("failable byte-list carrier handle"))?;
+                self.define_byte_ref_result(destination, kind, handle)?;
+            } else {
+                let result = match wide_sret {
+                    Some(sret) => sret,
+                    None => *results
+                        .get(1)
+                        .ok_or_else(|| Decline::new("failable call result"))?,
+                };
+                let (variable, slot_rep) = self.place_slot(destination)?;
+                let result = self.coerce(result, result_rep, slot_rep)?;
+                let result = self.pattern_result(destination, result);
+                let result = self.copy_wide_into_place(destination, result, slot_rep)?;
+                self.define_slot(variable, result);
+            }
         }
         self.builder.ins().jump(ok_target, &[]);
 
@@ -1380,7 +1430,14 @@ impl FunctionLower<'_, '_> {
             .params
             .iter()
             .enumerate()
-            .map(|(index, param)| rep_of(types_table, self.state.param_type(id, index, param.ty)))
+            .map(|(index, param)| {
+                super::direct_param_rep(
+                    types_table,
+                    param.mode,
+                    self.state.param_type(id, index, param.ty),
+                    self.state.opaque_maps_safe,
+                )
+            })
             .collect::<Lowered<Vec<_>>>()?;
         let error = target
             .error_ty
@@ -1418,10 +1475,7 @@ impl FunctionLower<'_, '_> {
         abi_signature.params.push(AbiParam::new(types::I64));
         let mut params = Vec::with_capacity(signature.params.len());
         for (position, param) in signature.params.iter().enumerate() {
-            let rep = rep_of(
-                types_table,
-                MirType::semantic(param_value_type(types_table, param.ty)),
-            )?;
+            let rep = super::function_param_rep(types_table, param)?;
             // Unit parameters are erased from the ABI; their arguments are omitted too. The
             // full-length `params` list keeps `call_arguments` positions aligned with `args`.
             if let Some(cl) = rep.cl_type() {
@@ -1431,16 +1485,25 @@ impl FunctionLower<'_, '_> {
                     cl
                 };
                 abi_signature.params.push(AbiParam::new(cl));
+                if rep == Rep::ByteRef {
+                    abi_signature.params.push(AbiParam::new(types::I64));
+                }
             }
             params.push(rep);
         }
         let result = rep_of(types_table, MirType::semantic(signature.ret))?;
         let error = rep_of(types_table, MirType::semantic(err))?;
+        if error == Rep::ByteRef {
+            return Err(Decline::new("byte-list carrier error payload"));
+        }
         abi_signature.returns.push(AbiParam::new(types::I8));
         if super::wide_limbs::is_wide_rep(result) {
             abi_signature.params.push(AbiParam::new(self.state.pointer));
         } else if let Some(cl) = result.cl_type() {
             abi_signature.returns.push(AbiParam::new(cl));
+            if result == Rep::ByteRef {
+                abi_signature.returns.push(AbiParam::new(types::I64));
+            }
         }
         abi_signature.returns.push(AbiParam::new(types::I64));
         let (code, environment) = self.function_parts(object)?;
@@ -2156,6 +2219,8 @@ impl FunctionLower<'_, '_> {
         if resolved_frame != frame {
             return Err(Decline::new("sermo receive frame definition mismatch"));
         }
+        // A receive can resume a handler that allocates or collects tensors.
+        self.publish_tensors();
         let received = self
             .call_runtime(&abi::SERMO_RECEIVE, &[handle])?
             .ok_or_else(|| Decline::new("sermo receive payload"))?;
@@ -2417,12 +2482,6 @@ impl FunctionLower<'_, '_> {
                 function.is_generator,
             )
         };
-        if is_generator {
-            return Err(crate::lower::decline_not_yet!(
-                "ad_handler_generator",
-                "ad handler generator"
-            ));
-        }
         if params.len() > 1 || params.len() != usize::from(opener.is_some()) {
             return Err(Decline::new("ad handler opener shape"));
         }
@@ -2441,13 +2500,34 @@ impl FunctionLower<'_, '_> {
             .iter()
             .enumerate()
             .map(|(index, param)| {
-                rep_of(
+                super::direct_param_rep(
                     self.state.input.types,
+                    param.mode,
                     self.state.param_type(id, index, param.ty),
+                    self.state.opaque_maps_safe,
                 )
             })
             .collect::<Lowered<Vec<_>>>()?;
         let args: Vec<MirOperand> = opener.into_iter().cloned().collect();
+        if is_generator {
+            if params
+                .iter()
+                .any(|param| matches!(param.mode, MirParamMode::Ref | MirParamMode::MutRef))
+            {
+                return Err(crate::lower::decline_not_yet!(
+                    "ad_handler_generator_reference",
+                    "ad handler generator reference parameter"
+                ));
+            }
+            return self.start_ad_handler_producer(
+                id,
+                handle,
+                &args,
+                &param_reps,
+                return_ty,
+                error_ty,
+            );
+        }
         let by_address = self.address_flags(id);
         let reference = self.function_ref(id)?;
         let mut values = vec![self.abi.arena()];
@@ -2488,7 +2568,7 @@ impl FunctionLower<'_, '_> {
             self.builder.ins().jump(join, &[]);
             self.builder.switch_to_block(failed);
             let error = self.element_value(error_value, error_rep);
-            let message = self.element_bits_unpinned(error, error_rep);
+            let message = self.element_bits_unpinned(error, error_rep)?;
             self.call_runtime(&abi::SERMO_SET_HANDLER_ERROR, &[handle, message])?;
             self.builder.ins().jump(join, &[]);
             self.builder.switch_to_block(join);
@@ -2500,6 +2580,84 @@ impl FunctionLower<'_, '_> {
                 .ok_or_else(|| Decline::new("ad handler result"))?;
             self.store_ad_handler_reply(handle, return_ty, Some(value), result_rep)?;
         }
+        Ok(())
+    }
+
+    /// Attach a parked producer whose environment outlives this caller's frame.
+    fn start_ad_handler_producer(
+        &mut self,
+        id: MirFunctionId,
+        handle: Value,
+        args: &[MirOperand],
+        params: &[Rep],
+        return_ty: MirType,
+        error_ty: Option<MirType>,
+    ) -> Lowered<()> {
+        if !matches!(
+            resolve(self.state.input.types, return_ty.semantic_id()),
+            Type::Primitive(radix_types::Primitive::Int)
+        ) || params
+            .iter()
+            .any(|rep| !matches!(rep, Rep::Int | Rep::Unit))
+            || self.state.closure_environment(id).is_some()
+            || error_ty
+                .is_some_and(|ty| !matches!(rep_of(self.state.input.types, ty), Ok(Rep::Text)))
+        {
+            return Err(crate::lower::decline_not_yet!(
+                "ad_handler_generator_shape",
+                "ad handler generator shape"
+            ));
+        }
+        let words = u32::try_from(args.len() + 2)
+            .ok()
+            .and_then(|n| n.checked_mul(16))
+            .ok_or_else(|| Decline::new("ad handler generator environment size"))?;
+        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            words,
+            4,
+        ));
+        let env = self.builder.ins().stack_addr(self.state.pointer, slot, 0);
+        let flags = MemFlagsData::new();
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        for offset in (0..words).step_by(8) {
+            self.builder.ins().store(flags, zero, env, offset as i32);
+        }
+        self.builder.ins().store(flags, self.abi.arena(), env, 0);
+        let mut position = 0usize;
+        for (arg, want) in args.iter().zip(params.iter().copied()) {
+            if want == Rep::Unit {
+                continue;
+            }
+            let (value, have) = self.scalar(arg)?;
+            let value = self.coerce(value, have, want)?;
+            let offset = i32::try_from((position + 1) * 16)
+                .map_err(|_| Decline::new("ad handler generator environment offset"))?;
+            self.builder.ins().store(flags, value, env, offset);
+            position += 1;
+        }
+        let body = self.state.producer_body(id)?;
+        let reference = self
+            .state
+            .module
+            .declare_func_in_func(body, self.builder.func);
+        let body = self.builder.ins().func_addr(self.state.pointer, reference);
+        let size = self.builder.ins().iconst(types::I64, i64::from(words));
+        let error_offset = if error_ty.is_some() {
+            ((position + 1) * 16) as i64
+        } else {
+            -1
+        };
+        let error_offset = self.builder.ins().iconst(types::I64, error_offset);
+        let started = self
+            .call_runtime(
+                &abi::SERMO_SET_HANDLER_PRODUCER,
+                &[handle, body, env, size, error_offset],
+            )?
+            .ok_or_else(|| Decline::new("ad handler producer start result"))?;
+        self.builder
+            .ins()
+            .trapz(started, cranelift_codegen::ir::TrapCode::unwrap_user(1));
         Ok(())
     }
 
@@ -2525,7 +2683,7 @@ impl FunctionLower<'_, '_> {
             }
         };
         let bits = match value {
-            Some(value) => self.element_bits_unpinned(value, rep),
+            Some(value) => self.element_bits_unpinned(value, rep)?,
             None => self.builder.ins().iconst(types::I64, 0),
         };
         let tag = self.builder.ins().iconst(types::I32, tag);
@@ -2599,6 +2757,11 @@ impl FunctionLower<'_, '_> {
             // a backward companion's `nil()` residual then adds no value to the call.
             if param_reps.get(position) == Some(&Rep::Unit) {
                 self.scalar_pattern(arg)?;
+                continue;
+            }
+            if param_reps.get(position) == Some(&Rep::ByteRef) {
+                let (kind, handle) = self.byte_ref_operand(arg)?;
+                values.extend([kind, handle]);
                 continue;
             }
             let param_ty = callee.and_then(|id| {

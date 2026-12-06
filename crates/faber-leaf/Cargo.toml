@@ -13,6 +13,7 @@ rusqlite = { version = "0.32", features = ["bundled", "column_decltype", "hooks"
 httparse = "1.10.1"
 rustls = { version = "0.23.45", default-features = false, features = ["std", "ring", "tls12"] }
 rustls-pemfile = "2.2.0"
+rustls-native-certs = "0.8"
 tungstenite = { version = "0.26.2", default-features = false, features = ["handshake"] }
 webpki-roots = "1.0.9"
 
@@ -29,3 +30,7 @@ implicit_hasher = "allow"
 must_use_candidate = "allow"
 # Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
 too_many_lines = "allow"
+
+[dev-dependencies]
+rcgen = "0.13"
+tempfile = "3"

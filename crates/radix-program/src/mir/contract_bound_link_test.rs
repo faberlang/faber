@@ -150,3 +150,61 @@ main {
 fn package_mir_links_ordering_bound_call_on_type_parameter() {
     assert_links("contract-bound-ordering-sentinel", ORDERING_BOUND_CONTRACT);
 }
+
+/// The reference intersection-bound exemplar drives the whole package pipeline: its
+/// `T implements A ∩ B` template is specialized against the concrete class witness, both
+/// contract methods link, and the resulting program passes CLIF capability classification.
+/// No `Type::Intersection` survives in the specialized signature.
+#[test]
+fn package_mir_instantiates_intersection_bound_reference_case() {
+    let source = include_str!("../../../../corpus/reference/keyword/implet/multi-bound.fab");
+    let (_dir, entry) = write_bound_package("contract-bound-multi-bound-case", source);
+    let config = Config::default().with_target(radix_module::codegen::Target::MirClif);
+    with_lowered_package_mir(
+        &config,
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            let types = lowered.validated.validation().types.as_table();
+            let both = lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .find(|function| {
+                    function
+                        .name
+                        .is_some_and(|name| lowered.interner.resolve(name) == "both")
+                })
+                .expect("specialized `both` instance");
+            assert_eq!(both.params.len(), 1);
+            assert!(
+                matches!(types.get(both.params[0].ty.semantic_id()), Type::Struct(_)),
+                "the intersection-bound parameter must bind to the concrete class witness"
+            );
+            assert!(
+                !matches!(
+                    types.get(both.params[0].ty.semantic_id()),
+                    Type::Intersection(_)
+                ),
+                "no intersection may reach composition or capability"
+            );
+            let entry_id =
+                radix_mir::MirNames::new(lowered.validated.program(), types, &lowered.interner)
+                    .explicit_entry_function()
+                    .expect("entry")
+                    .id;
+            assert!(
+                radix_mir_clif::capability::classify_clif_reachable(
+                    &lowered.validated,
+                    Some(entry_id),
+                    &lowered.interner,
+                    None,
+                )
+                .is_capable(),
+                "the specialized intersection-bound case must classify as CLIF-capable"
+            );
+        },
+    )
+    .unwrap_or_else(|errors| panic!("intersection-bound package must lower: {errors:?}"));
+}

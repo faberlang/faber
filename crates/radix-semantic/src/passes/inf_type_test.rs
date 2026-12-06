@@ -172,3 +172,42 @@ functio pura(inf n) → inf {
         .count();
     assert!(rejected >= 2, "parameter and return sites: {rejected}");
 }
+
+#[test]
+fn a_tensor_family_element_cannot_be_never() {
+    for ty in [
+        "tensor<numquam, [2]>",
+        "vector<numquam, magnitudo 4>",
+        "matrix<numquam, [2, 2]>",
+        "sparsa<numquam, [2]>",
+        "tensor<Inane, [2]>",
+    ] {
+        expect_diagnostic(
+            &format!("typus Inane = numquam\nfunctio f({ty} t) → numerus {{ redde 0 }}\n"),
+            SemanticErrorKind::LoweringError,
+            DiagnosticId::TensorElementNever,
+        );
+    }
+}
+
+#[test]
+fn never_tensor_alias_is_refused_at_declaration() {
+    for ty in [
+        "tensor<numquam, [2]>",
+        "vector<numquam, magnitudo 4>",
+        "matrix<numquam, [2, 2]>",
+        "sparsa<numquam, [2]>",
+    ] {
+        expect_diagnostic(
+            &format!("typus Bad = {ty}\n"),
+            SemanticErrorKind::LoweringError,
+            DiagnosticId::TensorElementNever,
+        );
+    }
+}
+
+#[test]
+fn never_remains_valid_as_an_uninhabited_type_argument() {
+    assert_accepts_la("functio f(lista<numquam> xs) → lista<numquam> { redde xs }\n");
+    assert_accepts_la("functio f(promissum<numquam> p) → promissum<numquam> { redde p }\n");
+}

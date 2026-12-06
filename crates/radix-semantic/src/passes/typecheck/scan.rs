@@ -368,7 +368,7 @@ fn scan_key_domain(
     dimensions: Option<&[i64]>,
 ) -> Option<HirScanKeyDomain> {
     if let Some(value) =
-        super::integer_range::const_int_value_resolved(key, &checker.const_int_values)
+        super::integer_range::const_int_value_resolved(key, &checker.const_values.const_int_values)
     {
         return Some(HirScanKeyDomain::IntegerRange {
             min: value,
@@ -420,7 +420,7 @@ fn scan_key_interval(
     dimensions: Option<&[i64]>,
 ) -> Option<(i128, i128)> {
     if let Some(value) =
-        super::integer_range::const_int_value_resolved(key, &checker.const_int_values)
+        super::integer_range::const_int_value_resolved(key, &checker.const_values.const_int_values)
     {
         return Some((value, value));
     }

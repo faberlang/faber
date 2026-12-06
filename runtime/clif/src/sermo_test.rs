@@ -1453,3 +1453,120 @@ fn conversation_display_does_not_serve_the_route() {
             .is_none()
     );
 }
+
+#[test]
+fn sermo_generator_steps_in_order_and_close_cancels_without_draining() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static EFFECTS: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn body(env: *mut std::ffi::c_void) -> i64 {
+        let arena = unsafe { *(env as *const *const crate::Arena) };
+        // A running producer can open another conversation without deadlocking the table.
+        let route = b"nested";
+        assert!(
+            unsafe {
+                super::__faber_clif_v1_sermo_open_handler(arena, route.as_ptr(), route.len() as i64)
+            } > 0
+        );
+        for value in 0..3 {
+            EFFECTS.fetch_add(1, Ordering::SeqCst);
+            unsafe { crate::producer::__faber_clif_v1_producer_yield(arena, value) };
+        }
+        0
+    }
+    let arena = crate::test_arena_ptr();
+    let route = b"fixture:generator";
+    let make = || {
+        let handle = unsafe {
+            super::__faber_clif_v1_sermo_open_handler(arena, route.as_ptr(), route.len() as i64)
+        };
+        let env = [arena as u128, 0];
+        assert_eq!(
+            unsafe {
+                super::__faber_clif_v1_conversation_set_handler_producer(
+                    arena,
+                    handle,
+                    Some(body),
+                    env.as_ptr(),
+                    32,
+                    -1,
+                )
+            },
+            1
+        );
+        handle
+    };
+    EFFECTS.store(0, Ordering::SeqCst);
+    let complete = make();
+    assert_eq!(EFFECTS.load(Ordering::SeqCst), 0);
+    let list = super::__faber_clif_v1_sermo_materialize_ints(arena, complete, std::ptr::null_mut());
+    assert_eq!(
+        unsafe { (*list).items.as_slice() },
+        &[
+            (crate::TAG_INT, 0),
+            (crate::TAG_INT, 1),
+            (crate::TAG_INT, 2)
+        ]
+    );
+    assert_eq!(EFFECTS.load(Ordering::SeqCst), 3);
+    assert!(
+        slot(&mut CONVERSATIONS.lock().unwrap(), complete)
+            .unwrap()
+            .producer
+            .is_none()
+    );
+    assert_eq!(__faber_clif_v1_sermo_close(arena, complete), 1);
+    let again =
+        super::__faber_clif_v1_sermo_materialize_ints(arena, complete, std::ptr::null_mut());
+    assert_eq!(unsafe { (*again).items.as_slice() }, unsafe {
+        (*list).items.as_slice()
+    });
+    let unopened = make();
+    assert_eq!(__faber_clif_v1_sermo_close(arena, unopened), 1);
+    assert_eq!(EFFECTS.load(Ordering::SeqCst), 3);
+    let early = make();
+    let first = __faber_clif_v1_sermo_receive(arena, early);
+    assert_eq!(unsafe { (*first).bits }, 0);
+    assert_eq!(EFFECTS.load(Ordering::SeqCst), 4);
+    assert_eq!(__faber_clif_v1_sermo_close(arena, early), 1);
+    assert!(__faber_clif_v1_sermo_receive(arena, early).is_null());
+    assert_eq!(EFFECTS.load(Ordering::SeqCst), 4);
+}
+
+#[test]
+fn sermo_generator_terminal_error_is_reported_by_close() {
+    unsafe extern "C" fn body(env: *mut std::ffi::c_void) -> i64 {
+        let env = env as *mut u128;
+        let arena = unsafe { *env as *const crate::Arena };
+        let text = crate::text_new(arena, b"generator failed");
+        unsafe { *env.add(1) = text as u128 };
+        1
+    }
+    let arena = crate::test_arena_ptr();
+    let route = b"fixture:generator-error";
+    let handle = unsafe {
+        super::__faber_clif_v1_sermo_open_handler(arena, route.as_ptr(), route.len() as i64)
+    };
+    let env = [arena as u128, 0];
+    assert_eq!(
+        unsafe {
+            super::__faber_clif_v1_conversation_set_handler_producer(
+                arena,
+                handle,
+                Some(body),
+                env.as_ptr(),
+                32,
+                16,
+            )
+        },
+        1
+    );
+    assert!(__faber_clif_v1_sermo_receive(arena, handle).is_null());
+    assert_eq!(__faber_clif_v1_sermo_failed(arena, handle), 1);
+    assert_eq!(__faber_clif_v1_sermo_close(arena, handle), 1);
+    assert_eq!(__faber_clif_v1_sermo_close_failed(arena, handle), 1);
+    let message = __faber_clif_v1_sermo_close_error(arena, handle);
+    assert_eq!(
+        unsafe { crate::text_str(crate::text_bytes(message)) },
+        "generator failed"
+    );
+}

@@ -9,8 +9,9 @@ syntax = "reduce via sum exclusive 3 with exclusive 3 let i with j { return i + 
 related = ["reducta", "cum", "itera"]
 locale = "en"
 
-[build]
-target = "clif"
+# The Rust emitter does not lower lockstep reductions (E0734).
+[case.targets.rust]
+diagnostics = ["E0734"]
 
 +++ faber
 main {

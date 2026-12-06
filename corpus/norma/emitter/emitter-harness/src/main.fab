@@ -84,6 +84,10 @@ main {
     assert bad_digest.status ≡ 1 and bad_digest.stderr ≡ "(error (code section) (detail \"malformed IR section marker\"))\n"
     let emitter.Reply hir ← emitter.dispatch(["emit"], "+++ sexp hir\n(hir (schema 4))\n", "hir", "4", "", sample)
     assert hir.status ≡ 0 and hir.stdout ≡ "sample:hir\n"
+    let emitter.Reply hir_artifact ← emitter.dispatch(["emit"], "+++ sexp hir\n(artifact (header 145 42))\n", "hir", "145", "", sample)
+    assert hir_artifact.status ≡ 0 and hir_artifact.stdout ≡ "sample:artifact\n"
+    let emitter.Reply hir_artifact_bad ← emitter.dispatch(["emit"], "+++ sexp hir\n(artifact (header 99 42))\n", "hir", "145", "", must_not_run)
+    assert hir_artifact_bad.status ≡ 1 and hir_artifact_bad.stderr ≡ "(error (code schema) (detail \"unsupported schema 99\"))\n"
     let emitter.Reply extra_args ← emitter.dispatch(["emit", "extra"], good, "mir", "2", "", must_not_run)
     assert extra_args.status ≡ 1 and extra_args.stderr ≡ "(error (code command) (detail \"expected one command\"))\n"
     let string kir ← "+++ sexp kir\n(kir-programs (kir (object (\"schema\" (number 1)))))\n"

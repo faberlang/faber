@@ -951,7 +951,7 @@ mod lib_test;
 pub unsafe extern "C" fn __faber_clif_v1_call_enter(arena: *const Arena) {
     // SAFETY: caller supplies its live arena, used by one host thread.
     let depth = unsafe { &(*arena).call_depth };
-    if depth.get() >= 10_000 {
+    if depth.get() >= radix_runtime_contract::clif_shapes::CALL_DEPTH_LIMIT as usize {
         exit_trap(
             trap_text::CALL_DEPTH_LIMIT_EXCEEDED,
             radix_runtime_contract::trap::TrapKind::ProgramLogic,

@@ -796,12 +796,12 @@ impl HirTypeParam {
             },
             default: self.default.clone(),
             domain: self.domain.as_ref().map(|domain| match domain {
-                HirTypeParamDomain::Named { members, .. } => radix_types::PolicyDomain {
-                    members: members.clone(),
-                },
-                HirTypeParamDomain::Members(members) => radix_types::PolicyDomain {
-                    members: members.clone(),
-                },
+                HirTypeParamDomain::Named { members, .. } => {
+                    radix_types::PolicyDomain::named(members.clone())
+                }
+                HirTypeParamDomain::Members(members) => {
+                    radix_types::PolicyDomain::listed(members.clone())
+                }
             }),
         }
     }
@@ -2506,6 +2506,35 @@ pub enum HirExpressionKind {
         steps: Vec<HirFieldStep>,
     },
 
+    /// Concrete field map `mapa ex <source> sit <binder> { <body> }`.
+    ///
+    /// Typecheck unrolls the map over one source whose type is a structural
+    /// record or a nominal `genus` (class), producing one [`HirFieldStep`]
+    /// per immediate instance field. Static (`fixum`) fields are excluded.
+    /// The binder receives each field's value at that field's own concrete
+    /// type, and with no `→` conversion every field keeps its type, so the
+    /// map's result type is the source's type. `authored_body` is the source
+    /// body before unrolling; `steps` holds the checked per-field clones,
+    /// each marked pure. `conversion` preserves an authored `→ <type>` head
+    /// for re-emission; it is refused until field-map conversion lowering
+    /// lands.
+    MapFields {
+        /// Source expression whose record or genus fields are mapped.
+        source: Box<HirExpression>,
+        /// Element binder receiving each field's value at its own type.
+        binder: DefId,
+        /// Source spelling of the value binder.
+        binder_name: Symbol,
+        /// Authored `→ <type>` result conversion, when written.
+        #[serde(default)]
+        conversion: Option<TypeId>,
+        /// Authored body, before per-field unrolling.
+        authored_body: Box<HirBlock>,
+        /// One checked body clone per immediate instance field.
+        #[serde(default)]
+        steps: Vec<HirFieldStep>,
+    },
+
     /// Cartesian `itera ab` range-product walk over N >= 2 declared domains.
     ///
     /// N == 1 lowers through [`HirExpressionKind::For`] unchanged. The
@@ -2541,14 +2570,24 @@ pub enum HirExpressionKind {
         /// en `exclusive`/`inclusive`) instead of authored. Only the lowered
         /// forms carry `true`: an authored `0 ‥ n` keeps `false` so the
         /// two-bound and implied-zero origins stay distinguishable.
-        /// Implied-zero walks ascend only: negative bounds yield no iterations,
-        /// and a nonpositive authored step traps even for an empty range.
-        /// Explicit two-bound ranges remain bidirectional.
+        /// Every walk is ascending under the range ruling: an inverted
+        /// tail is empty, and a nonpositive authored step traps at entry
+        /// even for an empty walk.
         #[serde(default)]
         implied_start: bool,
 
         /// Whether `end` is included.
         kind: HirRangeKind,
+
+        /// Statically classified magnitude of the authored `step`. Semantic
+        /// lowering writes `Absent` for no authored step and `Unknown` for an
+        /// authored one; typecheck reclassifies an authored step with the
+        /// shared `const_int_value` evaluator. Direct walk consumers use it
+        /// to trap `RangeStep` at entry before constructing an interval
+        /// value: `KnownNonpositive` steps never build a value, `Unknown`
+        /// steps are tested for positivity in their own resolved type.
+        #[serde(default)]
+        step_fact: HirRangeStepFact,
     },
 
     /// Plain assignment (`place ← value`); it rebinds the target's name and
@@ -3405,9 +3444,13 @@ pub struct HirStoreSite {
 impl HirStoreSite {
     /// How a trap message names the inferring expression: its quoted source
     /// text, else its byte range; `None` when the slot was not inferred.
-    /// Shared so every backend words the note like the runner.
+    /// Declaration origins identify inferred bindings, but their first store
+    /// has no prior inference to report. Shared by every backend.
     #[must_use]
     pub fn inferred_origin(&self) -> Option<String> {
+        if self.kind == HirStoreKind::Declaration {
+            return None;
+        }
         let from = self.inferred_from?;
         Some(self.inferred_text.as_deref().map_or_else(
             || format!("the expression at bytes {}..{}", from.start, from.end),
@@ -3511,6 +3554,29 @@ pub enum HirRangeKind {
 
     /// End is included.
     Inclusive,
+}
+
+/// Statically classified magnitude of a range's authored step.
+///
+/// Set by semantic analysis: lowering initializes an authored step as
+/// `Unknown` (`Absent` when none is authored) and the typecheck dispatcher
+/// reclassifies it with the shared `const_int_value` evaluator. `step ≤ 0`
+/// traps `RangeStep` at range entry, so consumers use `KnownNonpositive` to
+/// trap without constructing a value and `Unknown` to test before any
+/// conversion or construction. `KnownPositive` skips only the sign test;
+/// the step is still evaluated once at entry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HirRangeStepFact {
+    /// No step was authored; the walk uses the unit stride.
+    Absent,
+    /// The authored step folded to a positive integer magnitude.
+    KnownPositive,
+    /// The authored step folded to zero or a negative integer.
+    KnownNonpositive,
+    /// The authored step's value is not statically known.
+    #[default]
+    Unknown,
 }
 
 /// Direction of an unbounded range endpoint (`∞` or `-∞`).

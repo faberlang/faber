@@ -2101,6 +2101,38 @@ fn concrete_intersection_fallback_rejects_an_unassignable_type() {
     assert!(bindings.is_empty());
 }
 
+/// An expected intersection carrying more than one parameter member is never
+/// inferred by the witness helper; the caller's assignability fallback must
+/// decide. An identical operand is accepted with no binding inserted, and an
+/// operand the fallback refuses leaves the bindings empty.
+#[test]
+fn multi_parameter_intersection_witness_still_takes_the_assignability_fallback() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
+    let first_param = types.intern(Type::Param(Symbol(303)));
+    let second_param = types.intern(Type::Param(Symbol(304)));
+    let expected = types.intern(Type::Intersection(vec![first_param, second_param]));
+    let mut bindings = MirGenericBindings::default();
+
+    assert!(bind_generic_type_witness(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(expected),
+        &mut bindings,
+    ));
+    assert!(bindings.is_empty());
+
+    let refused = types.intern(Type::Intersection(vec![text, number]));
+    assert!(!bind_generic_type_witness(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(refused),
+        &mut bindings,
+    ));
+    assert!(bindings.is_empty());
+}
+
 /// `T ∩ Nomen` against a reordered intersection operand binds the parameter to the
 /// one leftover member, whichever side carries the parameter (the corpus cluster
 /// `inferred-generic-intersection-*`). Concrete members consume by identity, so
@@ -2228,4 +2260,63 @@ fn intersection_witness_refuses_invalid_member_sets() {
         ));
         assert!(bindings.is_empty());
     }
+}
+
+#[test]
+fn instantiate_union_absorbs_bottom() {
+    let mut types = TypeTable::new();
+    let param = types.intern(Type::Param(Symbol(81)));
+    let int = types.primitive(Primitive::Int);
+    let never = types.primitive(Primitive::Never);
+    let alias = types.intern(Type::Alias(DefId(810), never));
+    let union = types.intern(Type::Union(vec![param, int]));
+    let optional = types.option(param);
+    let mut bindings = MirGenericBindings::default();
+    bindings.insert(Symbol(81), MirType::semantic(alias));
+    let resolve = |id| {
+        instantiate_existing_generic_type(&types, MirType::semantic(id), &bindings, Span::default())
+            .unwrap()
+            .semantic_id()
+    };
+    assert_eq!(resolve(union), int);
+    assert_eq!(resolve(optional), types.primitive(Primitive::None));
+}
+
+#[test]
+fn promise_with_empty_error_instantiates_to_infallible_promise() {
+    let mut types = TypeTable::new();
+    let success = types.primitive(Primitive::Int);
+    let never = types.primitive(Primitive::Never);
+    let alternate = types.intern(Type::Param(Symbol(51)));
+    let generic = types.promissum_failable(success, alternate);
+    let expected = types.promissum(success);
+    let mut bindings = MirGenericBindings::default();
+    bindings.insert(Symbol(51), MirType::semantic(never));
+    let actual = instantiate_existing_generic_type(
+        &types,
+        MirType::semantic(generic),
+        &bindings,
+        Span::default(),
+    )
+    .expect("infallible promise metadata exists");
+    assert_eq!(actual.semantic_id(), expected);
+
+    // The mutable specialization path must create the canonical shape even if
+    // no infallible promise was interned before specialization.
+    let mut fresh = TypeTable::new();
+    let success = fresh.primitive(Primitive::Never);
+    let never = fresh.primitive(Primitive::Never);
+    let alternate = fresh.intern(Type::Param(Symbol(51)));
+    let generic = fresh.promissum_failable(success, alternate);
+    let mut bindings = MirGenericBindings::default();
+    bindings.insert(Symbol(51), MirType::semantic(never));
+    let actual = instantiate_generic_type_with_shapes(
+        &mut fresh,
+        MirType::semantic(generic),
+        &bindings,
+        &MirShapeBindings::default(),
+        Span::default(),
+    )
+    .expect("mutable specialization succeeds");
+    assert!(matches!(fresh.get(actual.semantic_id()), Type::Promise(inner) if *inner == never));
 }

@@ -68,6 +68,8 @@ pub mod pascal;
 #[cfg(feature = "hir-python")]
 /// Python source-emitter facade and compiler integration tests.
 pub mod python;
+/// Optional Python helpers for assembling separately emitted modules.
+pub mod python_support;
 #[cfg(feature = "hir-rust")]
 /// Rust source-emitter facade and adapters for semantic facts and resolver metadata.
 pub mod rust;
@@ -607,6 +609,7 @@ pub fn generate_from_analyzed_with_host(
         | Target::MirAmd
         | Target::MirMetal
         | Target::MirWgsl
+        | Target::AirStableHlo
         | Target::MirSexp
         | Target::MirEvm
         | Target::MirBasic
@@ -672,8 +675,10 @@ fn generate_rust_from_analyzed(
     r#gen.set_tensor_edge_policy_callback_identities(callback_identities.iter().cloned());
     r#gen.set_gpu_builtins(&gpu_builtins);
     r#gen.set_function_facts(&function_facts);
+    r#gen.set_returned_borrow_origins(&rust::rust_returned_borrow_origins(analysis.provenance()));
     r#gen.set_used_import_defs(&used_imports);
     r#gen.set_imported_namespace_info(namespace_info);
+    r#gen.set_console_sinks(rust_console_sinks(analysis, hir));
     if let Some(count) = host_worker_count {
         r#gen.set_host_worker_count(count);
     }
@@ -1157,6 +1162,77 @@ fn ts_gpu_builtins(
         .collect()
 }
 
+/// Register cross-file `DefIds` from sibling module imports into the Swift codegen.
+///
+/// A package unit's HIR references types and value variants declared by a
+/// sibling module. The Swift name catalog collects only local HIR
+/// declarations, so those `DefIds` have no row, and the provider's nominals
+/// live inside its package namespace enum rather than at the fold's file
+/// scope. Mirroring the Go and TypeScript adapters, register each exported
+/// nominal's canonical spelling and route it through the provider namespace;
+/// register each imported enum variant with its parent and payload labels.
+///
+/// The interface's member is the consumer-locale surface spelling; the
+/// exporting unit declares the canonical spelling, so every registration maps
+/// through `Resolver::imported_export_canonical_name`. Library items keep
+/// their library-registry spelling: the bindingless walk skips them so a file
+/// interface cannot shadow `libraries`.
+#[cfg(feature = "hir-swift")]
+fn register_swift_cross_file_defids(
+    r#gen: &mut swift::SwiftCodegen<'_>,
+    hir: &HirModule,
+    analysis: &dyn CodegenAnalysis,
+    alias_namespaces: &std::collections::HashMap<String, String>,
+) {
+    let resolver = analysis.resolver();
+    let libraries = analysis.libraries();
+    let interner = analysis.interner();
+    for item in &hir.items {
+        let crate::hir::HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        for import_item in &import.items {
+            let binding = import_item.alias.unwrap_or(import_item.name);
+            if !resolver.namespace_has_file_interface(binding) {
+                continue;
+            }
+            let Some(namespace) = alias_namespaces.get(interner.resolve(binding)) else {
+                continue;
+            };
+            for export in resolver.imported_file_type_exports(binding) {
+                let canonical = resolver.imported_export_canonical_name(binding, export.member);
+                r#gen.register_external_def(export.def_id, canonical);
+                r#gen.register_external_namespace(export.def_id, namespace);
+            }
+        }
+    }
+    for namespace in resolver.file_interface_namespaces() {
+        for export in resolver.imported_file_type_exports(namespace) {
+            if libraries.items.contains_key(&export.def_id) {
+                continue;
+            }
+            let canonical = resolver.imported_export_canonical_name(namespace, export.member);
+            r#gen.register_external_def(export.def_id, canonical);
+        }
+    }
+    for (enum_def, _, variants) in resolver.imported_file_enums() {
+        let commune: Vec<_> = resolver
+            .commune_fields(enum_def)
+            .iter()
+            .map(|field| field.name)
+            .collect();
+        for variant in variants {
+            let fields = commune
+                .iter()
+                .copied()
+                .chain(variant.fields.iter().map(|field| field.name))
+                .collect();
+            r#gen.register_external_def(variant.def_id, variant.name);
+            r#gen.register_external_variant(variant.def_id, enum_def, fields);
+        }
+    }
+}
+
 /// Register cross-file `DefIds` from sibling module imports into the Go codegen.
 ///
 /// When a package file imports another local file, the type checker assigns
@@ -1495,6 +1571,8 @@ fn generate_go_from_analyzed(
     r#gen.set_library_registry(analysis.libraries());
     r#gen.set_imported_constants(go_imported_constants(analysis, hir));
     r#gen.set_console_sinks(go_console_sinks(analysis, hir));
+    r#gen.set_console_writes(go_console_writes(analysis, hir));
+    r#gen.set_time_sleeps(go_time_sleeps(analysis, hir));
     r#gen.set_imported_selective_bindings(go_selective_import_bindings(analysis, hir));
     r#gen.set_imported_generators(go_imported_generators(analysis, hir));
     if hir.entry.is_some() {
@@ -1661,6 +1739,157 @@ fn go_imported_constants(
     reads.found
 }
 
+// The two Norma timer wrappers both materialize the same leaf route. Only
+// resolved library members with their expected signature get this lowering.
+#[cfg(feature = "hir-go")]
+fn go_time_sleeps(
+    analysis: &dyn CodegenAnalysis,
+    hir: &HirModule,
+) -> handroll::FxHashSet<(crate::hir::DefId, crate::lexer::Symbol)> {
+    use crate::hir::{HirExpressionKind, HirItemKind, visit::HirVisitor};
+    use radix_types::{Primitive, Type};
+    struct Reads<'a> {
+        analysis: &'a dyn CodegenAnalysis,
+        hir: &'a HirModule,
+        found: handroll::FxHashSet<(crate::hir::DefId, crate::lexer::Symbol)>,
+    }
+    impl Reads<'_> {
+        fn note(&mut self, receiver: &crate::hir::HirExpression, member: crate::lexer::Symbol) {
+            let HirExpressionKind::Path(module) = receiver.kind else {
+                return;
+            };
+            let resolver = self.analysis.resolver();
+            let Some(namespace) = resolver.get_symbol(module) else {
+                return;
+            };
+            if namespace.kind != crate::semantic::SymbolKind::Module {
+                return;
+            }
+            let Some(path) = self.hir.items.iter().find_map(|item| {
+                let HirItemKind::Import(import) = &item.kind else {
+                    return None;
+                };
+                (!import.selective && import.items.iter().any(|entry| entry.def_id == module)).then_some(import.path)
+            }) else {
+                return;
+            };
+            let path = self.analysis.interner().resolve(path);
+            let identity = resolver.namespace_file_identity(namespace.name);
+            if !matches!(path, "norma:time" | "norma/time")
+                || !matches!(identity,
+                Some(id) if id.module_path.as_slice() == ["time"] &&
+                    (id.provider == "norma" || id.package.as_deref() == Some("norma")))
+            {
+                return;
+            }
+            let canonical = resolver.imported_export_canonical_name(namespace.name, member);
+            let name = self.analysis.interner().resolve(canonical);
+            if !matches!(name, "sleep" | "sleep_async") {
+                return;
+            }
+            let Some(sig) = resolver.namespace_file_function_canonical(namespace.name, member) else {
+                return;
+            };
+            if sig.type_params.is_empty()
+                && !sig.is_generator
+                && sig.err.is_none()
+                && sig.is_async == (name == "sleep_async")
+                && match self.analysis.types().get(sig.ret) {
+                    Type::Primitive(Primitive::Void) => !sig.is_async,
+                    Type::Promise(inner) => {
+                        sig.is_async && matches!(self.analysis.types().get(*inner), Type::Primitive(Primitive::Void))
+                    }
+                    _ => false,
+                }
+                && matches!(sig.params.as_slice(), [param] if matches!(self.analysis.types().get(param.ty), Type::Primitive(Primitive::Int)))
+            {
+                self.found.insert((module, member));
+            }
+        }
+    }
+    impl HirVisitor for Reads<'_> {
+        fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Field(receiver, member) => self.note(receiver, *member),
+                HirExpressionKind::MethodCall(receiver, member, ..) => self.note(receiver, *member),
+                _ => {}
+            }
+            crate::hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut reads = Reads { analysis, hir, found: handroll::FxHashSet::default() };
+    crate::hir::visit::walk_program(&mut reads, hir);
+    reads.found
+}
+
+/// Resolve console writes by library identity and signature, not their spelling alone.
+#[cfg(feature = "hir-go")]
+fn go_console_writes(
+    analysis: &dyn CodegenAnalysis,
+    hir: &HirModule,
+) -> handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), go::StdioWriteShim> {
+    use crate::hir::{HirExpressionKind, HirItemKind, visit::HirVisitor};
+    struct Reads<'a> {
+        analysis: &'a dyn CodegenAnalysis,
+        hir: &'a HirModule,
+        found: handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), go::StdioWriteShim>,
+    }
+    impl Reads<'_> {
+        fn note(&mut self, receiver: &crate::hir::HirExpression, member: crate::lexer::Symbol) {
+            let HirExpressionKind::Path(module) = receiver.kind else {
+                return;
+            };
+            let resolver = self.analysis.resolver();
+            let Some(namespace) = resolver.get_symbol(module) else {
+                return;
+            };
+            if namespace.kind != crate::semantic::SymbolKind::Module {
+                return;
+            }
+            let Some(path) = self.hir.items.iter().find_map(|item| {
+                let HirItemKind::Import(import) = &item.kind else {
+                    return None;
+                };
+                (!import.selective && import.items.iter().any(|entry| entry.def_id == module)).then_some(import.path)
+            }) else {
+                return;
+            };
+            if !is_console_module(
+                self.analysis.interner().resolve(path),
+                resolver.namespace_file_identity(namespace.name),
+            ) {
+                return;
+            }
+            let canonical = resolver.imported_export_canonical_name(namespace.name, member);
+            let shim = match self.analysis.interner().resolve(canonical) {
+                "print" | "write_line" => go::StdioWriteShim::Line,
+                "write_partial" => go::StdioWriteShim::Partial,
+                "write_bytes" => go::StdioWriteShim::Bytes,
+                _ => return,
+            };
+            if resolver
+                .namespace_file_function_canonical(namespace.name, member)
+                .is_some_and(|sig| stdio_write_sig_matches(self.analysis.types(), sig, shim))
+            {
+                self.found.insert((module, member), shim);
+            }
+        }
+    }
+    impl HirVisitor for Reads<'_> {
+        fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Field(receiver, member) => self.note(receiver, *member),
+                HirExpressionKind::MethodCall(receiver, member, ..) => self.note(receiver, *member),
+                _ => {}
+            }
+            crate::hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut reads = Reads { analysis, hir, found: handroll::FxHashMap::default() };
+    crate::hir::visit::walk_program(&mut reads, hir);
+    reads.found
+}
+
 /// `norma:console` sink constants this unit writes through by module path.
 ///
 /// A whole-module `norma:console` import has no Go namespace binding for its
@@ -1678,6 +1907,88 @@ fn go_console_sinks(
     use crate::hir::HirItemKind;
     use crate::hir::visit::HirVisitor;
     use go::ConsoleSink;
+
+    /// The source import specifier that introduced `module` as a namespace.
+    fn import_path_for_module(hir: &HirModule, module: crate::hir::DefId) -> Option<crate::lexer::Symbol> {
+        hir.items.iter().find_map(|item| {
+            let HirItemKind::Import(import) = &item.kind else {
+                return None;
+            };
+            import
+                .items
+                .iter()
+                .any(|entry| entry.def_id == module)
+                .then_some(import.path)
+        })
+    }
+
+    /// Record console sink constants reached as a `SinkInto` receiver.
+    struct Reads<'u> {
+        analysis: &'u dyn CodegenAnalysis,
+        hir: &'u HirModule,
+        found: handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), ConsoleSink>,
+    }
+    impl HirVisitor for Reads<'_> {
+        fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+            if let HirExpressionKind::SinkInto { sink, .. } = &expr.kind
+                && let HirExpressionKind::Field(object, member) = &sink.kind
+                && let HirExpressionKind::Path(module) = &object.kind
+                && let Some(namespace) = self.analysis.resolver().get_symbol(*module)
+                && namespace.kind == crate::semantic::SymbolKind::Module
+                && let Some(import_path) = import_path_for_module(self.hir, *module)
+                && is_console_module(
+                    self.analysis.interner().resolve(import_path),
+                    self.analysis
+                        .resolver()
+                        .namespace_file_identity(namespace.name),
+                )
+                && self
+                    .analysis
+                    .resolver()
+                    .namespace_file_const(namespace.name, *member)
+                    .is_some()
+            {
+                // The member may be projected under a locale surface spelling;
+                // the sink identity is the canonical export name.
+                let canonical = self
+                    .analysis
+                    .resolver()
+                    .imported_export_canonical_name(namespace.name, *member);
+                let kind = match self.analysis.interner().resolve(canonical) {
+                    "out" => Some(ConsoleSink::Out),
+                    "err" => Some(ConsoleSink::Err),
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    self.found.insert((*module, *member), kind);
+                }
+            }
+            crate::hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut reads = Reads { analysis, hir, found: handroll::FxHashMap::default() };
+    crate::hir::visit::walk_program(&mut reads, hir);
+    reads.found
+}
+
+/// `norma:console` sink constants this unit writes through by module path.
+///
+/// A whole-module `norma:console` import emits no value for its constants
+/// (the namespace member spelling `crate::console::<member>` resolves only
+/// for the module's types and functions), so `console.out ⇇ item` would fail
+/// rustc with E0425 on an unresolved value. The dispatch seam records the
+/// sink identity keyed by the import binding def and the member, and the
+/// leaf lowers the write to the raw stdout/stderr write the console body
+/// makes. Mirrors the Go seam's walk exactly.
+#[cfg(feature = "hir-rust")]
+pub fn rust_console_sinks(
+    analysis: &dyn CodegenAnalysis,
+    hir: &HirModule,
+) -> handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), rust::ConsoleSink> {
+    use crate::hir::HirExpressionKind;
+    use crate::hir::HirItemKind;
+    use crate::hir::visit::HirVisitor;
+    use rust::ConsoleSink;
 
     /// The source import specifier that introduced `module` as a namespace.
     fn import_path_for_module(hir: &HirModule, module: crate::hir::DefId) -> Option<crate::lexer::Symbol> {
@@ -1854,7 +2165,7 @@ fn go_selective_import_bindings(
 /// local sibling module never matches: its path is relative (`./…`), and a
 /// project named `norma` still imports its own `console.fab` by a relative
 /// path, never by the library spelling.
-#[cfg(feature = "hir-go")]
+#[cfg(any(feature = "hir-go", feature = "hir-rust"))]
 fn is_console_module(import_path: &str, identity: Option<&crate::file_interface::InterfaceLibraryIdentity>) -> bool {
     let Some((provider, module)) = import_path.split_once([':', '/']) else {
         return false;
@@ -2012,6 +2323,7 @@ pub fn generate_swift_package_member_from_analyzed(
 
     let routes = swift_alias_routes(hir, analysis.interner(), alias_namespaces);
     generator.set_alias_namespaces(&routes);
+    register_swift_cross_file_defids(&mut generator, hir, analysis, alias_namespaces);
 
     let (needs, helpers) = package_member_seed(helper_seed);
     generator.set_runtime_helper_seed(&needs, helpers);
@@ -2076,6 +2388,7 @@ pub fn generate_swift_package_entry_from_analyzed(
     generator.set_output_mode(swift::OutputMode::Application, None);
     generator.set_package_imports_elided(true);
     generator.set_alias_namespaces(&swift_alias_routes(hir, analysis.interner(), alias_namespaces));
+    register_swift_cross_file_defids(&mut generator, hir, analysis, alias_namespaces);
     let (needs, helpers) = package_member_seed(helper_seed);
     generator.set_runtime_helper_seed(&needs, helpers);
     let output = generator.generate(hir, analysis.types(), analysis.interner())?;
@@ -2635,6 +2948,7 @@ fn emit_provider_module_code(
     let provider_hir = provider
         .hir()
         .without_unavailable_declarations(provider.interner());
+    let returned_borrow_origins = rust::rust_returned_borrow_origins(provider.provenance());
     let module_out = radix_hir_rust::generate_with_library_registry_test_selection_and_imports(
         radix_hir_rust::ModuleGenerationRequest {
             hir: &provider_hir,
@@ -2644,6 +2958,7 @@ fn emit_provider_module_code(
             test_selection: None,
             host_worker_count,
             function_facts: None,
+            returned_borrow_origins: Some(&returned_borrow_origins),
             shape_obligations: Some(&shape_obligations),
             tensor_edge_policies: Some(provider.tensor_edge_policies()),
             tensor_edge_policy_provider_impls_to_emit: Some(&provider_emit_rows),
@@ -2657,6 +2972,7 @@ fn emit_provider_module_code(
             field_name_policy: radix_hir_rust::RustFieldNamePolicy::default(),
             static_route_table: None,
             display_tokens: None,
+            console_sinks: rust_console_sinks(provider, provider.hir()),
         },
     )?;
     // The provider's emitted signatures (not its Faber declarations)

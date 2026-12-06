@@ -69,6 +69,7 @@ wait-timeout = "0.2"
 tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
+radix-program = { path = "../radix-program", default-features = false, features = [] }
 naga = { version = "30.0.2", features = ["wgsl-in"] }
 tempfile = "3"
 # Build-time `praefixum` evaluation runs the lowered MIR on the Cranelift JIT in this process,
@@ -85,10 +86,11 @@ metal = "0.33"
 
 [features]
 default = ["full-targets"]
-full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "interpreter"]
+full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "air-stablehlo", "mir-clif", "interpreter"]
 hir-faber = ["dep:radix-hir-faber", "radix-target/hir-faber"]
 hir-fhir = ["mir-core", "dep:radix-hir-fhir", "radix-target/hir-fhir", "radix-semantic/hir-fhir"]
 mir-fmir = ["mir-core"]
+air-stablehlo = ["radix-target/air-stablehlo"]
 llvm-tools = []
 mir-clif = ["mir-core", "dep:radix-mir-clif", "radix-target/mir-clif"]
 kir-lower = ["dep:radix-kir-lower"]

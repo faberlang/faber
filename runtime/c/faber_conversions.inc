@@ -32,8 +32,8 @@ static inline const char *faber_conv_reason(int kind, int why) {
     case FABER_CONV_TEXT_BOOL:
         return "text to bool conversion failed";
     case FABER_CONV_ASCII_PACK:
-        return why == FABER_CONV_NEGATIVE ? "ascii_pack_negative_source"
-                                          : "ascii_pack_width_overflow";
+        return why == FABER_CONV_NEGATIVE ? "ascii packing cannot use a negative source"
+                                          : "ascii packing exceeds the available width";
     case FABER_CONV_BYTES_TEXT:
         return "list<b8> to text conversion failed";
     case FABER_CONV_BYTES_ASCII:

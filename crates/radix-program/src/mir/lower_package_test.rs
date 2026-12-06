@@ -286,6 +286,7 @@ fn transplant_refuses_range_initializers_whole() {
                 start: Box::new(zero.clone()),
                 end: Box::new(end.clone()),
                 step: None,
+                step_fact: radix_module::hir::HirRangeStepFact::Absent,
                 kind: radix_module::hir::HirRangeKind::Exclusive,
                 implied_start,
             },

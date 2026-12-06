@@ -250,7 +250,7 @@ impl TypeChecker<'_> {
     /// Returns false for IDs absent from both alias tracking and module symbols;
     /// no lexical binding or spelling comparison is performed.
     pub fn is_namespace_binding(&self, def_id: DefId) -> bool {
-        self.namespace_aliases.contains(&def_id)
+        self.imports.namespace_aliases.contains(&def_id)
             || self
                 .resolver
                 .get_symbol(def_id)
@@ -658,13 +658,13 @@ impl TypeChecker<'_> {
     /// visibility/availability checks or generic substitution occur here.
     pub fn lookup_method_signature(&self, receiver_ty: TypeId, name: Symbol) -> Option<FuncSig> {
         if let Some(struct_def) = self.struct_def_from_type(receiver_ty)
-            && let Some(info) = self.structs.get(&struct_def)
+            && let Some(info) = self.nominals.structs.get(&struct_def)
             && let Some(sig) = info.methods.get(&name)
         {
             return Some(sig.clone());
         }
         if let Some(interface_def) = self.interface_def_from_type(receiver_ty)
-            && let Some(methods) = self.interfaces.get(&interface_def)
+            && let Some(methods) = self.contracts.interfaces.get(&interface_def)
             && let Some(method) = methods.get(&name)
         {
             return Some(method.sig.clone());
@@ -684,7 +684,13 @@ impl TypeChecker<'_> {
     /// types; visibility and callability remain the caller's responsibility.
     pub fn lookup_field_type(&mut self, receiver_ty: TypeId, name: Symbol) -> Option<TypeId> {
         let struct_def = self.struct_def_from_type(receiver_ty)?;
-        let field = self.structs.get(&struct_def)?.fields.get(&name).copied()?;
+        let field = self
+            .nominals
+            .structs
+            .get(&struct_def)?
+            .fields
+            .get(&name)
+            .copied()?;
         Some(self.applied_field_type(receiver_ty, struct_def, field.ty))
     }
 
@@ -721,6 +727,7 @@ impl TypeChecker<'_> {
                 }
                 Type::Enum(enum_def) => {
                     let mut variants: Vec<DefId> = self
+                        .variants
                         .variant_parent
                         .iter()
                         .filter_map(|(variant, parent)| (*parent == enum_def).then_some(*variant))
@@ -750,7 +757,7 @@ impl TypeChecker<'_> {
         name: Symbol,
     ) -> Option<&InterfaceMethodInfo> {
         let interface_def = self.interface_def_from_type(receiver_ty)?;
-        self.interfaces.get(&interface_def)?.get(&name)
+        self.contracts.interfaces.get(&interface_def)?.get(&name)
     }
 
     /// Borrow the first unavailability row applying to the current target.

@@ -178,3 +178,39 @@ fn roundtrip_executor_judges_the_case_by_its_target_pin() {
     assert_eq!(status, "fail");
     assert_eq!(refusal, None);
 }
+
+#[test]
+fn rust_named_refusals_have_enforced_target_diagnostic_pins() {
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
+    let rust = load_suite(&suite, "rust").unwrap_or_else(|error| panic!("{error}"));
+    let clif = load_suite(&suite, "clif-jit").unwrap_or_else(|error| panic!("{error}"));
+    for id in [
+        "keyword/discerne/family-ratio.fab",
+        "keyword/discerne/family-record-struct.fab",
+        "keyword/discerne/family-tensor.fab",
+        "keyword/itera/campi-generic.fab",
+        "keyword/itera/campi-genus.fab",
+        "keyword/itera/campi-match.fab",
+        "keyword/itera/campi-record.fab",
+        "method/tensor/hypot-elementwise.fab",
+    ] {
+        let case = rust.cases.iter().find(|case| case.id == id).expect(id);
+        assert_eq!(case.target.reject_tokens, ["E1765"], "{id}");
+        assert_eq!(
+            super::judge_compile_failure(case, "E1765 issue=rust_example_not_yet"),
+            (
+                "refused",
+                Some("E1765".to_owned()),
+                Some(RefusalClass::Designed)
+            ),
+            "{id}"
+        );
+        assert_eq!(
+            super::judge_compile_failure(case, "E9999 issue=rust_example_not_yet").0,
+            "fail",
+            "{id}: a different named refusal must not bypass the pin"
+        );
+        let other = clif.cases.iter().find(|case| case.id == id).expect(id);
+        assert!(other.target.reject_tokens.is_empty(), "{id}");
+    }
+}

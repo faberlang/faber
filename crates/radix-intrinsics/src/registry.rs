@@ -72,6 +72,7 @@ intrinsic_ids! {
     At => "apud",
     Argmax => "argmaxima",
     Argmin => "argminima",
+    Argsort => "argsort",
     Ascii => "ascii",
     Asin => "asin",
     Asinh => "asinh",
@@ -198,6 +199,7 @@ intrinsic_ids! {
     Power => "power",
     Take => "prima",
     First => "primus",
+    TopK => "topk",
     Start => "principium",
     Any => "quilibet",
     Rank => "rank",
@@ -408,6 +410,11 @@ pub enum IntrinsicReturnKind {
     /// For tensor/sparse `magnitudines`, the checker instead produces numeric extents and
     /// bounds the list by rank when rank is statically known.
     ArrayInner,
+    /// A list of bare `numerus` indices, as for a stable argsort permutation.
+    ArrayInt,
+    /// The `iuncta<lista<T>, lista<numerus>>` pair carrying a stable top-k selection's
+    /// values and source indices.
+    TopKPair,
     /// A list of map keys; iteration order is not specified by this result recipe.
     ArrayKey,
     /// A list of map values; iteration order is not specified by this result recipe.
@@ -987,6 +994,13 @@ const LIST_BISECT_DIRECTION_GENERIC: &[CatalogGenericParam] = &[CatalogGenericPa
     LIST_BISECT_DIRECTION_WORDS[0],
     LIST_BISECT_DIRECTION_WORDS,
 )];
+/// Top-k defaults to descending; argsort defaults to ascending. Both share the
+/// sort direction vocabulary.
+const LIST_TOPK_DIRECTION_GENERIC: &[CatalogGenericParam] = &[CatalogGenericParam::via_words(
+    "direction",
+    LIST_SORT_DIRECTION_WORDS[1],
+    LIST_SORT_DIRECTION_WORDS,
+)];
 
 /// The cached decode form shares the uncached recipe except for its two runtime
 /// position arguments. Its dedicated checker refuses it until cache execution lands.
@@ -1025,6 +1039,19 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Atomic, "load", 0, &[], Inner, atomic Load),
     intrinsic!(Atomic, "store", 1, &[IntrinsicParamKind::AtomicElement], Void, atomic Store),
     // lista
+    // A stable argsort permutation; the optional direction defaults to ascending.
+    MethodIntrinsic {
+        generic: LIST_SORT_DIRECTION_GENERIC,
+        valid_via_words: LIST_SORT_DIRECTION_WORDS,
+        ..intrinsic!(List, "argsort", 0, &[], ArrayInt, collection Argsort)
+    },
+    // Stable top-k selection; the optional direction defaults to descending, and
+    // the dynamic count is checked at run time.
+    MethodIntrinsic {
+        generic: LIST_TOPK_DIRECTION_GENERIC,
+        valid_via_words: LIST_SORT_DIRECTION_WORDS,
+        ..intrinsic!(List, "topk", 1, &[IntrinsicParamKind::IntIndex], TopKPair, collection TopK)
+    },
     intrinsic!(List, "accipe", 1, &[IntrinsicParamKind::IntIndex], OptionInner, collection Index),
     intrinsic!(List, "addita", 1, &[IntrinsicParamKind::Inner], ArrayInner, collection AppendImmutable),
     intrinsic!(List, "appende", 1, &[IntrinsicParamKind::Inner], Void, collection Append),

@@ -96,6 +96,7 @@ fn import_callable_return_shape(
     mut err: Option<TypeId>,
     types: &mut TypeTable,
 ) -> (TypeId, Option<TypeId>) {
+    err = types.inhabited_error_channel(err);
     let shape = if matches!(types.get(ret), Type::AsyncCursor(_, _)) {
         ReturnWrapper::AsyncCursor
     } else if matches!(
@@ -189,6 +190,11 @@ pub(super) fn import_interface_callable_inner(
                             .iter()
                             .map(|member| interner.intern(member))
                             .collect(),
+                        kind: if param.domain_named {
+                            radix_types::PolicyDomainKind::Named
+                        } else {
+                            radix_types::PolicyDomainKind::Listed
+                        },
                     }),
                 })
             })
@@ -318,6 +324,13 @@ pub fn snapshot_interface_generic_params_with_identity(
                         .map(|member| interner.resolve(*member).to_owned())
                         .collect()
                 }),
+                domain_named: matches!(
+                    param.domain,
+                    Some(radix_types::PolicyDomain {
+                        kind: radix_types::PolicyDomainKind::Named,
+                        ..
+                    })
+                ),
             })
         })
         .collect()
@@ -417,6 +430,13 @@ pub(super) fn snapshot_interface_callable_inner(
                             })
                             .collect()
                     }),
+                    domain_named: matches!(
+                        param.domain,
+                        Some(radix_types::PolicyDomain {
+                            kind: radix_types::PolicyDomainKind::Named,
+                            ..
+                        })
+                    ),
                 })
             })
             .collect::<FileInterfaceResult<Vec<_>>>()?,

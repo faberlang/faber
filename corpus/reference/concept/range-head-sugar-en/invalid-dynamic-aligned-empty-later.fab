@@ -1,0 +1,29 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "A later empty implied range cannot match a singleton."
+syntax = "for inclusive <end> with exclusive <end> let <i> with <j> { ... }"
+related = ["for", "exclusive", "inclusive"]
+
+[build]
+target = "clif"
+
+[case.expect]
+exit = 70
+stderr_contains = "iteration sources must have equal length"
+
++++ faber
+fn bound(int n) → int { return n }
+
+main {
+    for inclusive bound(0) with exclusive bound(-1) let i with j {
+        print "unreachable", i, j
+    }
+}
+
++++ text stdout

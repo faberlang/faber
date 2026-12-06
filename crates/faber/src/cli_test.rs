@@ -341,7 +341,7 @@ fn cli_parses_emit_wgsl_text_target() {
     let Some(crate::cli::Command::Emit(args)) = cli.command else {
         panic!("expected emit subcommand");
     };
-    assert_eq!(args.target, FaberCliTarget::MirWgsl);
+    assert_eq!(args.target, "wgsl-text");
     assert_eq!(args.input, vec!["main.fab"]);
 }
 
@@ -358,6 +358,9 @@ fn cli_parses_emit_external_target_names() {
         ("wasm", FaberCliTarget::MirWasm),
         ("metal-text", FaberCliTarget::MirMetal),
         ("wgsl-text", FaberCliTarget::MirWgsl),
+        ("stablehlo", FaberCliTarget::AirStableHlo),
+        ("tpu", FaberCliTarget::AirStableHlo),
+        ("xla", FaberCliTarget::AirStableHlo),
         ("sexp", FaberCliTarget::MirSexp),
         ("mir", FaberCliTarget::MirDocument),
         ("evm", FaberCliTarget::MirEvm),
@@ -377,7 +380,13 @@ fn cli_parses_emit_external_target_names() {
         let Some(crate::cli::Command::Emit(args)) = cli.command else {
             panic!("expected emit subcommand for target {name}");
         };
-        assert_eq!(args.target, expected, "target {name}");
+        // The spelling is preserved verbatim; builtin normalization happens at dispatch.
+        assert_eq!(args.target, name, "target spelling {name}");
+        assert_eq!(
+            clap::ValueEnum::from_str(&args.target, true).ok(),
+            Some(expected),
+            "builtin normalization for {name}"
+        );
     }
 }
 
@@ -398,7 +407,7 @@ fn cli_parses_emit_kir_document_with_its_target_profile() {
     let Some(crate::cli::Command::Emit(args)) = cli.command else {
         panic!("expected emit subcommand");
     };
-    assert_eq!(args.target, FaberCliTarget::Kir);
+    assert_eq!(args.target, "kir");
     assert_eq!(args.kir_target, Some(crate::cli::KirTargetProfile::Metal));
     assert_eq!(args.output, Some(std::path::PathBuf::from("kernels.kir")));
     assert_eq!(args.input, vec!["main.fab"]);
@@ -433,11 +442,19 @@ fn cli_parses_emit_kir_profile_aliases() {
 }
 
 #[test]
-fn cli_emit_rejects_removed_llvm_text_spellings() {
+fn cli_removed_llvm_text_spellings_dispatch_externally() {
     for spelling in ["llvm-text", "llvm-ir", "llvm"] {
+        // Removed spellings are not clap errors anymore: unknown spellings dispatch to the
+        // external emitter route; the spelling normalizes to no builtin target.
+        let cli = Cli::try_parse_from(["faber", "emit", "--target", spelling, "main.fab"])
+            .unwrap_or_else(|err| panic!("parse emit target {spelling}: {err}"));
+        let Some(crate::cli::Command::Emit(args)) = cli.command else {
+            panic!("expected emit subcommand for target {spelling}");
+        };
+        assert_eq!(args.target, spelling);
         assert!(
-            Cli::try_parse_from(["faber", "emit", "--target", spelling, "main.fab"]).is_err(),
-            "expected faber emit --target {spelling} to be rejected"
+            !crate::commands::emitter_plugin::is_builtin_target(&args.target),
+            "{spelling} must not normalize to a builtin target"
         );
     }
 }
@@ -511,7 +528,7 @@ fn cli_parses_scena_target_for_build() {
     let Some(crate::cli::Command::Build(args)) = build.command else {
         panic!("expected build subcommand");
     };
-    assert_eq!(args.target, Some(FaberCliTarget::MirScena));
+    assert_eq!(args.target.as_deref(), Some("scena"));
     assert_eq!(args.input, "pkg");
 }
 
@@ -685,12 +702,35 @@ fn cli_build_package_rust_binary_is_copied_to_out_dir() {
 
 #[test]
 fn cli_rejects_retired_fmir_targets() {
-    for command in ["build", "check", "emit"] {
+    for command in ["check"] {
         for target in ["fmir", "fmir-text"] {
             let err = Cli::try_parse_from(["faber", command, "--target", target, "pkg"])
                 .expect_err("retired target must be rejected");
             assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
         }
+    }
+    for target in ["fmir", "fmir-text"] {
+        let cli = Cli::try_parse_from(["faber", "build", "--target", target, "pkg"])
+            .expect("parse build target");
+        let Some(crate::cli::Command::Build(args)) = cli.command else {
+            panic!("expected build subcommand");
+        };
+        assert_eq!(args.target.as_deref(), Some(target));
+        assert!(!crate::commands::emitter_plugin::is_builtin_target(target));
+    }
+    // `emit` accepts the raw spelling and dispatches it to the external emitter route, which
+    // does not normalize a retired spelling to a builtin target.
+    for target in ["fmir", "fmir-text"] {
+        let cli = Cli::try_parse_from(["faber", "emit", "--target", target, "pkg"])
+            .unwrap_or_else(|err| panic!("parse emit target {target}: {err}"));
+        let Some(crate::cli::Command::Emit(args)) = cli.command else {
+            panic!("expected emit subcommand for target {target}");
+        };
+        assert_eq!(args.target, target);
+        assert!(
+            !crate::commands::emitter_plugin::is_builtin_target(&args.target),
+            "{target} must not normalize to a builtin target"
+        );
     }
 }
 
@@ -1086,6 +1126,20 @@ fn cli_path_defaults_to_current_directory() {
 }
 
 #[test]
+fn cli_doc_help_documents_norma_module_inputs() {
+    let mut root = Cli::command();
+    let help = root
+        .find_subcommand_mut("doc")
+        .expect("doc subcommand")
+        .render_help()
+        .to_string();
+    assert!(
+        help.contains("norma:<module>"),
+        "doc help must document Norma module inputs:\n{help}"
+    );
+}
+
+#[test]
 fn cli_explicit_stdin_and_mixed_input_validation() {
     // Emit and source-reading debug phases require explicit input (never silently block on stdin).
     assert!(Cli::try_parse_from(["faber", "emit"]).is_err());
@@ -1100,11 +1154,11 @@ fn cli_explicit_stdin_and_mixed_input_validation() {
     // `debug hir --load <file>` stays valid without a source path, while non-HIR phases reject `--load`.
     for non_hir in ["lex", "parse", "mir", "cli-ir"] {
         assert!(
-            Cli::try_parse_from(["faber", "debug", non_hir, "--load", "unit.fhir"]).is_err(),
+            Cli::try_parse_from(["faber", "debug", non_hir, "--load", "unit.fab"]).is_err(),
             "debug {non_hir} must reject --load"
         );
     }
-    let hir_load = Cli::try_parse_from(["faber", "debug", "hir", "--load", "unit.fhir"])
+    let hir_load = Cli::try_parse_from(["faber", "debug", "hir", "--load", "unit.fab"])
         .expect("debug hir --load must parse without source path");
     let Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
         command: crate::cli::DebugCommand::Hir(hir_args),
@@ -1112,7 +1166,7 @@ fn cli_explicit_stdin_and_mixed_input_validation() {
     else {
         panic!("expected debug hir subcommand");
     };
-    assert_eq!(hir_args.load, Some(std::path::PathBuf::from("unit.fhir")));
+    assert_eq!(hir_args.load, Some(std::path::PathBuf::from("unit.fab")));
     assert!(hir_args.input.is_empty());
 
     // Retired `--stdin` flag is rejected on format and convert.
@@ -1607,7 +1661,7 @@ fn cli_parses_emit_reflection_flag() {
         panic!("expected emit subcommand");
     };
     assert!(args.reflection);
-    assert_eq!(args.target, FaberCliTarget::MirWgsl);
+    assert_eq!(args.target, "wgsl-text");
 }
 
 #[test]
@@ -1636,7 +1690,7 @@ fn cli_defaults_emit_target_to_rust() {
     let Some(crate::cli::Command::Emit(args)) = cli.command else {
         panic!("expected emit subcommand");
     };
-    assert_eq!(args.target, FaberCliTarget::HirRust);
+    assert_eq!(args.target, "rust");
 }
 
 #[test]
@@ -2394,4 +2448,26 @@ fn corpus_subcommands_and_shorthand_compat_parse() {
             ..
         }))
     ));
+}
+
+#[test]
+fn cli_external_emit_preserves_option_values_and_stdin() {
+    let cli = Cli::try_parse_from([
+        "faber",
+        "emit",
+        "-o",
+        "output.bin",
+        "--locale",
+        "en",
+        "--target=third-party",
+        "-",
+    ])
+    .expect("parse external emit");
+    let Some(crate::cli::Command::Emit(args)) = cli.command else {
+        panic!("expected emit")
+    };
+    assert_eq!(args.target, "third-party");
+    assert_eq!(args.output, Some(std::path::PathBuf::from("output.bin")));
+    assert_eq!(args.source.locale.as_deref(), Some("en"));
+    assert_eq!(args.input, ["-"]);
 }

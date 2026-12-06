@@ -1407,11 +1407,20 @@ impl super::FaberCodegen<'_> {
                 surface.type_surface(TypeBindingKind::Collection(CollectionKind::Cursor)),
                 self.single_type_form_child(form, names, surface)?
             )),
-            Type::Promise(_) => Ok(format!(
-                "{}<{}>",
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Promise)),
-                self.single_type_form_child(form, names, surface)?
-            )),
+            Type::Promise(_) => {
+                // An authored `⇥ never` has two children even though its semantic
+                // promise is infallible. Preserve the success spelling only.
+                let success = if form.args.len() == 2 {
+                    self.exact_type_form_children(form, 2, names, surface)?[0].clone()
+                } else {
+                    self.single_type_form_child(form, names, surface)?
+                };
+                Ok(format!(
+                    "{}<{}>",
+                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Promise)),
+                    success
+                ))
+            }
             Type::PromiseFailable(_, _) => {
                 let members = self.exact_type_form_children(form, 2, names, surface)?;
                 Ok(format!(

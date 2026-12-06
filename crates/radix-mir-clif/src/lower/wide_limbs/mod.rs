@@ -141,7 +141,7 @@ impl FunctionLower<'_, '_> {
             let bits_val = self.builder.ins().iconst(types::I32, i64::from(bits));
             self.call_runtime(&abi::LIST_PUSH_WIDE, &[list, tag, value, bits_val])?;
         } else {
-            let bits = self.element_bits(value, rep);
+            let bits = self.element_bits(value, rep)?;
             self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
         }
         Ok(())
@@ -161,7 +161,7 @@ impl FunctionLower<'_, '_> {
             let bits_val = self.builder.ins().iconst(types::I32, i64::from(bits));
             self.call_runtime(&abi::LIST_SET_WIDE, &[list, index, tag, value, bits_val])?;
         } else {
-            let bits = self.element_bits(value, rep);
+            let bits = self.element_bits(value, rep)?;
             self.inline_list_set(list, index, tag, bits)?;
         }
         Ok(())
@@ -192,7 +192,7 @@ impl FunctionLower<'_, '_> {
                 &[record, pos, field, tag, value, bits_val],
             )?;
         } else if inline_overwrite {
-            let bits = self.element_bits(value, rep);
+            let bits = self.element_bits(value, rep)?;
             self.inline_record_set(record, position, field_name, tag, bits)?;
         } else {
             let pos = self.builder.ins().iconst(
@@ -200,7 +200,7 @@ impl FunctionLower<'_, '_> {
                 i64::try_from(position).map_err(|_| Decline::new("field index"))?,
             );
             let field = self.text_literal(field_name.as_bytes())?;
-            let bits = self.element_bits(value, rep);
+            let bits = self.element_bits(value, rep)?;
             self.call_runtime(&abi::RECORD_SET, &[record, pos, field, tag, bits])?;
         }
         Ok(())
@@ -298,12 +298,12 @@ impl FunctionLower<'_, '_> {
             let key_payload = if key_wide.is_some() {
                 key
             } else {
-                self.element_bits(key, key_rep)
+                self.element_bits(key, key_rep)?
             };
             let val_payload = if val_wide.is_some() {
                 value
             } else {
-                self.element_bits(value, value_rep)
+                self.element_bits(value, value_rep)?
             };
             let key_bits = self
                 .builder
@@ -326,8 +326,8 @@ impl FunctionLower<'_, '_> {
                 ],
             )?;
         } else {
-            let key_bits = self.element_bits(key, key_rep);
-            let val_bits = self.element_bits(value, value_rep);
+            let key_bits = self.element_bits(key, key_rep)?;
+            let val_bits = self.element_bits(value, value_rep)?;
             self.call_runtime(
                 &abi::MAP_SET,
                 &[map, key_tag, key_bits, value_tag, val_bits],

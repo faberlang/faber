@@ -17,7 +17,7 @@ use radix_kir::types::AccessWidth;
 use radix_kir::{Expr, FAULT_FATAL_ARITHMETIC, Place, ScalarType, Stmt};
 use radix_mir::{
     MirCollectionOp, MirConstant, MirIntrinsic, MirOperand, MirPlace, MirPlaceBase, MirRuntimeCall,
-    MirShapedCompare, MirType,
+    MirShapedCompare, MirType, MirVectorOp,
 };
 use radix_types::shaped_compare::ShapedCompareBroadcast;
 use radix_types::{IndexExpr, MirMathFunction};
@@ -167,10 +167,66 @@ impl Body<'_> {
             MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat) => {
                 self.tensor_from_flat(destination, &call.args)
             }
+            MirIntrinsic::Collection(MirCollectionOp::TensorReshape) => {
+                let destination =
+                    destination.ok_or_else(|| internal("a reshape without a destination"))?;
+                self.tensor_reshape_view(destination, &call.args, call.return_ty)
+            }
+            MirIntrinsic::TensorPermute(map) => {
+                let destination =
+                    destination.ok_or_else(|| internal("a permute without a destination"))?;
+                self.tensor_permute_view(destination, &call.args, call.return_ty, map)
+            }
             MirIntrinsic::ShapedCompare(compare) => {
                 let destination =
                     destination.ok_or_else(|| internal("shaped compare without a destination"))?;
                 self.shaped_compare(destination, *compare, &call.args)
+            }
+            MirIntrinsic::VectorOp(MirVectorOp::IntDot { a_signed, b_signed }) => {
+                let [a, b] = &call.args[..] else {
+                    return Err(internal("dot4 with other than two arguments"));
+                };
+                let destination =
+                    destination.ok_or_else(|| internal("dot4 without a destination"))?;
+                let lanes = |this: &mut Self, operand| -> Result<[Expr; 4], LowerError> {
+                    let values: Vec<Expr> = this
+                        .vector_operand_width(operand, 4)?
+                        .into_iter()
+                        .map(|v| v.expr)
+                        .collect();
+                    values
+                        .try_into()
+                        .map_err(|_| internal("dot4 operand does not have four lanes"))
+                };
+                let a = lanes(self, a)?;
+                let b = lanes(self, b)?;
+                let Expr::IntDot {
+                    a,
+                    b,
+                    acc,
+                    a_signed,
+                    b_signed,
+                } = expr::int_dot_lanes(a, b, *a_signed, *b_signed)
+                else {
+                    return Err(internal("dot4 builder returned a non-dot expression"));
+                };
+                // The lane simplifier folds constant bitwise expressions to i64 literals.
+                // Retain the packed words' u32 types even when every lane is constant.
+                let dot = expr::int_dot(
+                    convert(*a, ScalarType::U32),
+                    convert(*b, ScalarType::U32),
+                    *acc,
+                    a_signed,
+                    b_signed,
+                );
+                self.store_place(
+                    destination,
+                    Val {
+                        expr: convert(dot, ScalarType::I64),
+                        carrier: Carrier::Int,
+                    },
+                    RangeCheck::AlreadyInRange,
+                )
             }
             other => Err(not_yet(format!(
                 "the runtime call {}",

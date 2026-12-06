@@ -414,3 +414,62 @@ fn union_policy_conflicts_and_distinct_widths() {
 ",
     );
 }
+
+#[test]
+fn union_absorbs_never_without_losing_none_or_policy_diagnostics() {
+    let unit = analyze_en(
+        "type Bottom = never\n\
+fn plain(int x) → void { print x }\n\
+fn unioned(int ∪ never x) → void { print x }\n\
+fn aliased(Bottom ∪ int x) → void { print x }\n\
+fn optional(int ∪ none x) → void { print x }\n\
+fn optional_bottom(never ∪ none ∪ int x) → void { print x }\n\
+fn only_none(none x) → void { print x }\n\
+fn none_bottom(none ∪ never x) → void { print x }\n",
+    );
+    let hir = unit.hir.as_ref().expect("hir");
+    let param = |name: &str| {
+        hir.items
+            .iter()
+            .find_map(|item| match &item.kind {
+                radix_hir::HirItemKind::Function(f) if unit.interner.resolve(f.name) == name => {
+                    Some(f.params[0].ty)
+                }
+                _ => None,
+            })
+            .expect("function")
+    };
+    assert!(unit.types.equals(param("plain"), param("unioned")));
+    assert!(unit.types.equals(param("plain"), param("aliased")));
+    assert!(
+        unit.types
+            .equals(param("optional"), param("optional_bottom"))
+    );
+    assert!(!unit.types.equals(param("plain"), param("optional_bottom")));
+    assert!(unit.types.equals(param("only_none"), param("none_bottom")));
+    assert_en_rejects_with_id(
+        "type Bad = u8 ∪ never ∪ saturating<u8>\n",
+        DiagnosticId::UnionMembersDifferOnlyInPolicy,
+    );
+}
+
+#[test]
+fn generic_alias_union_absorbs_bottom() {
+    let unit = analyze_en(
+        "type Choice<T> = T ∪ int\ntype Maybe<T> = T ∪ none\nfn plain(int x) → void {}\nfn chosen(Choice<never> x) → void {}\nfn empty(Maybe<never> x) → void {}\nfn only_none(none x) → void {}\n",
+    );
+    let hir = unit.hir.as_ref().expect("hir");
+    let param = |name: &str| {
+        hir.items
+            .iter()
+            .find_map(|item| match &item.kind {
+                radix_hir::HirItemKind::Function(f) if unit.interner.resolve(f.name) == name => {
+                    Some(f.params[0].ty)
+                }
+                _ => None,
+            })
+            .expect("function")
+    };
+    assert!(unit.types.equals(param("plain"), param("chosen")));
+    assert!(unit.types.equals(param("empty"), param("only_none")));
+}

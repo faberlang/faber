@@ -13,7 +13,9 @@ use radix_diagnostics::DiagnosticId;
 use radix_hir::DefId;
 use radix_lexer::{Interner, KeywordId, Symbol};
 use radix_syntax::{GenericParamDefault, TypeParamDomain};
-use radix_types::{GenericParamDescriptor, PolicyDomain, SemanticGenericParamDefault};
+use radix_types::{
+    GenericParamDescriptor, PolicyDomain, PolicyDomainKind, SemanticGenericParamDefault,
+};
 
 /// Canonical Latin key for a sort direction or bisect bound policy in the active
 /// `locale_pack` (or directly in Latin when no pack is attached). Foreign-locale
@@ -94,20 +96,53 @@ pub(crate) fn canonicalize_direction_symbol(
     }
 }
 
-/// Canonicalize direction and bound policy words inside a descriptor's domain and default
-/// so cross-locale imports and calls compare locale-independent Latin keys.
+/// Canonicalize a sort direction, bisect bound, or reduction policy symbol through
+/// `locale_pack`, leaving ordinary domain members untouched.
+pub(crate) fn canonicalize_policy_symbol(
+    sym: Symbol,
+    interner: &mut Interner,
+    locale_pack: Option<&crate::locale::LocalePack>,
+) -> Symbol {
+    let direction = canonicalize_direction_symbol(sym, interner, locale_pack);
+    let word = interner.resolve(direction).to_owned();
+    match canonical_builtin_policy_word(&word, locale_pack) {
+        Some(canonical) => interner.intern(canonical),
+        None => direction,
+    }
+}
+
+/// Canonicalize policy words inside a descriptor's scoped domain and default so
+/// cross-locale imports and calls compare locale-independent Latin keys.
+///
+/// An unrestricted reduction default keeps its authored identity: no domain supplies a
+/// fixed identity, so reader-locale sealing validates that spelling at the call.
 pub(crate) fn canonicalize_policy_descriptor(
     descriptor: &mut GenericParamDescriptor,
     interner: &mut Interner,
     locale_pack: Option<&crate::locale::LocalePack>,
+    listed: bool,
+    named: bool,
 ) {
+    let scoped = listed;
     if let Some(domain) = &mut descriptor.domain {
         for member in &mut domain.members {
-            *member = canonicalize_direction_symbol(*member, interner, locale_pack);
+            *member = if listed {
+                canonicalize_policy_symbol(*member, interner, locale_pack)
+            } else if named {
+                *member
+            } else {
+                canonicalize_direction_symbol(*member, interner, locale_pack)
+            };
         }
     }
     if let Some(SemanticGenericParamDefault::PolicyName(member)) = &mut descriptor.default {
-        *member = canonicalize_direction_symbol(*member, interner, locale_pack);
+        *member = if scoped {
+            canonicalize_policy_symbol(*member, interner, locale_pack)
+        } else if named {
+            *member
+        } else {
+            canonicalize_direction_symbol(*member, interner, locale_pack)
+        };
     }
 }
 /// Resolve one written domain and validate its member list and default.
@@ -122,9 +157,9 @@ pub(crate) fn resolve_policy_domain(
     resolver: &Resolver,
     errors: &mut Vec<SemanticError>,
 ) -> Option<PolicyDomain> {
-    let members = match domain {
+    let (members, kind) = match domain {
         TypeParamDomain::Named(ident) => match resolve_named_members(resolver, ident.name) {
-            Some(members) => members,
+            Some(members) => (members, PolicyDomainKind::Named),
             None => {
                 errors.push(SemanticError::from_id(
                     DiagnosticId::UnknownType,
@@ -147,7 +182,8 @@ pub(crate) fn resolve_policy_domain(
                     ));
                 }
             }
-            written.iter().map(|member| member.name).collect()
+            let members = written.iter().map(|member| member.name).collect::<Vec<_>>();
+            (members, PolicyDomainKind::Listed)
         }
     };
 
@@ -161,7 +197,7 @@ pub(crate) fn resolve_policy_domain(
         }
     }
 
-    Some(PolicyDomain { members })
+    Some(PolicyDomain { members, kind })
 }
 
 /// Variant spellings of an enum declaration in ascending definition-ID order.

@@ -104,13 +104,32 @@ fn hir_inspect_source_path_includes_presentation_field() {
     let (stdout, stderr, code) = run_hir_source(path.to_str().expect("valid utf-8 path"));
     assert_eq!(code, Some(0), "faber hir on source failed: {stderr}");
 
-    // The presentation key is always part of the inspect payload; its value is
-    // the sidecar object once U-3 lowering supplies presentation data, and
-    // `null` while the data is absent.
-    assert!(
-        stdout.contains("\"presentation\""),
-        "expected a presentation field in inspect output:\n{stdout}"
-    );
+    #[cfg(feature = "hir-fhir")]
+    {
+        // Source-mode `faber debug hir` emits canonical S-expression HIR including
+        // the presentation sidecar section and preserved trivia comments.
+        assert!(
+            stdout.starts_with("(\n  artifact\n"),
+            "expected canonical S-expression HIR payload:\n{stdout}"
+        );
+        assert!(
+            stdout.contains("(\n    presentation\n") || stdout.contains("(presentation"),
+            "expected a presentation section in canonical S-expression HIR output:\n{stdout}"
+        );
+        assert!(
+            stdout.contains("item: comment before a genus declaration"),
+            "expected preserved trivia comment in canonical S-expression HIR output:\n{stdout}"
+        );
+    }
+
+    #[cfg(not(feature = "hir-fhir"))]
+    {
+        // Builds without `hir-fhir` retain the shallow JSON source inspection fallback.
+        assert!(
+            stdout.contains("\"presentation\""),
+            "expected a presentation field in inspect output:\n{stdout}"
+        );
+    }
 
     let _ = std::fs::remove_file(&path);
 }
@@ -124,29 +143,29 @@ fn hir_inspect_load_plain_source_includes_presentation_field() {
     // object. The key's shape stays stable either way.
     let root = managed_temp_root();
     let source_path = root.join("hir-inspect-plain.fab");
-    let fhir_path = root.join("hir-inspect-plain.fhir");
+    let document_path = root.join("hir-inspect-plain.hir.fab");
     std::fs::write(&source_path, PLAIN_SOURCE).expect("write plain source");
 
     let emit = Command::new(faber_binary())
         .args([
             "emit",
             "-t",
-            "fhir",
+            "hir",
             "--locale",
             "la",
             source_path.to_str().expect("utf-8"),
             "-o",
-            fhir_path.to_str().expect("utf-8"),
+            document_path.to_str().expect("utf-8"),
         ])
         .output()
-        .unwrap_or_else(|e| panic!("failed to execute faber emit -t fhir: {e}"));
+        .unwrap_or_else(|e| panic!("failed to execute faber emit -t hir: {e}"));
     assert!(
         emit.status.success(),
-        "emit -t fhir failed: {}",
+        "emit -t hir failed: {}",
         String::from_utf8_lossy(&emit.stderr)
     );
 
-    let (stdout, stderr, code) = run_hir_load(fhir_path.to_str().expect("utf-8"));
+    let (stdout, stderr, code) = run_hir_load(document_path.to_str().expect("utf-8"));
     assert_eq!(code, Some(0), "faber hir --load failed: {stderr}");
     assert!(
         stdout.contains("\"presentation\""),
@@ -154,7 +173,7 @@ fn hir_inspect_load_plain_source_includes_presentation_field() {
     );
 
     let _ = std::fs::remove_file(&source_path);
-    let _ = std::fs::remove_file(&fhir_path);
+    let _ = std::fs::remove_file(&document_path);
 }
 
 /// End-to-end fixture gate: parse → lower → FHIR → load → inspect preserves
@@ -168,7 +187,7 @@ fn hir_inspect_load_plain_source_includes_presentation_field() {
 fn trivia_fixture_preserves_comments_through_fhir_load() {
     let root = managed_temp_root();
     let source_path = root.join("trivia_preservation.fab");
-    let fhir_path = root.join("trivia_preservation.fhir");
+    let document_path = root.join("trivia_preservation.hir.fab");
     std::fs::write(&source_path, TRIVIA_FIXTURE).expect("write fixture");
 
     // parse → lower → FHIR
@@ -176,26 +195,26 @@ fn trivia_fixture_preserves_comments_through_fhir_load() {
         .args([
             "emit",
             "-t",
-            "fhir",
+            "hir",
             source_path.to_str().expect("utf-8"),
             "-o",
-            fhir_path.to_str().expect("utf-8"),
+            document_path.to_str().expect("utf-8"),
         ])
         .output()
-        .unwrap_or_else(|e| panic!("failed to execute faber emit -t fhir: {e}"));
+        .unwrap_or_else(|e| panic!("failed to execute faber emit -t hir: {e}"));
     assert!(
         emit.status.success(),
-        "emit -t fhir failed: {}",
+        "emit -t hir failed: {}",
         String::from_utf8_lossy(&emit.stderr)
     );
     assert!(
-        fhir_path.exists(),
-        "expected a .fhir artifact at {}",
-        fhir_path.display()
+        document_path.exists(),
+        "expected an IR-only .fab document at {}",
+        document_path.display()
     );
 
     // load → inspect
-    let (stdout, stderr, code) = run_hir_load(fhir_path.to_str().expect("utf-8"));
+    let (stdout, stderr, code) = run_hir_load(document_path.to_str().expect("utf-8"));
     assert_eq!(code, Some(0), "faber hir --load failed: {stderr}");
 
     // The presentation sidecar must be populated (not null) — this is the
@@ -256,5 +275,5 @@ fn trivia_fixture_preserves_comments_through_fhir_load() {
     );
 
     let _ = std::fs::remove_file(&source_path);
-    let _ = std::fs::remove_file(&fhir_path);
+    let _ = std::fs::remove_file(&document_path);
 }

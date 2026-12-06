@@ -516,7 +516,7 @@ impl TypeChecker<'_> {
             return false;
         }
         let errors_before = self.errors.len();
-        let substitutions_before = self.substitutions.borrow().clone();
+        let substitutions_before = self.infer.substitutions.borrow().clone();
         self.unify_assign_issue(
             source,
             target,
@@ -527,8 +527,8 @@ impl TypeChecker<'_> {
             return true;
         }
         self.errors.truncate(errors_before);
-        *self.substitutions.borrow_mut() = substitutions_before;
-        self.occurs_cache.clear();
+        *self.infer.substitutions.borrow_mut() = substitutions_before;
+        self.infer.occurs_cache.clear();
         false
     }
 
@@ -612,7 +612,7 @@ impl TypeChecker<'_> {
         let Some(enum_def) = self.enum_def_from_type(target) else {
             return false;
         };
-        self.variant_parent.get(&variant_def).copied() == Some(enum_def)
+        self.variants.variant_parent.get(&variant_def).copied() == Some(enum_def)
     }
 
     /// The struct/enum/interface declaration a resolved nominal type names,
@@ -659,7 +659,7 @@ impl TypeChecker<'_> {
         let Some(source_def) = self.struct_def_from_type(source) else {
             return false;
         };
-        let Some(declared) = self.implemented_contracts.get(&source_def) else {
+        let Some(declared) = self.contracts.implemented_contracts.get(&source_def) else {
             return false;
         };
         declared.iter().any(|contract| {
@@ -699,6 +699,7 @@ impl TypeChecker<'_> {
             return self.types.equals(declared, target);
         };
         let Some(position) = self
+            .nominals
             .type_params_by_def
             .get(&source_def)
             .and_then(|params| params.iter().position(|param| *param == *sym))
@@ -724,7 +725,7 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Path(def_id) = &callee.kind else {
             return false;
         };
-        self.variant_parent.contains_key(def_id)
+        self.variants.variant_parent.contains_key(def_id)
     }
 
     /// Whether a resolved type is a genus (bare or applied struct), the only

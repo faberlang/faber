@@ -1009,7 +1009,7 @@ impl Emitter<'_> {
         };
         let list = self.expr(receiver)?;
         let Value::List(elem) = list.value else {
-            return Err(unsupported("method call on a value that is not a list"));
+            return Err(not_yet("method call on a value that is not a list"));
         };
         if elem == Elem::Match
             && !matches!(

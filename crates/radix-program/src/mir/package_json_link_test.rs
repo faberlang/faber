@@ -16,6 +16,12 @@ main {
 
         let json flag ← json.parse("{\"ok\":true}")
         print json.stringify(flag)
+
+        let json nested ← json.parse("  {\"a\":[ {\"b\":\"λ\"}, true, -12 ]} \n")
+        print json.stringify(nested)
+
+        let json empty ← json.parse("{\"z\":[[],{},[1,{\"x\":[]}]],\"a\":{}}")
+        print json.stringify(empty)
     }
     catch err {
         print err
@@ -71,7 +77,15 @@ fn package_mir_norma_json_links_and_runs_on_clif() {
         &mut host,
     )
     .unwrap_or_else(|diagnostics| panic!("JSON should link and execute: {diagnostics:?}"));
-    assert_eq!(host.stdout_lines, ["{\"n\":42}", "{\"ok\":true}"]);
+    assert_eq!(
+        host.stdout_lines,
+        [
+            "{\"n\":42}",
+            "{\"ok\":true}",
+            "{\"a\":[{\"b\":\"λ\"},true,-12]}",
+            "{\"a\":{},\"z\":[[],{},[1,{\"x\":[]}]]}"
+        ]
+    );
 }
 
 #[cfg(feature = "mir-clif")]

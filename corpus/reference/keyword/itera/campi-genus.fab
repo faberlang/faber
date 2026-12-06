@@ -10,6 +10,9 @@ syntax = "for from <genus> at [name] let value { }"
 related = ["apud", "genus", "itera"]
 locale = "en"
 
+[case.targets.rust]
+diagnostics = ["E1765"]
+
 +++ faber
 class Exhibit {
     let string title

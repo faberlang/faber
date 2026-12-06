@@ -51,7 +51,7 @@ impl TypeChecker<'_> {
         contract: &ContractRef,
         span: radix_lexer::Span,
     ) -> bool {
-        if !self.interfaces.contains_key(&contract.contract) {
+        if !self.contracts.interfaces.contains_key(&contract.contract) {
             self.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::ImplementsRequiresInterface,
@@ -60,6 +60,7 @@ impl TypeChecker<'_> {
             return false;
         }
         let expected = self
+            .nominals
             .type_params_by_def
             .get(&contract.contract)
             .map_or(0, Vec::len);
@@ -154,6 +155,7 @@ impl TypeChecker<'_> {
         let bounds = self.fn_scope.generic_bounds.bounds.get(&param)?.clone();
         for bound in bounds {
             let Some(sig) = self
+                .contracts
                 .interfaces
                 .get(&bound.contract)
                 .and_then(|methods| methods.get(&name))
@@ -162,6 +164,7 @@ impl TypeChecker<'_> {
                 continue;
             };
             let mut vars: FxHashMap<Symbol, TypeId> = self
+                .nominals
                 .type_params_by_def
                 .get(&bound.contract)
                 .map(|params| {
@@ -206,14 +209,18 @@ impl TypeChecker<'_> {
         for contract in contracts {
             // Imported contracts without a size snapshot must never be treated as
             // having no requirements. Continue checking any available methods.
-            if !self.interface_sizes.contains_key(&contract.contract) {
+            if !self
+                .contracts
+                .interface_sizes
+                .contains_key(&contract.contract)
+            {
                 self.error_id(
                     SemanticErrorKind::TypeMismatch,
                     radix_diagnostics::DiagnosticId::PackageFeatureNotYet,
                     span,
                 );
             }
-            let Some(interface) = self.interfaces.get(&contract.contract) else {
+            let Some(interface) = self.contracts.interfaces.get(&contract.contract) else {
                 continue;
             };
             let mut rows: Vec<(Symbol, InterfaceMethodInfo)> = interface
@@ -222,6 +229,7 @@ impl TypeChecker<'_> {
                 .collect();
             rows.sort_by_key(|(_, info)| (info.span.start, info.span.end));
             let vars: FxHashMap<Symbol, TypeId> = self
+                .nominals
                 .type_params_by_def
                 .get(&contract.contract)
                 .map(|params| {
@@ -242,6 +250,7 @@ impl TypeChecker<'_> {
             // field of the same name is an impostor: it never reaches the
             // resolver's supply rows, so the row stays unsatisfied.
             let sizes = self
+                .contracts
                 .interface_sizes
                 .get(&contract.contract)
                 .cloned()
@@ -272,6 +281,7 @@ impl TypeChecker<'_> {
                     |interner| interner.resolve(name).to_owned(),
                 );
                 let found = self
+                    .nominals
                     .structs
                     .get(&def_id)
                     .and_then(|struct_info| struct_info.methods.get(&name))
@@ -475,7 +485,7 @@ impl TypeChecker<'_> {
             self.fn_scope.generic_bounds.bounds.get(sym)
         } else {
             self.struct_def_from_type(witness)
-                .and_then(|def| self.implemented_contracts.get(&def))
+                .and_then(|def| self.contracts.implemented_contracts.get(&def))
         };
         declared.is_some_and(|contracts| {
             contracts.iter().any(|contract| {

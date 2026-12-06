@@ -63,7 +63,7 @@ impl TypeChecker<'_> {
     /// entries or diagnose duplicates; handler validation is a separate pass.
     pub(super) fn collect_ad_route_types(&mut self, hir: &HirModule) {
         for route in self.resolver.imported_ad_routes() {
-            self.ad_routes.insert(
+            self.imports.ad_routes.insert(
                 route.route,
                 AdRouteTypes {
                     opener: route.opener,
@@ -92,7 +92,9 @@ impl TypeChecker<'_> {
             // route entry carries both argument types.
             let opener = func.params.first().map_or(nihil, |param| param.ty);
             let reply = func.ret_ty.unwrap_or(vacuum);
-            self.ad_routes.insert(route, AdRouteTypes { opener, reply });
+            self.imports
+                .ad_routes
+                .insert(route, AdRouteTypes { opener, reply });
         }
     }
 
@@ -124,7 +126,7 @@ impl TypeChecker<'_> {
             );
             return self.types.primitive(Primitive::Unknown);
         };
-        let Some(route_types) = self.ad_routes.get(&route).copied() else {
+        let Some(route_types) = self.imports.ad_routes.get(&route).copied() else {
             if let Some(opener) = opener {
                 let value = self.types.primitive(Primitive::Value);
                 let opener_ty = self.check_expr_with_expected(opener, Some(value));

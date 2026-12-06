@@ -266,3 +266,57 @@ functio nested() → vacuum {
         }
     }
 }
+
+#[test]
+fn a_range_index_allocates_so_its_function_is_not_static() {
+    let fixture = analyze_source_la(
+        r"
+functio sub(lista<numerus> xs) → lista<numerus> { redde xs[0 ‥ 2] }
+functio first(lista<numerus> xs) → numerus { redde xs[0] }
+",
+    );
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let hir = fixture.hir.as_ref().unwrap();
+    let facts = scan_fixture(&fixture);
+    for item in &hir.items {
+        if let HirItemKind::Function(func) = &item.kind {
+            let name = fixture.interner.resolve(func.name);
+            assert_eq!(
+                facts[&CallableKey::Function(item.def_id)]
+                    .intrinsic
+                    .is_static,
+                name == "first",
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_allocating_typed_single_element_index_read_is_still_a_read() {
+    let fixture = analyze_source_la(
+        r"
+functio nomen(lista<textus> xs) purus generis → textus { redde xs[0] }
+functio primam(lista<lista<numerus>> xss) purus generis → lista<numerus> { redde xss[0] }
+functio fenestra(lista<numerus> xs) → lista<numerus> { redde xs[0 ‥ 2] }
+",
+    );
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let hir = fixture.hir.as_ref().unwrap();
+    let facts = scan_fixture(&fixture);
+    let mut checked = 0;
+    for item in &hir.items {
+        if let HirItemKind::Function(func) = &item.kind {
+            checked += 1;
+            let name = fixture.interner.resolve(func.name);
+            assert_eq!(
+                facts[&CallableKey::Function(item.def_id)]
+                    .intrinsic
+                    .is_static,
+                name != "fenestra",
+                "{name}"
+            );
+        }
+    }
+    assert_eq!(checked, 3);
+}

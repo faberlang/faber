@@ -29,7 +29,7 @@ Ruled syntax, not yet implemented:
 
 | en spelling | Canonical (la) | Status |
 | --- | --- | --- |
-| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | Parsed but not lowered (`E1838`). Multiple sources are `E1842`, missing or multiple binders `E1843`, `at`/`apud` `E1844`, and `→` `E1845`; comma heads are `E1837`. |
+| `map from r let x { return x }` | `mapa ex r sit x { redde x }` | Single-source record and rebuildable accessible class maps are lowered with pure field steps; clif execution awaits corpus verification. Multiple sources are `E1842`, missing or multiple binders `E1843`, `at`/`apud` `E1844`, and `→` `E1845`; comma heads are `E1837`. Other backends refuse field maps. |
 
 The en forms writers most often need (all probed against the built binary):
 
@@ -45,7 +45,7 @@ The en forms writers most often need (all probed against the built binary):
 | `while` | `dum` | pre-test loop (`do … while` = post-test; la `fac … dum`) |
 | `if` / `elif` / `else` | `si` / `sin` / `secus` | conditionals |
 | `then` | `ergo` | one-statement body joint |
-| `let` / `mut` / `ref` / `const` | `sit` / `varia` / `de` / `fixum` | run-time bindings (write-once / writable / read-only `ref`) and the compile-time constant (`const` / la `fixum` takes `=` only); a type-usable run-time size witness is `let size N ← n` (la `sit magnitudo N ← n`). `ref` (la `de`) is a re-pointable read-only name over aliasing containers (including `pages`/`pages[N]`) and classes, a borrowed read-only view over bounded buffers that freezes the source while live (`E1535` on a write, `E1537` on an `own` move, released after the view's last use); bounded views cannot escape by storage or return except a `ref` return rooted entirely in parameters (`E1539` otherwise), closure capture is currently always refused (`E1538`), and escaping storage is refused with `E1832`; `let _ c ← b` (la `sit _ c ← b`) inherits a bounded view’s roots and freezes them until its last use, and re-pointing an existing `ref` view slot (`cur ← other`) is allowed; `ref` is refused with `E0739` on scalars and register-class `vector`/`matrix` |
+| `let` / `mut` / `ref` / `const` | `sit` / `varia` / `de` / `fixum` | run-time bindings (write-once / writable / read-only `ref`) and the compile-time constant (`const` / la `fixum` takes `=` only); a type-usable run-time size witness is `let size N ← n` (la `sit magnitudo N ← n`). `ref` (la `de`) is a re-pointable read-only name over aliasing containers (including `pages`/`pages[N]`) and classes, a borrowed read-only view over bounded buffers that freezes the source while live (`E1535` on a write, `E1537` on an `own` move, released after the view's last use); bounded views cannot escape by storage or return except a `ref` return rooted entirely in borrowed parameters or the borrowed receiver (`E1539` otherwise), closure capture is currently always refused (`E1538`), and escaping storage is refused with `E1832`; `let _ c ← b` (la `sit _ c ← b`) inherits a bounded view’s roots and freezes them until its last use, and re-pointing an existing `ref` view slot (`cur ← other`) is allowed if the new source lives at least as long as the slot; `ref` is refused with `E0739` on scalars and register-class `vector`/`matrix` |
 | `fn` / `main` / `print` | `functio` / `incipit` / `nota` | declaration, entry, output |
 | `class` / `interface` / `implements` | `genus` / `implendum` / `implet` | classes |
 | `union` / `enum` / `variant` | `discretio` / `ordo` / `finge` | tagged unions, enums |
@@ -537,7 +537,7 @@ Banned:
 ## Control Flow
 
 - `if` / `elif` / `else` (la `si` / `sin` / `secus`) — conditionals; `elif` takes its condition directly (`elif if b` and `else if b` are parse errors)
-- `then` (la `ergo`) — one-statement bodies of `if`/`while`/`for`/`case`/`default` arms, including `then return`; `∴` is **not** accepted there (`E0374`): `∴` is the compact-closure joint (`(int a) ∴ a * 2`) and the compact reduction-body joint (`∑ from xs let x ∴ 2 * x`), nothing else
+- `then` (la `ergo`) introduces one statement; `∴ expr` means `then return expr` on control-flow arms and named callables. Reduce, sort and scan accept a block or `∴ expr`; a void return uses `then return`.
 - `while` — loops
 - `for from` / `for ref` / `for range` — iteration (values / keys / range, `exclusive 10 step 2`); commas open nested loop clauses from outer to inner, with one comma-separated binder group per clause. Within a `from` clause, `with` (`cum`) joins lockstep sources and matching name binders; a `range` clause has one range, and `ref` stays unary. Every written binder opens with `let`/`mut` (`ref` is refused, `E0304`). The whole binder series may be omitted to discard values; if present, it covers the complete head. A single-source clause may use a name or an array/object pattern; lockstep binders are names only. `?` is the non-binding name hole; `_` is refused as a loop binder. `at [..]` on `from` clauses binds coordinates clause-by-clause outer-first and shares one coordinate set across a lockstep clause; `let mut` applies mutability to every binder in the head.
 - `switch` / `case` / `default` — switch-like dispatch; alternatives use commas: `case a, b { ... }` (la `casu a, b { ... }`)

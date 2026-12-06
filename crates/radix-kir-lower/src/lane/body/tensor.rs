@@ -2,7 +2,7 @@
 //! `PrivateArray`s and `Place::Private` loads and stores.
 
 use super::super::types::{Carrier, Cell, cell, impossible, internal, not_yet, resolve};
-use super::{Body, Slot, Val, exact, int_const};
+use super::{Body, Buffer, Slot, Val, exact, int_const};
 use crate::LowerError;
 use radix_kir::build::expr;
 use radix_kir::ir::{Constant, Rounding, StorePolicy};
@@ -17,7 +17,7 @@ use radix_mir::{
     MirConversion, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirType, MirUnOp, MirValue,
     MirValueKind,
 };
-use radix_types::{IndexExpr, Type};
+use radix_types::{IndexExpr, Type, TypeTable};
 
 /// A lane-local tensor allocated as a KIR [`PrivateArray`].
 #[derive(Debug, Clone)]
@@ -58,6 +58,17 @@ pub(super) enum TempAggregate {
     DeadArray,
 }
 
+/// The element type and shape of a direct tensor type; `None` for anything else.
+fn tensor_type_parts(
+    types: &TypeTable,
+    ty: MirType,
+) -> Option<(radix_types::TypeId, radix_types::IndexId)> {
+    match types.get(resolve(types, ty)) {
+        Type::Tensor(element, shape) => Some((*element, *shape)),
+        _ => None,
+    }
+}
+
 fn zero_expr(carrier: Carrier) -> Expr {
     match carrier {
         Carrier::Int | Carrier::D64 => Expr::Const(Constant::Int {
@@ -90,6 +101,290 @@ impl<'a> Body<'a> {
             self.types().get(resolve(self.types(), ty)),
             Type::Tensor(_, _)
         )
+    }
+
+    /// Resolve a place to the buffer its reads and stores address: a bound
+    /// kernel buffer, or the buffer a reshape view aliases (see
+    /// [`Self::tensor_reshape_view`]).
+    pub(super) fn buffer_for_place<'p>(
+        &self,
+        place: &'p MirPlace,
+    ) -> Option<(Buffer, &'p [MirProjection])> {
+        // A view aliases its source buffer whole, so its base resolves with
+        // the read's own projections (a view is never a class tensor field).
+        let view_base = match place.base {
+            MirPlaceBase::Local(local) => Some(Slot::Local(local)),
+            MirPlaceBase::Temp(temp) => Some(Slot::Temp(temp)),
+        };
+        if let Some(buffer) = view_base.and_then(|slot| self.views.get(&slot)) {
+            return Some((buffer.clone(), place.projections.as_slice()));
+        }
+        self.bindings()
+            .buffer_for_place(place)
+            .map(|(buffer, rest)| (buffer.clone(), rest))
+    }
+
+    fn view_destination(&self, destination: &MirPlace) -> Result<Slot, LowerError> {
+        let slot = match destination.base {
+            MirPlaceBase::Local(local) => Slot::Local(local),
+            MirPlaceBase::Temp(temp) => Slot::Temp(temp),
+        };
+        if self.strided_views.contains_key(&slot) {
+            return Err(not_yet("a lane-local tensor assigned over a permute view"));
+        }
+        if self.views.contains_key(&slot) {
+            return Err(not_yet("a lane-local tensor assigned over a reshape view"));
+        }
+        Ok(slot)
+    }
+
+    fn view_binding_available(&self, destination: &MirPlace, slot: Slot) -> bool {
+        !self.private.tensors.contains_key(&slot)
+            && !matches!(destination.base, MirPlaceBase::Temp(temp) if self.consts.temp_aggregates.contains_key(&temp))
+            && self.buffer_for_place(destination).is_none()
+    }
+
+    /// Bind a statically shaped permutation to its backing buffer.
+    pub(super) fn tensor_permute_view(
+        &mut self,
+        destination: &MirPlace,
+        args: &[MirOperand],
+        return_ty: MirType,
+        map: &radix_mir::MirTensorPermute,
+    ) -> Result<(), LowerError> {
+        if !destination.projections.is_empty() {
+            return Err(not_yet("a permute stored through a projection"));
+        }
+        let [source] = args else {
+            return Err(not_yet("a permute without one source"));
+        };
+        let slot = self.view_destination(destination)?;
+        if !self.view_binding_available(destination, slot) {
+            return Err(not_yet("a permute assigned over an existing tensor"));
+        }
+        let place = match source {
+            MirOperand::Place(place) if place.projections.is_empty() => place.clone(),
+            MirOperand::Temp(temp) => MirPlace::temp(*temp),
+            _ => return Err(not_yet("a permute of a projected or unnamed tensor")),
+        };
+        let Some((buffer, _)) = self.buffer_for_place(&place) else {
+            return Err(not_yet("a permute of a tensor that is not a kernel buffer"));
+        };
+        if buffer.record.is_some() || buffer.packed.is_some() || buffer.lanes.is_some() {
+            return Err(not_yet("a permute of a packed, record or vector tensor"));
+        }
+        let source_ty = radix_mir::local_ty::operand_ty(self.function(), source)
+            .ok_or_else(|| internal("a permute source with no type"))?;
+        let (source_element, source_shape) = tensor_type_parts(self.types(), source_ty)
+            .ok_or_else(|| internal("a permute with a non-tensor source"))?;
+        let (result_element, result_shape) = tensor_type_parts(self.types(), return_ty)
+            .ok_or_else(|| internal("a permute with a non-tensor result"))?;
+        let dims = |shape| {
+            radix_mir::figura::i64s_from_literal_index(shape, self.types()).and_then(|dims| {
+                dims.into_iter()
+                    .map(|d| u64::try_from(d).ok())
+                    .collect::<Option<Vec<_>>>()
+            })
+        };
+        let source_dims =
+            dims(source_shape).ok_or_else(|| not_yet("a permute with dynamic shape"))?;
+        let result_dims =
+            dims(result_shape).ok_or_else(|| not_yet("a permute with dynamic shape"))?;
+        let source_slot = match place.base {
+            MirPlaceBase::Local(local) => Slot::Local(local),
+            MirPlaceBase::Temp(temp) => Slot::Temp(temp),
+        };
+        let source_view = match self.strided_views.get(&source_slot) {
+            Some(view) => view.clone(),
+            None => radix_mir::MirStridedView::contiguous(source_dims.clone(), 0)
+                .ok_or_else(|| not_yet("a permute with unrepresentable strides"))?,
+        };
+        let view = source_view
+            .permute(map)
+            .ok_or_else(|| internal("a permute with mismatched rank"))?;
+        if source_element != result_element
+            || source_view.dims() != source_dims
+            || view.dims() != result_dims
+        {
+            return Err(internal("a permute with mismatched shape or element type"));
+        }
+        // Address arithmetic in lane bodies uses signed 64-bit indices.
+        let count = result_dims
+            .iter()
+            .try_fold(1u64, |n, &d| n.checked_mul(d))
+            .ok_or_else(|| not_yet("a permute with unrepresentable element count"))?;
+        if count == 0
+            || count > i64::MAX as u64
+            || view
+                .linear_element_offset(count - 1)
+                .is_none_or(|n| n > i64::MAX as u64)
+        {
+            return Err(not_yet("an empty or unrepresentable permute view"));
+        }
+        self.views.insert(slot, buffer);
+        self.strided_views.insert(slot, view);
+        Ok(())
+    }
+
+    /// Bind `destination ← source.reshape(shape)` as a zero-copy view.
+    ///
+    /// A reshape preserves the flat element order, so the view reads and
+    /// writes the source buffer at the same flat index and needs no storage
+    /// of its own. Only a source the body already names resolves — a kernel
+    /// buffer or an earlier view — and only when the element type is unchanged
+    /// and the element count is provably the same. An explicit shape must be
+    /// a single-use literal matching the result axes; runtime shapes are refused.
+    pub(super) fn tensor_reshape_view(
+        &mut self,
+        destination: &MirPlace,
+        args: &[MirOperand],
+        return_ty: MirType,
+    ) -> Result<(), LowerError> {
+        if !destination.projections.is_empty() {
+            return Err(not_yet("a reshape stored through a projection"));
+        }
+        let [source, shape] = args else {
+            return Err(not_yet("a reshape without exactly one shape operand"));
+        };
+        let slot = self.view_destination(destination)?;
+        if !self.view_binding_available(destination, slot) {
+            return Err(not_yet("a reshape assigned over an existing tensor"));
+        }
+        let MirOperand::Place(source_place) = source else {
+            return Err(not_yet("a reshape of a tensor that is not a named place"));
+        };
+        if !source_place.projections.is_empty() {
+            return Err(not_yet("a reshape of a projected tensor"));
+        }
+        let source_slot = match source_place.base {
+            MirPlaceBase::Local(local) => Slot::Local(local),
+            MirPlaceBase::Temp(temp) => Slot::Temp(temp),
+        };
+        if self.strided_views.contains_key(&source_slot) {
+            return Err(not_yet("a reshape of a strided view"));
+        }
+        let Some((buffer, _)) = self.buffer_for_place(source_place) else {
+            return Err(not_yet("a reshape of a tensor that is not a kernel buffer"));
+        };
+        // These buffers read through a cell decoder the view cannot retarget
+        // without moving storage; they stay refused by name.
+        if buffer.record.is_some() {
+            return Err(not_yet("a reshape of a record tensor in a lane body"));
+        }
+        if buffer.lanes.is_some() {
+            return Err(not_yet("a reshape of a vector tensor in a lane body"));
+        }
+        let source_ty = radix_mir::local_ty::operand_ty(self.function(), source)
+            .ok_or_else(|| internal("a reshape source with no type"))?;
+        let Some((source_element, source_shape)) = tensor_type_parts(self.types(), source_ty)
+        else {
+            return Err(not_yet("a reshape of a tensor that is not a tensor"));
+        };
+        let Some((result_element, result_shape)) = tensor_type_parts(self.types(), return_ty)
+        else {
+            return Err(internal("a reshape with a non-tensor result"));
+        };
+        if source_element != result_element {
+            return Err(not_yet("a reshape that changes the element type"));
+        }
+        let dims = radix_mir::figura::i64s_from_literal_index(result_shape, self.types());
+        if self.reshape_literal_shape(shape).as_deref() != dims.as_deref() || dims.is_none() {
+            return Err(not_yet(
+                "a reshape whose shape operand does not prove the result shape",
+            ));
+        }
+        let counts = |shape| {
+            radix_mir::figura::i64s_from_literal_index(shape, self.types()).and_then(|dims| {
+                dims.into_iter().try_fold(1u64, |count, dim| {
+                    count.checked_mul(u64::try_from(dim).ok()?)
+                })
+            })
+        };
+        let equal = match (counts(source_shape), counts(result_shape)) {
+            (Some(source), Some(result)) => source == result,
+            _ => radix_mir::resident_view::symbolic_shape_counts_equal(
+                source_shape,
+                result_shape,
+                self.types(),
+            ),
+        };
+        if !equal {
+            return Err(not_yet(
+                "a reshape whose element count or shape the body cannot prove",
+            ));
+        }
+        self.views.insert(slot, buffer);
+        Ok(())
+    }
+
+    /// A bare literal temp, defined in the call's block and used only by this
+    /// reshape, cannot have been mutated or escaped through an alias.
+    fn reshape_literal_shape(&self, operand: &MirOperand) -> Option<Vec<i64>> {
+        use radix_mir::read_analysis::{operand_slot, statement_destination_place};
+        use radix_mir::visit::{MirVisitor, walk_function, walk_operand, walk_place};
+        use radix_mir::{MirFunction, MirStatementKind};
+
+        struct Uses {
+            base: MirPlaceBase,
+            count: usize,
+        }
+        impl MirVisitor for Uses {
+            fn visit_operand(&mut self, operand: &MirOperand) {
+                if matches!(operand, MirOperand::Temp(_))
+                    && operand_slot(operand) == Some(self.base.clone())
+                {
+                    self.count += 1;
+                }
+                walk_operand(self, operand);
+            }
+            fn visit_place(&mut self, place: &MirPlace) {
+                if place.base == self.base {
+                    self.count += 1;
+                }
+                walk_place(self, place);
+            }
+        }
+        let base = operand_slot(operand)?;
+        if !matches!(base, MirPlaceBase::Temp(_))
+            || matches!(operand, MirOperand::Place(place) if !place.projections.is_empty())
+        {
+            return None;
+        }
+        let function: &MirFunction = self.function();
+        let mut uses = Uses {
+            base: base.clone(),
+            count: 0,
+        };
+        walk_function(&mut uses, function);
+        // Exactly the definition and this reshape argument, including uses in
+        // callees, conversions, projections, and terminators.
+        if uses.count != 2 {
+            return None;
+        }
+        let (block_index, call_index) = self.at;
+        let block = function.blocks.get(block_index)?;
+        let statement = block.statements[..call_index].iter().find(|statement| {
+            statement_destination_place(statement)
+                .is_some_and(|place| place.base == base && place.projections.is_empty())
+        })?;
+        let MirStatementKind::Construct { aggregate, .. } = &statement.kind else {
+            return None;
+        };
+        if aggregate.kind != MirAggregateKind::Array {
+            return None;
+        }
+        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+            return None;
+        };
+        items
+            .iter()
+            .map(|item| match item {
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(value))) => {
+                    Some(*value)
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     pub(super) fn is_private_tensor_place(&self, place: &MirPlace) -> bool {
@@ -295,6 +590,7 @@ impl<'a> Body<'a> {
         if !destination.projections.is_empty() {
             return Err(not_yet("a tensor constructed into a projected place"));
         }
+        self.view_destination(destination)?;
         self.private_tensor_spec(aggregate.ty)?;
         if let MirPlaceBase::Temp(temp) = destination.base {
             self.consts.temp_aggregates.insert(
@@ -324,6 +620,7 @@ impl<'a> Body<'a> {
         if !destination.projections.is_empty() {
             return Err(not_yet("TensorFill into a projected place"));
         }
+        self.view_destination(destination)?;
         let src_place = match tensor_arg {
             MirOperand::Place(place) => {
                 if !place.projections.is_empty() {
@@ -394,6 +691,7 @@ impl<'a> Body<'a> {
                 ));
             }
         };
+        let dest_slot = self.view_destination(place)?;
         if let MirPlaceBase::Temp(temp) = source.base
             && let Some((ty, fill)) = self.consts.take_vacua_tensor(temp)
         {
@@ -415,6 +713,22 @@ impl<'a> Body<'a> {
             MirPlaceBase::Local(local) => self.private.tensors.get(&Slot::Local(local)).cloned(),
             MirPlaceBase::Temp(temp) => self.private.tensors.get(&Slot::Temp(temp)).cloned(),
         };
+        // A reshape view forwards the source buffer to the destination name:
+        // both address the same storage in the same flat element order.
+        let source_slot = match source.base {
+            MirPlaceBase::Local(local) => Slot::Local(local),
+            MirPlaceBase::Temp(temp) => Slot::Temp(temp),
+        };
+        if let Some(buffer) = self.views.get(&source_slot).cloned() {
+            if !self.view_binding_available(place, dest_slot) {
+                return Err(not_yet("a reshape assigned over an existing tensor"));
+            }
+            self.views.insert(dest_slot, buffer);
+            if let Some(view) = self.strided_views.get(&source_slot).cloned() {
+                self.strided_views.insert(dest_slot, view);
+            }
+            return Ok(());
+        }
         let Some(src) = src else {
             return Err(not_yet(
                 "copying a non-local tensor into a lane-local tensor",
@@ -901,6 +1215,7 @@ impl<'a> Body<'a> {
         if !destination.projections.is_empty() {
             return Err(not_yet("TensorFromFlat into a projected place"));
         }
+        self.view_destination(destination)?;
         let seed_temp = match &args[0] {
             MirOperand::Temp(temp) => *temp,
             MirOperand::Place(place) if place.projections.is_empty() => match place.base {

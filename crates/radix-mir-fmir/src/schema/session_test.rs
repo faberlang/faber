@@ -10,7 +10,7 @@
 //! Proves the GI4-2 done-when:
 //!
 //! - the session facts round-trip on the wire (session section + cadence +
-//!   invocation mode + KV layout) through admission and the binary codec;
+//!   invocation mode + KV layout) through postcard and admission;
 //! - a wire-11 image WITHOUT the section admits unchanged (single-device
 //!   packages do not require the section — the MD-A15 precedent);
 //! - every mutated session fact fails admission with a typed diagnostic
@@ -18,32 +18,28 @@
 //! - the versioned ratchet is declared ([`WIRE_SESSION_SECTION_VERSION`]) and
 //!   enforced (a stale version fails closed);
 //! - the accepted wire versions stay untouched (the nested device-program
-//!   wire 11, the outer image version 6, and the distributed-section version
-//!   1 are all unchanged).
+//!   wire, the package artifact version, and the distributed-section version
+//!   are all unchanged).
 
 use super::{
-    EXECUTOR_PLAN_SECTION_VERSION, EXECUTOR_PLAN_V2_VERSION, FMIR_TARGET_NAME, FmirBinaryImageFile,
-    FmirDeviceArtifactsSection, FmirDeviceProgramSection, FmirDeviceSection, FmirDeviceSelection,
-    FmirExecutorPlanSection, FmirExecutorPlanSectionV2, FmirSessionSection, FmirSessionSectionV2,
-    FmirTextRuntimeSection, FmirTextSourceIdentity, FmirTextSourcesSection,
-    FmirTextToolchainSection, FmirTextTypesSection, LEGACY_EXECUTOR_PLAN_SECTION_VERSION,
-    LEGACY_SESSION_SECTION_VERSION, PACKAGE_MIR_ARTIFACT_VERSION, WIRE_DEVICE_PROGRAM_VERSION,
-    WIRE_DISTRIBUTED_SECTION_VERSION, WIRE_KV_CACHE_SEMANTIC_CONTRACT_VERSION,
-    WIRE_SESSION_SECTION_VERSION, WireBinding, WireBufferIdentity, WireBufferLifetime,
-    WireBufferRole, WireBufferVersion, WireCollectionKernelPlan, WireDeviceProgram,
-    WireDeviceResource, WireDispatchSize, WireExecutorPlanV2, WireInitializationPolicy,
-    WireInputUpdateCadence, WireInvocationMode, WireKernelLaunchPlan, WireKernelUnit,
-    WireKvCacheAttentionFamily, WireKvCacheCapacityPolicy, WireKvCacheDtype, WireKvCacheLayout,
-    WireKvCacheRopePairing, WireKvCacheSemanticV2, WireKvCacheVLayout, WireKvReservePolicy,
-    WireLaunchUnit, WireObservationCadence, WireObservationFact, WireProgramLifetime,
-    WireResourceAccess, WireResultBuffer, WireSemanticValue, WireSemanticValueOrigin,
-    WireSessionInput, WireSessionObservationCadence, WireStorageLayout, WireWorkgroupCount,
-    WireWorkgroupSize, admit_device_section, admit_session_section,
+    EXECUTOR_PLAN_SECTION_VERSION, EXECUTOR_PLAN_V2_VERSION, FmirDeviceArtifactsSection,
+    FmirDeviceProgramSection, FmirDeviceSection, FmirDeviceSelection, FmirExecutorPlanSection,
+    FmirExecutorPlanSectionV2, FmirSessionSection, FmirSessionSectionV2,
+    LEGACY_EXECUTOR_PLAN_SECTION_VERSION, LEGACY_SESSION_SECTION_VERSION,
+    PACKAGE_MIR_ARTIFACT_VERSION, WIRE_DEVICE_PROGRAM_VERSION, WIRE_DISTRIBUTED_SECTION_VERSION,
+    WIRE_KV_CACHE_SEMANTIC_CONTRACT_VERSION, WIRE_SESSION_SECTION_VERSION, WireBinding,
+    WireBufferIdentity, WireBufferLifetime, WireBufferRole, WireBufferVersion,
+    WireCollectionKernelPlan, WireDeviceProgram, WireDeviceResource, WireDispatchSize,
+    WireExecutorPlanV2, WireInitializationPolicy, WireInputUpdateCadence, WireInvocationMode,
+    WireKernelLaunchPlan, WireKernelUnit, WireKvCacheAttentionFamily, WireKvCacheCapacityPolicy,
+    WireKvCacheDtype, WireKvCacheLayout, WireKvCacheRopePairing, WireKvCacheSemanticV2,
+    WireKvCacheVLayout, WireKvReservePolicy, WireLaunchUnit, WireObservationCadence,
+    WireObservationFact, WireProgramLifetime, WireResourceAccess, WireResultBuffer,
+    WireSemanticValue, WireSemanticValueOrigin, WireSessionInput, WireSessionObservationCadence,
+    WireStorageLayout, WireWorkgroupCount, WireWorkgroupSize, admit_device_section,
+    admit_session_section,
 };
 use crate::error::FmirImageError;
-use crate::{decode_binary_image, encode_binary_image};
-use radix_mir::MirProgram;
-use radix_types::TypeTable;
 
 /// The single-device program fixture (the session-section substrate): a
 /// minimal program that passes `validate_wire_program` (F1–F7) and declares
@@ -255,44 +251,15 @@ fn session_section_round_trips_through_admission() {
 }
 
 #[test]
-fn session_image_round_trips_through_the_binary_codec() {
-    let image = FmirBinaryImageFile {
-        version: PACKAGE_MIR_ARTIFACT_VERSION,
-        target: FMIR_TARGET_NAME.to_owned(),
-        package_root: ".".to_owned(),
-        entry: "main.fab".to_owned(),
-        entry_function: "run_entry".to_owned(),
-        toolchain: FmirTextToolchainSection {
-            device_mode: radix_types::DeviceMode::Explicit,
-            faber_cli_version: "0.79.0".to_owned(),
-        },
-        runtime: FmirTextRuntimeSection {
-            requirement: vec!["host:argv".to_owned()],
-        },
-        sources: FmirTextSourcesSection {
-            source: vec![FmirTextSourceIdentity {
-                file: "main.fab".to_owned(),
-                hash: "fnv64:0000000000000000".to_owned(),
-            }],
-        },
-        cli: None,
-        exit_code: Some(0),
-        types: FmirTextTypesSection {
-            table: TypeTable::new().snapshot(),
-        },
-        interner: vec!["main".to_owned()],
-        device_function_metadata: Vec::new(),
-        program: MirProgram::new(),
-        device: Some(device_section_with_session(Some(honest_session_section()))),
-    };
-    let bytes = encode_binary_image(&image).expect("encode binary image");
-    let decoded = decode_binary_image(&bytes, "0.79.0").expect("session image decodes and admits");
-    assert!(decoded.device.is_some());
+fn session_section_round_trips_through_postcard_admission() {
+    let device = device_section_with_session(Some(honest_session_section()));
+    let bytes = postcard::to_allocvec(&device).expect("device section serializes");
+    let decoded: FmirDeviceSection = postcard::from_bytes(&bytes).expect("device section decodes");
+    admit_device_section(&decoded).expect("session device section decodes and admits");
     let session = decoded
-        .device
+        .session
         .as_ref()
-        .and_then(|device| device.session.as_ref())
-        .expect("the decoded image carries the session section");
+        .expect("the decoded device section carries the session section");
     assert_eq!(session.v, WIRE_SESSION_SECTION_VERSION);
     assert_eq!(session.kv_layout.context_length, 8192);
     assert_eq!(session.invocation_modes.len(), 2);

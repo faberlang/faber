@@ -262,6 +262,15 @@ describe "JSON serialization" {
         assert roundtrip.unicode ≡ payload.unicode
     }
 
+    test "round trips raw multibyte text beside escapes" {
+        let json original ← {"text": "λ𝄞 line\nλ"}
+        let string wire ← stringify(original)
+        assert wire ≡ «{"text":"λ𝄞 line\\nλ"}»
+        let value tree ← parse_valid(wire) ↦ value
+        let map<string, value> root ← map_of(tree)
+        assert (root.get("text") ↦ string) ≡ "λ𝄞 line\nλ"
+    }
+
     test "serializes integers at and beyond the int boundary as bare numbers" {
         let string wire ← «{"max":9223372036854775807,"min":-9223372036854775808,"over":9223372036854775808,"under":-9223372036854775809}»
         assert stringify(parse_valid(wire)) ≡ wire

@@ -282,8 +282,14 @@ impl Body<'_> {
         if self.is_lane_place(place) {
             return self.store_lane(place, value);
         }
-        if let Some((buffer, projections)) = self.bindings().buffer_for_place(place) {
-            let buffer = buffer.clone();
+        let slot = match place.base {
+            MirPlaceBase::Local(local) => Slot::Local(local),
+            MirPlaceBase::Temp(temp) => Slot::Temp(temp),
+        };
+        if self.strided_views.contains_key(&slot) {
+            return Err(not_yet("a store through a permute view"));
+        }
+        if let Some((buffer, projections)) = self.buffer_for_place(place) {
             return self.store_buffer_place(&buffer, projections, value);
         }
         if let Some(private) = self.private_tensor_of(place)? {

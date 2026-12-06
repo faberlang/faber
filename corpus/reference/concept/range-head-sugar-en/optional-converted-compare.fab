@@ -1,0 +1,57 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range", "range_expr"]
+canonical = false
+summary = "Converted range binders feed optional folds and optional comparisons use presence."
+syntax = "reduce via max exclusive <end> let <binder> ↦ f64 { return <value> }"
+related = ["reduce", "max", "first"]
+
++++ faber
+enum Color {
+    red,
+    green
+}
+
+class Pair {
+    let int x
+}
+
+fn pick(int n) → int ∪ none {
+    return n
+}
+
+main {
+    let int ∪ none absent ← null
+    let int ∪ none other ← null
+    let int ∪ none present ← pick(0)
+    print absent ≡ other
+    print absent ≡ present
+    print present ≢ absent
+    let Color ∪ none color ← Color.red
+    let Color ∪ none missing ← null
+    print color ≢ missing
+    let Color selected ← color coalesce Color.green
+    print selected ≡ Color.red
+    let Pair ∪ none pair ← Pair { x = 7 }
+    let Pair fallback ← Pair { x = 9 }
+    let Pair value ← pair coalesce fallback
+    print value.x
+    print reduce via max exclusive -2 let x ↦ f64 { return x }
+    print reduce via min from 4 … 0 step 2 let x ↦ f64 if x ≻ 0.0 { return x }
+    print reduce via first from 4 … 0 step 2 let x ↦ f64 { return x ≺ 4.0 }
+}
+
++++ text stdout
+true
+false
+true
+true
+true
+7
+none
+2.0
+2

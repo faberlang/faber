@@ -722,9 +722,9 @@ pub enum TokenKind {
     /// Inclusive range glyph `…`, one Unicode scalar rather than ASCII `...`.
     Ellipsis, // … inclusive
 
-    // === Compact clausura joint (glyph; never a keyword / pack row) ===
-    /// Compact closure-body joint `∴`, not the compact statement-body keyword `ergo`.
-    Therefore, // ∴ compact clausura joint only (not statement bodies)
+    // === Therefore joint (glyph; never a keyword / pack row) ===
+    /// Expression-body joint `∴`, also used by compact closures.
+    Therefore, // ∴ expression-return or closure joint
 
     // === Comments and trivia ===
     /// Hash-comment contents without `#` or trailing whitespace, interned raw.

@@ -56,7 +56,10 @@ impl Parser {
                         self.previous_span(),
                     ));
                 }
-                if self.check(&TokenKind::LBrace) || self.check_keyword_ident(TokenKind::Ergo) {
+                if self.check(&TokenKind::LBrace)
+                    || self.check(&TokenKind::Therefore)
+                    || self.check_keyword_ident(TokenKind::Ergo)
+                {
                     break;
                 }
                 continue;
@@ -64,7 +67,10 @@ impl Parser {
             if self.eat_identifier_text(radix_lexer::KeywordId::Cum) {
                 continue;
             }
-            if self.check(&TokenKind::LBrace) || self.check_keyword_ident(TokenKind::Ergo) {
+            if self.check(&TokenKind::LBrace)
+                || self.check(&TokenKind::Therefore)
+                || self.check_keyword_ident(TokenKind::Ergo)
+            {
                 break;
             }
             return Err(ParseError::from_id(
@@ -271,6 +277,7 @@ impl Parser {
             if self.eat(&TokenKind::Comma) {
                 let comma_span = self.previous_span();
                 if self.check(&TokenKind::LBrace)
+                    || self.check(&TokenKind::Therefore)
                     || self.check_keyword_ident(TokenKind::Ergo)
                     || self.is_keyword_key(radix_lexer::KeywordId::Cum)
                 {
@@ -285,6 +292,7 @@ impl Parser {
                 continue;
             }
             if self.check(&TokenKind::LBrace)
+                || self.check(&TokenKind::Therefore)
                 || self.check_keyword_ident(TokenKind::Ergo)
                 || self.is_keyword_key(radix_lexer::KeywordId::Cum)
                 || self.check_keyword_ident(TokenKind::Aut)

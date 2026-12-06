@@ -683,7 +683,7 @@ message = "falta la tabla de definiciones durante la emisión de código"
 help = "asegúrate de que el análisis semántico finalizó antes de ejecutar la emisión de código"
 
 [diagnostics.E0051]
-message = "se rechaza la ejecución en el intérprete de MIR: {detail}"
+message = "no se puede ejecutar este programa: {detail}"
 help = "pasa `--device interpreter` para ejecutar en el intérprete de MIR"
 
 [diagnostics.E0052]
@@ -1203,7 +1203,7 @@ message = "los enlaces `{itera}` `{de}` son siempre fijos (se esperaba `{expecte
 help = "`{de}` enlaza un índice o clave, no un elemento mutable; usa `{sit}`"
 
 [diagnostics.E0181]
-message = "se esperaba {expected}"
+message = "se esperaba `{ex}`, `{de}` o `{ab}`"
 help = "elige `{ex}`, `{de}` o `{ab}` antes de la expresión iterable"
 
 [diagnostics.E0182]
@@ -1975,8 +1975,8 @@ message = "valor de caso no válido"
 help = "usa una expresión de caso válida"
 
 [diagnostics.E0374]
-message = "`∴` es solo para expresiones `{clausura}` compactas"
-help = "usa `{ergo}` para un cuerpo de una sola sentencia, o encierra el cuerpo entre llaves"
+message = "`∴` no está permitido en esta posición"
+help = "use `∴` solo para un cuerpo de expresión compacto"
 
 [diagnostics.E0375]
 message = "`{ergo}` es solo para cuerpos de una sola sentencia"
@@ -8287,3 +8287,20 @@ help = "Copia en un tensor completo"
 [diagnostics.E1850]
 message = "`{exspecta}` no puede aparecer dentro de una subexpresión"
 help = "Enlázalo con `{sit} T name ← {exspecta} f` (o `↢`) o muévelo a su propia sentencia"
+
+[diagnostics.E1851]
+message = "`{operator}` en ASCII no es sintaxis de Faber; escribe `{glyph}`"
+help = "las flechas son `←` y `→`, la negación es `{non}` y la unión es `∪`; `|…|` delimita un literal de bytes"
+
+[diagnostics.E1852]
+message = "esta declaración no es sintaxis de Faber"
+help = "escribe el tipo antes del nombre (`{sit} int x ← 5`) y declara funciones con `{functio} add(int a, int b) → int`"
+
+[diagnostics.E1853]
+message = "el cuerpo de un mapa de campos debe devolver el propio tipo del campo ({field})"
+help = "devuelve un valor del tipo del campo"
+
+
+[diagnostics.E1854]
+message = "un elemento de tensor, vector, matriz o disperso no puede ser `never`"
+help = "usa un tipo numérico habitado para el elemento"

@@ -76,6 +76,7 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
             start,
             end,
             step,
+            step_fact,
             implied_start,
             kind,
         } => node(
@@ -90,6 +91,15 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
                     match kind {
                         radix_hir::HirRangeKind::Inclusive => "inclusive",
                         radix_hir::HirRangeKind::Exclusive => "exclusive",
+                    }
+                    .into(),
+                ),
+                Sexp::Symbol(
+                    match step_fact {
+                        radix_hir::HirRangeStepFact::Absent => "absent",
+                        radix_hir::HirRangeStepFact::KnownPositive => "known-positive",
+                        radix_hir::HirRangeStepFact::KnownNonpositive => "known-nonpositive",
+                        radix_hir::HirRangeStepFact::Unknown => "unknown",
                     }
                     .into(),
                 ),
@@ -132,9 +142,11 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
         | K::CarriedReduction { .. }
         | K::CarriedReduce { .. }
         | K::Sort { .. } => super::hir_expr_reduce::encode_reduce(&v.kind, i)?,
-        K::For { .. } | K::ForLockstep { .. } | K::ForRange { .. } => {
-            super::hir_expr_loop::encode_loop(&v.kind, i)?
-        }
+        K::For { .. }
+        | K::ForLockstep { .. }
+        | K::ForRange { .. }
+        | K::ForFields { .. }
+        | K::MapFields { .. } => super::hir_expr_loop::encode_loop(&v.kind, i)?,
         K::Closure(params, ret, err, body) => {
             super::hir_expr_scope::encode_closure(params, *ret, *err, body, i)?
         }
@@ -293,20 +305,40 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
                 ),
             ],
         ),
+        K::Ascribe {
+            source,
+            target,
+            entries,
+        } => node(
+            "ascribe",
+            [
+                encode_hir_expression(source, i)?,
+                encode_u64(target.0.into()),
+                entries.as_ref().map_or(Ok(Sexp::Nil), |entries| {
+                    Ok(node(
+                        "entries",
+                        entries
+                            .iter()
+                            .map(|field| encode_object_field(field, i))
+                            .collect::<Result<Vec<_>, HirArtifactError>>()?,
+                    ))
+                })?,
+            ],
+        ),
         K::Gradient { .. }
         | K::OptionalChain(..)
         | K::NonNull(..)
-        | K::ForFields { .. }
         | K::Marked { .. }
         | K::ConversionAssign { .. }
-        | K::Ascribe { .. }
         | K::Route { .. }
         | K::Ref(..)
         | K::CopyInto { .. }
         | K::SinkInto { .. }
         | K::Format { .. }
-        | K::Error
-        | K::ShapedCompare(..) => return Err(invalid("unsupported expression kind")),
+        | K::ShapedCompare(..) => super::hir_expr_places::encode(&v.kind, i)?,
+        K::Error => {
+            return Err(invalid("unsupported expression kind"));
+        }
     };
     Ok(node(
         "expression",
@@ -558,21 +590,12 @@ pub fn decode_hir_expression(
         ("deref", [x]) => K::Deref(Box::new(decode_hir_expression(x, i, types)?)),
         ("read-line", [Sexp::Bool(line)]) => K::ReadLine(*line),
         ("embed", [path]) => K::Embed(decode_symbol(path, i)?),
-        ("range", [start, end, step, Sexp::Bool(implied_start), kind]) => K::Range {
-            start: Box::new(decode_hir_expression(start, i, types)?),
-            end: Box::new(decode_hir_expression(end, i, types)?),
-            step: if matches!(step, Sexp::Nil) {
-                None
-            } else {
-                Some(Box::new(decode_hir_expression(step, i, types)?))
-            },
-            implied_start: *implied_start,
-            kind: match kind {
-                Sexp::Symbol(s) if s == "inclusive" => radix_hir::HirRangeKind::Inclusive,
-                Sexp::Symbol(s) if s == "exclusive" => radix_hir::HirRangeKind::Exclusive,
-                _ => return Err(invalid("unknown range kind")),
-            },
-        },
+        ("range", [start, end, step, Sexp::Bool(implied_start), kind]) => {
+            decode_range(start, end, step, *implied_start, None, kind, i, types)?
+        }
+        ("range", [start, end, step, Sexp::Bool(implied_start), kind, fact]) => {
+            decode_range(start, end, step, *implied_start, Some(fact), kind, i, types)?
+        }
         ("assign", [a, b]) => K::Assign(
             Box::new(decode_hir_expression(a, i, types)?),
             Box::new(decode_hir_expression(b, i, types)?),
@@ -595,7 +618,7 @@ pub fn decode_hir_expression(
         (tag @ ("reduction" | "scan" | "carried-reduction" | "carried-reduce" | "sort"), args) => {
             super::hir_expr_reduce::decode_reduce(tag, args, i, types)?
         }
-        (tag @ ("for" | "for-lockstep" | "for-range"), args) => {
+        (tag @ ("for" | "for-lockstep" | "for-range" | "for-fields" | "map-fields"), args) => {
             super::hir_expr_loop::decode_loop(tag, args, i, types)?
         }
         ("closure", args) => super::hir_expr_scope::decode_closure(args, i, types)?,
@@ -629,7 +652,31 @@ pub fn decode_hir_expression(
                 exhaustive,
             }
         }
-        _ => return Err(invalid("unknown expression or arity")),
+        ("ascribe", [source, target, entries]) => {
+            let target = TypeId(index_number(target)?);
+            if target.0 as usize >= types.type_count() {
+                return Err(invalid("ascribe target type outside table"));
+            }
+            let entries = if matches!(entries, Sexp::Nil) {
+                None
+            } else {
+                let ("entries", items) = index_tag(entries)? else {
+                    return Err(invalid("expected entries node"));
+                };
+                Some(
+                    items
+                        .iter()
+                        .map(|field| decode_object_field(field, i, types))
+                        .collect::<Result<Vec<_>, _>>()?,
+                )
+            };
+            K::Ascribe {
+                source: Box::new(decode_hir_expression(source, i, types)?),
+                target,
+                entries,
+            }
+        }
+        (tag, args) => super::hir_expr_places::decode(tag, args, i, types)?,
     };
     Ok(HirExpression {
         id: HirId(index_number(&a[0])?),
@@ -637,4 +684,98 @@ pub fn decode_hir_expression(
         ty,
         kind,
     })
+}
+
+/// Decode a `range` node: bounds, optional step, implied-start flag, optional
+/// step fact, and the inclusivity kind. A form without the fact derives it
+/// from the step's presence (`Absent` without a step, `Unknown` with one).
+fn decode_range(
+    start: &Sexp,
+    end: &Sexp,
+    step: &Sexp,
+    implied_start: bool,
+    fact: Option<&Sexp>,
+    kind: &Sexp,
+    i: &mut Interner,
+    types: &TypeTable,
+) -> Result<K, HirArtifactError> {
+    let step = if matches!(step, Sexp::Nil) {
+        None
+    } else {
+        Some(Box::new(decode_hir_expression(step, i, types)?))
+    };
+    let step_fact = match fact {
+        None => {
+            if step.is_none() {
+                radix_hir::HirRangeStepFact::Absent
+            } else {
+                radix_hir::HirRangeStepFact::Unknown
+            }
+        }
+        Some(Sexp::Symbol(s)) if s == "absent" => radix_hir::HirRangeStepFact::Absent,
+        Some(Sexp::Symbol(s)) if s == "known-positive" => {
+            radix_hir::HirRangeStepFact::KnownPositive
+        }
+        Some(Sexp::Symbol(s)) if s == "known-nonpositive" => {
+            radix_hir::HirRangeStepFact::KnownNonpositive
+        }
+        Some(Sexp::Symbol(s)) if s == "unknown" => radix_hir::HirRangeStepFact::Unknown,
+        _ => return Err(invalid("unknown range step fact")),
+    };
+    Ok(K::Range {
+        start: Box::new(decode_hir_expression(start, i, types)?),
+        end: Box::new(decode_hir_expression(end, i, types)?),
+        step,
+        step_fact,
+        implied_start,
+        kind: match kind {
+            Sexp::Symbol(s) if s == "inclusive" => radix_hir::HirRangeKind::Inclusive,
+            Sexp::Symbol(s) if s == "exclusive" => radix_hir::HirRangeKind::Exclusive,
+            _ => return Err(invalid("unknown range kind")),
+        },
+    })
+}
+
+fn encode_object_field(
+    field: &radix_hir::HirObjectField,
+    i: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    let key = match &field.key {
+        radix_hir::HirObjectKey::Ident(symbol) => node("ident", [encode_symbol(*symbol, i)]),
+        radix_hir::HirObjectKey::String(symbol) => node("string", [encode_symbol(*symbol, i)]),
+        radix_hir::HirObjectKey::Computed(expr) => {
+            node("computed", [encode_hir_expression(expr, i)?])
+        }
+        radix_hir::HirObjectKey::Spread(expr) => node("spread", [encode_hir_expression(expr, i)?]),
+    };
+    let value = field
+        .value
+        .as_ref()
+        .map_or(Ok(Sexp::Nil), |expr| encode_hir_expression(expr, i))?;
+    Ok(node("object-field", [key, value]))
+}
+
+fn decode_object_field(
+    s: &Sexp,
+    i: &mut Interner,
+    types: &TypeTable,
+) -> Result<radix_hir::HirObjectField, HirArtifactError> {
+    let args = children(s, "object-field", 2)?;
+    let key = match index_tag(&args[0])? {
+        ("ident", [symbol]) => radix_hir::HirObjectKey::Ident(decode_symbol(symbol, i)?),
+        ("string", [symbol]) => radix_hir::HirObjectKey::String(decode_symbol(symbol, i)?),
+        ("computed", [expr]) => {
+            radix_hir::HirObjectKey::Computed(decode_hir_expression(expr, i, types)?)
+        }
+        ("spread", [expr]) => {
+            radix_hir::HirObjectKey::Spread(decode_hir_expression(expr, i, types)?)
+        }
+        _ => return Err(invalid("unknown object field key")),
+    };
+    let value = if matches!(args[1], Sexp::Nil) {
+        None
+    } else {
+        Some(decode_hir_expression(&args[1], i, types)?)
+    };
+    Ok(radix_hir::HirObjectField { key, value })
 }

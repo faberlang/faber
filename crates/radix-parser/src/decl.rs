@@ -137,8 +137,13 @@ impl Parser {
             self.errors.push(error);
         }
 
+        if let Some(error) = self.foreign_function_declaration_error() {
+            return Err(error);
+        }
+
         let kind = match self.peek().kind {
             TokenKind::LBrace => StmtKind::Block(self.parse_block()?),
+            TokenKind::Therefore => return Err(self.therefore_wrong_context_error()),
 
             // Keyword identity is locale-independent and claimed only in
             // statement-initial position.
@@ -264,6 +269,31 @@ impl Parser {
             leading_trivia,
             trailing_comment,
         })
+    }
+
+    /// Recognize a Python-style `def name(params)` statement head.
+    ///
+    /// `def`, `func`, and `function` are not Faber keywords, so the shape needs
+    /// a following name and argument list before it is diagnosed; an ordinary
+    /// identifier use stays an expression. The example lives in the pack row.
+    fn foreign_function_declaration_error(&self) -> Option<ParseError> {
+        let TokenKind::Ident(_) = self.peek().kind else {
+            return None;
+        };
+        let word = self.current_word();
+        if !matches!(word.as_str(), "def" | "func" | "function") {
+            return None;
+        }
+        if !matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+            || self.peek_at(2).kind != TokenKind::LParen
+        {
+            return None;
+        }
+        Some(ParseError::from_id(
+            DiagnosticId::ForeignDeclarationHabit,
+            ParseErrorKind::DeclarationInvalid,
+            self.current_span(),
+        ))
     }
 
     /// Return a PARSE010 diagnostic for an English glued async word at statement head.
@@ -818,6 +848,18 @@ impl Parser {
         } else {
             let first = self.current_span();
             let ty = self.parse_type_before_name()?;
+            // `let x: T` writes the name first. Point at the colon and name the
+            // type-before-name form instead of the identifier the pattern wanted.
+            if let TypeExprKind::Named(_, args) = &ty.kind
+                && args.is_empty()
+                && self.check(&TokenKind::Colon)
+            {
+                return Err(ParseError::from_id(
+                    DiagnosticId::ForeignDeclarationHabit,
+                    ParseErrorKind::DeclarationInvalid,
+                    self.current_span(),
+                ));
+            }
             // A lone word read as a type and followed by an initializer
             // operator was the name: the type slot is missing.
             if let TypeExprKind::Named(ident, args) = &ty.kind
@@ -1493,8 +1535,19 @@ impl Parser {
             None
         };
 
-        let body = if self.check(&TokenKind::LBrace) {
-            Some(self.parse_block()?)
+        let body = if self.check(&TokenKind::LBrace) || self.check(&TokenKind::Therefore) {
+            Some(self.parse_reduce_body()?)
+        } else if self.check_keyword_ident(TokenKind::Ergo) {
+            let start = self.current_span();
+            self.advance();
+            let stmt = self.parse_stmt()?;
+            let span = start.merge(stmt.span);
+            Some(BlockStmt {
+                statements: vec![stmt],
+                end_trivia: Vec::new(),
+                opener_comment: None,
+                span,
+            })
         } else if self.options.allow_bodyless_functions || nondum_declared {
             None
         } else {

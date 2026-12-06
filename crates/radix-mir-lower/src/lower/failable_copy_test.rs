@@ -420,3 +420,29 @@ fn byte_view_statement_lowers_through_a_try_call_to_the_byte_view_op() {
         "the ByteView helper is not reached through a TryCall edge"
     );
 }
+
+#[test]
+fn empty_error_channel_call_uses_infallible_mir_signature() {
+    let case = lower_case(
+        "+++ faber\ntype Empty = never\n\
+        fn value() → int ⇥ Empty { return 42 }\n\
+        fn caller() → int { return value() }\n",
+    );
+    let value = function_named(&case, "value");
+    let caller = function_named(&case, "caller");
+    assert_eq!(value.error_ty, None);
+    assert_eq!(caller.error_ty, None);
+    assert!(
+        caller
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .any(|s| matches!(&s.kind, MirStatementKind::Call { .. }))
+    );
+    assert!(
+        !caller
+            .blocks
+            .iter()
+            .any(|b| matches!(b.terminator.kind, MirTerminatorKind::TryCall { .. }))
+    );
+}

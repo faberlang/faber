@@ -501,7 +501,7 @@ message = "thiếu bảng định nghĩa trong quá trình phát mã"
 help = "hãy đảm bảo quá trình phân tích ngữ nghĩa đã hoàn tất trước khi chạy phát mã"
 
 [diagnostics.E0051]
-message = "từ chối chạy trên trình thông dịch MIR: {detail}"
+message = "không thể chạy chương trình này: {detail}"
 help = "hãy truyền `--device interpreter` để chạy trên trình thông dịch MIR"
 
 [diagnostics.E0052]
@@ -1021,7 +1021,7 @@ message = "ràng buộc `{itera}` `{de}` luôn là cố định (cần `{expecte
 help = "`{de}` ràng buộc một chỉ số hoặc khóa, không phải phần tử có thể thay đổi; hãy dùng `{sit}`"
 
 [diagnostics.E0181]
-message = "cần {expected}"
+message = "cần `{ex}`, `{de}`, hoặc `{ab}`"
 help = "hãy chọn `{ex}`, `{de}`, hoặc `{ab}` trước biểu thức có thể lặp"
 
 [diagnostics.E0182]
@@ -1793,8 +1793,8 @@ message = "giá trị nhánh case không hợp lệ"
 help = "hãy dùng một biểu thức case hợp lệ"
 
 [diagnostics.E0374]
-message = "`∴` chỉ dành cho các biểu thức `{clausura}` gọn"
-help = "hãy dùng `{ergo}` cho thân một câu lệnh, hoặc bọc thân trong dấu ngoặc nhọn"
+message = "Không cho phép `∴` ở vị trí này"
+help = "chỉ dùng `∴` cho thân biểu thức ngắn gọn"
 
 [diagnostics.E0375]
 message = "`{ergo}` chỉ dành cho thân một câu lệnh"
@@ -8322,3 +8322,20 @@ help = "Sao chép vào toàn bộ tensor"
 [diagnostics.E1850]
 message = "`{exspecta}` không thể xuất hiện bên trong một biểu thức con"
 help = "hãy gán bằng `{sit} T name ← {exspecta} f` (hoặc `↢`) hoặc tách thành một câu lệnh riêng"
+
+[diagnostics.E1851]
+message = "`{operator}` dạng ASCII không phải cú pháp Faber; viết `{glyph}`"
+help = "mũi tên là `←` và `→`, phủ định là `{non}`, hợp là `∪`; `|…|` bao một literal byte"
+
+[diagnostics.E1852]
+message = "khai báo này không phải cú pháp Faber"
+help = "viết kiểu trước tên (`{sit} int x ← 5`) và khai báo hàm bằng `{functio} add(int a, int b) → int`"
+
+[diagnostics.E1853]
+message = "thân của bản đồ trường phải trả về chính kiểu của trường ({field})"
+help = "trả về một giá trị có kiểu của trường"
+
+
+[diagnostics.E1854]
+message = "phần tử tensor, vector, ma trận hoặc cấu trúc thưa không thể là `never`"
+help = "dùng kiểu phần tử số có giá trị"

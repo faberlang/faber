@@ -638,11 +638,10 @@ pub enum MirCollectionOp {
     /// measured Gradus replacement runs within the campaign bound. No new
     /// packed layout, recipe or type id is admitted until then.
     TensorGroupedMatMul,
-    /// Head-batched attention. This is the collection identity the source
-    /// method `.attention` (same spelling in both locales) is to lower to;
-    /// no checked source spelling reaches it yet, so it stays internal
-    /// target-lane vocabulary. The receiver is the query tensor; the uncached
-    /// form takes key and value peers plus an explicit f32 `scale`, the
+    /// Head-batched attention. Checked uncached causal `.attention` (same
+    /// spelling in both locales) reaches this fused path. Internal device-plan
+    /// forms also use this vocabulary. The receiver is the query tensor; the
+    /// uncached form takes key and value peers plus an explicit f32 `scale`, the
     /// cached form adds `valid_len` and `query_pos` cursors. Its
     /// `<via full | causal>` policy selects the mask mode
     /// (`BuiltinAttentionPolicy`); `full` and an omitted policy fail closed.
@@ -874,6 +873,16 @@ pub enum MirCollectionOp {
     /// cost of folding pair concatenations. Appended to preserve the postcard
     /// discriminants of preceding `MirCollectionOp` variants in FMIR artifacts.
     Join,
+    /// Stable permutation of list indices ordered by their elements (`argsort`):
+    /// operands `[receiver, descending]`; result `lista<numerus>`. Equal elements keep
+    /// source order in both directions. Appended to preserve earlier postcard
+    /// discriminants.
+    Argsort,
+    /// Stable top-`k` selection (`topk`): operands `[receiver, k, descending]`;
+    /// result `iuncta<lista<T>, lista<numerus>>`. Equal elements keep source order
+    /// in both directions, and `k` is clamped to the receiver's length. Appended to
+    /// preserve earlier postcard discriminants.
+    TopK,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

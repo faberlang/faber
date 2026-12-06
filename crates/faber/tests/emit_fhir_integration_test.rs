@@ -1,37 +1,27 @@
 #![cfg(feature = "hir-fhir")]
 
-//! Integration tests for FHIR emit → load CLI round-trip.
-//!
-//! UNIT-U3.4: Proves that `faber emit -t fhir` produces valid `.fhir`
-//! artifacts that `load_fhir` accepts, and that the loaded unit produces
-//! codegen output identical to the original. Also covers CLI error paths.
-//!
-//! `done_when` §1: round-trip test
-//! `done_when` §2: CLI error path tests
+//! Portable HIR emit/load round trips and CLI input/output handling.
 
 #[cfg(all(
     feature = "hir-rust",
     feature = "hir-ts",
     feature = "hir-go",
-    feature = "hir-swift",
-    feature = "hir-faber"
+    feature = "hir-swift"
 ))]
 use radix::module::codegen::{Target, generate_from_analyzed};
 #[cfg(all(
     feature = "hir-rust",
     feature = "hir-ts",
     feature = "hir-go",
-    feature = "hir-swift",
-    feature = "hir-faber"
+    feature = "hir-swift"
 ))]
-use radix::module::driver::{AnalyzeRequest, Config, Session, analyze_source};
-use radix::module::hir::artifact::load_fhir;
+use radix::module::driver::{AnalyzeRequest, Session, analyze_source};
+use radix::module::driver::{Config, load_portable_hir_document};
 #[cfg(all(
     feature = "hir-rust",
     feature = "hir-ts",
     feature = "hir-go",
-    feature = "hir-swift",
-    feature = "hir-faber"
+    feature = "hir-swift"
 ))]
 use radix::module::locale::{KeywordSurface, latin_locale_pack};
 use std::path::{Path, PathBuf};
@@ -53,8 +43,7 @@ fn faber_binary() -> String {
     feature = "hir-rust",
     feature = "hir-ts",
     feature = "hir-go",
-    feature = "hir-swift",
-    feature = "hir-faber"
+    feature = "hir-swift"
 ))]
 fn extract_code(output: &radix::module::Output) -> String {
     match output {
@@ -62,7 +51,6 @@ fn extract_code(output: &radix::module::Output) -> String {
         radix::module::Output::TypeScript(o) => o.code.clone(),
         radix::module::Output::Go(o) => o.code.clone(),
         radix::module::Output::Swift(o) => o.code.clone(),
-        radix::module::Output::Faber(o) => o.code.clone(),
         _ => panic!("unexpected non-HIR target output variant"),
     }
 }
@@ -78,15 +66,14 @@ fn extract_code(output: &radix::module::Output) -> String {
     feature = "hir-rust",
     feature = "hir-ts",
     feature = "hir-go",
-    feature = "hir-swift",
-    feature = "hir-faber"
+    feature = "hir-swift"
 ))]
 #[test]
-fn emit_fhir_round_trip() {
+fn emit_hir_round_trip() {
     const FIXTURE: &str = include_str!("fixtures/hir_artifact/hello-world.fab");
 
     let config = Config::default().with_dev_locale_root();
-    let session = Session::new(config);
+    let session = Session::new(config.clone().with_target(Target::HirFhir));
     let pack = latin_locale_pack();
     let surface = KeywordSurface::new(&pack);
 
@@ -105,7 +92,6 @@ fn emit_fhir_round_trip() {
         Target::HirTypeScript,
         Target::HirGo,
         Target::HirSwift,
-        Target::HirFaber,
     ];
     let mut original_codes: Vec<(Target, String)> = Vec::new();
     for target in &hir_targets {
@@ -115,18 +101,17 @@ fn emit_fhir_round_trip() {
         original_codes.push((*target, extract_code(&output)));
     }
 
-    // Step 3: serialize → postcard bytes
+    // Exercise the production document writer and loader, including the digest.
+    let output = radix::services::emit_portable_hir_document(&config, "hello-world.fab", FIXTURE)
+        .expect("emit portable HIR");
+    let loaded = load_portable_hir_document(&config, "hello-world.hir.fab", &output.text)
+        .expect("load portable HIR");
+
     let artifact =
         radix::module::hir::serialize::from_analyzed(&original, "test_hash", "hello-world.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("postcard serialize should succeed");
-
-    // Step 4: load_fhir → loaded unit
-    let loaded = load_fhir(&bytes).expect("load_fhir failed for hello-world.fab round-trip");
-
-    // Step 4b: schema-v2 presentation sidecar round-trips exactly (U-4 gate).
     assert_eq!(
         loaded.presentation, artifact.presentation,
-        "presentation sidecar lost or mutated across FHIR emit→load"
+        "presentation sidecar drift"
     );
 
     // Step 5: generate codegen from loaded unit, compare byte-for-byte
@@ -189,45 +174,66 @@ fn managed_temp_root() -> PathBuf {
 fn emit_fhir_cli_writes_a_loadable_single_unit_artifact() {
     let root = managed_temp_root();
     let source_path = root.join("fhir-cli-success.fab");
-    let output_path = root.join("nested/fhir-cli-success.fhir");
+    let output_path = root.join("nested/fhir-cli-success.hir.fab");
     std::fs::write(&source_path, "main { print 1 }\n").expect("write Faber source");
 
     let output = Command::new(faber_binary())
         .args([
             "emit",
             "-t",
-            "fhir",
+            "hir",
             source_path.to_str().expect("source path is UTF-8"),
             "-o",
             output_path.to_str().expect("output path is UTF-8"),
         ])
         .output()
-        .expect("run faber emit -t fhir");
+        .expect("run faber emit -t hir");
     assert!(
         output.status.success(),
         "single-file FHIR emit failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let bytes = std::fs::read(&output_path).expect("read FHIR artifact");
-    radix::module::hir::artifact::load_fhir(&bytes).expect("emitted unit must load");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains(&format!("wrote {} bytes", bytes.len())),
-        "emit should report the byte count on stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let config = Config::default().with_dev_locale_root();
+    let document = std::fs::read_to_string(&output_path).expect("read portable HIR document");
+    load_portable_hir_document(&config, "fhir-cli-success.hir.fab", &document)
+        .expect("emitted unit must load");
+    assert!(output.stdout.is_empty(), "-o must not also write to stdout");
 
-    let default_path = root.join("fhir-cli-default.fab");
-    std::fs::write(&default_path, "main { print 2 }\n").expect("write default source");
     let default_emit = Command::new(faber_binary())
-        .args(["emit", "-t", "fhir", default_path.to_str().expect("path")])
+        .args(["emit", "-t", "hir", source_path.to_str().expect("path")])
         .output()
-        .expect("run default-path FHIR emit");
+        .expect("run stdout HIR emit");
     assert!(
         default_emit.status.success(),
-        "default-path emit failed: {}",
+        "{}",
         String::from_utf8_lossy(&default_emit.stderr)
     );
-    assert!(default_path.with_extension("fhir").is_file());
+    assert_eq!(document.as_bytes(), default_emit.stdout);
+}
+
+#[test]
+fn emit_fhir_refuses_to_write_a_standalone_artifact() {
+    let root = managed_temp_root();
+    let source = root.join("retired-single-unit-fhir.fab");
+    let output = root.join("retired-single-unit-fhir.fhir");
+    std::fs::write(&source, "main { print 1 }\n").expect("write source");
+    let _ = std::fs::remove_file(&output);
+    let refused = Command::new(faber_binary())
+        .args(["emit", "-t", "fhir"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .expect("run retired FHIR emission");
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    let identity = stderr.lines().find_map(|line| {
+        line.strip_prefix("error[")?
+            .split_once(']')
+            .map(|(code, _)| code)
+    });
+    assert_eq!(identity, Some("E0002"), "{stderr}");
+    assert!(!output.exists());
 }
 
 #[test]
@@ -255,103 +261,92 @@ entry = "main.fab"
         !output.status.success(),
         "package FHIR emit must be refused"
     );
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("use `faber build -t fhir`"),
-        "package refusal must point at the package build route: {}",
+        stderr.lines().any(|line| line.starts_with("error[E0002]:")),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("use `faber build -t fhir`"),
+        "package refusal must point at the package build route: {stderr}"
+    );
+}
+
+/// Missing arguments must still be rejected before attempting to read stdin.
+#[test]
+fn emit_hir_cli_no_file() {
+    let output = Command::new(faber_binary())
+        .args(["emit", "-t", "hir"])
+        .output()
+        .expect("run emit without input");
+    assert_eq!(output.status.code(), Some(64));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn emit_hir_cli_nonexistent_file() {
+    let path = managed_temp_root().join("does-not-exist-radix-u34.fab");
+    let output = Command::new(faber_binary())
+        .args(["emit", "-t", "hir"])
+        .arg(path)
+        .output()
+        .expect("run emit with a missing input");
+    assert_eq!(output.status.code(), Some(66));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn emit_hir_cli_extensionless_file() {
+    let path = managed_temp_root().join("portable-hir-extensionless-input");
+    std::fs::write(&path, "main { print 1 }\n").expect("write extensionless source");
+    let output = Command::new(faber_binary())
+        .args(["emit", "-t", "hir"])
+        .arg(path)
+        .output()
+        .expect("run emit with extensionless input");
+    assert!(
+        output.status.success(),
+        "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let text = String::from_utf8(output.stdout).expect("UTF-8 document output");
+    load_portable_hir_document(
+        &Config::default().with_dev_locale_root(),
+        "extensionless.hir.fab",
+        &text,
+    )
+    .expect("load HIR document emitted from extensionless input");
 }
 
-/// `faber emit -t fhir` without a file argument → non-zero exit, error message.
 #[test]
-fn emit_fhir_cli_no_file() {
-    let bin = faber_binary();
-    let output = Command::new(&bin)
-        .args(["emit", "-t", "fhir"])
-        .output()
-        .unwrap_or_else(|e| panic!("failed to execute {bin}: {e}"));
+fn emit_hir_cli_stdin() {
+    use std::io::Write as _;
+    use std::process::Stdio;
 
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let code = output.status.code();
-
-    // Should exit non-zero and report that FHIR requires a file path.
-    assert_ne!(code, Some(0), "expected non-zero exit code, got {code:?}");
+    let mut child = Command::new(faber_binary())
+        .args(["emit", "-t", "hir", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run emit with stdin");
+    child
+        .stdin
+        .take()
+        .expect("stdin pipe")
+        .write_all(b"main { print 1 }\n")
+        .expect("write source");
+    let output = child.wait_with_output().expect("portable HIR output");
     assert!(
-        stderr.contains("requires a file path") || stderr.contains("FHIR"),
-        "expected error about file path requirement, got: {stderr}"
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
-}
-
-/// `faber emit -t fhir nonexistent.fab` → non-zero exit, file-not-found message.
-#[test]
-fn emit_fhir_cli_nonexistent_file() {
-    let bin = faber_binary();
-    let path = managed_temp_root().join("does-not-exist-radix-u34.fab");
-
-    let output = Command::new(&bin)
-        .args([
-            "emit",
-            "-t",
-            "fhir",
-            path.to_str().expect("nonexistent path is UTF-8"),
-        ])
-        .output()
-        .unwrap_or_else(|e| panic!("failed to execute {bin}: {e}"));
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let code = output.status.code();
-
-    assert_ne!(code, Some(0), "expected non-zero exit code, got {code:?}");
-    assert!(
-        stderr.contains("failed to read"),
-        "expected 'failed to read' in stderr, got: {stderr}"
-    );
-}
-
-/// `faber emit -t fhir /dev/null` → non-zero exit (extensionless path rejected).
-///
-/// The extension guard rejects any input that is not a `.fab` file, including
-/// extensionless paths like `/dev/null`. The CLI must exit non-zero and report
-/// that a `.fab` input file is required.
-#[test]
-#[cfg_attr(
-    not(target_family = "unix"),
-    ignore = "/dev/null requires a Unix target"
-)]
-fn emit_fhir_cli_dev_null() {
-    let bin = faber_binary();
-
-    let output = Command::new(&bin)
-        .args(["emit", "-t", "fhir", "/dev/null"])
-        .output()
-        .unwrap_or_else(|e| panic!("failed to execute {bin}: {e}"));
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let code = output.status.code();
-
-    assert_ne!(code, Some(0), "expected non-zero exit code, got {code:?}");
-    assert!(
-        stderr.contains(".fab input"),
-        "expected '.fab input' in stderr, got: {stderr}"
-    );
-}
-
-/// `faber emit -t fhir` with stdin (`-`) → non-zero exit (stdin not supported).
-#[test]
-fn emit_fhir_cli_stdin() {
-    let bin = faber_binary();
-
-    let output = Command::new(&bin)
-        .args(["emit", "-t", "fhir", "-"])
-        .output()
-        .unwrap_or_else(|e| panic!("failed to execute {bin}: {e}"));
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let code = output.status.code();
-
-    assert_ne!(code, Some(0), "expected non-zero exit code, got {code:?}");
-    assert!(
-        stderr.contains("stdin"),
-        "expected error about stdin not supported, got: {stderr}"
-    );
+    let text = String::from_utf8(output.stdout).expect("UTF-8 document output");
+    load_portable_hir_document(
+        &Config::default().with_dev_locale_root(),
+        "stdin.hir.fab",
+        &text,
+    )
+    .expect("load HIR document emitted from stdin");
 }

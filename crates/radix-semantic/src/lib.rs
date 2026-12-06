@@ -880,7 +880,7 @@ pub fn analyze_with_cli(
     if let Err(e) = passes::resolve::resolve(program, &mut resolver, interner, &mut types) {
         diagnostics.extend(e);
     }
-    resolver.canonicalize_direction_descriptors(interner, config.locale_pack.as_ref());
+    resolver.canonicalize_policy_descriptors(program, interner, config.locale_pack.as_ref());
 
     let faber_annotations =
         faber_annotations::collect_and_validate(program, interner, &mut diagnostics);
@@ -1187,6 +1187,7 @@ pub fn analyze_with_cli(
                 | Target::MirAmd
                 | Target::MirMetal
                 | Target::MirWgsl
+                | Target::AirStableHlo
                 | Target::MirSexp
                 | Target::MirScena
         )
@@ -1892,6 +1893,10 @@ mod vector_width_test;
 
 #[cfg(test)]
 mod axis_correspondence_test;
+
+#[cfg(test)]
+#[path = "await_corpus_refusal_test.rs"]
+mod await_corpus_refusal_test;
 
 #[cfg(test)]
 #[path = "corpus_bounded_agreement_test.rs"]

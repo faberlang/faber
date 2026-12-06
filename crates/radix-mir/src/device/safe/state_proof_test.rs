@@ -126,6 +126,7 @@ fn build_scope(preset: ScopePreset) -> DeviceFunctionScope<u8, u8, SmallLiteralP
         execution_form,
         narrow_slots,
         exemptions,
+        pointwise_class_copy: None,
     }
 }
 

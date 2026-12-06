@@ -144,7 +144,12 @@ fn exact_u64_consumer(
             conversion.target_ty.semantic_id(),
         )
         .is_none()
-            && !u64_to_unbounded_int(table, conversion))
+            && !u64_to_unbounded_int(table, conversion)
+            && !super::u64_value_conversion(
+                table,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            ))
     {
         return false;
     }
@@ -206,15 +211,11 @@ pub(super) fn is_u64_sized(table: &TypeTable, ty: MirType) -> bool {
     super::is_trapping_u64(resolve(table, ty.semantic_id()))
 }
 
-/// Which functions hand an exact `u64` across a call as its 64-bit pattern.
+/// The call flows that need explicit tracking to preserve an exact `u64` pattern.
 ///
-/// A `u64` above `i64::MAX` has no `I64` value, so it crosses a call as its bit pattern and each
-/// side restores the exact value in an `I128` of its own. Only the two shapes the lowering can
-/// prove exact are admitted: a function whose returned value is an exact flow (`returns`), and a
-/// parameter read only by range-checked conversions or a proven exact return flow (`params`). The
-/// callers of the first keep the result in an exact temporary and the callers of the second
-/// pass the exact value as its pattern, so a pattern never reaches a consumer that would read it
-/// as a signed number. Every other `u64` keeps the narrow carrier and its overflow trap.
+/// The native ABI carries `u64` as its 64-bit pattern, including values above `i64::MAX`.
+/// These facts additionally track bit-pattern producers and their consumers through checked
+/// conversions and exact arithmetic, where not every intermediate has a `u64` type.
 #[derive(Debug, Default)]
 pub(crate) struct PatternFacts {
     /// Functions returning an exact `u64` as its pattern.
@@ -1164,7 +1165,7 @@ impl FunctionLower<'_, '_> {
     /// Out-of-range execution uses the shared integer-overflow trap text. The value and its carrier
     /// remain unchanged on the continuation path. Returns `Decline` only if emitting the trap path
     /// fails; an out-of-range runtime value is not itself a compiler error.
-    fn range_guard(&mut self, value: Value) -> Lowered<()> {
+    pub(super) fn range_guard(&mut self, value: Value) -> Lowered<()> {
         let low = self.wide_const(EXACT_MIN);
         let high = self.wide_const(EXACT_MAX);
         let below = self.builder.ins().icmp(IntCC::SignedLessThan, value, low);
@@ -1302,7 +1303,7 @@ impl FunctionLower<'_, '_> {
     /// emission failures. Overflow, zero division, and negative shifts are generated runtime traps,
     /// not compiler errors. Comparisons belong to `wide_compare`.
     pub(super) fn wide_arithmetic(&mut self, op: MirBinOp, a: Value, b: Value) -> Lowered<Value> {
-        self.wide_arithmetic_with_message(op, a, b, trap_text::NUMERUS_DIVISION_FAILED)
+        self.wide_arithmetic_with_message(op, a, b, trap_text::NUMERUS_DIVISION_FAILED, None)
     }
 
     /// Emit integer arithmetic with a caller-selected zero-divisor diagnostic.
@@ -1312,6 +1313,7 @@ impl FunctionLower<'_, '_> {
         a: Value,
         b: Value,
         zero_message: &'static str,
+        constant_divisor: Option<i64>,
     ) -> Lowered<Value> {
         let (a, b) = (self.widen(a), self.widen(b));
         // `wide_values` records the wide values `widen` produced, so after the two
@@ -1373,7 +1375,13 @@ impl FunctionLower<'_, '_> {
                 if both_narrow {
                     let a64 = self.builder.ins().ireduce(types::I64, a);
                     let b64 = self.builder.ins().ireduce(types::I64, b);
-                    return self.floor_div_exact(a64, b64, remainder, zero_message);
+                    return self.floor_div_exact(
+                        a64,
+                        b64,
+                        remainder,
+                        zero_message,
+                        constant_divisor,
+                    );
                 }
                 // PERF: an operand without the static sign-extension proof is an `i64`
                 // at run time in nearly every division, so a dynamic carrier check
@@ -1392,7 +1400,8 @@ impl FunctionLower<'_, '_> {
                 self.builder.switch_to_block(fast);
                 let a64 = self.builder.ins().ireduce(types::I64, a);
                 let b64 = self.builder.ins().ireduce(types::I64, b);
-                let inline = self.floor_div_exact(a64, b64, remainder, zero_message)?;
+                let inline =
+                    self.floor_div_exact(a64, b64, remainder, zero_message, constant_divisor)?;
                 self.builder.ins().jump(join, &[inline.into()]);
                 self.builder.switch_to_block(slow);
                 let flag = self.builder.ins().iconst(types::I32, i64::from(remainder));
@@ -1440,7 +1449,12 @@ impl FunctionLower<'_, '_> {
         b: Value,
         remainder: bool,
         zero_message: &'static str,
+        constant_divisor: Option<i64>,
     ) -> Lowered<Value> {
+        if let Some(divisor) = constant_divisor {
+            let computed = self.floor_div_positive_constant(a, divisor, remainder)?;
+            return Ok(self.builder.ins().sextend(types::I128, computed));
+        }
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
         self.trap_if(is_zero, zero_message)?;

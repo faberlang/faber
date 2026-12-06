@@ -6,6 +6,7 @@ use super::{
 };
 
 mod aggregate;
+mod byte_ref;
 mod interval;
 mod list;
 mod map;
@@ -34,6 +35,16 @@ impl FunctionLower<'_, '_> {
         let Some(receiver) = args.first() else {
             return Err(Decline::new("collection arity"));
         };
+        if self
+            .operand_rep(receiver)
+            .is_ok_and(|rep| rep == Rep::ByteRef)
+            || (op == MirCollectionOp::Compare
+                && args.get(1).is_some_and(|other| {
+                    self.operand_rep(other).is_ok_and(|rep| rep == Rep::ByteRef)
+                }))
+        {
+            return self.collection_byte_ref(destination, op, args);
+        }
         if let Some(lift) = lift::list_lift(op) {
             return self.list_lift(destination, lift, args);
         }

@@ -522,7 +522,7 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         SemanticErrorKind::CopyNonduplicable => Some(semantic_copy_nonduplicable_help(args)),
         SemanticErrorKind::LifetimeMismatch => match arg_value(args, "issue") {
             Some("ref_view_escape_return") => {
-                Some("return a ref view only when its roots are parameters".to_owned())
+                Some("return a ref view only when its roots are borrowed inputs".to_owned())
             }
             Some("ref_view_escape_store") => {
                 Some("keep the view in a local ref binding instead of storing it".to_owned())

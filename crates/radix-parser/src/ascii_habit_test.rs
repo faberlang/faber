@@ -1,0 +1,265 @@
+//! ASCII and foreign-language habits named at the token that caused them.
+//!
+//! Each case previously fell through to a generic recovery error (`expected
+//! expression`, a missing block, a leaked registry key). The tests assert the
+//! diagnostic identity and its named arguments, never prose, and pair every
+//! mistake with a valid spelling that still parses.
+
+use super::ParseResult;
+use crate::test_support::parse_program_la;
+use radix_diagnostics::DiagnosticId;
+
+fn errors(source: &str) -> ParseResult {
+    parse_program_la(source)
+}
+
+fn assert_habit(source: &str, id: DiagnosticId, args: &[(&str, &str)]) {
+    let result = errors(source);
+    let err = result
+        .errors
+        .iter()
+        .find(|err| err.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("{source}: expected {id:?}, got {:?}", result.errors));
+    for (name, value) in args {
+        let found = err
+            .args
+            .iter()
+            .find(|arg| arg.name == *name)
+            .map(|arg| arg.value.as_str());
+        assert_eq!(found, Some(*value), "{source}: arg {name}");
+    }
+}
+
+fn assert_clean(source: &str) {
+    let result = errors(source);
+    assert!(
+        result.success(),
+        "{source}: expected a clean parse, got {:?}",
+        result.errors
+    );
+}
+
+#[test]
+fn ascii_left_arrow_names_the_store_arrow_at_the_operator() {
+    assert_habit(
+        "incipit { sit int x <- 5 }",
+        DiagnosticId::AsciiOperatorRetired,
+        &[("operator", "<-"), ("glyph", "←")],
+    );
+    assert_clean("incipit { sit int x ← 5 }");
+}
+
+#[test]
+fn ascii_right_arrow_names_the_result_arrow_at_the_operator() {
+    assert_habit(
+        "incipit { sit int x -> 5 }",
+        DiagnosticId::AsciiOperatorRetired,
+        &[("operator", "->"), ("glyph", "→")],
+    );
+    // A spaced minus-then-generic-bracket stays negation, not an arrow.
+    let spaced = errors("incipit { sit int x ← -(1) aut 2 }");
+    assert!(
+        spaced
+            .errors
+            .iter()
+            .all(|err| err.diagnostic_id != Some(DiagnosticId::AsciiOperatorRetired)),
+        "a non-adjacent `- >` must not be read as an arrow: {:?}",
+        spaced.errors
+    );
+}
+
+#[test]
+fn ascii_equality_names_the_glyph_instead_of_displacing_the_block() {
+    assert_habit(
+        "incipit { si x == 5 { nulla } }",
+        DiagnosticId::ComparisonAsciiRetired,
+        &[("operator", "=="), ("glyph", "≡")],
+    );
+    assert_habit(
+        "incipit { si x != 5 { nulla } }",
+        DiagnosticId::ComparisonAsciiRetired,
+        &[("operator", "!="), ("glyph", "≢")],
+    );
+    assert_clean("incipit { si x ≡ 5 { nulla } }");
+    assert_clean("incipit { si x ≢ 5 { nulla } }");
+}
+
+#[test]
+fn ascii_bang_names_logical_negation() {
+    assert_habit(
+        "incipit { si !b { nulla } }",
+        DiagnosticId::AsciiOperatorRetired,
+        &[("operator", "!"), ("glyph", "non")],
+    );
+    assert_clean("incipit { si non b { nulla } }");
+    // Required member access is a compound token, not a negation mistake.
+    let required = errors("incipit { sit _ x ← thing!.field }");
+    assert!(
+        required
+            .errors
+            .iter()
+            .all(|err| err.diagnostic_id != Some(DiagnosticId::AsciiOperatorRetired)),
+        "`!.` must stay required member access: {:?}",
+        required.errors
+    );
+}
+
+#[test]
+fn type_after_name_names_the_type_before_name_form() {
+    assert_habit(
+        "incipit { sit x: int = 5 }",
+        DiagnosticId::ForeignDeclarationHabit,
+        &[],
+    );
+    assert_clean("incipit { sit int x ← 5 }");
+}
+
+#[test]
+fn foreign_function_declaration_names_the_faber_function_form() {
+    assert_habit(
+        "incipit { def add(a: int, b: int) -> int: nulla }",
+        DiagnosticId::ForeignDeclarationHabit,
+        &[],
+    );
+    assert_clean("functio add(int a, int b) → int { redde a + b }");
+}
+
+#[test]
+fn for_loop_mode_names_every_expected_keyword_without_a_short_key_arg() {
+    let result = errors("incipit { itera x in xs { nulla } }");
+    let err = result
+        .errors
+        .iter()
+        .find(|err| err.diagnostic_id == Some(DiagnosticId::ForLoopMode))
+        .unwrap_or_else(|| panic!("expected ForLoopMode, got {:?}", result.errors));
+    assert!(
+        err.args.iter().all(|arg| arg.name != "expected"),
+        "E0181 must not carry a Latin-key `expected` argument: {:?}",
+        err.args
+    );
+}
+
+#[test]
+fn pipe_used_as_a_union_names_the_union_glyph() {
+    assert_habit(
+        "incipit { sit int | none x ← 5 }",
+        DiagnosticId::AsciiOperatorRetired,
+        &[("operator", "|"), ("glyph", "∪")],
+    );
+    assert_habit(
+        "incipit { sit int | none x ← 5; sit b8 y ← |de ad| }",
+        DiagnosticId::AsciiOperatorRetired,
+        &[("operator", "|"), ("glyph", "∪")],
+    );
+    assert_habit(
+        "incipit { varia int | none x ← 5; sit b8 y ← |de ad| }",
+        DiagnosticId::AsciiOperatorRetired,
+        &[("operator", "|"), ("glyph", "∪")],
+    );
+    assert_clean("incipit { sit int ∪ none x ← 5 }");
+}
+
+#[test]
+fn byte_literals_keep_their_own_diagnostics() {
+    // A hex payload with no closing pipe is still a broken byte literal.
+    let unterminated = errors("incipit { sit b8 x ← |deadbeef }");
+    assert!(
+        unterminated
+            .errors
+            .iter()
+            .any(|err| err.diagnostic_id == Some(DiagnosticId::UnterminatedBytesLiteral)),
+        "hex payload must stay UnterminatedBytesLiteral: {:?}",
+        unterminated.errors
+    );
+    let malformed = errors("incipit { sit b8 x ← |oops");
+    assert!(
+        malformed
+            .errors
+            .iter()
+            .any(|err| err.diagnostic_id == Some(DiagnosticId::UnterminatedBytesLiteral)),
+        "{:?}",
+        malformed.errors
+    );
+    assert!(
+        malformed
+            .errors
+            .iter()
+            .all(|err| err.diagnostic_id != Some(DiagnosticId::AsciiOperatorRetired)),
+        "{:?}",
+        malformed.errors
+    );
+    assert_clean("incipit { sit b8 x ← |de ad| }");
+}
+
+#[test]
+fn english_reader_projects_negation_and_recognizes_union_context() {
+    struct English;
+    impl radix_lexer::KeywordPack for English {
+        fn pack_id(&self) -> &str {
+            "en"
+        }
+        fn keyword_suggestion(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn keyword_token_kind(&self, _: &str) -> Option<radix_lexer::TokenKind> {
+            None
+        }
+        fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+            match text {
+                "main" => Some("incipit"),
+                "let" => Some("sit"),
+                "if" => Some("si"),
+                "null" => Some("nulla"),
+                "not" => Some("non"),
+                _ => None,
+            }
+        }
+        fn keyword_spelling(&self, key: &str) -> Option<&str> {
+            match key {
+                "non" => Some("not"),
+                _ => None,
+            }
+        }
+    }
+    let parse = |source| super::parse(radix_lexer::lex_with_locale_pack(source, &English));
+    let result = parse("main { if !b { null } }");
+    let err = result
+        .errors
+        .iter()
+        .find(|e| e.diagnostic_id == Some(DiagnosticId::AsciiOperatorRetired))
+        .unwrap();
+    assert!(
+        err.args
+            .iter()
+            .any(|a| a.name == "glyph" && a.value == "not")
+    );
+    let result = parse("main { let int | none x ← 5; let b8 y ← |de ad| }");
+    assert!(result.errors.iter().any(|e| e.diagnostic_id
+        == Some(DiagnosticId::AsciiOperatorRetired)
+        && e.args.iter().any(|a| a.name == "glyph" && a.value == "∪")));
+    let result = parse("main { let b8 y ← |de ad| }");
+    assert!(result.success(), "{:?}", result.errors);
+}
+
+#[test]
+fn union_pipe_does_not_consume_following_byte_literal() {
+    let source = "incipit { sit int | none x ← 5; sit b8 y ← |de ad| }";
+    let result = crate::test_support::lex_source_la(source);
+    let error = result
+        .errors
+        .iter()
+        .find(|e| e.diagnostic_id == Some(DiagnosticId::AsciiOperatorRetired))
+        .expect("union diagnostic");
+    let pipe = source.find('|').unwrap() as u32;
+    assert_eq!(error.span.start, pipe);
+    assert_eq!(error.span.end, pipe + 1);
+    assert!(
+        result
+            .tokens
+            .iter()
+            .any(|token| matches!(token.kind, radix_lexer::TokenKind::BytesString(_))),
+        "{:?}",
+        result.tokens
+    );
+    assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+}

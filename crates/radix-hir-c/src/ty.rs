@@ -232,6 +232,7 @@ impl Inner {
     /// are excluded. It does not mean that the type's only value is absent.
     pub(crate) fn from_ty(ty: Ty) -> Option<Inner> {
         match ty {
+            Ty::WideInt => None,
             Ty::Int => Some(Inner::Int),
             Ty::Char => Some(Inner::Char),
             Ty::Text => Some(Inner::Text),
@@ -337,6 +338,8 @@ impl Inner {
 /// objects; an explicit copy is handled by the emitter rather than this enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ty {
+    /// Signed exact carrier for wide inferred integer bindings.
+    WideInt,
     /// `T ∪ none` over a class that has one.
     Opt(Inner),
     /// Bare `int` (`i64`): C `int64_t`.
@@ -693,6 +696,7 @@ impl Ty {
     pub(crate) fn builtin_c_type(self) -> Option<&'static str> {
         match self {
             Ty::Int => Some("int64_t"),
+            Ty::WideInt => Some("faber_i128"),
             Ty::BigInt => Some("faber_magnus"),
             Ty::Char => Some("uint32_t"),
             Ty::None => Some("int"),
@@ -915,6 +919,7 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
         // the list carrier: it is appended at the back and drained from the front.
         Type::Array(inner) | Type::Queue(inner) | Type::BoundedArray { element: inner, .. } => {
             match classify(types, *inner)? {
+                Ty::WideInt => Err(not_yet("list of wide inferred integers")),
                 Ty::BigInt => Ok(Ty::List(Elem::BigInt)),
                 Ty::Int => Ok(Ty::List(Elem::Int)),
                 Ty::Char => Err(not_yet("list of characters")),
@@ -968,6 +973,7 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
         // A set is the list storage under the set contract (`add` unique,
         // `delete` by value), so only a scalar element class is carried.
         Type::Set(inner) => match classify(types, *inner)? {
+            Ty::WideInt => Err(not_yet("set of wide inferred integers")),
             Ty::BigInt => Err(not_yet("set of unbounded integers")),
             Ty::Int => Ok(Ty::Set(Elem::Int)),
             Ty::Char => Err(not_yet("set of characters")),
@@ -1261,6 +1267,7 @@ pub(crate) fn returns<'a>(
 /// unit. Function signature IDs are not traversed here; `Ty::Func` returns `false`.
 pub(crate) fn mentions_genus(class: Ty) -> bool {
     match class {
+        Ty::WideInt => false,
         Ty::Class(_) => true,
         Ty::Opt(inner) => mentions_genus(inner.ty()),
         Ty::List(elem) | Ty::Set(elem) => elem_mentions_genus(elem),

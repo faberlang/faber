@@ -183,3 +183,104 @@ fn lockstep_range_heads_corpus_executes_on_go() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn lockstep_unbounded_ranges_execute() {
+    let source = r#"+++
+locale = "en"
++++
+main {
+    let inf lo ← 9223372036854775808
+    let inf hi ← 9223372036854775811
+    for range lo ‥ hi with exclusive 3 let x with y { print x, y }
+}
+"#;
+    let result = compile_cli_source("go-lockstep-wide.fab", source, Target::HirGo);
+    assert!(result.success(), "{:?}", result.diagnostics);
+    let Some(radix_module::Output::Go(output)) = result.output else {
+        panic!("expected Go")
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/go")
+        .canonicalize()
+        .unwrap();
+    std::fs::write(
+        dir.path().join("go.mod"),
+        format!(
+            "module test\n\ngo 1.22\n\nrequire faber/rt v0.0.0\nreplace faber/rt => {}\n",
+            runtime.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("main.go"), &output.code).unwrap();
+    let run = std::process::Command::new("go")
+        .args(["run", "."])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&run.stderr),
+        output.code
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "9223372036854775808 0\n9223372036854775809 1\n9223372036854775810 2\n"
+    );
+}
+
+#[test]
+fn lockstep_inferred_wide_ranges_execute() {
+    use radix_module::codegen::generate_from_analyzed;
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+    use radix_module::locale::{KeywordSurface, LocalePack, workspace_locale_pack_path};
+    let pack = LocalePack::from_toml_path(&workspace_locale_pack_path("en")).unwrap();
+    // Preserve inferred widths through the portable analysis, then exercise the Go emitter.
+    let session = Session::new(
+        Config::default()
+            .with_locale_pack(pack.clone())
+            .with_target(Target::HirFaber),
+    );
+    let source = r#"main {
+    let u64 n ← 18446744073709551615
+    for range (n + 1) ‥ (n + 4) with exclusive 3 let x with y { print x, y }
+    for range (n + 4) ‥ (n + 1) with exclusive 3 let x with y { print x, y }
+}"#;
+    let unit = analyze_source(&session, "wide.fab", source, AnalyzeRequest::default()).unwrap();
+    let radix_module::Output::Go(output) =
+        generate_from_analyzed(Target::HirGo, &unit, &KeywordSurface::new(&pack)).unwrap()
+    else {
+        panic!("expected Go")
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/go")
+        .canonicalize()
+        .unwrap();
+    std::fs::write(
+        dir.path().join("go.mod"),
+        format!(
+            "module test\n\ngo 1.22\n\nrequire faber/rt v0.0.0\nreplace faber/rt => {}\n",
+            runtime.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("main.go"), &output.code).unwrap();
+    let run = std::process::Command::new("go")
+        .args(["run", "."])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&run.stderr),
+        output.code
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "18446744073709551616 0\n18446744073709551617 1\n18446744073709551618 2\n18446744073709551619 0\n18446744073709551618 1\n18446744073709551617 2\n"
+    );
+}

@@ -1,0 +1,79 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+canonical = false
+summary = "Tagged optional single-precision values keep their rounded payload."
+syntax = "<f32> ∪ none"
+related = ["reduce", "first"]
+
++++ faber
+type Metric = f32
+
+class Holder { mut f32 ∪ none value }
+
+const f32 ∪ none THRESHOLD = 16777217.0
+
+fn present() → f32 ∪ none {
+    return 16777217.0
+}
+
+fn identity(f32 ∪ none value) → f32 ∪ none {
+    return value
+}
+
+main {
+    let f32 n ← 16777217.0
+    let f32 ∪ none value ← n
+    let f32 ∪ none returned ← identity(value)
+    print returned
+    print present()
+    mut Holder holder ← Holder { value = n }
+    print holder.value
+    holder.value ← null
+    print holder.value is none
+    holder.value ← n
+    print holder.value
+    print THRESHOLD
+    let f32 ∪ none literal ← -16777217.0
+    print literal
+    let Metric ∪ none alias ← n
+    print alias ≡ returned
+    print returned ≡ value
+    print returned is none
+    let f32 fallback ← 9.0
+    let f32 unwrapped ← returned coalesce fallback
+    print unwrapped ↦ f64
+    let i16 zero ← 0
+    let f32 safe ← returned coalesce (zero ÷ zero)
+    print safe ↦ f64
+    print reduce via first from 16777217 … 16777218 let x ↦ f32 {
+        let f32 ∪ none candidate ← x
+        let f32 ∪ none same ← x
+        return candidate ≡ same and x ≻ 16777216.0
+    }
+    let f32 ∪ none absent ← null
+    let f32 recovered ← absent coalesce fallback
+    print recovered ↦ f64
+    print identity(absent) is none
+}
+
++++ text stdout
+16777216.0
+16777216.0
+16777216.0
+true
+16777216.0
+16777216.0
+-16777216.0
+true
+true
+false
+16777216.0
+16777216.0
+16777218
+9.0
+true

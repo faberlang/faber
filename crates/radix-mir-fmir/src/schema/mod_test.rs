@@ -137,18 +137,12 @@ fn device_program_wire_version_is_18_after_count_free_lifetime_break() {
 fn distributed_section_versions_leave_the_accepted_wire_untouched() {
     // MD2-W1 (A7): the distributed section rides the accepted wire as an
     // optional sibling field with its OWN version ratchet. The nested
-    // device-program wire version, the outer image version, and the
+    // device-program wire version, the package artifact version, and the
     // section's own version are admitted by separate gates; none of the
     // frozen version constants changes with the distributed section.
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
     assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 23);
     assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 33);
-}
-
-#[test]
-fn target_tags_are_configured() {
-    assert_eq!(FMIR_TEXT_TARGET_NAME, "fmir-text");
-    assert_eq!(FMIR_TARGET_NAME, "fmir");
 }
 
 #[test]

@@ -1,52 +1,82 @@
 //! Device payload (N1.7) round-trip and fail-closed admission tests.
 //!
-//! Implements spec **Checkpoint A** (S1-2 end): FMIR images with a device
-//! payload round-trip through both codecs and fail closed on wrong
-//! version/target, unknown `device:` requirements, and artifact-hash
-//! mismatch. Also covers `deny_unknown_fields` on the new section and the
-//! no-regression case (`device: None`).
+//! Implements spec **Checkpoint A** (S1-2 end): a device payload round-trips
+//! through postcard and TOML section carriers and fails closed on nested
+//! version skew, unknown `device:` requirements, and artifact-hash mismatch.
+//! Also covers `deny_unknown_fields` on the section.
 //!
-//! These are the additive device tests; the schema/codec inline modules still
-//! own the pre-existing surface tests (updated only for the 3→4 break).
+//! The `.fmir` / `.fmir.txt` envelope codecs are gone; the round-trip helpers
+//! below carry just the device section so admission remains the subject.
 
-use crate::codec::{
-    decode_binary_image, decode_text_image, encode_binary_image, encode_text_image,
-};
 use crate::error::FmirImageError;
 use crate::schema::{
     ARTIFACT_ABI_VERSION, DeviceArtifactFormat, DevicePayloadEncoding, DeviceTargetId,
-    FMIR_TARGET_NAME, FMIR_TEXT_TARGET_NAME, FmirArtifactReflection, FmirBinaryImageFile,
-    FmirDeviceArtifact, FmirDeviceArtifactsSection, FmirDeviceBackend, FmirDeviceInput,
-    FmirDeviceProgramSection, FmirDeviceSection, FmirDeviceSelection, FmirDeviceSymbol,
-    FmirExecutorPlanSection, FmirReflectedKernel, FmirReflectedResource, FmirTextCliRootSection,
-    FmirTextCliSection, FmirTextImageFile, FmirTextProgramSection, FmirTextRuntimeSection,
-    FmirTextSourceIdentity, FmirTextSourcesSection, FmirTextToolchainSection, FmirTextTypesSection,
-    MaterializationStage, PACKAGE_MIR_ARTIFACT_VERSION, WIRE_DEVICE_PROGRAM_VERSION,
-    WireAxisReductionPlan, WireBarrierPhase, WireBarrierPoint, WireBatchedMatMulPlan,
-    WireBatchedRowSoftmaxPlan, WireBatchedTransposePlan, WireBinding, WireBroadcastDeclaration,
-    WireBroadcastFact, WireBufferIdentity, WireBufferLifetime, WireBufferRole, WireBufferVersion,
-    WireCausalMaskedSoftmaxPlan, WireCollectionKernelPlan, WireCompanionDerivativeKind,
-    WireCompanionRelation, WireCompanionSelectedInput, WireCompanionSelectedOutput,
-    WireDependencyEdge, WireDeviceProgram, WireDeviceResource, WireDispatchSize, WireEpsilon,
-    WireGatherPlan, WireGroupedMatMulPlan, WireInitializationPolicy, WireKernelLaunchPlan,
-    WireKernelUnit, WireLaunchUnit, WireLayerNormalizationPlan, WireMatMulLayout,
-    WireMatMulSharedMemory, WireObservationCadence, WireObservationFact, WireOobPaddingPolicy,
-    WirePackedStorageLayout, WireProgramLifetime, WireQuantizedMatMulPlan, WireReduceOp,
-    WireReducedProjection, WireResourceAccess, WireResultBuffer, WireRmsNormalizationPlan,
-    WireRopePlan, WireRowSoftmaxPlan, WireScatterAddFacts, WireScatterExtent, WireSemanticValue,
-    WireSemanticValueOrigin, WireSharedMemoryLayout, WireSsmConv1dPlan, WireSsmScanPlan,
-    WireStorageLayout, WireWorkgroupCount, WireWorkgroupSize, canonical_program_bytes,
-    canonical_unpadded_base64, device_identity_hash, packet_sha256_canonical, sha256_digest,
+    FmirArtifactReflection, FmirDeviceArtifact, FmirDeviceArtifactsSection, FmirDeviceBackend,
+    FmirDeviceInput, FmirDeviceProgramSection, FmirDeviceSection, FmirDeviceSelection,
+    FmirDeviceSymbol, FmirExecutorPlanSection, FmirReflectedKernel, FmirReflectedResource,
+    MaterializationStage, WIRE_DEVICE_PROGRAM_VERSION, WireAxisReductionPlan, WireBarrierPhase,
+    WireBarrierPoint, WireBatchedMatMulPlan, WireBatchedRowSoftmaxPlan, WireBatchedTransposePlan,
+    WireBinding, WireBroadcastDeclaration, WireBroadcastFact, WireBufferIdentity,
+    WireBufferLifetime, WireBufferRole, WireBufferVersion, WireCausalMaskedSoftmaxPlan,
+    WireCollectionKernelPlan, WireCompanionDerivativeKind, WireCompanionRelation,
+    WireCompanionSelectedInput, WireCompanionSelectedOutput, WireDependencyEdge, WireDeviceProgram,
+    WireDeviceResource, WireDispatchSize, WireEpsilon, WireGatherPlan, WireGroupedMatMulPlan,
+    WireInitializationPolicy, WireKernelLaunchPlan, WireKernelUnit, WireLaunchUnit,
+    WireLayerNormalizationPlan, WireMatMulLayout, WireMatMulSharedMemory, WireObservationCadence,
+    WireObservationFact, WireOobPaddingPolicy, WirePackedStorageLayout, WireProgramLifetime,
+    WireQuantizedMatMulPlan, WireReduceOp, WireReducedProjection, WireResourceAccess,
+    WireResultBuffer, WireRmsNormalizationPlan, WireRopePlan, WireRowSoftmaxPlan,
+    WireScatterAddFacts, WireScatterExtent, WireSemanticValue, WireSemanticValueOrigin,
+    WireSharedMemoryLayout, WireSsmConv1dPlan, WireSsmScanPlan, WireStorageLayout,
+    WireWorkgroupCount, WireWorkgroupSize, canonical_program_bytes, canonical_unpadded_base64,
+    device_identity_hash, packet_sha256_canonical, sha256_digest,
 };
 #[cfg(feature = "kir")]
 use crate::schema::{
     EXECUTOR_PLAN_SECTION_VERSION, FmirExecutorPlanSectionV2, LEGACY_EXECUTOR_PLAN_SECTION_VERSION,
     admit_executor_plan_section_v2_with_version,
 };
-use radix_mir::MirProgram;
-use radix_types::TypeTable;
 
 const TOOLCHAIN: &str = "0.79.0";
+
+/// Test-only carrier for the optional device section. The package image
+/// envelope is gone, so the helpers serialize only the load-bearing half.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct DeviceImage {
+    device: Option<FmirDeviceSection>,
+}
+
+fn text_image_with_device(device: Option<FmirDeviceSection>) -> DeviceImage {
+    DeviceImage { device }
+}
+
+fn binary_image_with_device(device: Option<FmirDeviceSection>) -> DeviceImage {
+    DeviceImage { device }
+}
+
+fn encode_text_image(image: &DeviceImage) -> Result<String, FmirImageError> {
+    Ok(toml::to_string_pretty(image).expect("test carrier serializes"))
+}
+
+fn decode_text_image(text: &str, _toolchain: &str) -> Result<DeviceImage, FmirImageError> {
+    let image: DeviceImage = toml::from_str(text).expect("test carrier parses");
+    if let Some(device) = &image.device {
+        crate::schema::admit_device_section(device)?;
+    }
+    Ok(image)
+}
+
+fn encode_binary_image(image: &DeviceImage) -> Result<Vec<u8>, FmirImageError> {
+    Ok(postcard::to_allocvec(image).expect("test carrier serializes"))
+}
+
+fn decode_binary_image(bytes: &[u8], _toolchain: &str) -> Result<DeviceImage, FmirImageError> {
+    let image: DeviceImage = postcard::from_bytes(bytes).expect("test carrier parses");
+    if let Some(device) = &image.device {
+        crate::schema::admit_device_section(device)?;
+    }
+    Ok(image)
+}
 
 /// The faber-owned wire/codec version (`DEVICE_RUN_PLAN_VERSION` bump, Stage 3R
 /// U1 S1): a pre-break v3 payload must fail the nested admission closed.
@@ -402,82 +432,6 @@ fn producer_static_v2_plan_stays_on_legacy_version() {
     ));
 }
 
-fn text_image_with_device(device: Option<FmirDeviceSection>) -> FmirTextImageFile {
-    FmirTextImageFile {
-        version: PACKAGE_MIR_ARTIFACT_VERSION,
-        target: FMIR_TEXT_TARGET_NAME.to_owned(),
-        package_root: ".".to_owned(),
-        entry: "main.fab".to_owned(),
-        entry_function: "run_entry".to_owned(),
-        toolchain: FmirTextToolchainSection {
-            device_mode: radix_types::DeviceMode::Explicit,
-            faber_cli_version: TOOLCHAIN.to_owned(),
-        },
-        runtime: FmirTextRuntimeSection {
-            requirement: vec!["host:argv".to_owned()],
-        },
-        sources: FmirTextSourcesSection {
-            source: vec![FmirTextSourceIdentity {
-                file: "main.fab".to_owned(),
-                hash: "fnv64:0000000000000000".to_owned(),
-            }],
-        },
-        cli: Some(FmirTextCliSection {
-            root: FmirTextCliRootSection {
-                record: "run_entry".to_owned(),
-                operand: Vec::new(),
-            },
-        }),
-        exit_code: Some(0),
-        types: FmirTextTypesSection {
-            table: TypeTable::new().snapshot(),
-        },
-        interner: vec!["main".to_owned()],
-        device_function_metadata: Vec::new(),
-        program: FmirTextProgramSection {
-            json: "{}".to_owned(),
-        },
-        device,
-    }
-}
-
-fn binary_image_with_device(device: Option<FmirDeviceSection>) -> FmirBinaryImageFile {
-    FmirBinaryImageFile {
-        version: PACKAGE_MIR_ARTIFACT_VERSION,
-        target: FMIR_TARGET_NAME.to_owned(),
-        package_root: ".".to_owned(),
-        entry: "main.fab".to_owned(),
-        entry_function: "run_entry".to_owned(),
-        toolchain: FmirTextToolchainSection {
-            device_mode: radix_types::DeviceMode::Explicit,
-            faber_cli_version: TOOLCHAIN.to_owned(),
-        },
-        runtime: FmirTextRuntimeSection {
-            requirement: vec!["host:argv".to_owned()],
-        },
-        sources: FmirTextSourcesSection {
-            source: vec![FmirTextSourceIdentity {
-                file: "main.fab".to_owned(),
-                hash: "fnv64:0000000000000000".to_owned(),
-            }],
-        },
-        cli: Some(FmirTextCliSection {
-            root: FmirTextCliRootSection {
-                record: "run_entry".to_owned(),
-                operand: Vec::new(),
-            },
-        }),
-        exit_code: Some(0),
-        types: FmirTextTypesSection {
-            table: TypeTable::new().snapshot(),
-        },
-        interner: vec!["main".to_owned()],
-        device_function_metadata: Vec::new(),
-        program: MirProgram::new(),
-        device,
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Round-trip (Checkpoint A positive)
 // ---------------------------------------------------------------------------
@@ -652,23 +606,6 @@ fn reduced_projection_program_decodes_under_the_new_wire_version() {
         }),
         "the reduced buffer version's projection survives the postcard decode"
     );
-}
-
-// ---------------------------------------------------------------------------
-// No regression (device: None is the pure CPU/FMIR route)
-// ---------------------------------------------------------------------------
-
-#[test]
-fn image_without_device_section_round_trips_no_regression() {
-    let text_image = text_image_with_device(None);
-    let text_decoded =
-        decode_text_image(&encode_text_image(&text_image).unwrap(), TOOLCHAIN).unwrap();
-    assert!(text_decoded.device.is_none());
-
-    let binary_image = binary_image_with_device(None);
-    let binary_decoded =
-        decode_binary_image(&encode_binary_image(&binary_image).unwrap(), TOOLCHAIN).unwrap();
-    assert!(binary_decoded.device.is_none());
 }
 
 // ---------------------------------------------------------------------------
@@ -857,10 +794,7 @@ fn decode_rejects_unknown_device_section_key() {
         "[device]\n",
         "[device]\nsecret_key = \"should be rejected\"\n",
     );
-    assert!(matches!(
-        decode_text_image(&text, TOOLCHAIN),
-        Err(FmirImageError::Parse(_))
-    ));
+    assert!(toml::from_str::<DeviceImage>(&text).is_err());
 }
 
 #[test]
@@ -873,10 +807,7 @@ fn decode_rejects_unknown_device_program_key() {
         "[device.device_program]\n",
         "[device.device_program]\npayload = \"deny me\"\n",
     );
-    assert!(matches!(
-        decode_text_image(&text, TOOLCHAIN),
-        Err(FmirImageError::Parse(_))
-    ));
+    assert!(toml::from_str::<DeviceImage>(&text).is_err());
 }
 
 /// The DDCP0-U6 fixture-01 MSL payload text (the canonical UTF-8 text
@@ -1932,51 +1863,6 @@ fn amd_spelling_round_trips_as_explicit_variant_not_unknown() {
 }
 
 // ---------------------------------------------------------------------------
-// Version / toolchain admission ordering
-// ---------------------------------------------------------------------------
-
-#[test]
-fn decode_rejects_pre_break_version_5_image_with_device() {
-    // A version-5 image (the pre-3R layout without the F1–F7 wire sections)
-    // carrying a device section must fail closed on the outer version gate
-    // before any device admission runs (the clean-break ratchet; a legacy
-    // image fails closed with the named diagnostic).
-    let mut image = text_image_with_device(Some(sample_device_section()));
-    image.version = 5;
-    let text = encode_text_image(&image).expect("encode text image");
-    assert!(matches!(
-        decode_text_image(&text, TOOLCHAIN),
-        Err(FmirImageError::VersionMismatch {
-            actual: 5,
-            expected: PACKAGE_MIR_ARTIFACT_VERSION
-        })
-    ));
-}
-
-#[test]
-fn decode_rejects_genuine_v5_layout_binary_image() {
-    // The 5→6 clean break (Stage 3R U1) adds the F1–F7 semantic sections to
-    // the typed device program. A legacy image is any image whose first wire
-    // varint is 5: the version pre-scan must report UnsupportedVersion, not a
-    // structural Parse error.
-    let image = binary_image_with_device(None);
-    let mut bytes = encode_binary_image(&image).expect("encode binary image");
-    assert_eq!(
-        u32::from(bytes[0]),
-        PACKAGE_MIR_ARTIFACT_VERSION,
-        "version is the first postcard varint byte"
-    );
-    bytes[0] = 5;
-    assert!(matches!(
-        decode_binary_image(&bytes, TOOLCHAIN),
-        Err(FmirImageError::VersionMismatch {
-            actual: 5,
-            expected: PACKAGE_MIR_ARTIFACT_VERSION
-        })
-    ));
-}
-
-// ---------------------------------------------------------------------------
 // Stage 3R S8: nested device-program version admission (independent of the
 // outer FMIR version)
 // ---------------------------------------------------------------------------
@@ -2035,91 +1921,6 @@ fn v19_kir_binding_wire_is_rejected_in_both_codecs() {
     ));
 }
 
-// The v17 program layout, including the payload of the old enum variant.
-#[derive(serde::Serialize)]
-struct V17Program<'a> {
-    kernels: &'a [WireKernelUnit],
-    launches: &'a [WireLaunchUnit],
-    lifetime: V17Lifetime,
-    results: &'a [WireResultBuffer],
-    semantic_values: &'a [WireSemanticValue],
-    roots: &'a [u32],
-    dependencies: &'a [WireDependencyEdge],
-    relations: &'a [WireCompanionRelation],
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-enum V17Lifetime {
-    #[allow(dead_code)]
-    SingleRun,
-    RepeatingStep(u32),
-}
-
-#[test]
-fn v17_repeating_step_payload_is_rejected_before_decoding_lifetime() {
-    let mut section = sample_device_section();
-    section.device_program.v = 17;
-    section.device_program.program.lifetime = WireProgramLifetime::RepeatingStep;
-    let p = &section.device_program.program;
-    let old = V17Program {
-        kernels: &p.kernels,
-        launches: &p.launches,
-        lifetime: V17Lifetime::RepeatingStep(7),
-        results: &p.results,
-        semantic_values: &p.semantic_values,
-        roots: &p.roots,
-        dependencies: &p.dependencies,
-        relations: &p.relations,
-    };
-
-    let text = encode_text_image(&text_image_with_device(Some(section.clone()))).unwrap();
-    let mut value: toml::Value = toml::from_str(&text).unwrap();
-    value["device"]["device_program"]["program"] = toml::Value::try_from(&old).unwrap();
-    let text = toml::to_string(&value).unwrap();
-    assert!(text.contains("repeating-step = 7"));
-    // The same old representation with a current version must not bypass parsing.
-    value["device"]["device_program"]["v"] =
-        toml::Value::Integer(i64::from(WIRE_DEVICE_PROGRAM_VERSION));
-    let malformed_current = toml::to_string(&value).unwrap();
-    assert!(matches!(
-        decode_text_image(&malformed_current, TOOLCHAIN),
-        Err(FmirImageError::Parse(_))
-    ));
-    assert!(matches!(
-        decode_text_image(&text, TOOLCHAIN),
-        Err(FmirImageError::DeviceProgramVersionMismatch {
-            actual: 17,
-            expected: WIRE_DEVICE_PROGRAM_VERSION
-        })
-    ));
-
-    let current_program = postcard::to_allocvec(p).unwrap();
-    let old_program = postcard::to_allocvec(&old).unwrap();
-    assert_eq!(old_program.len(), current_program.len() + 1);
-    let mut bytes = encode_binary_image(&binary_image_with_device(Some(section.clone()))).unwrap();
-    let offsets: Vec<_> = bytes
-        .windows(current_program.len())
-        .enumerate()
-        .filter_map(|(i, window)| (window == current_program).then_some(i))
-        .collect();
-    assert_eq!(offsets.len(), 1);
-    let start = offsets[0];
-    bytes.splice(start..start + current_program.len(), old_program);
-    assert_eq!(bytes[start - 1], 17);
-    let mut malformed_current = bytes.clone();
-    malformed_current[start - 1] =
-        u8::try_from(WIRE_DEVICE_PROGRAM_VERSION).expect("the wire version fits a byte");
-    assert!(decode_binary_image(&malformed_current, TOOLCHAIN).is_err());
-    assert!(matches!(
-        decode_binary_image(&bytes, TOOLCHAIN),
-        Err(FmirImageError::DeviceProgramVersionMismatch {
-            actual: 17,
-            expected: WIRE_DEVICE_PROGRAM_VERSION
-        })
-    ));
-}
-
 #[test]
 fn v17_device_program_section_is_rejected_before_field_validation() {
     // The count-free lifetime wire is v18. A v17 section is rejected before
@@ -2154,36 +1955,6 @@ fn v17_device_program_section_is_rejected_before_field_validation() {
         ),
         "the binary codec must reject the mixed-version payload with the same focused diagnostic"
     );
-}
-
-#[test]
-fn decode_rejects_outer_version_independently_of_nested_version() {
-    // The outer gate is also independent: a v5 image whose nested device
-    // program is already the current v10 still fails on the OUTER version
-    // first — the two versions never gate through each other (F7).
-    let mut image = text_image_with_device(Some(sample_device_section()));
-    image.version = 5;
-    let text = encode_text_image(&image).expect("encode text image");
-    assert!(matches!(
-        decode_text_image(&text, TOOLCHAIN),
-        Err(FmirImageError::VersionMismatch {
-            actual: 5,
-            expected: PACKAGE_MIR_ARTIFACT_VERSION
-        })
-    ));
-}
-
-#[test]
-fn decode_rejects_device_payload_from_wrong_toolchain() {
-    // A device payload is admitted only from the exact producing toolchain
-    // version (N1.7): mismatched toolchain fails before device admission.
-    let image = text_image_with_device(Some(sample_device_section()));
-    let text = encode_text_image(&image).expect("encode text image");
-    assert!(matches!(
-        decode_text_image(&text, "0.78.0"),
-        Err(FmirImageError::ToolchainMismatch { found, expected })
-            if found == "0.79.0" && expected == "0.78.0"
-    ));
 }
 
 // ---------------------------------------------------------------------------
@@ -2307,7 +2078,7 @@ fn observation_cadence_rides_the_wire_and_fails_closed_on_contradiction() {
 /// Returns the decode outcome (admission verdict).
 fn wire_admission_error(
     mutate: impl FnOnce(&mut WireDeviceProgram),
-) -> Result<FmirTextImageFile, FmirImageError> {
+) -> Result<DeviceImage, FmirImageError> {
     let mut program = sample_wire_program();
     mutate(&mut program);
     let mut section = sample_device_section();

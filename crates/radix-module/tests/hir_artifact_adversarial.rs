@@ -69,13 +69,16 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
 
     radix_hir_fhir::HirArtifact {
         schema_version: SCHEMA_VERSION,
+        portable_policy: String::new(),
         shape_hash: radix_hir_fhir::wire_shape_hash(),
         source_identity: SourceIdentity { content_hash: "abc123".to_string(), relative_path: "test.faber".to_string() },
         hir,
         presentation: radix_hir::HirPresentation::empty(),
         cli_program: None,
         types: types.snapshot(),
+        authored_wide_int: None,
         resolved_generic_calls: Vec::new(),
+        conversion_policy_verdicts: Vec::new(),
         radix_lanes: Vec::new(),
         interner: vec!["main".to_string(), "test".to_string()],
         resolver: ResolverSnapshot {
@@ -117,6 +120,7 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
         },
         conversation_constructor: None,
         discard_binding_exprs: Vec::new(),
+        callable_discipline: Vec::new(),
         deprecations: Default::default(),
     }
 }

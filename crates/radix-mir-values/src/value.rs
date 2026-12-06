@@ -547,9 +547,10 @@ pub enum Value {
     Nil,
     /// No-result marker; top-level display is empty and key conversion merges it with `Nil`.
     Unit,
-    /// Owned bytes, not necessarily UTF-8. Ordinary clones copy the bytes; unhinted display
-    /// replaces invalid UTF-8 lossily, while a raw-bits hint selects list-shaped display.
-    Bytes(Vec<u8>),
+    /// Shared byte backing, not necessarily UTF-8. A `ref` bind or call forwards
+    /// the handle; explicit copies duplicate the bytes and mutations use copy-on-write.
+    /// Unhinted display replaces invalid UTF-8 lossily; a raw-bits hint selects list-shaped display.
+    Bytes(Rc<Vec<u8>>),
     /// Absolute timestamp retaining declared precision for comparison and RFC 3339 display.
     Instant(Instans),
     /// Shared compiled pattern; validation and compilation belong to `regex_program.rs`.
@@ -2700,6 +2701,7 @@ impl Value {
                 )
             }
             Value::Tuple(items) => Value::Tuple(copy_memo_elements(items, memo)),
+            Value::Bytes(bytes) => Value::Bytes(bytes.to_vec().into()),
             other => other.clone(),
         }
     }
@@ -5400,6 +5402,10 @@ impl TensorValue {
 fn dims_shape(dims: &[u64]) -> Option<Vec<i64>> {
     dims.iter().map(|dim| i64::try_from(*dim).ok()).collect()
 }
+
+#[cfg(test)]
+#[path = "bytes_value_test.rs"]
+mod bytes_value_test;
 
 #[cfg(test)]
 #[path = "sort_values_test.rs"]

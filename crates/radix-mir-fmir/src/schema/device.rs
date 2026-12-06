@@ -1,6 +1,6 @@
-//! Device image carriers: program semantics, execution requests, and artifact packets.
+//! Device wire carriers: program semantics, execution requests, and artifact packets.
 //!
-//! `FmirDeviceSection` is the optional device sibling in both FMIR formats. The typed
+//! `FmirDeviceSection` is the optional device sibling in the wire model. The typed
 //! program carries backend-neutral semantics; selection, payloads, entrypoint maps,
 //! reflection, and declared host values are separate facts. Canonical program identity
 //! excludes those artifact/run-data fields; content and packet digests identify each
@@ -10,7 +10,7 @@
 //! These public structs can be constructed unchecked. Serde rejects unknown struct
 //! keys where `deny_unknown_fields` is present, but deserialization alone is not
 //! admission. `admit` checks versions, wire semantics, compatibility, digests, and
-//! selection before codecs return device-bearing images. The static executor/layout
+//! selection before a loader accepts a device-bearing package. The static executor/layout
 //! session fields below are distinct from the standalone runtime/semantic v2 carriers;
 //! a version predicate checks only a number, not payload validity.
 //!
@@ -51,9 +51,9 @@ pub const LEGACY_SESSION_SECTION_VERSION: u32 = 1;
 
 /// Device program plus backend requests, artifact packets, and optional execution facts.
 ///
-/// The same carrier is embedded in text and binary images. Public construction does
-/// not validate it: codec decoding applies shared device admission, including each
-/// present sibling's independent version gate. Unknown struct keys fail Serde parsing.
+/// Public construction does not validate it: a loader applies shared device
+/// admission, including each present sibling's independent version gate.
+/// Unknown struct keys fail Serde parsing.
 /// This data is not a host allocation or a guarantee that any backend can execute it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

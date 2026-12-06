@@ -24,10 +24,11 @@ use radix_hir::{
     HirStatementKind, HirStoreSite, HirTypeParamConstraint,
 };
 use radix_lexer::{Interner, Symbol};
+use serde::Serialize;
 
 /// Owned `field_walk_template` HIR whose type and symbol references use private snapshot-local
 /// slots.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InterfaceFieldWalkTemplate {
     /// Cloned HIR function with local slots in every type/symbol position.
     function: HirFunction,
@@ -130,6 +131,31 @@ impl InterfaceFieldWalkTemplate {
         )?;
         Ok((function, annotations))
     }
+
+    /// Zero producer-local spans and HIR IDs so interface digests stay stable
+    /// across unrelated provider body edits.
+    pub(crate) fn scrub_for_digest(&mut self) {
+        struct Scrub;
+        impl HirVisitorMut for Scrub {
+            fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+                expr.id = radix_hir::HirId(0);
+                expr.span = radix_lexer::Span::default();
+                walk_expr_mut(self, expr);
+            }
+            fn visit_stmt_mut(&mut self, stmt: &mut HirStatement) {
+                stmt.id = radix_hir::HirId(0);
+                stmt.span = radix_lexer::Span::default();
+                walk_stmt_mut(self, stmt);
+            }
+            fn visit_pattern_mut(&mut self, pattern: &mut HirPattern) {
+                walk_pattern_mut(self, pattern);
+            }
+        }
+        Scrub.visit_function_mut(&mut self.function);
+        for annotation in &mut self.annotations {
+            annotation.span = radix_lexer::Span::default();
+        }
+    }
 }
 
 fn local_slot(index: usize) -> FileInterfaceResult<u32> {
@@ -182,6 +208,9 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                 } => {
                     self.defs.insert(*name_binding);
                     self.defs.insert(*value_binding);
+                }
+                HirExpressionKind::MapFields { binder, .. } => {
+                    self.defs.insert(*binder);
                 }
                 HirExpressionKind::Reduction {
                     coordinates,
@@ -630,6 +659,14 @@ fn rewrite_template(
                 } => {
                     self.try_text(name_binding_name);
                     self.try_text(value_binding_name);
+                    for step in steps {
+                        self.try_text(&mut step.name);
+                    }
+                }
+                HirExpressionKind::MapFields {
+                    binder_name, steps, ..
+                } => {
+                    self.try_text(binder_name);
                     for step in steps {
                         self.try_text(&mut step.name);
                     }

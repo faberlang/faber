@@ -4,6 +4,7 @@
 //! exclusivity and tensor-view argument overlap), lvalue write rules (`←` and
 //! `⇇`), and root/field/region borrow acquisition against [`super::state::BorrowLedger`].
 
+use super::alias::StorageAccess;
 use super::state::{BindingFlags, BorrowKind, ParamUsageFacts, PlaceKey};
 use super::{
     BorrowChecker, ISSUE_ASSIGN_THROUGH_REF, ISSUE_ASSIGN_TO_DE_PARAMETER, ISSUE_BORROW_OF_MOVED,
@@ -79,7 +80,21 @@ impl BorrowChecker<'_> {
         // borrows must end with the call rather than inheriting the legacy
         // typed-callee simulation's block lifetime; a later statement may use
         // the storage again. Ownership transfers still run below.
+        // For bounded ref results, the call's argument borrows end at the call;
+        // the result's region carries the possible sources until its last use.
+        let bounded_ref_result = callee
+            .ty
+            .and_then(|ty| Self::callee_signature(self.types, ty))
+            .is_some_and(|sig| {
+                self.types.is_ref_view(sig.ret) && self.types.is_bounded_buffer(sig.ret)
+            });
+        if bounded_ref_result {
+            self.push_scope();
+        }
         self.check_args_against(&params, callee.ty.is_some(), args);
+        if bounded_ref_result {
+            self.pop_scope();
+        }
     }
 
     /// The parameters a user `MethodCall` is checked against: the receiver's
@@ -496,6 +511,15 @@ impl BorrowChecker<'_> {
     /// Access rules for writing `target`, shared by assignment and `⇇`.
     fn check_lvalue_access(&mut self, target: &HirExpression) {
         let Some(def_id) = Self::root_def_id(target) else {
+            // A projected call result is a place with no named root. It is
+            // nevertheless read-only when the projection crosses a bounded view.
+            if self.projects_through_bounded_view(target) {
+                self.error(
+                    SemanticErrorKind::AssignToImmutableBorrow,
+                    ISSUE_ASSIGN_THROUGH_REF,
+                    target.span,
+                );
+            }
             self.check_expr(target);
             return;
         };
@@ -515,7 +539,24 @@ impl BorrowChecker<'_> {
             self.nonmut_agg_write_error(origin, target.span);
         }
         self.check_projection_inputs(target);
-        self.write_use(def_id, target.span);
+        let access = if is_proj || self.body.bindings.has_flag(def_id, BindingFlags::MUT_PARAM) {
+            StorageAccess::Mutate
+        } else {
+            StorageAccess::RebindSlot
+        };
+        self.write_use_with_access(def_id, target.span, access);
+    }
+
+    fn projects_through_bounded_view(&self, target: &HirExpression) -> bool {
+        match &target.kind {
+            radix_hir::HirExpressionKind::Field(base, _)
+            | radix_hir::HirExpressionKind::Index(base, _)
+            | radix_hir::HirExpressionKind::Deref(base)
+            | radix_hir::HirExpressionKind::NonNull(base, _) => {
+                self.is_bounded_view_result(base) || self.projects_through_bounded_view(base)
+            }
+            _ => false,
+        }
     }
 
     /// One fault, one diagnostic for projection writes through `ref`/`de` roots.
@@ -702,12 +743,13 @@ impl BorrowChecker<'_> {
         borrower: Option<DefId>,
     ) {
         self.seed_place_root(expr);
-        if let Some((def_id, path)) = Self::place_key(expr) {
+        if let Some((def_id, path)) = Self::place_key(expr)
+            .or_else(|| Self::root_def_id(expr).map(|def_id| (def_id, Vec::new())))
+        {
+            let acquisition_node = self.body.control.stmt_node;
             self.check_projection_inputs(expr);
+            self.body.control.stmt_node = acquisition_node;
             self.borrow_place_with(def_id, path, borrower, kind, expr.span);
-        } else if let Some(def_id) = Self::root_def_id(expr) {
-            self.check_projection_inputs(expr);
-            self.borrow_place_with(def_id, Vec::new(), borrower, kind, expr.span);
         } else {
             self.check_expr(expr);
         }
@@ -815,13 +857,19 @@ impl BorrowChecker<'_> {
             self.conflict(ISSUE_USE_WHILE_MUTABLY_BORROWED, def_id, span);
             return;
         }
-        if let Some(name) = self.conflicting_borrow_on_storage(def_id, def_id, true) {
+        if let Some(name) = self.conflicting_borrow_on_storage(def_id, def_id, StorageAccess::Read)
+        {
             self.conflict(ISSUE_USE_WHILE_MUTABLY_BORROWED, name, span);
         }
     }
 
-    /// Record write demand even if access fails, then reject moved or borrowed storage.
+    /// Write existing storage (rather than replacing the slot that names it).
     pub(super) fn write_use(&mut self, def_id: DefId, span: Span) {
+        self.write_use_with_access(def_id, span, StorageAccess::Mutate);
+    }
+
+    /// Record write demand even if access fails, then reject moved or borrowed storage.
+    fn write_use_with_access(&mut self, def_id: DefId, span: Span, access: StorageAccess) {
         self.note_live_unmarked_own_bind(def_id);
         self.note_live_own_arg(def_id);
         if let Some(usage) = self.body.bindings.param_usage_mut(def_id)
@@ -845,7 +893,7 @@ impl BorrowChecker<'_> {
         }
         if state.any_mutable() || state.any_shared() || region_any_live {
             self.conflict(ISSUE_WRITE_WHILE_BORROWED, def_id, span);
-        } else if let Some(name) = self.conflicting_borrow_on_storage(def_id, def_id, false) {
+        } else if let Some(name) = self.conflicting_borrow_on_storage(def_id, def_id, access) {
             self.conflict(ISSUE_WRITE_WHILE_BORROWED, name, span);
         }
     }
@@ -919,6 +967,25 @@ impl BorrowChecker<'_> {
         span: Span,
     ) {
         let is_shared = matches!(kind, BorrowKind::Shared);
+        if is_shared
+            && let Some(destination) = borrower
+            && self
+                .body
+                .aliases
+                .bounded_view_roots
+                .contains_key(&destination)
+            && self
+                .body
+                .ledger
+                .source_scope_is_shorter(def_id, destination)
+            && !self
+                .regions
+                .zip(self.body.control.stmt_node)
+                .is_some_and(|(facts, at)| facts.repoint_stays_in_scope(at, destination, def_id))
+        {
+            self.report_bounded_view_store(Some(destination), span);
+            return;
+        }
         let conflict_issue = if is_shared {
             ISSUE_SHARED_BORROW_CONFLICT
         } else {
@@ -930,9 +997,20 @@ impl BorrowChecker<'_> {
         } else {
             region_any_live
         };
-        let alias_conflict = borrower.and_then(|acting| {
-            self.conflicting_borrow_on_place(&(def_id, path.clone()), acting, is_shared)
-        });
+        let access = if is_shared {
+            StorageAccess::Read
+        } else {
+            StorageAccess::Mutate
+        };
+        let place = (def_id, path);
+        let alias_conflict = match borrower {
+            Some(acting) => self.conflicting_borrow_on_place(&place, acting, access),
+            // A writable call argument can reach the view's backing storage
+            // through a different root, even without a local borrower.
+            None if !is_shared => self.bounded_backing_conflict(&place),
+            None => None,
+        };
+        let (_, path) = place;
         let state = self.body.ledger.entry_mut(def_id);
         if state.moved {
             self.report_moved_borrow(span);
@@ -1022,7 +1100,7 @@ impl BorrowChecker<'_> {
         (mutable_live, any_live)
     }
 
-    /// Whether any outstanding borrow on `def_id` blocks a whole-value transfer.
+    /// Whether a live borrow of this binding or its bounded storage blocks transfer.
     pub(in super::super) fn live_borrow_blocks_move(&self, def_id: DefId) -> bool {
         self.region_liveness(def_id).1
             || self
@@ -1030,6 +1108,9 @@ impl BorrowChecker<'_> {
                 .ledger
                 .get(def_id)
                 .is_some_and(|state| state.any_mutable() || state.any_shared())
+            || self
+                .bounded_backing_conflict(&(def_id, Vec::new()))
+                .is_some()
     }
 
     /// Query all regions matching both borrower and source (a re-pointed view

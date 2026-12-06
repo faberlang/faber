@@ -205,6 +205,12 @@ pub(super) struct Body<'a> {
     records: RecordSlots,
     vectors: VectorSlots,
     private: PrivateArrays,
+    /// Tensor aliases and their backing buffers. Reshapes preserve flat order;
+    /// permutation aliases additionally carry physical addressing below.
+    /// A view never allocates storage of its own.
+    views: HashMap<Slot, Buffer>,
+    /// Physical addressing for permutation aliases.
+    strided_views: HashMap<Slot, radix_mir::MirStridedView>,
     scratch: Vec<radix_kir::Scratch>,
     consts: ConstTrack,
     facts: LoweringFacts,
@@ -295,6 +301,8 @@ impl<'a> Body<'a> {
             records: RecordSlots::default(),
             vectors: VectorSlots::default(),
             private: PrivateArrays::new(0),
+            views: HashMap::new(),
+            strided_views: HashMap::new(),
             scratch: Vec::new(),
             consts: ConstTrack::default(),
             facts: LoweringFacts::default(),
@@ -335,6 +343,8 @@ impl<'a> Body<'a> {
             records: RecordSlots::default(),
             vectors: VectorSlots::default(),
             private: PrivateArrays::new(cursor.first_private),
+            views: HashMap::new(),
+            strided_views: HashMap::new(),
             scratch: Vec::new(),
             consts: ConstTrack::default(),
             facts: LoweringFacts::default(),

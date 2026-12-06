@@ -1,0 +1,468 @@
+//! Field-map unrolling over a record or genus: per-field binder types,
+//! freshened step locals, and discerne arm pruning.
+
+use crate::test_support;
+use radix_hir::visit::{HirVisitor, walk_expr, walk_local};
+use radix_hir::{HirExpression, HirExpressionKind, HirFieldStep};
+
+/// Collect each map's binder and checked steps.
+struct Maps {
+    found: Vec<(radix_hir::DefId, Vec<HirFieldStep>)>,
+}
+
+impl HirVisitor for Maps {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::MapFields { binder, steps, .. } = &expr.kind {
+            self.found.push((*binder, steps.clone()));
+        }
+        walk_expr(self, expr);
+    }
+}
+
+#[test]
+fn map_fields_over_genus_bind_each_field_at_its_own_type() {
+    struct BodyFacts<'a> {
+        binder: radix_hir::DefId,
+        interner: &'a radix_lexer::Interner,
+        read_types: Vec<crate::TypeId>,
+        w_defs: Vec<radix_hir::DefId>,
+    }
+    impl HirVisitor for BodyFacts<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(&expr.kind, HirExpressionKind::Path(def) if *def == self.binder)
+                && let Some(ty) = expr.ty
+            {
+                self.read_types.push(ty);
+            }
+            walk_expr(self, expr);
+        }
+        fn visit_local(&mut self, local: &radix_hir::HirLocal) {
+            if self.interner.resolve(local.name) == "w" {
+                self.w_defs.push(local.def_id);
+            }
+            walk_local(self, local);
+        }
+    }
+
+    let result = test_support::analyze_source_la(
+        r#"
+genus Mixtura {
+    sit textus nomen
+    sit numerus quantitas
+    sit bivalens activum
+    fixum numerus SPECIES = 3
+}
+
+functio copia(Mixtura m) → Mixtura {
+    redde mapa ex m sit v {
+        sit numerus w ← 1
+        redde v
+    }
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+    let hir = result.result.hir.as_ref().expect("analyzed HIR");
+    struct SourceType(Option<(Option<crate::TypeId>, Option<crate::TypeId>)>);
+    impl HirVisitor for SourceType {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::MapFields {
+                source,
+                authored_body,
+                ..
+            } = &expr.kind
+            {
+                assert!(matches!(
+                    authored_body.statements.last().map(|s| &s.kind),
+                    Some(radix_hir::HirStatementKind::Return(Some(_)))
+                ));
+                self.0 = Some((expr.ty, source.ty));
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut source_type = SourceType(None);
+    source_type.visit_program(hir);
+    let (map_type, source_type) = source_type.0.expect("map");
+    assert!(map_type.is_some());
+    assert_eq!(map_type, source_type);
+    let mut maps = Maps { found: Vec::new() };
+    maps.visit_program(hir);
+    assert_eq!(maps.found.len(), 1, "one map expression");
+    let (binder, steps) = &maps.found[0];
+    // Static (`fixum`) fields are excluded; the remaining fields keep the
+    // declaration's source order.
+    assert_eq!(steps.len(), 3, "static field skipped");
+    let mut field_types = Vec::new();
+    let mut local_defs = Vec::new();
+    for step in steps {
+        let mut facts = BodyFacts {
+            binder: *binder,
+            interner: &result.interner,
+            read_types: Vec::new(),
+            w_defs: Vec::new(),
+        };
+        facts.visit_block(&step.body);
+        assert_eq!(facts.read_types.len(), 1, "each step reads its binder once");
+        assert!(step.body.discipline.pure);
+        let radix_hir::HirStatementKind::Return(Some(value)) =
+            &step.body.statements.last().unwrap().kind
+        else {
+            panic!("valued return")
+        };
+        assert_eq!(value.ty, Some(facts.read_types[0]));
+        field_types.push(facts.read_types[0]);
+        assert_eq!(facts.w_defs.len(), 1, "each step has its freshened w local");
+        local_defs.push(facts.w_defs[0]);
+    }
+    assert!(matches!(
+        result.result.types.get(field_types[0]),
+        radix_types::Type::Primitive(radix_types::Primitive::String)
+    ));
+    assert!(matches!(
+        result.result.types.get(field_types[1]),
+        radix_types::Type::Primitive(radix_types::Primitive::Int)
+    ));
+    assert!(matches!(
+        result.result.types.get(field_types[2]),
+        radix_types::Type::Primitive(radix_types::Primitive::Bool)
+    ));
+    assert_ne!(local_defs[0], local_defs[1]);
+    assert_ne!(local_defs[0], local_defs[2]);
+    assert_ne!(local_defs[1], local_defs[2]);
+}
+
+#[test]
+fn map_fields_discerne_prunes_arms_per_field() {
+    let result = test_support::analyze_source_la(
+        r#"
+genus Mixtura {
+    sit textus nomen
+    sit numerus quantitas
+}
+
+functio copia(Mixtura m) → Mixtura {
+    redde mapa ex m sit v {
+        discerne v {
+            casu textus ut s { redde s }
+            casu numerus ut n { redde n }
+        }
+    }
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+    let hir = result.result.hir.as_ref().expect("analyzed HIR");
+    struct Arms {
+        arms: Vec<usize>,
+    }
+    impl HirVisitor for Arms {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Match { arms, .. } = &expr.kind {
+                self.arms.push(arms.len());
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut arms = Arms { arms: Vec::new() };
+    arms.visit_program(hir);
+    // The authored body keeps both arms for re-emission; each checked step
+    // clone keeps exactly one arm after per-field pruning.
+    assert_eq!(arms.arms, vec![2, 1, 1]);
+}
+
+#[test]
+fn map_fields_step_bodies_are_pure_clones_of_the_authored_body() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio copia(ratio<nomen: textus, aetas: numerus> r) → ratio<nomen: textus, aetas: numerus> {
+    redde mapa ex r sit x { redde x }
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+    let hir = result.result.hir.as_ref().expect("analyzed HIR");
+    struct Facts {
+        steps: usize,
+        pure: Vec<bool>,
+        authored_redde: bool,
+    }
+    impl HirVisitor for Facts {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::MapFields {
+                authored_body,
+                steps,
+                ..
+            } = &expr.kind
+            {
+                self.steps = steps.len();
+                for step in steps {
+                    self.pure.push(step.body.discipline.pure);
+                }
+                self.authored_redde = authored_body
+                    .statements
+                    .iter()
+                    .any(|stmt| matches!(stmt.kind, radix_hir::HirStatementKind::Return(Some(_))));
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut facts = Facts {
+        steps: 0,
+        pure: Vec::new(),
+        authored_redde: false,
+    };
+    facts.visit_program(hir);
+    assert_eq!(facts.steps, 2);
+    assert_eq!(facts.pure, vec![true, true]);
+    assert!(facts.authored_redde, "authored body survives re-emission");
+}
+
+#[test]
+fn map_fields_requires_single_valued_return_in_each_step() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio f(ratio<aetas: numerus> r) → ratio<aetas: numerus> {
+    redde mapa ex r sit x {
+        redde x
+        redde x
+    }
+}
+"#,
+    );
+    assert!(
+        result.result.diagnostics.iter().any(|e| e.is_error()
+            && e.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ReductionBodyRequiresSingleReturn)),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn map_fields_empty_term_body_is_refused() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio f(ratio<aetas: numerus> r) → ratio<aetas: numerus> {
+    redde mapa ex r sit x { }
+}
+"#,
+    );
+    assert!(
+        result.result.diagnostics.iter().any(|e| e.is_error()
+            && e.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ReductionBodyRequiresSingleReturn)),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn map_fields_empty_class_still_requires_a_term_return() {
+    let result = test_support::analyze_source_la(
+        r#"
+genus Vacua { }
+functio f(Vacua r) → Vacua {
+    redde mapa ex r sit x { }
+}
+"#,
+    );
+    assert!(
+        result.result.diagnostics.iter().any(|e| e.is_error()
+            && e.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ReductionBodyRequiresSingleReturn)),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn map_fields_private_class_field_is_read_checked() {
+    use crate::Primitive;
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceNominalKind,
+        InterfaceNominalType, InterfaceStructExport, InterfaceStructField, InterfaceTypeSnapshot,
+    };
+    use crate::passes::visibility_annotation::VisibilityTier;
+    use radix_syntax::{FieldModifier, MemberVisibility};
+    use std::collections::BTreeMap;
+
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "Arca".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            params: Vec::new(),
+            name: "Arca".to_owned(),
+            fields: vec![
+                InterfaceStructField {
+                    name: "secretum".to_owned(),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+                    optional: false,
+                    required: true,
+                    default: None,
+                    modifier: Some(FieldModifier::Let),
+                    visibility: MemberVisibility::Private,
+                },
+                InterfaceStructField {
+                    name: "apertum".to_owned(),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+                    optional: false,
+                    required: true,
+                    default: None,
+                    modifier: Some(FieldModifier::Let),
+                    visibility: MemberVisibility::Public,
+                },
+            ],
+            methods: Vec::new(),
+            annotation_contract: None,
+        }),
+    });
+    interface.insert(FileExport {
+        name: "fac".to_owned(),
+        kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
+            type_params: Vec::new(),
+            params: Vec::new(),
+            ret: Box::new(InterfaceTypeSnapshot::Nominal(InterfaceNominalType {
+                name: "Arca".to_owned(),
+                kind: InterfaceNominalKind::Struct,
+                identity: None,
+                kind_guessed: false,
+            })),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
+            device: None,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+        }),
+    });
+
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.namespace_exports = BTreeMap::from([(
+        "arcae".to_owned(),
+        BTreeMap::from([
+            ("Arca".to_owned(), VisibilityTier::Public),
+            ("fac".to_owned(), VisibilityTier::Public),
+        ]),
+    )]);
+    config.file_interfaces = BTreeMap::from([("arcae".to_owned(), interface)]);
+    config.namespace_seams = BTreeMap::from([("arcae".to_owned(), true)]);
+
+    let outside = test_support::analyze_source_with_config_la(
+        r#"
+importa ex "./arcae" arcae
+
+functio mostra(arcae.Arca a) → arcae.Arca {
+    redde mapa ex a sit valor { redde valor }
+}
+"#,
+        config,
+    );
+    assert!(
+        outside
+            .result
+            .diagnostics
+            .iter()
+            .any(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::MemberPrivateRead)),
+        "diagnostics: {:?}",
+        outside.result.diagnostics
+    );
+}
+
+#[test]
+fn map_fields_freshening_remaps_stored_binder_and_reads_in_independent_clones() {
+    let result = test_support::analyze_source_la(
+        "functio f(ratio<a: numerus> r) → ratio<a: numerus> { redde mapa ex r sit x { redde x } }",
+    );
+    assert!(result.is_ok(), "{:?}", result.result.diagnostics);
+    struct Find(Option<HirExpression>);
+    impl HirVisitor for Find {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(expr.kind, HirExpressionKind::MapFields { .. }) {
+                self.0 = Some(expr.clone());
+            } else {
+                walk_expr(self, expr);
+            }
+        }
+    }
+    let mut find = Find(None);
+    find.visit_program(result.result.hir.as_ref().unwrap());
+    let map = find.0.unwrap();
+    let original = radix_hir::HirBlock::simple(Vec::new(), Some(Box::new(map.clone())), map.span);
+    let mut next_def = 50_000_000;
+    let mut next_hir = 50_000_000;
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let mut block = original.clone();
+        super::for_fields::freshen_defs(&mut next_def, &mut next_hir, &mut block);
+        let HirExpressionKind::MapFields {
+            binder,
+            authored_body,
+            steps,
+            ..
+        } = &block.expr.as_ref().unwrap().kind
+        else {
+            panic!("map")
+        };
+        let original_binder = match &map.kind {
+            HirExpressionKind::MapFields { binder, .. } => *binder,
+            _ => unreachable!(),
+        };
+        assert_ne!(*binder, original_binder);
+        for body in std::iter::once(&**authored_body).chain(steps.iter().map(|step| &*step.body)) {
+            let radix_hir::HirStatementKind::Return(Some(value)) = &body.statements[0].kind else {
+                panic!("return")
+            };
+            assert!(matches!(value.kind, HirExpressionKind::Path(id) if id == *binder));
+        }
+        ids.push(*binder);
+    }
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
+fn map_fields_allows_pure_local_allocation() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio f(ratio<a: numerus> r) → ratio<a: numerus> {
+    redde mapa ex r sit x {
+        sit lista<numerus> values ← [1, 2]
+        redde x
+    }
+}
+"#,
+    );
+    assert!(result.is_ok(), "{:?}", result.result.diagnostics);
+}
+
+#[test]
+fn map_fields_allows_pure_host_call() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio idem(numerus x) purus → numerus { redde x }
+functio f(ratio<a: numerus> r) → ratio<a: numerus> {
+    redde mapa ex r sit x { redde idem(x) }
+}
+"#,
+    );
+    assert!(result.is_ok(), "{:?}", result.result.diagnostics);
+}

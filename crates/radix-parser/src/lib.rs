@@ -2948,3 +2948,10 @@ mod underscore_name_test;
 #[cfg(test)]
 #[path = "map_test.rs"]
 mod map_test;
+
+#[cfg(test)]
+#[path = "ascii_habit_test.rs"]
+mod ascii_habit_test;
+
+#[cfg(test)]
+mod three_shape_test;

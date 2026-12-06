@@ -12,7 +12,7 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{DefId, HirBlock, HirCallArg, HirExpression, HirExpressionKind};
 use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
-use radix_lexer::Symbol;
+use radix_lexer::{Span, Symbol};
 
 /// Whether `ty` is a byte-list carrier (`lista<b8>` or `octeti`).
 pub(super) fn is_byte_list(types: &TypeTable, ty: TypeId) -> bool {
@@ -176,7 +176,10 @@ impl BorrowChecker<'_> {
     }
 
     /// Find a bounded ref view stored directly or inside a literal aggregate.
-    pub(super) fn stored_bounded_view(&self, expr: &HirExpression) -> Option<DefId> {
+    pub(super) fn stored_bounded_view<'expr>(
+        &self,
+        expr: &'expr HirExpression,
+    ) -> Option<&'expr HirExpression> {
         match &expr.kind {
             HirExpressionKind::Array(elements) => {
                 elements.iter().find_map(|element| match element {
@@ -204,37 +207,101 @@ impl BorrowChecker<'_> {
                     })
                 })
                 .or_else(|| self.stored_bounded_view(source)),
+            HirExpressionKind::Block(block) => block
+                .expr
+                .as_deref()
+                .and_then(|value| self.stored_bounded_view(value)),
+            HirExpressionKind::If {
+                then_block,
+                then_catch,
+                else_block,
+                ..
+            } => then_block
+                .expr
+                .as_deref()
+                .and_then(|value| self.stored_bounded_view(value))
+                .or_else(|| {
+                    then_catch.as_ref().and_then(|catch| {
+                        catch
+                            .body
+                            .expr
+                            .as_deref()
+                            .and_then(|value| self.stored_bounded_view(value))
+                    })
+                })
+                .or_else(|| {
+                    else_block.as_ref().and_then(|block| {
+                        block
+                            .expr
+                            .as_deref()
+                            .and_then(|value| self.stored_bounded_view(value))
+                    })
+                }),
+            HirExpressionKind::Match { arms, .. } => arms
+                .iter()
+                .find_map(|arm| self.stored_bounded_view(&arm.body)),
+            HirExpressionKind::CallDefault { body, default, .. } => body
+                .expr
+                .as_deref()
+                .and_then(|value| self.stored_bounded_view(value))
+                .or_else(|| self.stored_bounded_view(default)),
+            HirExpressionKind::Binary(radix_hir::HirBinOp::Coalesce, left, right) => self
+                .stored_bounded_view(left)
+                .or_else(|| self.stored_bounded_view(right)),
             HirExpressionKind::Path(id)
                 if self.body.aliases.bounded_view_roots.contains_key(id) =>
             {
-                Some(*id)
+                Some(expr)
             }
-            _ if expr.ty.is_some_and(|ty| {
-                self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty)
-            }) =>
+            _ if self.is_bounded_view_result(expr)
+                && (Self::root_def_id(expr).is_some()
+                    || matches!(
+                        expr.kind,
+                        HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..)
+                    )) =>
             {
-                Self::root_def_id(expr)
+                Some(expr)
             }
             _ => None,
+        }
+    }
+
+    pub(super) fn is_bounded_view_result(&self, expr: &HirExpression) -> bool {
+        expr.ty
+            .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
+    }
+
+    /// Find the relevant bound name for a view expression, when it has one.
+    pub(super) fn bounded_view_diagnostic_root(view: &HirExpression) -> Option<DefId> {
+        match &view.kind {
+            HirExpressionKind::Call(callee, ..) | HirExpressionKind::MethodCall(callee, ..) => {
+                Self::root_def_id(callee)
+            }
+            _ => Self::root_def_id(view),
         }
     }
 
     /// Report the name of the view, rather than that of its backing buffer.
     pub(super) fn check_bounded_view_store(&mut self, expr: &HirExpression) {
         if let Some(view) = self.stored_bounded_view(expr) {
-            let name = self
-                .def_spelling(view)
-                .unwrap_or_else(|| "<view>".to_owned());
-            self.errors.push(
-                crate::SemanticError::from_id(
-                    radix_diagnostics::DiagnosticId::RefViewEscapeStore,
-                    crate::SemanticErrorKind::LifetimeMismatch,
-                    expr.span,
-                )
-                .with_arg("name", name)
-                .with_arg("issue", "ref_view_escape_store"),
-            );
+            self.report_bounded_view_store(Self::bounded_view_diagnostic_root(view), expr.span);
         }
+    }
+
+    /// Diagnose storing a view beyond its source.
+    pub(super) fn report_bounded_view_store(&mut self, view: Option<DefId>, span: Span) {
+        let name = view
+            .and_then(|id| self.def_spelling(id))
+            .unwrap_or_else(|| "<view>".to_owned());
+        self.errors.push(
+            crate::SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::RefViewEscapeStore,
+                crate::SemanticErrorKind::LifetimeMismatch,
+                span,
+            )
+            .with_arg("name", name)
+            .with_arg("issue", "ref_view_escape_store"),
+        );
     }
 
     /// Backing roots recognized through view calls, wrappers, and branch tails.

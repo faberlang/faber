@@ -78,6 +78,7 @@ fn package_test_analysis_deadline_fails_closed() {
         None,
         Some(expired),
         &test_seams(),
+        SourceSelection::Automatic,
     );
     let Err(diagnostics) = diagnostics else {
         panic!("expired package test analysis must fail closed");
@@ -724,6 +725,7 @@ fn unknown_library_module_diagnostic(source: &str, label: &str) -> Diagnostic {
         None,
         None,
         &test_seams(),
+        SourceSelection::Automatic,
     ) else {
         panic!("unknown library module must fail package analysis");
     };
@@ -1424,3 +1426,158 @@ fn package_numeric_gate_preserves_manifest_stage_helper_rounding() {
     }
     let _ = fs::remove_dir_all(dir);
 }
+
+/// One Swift package fold: every non-entry node inside its namespace enum, then
+/// the entry with the sibling namespace routes.
+///
+/// The product Swift assembler owns this traversal; the test performs the same
+/// steps over a real analyzed package so the adapters are driven with the
+/// resolver's installed file interfaces, not a hand-built HIR.
+fn emit_swift_package_units(
+    package: &crate::analyze::AnalyzedProgram,
+) -> Vec<(
+    String,
+    Result<radix_module::codegen::SwiftPackageMemberOutput, radix_module::codegen::CodegenError>,
+)> {
+    let entry_id = package.entry.clone().expect("package entry");
+    let mut namespaces: BTreeMap<crate::analyze::ModuleId, String> = BTreeMap::new();
+    for (id, unit) in &package.nodes {
+        if id == &entry_id {
+            continue;
+        }
+        let base = if unit.module_segments.is_empty() {
+            unit.path.file_stem().unwrap().to_str().unwrap().to_owned()
+        } else {
+            unit.module_segments.join("_")
+        };
+        let mut chars = base.chars();
+        let namespace: String = match chars.next() {
+            Some(first) => first.to_uppercase().chain(chars).collect(),
+            None => "Module".to_owned(),
+        };
+        namespaces.insert(id.clone(), namespace);
+    }
+    let routes = |from: &crate::analyze::ModuleId| {
+        let mut aliases = std::collections::HashMap::new();
+        for (binding, target) in package.imports.local_edges(from) {
+            if let Some(namespace) = namespaces.get(target) {
+                aliases.insert(binding.clone(), namespace.clone());
+            }
+        }
+        aliases
+    };
+    let mut seed = radix_module::codegen::SwiftPackageMemberNeeds::default();
+    let mut emitted = Vec::new();
+    for (id, unit) in &package.nodes {
+        if id == &entry_id {
+            continue;
+        }
+        let namespace = namespaces[id].clone();
+        let output = radix_module::codegen::generate_swift_package_member_from_analyzed(
+            &unit.analysis,
+            &unit.analysis.hir,
+            &namespace,
+            &routes(id),
+            &seed,
+        );
+        if let Ok(output) = &output {
+            seed = output.needs.clone();
+        }
+        emitted.push((namespace, output));
+    }
+    let entry = &package.nodes[&entry_id];
+    let output = radix_module::codegen::generate_swift_package_entry_from_analyzed(
+        &entry.analysis,
+        &entry.analysis.hir,
+        &routes(&entry_id),
+        &seed,
+    );
+    emitted.push(("entry".to_owned(), output));
+    emitted
+}
+
+fn analyze_swift_product_case(case: &str) -> crate::analyze::AnalyzedProgram {
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/product")
+        .join(case)
+        .join("main.fab");
+    let spec = discover_package(&entry).expect("discover product package");
+    let config = Config::default().with_target(radix_module::codegen::Target::HirSwift);
+    analyze_package_spec(
+        &config,
+        spec,
+        &LibraryResolver::with_optional_home(None),
+        false,
+        None,
+        &test_seams(),
+    )
+    .expect("analyze product package")
+}
+
+/// Cross-module product cases name a sibling module's nominals through the
+/// provider's package namespace instead of a bare (unresolvable) spelling.
+///
+/// `module-imported-union` and `module-qualified-names` exercise an imported
+/// value union and imported classes; `nested-method-calls-across-modules`
+/// chains three modules. The plain imported class in `module-qualified-names`
+/// is named by its literal, not only by an applied alias type. The Swift
+/// method-call lowering still refuses one tensor-unit call with SC-004, which
+/// is not a name failure and is asserted by identity so a regression to the
+/// missing-`DefId` panic cannot hide behind it.
+#[test]
+fn swift_package_cross_module_units_qualify_imported_names() {
+    for (case, expected) in [
+        (
+            "module-imported-union",
+            &["Kit.Signal", "Kit.Signal.Idle", "Kit.Signal.Level"][..],
+        ),
+        (
+            "module-qualified-names",
+            &[
+                "typealias Counter = Kit.Box<Int>",
+                "Kit.result(",
+                "Kit.void()",
+                "Kit.Token(id: 3)",
+            ][..],
+        ),
+        (
+            "nested-method-calls-across-modules",
+            &["Tensor.Cache", "Tensor.sample()", "Tensor.TensorError"][..],
+        ),
+    ] {
+        let package = analyze_swift_product_case(case);
+        let mut entry_code = String::new();
+        let mut refusals = Vec::new();
+        for (unit, output) in emit_swift_package_units(&package) {
+            match output {
+                Ok(output) => {
+                    assert!(
+                        !output.code.contains("unresolved_def")
+                            && !output.code.contains("Unknown."),
+                        "{case} unit {unit} emitted an unresolved name:\n{}",
+                        output.code
+                    );
+                    if unit == "entry" {
+                        entry_code = output.code;
+                    }
+                }
+                Err(error) => refusals.push((unit, error.message)),
+            }
+        }
+        assert!(
+            refusals
+                .iter()
+                .all(|(unit, message)| unit == "Tensor" && message.contains("(SC-004)")),
+            "{case} refused for a reason other than the recorded SC-004 lowering gap: {refusals:?}"
+        );
+        for spelling in expected {
+            assert!(
+                entry_code.contains(spelling),
+                "{case} entry did not spell `{spelling}` through its provider namespace:\n{entry_code}"
+            );
+        }
+    }
+}
+
+#[path = "portable_hir_test.rs"]
+mod portable_hir_tests;

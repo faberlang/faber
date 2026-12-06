@@ -692,6 +692,14 @@ fn carried_lockstep_length_refusals() {
 }"#,
             radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
         ),
+        (
+            r#"fn fold(int n, int m) → int {
+    return reduce exclusive 3, range 0 ‥ n with 0 ‥ m carry 0 as acc let i, x with y {
+        return acc + i + x + y
+    }
+}"#,
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
+        ),
     ] {
         let diagnostics = analyze_en_kernel(source);
         assert!(
@@ -716,7 +724,7 @@ fn optional_range_extremum_stores_selected_wide_value() {
 }
 
 #[test]
-fn optional_range_extremum_store_retains_rust_refusal() {
+fn optional_range_extremum_store_accepts_rust_return() {
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
     config.locale_pack = Some(
         crate::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap(),
@@ -724,13 +732,85 @@ fn optional_range_extremum_store_retains_rust_refusal() {
     let source =
         "fn least(int n) → int ∪ none { return reduce via min from n ‥ 3 let k { return 10 - k } }";
     let result = crate::test_support::analyze_source_with_config(source, config);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.diagnostic_id
-                == Some(radix_diagnostics::DiagnosticId::ExpressionTypeMismatch)),
-        "{:?}",
-        result.diagnostics
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn reduction_term_nested_loop_still_forbids_break() {
+    use crate::test_support::assert_rejects_with_id_la;
+    assert_rejects_with_id_la(
+        "incipit { nota reducta via summa usque 1 sit k { dum verum { rumpe } redde k } }",
+        radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak,
     );
+}
+
+#[test]
+fn reduction_loop_writes_distinguish_local_and_captured_roots() {
+    use crate::test_support::{assert_accepts_la, assert_rejects_with_id_la};
+    assert_accepts_la(
+        "functio f() → numerus { redde reducta via summa usque 1 sit k { dum falsum { varia numerus x ← 0\n x ← 1 }\n redde k } }",
+    );
+    assert_rejects_with_id_la(
+        "functio f() → numerus { varia numerus x ← 0\n redde reducta via summa usque 1 sit k { dum falsum { x ← 1 }\n redde k } }",
+        radix_diagnostics::DiagnosticId::ReductionBodyEffect,
+    );
+}
+
+#[test]
+fn refused_axis_expansions_do_not_publish_sugar() {
+    let result = crate::test_support::analyze_source_la(
+        r#"
+functio repeated(tensor<f32, [2, 3, 4]> t) → tensor<f32, [2, 4]> {
+    redde t.summa(axis 1, axis 1)
+}
+functio outside(tensor<f32, [2, 3, 4]> t) → tensor<f32, [2, 4]> {
+    redde t.summa(axis 3)
+}
+functio valid(tensor<f32, [2, 3, 4]> t) → tensor<f32, [2, 4]> {
+    redde t.summa(axis 1)
+}
+"#,
+    );
+    for id in [
+        radix_diagnostics::DiagnosticId::AxisReductionRepeated,
+        radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
+    ] {
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(id)),
+            "{id:?}: {:?}",
+            result.diagnostics
+        );
+    }
+    let sugar = &result.presentation.loops.axis_sugar;
+    assert_eq!(
+        sugar.len(),
+        1,
+        "only the valid expansion publishes a witness: {sugar:?}"
+    );
+    assert_eq!(sugar[0].axis, 1);
+}
+
+#[test]
+fn reduction_loop_return_contributes_to_outer_return_count() {
+    use crate::test_support::assert_rejects_with_id_la;
+    assert_rejects_with_id_la(
+        "functio f() → numerus { redde reducta via summa usque 1 sit k { dum falsum { redde k }\n redde k } }",
+        radix_diagnostics::DiagnosticId::ReductionBodyRequiresSingleReturn,
+    );
+}
+
+#[test]
+fn carried_body_plain_lockstep_range_keeps_guarded_admission() {
+    let result = crate::test_support::analyze_source_la(
+        r#"functio plica(numerus m, numerus n) → numerus {
+    redde reducta ante 3 fer 0 ut acc sit i {
+        itera ab 0‥m cum 0‥n sit a cum b { }
+        redde acc + i
+    }
+}"#,
+    );
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
 }

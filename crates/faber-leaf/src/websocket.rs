@@ -13,9 +13,9 @@
 //! Close of a stored ready socket sends a best-effort close frame while holding the table lock.
 //!
 //! TCP streams have 60-second read/write timeouts, not a whole-operation deadline; DNS/connect
-//! have no explicit deadline. Secure clients use bundled roots plus optional PEM roots and no
-//! client certificate. The split client and server upgrade paths perform only the checks described
-//! below, not full handshake validation. Both client paths require caller-validated URL text;
+//! have no explicit deadline. Secure clients use bundled and platform/environment roots plus
+//! optional PEM roots and no client certificate. The split client and server upgrade paths perform
+//! only the checks described below, not full handshake validation. Both client paths require caller-validated URL text;
 //! the split path interpolates its request target into HTTP without checking for CR/LF. Errors
 //! become [`LeafError`], never compiler diagnostics; [`crate::serve`] owns registration and
 //! [`crate::reset_execution_state`] coordinates resets.
@@ -31,7 +31,7 @@ use crate::error::LeafError;
 use crate::http::{self, HttpStream};
 use crate::value::{Arg, Reply};
 use rustls::pki_types::ServerName;
-use rustls::{ClientConfig, ClientConnection, RootCertStore};
+use rustls::{ClientConfig, ClientConnection};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -613,15 +613,15 @@ fn split_ws_url(url: &str) -> Result<(bool, String, u16, String), LeafError> {
     Ok((secure, host, port, path.to_owned()))
 }
 
-/// Build a client TLS stream with bundled roots plus optional PEM roots and no client certificate.
+/// Build a client TLS stream with bundled and platform/environment roots, optional PEM roots,
+/// and no client certificate.
 /// Strip IPv6 brackets only for rustls server-name validation; transport/handshake header spelling
 /// retains them. Certificate authentication happens during later I/O, not during this wrapper.
 fn wrap_tls(stream: TcpStream, host: &str, ca_path: Option<&str>) -> Result<HttpStream, LeafError> {
     // WHY: installing the process-wide crypto provider is idempotent; an error
     // only means another caller installed one first.
     drop(rustls::crypto::ring::default_provider().install_default());
-    let mut roots = RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut roots = crate::tls_roots::client_roots();
     if let Some(path) = ca_path {
         let bytes = std::fs::read(path)
             .map_err(|err| LeafError::from_io("websocket:connect", path, &err))?;

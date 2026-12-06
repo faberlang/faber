@@ -23,6 +23,11 @@
 //! (`__faber_clif_v1_sermo_fault_kind` / `_path` / `_record` / `_message`)
 //! carry the kind and path facts per conversation handle instead.
 
+/// Byte offset of the pointer-sized call-depth cell in the AOT root arena.
+pub const ARENA_CALL_DEPTH_OFFSET: i32 = 0;
+/// Maximum number of simultaneously entered Faber frames, including the entry.
+pub const CALL_DEPTH_LIMIT: i64 = 10_000;
+
 /// A raw pointer and explicit byte length, with no header at the pointer.
 ///
 /// Use this shape when the callee reads the argument by its explicit length.
@@ -183,6 +188,28 @@ pub struct FaberClifListHeader {
     pub wide_len: usize,
     /// Limb capacity.
     pub wide_capacity: usize,
+}
+
+/// Prefix header of a CLIF runtime register matrix (`Matrix` in `runtime/clif`).
+///
+/// Matches the leading scalar fields and `ArenaBuf<i64>` of `Matrix` so generated
+/// Cranelift code can bounds-check and access the row-major cell block inline.
+#[repr(C)]
+pub struct FaberClifMatrixHeader {
+    /// Tag of every cell in `cells`.
+    pub element_tag: i32,
+    /// Number of rows.
+    pub rows: i32,
+    /// Number of columns.
+    pub columns: i32,
+    /// Reserved padding.
+    pub _pad: i32,
+    /// Contiguous row-major cell payloads.
+    pub cells: *mut i64,
+    /// Number of initialized cells (`rows * columns`).
+    pub len: usize,
+    /// Cell capacity.
+    pub capacity: usize,
 }
 
 #[cfg(test)]

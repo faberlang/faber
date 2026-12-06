@@ -375,6 +375,7 @@ impl super::FaberCodegen<'_> {
                 self.write_itera_lockstep_expr(expr, env, writer);
             }
             HirExpressionKind::ForFields { .. } => self.write_itera_campi_expr(expr, env, writer),
+            HirExpressionKind::MapFields { .. } => self.write_mapa_expr(expr, env, writer),
             HirExpressionKind::ForRange { .. } => self.write_itera_range_expr(expr, env, writer),
             HirExpressionKind::Range { .. } => self.write_intervallum_expr(expr, env, writer),
             HirExpressionKind::Marked {

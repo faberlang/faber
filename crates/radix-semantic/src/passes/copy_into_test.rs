@@ -155,8 +155,8 @@ fn r1_a_value_that_is_not_a_tensor_is_rejected() {
     output ⇇ 5
 }
 main {}",
-        SemanticErrorKind::TypeMismatch,
-        DiagnosticId::CopyIntoTypeMismatch,
+        SemanticErrorKind::OperandTypesInvalid,
+        DiagnosticId::IntoPairUndefined,
     );
 }
 

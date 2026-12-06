@@ -106,7 +106,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 "scalar bounded list<b8> conversio length is not the literal capacity",
             ));
         }
-        Ok(Value::Bytes(bytes))
+        Ok(Value::Bytes(bytes.into()))
     }
 }
 

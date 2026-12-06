@@ -40,15 +40,12 @@ use radix_types::{NumericWidth, Primitive, Type, TypeId, effective_width};
 fn parse_digits_exhausted(span: Span) -> RunnerError {
     let mut error = RunnerError::internal_with_issue(
         span,
-        format!(
-            "inf size exhausted in text to inf: the digit token exceeds the runner ceiling of \
-             {RUNNER_INF_PARSE_DIGIT_CEILING} digits"
-        ),
+        trap_text::inf_digit_ceiling_exceeded(RUNNER_INF_PARSE_DIGIT_CEILING),
         RUNNER_ISSUE_INF_SIZE_EXHAUSTED,
     );
     error
         .args
-        .push(("operation".to_owned(), "textus to inf".to_owned()));
+        .push(("operation".to_owned(), "text to inf".to_owned()));
     error
 }
 
@@ -149,18 +146,22 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Bytes(bytes) => match self.inf_endian(params) {
                 Some(EndianHint::Be) => Ok(from_magnus(Magnus::from_bytes_be(&bytes))),
                 Some(EndianHint::Le) => Ok(from_magnus(Magnus::from_bytes_le(&bytes))),
-                None => Err(RunnerError::internal(
+                None => Err(super::internal_with_legacy_issue(
                     span,
-                    "unsupported conversio to numerus from list<b8>",
+                    "unsupported conversion to integer from list<b8>",
+                    "runner_unsupported_conversio_to_numerus_from_list_b8".to_owned(),
                 )),
             },
             Value::Conversation(sermo) => {
                 let first = self.sermo_first_item(&sermo, span)?;
                 self.convert_to_inf(first, source_ty, params, recovery, span)
             }
-            other => Err(RunnerError::internal(
+            other => Err(super::internal_with_legacy_issue(
                 span,
-                format!("unsupported conversio to numerus from {other:?}"),
+                format!("unsupported conversion to integer from {other:?}"),
+                radix_mir_values::runner_issue(&format!(
+                    "unsupported_conversio_to_numerus_from_{other:?}"
+                )),
             )),
         }
     }
@@ -196,15 +197,19 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         let inf_source = effective_width(self.types, source_ty) == Some(NumericWidth::Inf);
         if inf_source && let Some(endian) = self.inf_endian(params) {
             let Some(exact) = to_magnus(&value) else {
-                return Err(RunnerError::internal(
+                return Err(super::internal_with_legacy_issue(
                     span,
-                    "inf to list<b8> conversio carried a non-integer value",
+                    "inf to list<b8> conversion carried a non-integer value",
+                    "runner_inf_to_list_b8_conversio_carried_a_non_integer_value".to_owned(),
                 ));
             };
-            return Ok(Value::Bytes(match endian {
-                EndianHint::Be => exact.to_bytes_be(),
-                EndianHint::Le => exact.to_bytes_le(),
-            }));
+            return Ok(Value::Bytes(
+                match endian {
+                    EndianHint::Be => exact.to_bytes_be(),
+                    EndianHint::Le => exact.to_bytes_le(),
+                }
+                .into(),
+            ));
         }
         // Tensor encoding must use its element width and layout, not scalar byte conversion.
         if let Value::Tensor(tensor) = &value {
@@ -221,3 +226,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "inf_english_error_test.rs"]
+mod english_error_tests;

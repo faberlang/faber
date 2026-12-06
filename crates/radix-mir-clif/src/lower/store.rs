@@ -81,6 +81,17 @@ impl FunctionLower<'_, '_> {
             }
             _ => return Err(Decline::new("conversion arity")),
         };
+        if self
+            .operand_rep(argument)
+            .is_ok_and(|rep| rep == Rep::ByteRef)
+        {
+            if shape.is_some() || witness_bounds.is_some() {
+                return Err(Decline::new("byte-list carrier conversion shape"));
+            }
+            let destination = destination
+                .ok_or_else(|| Decline::new("byte-list carrier conversion destination"))?;
+            return self.byte_ref_convert(destination, conversion, argument);
+        }
         if super::matrix::matrix_conversion(
             self.state.input.types,
             conversion.source_ty.semantic_id(),
@@ -595,6 +606,25 @@ impl FunctionLower<'_, '_> {
         let (value, rep) = self.scalar_wide(argument)?;
         if rep == Rep::Int
             && self.is_wide(value)
+            && super::is_trapping_u64(resolve(
+                self.state.input.types,
+                conversion.target_ty.semantic_id(),
+            ))
+            && matches!(
+                resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+                    | Type::SizedNumeric(Primitive::Int, _)
+                    | Type::RangedInt { .. }
+                    | Type::WitnessRangedInt { .. }
+                    | Type::SaturatingWord(_)
+            )
+        {
+            let (variable, _) = self.place_slot(destination)?;
+            let wide = self.int_carriers.is_wide_slot(Self::base_slot(destination));
+            return self.wide_to_u64_convert(conversion, value, variable, wide);
+        }
+        if rep == Rep::Int
+            && self.is_wide(value)
             && let Some(to) = u64_to_trapping_int(
                 self.state.input.types,
                 conversion.source_ty.semantic_id(),
@@ -603,6 +633,24 @@ impl FunctionLower<'_, '_> {
         {
             let (variable, _) = self.place_slot(destination)?;
             return self.wide_u64_to_int_convert(conversion, value, to, variable);
+        }
+        // Preserve the entire unsigned carrier when boxing it as open data.
+        // The generic integer conversion narrows to signed i64 before boxing.
+        if rep == Rep::Int
+            && super::u64_value_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let bits = self.u64_pattern(value)?;
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_U64);
+            let boxed = self
+                .call_runtime(&abi::DYN_BOX, &[tag, bits])?
+                .ok_or_else(|| Decline::new("open data result"))?;
+            let (variable, _) = self.place_slot(destination)?;
+            self.builder.def_var(variable, boxed);
+            return Ok(());
         }
         let target_rep = rep_of(self.state.input.types, conversion.target_ty)?;
         if rep == Rep::Opt
@@ -714,7 +762,7 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .iconst(types::I32, Self::element_tag(rep)?);
-            let bits = self.element_bits_unpinned(value, rep);
+            let bits = self.element_bits_unpinned(value, rep)?;
             let boxed = self
                 .call_runtime(&abi::DYN_BOX, &[tag, bits])?
                 .ok_or_else(|| Decline::new("open data result"))?;

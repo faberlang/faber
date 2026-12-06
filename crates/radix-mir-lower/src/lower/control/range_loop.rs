@@ -773,7 +773,7 @@ impl FunctionBuilder<'_> {
 
     /// An unconditional break or return leaves the increment without an incoming edge.
     /// Do not emit its back edge: that would make an unreachable CFG cycle.
-    fn range_increment_has_predecessor(&self, increment: MirBlockId) -> bool {
+    pub(super) fn range_increment_has_predecessor(&self, increment: MirBlockId) -> bool {
         self.blocks.iter().any(|block| {
             block
                 .terminator
@@ -811,13 +811,62 @@ impl FunctionBuilder<'_> {
         let Some(source) = bound.ty else {
             return self.lower_expr_to_destination(bound, destination, index_ty);
         };
-        if !self.wide_range_bound_narrows(source, index_ty) {
+        if self.wide_range_bound_narrows(source, index_ty) {
+            let value = self.lower_expr_value(bound)?;
+            let value = self.convert_operand_to(value, MirType::semantic(source), index_ty.semantic_id(), bound.span);
+            if !self.current_is_open() {
+                return None;
+            }
+            self.assign(destination, value, index_ty, bound.span);
+            return Some(());
+        }
+
+        fn constant_tree(expr: &HirExpression) -> bool {
+            match &expr.kind {
+                HirExpressionKind::Literal(radix_hir::HirLiteral::Int(_) | radix_hir::HirLiteral::BigInt(_)) => true,
+                HirExpressionKind::Unary(_, inner) => constant_tree(inner),
+                HirExpressionKind::Binary(_, lhs, rhs) => constant_tree(lhs) && constant_tree(rhs),
+                _ => false,
+            }
+        }
+
+        // A constant expression can return to the carrier after an overflowing
+        // intermediate. Preserve evaluation order and materialize each typed
+        // integer operation before the next one, without evaluating it twice.
+        let checked =
+            source == index_ty.semantic_id() && source == self.types.primitive(Primitive::Int) && constant_tree(bound);
+        if !checked {
             return self.lower_expr_to_destination(bound, destination, index_ty);
         }
+        let block = self.storage.frontier.current()?;
+        let start = self.block_mut(block).statements.len();
         let value = self.lower_expr_value(bound)?;
-        let value = self.convert_operand_to(value, MirType::semantic(source), index_ty.semantic_id(), bound.span);
-        if !self.current_is_open() {
-            return None;
+        if self.storage.frontier.current() == Some(block) {
+            let statements = self.block_mut(block).statements.split_off(start);
+            for statement in statements {
+                let intermediate = match &statement.kind {
+                    MirStatementKind::Assign { place, value }
+                        if value.ty == index_ty
+                            && matches!(value.kind, MirValueKind::Binary { .. } | MirValueKind::Unary { .. }) =>
+                    {
+                        match place.base {
+                            radix_mir::MirPlaceBase::Temp(temp) if place.projections.is_empty() => {
+                                Some((temp, value.span))
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                self.append_stmt(statement);
+                if let Some((temp, span)) = intermediate {
+                    let local = self.next_local_id();
+                    self.storage
+                        .locals
+                        .push(MirLocalDecl { id: local, name: None, ty: index_ty, mutable: true, span });
+                    self.assign(MirPlace::local(local), MirOperand::Temp(temp), index_ty, span);
+                }
+            }
         }
         self.assign(destination, value, index_ty, bound.span);
         Some(())

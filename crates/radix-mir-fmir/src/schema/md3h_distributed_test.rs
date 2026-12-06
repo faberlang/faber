@@ -13,20 +13,15 @@
 mod md3h_fixtures;
 
 use super::{
-    FMIR_TARGET_NAME, FmirBinaryImageFile, FmirDeviceSection, FmirTextRuntimeSection,
-    FmirTextSourceIdentity, FmirTextSourcesSection, FmirTextToolchainSection, FmirTextTypesSection,
-    PACKAGE_MIR_ARTIFACT_VERSION, WIRE_DISTRIBUTED_SECTION_VERSION, WireExecutionOperation,
+    FmirDeviceSection, WIRE_DISTRIBUTED_SECTION_VERSION, WireExecutionOperation,
     WirePlacementContract, WireTransportPath, admit_device_section, admit_distributed_section,
     wire_plan_to_plan,
 };
 use crate::error::FmirImageError;
-use crate::{decode_binary_image, encode_binary_image};
 use md3h_fixtures::{
     EIGHT_RANK_COUNT, eight_rank_device_section, eight_rank_program, eight_rank_section,
     one_partition_device_section, one_partition_program, one_partition_section,
 };
-use radix_mir::MirProgram;
-use radix_types::TypeTable;
 
 /// Issue identity of today's single-device run-route rejection
 /// (`crates/faber/src/package/device/run.rs:197`). C1 retires this code.
@@ -35,38 +30,6 @@ const RUN_ROUTE_REJECTION_ISSUE: &str = "E_DEVICE_DISTRIBUTED_REQUIRES_MD3";
 /// Diagnostic body of today's single-device run-route rejection
 /// (`crates/faber/src/package/device/run.rs:195`).
 const RUN_ROUTE_REJECTION_MESSAGE: &str = "this image declares a distributed execution section; distributed execution requires MD3 — the single-device run route cannot execute it";
-
-fn binary_image(device: FmirDeviceSection) -> FmirBinaryImageFile {
-    FmirBinaryImageFile {
-        version: PACKAGE_MIR_ARTIFACT_VERSION,
-        target: FMIR_TARGET_NAME.to_owned(),
-        package_root: ".".to_owned(),
-        entry: "main.fab".to_owned(),
-        entry_function: "run_entry".to_owned(),
-        toolchain: FmirTextToolchainSection {
-            device_mode: radix_types::DeviceMode::Explicit,
-            faber_cli_version: "0.79.0".to_owned(),
-        },
-        runtime: FmirTextRuntimeSection {
-            requirement: vec!["host:argv".to_owned()],
-        },
-        sources: FmirTextSourcesSection {
-            source: vec![FmirTextSourceIdentity {
-                file: "main.fab".to_owned(),
-                hash: "fnv64:0000000000000000".to_owned(),
-            }],
-        },
-        cli: None,
-        exit_code: Some(0),
-        types: FmirTextTypesSection {
-            table: TypeTable::new().snapshot(),
-        },
-        interner: vec!["main".to_owned()],
-        device_function_metadata: Vec::new(),
-        program: MirProgram::new(),
-        device: Some(device),
-    }
-}
 
 fn assert_committed_postcard(name: &str, committed: &[u8], device: &FmirDeviceSection) {
     let bytes = postcard::to_allocvec(device).expect("MD3H fixture serializes");
@@ -110,15 +73,16 @@ fn eight_rank_section_admits_with_its_own_section_version() {
 }
 
 #[test]
-fn eight_rank_image_round_trips_through_the_binary_codec() {
-    let bytes = encode_binary_image(&binary_image(eight_rank_device_section()))
-        .expect("8-rank image encodes");
-    let decoded = decode_binary_image(&bytes, "0.79.0").expect("8-rank image decodes and admits");
+fn eight_rank_section_round_trips_through_postcard_admission() {
+    let device = eight_rank_device_section();
+    let bytes = postcard::to_allocvec(&device).expect("8-rank device section encodes");
+    let decoded: FmirDeviceSection =
+        postcard::from_bytes(&bytes).expect("8-rank device section decodes");
+    admit_device_section(&decoded).expect("8-rank device section decodes and admits");
     let section = decoded
-        .device
+        .distributed
         .as_ref()
-        .and_then(|device| device.distributed.as_ref())
-        .expect("decoded 8-rank image carries the distributed section");
+        .expect("decoded 8-rank device section carries the distributed section");
     assert_eq!(section.v, WIRE_DISTRIBUTED_SECTION_VERSION);
     assert_eq!(
         section.logical_plan.partitions.len(),
@@ -186,16 +150,16 @@ fn one_partition_section_admits_with_its_own_section_version() {
 }
 
 #[test]
-fn one_partition_image_round_trips_through_the_binary_codec() {
-    let bytes = encode_binary_image(&binary_image(one_partition_device_section()))
-        .expect("1-partition image encodes");
-    let decoded =
-        decode_binary_image(&bytes, "0.79.0").expect("1-partition image decodes and admits");
+fn one_partition_section_round_trips_through_postcard_admission() {
+    let device = one_partition_device_section();
+    let bytes = postcard::to_allocvec(&device).expect("1-partition device section encodes");
+    let decoded: FmirDeviceSection =
+        postcard::from_bytes(&bytes).expect("1-partition device section decodes");
+    admit_device_section(&decoded).expect("1-partition device section decodes and admits");
     let section = decoded
-        .device
+        .distributed
         .as_ref()
-        .and_then(|device| device.distributed.as_ref())
-        .expect("decoded 1-partition image carries the distributed section");
+        .expect("decoded 1-partition device section carries the distributed section");
     assert_eq!(section.v, WIRE_DISTRIBUTED_SECTION_VERSION);
     assert_eq!(section.logical_plan.partitions.len(), 1);
 }

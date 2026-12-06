@@ -54,7 +54,7 @@ impl TypeChecker<'_> {
     /// module with changed substitutions requires discarding or invalidating those cached facts.
     pub fn finalize_hir(&mut self, hir: &mut HirModule) {
         WARNED_HOLE_VARS.with(|cell| cell.borrow_mut().clear());
-        self.canonical_cache.clear();
+        self.infer.canonical_cache.clear();
         self.finalize_pending_policy_calls();
         self.visit_program_mut(hir);
         self.canonicalize_resolved_generic_calls();
@@ -115,9 +115,29 @@ impl TypeChecker<'_> {
                             still_unresolved_policy = true;
                             break;
                         }
-                        binding.witness = self.canonicalize_direction_policy_witness(
-                            GenericWitness::Policy(resolved),
-                        );
+                        let literal_in_domain = match (policy, resolved) {
+                            (
+                                radix_types::GenericPolicyArg::Infer(var),
+                                radix_types::GenericPolicyArg::Policy(member),
+                            ) => call.holes.iter().any(|hole| {
+                                hole.var == var
+                                    && hole
+                                        .domain
+                                        .as_ref()
+                                        .is_some_and(|domain| domain.contains(member))
+                            }),
+                            _ => false,
+                        };
+                        binding.witness =
+                            if matches!(policy, radix_types::GenericPolicyArg::Infer(_))
+                                && !literal_in_domain
+                            {
+                                self.canonicalize_direction_policy_witness(GenericWitness::Policy(
+                                    resolved,
+                                ))
+                            } else {
+                                GenericWitness::Policy(resolved)
+                            };
                     }
                 }
             }
@@ -131,7 +151,7 @@ impl TypeChecker<'_> {
                 bindings,
             };
             if !resolved_call.bindings.is_empty() {
-                self.tensor_edge_generic_calls.push(
+                self.tensor_policy.tensor_edge_generic_calls.push(
                     super::tensor_edge_policy_generic::GenericPolicyCall {
                         caller: call.caller,
                         callee: call.policy_callee,
@@ -161,7 +181,13 @@ impl TypeChecker<'_> {
                     }
                     GenericWitness::Policy(policy) => {
                         let resolved = self.resolve_policy(policy);
-                        self.canonicalize_direction_policy_witness(GenericWitness::Policy(resolved))
+                        if matches!(policy, radix_types::GenericPolicyArg::Infer(_)) {
+                            self.canonicalize_direction_policy_witness(GenericWitness::Policy(
+                                resolved,
+                            ))
+                        } else {
+                            GenericWitness::Policy(resolved)
+                        }
                     }
                 };
                 self.types.resolved_generic_calls[index].bindings[binding_index].witness =
@@ -208,11 +234,11 @@ impl TypeChecker<'_> {
     /// `Type::Union` only has its children rebuilt; member deduplication here belongs specifically
     /// to the union-hole solve, not to every union encountered by this walk.
     pub(super) fn canonicalize_type(&mut self, ty: TypeId) -> TypeId {
-        if let Some(&cached) = self.canonical_cache.get(&ty) {
+        if let Some(&cached) = self.infer.canonical_cache.get(&ty) {
             return cached;
         }
         let result = self.canonicalize_type_uncached(ty);
-        self.canonical_cache.insert(ty, result);
+        self.infer.canonical_cache.insert(ty, result);
         result
     }
 
@@ -228,15 +254,24 @@ impl TypeChecker<'_> {
         ) {
             return erased;
         }
-        // Vector applications must expose their concrete lanes to both HIR emitters
-        // and MIR expansion, including parameter, local and expression slots.
+        // Vector applications expose their concrete lanes to emission. Local
+        // tensor aliases must also expose the substituted carrier here:
+        // rebuilding their application would peel the alias declaration, so a
+        // later normalization would mistake size arguments for the full shape
+        // and drop fixed dimensions.
         let carrier = self.normalize_applied_alias(resolved);
-        if carrier != resolved && matches!(self.types.get(carrier), Type::Vector(..)) {
+        let local_tensor_alias = matches!(self.types.get(carrier), Type::Tensor(..))
+            && matches!(self.types.get(resolved), Type::Applied(base, _)
+                if matches!(self.types.get(*base), Type::Alias(def, _)
+                    if self.nominals.alias_type_params.contains_key(def)));
+        if carrier != resolved
+            && (matches!(self.types.get(carrier), Type::Vector(..)) || local_tensor_alias)
+        {
             return self.canonicalize_type(carrier);
         }
         match self.types.get(resolved).clone() {
             Type::Infer(var) => {
-                let subst = self.substitutions.borrow().get(&var).copied();
+                let subst = self.infer.substitutions.borrow().get(&var).copied();
                 if let Some(subst) = subst {
                     self.canonicalize_type(subst)
                 } else {
@@ -316,7 +351,14 @@ impl TypeChecker<'_> {
             }
             Type::Option(inner) => {
                 let inner = self.canonicalize_type(inner);
-                self.types.option(inner)
+                if self
+                    .types
+                    .equals(inner, self.types.primitive(Primitive::Never))
+                {
+                    self.types.primitive(Primitive::None)
+                } else {
+                    self.types.option(inner)
+                }
             }
             Type::Ref(mutability, inner) => {
                 let inner = self.canonicalize_type(inner);
@@ -341,7 +383,7 @@ impl TypeChecker<'_> {
                     .into_iter()
                     .map(|member| self.canonicalize_type(member))
                     .collect();
-                self.types.intern(Type::Union(canonical))
+                self.types.union_absorb_never(canonical)
             }
             Type::Func(sig) => {
                 let params = sig
@@ -483,7 +525,7 @@ impl TypeChecker<'_> {
     /// Copy a union hole's accumulated members without retaining the interior borrow across
     /// recursive canonicalization. An absent entry means no members were accumulated.
     fn union_members_snapshot(&self, var: InferVar) -> Vec<TypeId> {
-        let borrowed = self.union_members.borrow();
+        let borrowed = self.infer.union_members.borrow();
         borrowed.get(&var).cloned().unwrap_or_default()
     }
 
@@ -506,6 +548,13 @@ impl TypeChecker<'_> {
             {
                 canonical.push(c);
             }
+        }
+        let never = self.types.primitive(Primitive::Never);
+        if canonical
+            .iter()
+            .any(|&member| !self.types.equals(member, never))
+        {
+            canonical.retain(|&member| !self.types.equals(member, never));
         }
         canonical
     }
@@ -905,10 +954,10 @@ impl TypeChecker<'_> {
                 // inference vars (`fresh_infer`) are not annotation holes and
                 // must never warn when a flow happens to resolve them to a
                 // union.
-                if self.infer_ids.contains_key(&var) {
+                if self.infer.infer_ids.contains_key(&var) {
                     return;
                 }
-                let subst = self.substitutions.borrow().get(&var).copied();
+                let subst = self.infer.substitutions.borrow().get(&var).copied();
                 if let Some(subst) = subst {
                     let canonical = self.canonicalize_type(subst);
                     if self.is_multi_member_union(canonical) {
@@ -929,7 +978,7 @@ impl TypeChecker<'_> {
                 // error types: one member is the healthy single-error-channel
                 // case, never a cross-shape surprise, so WARN017 stays silent
                 // (the empty channel carries `trap_error_channel_empty`).
-                if self.trap_error_holes.contains(&var) {
+                if self.infer.trap_error_holes.contains(&var) {
                     return;
                 }
                 let members = self.union_members_snapshot(var);

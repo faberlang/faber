@@ -8,13 +8,14 @@
 use std::collections::HashSet;
 
 use super::{
-    CatalogGenericParam, INTRINSICS, IntrinsicMirKind, IntrinsicParamKind, IntrinsicReceiver,
-    IntrinsicReturnKind, MethodIntrinsic, NAMESPACE_INTRINSICS, NamespaceIntrinsic,
-    first_bucket_row, is_atomic_operator_method, is_mutating_receiver, lookup_method,
-    lookup_method_for_type, lookup_method_for_type_id, lookup_method_generic, lookup_method_named,
-    lookup_namespace_method, lookup_namespace_method_by_name, method_index, method_positions,
-    mir_atomic_op, mir_collection_op, mir_is_higher_order_lista, namespace_index,
-    namespace_positions, receivers_for_type, receivers_for_type_id, unique_bucket_row,
+    CatalogGenericDefault, CatalogGenericParam, INTRINSICS, IntrinsicMirKind, IntrinsicParamKind,
+    IntrinsicReceiver, IntrinsicReturnKind, MethodIntrinsic, NAMESPACE_INTRINSICS,
+    NamespaceIntrinsic, first_bucket_row, is_allocating_intrinsic, is_atomic_operator_method,
+    is_mutating_receiver, lookup_method, lookup_method_for_type, lookup_method_for_type_id,
+    lookup_method_generic, lookup_method_named, lookup_namespace_method,
+    lookup_namespace_method_by_name, method_index, method_positions, mir_atomic_op,
+    mir_collection_op, mir_is_higher_order_lista, namespace_index, namespace_positions,
+    receivers_for_type, receivers_for_type_id, unique_bucket_row,
 };
 use radix_types::{
     GenericParamSort, IndexExpr, MirAtomicOp, MirCollectionOp, MirMathFunction, Primitive,
@@ -343,6 +344,45 @@ fn list_bisect_and_position_rows_are_registered_with_their_result_recipes() {
     assert_eq!(position.params, &[IntrinsicParamKind::Predicate]);
     assert_eq!(position.mir_kind, IntrinsicMirKind::HigherOrderPosition);
     assert!(!is_mutating_receiver(position));
+}
+
+#[test]
+fn list_argsort_and_topk_rows_declare_selection_recipes_and_default_directions() {
+    let argsort = lookup_method_generic(IntrinsicReceiver::List, "argsort", 1, 0)
+        .expect("expected generic list argsort row");
+    assert_eq!(argsort.return_kind, IntrinsicReturnKind::ArrayInt);
+    assert_eq!(argsort.params, &[]);
+    assert_eq!(argsort.generic[0].name, "direction");
+    assert_eq!(
+        argsort.generic[0].default,
+        Some(CatalogGenericDefault::PolicyWord("ascendens"))
+    );
+    assert_eq!(argsort.valid_via_words, &["ascendens", "descendens"]);
+    assert_eq!(
+        argsort.mir_kind,
+        IntrinsicMirKind::Collection(MirCollectionOp::Argsort)
+    );
+    assert!(is_allocating_intrinsic(argsort));
+    assert!(!is_mutating_receiver(argsort));
+    assert!(lookup_method_generic(IntrinsicReceiver::List, "argsort", 0, 0).is_none());
+
+    let topk = lookup_method_generic(IntrinsicReceiver::List, "topk", 1, 1)
+        .expect("expected generic list topk row");
+    assert_eq!(topk.return_kind, IntrinsicReturnKind::TopKPair);
+    assert_eq!(topk.params, &[IntrinsicParamKind::IntIndex]);
+    assert_eq!(topk.generic[0].name, "direction");
+    assert_eq!(
+        topk.generic[0].default,
+        Some(CatalogGenericDefault::PolicyWord("descendens"))
+    );
+    assert_eq!(topk.valid_via_words, &["ascendens", "descendens"]);
+    assert_eq!(
+        topk.mir_kind,
+        IntrinsicMirKind::Collection(MirCollectionOp::TopK)
+    );
+    assert!(is_allocating_intrinsic(topk));
+    assert!(!is_mutating_receiver(topk));
+    assert!(lookup_method_generic(IntrinsicReceiver::List, "topk", 1, 0).is_none());
 }
 
 #[test]

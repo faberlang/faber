@@ -30,6 +30,8 @@ mod inspect;
 /// Internal formatting fragments shared by inspection routes.
 pub(crate) mod json;
 mod migrate;
+#[cfg(feature = "hir-fhir")]
+mod portable_hir;
 #[cfg(feature = "mir-core")]
 mod reflection;
 mod targets;
@@ -41,7 +43,7 @@ pub use check::{
     source_declares_locale,
 };
 /// Parser-independent command intent carriers owned by `commands`.
-pub use commands::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand};
+pub use commands::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand, single_unit_fhir_retired};
 /// Pure artifact path naming and text extraction from `emit`.
 pub use emit::{build_output_path, output_code};
 /// Phase summary payloads and source inspection entry points owned by `inspect`.
@@ -52,12 +54,21 @@ pub use inspect::{
 };
 /// Analyzed, validated MIR documents from `inspect`; no execution is requested.
 #[cfg(feature = "mir-core")]
-pub use inspect::{mir_output_for_source, mir_output_for_source_with_config};
+pub use inspect::{mir_output_for_source, mir_output_for_source_with_config, mir_output_for_source_with_options};
 /// Unified two-tier migration runner (`TextEdit` + HIR normalizers) from `migrate`.
 pub use migrate::{
     MigrateOptions, MigrateResult, MigrationEntry, MigrationPassFn, MigrationSectionContext, MigrationSelection,
     MigrationTier, REGISTERED_MIGRATIONS, lookup_migration, migrate_source, migrations_for_edition,
     registered_migrations, splice_text_edits,
+};
+/// Portable S-expression HIR document emission, explicit cache refresh,
+/// independent read-only verification, and source-mode debug payload services.
+#[cfg(feature = "hir-fhir")]
+pub use portable_hir::{
+    PortableHirOutput, PortableHirVerifyFailure, debug_portable_hir_payload, emit_portable_hir_document,
+    emit_portable_hir_document_with_host_float_widen, encode_package_portable_hir_document,
+    encode_portable_hir_document, refresh_portable_hir_cache, validate_analyzed_for_portable_hir,
+    verify_portable_hir_cache,
 };
 /// Optional GPU reflection JSON projection; requires `mir-core` and an enabled Metal/WGSL output.
 /// Unsupported outputs return no payload rather than producing an empty reflection object.

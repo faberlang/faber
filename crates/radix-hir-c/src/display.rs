@@ -150,6 +150,12 @@ impl Emitter<'_> {
     ) -> Result<String, CodegenError> {
         let tokens = self.names.display_tokens().clone();
         match ty {
+            Ty::WideInt => {
+                self.support.need_ints();
+                Ok(format!(
+                    "fputs(faber_i128_text({read}, (char[41]){{0}}), {stream});"
+                ))
+            }
             Ty::Text => {
                 self.support.need(Helper::Text);
                 Ok(format!("faber_fprint_quoted({stream}, {read});"))

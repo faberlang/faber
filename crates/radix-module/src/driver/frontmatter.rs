@@ -264,8 +264,10 @@ pub struct SplitFrontmatter<'a> {
     /// line before the next marker; `None` means no header and `Some("")` is explicitly empty.
     pub frontmatter_text: Option<&'a str>,
     /// Program-only slice. Sections may follow it, so it is not necessarily the source suffix.
-    /// Empty for a test-only or IR-only file.
+    /// Empty for a test-only or IR-only file, or an empty marker-free program.
     pub body: &'a str,
+    /// Whether a program is structurally present, including an empty marker-free program.
+    pub has_program: bool,
     /// Byte offset at which `body` begins in the original source; zero for a code-first file.
     /// For a test-only or IR-only file this points at the first relevant section's content.
     pub body_byte_offset: u32,
@@ -645,6 +647,7 @@ pub fn split_frontmatter(source: &str) -> Result<SplitFrontmatter<'_>, Frontmatt
             shebang,
             frontmatter_text: None,
             body: &source[content_start..],
+            has_program: true,
             body_byte_offset,
             test: None,
             ir: Vec::new(),
@@ -845,6 +848,7 @@ impl<'a> SectionCollector<'a> {
             shebang: self.shebang,
             frontmatter_text: self.frontmatter_text,
             body,
+            has_program: self.program.is_some(),
             body_byte_offset,
             test: self.test,
             ir: self.ir,
@@ -964,6 +968,103 @@ fn sha256_digest(word: &str) -> Option<&str> {
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
     .then_some(hex)
+}
+
+/// Return the exact `body` slice that [`splice_hir_section`] will leave in the
+/// rewritten document.
+///
+/// When `source` has no existing `+++ sexp hir` section and lacks a trailing
+/// newline at the end of `split.body`, appending a section marker requires
+/// terminating the final source line with `\n` before the blank separator.
+/// Computing the freshness stamp over this body ensures the written dual cache
+/// is immediately fresh and idempotent.
+#[must_use]
+pub fn body_after_hir_splice<'a>(source: &'a str, split: &SplitFrontmatter<'a>) -> std::borrow::Cow<'a, str> {
+    if split.hir_section().is_some() || source.ends_with('\n') {
+        return std::borrow::Cow::Borrowed(split.body);
+    }
+    let body_end = (split.body_byte_offset as usize).saturating_add(split.body.len());
+    if body_end == source.len() {
+        let mut owned = String::with_capacity(split.body.len() + 1);
+        owned.push_str(split.body);
+        owned.push('\n');
+        std::borrow::Cow::Owned(owned)
+    } else {
+        std::borrow::Cow::Borrowed(split.body)
+    }
+}
+
+/// Insert or replace the `+++ sexp hir sha256:<stamp>` section in `source`,
+/// preserving every byte, separator, and line ending outside the HIR section.
+///
+/// - When `source` already contains a `+++ sexp hir` section, replaces only
+///   that section's marker line and payload in place.
+/// - Otherwise appends a blank-line-separated `+++ sexp hir` section at EOF.
+///
+/// # Errors
+///
+/// Returns [`FrontmatterError`] if `source` has invalid or duplicate sections,
+/// or if `payload` contains only whitespace.
+pub fn splice_hir_section(source: &str, stamp: &str, payload: &str) -> Result<String, FrontmatterError> {
+    splice_hir_cache_section(source, Some(stamp), payload)
+}
+
+/// Insert or replace a dual document's HIR section, without claiming freshness
+/// when `stamp` is `None`. The driver uses the authored body for unstamped caches.
+///
+/// # Errors
+/// Returns [`FrontmatterError`] under the same conditions as [`splice_hir_section`].
+pub fn splice_hir_cache_section(source: &str, stamp: Option<&str>, payload: &str) -> Result<String, FrontmatterError> {
+    let split = split_frontmatter(source)?;
+    if payload.trim().is_empty() {
+        return Err(FrontmatterError::EmptySexpIrSection { line: 1 });
+    }
+    let write_marker = |out: &mut String| {
+        out.push_str("+++ sexp hir");
+        if let Some(stamp) = stamp {
+            out.push_str(" sha256:");
+            out.push_str(stamp);
+        }
+        out.push('\n');
+    };
+    if split.hir_section().is_some() {
+        let markers = scan_markers(source)?;
+        if let Some((index, marker)) = markers
+            .iter()
+            .copied()
+            .enumerate()
+            .find(|(_, marker)| matches!(marker.kind, MarkerKind::SexpIr { kind: SexpIrKind::Hir, .. }))
+        {
+            let end = markers
+                .get(index + 1)
+                .map_or(source.len(), |next| content_end(source, marker.after_line, next.start));
+            let mut out = String::with_capacity(source.len() + payload.len() + 96);
+            out.push_str(&source[..marker.start]);
+            write_marker(&mut out);
+            out.push_str(payload);
+            if !payload.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(&source[end..]);
+            return Ok(out);
+        }
+    }
+
+    let mut out = String::with_capacity(source.len() + payload.len() + 96);
+    out.push_str(source);
+    if !source.is_empty() {
+        if source.ends_with('\n') {
+            out.push('\n');
+        } else {
+            out.push_str("\n\n");
+        }
+    }
+    write_marker(&mut out);
+    out.push_str(payload);
+    if !payload.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -92,6 +92,12 @@ impl ModuleState<'_> {
 impl FunctionLower<'_, '_> {
     /// Use a dummy `i8` for unit so slot lookups remain total.
     pub(super) fn declare(&mut self, slot: Slot, rep: Rep, ty: MirType) {
+        if rep == Rep::ByteRef {
+            let kind = self.builder.declare_var(types::I64);
+            let handle = self.builder.declare_var(types::I64);
+            self.slots.declare_pair(slot, kind, handle, rep, ty);
+            return;
+        }
         if let Some(cl) = rep.cl_type() {
             let variable = self.builder.declare_var(cl);
             self.slots.declare_value(slot, variable, rep, ty);
@@ -137,9 +143,30 @@ impl FunctionLower<'_, '_> {
             | Rep::Set
             | Rep::Func
             | Rep::Tuple
-            | Rep::Tensor => Some(self.builder.ins().iconst(types::I64, 0)),
+            | Rep::Tensor
+            | Rep::ByteRef => Some(self.builder.ins().iconst(types::I64, 0)),
             Rep::Unit => None,
         }
+    }
+
+    /// Store an ABI carrier pair in its declared destination.
+    pub(super) fn define_byte_ref_result(
+        &mut self,
+        place: &MirPlace,
+        kind: Value,
+        handle: Value,
+    ) -> Lowered<()> {
+        let (kind_var, handle_var, rep) = self
+            .slots
+            .pair(Self::base_slot(place))
+            .filter(|_| place.projections.is_empty())
+            .ok_or_else(|| Decline::new("byte-list carrier result slot"))?;
+        if rep != Rep::ByteRef {
+            return Err(Decline::new("byte-list carrier result representation"));
+        }
+        self.builder.def_var(kind_var, kind);
+        self.builder.def_var(handle_var, handle);
+        Ok(())
     }
 
     /// Require declared function-local storage; missing slots decline.
@@ -373,9 +400,22 @@ impl FunctionLower<'_, '_> {
         }
     }
 
+    /// The type a collection operation acts on: reference wrappers (`mut mut list<int> x ← b`
+    /// carries its list behind one) and aliases stripped, so a borrowed local is lowered
+    /// by the shape of its referent.
+    pub(super) fn referent(&self, ty: MirType) -> &Type {
+        let mut id = ty.semantic_id();
+        loop {
+            match resolve(self.state.input.types, id) {
+                Type::Ref(_, inner) => id = *inner,
+                other => return other,
+            }
+        }
+    }
+
     /// List/vector/octet element type; unsupported types decline.
     pub(super) fn element_type(&self, list: MirType) -> Lowered<MirType> {
-        match resolve(self.state.input.types, list.semantic_id()) {
+        match self.referent(list) {
             Type::Array(element)
             | Type::BoundedArray { element, .. }
             | Type::RangedArray { element, .. }
@@ -708,7 +748,7 @@ impl FunctionLower<'_, '_> {
         Ok(ty)
     }
 
-    /// Only places/temps provide types here; other operands decline.
+    /// Recover the semantic type of a place, temporary, or defined MIR value.
     pub(super) fn operand_type(&self, operand: &MirOperand) -> Lowered<MirType> {
         match operand {
             MirOperand::Place(place) => self.place_type(place),
@@ -716,6 +756,10 @@ impl FunctionLower<'_, '_> {
                 .slots
                 .ty(Slot::Temp(*id))
                 .ok_or_else(|| Decline::new("undeclared storage slot")),
+            MirOperand::Value(id) => self
+                .cfg
+                .value_ty(*id)
+                .ok_or_else(|| Decline::new("value used before definition")),
             _ => Err(Decline::new("operand type unknown")),
         }
     }
@@ -739,6 +783,8 @@ impl FunctionLower<'_, '_> {
             Rep::Complex => abi::TAG_COMPLEX,
             Rep::List | Rep::Func | Rep::Tuple => abi::TAG_LIST,
             Rep::ByteView => return Err(Decline::new("byte view list element")),
+            // Neither word of a borrowed carrier alone is a list element.
+            Rep::ByteRef => return Err(Decline::new("byte-list carrier list element")),
             Rep::Record => abi::TAG_STRUCT,
             Rep::Opt => abi::TAG_OPT,
             Rep::Map | Rep::Set => abi::TAG_MAP,
@@ -793,28 +839,34 @@ impl FunctionLower<'_, '_> {
     /// A tensor handle encoded as an aggregate payload is pinned: the aggregate lives in the
     /// arena, which nothing frees during a run, and the collector does not scan it. A transient
     /// argument list uses [`Self::element_bits_unpinned`].
-    pub(super) fn element_bits(&mut self, value: Value, rep: Rep) -> Value {
+    pub(super) fn element_bits(&mut self, value: Value, rep: Rep) -> Lowered<Value> {
+        if rep == Rep::ByteRef {
+            return Err(Decline::new("byte-list carrier scalar payload"));
+        }
         if rep == Rep::Tensor {
             self.call_unrooted(&abi::device::TENSOR_PIN, &[value])
                 .expect("tensor pin symbol");
         } else if super::wide_limbs::is_wide_rep(rep)
             && let Ok(Some(boxed)) = self.call_runtime(&abi::WIDE_LIMBS_BOX, &[value])
         {
-            return boxed;
+            return Ok(boxed);
         }
         self.element_bits_unpinned(value, rep)
     }
 
     /// Encode a payload that is not stored in a long-lived aggregate.
-    pub(super) fn element_bits_unpinned(&mut self, value: Value, rep: Rep) -> Value {
-        match rep {
+    pub(super) fn element_bits_unpinned(&mut self, value: Value, rep: Rep) -> Lowered<Value> {
+        if rep == Rep::ByteRef {
+            return Err(Decline::new("byte-list carrier scalar payload"));
+        }
+        Ok(match rep {
             Rep::Float => self
                 .builder
                 .ins()
                 .bitcast(types::I64, MemFlagsData::new(), value),
             Rep::Bool => self.builder.ins().uextend(types::I64, value),
             _ => value,
-        }
+        })
     }
 
     /// Decode payload bits using the static carrier.

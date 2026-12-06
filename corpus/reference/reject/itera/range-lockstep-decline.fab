@@ -5,18 +5,18 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "itera_clause", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
 category = "loop"
 canonical = false
-summary = "Joined range sources with unprovable lengths are refused at check."
+summary = "Joined explicit range sources with unequal lengths are refused at check."
 syntax = "for range <a>‥<b> with <c>‥<d> let <i> with <j>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["E0925"]
+diagnostics = ["E0924"]
 
 [case.expect]
 check_only = true
 
 +++ faber
-fn ranges(int m, int n) → void {
-    for range 0‥m with 0‥n let i with j {
+fn ranges() → void {
+    for range 0‥2 with 0‥3 let i with j {
         print i + j
     }
 }

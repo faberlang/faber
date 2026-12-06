@@ -44,6 +44,7 @@ impl KernelLowerer<'_, '_> {
         let one = self.builder.ins().iconst(types::I64, 1);
         let call = self.builder.ins().call(grouped.new, &[sum, floating, one]);
         let state = self.builder.inst_results(call)[0];
+        self.grouped_scope = self.grouped_scope.enter()?;
         self.builder.def_var(self.grouped_state, state);
         let failed = self.builder.ins().icmp_imm_u(IntCC::Equal, state, 0);
         self.branch_if(failed, self.fatal_arithmetic);

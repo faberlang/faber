@@ -23,6 +23,7 @@
 
 mod error;
 mod sha256;
+mod tls_roots;
 mod value;
 
 /// Wall/process clocks and blocking sleep for `tempus:*`; civil datetime logic lives in Norma.

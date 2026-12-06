@@ -830,6 +830,7 @@ fn callable_import_resolves_nominal_type_param_constraint() {
         mutates_receiver: Some(false),
         type_params: vec![InterfaceCallableParam {
             domain: None,
+            domain_named: false,
             name: "T".to_owned(),
             kind: GenericParamKind::Type,
             constraint: InterfaceTypeParamConstraint::OneOf(vec![InterfaceTypeSnapshot::Nominal(
@@ -1202,6 +1203,7 @@ fn via_policy_domain_round_trips_through_the_interface() {
             default: Some(crate::SemanticGenericParamDefault::PolicyName(par)),
             domain: Some(radix_types::PolicyDomain {
                 members: vec![par, impar],
+                kind: radix_types::PolicyDomainKind::Named,
             }),
         }],
         params: Vec::new(),
@@ -1283,4 +1285,73 @@ fn callable_import_preserves_existing_async_wrapper_and_error() {
     };
     assert_eq!(*inner, types.primitive(Primitive::Int));
     assert_eq!(sig.err, Some(types.primitive(Primitive::String)));
+}
+
+#[test]
+fn library_identity_display_key_preserves_optional_and_empty_components() {
+    use crate::file_interface::InterfaceLibraryIdentity;
+
+    let mut identity = InterfaceLibraryIdentity {
+        provider: "provider".into(),
+        package: None,
+        module_path: vec![],
+    };
+    assert_eq!(identity.display_key(), "provider");
+    identity.module_path = vec!["one".into(), "two".into()];
+    assert_eq!(identity.display_key(), "provider::one::two");
+    identity.package = Some(String::new());
+    assert_eq!(identity.display_key(), "provider::::one::two");
+    identity.package = Some("pkg".into());
+    assert_eq!(identity.display_key(), "provider::pkg::one::two");
+}
+
+#[test]
+fn empty_error_channel_imports_as_infallible_callable_and_promise() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let promise = InterfaceTypeSnapshot::PromissumFailable(
+        Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Never)),
+        Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Never)),
+    );
+    let imported = import_interface_type(&promise, &mut types, &mut interner).unwrap();
+    assert!(
+        matches!(types.get(imported), Type::Promise(inner) if *inner == types.primitive(Primitive::Never))
+    );
+    for is_async in [false, true] {
+        let callable = InterfaceCallable {
+            mutates_receiver: Some(false),
+            type_params: Vec::new(),
+            tensor_edge_policy_requirements: Vec::new(),
+            params: Vec::new(),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+            err: Some(Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Never))),
+            is_async,
+            is_generator: false,
+            eligibility: None,
+            device: None,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+        };
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let imported = import_interface_type(
+            &InterfaceTypeSnapshot::Func(callable),
+            &mut types,
+            &mut interner,
+        )
+        .unwrap();
+        let Type::Func(sig) = types.get(imported) else {
+            panic!("not callable")
+        };
+        assert_eq!(sig.err, None);
+        if is_async {
+            assert!(
+                matches!(types.get(sig.ret), Type::Promise(inner) if *inner == types.primitive(Primitive::Int))
+            );
+        } else {
+            assert_eq!(sig.ret, types.primitive(Primitive::Int));
+        }
+    }
 }

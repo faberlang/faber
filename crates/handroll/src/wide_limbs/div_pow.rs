@@ -4,10 +4,10 @@
 //! stack across `1..=65535`, with zero heap allocation). Division uses a single-limb
 //! `u128` fast path and Knuth Algorithm D for multi-limb divisors.
 
-use super::arith::{mul_low_limbs, try_nonneg_u64};
+use super::arith::try_nonneg_u64;
 use super::{
-    LimbBuf, MAX_LIMBS, abs_magnitude, extend_into, is_negative_signed, is_zero, limb_count,
-    mask_in_place, negate_in_place, read_sign_extended,
+    LimbBuf, MAX_LIMBS, abs_magnitude, is_negative_signed, is_zero, limb_count, mask_in_place,
+    negate_in_place, read_sign_extended,
 };
 
 /// Failure reason for integer exponentiation on fixed-count limbs.
@@ -15,7 +15,7 @@ use super::{
 pub enum PowError {
     /// Exponent was negative.
     NegativeExponent,
-    /// Power of a base with `|base| >= 2` overflowed `dst_bits`.
+    /// The exact result does not fit the destination.
     Overflow,
 }
 
@@ -274,7 +274,7 @@ pub fn limbs_rem_u128_unsigned(mag: &[u64], divisor: u128) -> Option<u128> {
 ///
 /// Exact for arbitrary-width exponents on bases `0`, `1`, and `-1` (checking parity from
 /// limb 0 without truncating the exponent). For `|a| >= 2`, returns `Err(PowError::Overflow)`
-/// whenever the exponent exceeds `dst_bits` instead of clamping to `u64::MAX`.
+/// when the exact result does not fit the destination width and signedness.
 pub fn limbs_int_pow(
     lhs: &[u64],
     lh_bits: u16,
@@ -283,6 +283,7 @@ pub fn limbs_int_pow(
     rh_bits: u16,
     rh_signed: bool,
     dst_bits: u16,
+    dst_signed: bool,
 ) -> Result<LimbBuf, PowError> {
     if rh_signed && is_negative_signed(rhs, rh_bits) {
         return Err(PowError::NegativeExponent);
@@ -292,49 +293,96 @@ pub fn limbs_int_pow(
     if let Some(first) = one.first_mut() {
         *first = 1;
     }
-    mask_in_place(&mut one, dst_bits);
-    if is_zero(rhs, rh_bits) {
-        return Ok(one);
-    }
-    if is_zero(lhs, lh_bits) {
-        return Ok(LimbBuf::zeroed(count));
-    }
     let (a_neg, a_mag) = abs_magnitude(lhs, lh_bits, lh_signed);
-    let is_unit_mag =
-        a_mag.first().copied() == Some(1) && a_mag.iter().skip(1).all(|&word| word == 0);
-    if is_unit_mag {
-        if !a_neg || (read_sign_extended(rhs, rh_bits, rh_signed, 0) & 1) == 0 {
-            return Ok(one);
+    let negative = a_neg && (read_sign_extended(rhs, rh_bits, rh_signed, 0) & 1) != 0;
+    let unit = a_mag.first().copied() == Some(1) && a_mag.iter().skip(1).all(|&w| w == 0);
+    let mut acc = if is_zero(rhs, rh_bits) || unit {
+        one.clone()
+    } else if is_zero(lhs, lh_bits) {
+        LimbBuf::zeroed(count)
+    } else {
+        let exp = try_nonneg_u64(rhs, rh_bits, rh_signed).ok_or(PowError::Overflow)?;
+        if exp > u64::from(dst_bits) {
+            return Err(PowError::Overflow);
         }
-        let mut neg_one = LimbBuf::filled(count, u64::MAX);
-        mask_in_place(&mut neg_one, dst_bits);
-        return Ok(neg_one);
-    }
-    // For `|base| >= 2`, `|base|^e >= 2^e` requires more than `e` bits.
-    let Some(exp) = try_nonneg_u64(rhs, rh_bits, rh_signed) else {
-        return Err(PowError::Overflow);
+        let mut base = LimbBuf::zeroed(count);
+        for (i, &word) in a_mag.iter().enumerate() {
+            if i >= count {
+                if word != 0 {
+                    return Err(PowError::Overflow);
+                }
+            } else {
+                base[i] = word;
+            }
+        }
+        let mut result = one;
+        let mut e = exp;
+        while e > 0 {
+            if e & 1 != 0 {
+                result = checked_pow_mul(&result, &base, dst_bits)?;
+            }
+            e >>= 1;
+            if e > 0 {
+                base = checked_pow_mul(&base, &base, dst_bits)?;
+            }
+        }
+        result
     };
-    if exp > u64::from(dst_bits) {
+    // The sign bit is available only to negative signed results, and then only
+    // for the exact minimum. Negative values never fit an unsigned destination.
+    if negative && !dst_signed && !is_zero(rhs, rh_bits) {
         return Err(PowError::Overflow);
     }
-    let mut acc = one;
-    let mut base = LimbBuf::zeroed(count);
-    extend_into(lhs, lh_bits, lh_signed, &mut base);
-    let mut tmp = LimbBuf::zeroed(count);
-    let mut e = exp;
-    while e > 0 {
-        if (e & 1) == 1 {
-            tmp.fill(0);
-            mul_low_limbs(&acc, &base, &mut tmp);
-            acc.copy_from_slice(&tmp);
+    if dst_bits == 0 {
+        return Err(PowError::Overflow);
+    }
+    let sign_index = usize::from(dst_bits - 1);
+    let sign_set = acc[sign_index / 64] & (1_u64 << (sign_index % 64)) != 0;
+    if dst_signed && sign_set {
+        if !negative
+            || acc.iter().enumerate().any(|(i, &w)| {
+                w != if i == sign_index / 64 {
+                    1_u64 << (sign_index % 64)
+                } else {
+                    0
+                }
+            })
+        {
+            return Err(PowError::Overflow);
         }
-        e >>= 1;
-        if e > 0 {
-            tmp.fill(0);
-            mul_low_limbs(&base, &base, &mut tmp);
-            base.copy_from_slice(&tmp);
-        }
+    }
+    if negative && !is_zero(rhs, rh_bits) {
+        negate_in_place(&mut acc);
     }
     mask_in_place(&mut acc, dst_bits);
     Ok(acc)
+}
+
+// Accumulate the full unsigned product: any discarded nonzero term or carry
+// proves overflow, including bits above a non-word-aligned destination width.
+fn checked_pow_mul(a: &[u64], b: &[u64], bits: u16) -> Result<LimbBuf, PowError> {
+    let n = limb_count(bits);
+    let mut out = LimbBuf::zeroed(n);
+    for (i, &x) in a.iter().enumerate() {
+        let mut carry = 0_u128;
+        for (j, &y) in b.iter().enumerate() {
+            if i + j >= n {
+                if (x != 0 && y != 0) || carry != 0 {
+                    return Err(PowError::Overflow);
+                }
+                continue;
+            }
+            let v = u128::from(x) * u128::from(y) + u128::from(out[i + j]) + carry;
+            out[i + j] = v as u64;
+            carry = v >> 64;
+        }
+        if carry != 0 {
+            return Err(PowError::Overflow);
+        }
+    }
+    let remainder = bits % 64;
+    if remainder != 0 && out[n - 1] >> remainder != 0 {
+        return Err(PowError::Overflow);
+    }
+    Ok(out)
 }

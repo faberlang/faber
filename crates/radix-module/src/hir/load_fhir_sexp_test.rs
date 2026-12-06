@@ -84,6 +84,45 @@ fn load_fhir_sexp_round_trips_an_analyzed_module() {
     );
 }
 
+#[test]
+fn callable_discipline_round_trips_methods_and_closures() {
+    use crate::codegen::Target;
+    use crate::semantic::passes::callable_discipline::CallableKey;
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/callable-static/static-modifier-run-and-reemit/main.fab");
+    let source = std::fs::read_to_string(&path).expect("read callable-static fixture");
+    let session = Session::new(
+        Config::default()
+            .with_dev_locale_root()
+            .with_target(Target::HirFhir),
+    );
+    let original = analyze_source(&session, "callable-static.fab", &source, AnalyzeRequest::default())
+        .expect("analyze callable-static fixture");
+    assert!(!original.diagnostics.iter().any(crate::Diagnostic::is_error));
+    let facts = &original.callable_discipline;
+    assert!(
+        facts
+            .keys()
+            .any(|key| matches!(key, CallableKey::Method(..)))
+    );
+    assert!(
+        facts
+            .keys()
+            .any(|key| matches!(key, CallableKey::InterfaceMethod(..)))
+    );
+    assert!(
+        facts
+            .keys()
+            .any(|key| matches!(key, CallableKey::Closure(..)))
+    );
+
+    let artifact = crate::hir::serialize::from_analyzed(&original, "callable-static", "callable-static.fab");
+    let text = radix_hir_fhir::encode_sexp(&artifact).expect("encode callable-static artifact");
+    let loaded = load_fhir_sexp(&text).expect("load callable-static artifact");
+    assert_eq!(&loaded.callable_discipline, facts);
+}
+
 #[cfg(feature = "hir-ts")]
 #[test]
 fn load_fhir_sexp_emits_identical_typescript() {

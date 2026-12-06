@@ -24,6 +24,7 @@
 //! ([`run_default_kernel_package`]); the package is never analyzed and lowered a second time to
 //! interpret what was just prepared. The explicit target never falls back.
 
+// `run` enables `test-device` in the private workspace; the public export removes it.
 use std::cell::RefCell;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
@@ -57,14 +58,17 @@ use radix_runtime_contract::tensor::{
     tensor_shape_element_count,
 };
 
+#[cfg(feature = "test-device")]
 mod blocks;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
 mod store_trap_test;
 
 use super::clif_jit::{FailureRendering, run_device_image};
 use super::clif_registry::{RootStack, Tensor, TensorRegistry};
+#[cfg(feature = "test-device")]
 use super::device::SessionKernelDispatcher;
+#[cfg(feature = "test-device")]
 use super::mir::{AdmittedDeviceSession, CpuDeviceShape, DeviceGpuTiming, DeviceRunReceipt};
 
 #[path = "clif_tensor_rows.rs"]
@@ -118,12 +122,14 @@ use views::{
     tensor_whole_eq,
 };
 
+#[cfg(feature = "test-device")]
 const CLIF_JIT_REFERENCE_KERNEL_DEVICE_UNAVAILABLE: &str =
     "clif_jit_reference_kernel_device_unavailable";
 
 /// Build the structured refusal for `--device interpreter` when an explicit CLIF-JIT kernel route
 /// has no device session. The issue and selection arguments identify this route independently of
 /// the message text; the usage class retains its existing exit status.
+#[cfg(feature = "test-device")]
 fn clif_jit_reference_kernel_device_unavailable() -> Diagnostic {
     crate::exit_status::usage_diagnostic_error(
         "`--device interpreter` has no device session for kernel packages on `--target clif-jit`",
@@ -148,6 +154,7 @@ fn clif_jit_reference_kernel_device_unavailable() -> Diagnostic {
 /// A unit that needs package preparation (`package_prep`) and fails to prepare would otherwise
 /// reach the generic compile, which binds no `@ cli` operands, so nothing has run and this returns
 /// reported here like any other preparation failure.
+#[cfg(feature = "test-device")]
 pub(super) fn run_if_kernel_package(
     analysis: Option<(
         radix::module::driver::Config,
@@ -202,6 +209,7 @@ pub(super) fn run_if_kernel_package(
 }
 
 /// What the default engine learned from one attempt at a kernel program.
+#[cfg(feature = "test-device")]
 pub(super) enum DefaultKernelRoute {
     /// The route did not claim the input: the prepared unit declares no kernel. The generic JIT
     /// compile follows; nothing has executed.
@@ -231,6 +239,7 @@ pub(super) enum DefaultKernelRoute {
 /// The package is prepared once. When the JIT refuses the host half, `ENGINE001` ends the run
 /// before any program effects begin; the host program is never retried on the interpreter.
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "test-device")]
 pub(super) fn run_default_kernel_package(
     config: &radix::module::driver::Config,
     input: &Path,
@@ -279,10 +288,12 @@ pub(super) fn run_default_kernel_package(
     }
 }
 
+#[cfg(feature = "test-device")]
 type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_values::RunnerStats>, i32)>;
 
 /// Preparation and image-build clocks retained by the JIT bridge until device completion.
 #[derive(Debug, Clone, Default)]
+#[cfg(feature = "test-device")]
 struct JitBuildPhases {
     host_compile_ns: u64,
     image_kernel_construction_ns: std::collections::BTreeMap<String, u64>,
@@ -302,6 +313,7 @@ struct JitBuildPhases {
 
 /// Which command route drives the bridge, and so when it reports and what a refusal means.
 #[derive(Clone)]
+#[cfg(feature = "test-device")]
 enum Route<'a> {
     /// `--target clif-jit`: admission prints its receipt at once and every failure is final.
     Explicit {
@@ -328,6 +340,7 @@ enum Route<'a> {
     },
 }
 
+#[cfg(feature = "test-device")]
 impl Route<'_> {
     /// How a device failure the running program raises is rendered.
     fn rendering(&self) -> &FailureRendering {
@@ -359,6 +372,7 @@ impl Route<'_> {
 }
 
 /// The claimed-or-not outcome of one device-bridge JIT attempt.
+#[cfg(feature = "test-device")]
 enum DeviceJitOutcome {
     /// The prepared unit declares no kernel; the caller falls through to the
     /// generic kernel-free JIT compile, and nothing has executed here.
@@ -381,6 +395,7 @@ enum DeviceJitOutcome {
 }
 
 /// A failure of the prepared half: where it came from decides what the default route does next.
+#[cfg(feature = "test-device")]
 enum BoundFailure {
     /// Admission or image construction; the interpreted route reports it the same.
     Failed(Vec<Diagnostic>),
@@ -391,6 +406,7 @@ enum BoundFailure {
 /// The JIT emission of the host half over the bridge: production uses
 /// [`radix_mir_clif::emit_jit_with_device`]; a test substitutes a refusal so the route's handling
 /// of a declined host half does not depend on which programs the JIT happens to decline.
+#[cfg(feature = "test-device")]
 type EmitHost = fn(
     &radix_mir::ValidatedMir<'_>,
     &radix::module::lexer::Interner,
@@ -414,6 +430,7 @@ type EmitHost = fn(
 ///
 /// The outcome carries admission, preparation, image/dispatcher construction, or JIT
 /// emission diagnostics; nothing has executed when any of them fire.
+#[cfg(feature = "test-device")]
 fn run_clif_jit_on_device(
     config: &radix::module::driver::Config,
     input: &Path,
@@ -444,6 +461,7 @@ fn run_clif_jit_on_device(
 /// JIT-compiled here too, without a device session, rather than reported as
 /// [`DeviceJitOutcome::KernelFree`].
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "test-device")]
 fn run_clif_jit_on_device_with(
     config: &radix::module::driver::Config,
     input: &Path,
@@ -571,6 +589,7 @@ fn run_clif_jit_on_device_with(
 }
 
 /// The default route's `ENGINE001` refusal for a host half the JIT declined over the bridge.
+#[cfg(feature = "test-device")]
 fn host_decline_refusal(refusal: &[Diagnostic]) -> Diagnostic {
     let reason = refusal.first().map_or_else(
         || "the JIT refused the host program".to_owned(),
@@ -593,6 +612,7 @@ fn host_decline_refusal(refusal: &[Diagnostic]) -> Diagnostic {
 /// # Errors
 ///
 /// Returns the device admission diagnostics; `interpreter` has no session and is refused.
+#[cfg(feature = "test-device")]
 fn open_selected_device_session(
     input: &Path,
     selection: DeviceSelection,
@@ -645,6 +665,7 @@ fn open_selected_device_session(
 ///
 /// Shared by the explicit and default JIT routes after each has selected the same system GPU
 /// runtimes. GPU routes do not inherit a CPU worker count; the requested partition shape remains.
+#[cfg(feature = "test-device")]
 fn open_selected_device_session_from_registry(
     input: &Path,
     selection: DeviceSelection,
@@ -666,6 +687,7 @@ fn open_selected_device_session_from_registry(
 }
 
 /// Bind the preparation clock to the exact validated host and argument vector it measured.
+#[cfg(feature = "test-device")]
 struct PreparedJitHost<'a, 'mir> {
     validated: &'a radix_mir::ValidatedMir<'mir>,
     exit_code: Option<i32>,
@@ -675,6 +697,7 @@ struct PreparedJitHost<'a, 'mir> {
 
 /// The prepared half of [`run_clif_jit_on_device`]: build the dispatcher, emit
 /// the JIT image against the bridge, install the bridge, and hand over.
+#[cfg(feature = "test-device")]
 fn run_bound_clif_jit_on_device(
     input: &Path,
     admitted: AdmittedDeviceSession,
@@ -865,6 +888,7 @@ fn run_bound_clif_jit_on_device(
     Ok(run_device_image(&image, args))
 }
 
+#[cfg(feature = "test-device")]
 fn clif_jit_refusal_diagnostics(
     input: &Path,
     validated: &radix_mir::ValidatedMir<'_>,
@@ -877,6 +901,7 @@ fn clif_jit_refusal_diagnostics(
 /// Give unsupported whole-tensor methods a target-specific refusal instead of exposing the CPU
 /// device route's generic admission error. The CLIF JIT bridge currently has no whole-tensor
 /// matmul or mean kernel facility; these methods must not be mistaken for runnable lane kernels.
+#[cfg(feature = "test-device")]
 fn clif_jit_tensor_method_refusal(
     input: &Path,
     validated: &radix_mir::ValidatedMir<'_>,
@@ -894,6 +919,7 @@ fn clif_jit_tensor_method_refusal(
 /// Name a whole-tensor method when the host-only emitter reports its unsupported runtime call.
 /// The capability pre-pass records the intrinsic in the refusal shape, so unrelated CLIF subset
 /// failures retain their original diagnostic.
+#[cfg(feature = "test-device")]
 fn clif_jit_host_tensor_emission_refusal(
     input: &Path,
     validated: &radix_mir::ValidatedMir<'_>,
@@ -918,6 +944,7 @@ fn clif_jit_host_tensor_emission_refusal(
 
 /// Build a target-specific diagnostic for an unsupported whole-tensor operation. When
 /// `expected_shape` is set, only the operation named by the emitter's refusal is considered.
+#[cfg(feature = "test-device")]
 fn clif_jit_tensor_method_diagnostic(
     input: &Path,
     validated: &radix_mir::ValidatedMir<'_>,
@@ -989,6 +1016,7 @@ fn clif_jit_tensor_method_diagnostic(
 /// A constant CLI status is only expressible when the entry itself returns the status; otherwise
 /// the JIT's zero return would drop it silently, so a nonzero status with a non-integer entry is
 /// refused by name.
+#[cfg(feature = "test-device")]
 fn constant_status_refusal(
     input: &Path,
     validated: &radix_mir::ValidatedMir<'_>,
@@ -1023,6 +1051,7 @@ fn constant_status_refusal(
 /// A unit with no entry has no call edges to follow: a kernel there is reachable only as a
 /// device candidate, one the metadata admits as a public entry. A library whose kernels are all
 /// private helpers has nothing for a device to launch.
+#[cfg(feature = "test-device")]
 fn has_reachable_kernels(
     validated: &radix_mir::ValidatedMir<'_>,
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
@@ -1049,13 +1078,14 @@ fn has_reachable_kernels(
 }
 
 /// Whether kernel-free MIR constructs a tensor that needs the host bridge.
+#[cfg(feature = "test-device")]
 fn has_host_tensors(validated: &radix_mir::ValidatedMir<'_>) -> bool {
     has_host_tensors_in(validated, None)
 }
 
 /// [`has_host_tensors`] restricted to the functions in `reachable`, or the whole program for
 /// `None`: a test case needs the bridge only for tensors its own body can reach.
-fn has_host_tensors_in(
+pub(super) fn has_host_tensors_in(
     validated: &radix_mir::ValidatedMir<'_>,
     reachable: Option<&handroll::FxHashSet<MirFunctionId>>,
 ) -> bool {
@@ -1117,6 +1147,7 @@ fn has_host_tensors_in(
 }
 
 /// Whether the unit has no explicit entry function.
+#[cfg(feature = "test-device")]
 fn has_no_entry(
     validated: &radix_mir::ValidatedMir<'_>,
     interner: &radix::module::lexer::Interner,
@@ -1135,6 +1166,7 @@ fn has_no_entry(
 /// Tensor representation and collection intrinsics use the bridge ABI, but no device session is
 /// needed unless the MIR declares and launches kernels. The empty route admits those host tensor
 /// operations while refusing any kernel dispatch not backed by a session.
+#[cfg(feature = "test-device")]
 fn run_bound_host_tensors(
     input: &Path,
     validated: &radix_mir::ValidatedMir<'_>,
@@ -1203,6 +1235,7 @@ fn run_bound_host_tensors(
 /// An accepted image owns the process and never returns. A refusal before execution is returned
 /// as [`DeviceJitOutcome::HostDeclined`]; the default engine refuses a JIT host decline, while
 /// the explicit target reports its compile-time result.
+#[cfg(feature = "test-device")]
 fn run_bound_cli_host(
     input: &Path,
     validated: &radix_mir::ValidatedMir<'_>,
@@ -1256,6 +1289,7 @@ fn run_bound_cli_host(
 }
 
 /// How a `faber test` case reaches device work from its forked child.
+#[cfg(feature = "test-device")]
 pub enum CaseDeviceSession<'a, 'mir> {
     /// No device session. A kernel call is refused by name; tensors run over the host bridge.
     Absent,
@@ -1283,6 +1317,7 @@ pub enum CaseDeviceSession<'a, 'mir> {
 /// Only what `function` reaches decides the route. A body with no kernels and no host tensors
 /// takes the plain host JIT. Host tensors run over the bridge with no session. Kernels dispatch
 /// through the CPU session when one is supplied, and are refused by name when it is not.
+#[cfg(feature = "test-device")]
 pub fn run_test_case(
     validated: &radix_mir::ValidatedMir<'_>,
     interner: &radix::module::lexer::Interner,
@@ -1295,6 +1330,7 @@ pub fn run_test_case(
 }
 
 /// Choose the route for one case's reachable body and emit its image; see [`run_test_case`].
+#[cfg(feature = "test-device")]
 fn emit_test_case(
     validated: &radix_mir::ValidatedMir<'_>,
     interner: &radix::module::lexer::Interner,
@@ -1421,6 +1457,7 @@ fn emit_test_case(
 
 /// Admit a fresh CPU device session for a `faber test` case with the requested worker count,
 /// logical partition count, and determinism policy.
+#[cfg(feature = "test-device")]
 pub(crate) fn open_case_cpu_session(
     input: &Path,
     workers: Option<std::num::NonZeroU32>,
@@ -1450,6 +1487,7 @@ pub(crate) fn open_case_cpu_session(
 }
 
 /// Render one Cranelift emission refusal with the driver's codegen envelope.
+#[cfg(feature = "test-device")]
 fn clif_refusal_diagnostic(input: &Path, error: &radix_mir_clif::ClifError) -> Diagnostic {
     Diagnostic::codegen_error(&error.message)
         .with_arg("issue", error.category.clone())
@@ -1460,12 +1498,14 @@ fn clif_refusal_diagnostic(input: &Path, error: &radix_mir_clif::ClifError) -> D
 }
 
 /// Monotonic wall nanoseconds, saturating after the clock's representable duration.
+#[cfg(feature = "test-device")]
 fn wall_nanoseconds(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// Startup windows are measured before entry execution; the execution clock starts only once
 /// the compiled host image and dispatcher are installed. Retained on device failure as well.
+#[cfg(feature = "test-device")]
 struct JitRunTiming {
     admit_ns: u64,
     prepare_ns: u64,
@@ -1478,6 +1518,7 @@ struct JitRunTiming {
 /// Bridge state for one JIT run: the session dispatcher and the tensor registry.
 struct BridgeState {
     /// The dispatcher the interpreted device route would drive, absent for host-only tensors.
+    #[cfg(feature = "test-device")]
     dispatcher: Option<Rc<RefCell<SessionKernelDispatcher>>>,
     /// The tensors generated code holds by handle. A handle is freed once no root frame names it
     /// and it is not pinned, so the registry follows the tensors the program still uses.
@@ -1501,12 +1542,16 @@ struct BridgeState {
     /// Dispatch-value metadata for genus and register-vector arguments.
     value_specs: DispatchValueSpecs,
     /// Optional receipt reporter for the completed JIT-host device session.
+    #[cfg(feature = "test-device")]
     stats_reporter: Option<JitStatsReporter>,
     /// Startup and execution clocks, absent for host-only tensor bridges.
+    #[cfg(feature = "test-device")]
     timing: Option<JitRunTiming>,
     /// Source preparation and device-image build phase clocks for this run.
+    #[cfg(feature = "test-device")]
     build_phases: JitBuildPhases,
     /// The handled device blocks open across the run's generated frames.
+    #[cfg(feature = "test-device")]
     blocks: blocks::BlockStack,
 }
 
@@ -1996,6 +2041,7 @@ thread_local! {
 }
 
 /// Install the bridge for a run; a previous install is replaced wholesale.
+#[cfg(feature = "test-device")]
 fn install(
     dispatcher: Rc<RefCell<SessionKernelDispatcher>>,
     args: Vec<String>,
@@ -2018,6 +2064,7 @@ fn install(
     );
 }
 
+#[cfg(feature = "test-device")]
 fn install_host_tensors_with_record_specs(
     validated: &radix_mir::ValidatedMir<'_>,
     interner: &radix::module::lexer::Interner,
@@ -2043,6 +2090,7 @@ fn install_host_tensors_with_record_specs(
 
 /// Install a tensor bridge with no device session; kernel-free tensor work is host execution.
 #[allow(dead_code)]
+#[cfg(feature = "test-device")]
 fn install_host_tensors(args: Vec<String>, input: PathBuf, rendering: FailureRendering) {
     install_bridge(
         None,
@@ -2055,6 +2103,7 @@ fn install_host_tensors(args: Vec<String>, input: PathBuf, rendering: FailureRen
     );
 }
 
+#[cfg(feature = "test-device")]
 fn install_bridge(
     dispatcher: Option<Rc<RefCell<SessionKernelDispatcher>>>,
     args: Vec<String>,
@@ -2076,6 +2125,7 @@ fn install_bridge(
     );
 }
 
+#[cfg(feature = "test-device")]
 fn install_bridge_with_build_phases(
     dispatcher: Option<Rc<RefCell<SessionKernelDispatcher>>>,
     args: Vec<String>,
@@ -2102,6 +2152,55 @@ fn install_bridge_with_build_phases(
             timing: None,
             build_phases,
             blocks: blocks::BlockStack::default(),
+        });
+    });
+}
+
+/// Install the host tensor bridge without a device session.
+#[cfg(not(feature = "test-device"))]
+pub(super) fn install_public_host_tensors(
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+) {
+    let (record_layouts, record_cells) = record_tensor_specs(validated, interner);
+    install_public_bridge(
+        Vec::new(),
+        PathBuf::new(),
+        FailureRendering {
+            mode: radix::services::DiagnosticMode::Diagnostics,
+            pack: None,
+        },
+        DispatchValueSpecs {
+            record_layouts,
+            record_cells,
+            ..DispatchValueSpecs::default()
+        },
+    );
+}
+
+#[cfg(all(test, not(feature = "test-device")))]
+fn install_host_tensors(args: Vec<String>, input: PathBuf, rendering: FailureRendering) {
+    install_public_bridge(args, input, rendering, DispatchValueSpecs::default());
+}
+
+#[cfg(not(feature = "test-device"))]
+fn install_public_bridge(
+    args: Vec<String>,
+    input: PathBuf,
+    rendering: FailureRendering,
+    specs: DispatchValueSpecs,
+) {
+    BRIDGE.with(|bridge| {
+        *bridge.borrow_mut() = Some(BridgeState {
+            tensors: TensorRegistry::new(),
+            roots: RootStack::new(),
+            args,
+            report: false,
+            input,
+            rendering,
+            flat_failure: None,
+            narrow_failure: None,
+            value_specs: specs,
         });
     });
 }
@@ -2238,29 +2337,37 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         ),
         (device::TENSOR_DUPLICATE.name, tensor_duplicate as *const u8),
         (device::TENSOR_PIN.name, tensor_pin as *const u8),
+        #[cfg(feature = "test-device")]
         (device::DEVICE_CALL.name, device_call as *const u8),
+        #[cfg(feature = "test-device")]
         (device::DEVICE_TRY_CALL.name, device_try_call as *const u8),
         (device::DEVICE_FINISH.name, device_finish as *const u8),
+        #[cfg(feature = "test-device")]
         (
             device::DEVICE_BLOCK_ENTER.name,
             blocks::device_block_enter as *const u8,
         ),
+        #[cfg(feature = "test-device")]
         (
             device::DEVICE_BLOCK_DEPTH.name,
             blocks::device_block_depth as *const u8,
         ),
+        #[cfg(feature = "test-device")]
         (
             device::DEVICE_BLOCK_OWNER.name,
             blocks::device_block_owner as *const u8,
         ),
+        #[cfg(feature = "test-device")]
         (
             device::DEVICE_BLOCK_EXIT.name,
             blocks::device_block_exit as *const u8,
         ),
+        #[cfg(feature = "test-device")]
         (
             device::DEVICE_BLOCK_DELIVER.name,
             blocks::device_block_deliver as *const u8,
         ),
+        #[cfg(feature = "test-device")]
         (
             device::DEVICE_BLOCK_ERROR.name,
             blocks::device_block_error as *const u8,
@@ -2301,6 +2408,7 @@ fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_values::Runner
     }
     // A device failure exits before generated code reaches DEVICE_FINISH. Capture the
     // dispatcher's host-side counters here so --stats-file is still produced for failed runs.
+    #[cfg(feature = "test-device")]
     if let (Some(reporter), Some(dispatcher)) =
         (state.stats_reporter.as_ref(), state.dispatcher.as_ref())
         && let Ok(dispatcher) = dispatcher.try_borrow()
@@ -2345,6 +2453,7 @@ fn with_bridge<R>(arena: &Arena, body: impl FnOnce(&mut BridgeState) -> R) -> R 
     })
 }
 
+#[cfg(feature = "test-device")]
 fn dispatch_argument_value(
     arena: &Arena,
     state: &BridgeState,
@@ -2396,6 +2505,7 @@ fn dispatch_argument_value(
 ///
 /// `arguments` is a live runtime list handle for the call.
 #[unsafe(no_mangle)]
+#[cfg(feature = "test-device")]
 unsafe extern "C" fn device_call(
     arena: *const Arena,
     function: i64,
@@ -2482,6 +2592,7 @@ unsafe extern "C" fn device_call(
 ///
 /// `arguments` is a live runtime list handle for the call.
 #[unsafe(no_mangle)]
+#[cfg(feature = "test-device")]
 unsafe extern "C" fn device_try_call(
     arena: *const Arena,
     function: i64,
@@ -2606,6 +2717,7 @@ unsafe extern "C" fn device_try_call(
 /// Make queued device work observable before host output, as the interpreter's output delivery
 /// point does: a fatal fault an earlier launch recorded ends the run here.
 #[unsafe(no_mangle)]
+#[cfg(feature = "test-device")]
 unsafe extern "C" fn device_flush(arena: *const Arena) {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
@@ -2630,6 +2742,7 @@ unsafe extern "C" fn device_flush(arena: *const Arena) {
 
 /// Finish the session at program end.
 #[unsafe(no_mangle)]
+#[cfg(feature = "test-device")]
 unsafe extern "C" fn device_finish(arena: *const Arena) {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
@@ -2681,8 +2794,16 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
     });
 }
 
+/// A host-only bridge has no queued device work to flush or finish.
+#[cfg(not(feature = "test-device"))]
+unsafe extern "C" fn device_flush(_arena: *const Arena) {}
+
+#[cfg(not(feature = "test-device"))]
+unsafe extern "C" fn device_finish(_arena: *const Arena) {}
+
 /// Build the JIT-host device artifact from the completed dispatcher snapshot. This reads only
 /// host-side counters after the final flush, including GPU durations when statistics armed sampling.
+#[cfg(feature = "test-device")]
 fn emit_jit_device_stats(
     reporter: &JitStatsReporter,
     receipt: &super::device::DispatcherReceipt,
@@ -2760,54 +2881,62 @@ unsafe extern "C" fn entry_args(arena: *const Arena) -> *mut List {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_ad_companion_test.rs"]
 mod ad_companion_test;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_fill_jit_test.rs"]
 mod fill_jit_test;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_fill_test.rs"]
 mod fill_test;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_route_test.rs"]
 mod route_test;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_edge_test.rs"]
 mod edge_test;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_edge_jit_test.rs"]
 mod clif_device_edge_jit_test;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_tensor_rows_test.rs"]
 mod tensor_rows_test;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_narrow_test.rs"]
 mod narrow_test;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_packed_test.rs"]
 mod packed_test;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_matmul_test.rs"]
 mod matmul_test;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_log_test.rs"]
 mod log_test;
 
-#[cfg(all(feature = "interpreter", test))]
+#[cfg(all(feature = "interpreter", test, feature = "test-device"))]
 #[path = "clif_device_test.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-device"))]
+#[path = "clif_device_e0478_test.rs"]
+mod e0478_test;
+
+#[cfg(all(test, feature = "test-device"))]
+#[path = "clif_device_softmax_jit_test.rs"]
+mod softmax_jit_test;
+
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_stats_test.rs"]
 mod stats_test;

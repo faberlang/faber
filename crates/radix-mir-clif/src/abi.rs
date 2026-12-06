@@ -179,6 +179,8 @@ pub const TAG_TENSOR_VALUE: i64 = 22;
 pub const TAG_STRUCT: i64 = 9;
 /// Tagged-cell discriminator for a tuple handle, kept distinct for recursive typed display.
 pub const TAG_TUPLE: i64 = 23;
+/// A homogeneous row-major register matrix handle.
+pub const TAG_MATRIX: i64 = 25;
 /// Tagged-cell discriminator for a boxed optional handle; zero payload denotes none.
 pub const TAG_OPT: i64 = 10;
 /// Tagged-cell discriminator for a runtime map or set handle.
@@ -566,6 +568,12 @@ pub const FAULT_RECORD_MESSAGE: RuntimeSymbol = RuntimeSymbol {
 pub const LIST_NEW: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_new",
     params: &[],
+    ret: Some(Ptr),
+};
+/// New zero-filled register matrix: (rows, columns, element tag) -> handle.
+pub const MATRIX_NEW: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_matrix_new",
+    params: &[I64, I64, I32],
     ret: Some(Ptr),
 };
 /// New empty list with a capacity hint: (element count). The hint is advisory;
@@ -1975,8 +1983,8 @@ pub const DEC_TO_INT: RuntimeSymbol = RuntimeSymbol {
 
 /// Box a tagged list or map as open data: (tag, handle bits) -> boxed payload.
 /// Lists recursively box their elements, converting byte-list elements to numeric tags;
-/// maps copy entries with raw value tags intact for dynamic projection. Unsupported nested
-/// payload kinds trap.
+/// maps retain raw value tags while recursively snapshotting nested lists and maps.
+/// Unsupported nested payload kinds trap.
 pub const DYN_BOX: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dyn_box",
     params: &[I32, I64],
@@ -2390,6 +2398,12 @@ pub const SERMO_SET_HANDLER_REPLY: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_set_handler_reply",
     params: &[I64, I32, I64],
     ret: None,
+};
+/// Attach a lazy integer generator to a conversation, copying its environment into the arena.
+pub const SERMO_SET_HANDLER_PRODUCER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_conversation_set_handler_producer",
+    params: &[I64, Ptr, Ptr, I64, I64],
+    ret: Some(I64),
 };
 /// Store a Faber handler's textual alternate exit as the conversation's failure message.
 pub const SERMO_SET_HANDLER_ERROR: RuntimeSymbol = RuntimeSymbol {
@@ -3934,6 +3948,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     PRINT_F64,
     PRINT_BOOL,
     LIST_NEW,
+    MATRIX_NEW,
     LIST_WITH_CAPACITY,
     LIST_PUSH,
     LIST_EXTEND,
@@ -4207,6 +4222,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_TEXT,
     SERMO_SET_HANDLER_REPLY,
     SERMO_SET_HANDLER_ERROR,
+    SERMO_SET_HANDLER_PRODUCER,
     SERMO_SET_OPENER_NIL,
     SERMO_SET_OPENER_I64,
     SERMO_SET_OPENER_VALOR,

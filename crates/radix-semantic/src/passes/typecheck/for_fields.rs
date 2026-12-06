@@ -222,7 +222,7 @@ pub(super) fn check_field_walk(
 /// Class fields come from the declaration in source order with static fields
 /// skipped; record fields are sorted by spelling. Both orders exist for
 /// determinism only and are not promised to a program.
-fn field_slots(
+pub(super) fn field_slots(
     checker: &mut TypeChecker<'_>,
     dispatch_ty: TypeId,
     span: Span,
@@ -242,10 +242,10 @@ fn field_slots(
         // WHY: declaration order is the stable order here; no field order is
         // promised to a program, so a walk may not depend on it.
         Type::Struct(def_id) => {
-            let order = checker.struct_field_order.get(&def_id)?.clone();
+            let order = checker.nominals.struct_field_order.get(&def_id)?.clone();
             let mut slots = Vec::with_capacity(order.len());
             for name in order {
-                let ty = checker.structs.get(&def_id)?.fields.get(&name)?.ty;
+                let ty = checker.nominals.structs.get(&def_id)?.fields.get(&name)?.ty;
                 // The field read is an ordinary member read: a private field
                 // outside its genus is denied exactly as `x.name` would be.
                 checker.check_field_visibility(dispatch_ty, name, MemberAccess::Read, span);
@@ -272,7 +272,7 @@ impl TypeChecker<'_> {
 /// those arms are not checked against `field_ty`. If no arm (and no catchall)
 /// survives, `itera_campi_field_unmatched` is emitted and the `discerne` is
 /// replaced with an empty block so `SEM040` does not fire on top of it.
-fn prune_field_walk_matches(
+pub(super) fn prune_field_walk_matches(
     checker: &mut TypeChecker<'_>,
     field_name: Symbol,
     field_ty: TypeId,
@@ -391,7 +391,7 @@ fn pattern_matches_field_type(
             }
         }
         HirPattern::Variant(variant_def, _) => {
-            let Some(parent) = checker.variant_parent.get(variant_def).copied() else {
+            let Some(parent) = checker.variants.variant_parent.get(variant_def).copied() else {
                 return true;
             };
             if let Some(expected_parent) = checker.enum_def_from_type(field_ty) {
@@ -569,6 +569,7 @@ impl HirVisitorMut for DefRewriter<'_> {
                 self.def(name_binding);
                 self.def(value_binding);
             }
+            HirExpressionKind::MapFields { binder, .. } => self.def(binder),
             HirExpressionKind::Reduction {
                 coordinates,
                 walk_coordinates,

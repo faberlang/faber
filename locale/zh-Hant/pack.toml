@@ -501,7 +501,7 @@ message = "程式碼輸出期間缺少定義表"
 help = "請確認在執行程式碼輸出前已完成語意分析"
 
 [diagnostics.E0051]
-message = "拒絕在 MIR 直譯器上執行：{detail}"
+message = "無法執行此程式: {detail}"
 help = "請傳入 `--device interpreter` 以在 MIR 直譯器上執行"
 
 [diagnostics.E0052]
@@ -1021,7 +1021,7 @@ message = "`{itera}` `{de}` 繫結一律為不可變（預期 `{expected}`）"
 help = "`{de}` 繫結的是索引或鍵而非可變元素；請改用 `{sit}`"
 
 [diagnostics.E0181]
-message = "預期 {expected}"
+message = "預期 `{ex}`、`{de}` 或 `{ab}`"
 help = "請在可迭代運算式前選擇 `{ex}`、`{de}` 或 `{ab}`"
 
 [diagnostics.E0182]
@@ -1793,8 +1793,8 @@ message = "無效的分支值"
 help = "請使用有效的分支運算式"
 
 [diagnostics.E0374]
-message = "`∴` 僅適用於精簡型 `{clausura}` 運算式"
-help = "若為單一陳述式主體請使用 `{ergo}`，或以大括號包覆主體"
+message = "此位置不允許使用 `∴`"
+help = "僅在精簡運算式主體處使用 `∴`"
 
 [diagnostics.E0375]
 message = "`{ergo}` 僅適用於單一陳述式主體"
@@ -8322,3 +8322,20 @@ help = "請複製到整個張量"
 [diagnostics.E1850]
 message = "`{exspecta}` 不能出現在子表達式中"
 help = "用 `{sit} T name ← {exspecta} f`（或 `↢`）綁定它，或將它提昇為單獨的陳述式"
+
+[diagnostics.E1851]
+message = "ASCII `{operator}` 不是 Faber 語法；請寫 `{glyph}`"
+help = "箭頭是 `←` 和 `→`，否定是 `{non}`，聯集是 `∪`；`|…|` 界定位元組字面量"
+
+[diagnostics.E1852]
+message = "此宣告不是 Faber 語法"
+help = "先寫型別再寫名稱（`{sit} int x ← 5`），函式寫作 `{functio} add(int a, int b) → int`"
+
+[diagnostics.E1853]
+message = "欄位映射的主體必須回傳該欄位自身的型別 ({field})"
+help = "回傳一個與欄位型別相同的值"
+
+
+[diagnostics.E1854]
+message = "張量、向量、矩陣或稀疏結構的元素不能是 `never`"
+help = "使用有值的數值元素型別"

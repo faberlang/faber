@@ -76,7 +76,7 @@
 //! of a device tensor is `nihil`, so there is no element to replace), and any statement it has no
 //! reading of.
 
-use super::body::{convert, convert_with, policy_of, record_tensor};
+use super::body::{RecordFieldKind, RecordParam, convert, convert_with, policy_of, record_tensor};
 use super::types::{
     Carrier, Cell, carrier, cell, impossible, internal, modular_width, native_fma_carrier,
     non_native_width, not_yet, resolve, tensor_element, vector_shape,
@@ -95,20 +95,32 @@ use radix_kir::{
     Determinism, Expr, Feature, Kernel, KernelTier, Launch, Place, Program, ScalarType,
     ScratchInit, Size, SpanReason, StageSpan, Stmt, Target, VarId,
 };
+use radix_lexer::Symbol;
 use radix_mir::{
     MirBinOp, MirCollectionOp, MirConstant, MirConversion, MirConversionFlavor, MirIntrinsic,
     MirKernelResourceAccess, MirKernelResourceKind, MirLiftOp, MirLocalId, MirOperand, MirPlace,
     MirPlaceBase, MirProjection, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp,
     MirValue, MirValueId, MirValueKind,
     abi::RUNTIME_SHAPED_ELEMENT_COUNT,
+    device_copy_into::{pointwise_class_copy, projected_copy_operands},
     kernel_shift_view::{ShiftViewEdge, WholeTensorShiftView},
 };
 use radix_types::{IndexExpr, MirBinaryMathFunction, MirMathFunction, Type};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 mod axis;
+mod state;
+
+use state::{
+    LiveProjection, ReductionProgress, TensorState, copy_origin, read_live_operand,
+    read_window_root, reduction_runtime, transaction, transpose_elements,
+};
 
 
+
+#[cfg(test)]
+#[path = "tensor_proof_test.rs"]
+mod proof_tests;
 
 /// The elementwise group: four consecutive result elements per lane.
 const GROUP: u32 = 4;
@@ -176,6 +188,7 @@ fn transpose_tile_launch(grid: [Size; 3]) -> Launch {
 
 /// A lane stage a tensor-expression plan puts ahead of its own launch, and the
 /// launch it runs with.
+#[derive(Debug, Clone)]
 struct PendingStage {
     body: Vec<Stmt>,
     launch: Launch,
@@ -271,20 +284,23 @@ fn lower_tensor_kernel_impl(
         CollectionKernelPlan::TreeReduction(plan) => lowering.reduction(plan)?,
         _ => return Err(not_yet("a plan that is not a tensor-expression kernel")),
     };
-    if lowering.tail.is_some() {
+    if lowering.state.stages.tail.is_some() {
         if let CollectionKernelPlan::TreeReduction(plan) = plan {
             *reduction_tail_partials = Some(plan.partials);
         }
     }
-    let assumptions =
-        super::assumptions::extract_tensor_assumptions(kernel, &lowering.params, prelaunch);
+    let assumptions = super::assumptions::extract_tensor_assumptions(
+        kernel,
+        &lowering.projection.params,
+        prelaunch,
+    );
     // A computed reduction operand is written by a lane stage ahead of the fold,
     // which reads it from a scratch the stages share; a reduction tail runs as a
     // lane stage after the fold, over the partial that fold stored to a scratch.
-    if !lowering.prologue.is_empty() || lowering.tail.is_some() {
-        let scratch = std::mem::take(&mut lowering.scratch);
-        let prologue = std::mem::take(&mut lowering.prologue);
-        let tail = lowering.tail.take();
+    if !lowering.state.stages.prologue.is_empty() || lowering.state.stages.tail.is_some() {
+        let scratch = std::mem::take(&mut lowering.state.stages.scratch);
+        let prologue = std::mem::take(&mut lowering.state.stages.prologue);
+        let tail = lowering.state.stages.tail.take();
         let assemble = |lane: KernelDomain| {
             let mut builder = radix_kir::build::ProgramBuilder::new(kernel.name, target, tier);
             builder.determinism(determinism);
@@ -294,10 +310,10 @@ fn lower_tensor_kernel_impl(
             for (index, stage) in prologue.iter().enumerate() {
                 builder.stage(
                     Kernel {
-                        signature: lowering.params.clone(),
+                        signature: lowering.projection.params.clone(),
                         domain: lane,
                         name: format!("{}.operand{index}", kernel.name),
-                        params: lowering.params.clone(),
+                        params: lowering.projection.params.clone(),
                         shared: Vec::new(),
                         private: Vec::new(),
                         body: stage.body.clone(),
@@ -312,10 +328,10 @@ fn lower_tensor_kernel_impl(
             // A reduction is cooperative: its lanes share a fold.
             builder.stage(
                 Kernel {
-                    signature: lowering.params.clone(),
+                    signature: lowering.projection.params.clone(),
                     domain: KernelDomain::Cooperative,
                     name: kernel.name.to_owned(),
-                    params: lowering.params.clone(),
+                    params: lowering.projection.params.clone(),
                     shared: Vec::new(),
                     private: Vec::new(),
                     body: body.clone(),
@@ -326,10 +342,10 @@ fn lower_tensor_kernel_impl(
             if let Some(stage) = &tail {
                 builder.stage(
                     Kernel {
-                        signature: lowering.params.clone(),
+                        signature: lowering.projection.params.clone(),
                         domain: lane,
                         name: format!("{}.tail", kernel.name),
-                        params: lowering.params.clone(),
+                        params: lowering.projection.params.clone(),
                         shared: Vec::new(),
                         private: Vec::new(),
                         body: stage.body.clone(),
@@ -354,10 +370,10 @@ fn lower_tensor_kernel_impl(
     }
     let build = |domain: KernelDomain, body: Vec<Stmt>| {
         let stage = Kernel {
-            signature: lowering.params.clone(),
+            signature: lowering.projection.params.clone(),
             domain,
             name: kernel.name.to_owned(),
-            params: lowering.params.clone(),
+            params: lowering.projection.params.clone(),
             shared: lowering.shared.clone(),
             private: Vec::new(),
             body,
@@ -576,6 +592,7 @@ enum ParamInfo {
 }
 
 /// A result buffer.
+#[derive(Clone)]
 struct Out {
     name: String,
     cell: Cell,
@@ -588,7 +605,7 @@ struct Out {
 }
 
 /// The slots of a body: a local or a temporary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Key {
     Local(u32),
     Temp(u32),
@@ -604,6 +621,25 @@ fn key_of(base: &MirPlaceBase) -> Key {
     match base {
         MirPlaceBase::Local(MirLocalId(id)) => Key::Local(*id),
         MirPlaceBase::Temp(MirTempId(id)) => Key::Temp(*id),
+    }
+}
+
+/// Whole-slot copies carry provenance; projected copies are refused.
+fn copy_source(value: &MirValue) -> Result<Option<Key>, LowerError> {
+    match &value.kind {
+        MirValueKind::Operand(MirOperand::Temp(temp)) => Ok(Some(Key::Temp(temp.0))),
+        MirValueKind::Operand(MirOperand::Place(from)) => {
+            if !from.projections.is_empty() {
+                return Err(not_yet("a projected copy in a single-operation body"));
+            }
+            Ok(Some(key_of(&from.base)))
+        }
+        MirValueKind::Operand(MirOperand::Value(_) | MirOperand::Constant(_))
+        | MirValueKind::Closure(_)
+        | MirValueKind::Unary { .. }
+        | MirValueKind::Binary { .. }
+        | MirValueKind::Option(_)
+        | MirValueKind::TensorExtent { .. } => Ok(None),
     }
 }
 
@@ -626,8 +662,87 @@ fn literal_element(place: &MirPlace) -> Result<Option<u64>, LowerError> {
     Ok(Some(index))
 }
 
+/// Parameter bindings and outputs produced by one resource projection.
+#[derive(Clone)]
+struct Projection {
+    params: Vec<Param>,
+    infos: BTreeMap<MirLocalId, ParamInfo>,
+    fields: HashMap<(MirLocalId, Symbol), ParamInfo>,
+    uniforms: BTreeMap<MirLocalId, RecordParam>,
+    outs: Vec<Out>,
+}
+
+struct ReductionScan {
+    origins: BTreeMap<Key, SlotOrigin>,
+    tail_from: Option<(usize, Key)>,
+    stop: usize,
+    operand: MirOperand,
+    direct_input: Option<InBuf>,
+}
+
+/// Wide-read state exists only while an aligned elementwise group is active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ElementwiseGroup<E> {
+    Scalar,
+    Wide {
+        base: E,
+        lane: u8,
+        reads: BTreeMap<String, E>,
+        scalar_reads: std::collections::BTreeSet<String>,
+    },
+}
+
+impl<E> ElementwiseGroup<E> {
+    fn wide(base: E) -> Self {
+        Self::Wide {
+            base,
+            lane: 0,
+            reads: BTreeMap::new(),
+            scalar_reads: std::collections::BTreeSet::new(),
+        }
+    }
+
+    fn set_lane(&mut self, next: u8) {
+        match self {
+            Self::Scalar => {}
+            Self::Wide { lane, .. } => *lane = next,
+        }
+    }
+
+    fn cached(&self, name: &str) -> Option<&E> {
+        match self {
+            Self::Scalar => None,
+            Self::Wide { reads, .. } => reads.get(name),
+        }
+    }
+
+    fn remember_wide(&mut self, name: String, value: E) {
+        match self {
+            Self::Scalar => {}
+            Self::Wide { reads, .. } => {
+                reads.insert(name, value);
+            }
+        }
+    }
+
+    fn remember_scalar(&mut self, name: String) {
+        match self {
+            Self::Scalar => {}
+            Self::Wide { scalar_reads, .. } => {
+                scalar_reads.insert(name);
+            }
+        }
+    }
+
+    fn finish(&mut self) {
+        *self = Self::Scalar;
+    }
+}
+
+#[derive(Clone)]
 struct Lowering<'a> {
     kernel: &'a LaneKernel<'a>,
+    class_copy: Option<(MirLocalId, Symbol)>,
     /// Whether the target is the CPU: a workgroup is one lane, so a reduction's folds are
     /// serial (in the same defined order) and its partials are lanes of their own.
     cpu: bool,
@@ -637,57 +752,171 @@ struct Lowering<'a> {
     /// Per-axis grid limits the tiled transpose's 2D grid and batch axis must fit.
     max_grid: [u64; 3],
     shared: Vec<radix_kir::program::SharedArray>,
-    params: Vec<Param>,
-    infos: HashMap<MirLocalId, ParamInfo>,
-    outs: Vec<Out>,
-    stmts: Vec<Stmt>,
-    next_var: u32,
-    slots: HashMap<Key, Item>,
-    values: HashMap<MirValueId, Item>,
+    projection: Projection,
+    state: TensorState<
+        Key,
+        MirValueId,
+        Item,
+        Stmt,
+        Expr,
+        MirOperand,
+        (String, ScalarType, Size),
+        PendingStage,
+    >,
     /// Result buffers the body stored itself, at the one element they hold.
-    explicit: std::collections::HashSet<String>,
-    /// The position of the lane in the result, as a `u32`.
-    lane: Expr,
+    explicit: std::collections::BTreeSet<String>,
     /// Aligned group base and cached wide reads for the current elementwise group.
-    group_base: Option<Expr>,
-    group_lane: u8,
-    group_reads: HashMap<String, Expr>,
-    group_scalar_reads: std::collections::HashSet<String>,
+    group: ElementwiseGroup<Expr>,
     /// The element count of the result domain.
     domain: ResultDomain,
     /// An axis reduction's facts and the phase being read.
     axis: Option<axis::AxisState>,
-    /// Stop reading statements at this index (the reduction's own).
-    stop_at: Option<usize>,
-    /// A whole-tensor operation supplied by an earlier statement in this lowering.
-    skip_at: Option<usize>,
-    /// Read liveness from this operand alone, not from the results.
-    roots: Option<MirOperand>,
     /// Variables whose float value is known finite: what a trapping float
     /// cell's store checked. The lifted extremum drops its NaN selects over
     /// such operands.
-    finite_vars: std::collections::HashSet<VarId>,
-    /// Lane stages ahead of the plan's own launch (a computed reduction
-    /// operand), and the scratch buffers they fill.
-    prologue: Vec<PendingStage>,
-    /// The reduction's tail: the statement index it starts at and the slot
-    /// that holds the reduction's result, recorded while the body is scanned.
-    tail_from: Option<(usize, Key)>,
-    /// The one-lane stage that lowers a reduction's tail over the fold's
-    /// stored partial, run after the plan's own launch.
-    tail: Option<PendingStage>,
+    finite_vars: std::collections::BTreeSet<VarId>,
     /// Validated whole-tensor shift views keyed by their `TensorEdgePolicy`
     /// destination slot; each read evaluates the base tensor at the shifted
     /// lane coordinate.
-    shift_views: HashMap<Key, WholeTensorShiftView>,
+    shift_views: BTreeMap<Key, WholeTensorShiftView>,
     /// Per-lane cached `(coordinates, extents)` of shift-view base parameters,
     /// cleared between lanes in an elementwise group so multiple shifted views
     /// of the same base share one coordinate decomposition.
-    shift_coords: HashMap<MirLocalId, (Vec<Expr>, Vec<Expr>)>,
-    /// Start reading statements at this index (a tail stage's first own
-    /// statement; everything before it is another stage's).
-    start_at: Option<usize>,
-    scratch: Vec<(String, ScalarType, Size)>,
+    shift_coords: BTreeMap<MirLocalId, (Vec<Expr>, Vec<Expr>)>,
+}
+
+/// What the statement loop does at one index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadStep {
+    /// The stage's own statement: stop before it.
+    Stop,
+    /// A statement another stage already lowered.
+    Skip,
+    /// A statement before this stage's first own one.
+    Before,
+    /// A statement this stage reads.
+    Read,
+}
+
+/// Which statements of the block a stage reads.
+///
+/// The variants name the combinations the lowering actually uses, so a stop
+/// index and a skip index cannot disagree and "from here on" cannot also
+/// "stop before there": the illegal states have no representation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ReadWindow<R> {
+    /// Every live statement of the block.
+    Whole,
+    /// Stop before the reduction's own statement, whose result `roots` names.
+    StopBefore { at: usize, roots: R },
+    /// Skip the one statement a stage already lowered, then read the rest.
+    Skip { skip: usize },
+    /// A tail stage: read only the statements from `start` on.
+    From { start: usize },
+}
+
+/// The frames enclosing the current statement pass.
+///
+/// The active window is the top of the stack: a stage enters its own window
+/// and leaves it on exit, so the enclosing window is never saved in a local
+/// and no early return can lose it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReadFrames<R> {
+    base: ReadWindow<R>,
+    nested: Vec<ReadWindow<R>>,
+}
+
+impl<R> ReadFrames<R> {
+    fn whole() -> Self {
+        Self {
+            base: ReadWindow::Whole,
+            nested: Vec::new(),
+        }
+    }
+
+    /// The window the statement loop reads.
+    fn top(&self) -> &ReadWindow<R> {
+        self.nested.last().unwrap_or(&self.base)
+    }
+
+    fn enter(&mut self, window: ReadWindow<R>) {
+        self.nested.push(window);
+    }
+
+    fn exit(&mut self) {
+        self.nested.pop();
+    }
+
+    /// A stage that reads the whole block after one statement it lowered.
+    fn set_base(&mut self, window: ReadWindow<R>) {
+        self.base = window;
+    }
+
+    /// Forget every frame: a restart reads the body afresh.
+    fn reset(&mut self) {
+        self.base = ReadWindow::Whole;
+        self.nested.clear();
+    }
+}
+
+#[cfg(test)]
+impl<R> ReadFrames<R> {
+    fn with_base(base: ReadWindow<R>) -> Self {
+        Self {
+            base,
+            nested: Vec::new(),
+        }
+    }
+
+    fn nested_depth(&self) -> usize {
+        self.nested.len()
+    }
+
+    fn base_window(&self) -> &ReadWindow<R> {
+        &self.base
+    }
+
+    fn nested_windows(&self) -> &[ReadWindow<R>] {
+        &self.nested
+    }
+}
+
+impl<R> ReadWindow<R> {
+    /// What the loop does at `index`: at most one of stop, skip, before, read.
+    fn at(&self, index: usize) -> ReadStep {
+        match self {
+            ReadWindow::Whole => ReadStep::Read,
+            ReadWindow::StopBefore { at, .. } => {
+                if index == *at {
+                    ReadStep::Stop
+                } else {
+                    ReadStep::Read
+                }
+            }
+            ReadWindow::Skip { skip } => {
+                if index == *skip {
+                    ReadStep::Skip
+                } else {
+                    ReadStep::Read
+                }
+            }
+            ReadWindow::From { start } => {
+                if index < *start {
+                    ReadStep::Before
+                } else {
+                    ReadStep::Read
+                }
+            }
+        }
+    }
+
+    /// The operand liveness is read from, when the window narrows it.
+    fn roots(&self) -> Option<&R> {
+        match self {
+            ReadWindow::StopBefore { roots, .. } => Some(roots),
+            ReadWindow::Whole | ReadWindow::Skip { .. } | ReadWindow::From { .. } => None,
+        }
+    }
 }
 
 /// Merge only four consecutive, plain stores of the same raw wide load.
@@ -696,7 +925,7 @@ fn coalesce_copy_stores(
     groups: &mut [Vec<Stmt>],
     output: &str,
     base: &Expr,
-    wide_reads: &HashMap<String, Expr>,
+    wide_reads: &BTreeMap<String, Expr>,
 ) {
     if groups.len() != 4 {
         return;
@@ -823,6 +1052,9 @@ impl<'a> Lowering<'a> {
     ) -> Result<Self, LowerError> {
         let mut this = Self {
             kernel,
+            class_copy: matches!(plan, CollectionKernelPlan::Elementwise)
+                .then(|| pointwise_class_copy(kernel.function))
+                .flatten(),
             cpu: target.kind == radix_kir::TargetKind::Cranelift,
             float64: target.supports(Feature::Float64),
             tiled_transpose: target.supports(Feature::WorkgroupBarrier)
@@ -836,35 +1068,24 @@ impl<'a> Lowering<'a> {
                 && target.shared_bytes >= 32 * 33 * 8,
             max_grid: target.max_grid,
             shared: Vec::new(),
-            params: Vec::new(),
-            infos: HashMap::new(),
-            outs: Vec::new(),
-            stmts: Vec::new(),
-            next_var: 0,
-            slots: HashMap::new(),
-            values: HashMap::new(),
-            explicit: std::collections::HashSet::new(),
-            lane: expr::lit_u32(0),
-            group_base: None,
-            group_lane: 0,
-            group_reads: HashMap::new(),
-            group_scalar_reads: std::collections::HashSet::new(),
+            projection: Projection {
+                params: Vec::new(),
+                infos: BTreeMap::new(),
+                fields: HashMap::new(),
+                uniforms: BTreeMap::new(),
+                outs: Vec::new(),
+            },
+            state: TensorState::new(expr::lit_u32(0)),
+            explicit: std::collections::BTreeSet::new(),
+            group: ElementwiseGroup::Scalar,
             domain: ResultDomain::Literal {
                 count: 1,
                 dims: None,
             },
             axis: None,
-            stop_at: None,
-            skip_at: None,
-            roots: None,
-            finite_vars: std::collections::HashSet::new(),
-            prologue: Vec::new(),
-            tail_from: None,
-            tail: None,
-            shift_views: HashMap::new(),
-            shift_coords: HashMap::new(),
-            start_at: None,
-            scratch: Vec::new(),
+            finite_vars: std::collections::BTreeSet::new(),
+            shift_views: BTreeMap::new(),
+            shift_coords: BTreeMap::new(),
         };
         this.project(plan)?;
         if let Some(views) =
@@ -881,10 +1102,11 @@ impl<'a> Lowering<'a> {
             }
         }
         let runtime = this
+            .projection
             .outs
             .iter()
             .any(|out| out.count == RUNTIME_SHAPED_ELEMENT_COUNT)
-            || this.infos.values().any(|info| {
+            || this.projection.infos.values().any(|info| {
                 matches!(
                     info,
                     ParamInfo::Tensor { count, .. } if *count == RUNTIME_SHAPED_ELEMENT_COUNT
@@ -897,12 +1119,16 @@ impl<'a> Lowering<'a> {
     }
 
     /// Declare the run-time extent of every axis of a tensor buffer, once.
-    fn declare_extents(&mut self, name: &str, shape: &[Axis]) -> Result<(), LowerError> {
+    fn declare_extents(
+        params: &mut Vec<Param>,
+        name: &str,
+        shape: &[Axis],
+    ) -> Result<(), LowerError> {
         for index in 0..shape.len() {
             // target: KIR tensor axes are a u8
             let axis = u8::try_from(index).map_err(|_| impossible("a tensor axis above 255"))?;
-            if !self.params.contains(&Param::extent(name, axis)) {
-                self.params.push(Param::extent(name, axis));
+            if !params.contains(&Param::extent(name, axis)) {
+                params.push(Param::extent(name, axis));
             }
         }
         Ok(())
@@ -913,6 +1139,16 @@ impl<'a> Lowering<'a> {
     /// Project the resources into KIR parameters, in binding order, and sort them
     /// into the parameters the body reads and the buffers it writes.
     fn project(&mut self, plan: &CollectionKernelPlan) -> Result<(), LowerError> {
+        self.projection = self.project_resources(plan)?;
+        Ok(())
+    }
+
+    fn project_resources(&self, plan: &CollectionKernelPlan) -> Result<Projection, LowerError> {
+        let mut params = Vec::new();
+        let mut outs = Vec::new();
+        let mut infos: BTreeMap<MirLocalId, ParamInfo> = BTreeMap::new();
+        let mut fields = HashMap::new();
+        let mut uniforms = BTreeMap::new();
         // An axis reduction's result carries the reduced projection.
         let reduces = matches!(plan, CollectionKernelPlan::AxisReduction(_));
         // WHY: Run-time transposes and whole-tensor tree reductions derive their
@@ -933,6 +1169,15 @@ impl<'a> Lowering<'a> {
                 | MirKernelResourceKind::FaultRecord { .. }
                 | MirKernelResourceKind::TensorAxisExtent { .. } => continue,
                 MirKernelResourceKind::StorageBuffer => {}
+                MirKernelResourceKind::StructParam { .. } if self.class_copy.is_some() => {
+                    let local = resource
+                        .source_local
+                        .ok_or_else(|| internal("a uniform with no parameter"))?;
+                    let (param, record) = super::record_param(kernel.context, resource)?;
+                    params.push(param);
+                    uniforms.insert(local, record);
+                    continue;
+                }
                 other => {
                     return Err(not_yet(format!("the resource kind {}", other.spelling())));
                 }
@@ -942,107 +1187,51 @@ impl<'a> Lowering<'a> {
             }
             let name = param_name(resource.binding);
             let written = resource.access != MirKernelResourceAccess::Read;
-            let param_ty = resource.source_local.and_then(|local| {
-                kernel
-                    .function
-                    .params
-                    .iter()
-                    .find(|param| param.local == local)
-                    .map(|param| param.ty)
-            });
+            let field = resource.source_field();
+            let param_ty = radix_mir::class_param::resource_tensor_type(
+                resource.source_local,
+                field,
+                kernel.function,
+                kernel.context,
+            );
+            if field.is_some() && (self.class_copy.is_none() || param_ty.is_none()) {
+                return Err(not_yet(
+                    "a class tensor field outside a pointwise class copy",
+                ));
+            }
             if resource.element_count == RUNTIME_SHAPED_ELEMENT_COUNT
                 && let Some(local) = resource.source_local
                 && let Ok(rank) =
                     super::extents::tensor_rank(kernel.function, kernel.context, Some(local))
             {
                 for axis in 0..rank {
-                    self.params.push(Param::extent(&name, axis));
+                    params.push(Param::extent(&name, axis));
                 }
             }
             // A resource whose source is a parameter is read (and possibly
             // written) through it; any other written resource is a result.
             if let (Some(local), Some(ty)) = (resource.source_local, param_ty) {
-                let access = if written {
-                    Access::ReadWrite
-                } else {
-                    Access::Read
-                };
-                let info = if let Some(element) = tensor_element(kernel.context, ty) {
-                    if non_native_width(types, element).is_some() {
-                        // A bit-packed element decodes per read (the lane
-                        // body's packed read); the tensor-expression plans
-                        // stay fail-closed until their own wave names them.
-                        return Err(not_yet(
-                            "a bit-packed tensor<uK|iK> element in a tensor-expression kernel",
-                        ));
-                    }
-                    if record_tensor(kernel.context, element)?.is_some() {
-                        return Err(not_yet("a record element in a tensor-expression kernel"));
-                    }
-                    let cell = cell(types, element)?;
-                    let shape = tensor_axes(kernel.context, ty);
-                    self.params.push(Param::buffer(
-                        &name,
-                        ElemType::Value(KirType::Scalar(cell.scalar)),
-                        access,
-                    ));
-                    if resource.element_count == RUNTIME_SHAPED_ELEMENT_COUNT
-                        && let Some(axes) = &shape
-                    {
-                        self.declare_extents(&name, axes)?;
-                    }
-                    ParamInfo::Tensor {
-                        name: name.clone(),
-                        cell,
-                        count: resource.element_count,
-                        shape,
-                    }
-                } else if let Some(shape) = vector_shape(types, ty) {
-                    if written {
-                        return Err(not_yet("a by-value vector parameter that is written"));
-                    }
-                    let cell = cell(types, shape.element)?;
-                    // The lanes pack tightly into the parameter's own slot.
-                    self.params.push(Param::buffer(
-                        &name,
-                        ElemType::Value(KirType::Scalar(cell.scalar)),
-                        Access::Read,
-                    ));
-                    ParamInfo::Vector {
-                        name: name.clone(),
-                        cell,
-                        width: shape.width,
-                    }
-                } else {
-                    if written {
-                        return Err(not_yet("a by-value scalar parameter that is written"));
-                    }
-                    let cell = cell(types, ty)?;
-                    self.params.push(Param::Scalar {
-                        name: name.clone(),
-                        ty: KirType::Scalar(cell.scalar),
-                    });
-                    ParamInfo::Scalar {
-                        name: name.clone(),
-                        carrier: carrier(types, ty)?,
-                        cell,
-                    }
-                };
+                let info = self.project_parameter(resource, ty, &name, written, &mut params)?;
                 if written
                     && let ParamInfo::Tensor {
                         cell, count, shape, ..
                     } = &info
                 {
-                    self.outs.push(Out {
+                    outs.push(Out {
                         name: name.clone(),
                         cell: *cell,
                         count: *count,
-                        local: Some(local),
+                        // A field store uses its own binding, not the slot of its parent class.
+                        local: field.is_none().then_some(local),
                         parameter: true,
                         shape: shape.clone(),
                     });
                 }
-                self.infos.insert(local, info);
+                if let Some(field) = field {
+                    fields.insert((local, field), info);
+                } else {
+                    infos.insert(local, info);
+                }
             } else if written {
                 if resource.element_count == RUNTIME_SHAPED_ELEMENT_COUNT
                     && !runtime_non_param_result
@@ -1063,7 +1252,7 @@ impl<'a> Lowering<'a> {
                     return Err(not_yet("a record result of a tensor-expression kernel"));
                 }
                 let cell = cell(types, resource.element_ty)?;
-                self.params.push(Param::buffer(
+                params.push(Param::buffer(
                     &name,
                     ElemType::Value(KirType::Scalar(cell.scalar)),
                     Access::Write,
@@ -1072,7 +1261,7 @@ impl<'a> Lowering<'a> {
                     .source_local
                     .and_then(|local| local_type(kernel.function, local))
                     .and_then(|ty| tensor_axes(kernel.context, ty));
-                self.outs.push(Out {
+                outs.push(Out {
                     name,
                     cell,
                     count: resource.element_count,
@@ -1084,18 +1273,104 @@ impl<'a> Lowering<'a> {
                 return Err(internal("a read resource with no source parameter"));
             }
         }
-        if self.outs.is_empty() {
+        if outs.is_empty() {
             return Err(internal("a tensor expression with no result"));
         }
-        Ok(())
+        Ok(Projection {
+            params,
+            outs,
+            infos,
+            fields,
+            uniforms,
+        })
+    }
+
+    /// Project one source parameter without committing the enclosing projection.
+    fn project_parameter(
+        &self,
+        resource: &radix_mir::MirKernelResource,
+        ty: MirType,
+        name: &str,
+        written: bool,
+        params: &mut Vec<Param>,
+    ) -> Result<ParamInfo, LowerError> {
+        let kernel = self.kernel;
+        let types = kernel.context.types.as_table();
+        let access = if written {
+            Access::ReadWrite
+        } else {
+            Access::Read
+        };
+        let info = if let Some(element) = tensor_element(kernel.context, ty) {
+            if non_native_width(types, element).is_some() {
+                // A bit-packed element decodes per read (the lane
+                // body's packed read); the tensor-expression plans
+                // stay fail-closed until their own wave names them.
+                return Err(not_yet(
+                    "a bit-packed tensor<uK|iK> element in a tensor-expression kernel",
+                ));
+            }
+            if record_tensor(kernel.context, element)?.is_some() {
+                return Err(not_yet("a record element in a tensor-expression kernel"));
+            }
+            let cell = cell(types, element)?;
+            let shape = tensor_axes(kernel.context, ty);
+            params.push(Param::buffer(
+                name,
+                ElemType::Value(KirType::Scalar(cell.scalar)),
+                access,
+            ));
+            if resource.element_count == RUNTIME_SHAPED_ELEMENT_COUNT
+                && let Some(axes) = &shape
+            {
+                Self::declare_extents(params, name, axes)?;
+            }
+            ParamInfo::Tensor {
+                name: name.to_owned(),
+                cell,
+                count: resource.element_count,
+                shape,
+            }
+        } else if let Some(shape) = vector_shape(types, ty) {
+            if written {
+                return Err(not_yet("a by-value vector parameter that is written"));
+            }
+            let cell = cell(types, shape.element)?;
+            // The lanes pack tightly into the parameter's own slot.
+            params.push(Param::buffer(
+                name,
+                ElemType::Value(KirType::Scalar(cell.scalar)),
+                Access::Read,
+            ));
+            ParamInfo::Vector {
+                name: name.to_owned(),
+                cell,
+                width: shape.width,
+            }
+        } else {
+            if written {
+                return Err(not_yet("a by-value scalar parameter that is written"));
+            }
+            let cell = cell(types, ty)?;
+            params.push(Param::Scalar {
+                name: name.to_owned(),
+                ty: KirType::Scalar(cell.scalar),
+            });
+            ParamInfo::Scalar {
+                name: name.to_owned(),
+                carrier: carrier(types, ty)?,
+                cell,
+            }
+        };
+        Ok(info)
     }
 
     // ---- emission ---------------------------------------------------------------
 
     fn bind(&mut self, value: Expr) -> Expr {
-        let var = VarId(self.next_var);
-        self.next_var += 1;
-        self.stmts.push(Stmt::Let { var, value });
+        let first = self.state.allocate(1);
+        let var = VarId(first);
+        self.state.stmts.push(Stmt::Let { var, value });
         Expr::Var(var)
     }
 
@@ -1115,12 +1390,12 @@ impl<'a> Lowering<'a> {
 
     /// The element count every result shares, and the lane position.
     fn domain_of_results(&mut self) -> Result<(), LowerError> {
-        let count = self.outs[0].count;
-        if self.outs.iter().any(|out| out.count != count) {
+        let count = self.projection.outs[0].count;
+        if self.projection.outs.iter().any(|out| out.count != count) {
             return Err(not_yet("results of different element counts"));
         }
         self.domain = if count == RUNTIME_SHAPED_ELEMENT_COUNT {
-            let out = &self.outs[0];
+            let out = &self.projection.outs[0];
             let Some(axes) = out.shape.clone().filter(|_| out.local.is_some()) else {
                 return Err(not_yet(
                     "a run-time shaped result that is not a tensor parameter",
@@ -1137,7 +1412,10 @@ impl<'a> Lowering<'a> {
         } else {
             ResultDomain::Literal {
                 count,
-                dims: self.outs[0].shape.as_deref().and_then(literal_dims),
+                dims: self.projection.outs[0]
+                    .shape
+                    .as_deref()
+                    .and_then(literal_dims),
             }
         };
         Ok(())
@@ -1156,6 +1434,12 @@ impl<'a> Lowering<'a> {
     // ---- elementwise --------------------------------------------------------------
 
     fn elementwise(&mut self) -> Result<(Vec<Stmt>, Launch, bool), LowerError> {
+        let result = self.elementwise_grouped();
+        self.group.finish();
+        result
+    }
+
+    fn elementwise_grouped(&mut self) -> Result<(Vec<Stmt>, Launch, bool), LowerError> {
         self.domain_of_results()?;
         let single = self.domain.literal_count() == Some(1);
         // A full group of four elements per lane; the last group of a count
@@ -1194,10 +1478,10 @@ impl<'a> Lowering<'a> {
         };
         let mut prologue = Vec::new();
         if single {
-            self.lane = expr::lit_u32(0);
+            self.state.lane = expr::lit_u32(0);
             let returned = self.statements()?;
             self.store_results(&returned)?;
-            let mut body = std::mem::take(&mut self.stmts);
+            let mut body = std::mem::take(&mut self.state.stmts);
             body.extend(prologue);
             return Ok((body, launch, false));
         }
@@ -1247,50 +1531,51 @@ impl<'a> Lowering<'a> {
                 &mut std::collections::HashSet::new(),
             )
         {
-            self.group_base = Some(base.clone());
+            self.group = ElementwiseGroup::wide(base.clone());
         }
-        self.group_reads.clear();
-        self.group_scalar_reads.clear();
         // The position and base were bound first; keep them ahead of the guard.
-        let bound = std::mem::take(&mut self.stmts);
+        let bound = std::mem::take(&mut self.state.stmts);
         // The four copies of the body, each at its own element of the group.
         let mut copies = Vec::new();
         let mut groups = Vec::new();
         for lane in 0..GROUP {
-            self.group_lane = lane as u8;
-            self.slots.clear();
-            self.values.clear();
+            self.group.set_lane(lane as u8);
+            self.state.slots.clear();
+            self.state.values.clear();
             self.shift_coords.clear();
-            self.lane = expr::add(base.clone(), expr::lit_u32(lane));
+            self.state.lane = expr::add(base.clone(), expr::lit_u32(lane));
             let returned = self.statements()?;
             self.store_results(&returned)?;
             let at = expr::add(base.clone(), expr::lit_u32(lane));
             // A whole literal group needs no tail guard; any other group may
             // hold fewer than four elements in the result.
             if wide {
-                groups.push(std::mem::take(&mut self.stmts));
+                groups.push(std::mem::take(&mut self.state.stmts));
             } else {
                 copies.push(Stmt::If {
                     cond: expr::lt(at, past.clone()),
-                    then_block: std::mem::take(&mut self.stmts),
+                    then_block: std::mem::take(&mut self.state.stmts),
                     else_block: Vec::new(),
                 });
             }
         }
         // With multiple outputs a later scalar computation or store can trap;
         // moving this output's later writes ahead of it would change effects.
-        if wide && self.group_base.is_some() && self.outs.len() == 1 {
-            for out in &self.outs {
-                if !self.group_scalar_reads.contains(&out.name)
-                    && !self.group_reads.contains_key(&out.name)
-                {
-                    coalesce_copy_stores(&mut groups, &out.name, &base, &self.group_reads);
+        if wide
+            && self.projection.outs.len() == 1
+            && let ElementwiseGroup::Wide {
+                reads,
+                scalar_reads,
+                ..
+            } = &self.group
+        {
+            for out in &self.projection.outs {
+                if !scalar_reads.contains(&out.name) && !reads.contains_key(&out.name) {
+                    coalesce_copy_stores(&mut groups, &out.name, &base, reads);
                 }
             }
         }
         copies.extend(groups.into_iter().flatten());
-        self.group_base = None;
-        self.group_reads.clear();
         let mut body = bound;
         body.extend(prologue);
         body.extend(copies);
@@ -1298,6 +1583,22 @@ impl<'a> Lowering<'a> {
     }
 
     /// Interpret the block's statements; the items its terminator returns.
+    /// Read the block's statements under `window`, restoring the enclosing
+    /// window afterwards.
+    ///
+    /// The restore happens whatever `body` returns, so a refused statement
+    /// cannot leave a later stage reading another stage's span.
+    fn in_read_window<T>(
+        &mut self,
+        window: ReadWindow<MirOperand>,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.state.window.enter(window);
+        let out = body(self);
+        self.state.window.exit();
+        out
+    }
+
     fn statements(&mut self) -> Result<Vec<Item>, LowerError> {
         let function = self.kernel.function;
         let [block] = function.blocks.as_slice() else {
@@ -1306,16 +1607,12 @@ impl<'a> Lowering<'a> {
         let live = self.live(block);
         for (index, (statement, live)) in block.statements.iter().zip(live).enumerate() {
             // An axis reduction's first phase ends at the reduction.
-            if self.stop_at == Some(index) {
-                return Ok(Vec::new());
-            }
-            if self.skip_at == Some(index) {
-                continue;
-            }
-            // A tail stage reads only the statements another stage has not:
-            // the prefix ran as the prologue and the fold.
-            if self.start_at.is_some_and(|start| index < start) {
-                continue;
+            match self.state.window.top().at(index) {
+                ReadStep::Stop => return Ok(Vec::new()),
+                // A statement another stage already lowered, and one before a
+                // tail stage's own: neither is this stage's to read.
+                ReadStep::Skip | ReadStep::Before => continue,
+                ReadStep::Read => {}
             }
             // A statement nothing reads computes nothing a result needs.
             if !live {
@@ -1325,10 +1622,17 @@ impl<'a> Lowering<'a> {
                 MirStatementKind::Assign { place, value } => {
                     let hint = self.value_carrier(value.ty);
                     let item = self.value(value, hint)?;
-                    self.values.insert(value.id, item.clone());
+                    self.state.values.insert(value.id, item.clone());
                     self.write(place, item)?;
                 }
                 MirStatementKind::RuntimeCall { destination, call } => {
+                    if destination.is_none()
+                        && let Some((key, source)) = projected_copy_operands(call)
+                        && Some(key) == self.class_copy
+                    {
+                        self.store_class_copy(key, source)?;
+                        continue;
+                    }
                     let Some(place) = destination else {
                         return Err(internal("a tensor operation with no destination"));
                     };
@@ -1392,54 +1696,40 @@ impl<'a> Lowering<'a> {
 
     /// Which statements of `block` a result (or a later live statement) reads.
     fn live(&self, block: &radix_mir::MirBlock) -> Vec<bool> {
-        let mut keys: std::collections::HashSet<Key> = std::collections::HashSet::new();
-        let mut values: std::collections::HashSet<MirValueId> = std::collections::HashSet::new();
-        let read = |operand: &MirOperand,
-                    keys: &mut std::collections::HashSet<Key>,
-                    values: &mut std::collections::HashSet<MirValueId>| {
-            match operand {
-                MirOperand::Place(place) => {
-                    keys.insert(key_of(&place.base));
-                    for projection in &place.projections {
-                        if let MirProjection::Index(inner) | MirProjection::ProvenIndex(inner) =
-                            projection
-                            && let MirOperand::Place(inner) = inner
-                        {
-                            keys.insert(key_of(&inner.base));
-                        }
-                    }
-                }
-                MirOperand::Temp(temp) => {
-                    keys.insert(Key::Temp(temp.0));
-                }
-                MirOperand::Value(id) => {
-                    values.insert(*id);
-                }
-                MirOperand::Constant(_) => {}
-            }
-        };
-        if let Some(root) = &self.roots {
-            read(root, &mut keys, &mut values);
-        } else {
-            for out in &self.outs {
+        let mut live_projection = LiveProjection::new();
+        if !read_window_root(&self.state.window, &mut live_projection) {
+            for out in &self.projection.outs {
                 if let Some(local) = out.local {
-                    keys.insert(Key::Local(local.0));
+                    live_projection.read_key(Key::Local(local.0));
                 }
             }
             if let MirTerminatorKind::Return(Some(operand)) = &block.terminator.kind {
-                read(operand, &mut keys, &mut values);
+                read_live_operand(operand, &mut live_projection);
             }
         }
         let mut live = vec![false; block.statements.len()];
         for (index, statement) in block.statements.iter().enumerate().rev() {
+            if let MirStatementKind::RuntimeCall {
+                destination: None,
+                call,
+            } = &statement.kind
+                && let Some((key, source)) = projected_copy_operands(call)
+                && Some(key) == self.class_copy
+            {
+                live[index] = true;
+                read_live_operand(source, &mut live_projection);
+                continue;
+            }
             let (destination, own_value) = match &statement.kind {
                 MirStatementKind::Assign { place, value } => (Some(place), Some(value.id)),
                 MirStatementKind::RuntimeCall { destination, .. } => (destination.as_ref(), None),
                 MirStatementKind::Construct { destination, .. } => (Some(destination), None),
                 MirStatementKind::Call { .. } => (None, None),
             };
-            let used = destination.is_none_or(|place| keys.contains(&key_of(&place.base)))
-                || own_value.is_some_and(|id| values.contains(&id));
+            let used = live_projection.used(
+                destination.map(|place| key_of(&place.base)).as_ref(),
+                own_value.as_ref(),
+            );
             if !used {
                 continue;
             }
@@ -1447,11 +1737,11 @@ impl<'a> Lowering<'a> {
             match &statement.kind {
                 MirStatementKind::Assign { value, .. } => match &value.kind {
                     MirValueKind::Operand(operand) | MirValueKind::Unary { operand, .. } => {
-                        read(operand, &mut keys, &mut values);
+                        read_live_operand(operand, &mut live_projection);
                     }
                     MirValueKind::Binary { lhs, rhs, .. } => {
-                        read(lhs, &mut keys, &mut values);
-                        read(rhs, &mut keys, &mut values);
+                        read_live_operand(lhs, &mut live_projection);
+                        read_live_operand(rhs, &mut live_projection);
                     }
                     _ => {}
                 },
@@ -1468,7 +1758,7 @@ impl<'a> Lowering<'a> {
                     // that folded it, not recomputed from its operand.
                     if !is_shift_view && !self.reads_reduced(call) {
                         for operand in &call.args {
-                            read(operand, &mut keys, &mut values);
+                            read_live_operand(operand, &mut live_projection);
                         }
                     }
                 }
@@ -1477,7 +1767,7 @@ impl<'a> Lowering<'a> {
                         for field in fields {
                             let (radix_mir::MirAggregateItem::Operand(operand)
                             | radix_mir::MirAggregateItem::Spread(operand)) = field;
-                            read(operand, &mut keys, &mut values);
+                            read_live_operand(operand, &mut live_projection);
                         }
                     }
                 }
@@ -1491,10 +1781,10 @@ impl<'a> Lowering<'a> {
     /// value; the rest take the returned items in order.
     fn store_results(&mut self, returned: &[Item]) -> Result<(), LowerError> {
         let mut returned = returned.iter();
-        let count = self.outs.len();
+        let count = self.projection.outs.len();
         for index in 0..count {
             let (name, cell, local, cells) = {
-                let out = &self.outs[index];
+                let out = &self.projection.outs[index];
                 (out.name.clone(), out.cell, out.local, out.count)
             };
             // The reduction's own result was stored by the stage that folded it.
@@ -1506,8 +1796,8 @@ impl<'a> Lowering<'a> {
                 continue;
             }
             let item = match local {
-                Some(local) if self.slots.contains_key(&Key::Local(local.0)) => {
-                    self.slots[&Key::Local(local.0)].clone()
+                Some(local) if self.state.slots.contains_key(&Key::Local(local.0)) => {
+                    self.state.slots[&Key::Local(local.0)].clone()
                 }
                 Some(_) | None => returned
                     .next()
@@ -1532,15 +1822,45 @@ impl<'a> Lowering<'a> {
                 policy: cell.policy,
             };
             if let Some(cond) = self.axis_store_guard(cells)? {
-                self.stmts.push(Stmt::If {
+                self.state.stmts.push(Stmt::If {
                     cond,
                     then_block: vec![store],
                     else_block: Vec::new(),
                 });
             } else {
-                self.stmts.push(store);
+                self.state.stmts.push(store);
             }
         }
+        Ok(())
+    }
+
+    /// Store the computed cell into the already-bound field buffer. Do not set the
+    /// parent local or pass the source as a replacement result buffer.
+    fn store_class_copy(
+        &mut self,
+        key: (MirLocalId, Symbol),
+        source: &MirOperand,
+    ) -> Result<(), LowerError> {
+        let Some(ParamInfo::Tensor { name, cell, .. }) = self.projection.fields.get(&key).cloned()
+        else {
+            return Err(internal("a class copy with no tensor field binding"));
+        };
+        if !self.projection.outs.iter().any(|out| out.name == name) {
+            return Err(internal("a class copy with no writable binding"));
+        }
+        let Item::One(value) = self.item(source, Some(cell.carrier))? else {
+            return Err(not_yet("a class copy of a non-scalar tensor cell"));
+        };
+        self.state.stmts.push(Stmt::Store {
+            target: Place::Buffer {
+                param: name.clone(),
+                index: Box::new(self.state.lane.clone()),
+            },
+            value: self.fit(value, cell)?,
+            width: AccessWidth::W1,
+            policy: cell.policy,
+        });
+        self.explicit.insert(name);
         Ok(())
     }
 
@@ -1563,7 +1883,7 @@ impl<'a> Lowering<'a> {
         if !place.projections.is_empty() {
             return Err(not_yet("a store through a place projection"));
         }
-        self.slots.insert(key_of(&place.base), item);
+        self.state.slots.insert(key_of(&place.base), item);
         Ok(())
     }
 
@@ -1582,7 +1902,7 @@ impl<'a> Lowering<'a> {
         };
         let Some(ParamInfo::Tensor {
             name, cell, count, ..
-        }) = self.infos.get(&local).cloned()
+        }) = self.projection.infos.get(&local).cloned()
         else {
             return Err(not_yet("an element store into something but a tensor"));
         };
@@ -1595,7 +1915,7 @@ impl<'a> Lowering<'a> {
             return Err(not_yet("an element store of a vector or a tuple"));
         };
         let value = self.fit(v, cell)?;
-        self.stmts.push(Stmt::Store {
+        self.state.stmts.push(Stmt::Store {
             target: Place::Buffer {
                 param: name.clone(),
                 index: Box::new(expr::lit_u32(0)),
@@ -1666,6 +1986,7 @@ impl<'a> Lowering<'a> {
             }
             MirOperand::Temp(temp) => self.slot(Key::Temp(temp.0)),
             MirOperand::Value(id) => self
+                .state
                 .values
                 .get(id)
                 .cloned()
@@ -1675,7 +1996,8 @@ impl<'a> Lowering<'a> {
     }
 
     fn slot(&self, key: Key) -> Result<Item, LowerError> {
-        self.slots
+        self.state
+            .slots
             .get(&key)
             .cloned()
             .ok_or_else(|| internal("a slot read before it is written"))
@@ -1683,7 +2005,7 @@ impl<'a> Lowering<'a> {
 
     fn place(&mut self, place: &MirPlace) -> Result<Item, LowerError> {
         let key = key_of(&place.base);
-        let base = match (&place.base, self.slots.get(&key)) {
+        let base = match (&place.base, self.state.slots.get(&key)) {
             (_, Some(item)) => Some(item.clone()),
             (MirPlaceBase::Local(local), None) => {
                 return self.param(*local, &place.projections);
@@ -1709,12 +2031,34 @@ impl<'a> Lowering<'a> {
         local: MirLocalId,
         projections: &[MirProjection],
     ) -> Result<Item, LowerError> {
-        let info = self
-            .infos
-            .get(&local)
-            .cloned()
-            .ok_or_else(|| internal("a local read before it is written"))?;
-        match (info, projections) {
+        let (info, projections) = if self.class_copy.is_some()
+            && let [MirProjection::Field(field)] = projections
+        {
+            if let Some(info) = self.projection.fields.get(&(local, *field)) {
+                (info, &[][..])
+            } else if let Some(record) = self.projection.uniforms.get(&local)
+                && let Some(leaf) = record.fields.iter().find(|leaf| leaf.path == [*field])
+                && let RecordFieldKind::Scalar { carrier, scalar } = leaf.kind
+            {
+                return Ok(Item::One(V {
+                    expr: widen(expr::field_of(&record.name, &leaf.field), scalar, carrier),
+                    carrier,
+                }));
+            } else {
+                return Err(not_yet(
+                    "a class-field read without a scalar or tensor binding",
+                ));
+            }
+        } else {
+            (
+                self.projection
+                    .infos
+                    .get(&local)
+                    .ok_or_else(|| internal("a local read before it is written"))?,
+                projections,
+            )
+        };
+        match (info.clone(), projections) {
             (
                 ParamInfo::Scalar {
                     name,
@@ -1753,12 +2097,14 @@ impl<'a> Lowering<'a> {
             ) => {
                 let index = self.read_index(&name, count, shape.as_deref())?;
                 if self.domain.literal_count() == Some(count)
-                    && !self.outs.iter().any(|out| out.name == name)
+                    && !self.projection.outs.iter().any(|out| out.name == name)
                     && matches!(cell.scalar, ScalarType::F32 | ScalarType::I32)
-                    && let Some(base) = self.group_base.clone()
+                    && let ElementwiseGroup::Wide { base, lane, .. } = &self.group
+                    && let (base, lane) = (base.clone(), *lane)
                 {
-                    let vector = if let Some(vector) = self.group_reads.get(&name) {
-                        vector.clone()
+                    let cached = self.group.cached(&name).cloned();
+                    let vector = if let Some(vector) = cached {
+                        vector
                     } else {
                         let vector = self.bind(expr::load_wide(
                             Place::Buffer {
@@ -1768,15 +2114,11 @@ impl<'a> Lowering<'a> {
                             AccessWidth::W4,
                             AlignFact::Bytes(16),
                         ));
-                        self.group_reads.insert(name.clone(), vector.clone());
+                        self.group.remember_wide(name.clone(), vector.clone());
                         vector
                     };
                     let value = V {
-                        expr: widen(
-                            expr::extract(vector, self.group_lane),
-                            cell.scalar,
-                            cell.carrier,
-                        ),
+                        expr: widen(expr::extract(vector, lane), cell.scalar, cell.carrier),
                         carrier: cell.carrier,
                     };
                     return Ok(Item::One(self.bind_v(value)));
@@ -1827,7 +2169,7 @@ impl<'a> Lowering<'a> {
         if count == RUNTIME_SHAPED_ELEMENT_COUNT {
             return match &self.domain {
                 ResultDomain::Runtime { axes, .. } if shape == Some(axes.as_slice()) => {
-                    Ok(self.lane.clone())
+                    Ok(self.state.lane.clone())
                 }
                 ResultDomain::Runtime { axes, .. } => {
                     let Some(shape) = shape else {
@@ -1858,7 +2200,7 @@ impl<'a> Lowering<'a> {
                             "a run-time broadcast that is not a trailing suffix",
                         ));
                     };
-                    Ok(expr::rem(self.lane.clone(), divisor))
+                    Ok(expr::rem(self.state.lane.clone(), divisor))
                 }
                 _ => Err(not_yet(
                     "a run-time broadcast that is not a trailing suffix",
@@ -1875,7 +2217,7 @@ impl<'a> Lowering<'a> {
             ));
         };
         if count == *domain {
-            return Ok(self.lane.clone());
+            return Ok(self.state.lane.clone());
         }
         if count > *domain || !domain.is_multiple_of(count) {
             return Err(internal(format!(
@@ -1895,17 +2237,18 @@ impl<'a> Lowering<'a> {
                 "an operand of {count} elements that is both a row and a block of a result of {domain}"
             ))),
             (true, false) => Ok(expr::div(
-                self.lane.clone(),
+                self.state.lane.clone(),
                 expr::lit_u32(narrow(*domain / count)?),
             )),
-            (false, _) => Ok(expr::rem(self.lane.clone(), expr::lit_u32(narrow(count)?))),
+            (false, _) => Ok(expr::rem(
+                self.state.lane.clone(),
+                expr::lit_u32(narrow(count)?),
+            )),
         }
     }
 
     fn load(&mut self, name: &str, cell: Cell, index: Expr) -> V {
-        if self.group_base.is_some() {
-            self.group_scalar_reads.insert(name.to_owned());
-        }
+        self.group.remember_scalar(name.to_owned());
         // This access has only element alignment; the group proof is not in
         // scope for projected, shifted, broadcast or otherwise scalar reads.
         let load = expr::load(Place::Buffer {
@@ -1938,7 +2281,7 @@ impl<'a> Lowering<'a> {
             cell,
             count,
             shape,
-        }) = self.infos.get(&view.base).cloned()
+        }) = self.projection.infos.get(&view.base).cloned()
         else {
             return Err(internal(
                 "a shift view whose base is not a tensor parameter",
@@ -2848,9 +3191,7 @@ impl<'a> Lowering<'a> {
             return self.transpose_runtime(input, output, batched);
         }
         let batch = batched.unwrap_or(1);
-        let total = batch
-            .checked_mul(m)
-            .and_then(|rows| rows.checked_mul(n))
+        let total = transpose_elements(m, n, batch)
             // target: element counts are 64-bit
             .ok_or_else(|| impossible("a transpose of more than 2^64 elements"))?;
         if input.count != total || output.count != total {
@@ -2949,7 +3290,7 @@ impl<'a> Lowering<'a> {
                 .map_err(|_| impossible("a transpose extent above 2^32"))
         };
         let position = self.bind(Self::lane_position());
-        let mut body = vec![self.stmts.remove(0)];
+        let mut body = vec![self.state.stmts.remove(0)];
         body.push(Stmt::If {
             cond: expr::ge(position.clone(), word(total)?),
             then_block: vec![Stmt::Return],
@@ -2968,7 +3309,7 @@ impl<'a> Lowering<'a> {
         let source = expr::index(source);
         let load = self.load(&input.name, input.cell, source);
         let stored = self.fit(load, output.cell)?;
-        self.stmts.push(Stmt::Store {
+        self.state.stmts.push(Stmt::Store {
             target: Place::Buffer {
                 param: output.name.clone(),
                 index: Box::new(position),
@@ -2977,7 +3318,7 @@ impl<'a> Lowering<'a> {
             width: AccessWidth::W1,
             policy: output.cell.policy,
         });
-        body.append(&mut self.stmts);
+        body.append(&mut self.state.stmts);
         let launch = Launch::linear(
             Size::lit(LANE_WORKGROUP),
             Size::lit(total.div_ceil(LANE_WORKGROUP)),
@@ -3028,6 +3369,15 @@ impl<'a> Lowering<'a> {
         n: u64,
         batched: Option<u64>,
     ) -> Result<(Vec<Stmt>, Launch, bool), LowerError> {
+        transaction(self, |next| next.transpose_tail_inner(m, n, batched))
+    }
+
+    fn transpose_tail_inner(
+        &mut self,
+        m: u64,
+        n: u64,
+        batched: Option<u64>,
+    ) -> Result<(Vec<Stmt>, Launch, bool), LowerError> {
         let [block] = self.kernel.function.blocks.as_slice() else {
             return Err(not_yet("a kernel of more than one block"));
         };
@@ -3044,7 +3394,7 @@ impl<'a> Lowering<'a> {
         };
         let Some(ParamInfo::Tensor {
             name, cell, count, ..
-        }) = self.infos.get(local).cloned()
+        }) = self.projection.infos.get(local).cloned()
         else {
             return Err(not_yet(
                 "a transpose over something that is not a tensor parameter",
@@ -3056,13 +3406,11 @@ impl<'a> Lowering<'a> {
         if !destination.projections.is_empty() {
             return Err(not_yet("a transpose written through a projection"));
         }
-        let [output] = self.outs.as_slice() else {
+        let [output] = self.projection.outs.as_slice() else {
             return Err(not_yet("a transpose tail with more than one result"));
         };
         let batch = batched.unwrap_or(1);
-        let total = batch
-            .checked_mul(m)
-            .and_then(|rows| rows.checked_mul(n))
+        let total = transpose_elements(m, n, batch)
             .ok_or_else(|| impossible("a transpose of more than 2^64 elements"))?;
         if count != total || output.count != total {
             return Err(internal("a transpose whose buffers disagree with its plan"));
@@ -3094,31 +3442,36 @@ impl<'a> Lowering<'a> {
                 .map(expr::lit_u32)
                 .map_err(|_| impossible("a transpose extent above 2^32"))
         };
+        // Validate every scalar dimension before allocating bindings or emitting code.
+        let total_word = word(total)?;
+        let per_head = word(
+            m.checked_mul(n)
+                .ok_or_else(|| impossible("a transpose of more than 2^64 elements"))?,
+        )?;
+        let m_word = word(m)?;
+        let n_word = word(n)?;
         let position = self.bind(Self::lane_position());
-        let position_stmt = self.stmts.remove(0);
+        let position_stmt = self.state.stmts.remove(0);
         let guard = Stmt::If {
-            cond: expr::ge(position.clone(), word(total)?),
+            cond: expr::ge(position.clone(), total_word),
             then_block: vec![Stmt::Return],
             else_block: Vec::new(),
         };
-        let per_head = word(m * n)?;
         let head = self.bind(expr::div(position.clone(), per_head.clone()));
         let inside = self.bind(expr::rem(position.clone(), per_head.clone()));
-        let row = self.bind(expr::div(inside.clone(), word(m)?));
-        let col = self.bind(expr::rem(inside, word(m)?));
+        let row = self.bind(expr::div(inside.clone(), m_word.clone()));
+        let col = self.bind(expr::rem(inside, m_word));
         let source_index = expr::index(expr::add(
-            expr::add(expr::mul(head, per_head), expr::mul(col, word(n)?)),
+            expr::add(expr::mul(head, per_head), expr::mul(col, n_word)),
             row,
         ));
         let value = self.load(&name, cell, source_index);
-        self.slots
-            .insert(key_of(&destination.base), Item::One(value));
-        self.skip_at = Some(0);
-        self.lane = position;
+        self.state
+            .transpose_tail(key_of(&destination.base), Item::One(value), position);
         let returned = self.statements()?;
         self.store_results(&returned)?;
         let mut body = vec![position_stmt, guard];
-        body.append(&mut self.stmts);
+        body.append(&mut self.state.stmts);
         let launch = Launch::linear(
             Size::lit(LANE_WORKGROUP),
             Size::lit(total.div_ceil(LANE_WORKGROUP)),
@@ -3201,7 +3554,7 @@ impl<'a> Lowering<'a> {
             }
         }
         let total = expr::mul(per_head.clone(), batch);
-        let mut body = vec![self.stmts.remove(0), self.stmts.remove(0)];
+        let mut body = vec![self.state.stmts.remove(0), self.state.stmts.remove(0)];
         body.push(Stmt::If {
             cond: expr::ge(position.clone(), total),
             then_block: vec![Stmt::Return],
@@ -3220,7 +3573,7 @@ impl<'a> Lowering<'a> {
         ));
         let load = self.load(&input.name, input.cell, source);
         let stored = self.fit(load, output.cell)?;
-        self.stmts.push(Stmt::Store {
+        self.state.stmts.push(Stmt::Store {
             target: Place::Buffer {
                 param: output.name,
                 index: Box::new(position),
@@ -3229,7 +3582,7 @@ impl<'a> Lowering<'a> {
             width: AccessWidth::W1,
             policy: output.cell.policy,
         });
-        body.append(&mut self.stmts);
+        body.append(&mut self.state.stmts);
         let launch = Launch::linear(
             Size::lit(LANE_WORKGROUP),
             total_size.div_ceil(Size::lit(LANE_WORKGROUP)),
@@ -3250,7 +3603,7 @@ impl<'a> Lowering<'a> {
         grid: [Size; 3],
     ) -> Result<(Vec<Stmt>, Launch, bool), LowerError> {
         let tile = self.transpose_tile_lane(rows, cols, input.cell.scalar);
-        let mut body = std::mem::take(&mut self.stmts);
+        let mut body = std::mem::take(&mut self.state.stmts);
         for step in 0..4 {
             let (cond, source, shared) = tile.load(step);
             body.push(Stmt::If {
@@ -3265,6 +3618,7 @@ impl<'a> Lowering<'a> {
             });
         }
         body.push(Stmt::Barrier);
+        self.state.window.set_base(ReadWindow::Skip { skip: 0 });
         for step in 0..4 {
             let (cond, dest, shared) = tile.write(step);
             body.push(Stmt::If {
@@ -3297,7 +3651,7 @@ impl<'a> Lowering<'a> {
         grid: [Size; 3],
     ) -> Result<(Vec<Stmt>, Launch, bool), LowerError> {
         let tile = self.transpose_tile_lane(rows, cols, cell.scalar);
-        let mut body = std::mem::take(&mut self.stmts);
+        let mut body = std::mem::take(&mut self.state.stmts);
         for step in 0..4 {
             let (cond, index, shared) = tile.load(step);
             body.push(Stmt::If {
@@ -3312,12 +3666,11 @@ impl<'a> Lowering<'a> {
             });
         }
         body.push(Stmt::Barrier);
-        self.skip_at = Some(0);
+        self.state.window.set_base(ReadWindow::Skip { skip: 0 });
         for step in 0..4 {
             let (cond, index, shared) = tile.write(step);
-            let start = self.stmts.len();
+            let start = self.state.stmts.len();
             let position = self.bind(index);
-            self.lane = position;
             let value = V {
                 expr: widen(
                     expr::load(expr::shared_at(TRANSPOSE_TILE, shared)),
@@ -3327,10 +3680,11 @@ impl<'a> Lowering<'a> {
                 carrier: cell.carrier,
             };
             let value = self.bind_v(value);
-            self.slots.insert(destination, Item::One(value));
+            self.state
+                .transpose_tail(destination, Item::One(value), position);
             let returned = self.statements()?;
             self.store_results(&returned)?;
-            let step_body = self.stmts.split_off(start);
+            let step_body = self.state.stmts.split_off(start);
             debug_assert!(!step_body.is_empty(), "a transpose tail stores a result");
             body.push(Stmt::If {
                 cond,
@@ -3380,6 +3734,19 @@ impl<'a> Lowering<'a> {
         }
     }
 
+    fn parameter_origins(&self) -> BTreeMap<Key, SlotOrigin> {
+        self.projection
+            .infos
+            .iter()
+            .filter_map(|(local, info)| {
+                matches!(info, ParamInfo::Tensor { .. }).then_some((
+                    Key::Local(local.0),
+                    SlotOrigin::Parameter(Key::Local(local.0)),
+                ))
+            })
+            .collect()
+    }
+
     /// The input tensor and result of a body whose operation reads one unchanged tensor
     /// parameter and whose result provenance reaches the ABI output and actual return.
     fn single_operation(&self, op: MirCollectionOp) -> Result<(InBuf, OutBuf), LowerError> {
@@ -3391,20 +3758,21 @@ impl<'a> Lowering<'a> {
         op: MirCollectionOp,
         permutation: Option<&[u8]>,
     ) -> Result<(InBuf, OutBuf), LowerError> {
+        let (input, origins) = self.scan_single_operation(op, permutation)?;
+        let output = self.operation_output(&origins, permutation.is_some())?;
+        Ok((input, output))
+    }
+
+    fn scan_single_operation(
+        &self,
+        op: MirCollectionOp,
+        permutation: Option<&[u8]>,
+    ) -> Result<(InBuf, BTreeMap<Key, SlotOrigin>), LowerError> {
         let function = self.kernel.function;
         let [block] = function.blocks.as_slice() else {
             return Err(not_yet("a kernel of more than one block"));
         };
-        let mut origins: HashMap<Key, SlotOrigin> = self
-            .infos
-            .iter()
-            .filter_map(|(local, info)| {
-                matches!(info, ParamInfo::Tensor { .. }).then_some((
-                    Key::Local(local.0),
-                    SlotOrigin::Parameter(Key::Local(local.0)),
-                ))
-            })
-            .collect();
+        let mut origins = self.parameter_origins();
         let mut operation: Option<(String, Cell, u64)> = None;
         let mut composed: Option<Vec<u8>> = None;
         let mut last_result: Option<Key> = None;
@@ -3414,26 +3782,13 @@ impl<'a> Lowering<'a> {
                     if !place.projections.is_empty() {
                         return Err(not_yet("a projected write in a single-operation body"));
                     }
-                    let source = match &value.kind {
-                        MirValueKind::Operand(MirOperand::Temp(temp)) => Some(Key::Temp(temp.0)),
-                        MirValueKind::Operand(MirOperand::Place(from)) => {
-                            if !from.projections.is_empty() {
-                                return Err(not_yet("a projected copy in a single-operation body"));
-                            }
-                            Some(key_of(&from.base))
-                        }
-                        _ => None,
-                    };
+                    let source = copy_source(value)?;
                     let destination = key_of(&place.base);
                     if let Some(source) = source {
                         if permutation.is_some() && Some(source) == last_result {
                             last_result = Some(destination);
                         }
-                        if let Some(origin) = origins.get(&source).copied() {
-                            origins.insert(destination, origin);
-                        } else {
-                            origins.remove(&destination);
-                        }
+                        copy_origin(&mut origins, &source, destination);
                     } else {
                         return Err(not_yet("a non-copy statement in a single-operation body"));
                     }
@@ -3493,7 +3848,7 @@ impl<'a> Lowering<'a> {
                         else {
                             let form = match source_key {
                                 Key::Local(local)
-                                    if self.infos.contains_key(&MirLocalId(local)) =>
+                                    if self.projection.infos.contains_key(&MirLocalId(local)) =>
                                 {
                                     "an operation over an overwritten tensor parameter"
                                 }
@@ -3521,7 +3876,7 @@ impl<'a> Lowering<'a> {
                     }
                     let Some(ParamInfo::Tensor {
                         name, cell, count, ..
-                    }) = self.infos.get(&input_local).cloned()
+                    }) = self.projection.infos.get(&input_local).cloned()
                     else {
                         return Err(not_yet(
                             "an operation over a value that is not a tensor parameter",
@@ -3591,15 +3946,14 @@ impl<'a> Lowering<'a> {
         if permutation.is_some() && composed.as_deref() != permutation {
             return Err(internal("a permutation chain that disagrees with its plan"));
         }
-        let out = self.operation_output(&origins, permutation.is_some())?;
-        Ok((InBuf { name, cell, count }, out))
+        Ok((InBuf { name, cell, count }, origins))
     }
 
     /// The result buffer of a body whose operation result `origins` marks,
     /// checking that the ABI output and the return hold it.
     fn operation_output(
         &self,
-        origins: &HashMap<Key, SlotOrigin>,
+        origins: &BTreeMap<Key, SlotOrigin>,
         allow_return_alias: bool,
     ) -> Result<OutBuf, LowerError> {
         let function = self.kernel.function;
@@ -3621,7 +3975,7 @@ impl<'a> Lowering<'a> {
             }
             _ => return Err(not_yet("a single-operation body that does not return")),
         };
-        let [out] = self.outs.as_slice() else {
+        let [out] = self.projection.outs.as_slice() else {
             return Err(not_yet("an operation with more than one result"));
         };
         let output_key = out.local.map(|local| Key::Local(local.0));
@@ -3679,21 +4033,291 @@ impl<'a> Lowering<'a> {
         plan: &crate::kernel_plan::ReductionPlan,
         called: MirCollectionOp,
     ) -> Result<(ReductionSource, OutBuf), LowerError> {
+        transaction(self, |next| next.computed_operand_inner(plan, called))
+    }
+
+    fn computed_operand_inner(
+        &mut self,
+        plan: &crate::kernel_plan::ReductionPlan,
+        called: MirCollectionOp,
+    ) -> Result<(ReductionSource, OutBuf), LowerError> {
+        let ReductionScan {
+            origins,
+            tail_from,
+            stop,
+            operand,
+            direct_input,
+        } = self.scan_reduction(called)?;
+        // The fold stores every partial to the scratch the tail reads, so the
+        // tail's ascending chain folds the same cells in the order the host
+        // combine does: its value is the host-combined result. A tail admits
+        // a literal Sum or Mean plan of at most REDUCTION_TAIL_PARTIALS_MAX
+        // partials; the rest refuses by name. The refusals guarding what a
+        // tail may read and store below are unchanged.
+        if tail_from.is_some() && plan.partials != 1 {
+            if plan.partials == RUNTIME_SHAPED_ELEMENT_COUNT {
+                return Err(not_yet("a tree reduction tail over a run-time shaped plan"));
+            }
+            if !matches!(plan.op, ReduceOp::Sum | ReduceOp::Mean) {
+                return Err(not_yet(
+                    "a tree reduction tail over more than one Max or Min partial",
+                ));
+            }
+            if plan.partials > REDUCTION_TAIL_PARTIALS_MAX {
+                return Err(not_yet(format!(
+                    "a tree reduction tail over more than {REDUCTION_TAIL_PARTIALS_MAX} partials"
+                )));
+            }
+        }
+        // An operand that is the selected tensor parameter read where it lies
+        // (a copy forward may have carried it there) needs no stage ahead of
+        // the fold: the fold reads the parameter, as a single operation does.
+        let direct = direct_input;
+        let output = self.operation_output(&origins, false)?;
+        self.build_reduction_tail(plan.partials, tail_from)?;
+        if let Some(input) = direct {
+            return Ok((ReductionSource::Parameter(input), output));
+        }
+        let axes = self.operand_shape(&operand)?;
+        let dims = literal_dims(&axes);
+        let runtime_buffer = if plan.length == RUNTIME_SHAPED_ELEMENT_COUNT {
+            let mut matching: Vec<_> = self
+                .projection
+                .infos
+                .values()
+                .filter_map(|info| match info {
+                    ParamInfo::Tensor {
+                        name,
+                        count,
+                        shape: Some(shape),
+                        ..
+                    } if *count == RUNTIME_SHAPED_ELEMENT_COUNT && *shape == axes => {
+                        Some(name.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            matching.sort();
+            Some(matching.into_iter().next().ok_or_else(|| {
+                not_yet("a run-time reduction operand without a matching parameter shape")
+            })?)
+        } else {
+            None
+        };
+        let length = if let Some(dims) = &dims {
+            dims.iter()
+                .try_fold(1_u64, |total, dim| total.checked_mul(*dim))
+                .ok_or_else(|| impossible("a tensor of more than 2^64 elements"))?
+        } else {
+            RUNTIME_SHAPED_ELEMENT_COUNT
+        };
+        if length != plan.length {
+            return Err(internal(
+                "a reduction whose operand disagrees with its plan",
+            ));
+        }
+        // The prologue stage: one lane per element of the operand, the body up
+        // to the reduction read as that element would.
+        self.state.clear_stage();
+        self.explicit.clear();
+        self.domain = if let Some(buffer) = &runtime_buffer {
+            let rank =
+                u8::try_from(axes.len()).map_err(|_| impossible("a tensor axis above 255"))?;
+            if rank == 0 {
+                return Err(not_yet("a run-time reduction of rank zero"));
+            }
+            ResultDomain::Runtime {
+                buffer: buffer.clone(),
+                rank,
+                axes,
+            }
+        } else {
+            ResultDomain::Literal {
+                count: length,
+                dims,
+            }
+        };
+        let single = length == 1;
+        let mut body = Vec::new();
+        if single {
+            self.state.lane = expr::lit_u32(0);
+        } else {
+            let past = match &self.domain {
+                ResultDomain::Literal { count, .. } => expr::lit_u32(
+                    u32::try_from(*count)
+                        .map_err(|_| impossible("a reduction extent above 2^32"))?,
+                ),
+                ResultDomain::Runtime { buffer, rank, .. } => expr::index(
+                    (0..*rank)
+                        .map(|axis| expr::extent_of(buffer, axis))
+                        .reduce(expr::mul)
+                        .ok_or_else(|| internal("a run-time reduction of rank zero"))?,
+                ),
+            };
+            let position = self.bind(Self::lane_position());
+            body.push(self.state.stmts.remove(0));
+            body.push(Stmt::If {
+                cond: expr::ge(position.clone(), past),
+                then_block: vec![Stmt::Return],
+                else_block: Vec::new(),
+            });
+            self.state.lane = position;
+        }
+        self.in_read_window(
+            ReadWindow::StopBefore {
+                at: stop,
+                roots: operand.clone(),
+            },
+            |this| this.statements(),
+        )?;
+        let Item::One(value) = self.item(&operand, None)? else {
+            return Err(not_yet("a reduction over something that is not a tensor"));
+        };
+        if value.carrier != Carrier::F32 {
+            return Err(not_yet("a reduction over elements that are not f32"));
+        }
+        if !self.explicit.is_empty() {
+            return Err(not_yet("a reduction whose body also stores a result"));
+        }
+        body.append(&mut self.state.stmts);
+        // Keep the exact grid position visible to KIR's disjoint-store proof;
+        // the guarded u32 lane denotes the same index on every active lane.
+        body.push(Stmt::Store {
+            target: expr::scratch_at(
+                REDUCTION_OPERAND,
+                expr::add(
+                    expr::mul(expr::group_x(), expr::group_size_x()),
+                    expr::thread_x(),
+                ),
+            ),
+            value: value.expr,
+            width: AccessWidth::W1,
+            policy: StorePolicy::Plain,
+        });
+        let size = match &self.domain {
+            ResultDomain::Literal { count, .. } => Size::lit(*count),
+            ResultDomain::Runtime { buffer, rank, .. } => (0..*rank)
+                .map(|axis| Size::extent(buffer, axis))
+                .reduce(Size::times)
+                .ok_or_else(|| internal("a run-time reduction of rank zero"))?,
+        };
+        let launch = if single {
+            Launch::linear(Size::lit(1), Size::lit(1))
+        } else {
+            Launch::linear(
+                Size::lit(LANE_WORKGROUP),
+                size.clone().div_ceil(Size::lit(LANE_WORKGROUP)),
+            )
+        };
+        // The fold reads the scratch afresh: the prologue's values are not its.
+        self.state.finish_operand(
+            (REDUCTION_OPERAND.to_owned(), ScalarType::F32, size),
+            PendingStage { body, launch },
+        );
+        Ok((
+            ReductionSource::Computed {
+                cell: Cell {
+                    scalar: ScalarType::F32,
+                    policy: StorePolicy::Plain,
+                    carrier: Carrier::F32,
+                    range: None,
+                },
+                count: plan.length,
+                runtime_buffer,
+            },
+            output,
+        ))
+    }
+
+    /// The tail stage: one lane reads the partials the fold stored to its
+    /// scratch, folds them in the host combine's ascending order, and lowers
+    /// the statements after the reduction over that value, storing the value
+    /// they leave to the slot the body returns (or to the output slot
+    /// directly). Only a single-partial plan or a bounded Sum or Mean
+    /// multi-partial plan reaches here.
+    fn build_reduction_tail(
+        &mut self,
+        partials: u64,
+        tail_from: Option<(usize, Key)>,
+    ) -> Result<(), LowerError> {
+        let Some((start, destination)) = tail_from else {
+            return Ok(());
+        };
+        self.state.clear_stage();
+        self.explicit.clear();
+        self.domain = ResultDomain::Literal {
+            count: 1,
+            dims: None,
+        };
+        self.state.lane = expr::lit_u32(0);
+        let partial = reduction_tail_partials(partials, |value| self.bind(value));
+        self.state.slots.insert(
+            destination,
+            Item::One(V {
+                expr: partial,
+                carrier: Carrier::F32,
+            }),
+        );
+        let returned = self.in_read_window(ReadWindow::From { start }, |this| this.statements())?;
+        if !self.explicit.is_empty() {
+            return Err(not_yet("a tree reduction tail that also stores a result"));
+        }
+        self.store_results(&returned)?;
+        let body = std::mem::take(&mut self.state.stmts);
+        self.state.finish_tail(
+            (
+                REDUCTION_TOTAL.to_owned(),
+                ScalarType::F32,
+                Size::lit(partials),
+            ),
+            PendingStage {
+                body,
+                launch: Launch::linear(Size::lit(1), Size::lit(1)),
+            },
+        );
+        Ok(())
+    }
+
+    /// Whether a tail statement's read carries the reduction's result. A
+    /// constant reads nothing; a slot whose origin is the result holds the
+    /// one value a tail may compute on. Any other slot is refused by name:
+    /// the tail stage reads only what the fold stored.
+    fn tail_read(
+        &self,
+        read: &MirOperand,
+        origins: &BTreeMap<Key, SlotOrigin>,
+    ) -> Result<bool, LowerError> {
+        let origin = match read {
+            MirOperand::Constant(_) => return Ok(false),
+            MirOperand::Place(place) if place.projections.is_empty() => {
+                origins.get(&key_of(&place.base))
+            }
+            MirOperand::Temp(temp) => origins.get(&Key::Temp(temp.0)),
+            _ => {
+                return Err(not_yet(
+                    "a computed tree reduction tail over a projected or inlined value",
+                ));
+            }
+        };
+        match origin {
+            Some(SlotOrigin::OperationResult) => Ok(true),
+            Some(SlotOrigin::Parameter(_)) => Err(not_yet(
+                "a computed tree reduction tail over a tensor parameter",
+            )),
+            None => Err(not_yet(
+                "a computed tree reduction tail over something that is not its reduction result",
+            )),
+        }
+    }
+
+    fn scan_reduction(&self, called: MirCollectionOp) -> Result<ReductionScan, LowerError> {
         let function = self.kernel.function;
         let [block] = function.blocks.as_slice() else {
             return Err(not_yet("a kernel of more than one block"));
         };
-        let mut origins: HashMap<Key, SlotOrigin> = self
-            .infos
-            .iter()
-            .filter_map(|(local, info)| {
-                matches!(info, ParamInfo::Tensor { .. }).then_some((
-                    Key::Local(local.0),
-                    SlotOrigin::Parameter(Key::Local(local.0)),
-                ))
-            })
-            .collect();
-        let mut reduction: Option<(usize, MirOperand, Key)> = None;
+        let mut origins = self.parameter_origins();
+        // The scan is local until every refusal has passed.
+        let mut reduction = ReductionProgress::Before;
         let mut direct_input = None;
         for (index, statement) in block.statements.iter().enumerate() {
             match &statement.kind {
@@ -3704,41 +4328,21 @@ impl<'a> Lowering<'a> {
                     let destination = key_of(&place.base);
                     // A whole-slot copy carries its source's origin; any other
                     // value is a statement in its own right.
-                    let copied = match &value.kind {
-                        MirValueKind::Operand(MirOperand::Temp(temp)) => Some(Key::Temp(temp.0)),
-                        MirValueKind::Operand(MirOperand::Place(from)) => {
-                            if !from.projections.is_empty() {
-                                return Err(not_yet("a projected copy in a single-operation body"));
-                            }
-                            Some(key_of(&from.base))
-                        }
-                        _ => None,
-                    };
+                    let copied = copy_source(value)?;
                     if let Some(source) = copied {
-                        match origins.get(&source).copied() {
-                            Some(origin) => {
-                                origins.insert(destination, origin);
-                            }
-                            None => {
-                                origins.remove(&destination);
-                            }
-                        }
+                        copy_origin(&mut origins, &source, destination);
                         continue;
                     }
                     // Past the reduction a statement of its own is the body's
                     // tail: the tail stage lowers it over the fold's result,
                     // so its reads must carry that result (or be constants).
-                    if reduction.is_some() {
+                    if reduction.has_fold() {
                         let Some(reads) = tail_reads(&value.kind) else {
                             return Err(not_yet(
                                 "a computed tree reduction tail over a value that is not an operand, a unary or a binary",
                             ));
                         };
-                        if self.tail_from.is_none()
-                            && let Some((stop, _, destination_key)) = &reduction
-                        {
-                            self.tail_from = Some((stop + 1, *destination_key));
-                        }
+                        reduction = reduction.mark_tail();
                         let mut result = false;
                         for read in reads {
                             result |= self.tail_read(read, &origins)?;
@@ -3753,7 +4357,7 @@ impl<'a> Lowering<'a> {
                     origins.remove(&destination);
                 }
                 MirStatementKind::RuntimeCall { destination, call } => {
-                    if reduction.is_some() {
+                    if reduction.has_fold() {
                         if call.intrinsic == MirIntrinsic::Collection(called) {
                             return Err(not_yet(
                                 "a computed tree reduction with a second reduction",
@@ -3761,11 +4365,7 @@ impl<'a> Lowering<'a> {
                         }
                         // A statement past the reduction is the body's tail:
                         // the tail stage lowers it over the fold's result.
-                        if self.tail_from.is_none()
-                            && let Some((stop, _, destination_key)) = &reduction
-                        {
-                            self.tail_from = Some((stop + 1, *destination_key));
-                        }
+                        reduction = reduction.mark_tail();
                         let mut result = false;
                         for arg in &call.args {
                             result |= self.tail_read(arg, &origins)?;
@@ -3804,275 +4404,25 @@ impl<'a> Lowering<'a> {
                     }
                     direct_input = self.direct_reduction_input(operand, &origins);
                     origins.insert(key_of(&destination.base), SlotOrigin::OperationResult);
-                    reduction = Some((index, operand.clone(), key_of(&destination.base)));
+                    reduction =
+                        ReductionProgress::begin(index, operand.clone(), key_of(&destination.base));
                 }
                 MirStatementKind::Call { .. } | MirStatementKind::Construct { .. } => {
                     return Err(not_yet("a non-copy statement in a single-operation body"));
                 }
             }
         }
-        let Some((stop, operand, _)) = reduction else {
+        let Some((stop, operand, destination, has_tail)) = reduction.finish() else {
             return Err(not_yet("a kernel body that is not one operation"));
         };
-        // The fold stores every partial to the scratch the tail reads, so the
-        // tail's ascending chain folds the same cells in the order the host
-        // combine does: its value is the host-combined result. A tail admits
-        // a literal Sum or Mean plan of at most REDUCTION_TAIL_PARTIALS_MAX
-        // partials; the rest refuses by name. The refusals guarding what a
-        // tail may read and store below are unchanged.
-        if self.tail_from.is_some() && plan.partials != 1 {
-            if plan.partials == RUNTIME_SHAPED_ELEMENT_COUNT {
-                return Err(not_yet("a tree reduction tail over a run-time shaped plan"));
-            }
-            if !matches!(plan.op, ReduceOp::Sum | ReduceOp::Mean) {
-                return Err(not_yet(
-                    "a tree reduction tail over more than one Max or Min partial",
-                ));
-            }
-            if plan.partials > REDUCTION_TAIL_PARTIALS_MAX {
-                return Err(not_yet(format!(
-                    "a tree reduction tail over more than {REDUCTION_TAIL_PARTIALS_MAX} partials"
-                )));
-            }
-        }
-        // An operand that is the selected tensor parameter read where it lies
-        // (a copy forward may have carried it there) needs no stage ahead of
-        // the fold: the fold reads the parameter, as a single operation does.
-        let direct = direct_input;
-        let output = self.operation_output(&origins, false)?;
-        self.build_reduction_tail(plan.partials)?;
-        if let Some(input) = direct {
-            return Ok((ReductionSource::Parameter(input), output));
-        }
-        let axes = self.operand_shape(&operand)?;
-        let dims = literal_dims(&axes);
-        let runtime_buffer = if plan.length == RUNTIME_SHAPED_ELEMENT_COUNT {
-            let mut matching: Vec<_> = self
-                .infos
-                .values()
-                .filter_map(|info| match info {
-                    ParamInfo::Tensor {
-                        name,
-                        count,
-                        shape: Some(shape),
-                        ..
-                    } if *count == RUNTIME_SHAPED_ELEMENT_COUNT && *shape == axes => {
-                        Some(name.clone())
-                    }
-                    _ => None,
-                })
-                .collect();
-            matching.sort();
-            Some(matching.into_iter().next().ok_or_else(|| {
-                not_yet("a run-time reduction operand without a matching parameter shape")
-            })?)
-        } else {
-            None
-        };
-        let length = if let Some(dims) = &dims {
-            dims.iter()
-                .try_fold(1_u64, |total, dim| total.checked_mul(*dim))
-                .ok_or_else(|| impossible("a tensor of more than 2^64 elements"))?
-        } else {
-            RUNTIME_SHAPED_ELEMENT_COUNT
-        };
-        if length != plan.length {
-            return Err(internal(
-                "a reduction whose operand disagrees with its plan",
-            ));
-        }
-        // The prologue stage: one lane per element of the operand, the body up
-        // to the reduction read as that element would.
-        self.slots.clear();
-        self.values.clear();
-        self.stmts.clear();
-        self.explicit.clear();
-        self.domain = if let Some(buffer) = &runtime_buffer {
-            let rank =
-                u8::try_from(axes.len()).map_err(|_| impossible("a tensor axis above 255"))?;
-            if rank == 0 {
-                return Err(not_yet("a run-time reduction of rank zero"));
-            }
-            ResultDomain::Runtime {
-                buffer: buffer.clone(),
-                rank,
-                axes,
-            }
-        } else {
-            ResultDomain::Literal {
-                count: length,
-                dims,
-            }
-        };
-        let single = length == 1;
-        let mut body = Vec::new();
-        if single {
-            self.lane = expr::lit_u32(0);
-        } else {
-            let past = match &self.domain {
-                ResultDomain::Literal { count, .. } => expr::lit_u32(
-                    u32::try_from(*count)
-                        .map_err(|_| impossible("a reduction extent above 2^32"))?,
-                ),
-                ResultDomain::Runtime { buffer, rank, .. } => expr::index(
-                    (0..*rank)
-                        .map(|axis| expr::extent_of(buffer, axis))
-                        .reduce(expr::mul)
-                        .ok_or_else(|| internal("a run-time reduction of rank zero"))?,
-                ),
-            };
-            let position = self.bind(Self::lane_position());
-            body.push(self.stmts.remove(0));
-            body.push(Stmt::If {
-                cond: expr::ge(position.clone(), past),
-                then_block: vec![Stmt::Return],
-                else_block: Vec::new(),
-            });
-            self.lane = position;
-        }
-        self.stop_at = Some(stop);
-        self.roots = Some(operand.clone());
-        self.statements()?;
-        let Item::One(value) = self.item(&operand, None)? else {
-            return Err(not_yet("a reduction over something that is not a tensor"));
-        };
-        if value.carrier != Carrier::F32 {
-            return Err(not_yet("a reduction over elements that are not f32"));
-        }
-        if !self.explicit.is_empty() {
-            return Err(not_yet("a reduction whose body also stores a result"));
-        }
-        body.append(&mut self.stmts);
-        // Keep the exact grid position visible to KIR's disjoint-store proof;
-        // the guarded u32 lane denotes the same index on every active lane.
-        body.push(Stmt::Store {
-            target: expr::scratch_at(
-                REDUCTION_OPERAND,
-                expr::add(
-                    expr::mul(expr::group_x(), expr::group_size_x()),
-                    expr::thread_x(),
-                ),
-            ),
-            value: value.expr,
-            width: AccessWidth::W1,
-            policy: StorePolicy::Plain,
-        });
-        let size = match &self.domain {
-            ResultDomain::Literal { count, .. } => Size::lit(*count),
-            ResultDomain::Runtime { buffer, rank, .. } => (0..*rank)
-                .map(|axis| Size::extent(buffer, axis))
-                .reduce(Size::times)
-                .ok_or_else(|| internal("a run-time reduction of rank zero"))?,
-        };
-        let launch = if single {
-            Launch::linear(Size::lit(1), Size::lit(1))
-        } else {
-            Launch::linear(
-                Size::lit(LANE_WORKGROUP),
-                size.clone().div_ceil(Size::lit(LANE_WORKGROUP)),
-            )
-        };
-        self.scratch
-            .push((REDUCTION_OPERAND.to_owned(), ScalarType::F32, size));
-        self.prologue.push(PendingStage { body, launch });
-        // The fold reads the scratch afresh: the prologue's values are not its.
-        self.slots.clear();
-        self.values.clear();
-        self.stmts.clear();
-        self.stop_at = None;
-        self.roots = None;
-        Ok((
-            ReductionSource::Computed {
-                cell: Cell {
-                    scalar: ScalarType::F32,
-                    policy: StorePolicy::Plain,
-                    carrier: Carrier::F32,
-                    range: None,
-                },
-                count: plan.length,
-                runtime_buffer,
-            },
-            output,
-        ))
-    }
-
-    /// The tail stage: one lane reads the partials the fold stored to its
-    /// scratch, folds them in the host combine's ascending order, and lowers
-    /// the statements after the reduction over that value, storing the value
-    /// they leave to the slot the body returns (or to the output slot
-    /// directly). Only a single-partial plan or a bounded Sum or Mean
-    /// multi-partial plan reaches here.
-    fn build_reduction_tail(&mut self, partials: u64) -> Result<(), LowerError> {
-        let Some((start, destination)) = self.tail_from else {
-            return Ok(());
-        };
-        self.slots.clear();
-        self.values.clear();
-        self.stmts.clear();
-        self.explicit.clear();
-        self.domain = ResultDomain::Literal {
-            count: 1,
-            dims: None,
-        };
-        self.lane = expr::lit_u32(0);
-        let partial = reduction_tail_partials(partials, |value| self.bind(value));
-        self.slots.insert(
-            destination,
-            Item::One(V {
-                expr: partial,
-                carrier: Carrier::F32,
-            }),
-        );
-        self.start_at = Some(start);
-        let returned = self.statements()?;
-        if !self.explicit.is_empty() {
-            return Err(not_yet("a tree reduction tail that also stores a result"));
-        }
-        self.store_results(&returned)?;
-        let body = std::mem::take(&mut self.stmts);
-        self.start_at = None;
-        self.scratch.push((
-            REDUCTION_TOTAL.to_owned(),
-            ScalarType::F32,
-            Size::lit(partials),
-        ));
-        self.tail = Some(PendingStage {
-            body,
-            launch: Launch::linear(Size::lit(1), Size::lit(1)),
-        });
-        Ok(())
-    }
-
-    /// Whether a tail statement's read carries the reduction's result. A
-    /// constant reads nothing; a slot whose origin is the result holds the
-    /// one value a tail may compute on. Any other slot is refused by name:
-    /// the tail stage reads only what the fold stored.
-    fn tail_read(
-        &self,
-        read: &MirOperand,
-        origins: &HashMap<Key, SlotOrigin>,
-    ) -> Result<bool, LowerError> {
-        let origin = match read {
-            MirOperand::Constant(_) => return Ok(false),
-            MirOperand::Place(place) if place.projections.is_empty() => {
-                origins.get(&key_of(&place.base))
-            }
-            MirOperand::Temp(temp) => origins.get(&Key::Temp(temp.0)),
-            _ => {
-                return Err(not_yet(
-                    "a computed tree reduction tail over a projected or inlined value",
-                ));
-            }
-        };
-        match origin {
-            Some(SlotOrigin::OperationResult) => Ok(true),
-            Some(SlotOrigin::Parameter(_)) => Err(not_yet(
-                "a computed tree reduction tail over a tensor parameter",
-            )),
-            None => Err(not_yet(
-                "a computed tree reduction tail over something that is not its reduction result",
-            )),
-        }
+        let tail_from = has_tail.then_some((stop + 1, destination));
+        Ok(ReductionScan {
+            origins,
+            tail_from,
+            stop,
+            operand,
+            direct_input,
+        })
     }
 
     /// The input of a reduction whose operand is the selected tensor parameter
@@ -4081,7 +4431,7 @@ impl<'a> Lowering<'a> {
     fn direct_reduction_input(
         &self,
         operand: &MirOperand,
-        origins: &HashMap<Key, SlotOrigin>,
+        origins: &BTreeMap<Key, SlotOrigin>,
     ) -> Option<InBuf> {
         let source_key = match operand {
             MirOperand::Place(place) if place.projections.is_empty() => key_of(&place.base),
@@ -4099,7 +4449,7 @@ impl<'a> Lowering<'a> {
         }
         let Some(ParamInfo::Tensor {
             name, cell, count, ..
-        }) = self.infos.get(&input_local)
+        }) = self.projection.infos.get(&input_local)
         else {
             return None;
         };
@@ -4154,15 +4504,28 @@ impl<'a> Lowering<'a> {
         &mut self,
         plan: &crate::kernel_plan::ReductionPlan,
     ) -> Result<(Vec<Stmt>, Launch, bool), LowerError> {
+        transaction(self, |next| next.reduction_inner(plan))
+    }
+
+    fn reduction_inner(
+        &mut self,
+        plan: &crate::kernel_plan::ReductionPlan,
+    ) -> Result<(Vec<Stmt>, Launch, bool), LowerError> {
         // A launch-bound length keeps the marker in both counts: the length, the launch grid
         // and the partial count are read from the extents bound at launch, never arithmetically
         // from the marker.
-        let runtime = plan.length == RUNTIME_SHAPED_ELEMENT_COUNT;
-        if runtime != (plan.partials == RUNTIME_SHAPED_ELEMENT_COUNT) {
-            return Err(internal(
-                "a reduction plan whose length and partial count disagree on the run-time marker",
-            ));
-        }
+        let runtime = match reduction_runtime(
+            plan.length,
+            plan.partials,
+            RUNTIME_SHAPED_ELEMENT_COUNT,
+        ) {
+            Some(runtime) => runtime,
+            None => {
+                return Err(internal(
+                    "a reduction plan whose length and partial count disagree on the run-time marker",
+                ));
+            }
+        };
         let called = match plan.op {
             ReduceOp::Sum => MirCollectionOp::Sum,
             ReduceOp::Mean => MirCollectionOp::TensorMean,
@@ -4201,9 +4564,9 @@ impl<'a> Lowering<'a> {
         if !folded.is_power_of_two() || !plan.workgroup_x.is_power_of_two() {
             return Err(not_yet("a reduction workgroup that is not a power of two"));
         }
-        let var = VarId(self.next_var);
-        let result = VarId(self.next_var + 1);
-        self.next_var += 2;
+        let first = self.state.allocate(2);
+        let var = VarId(first);
+        let result = VarId(first + 1);
         let index = Expr::Var(var);
         let group = expr::convert(expr::group_x(), ScalarType::U64);
         let lane = expr::convert(
@@ -4253,9 +4616,9 @@ impl<'a> Lowering<'a> {
             // The length binds as a statement before the fold reads it: a fold
             // element is one expression and cannot host the checked product of
             // extents, so that tree lands here, where an overflow keeps its fault.
-            let length_var = VarId(self.next_var);
-            self.next_var += 1;
-            self.stmts.push(Stmt::Let {
+            let first = self.state.allocate(1);
+            let length_var = VarId(first);
+            self.state.stmts.push(Stmt::Let {
                 var: length_var,
                 value: length,
             });
@@ -4324,7 +4687,7 @@ impl<'a> Lowering<'a> {
             expr::lit_f32(0.0)
         };
         let element = expr::select(valid, loaded, pad);
-        self.stmts.push(Stmt::Fold(radix_kir::Fold {
+        self.state.stmts.push(Stmt::Fold(radix_kir::Fold {
             op,
             ty: ScalarType::F32,
             domain: radix_kir::fold::Domain {
@@ -4356,7 +4719,7 @@ impl<'a> Lowering<'a> {
         // Index the typed scratch by group, matching the partial output
         // layout: the tail stage folds these cells in ascending order, the
         // way the host combine folds the output's cells.
-        if self.tail.is_some() {
+        if self.state.stages.tail.is_some() {
             stores.push(Stmt::Store {
                 target: expr::scratch_at(REDUCTION_TOTAL, expr::group_x()),
                 value: partial,
@@ -4364,13 +4727,13 @@ impl<'a> Lowering<'a> {
                 policy: StorePolicy::Plain,
             });
         }
-        self.stmts.push(Stmt::If {
+        self.state.stmts.push(Stmt::If {
             cond: expr::eq(expr::thread_x(), expr::lit_u32(0)),
             then_block: stores,
             else_block: Vec::new(),
         });
         let launch = Launch::linear(Size::lit(self.fold_lanes(folded)), groups);
-        Ok((std::mem::take(&mut self.stmts), launch, true))
+        Ok((std::mem::take(&mut self.state.stmts), launch, true))
     }
 }
 
@@ -4447,3 +4810,7 @@ fn widen(value: Expr, scalar: ScalarType, carrier: Carrier) -> Expr {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tensor_fixture_test.rs"]
+mod fixture_tests;

@@ -34,19 +34,23 @@ impl FunctionBuilder<'_> {
         let index = self.lower_call_arg_value(&args[0].expr)?;
         let index = self.assign_temp(MirValueKind::Operand(index), index_ty, args[0].expr.span);
         let second = self.lower_call_arg_value(&args[1].expr)?;
+        // Contextual typing can describe the destination rather than the value returned by
+        // a call or projection. Preserve the actual carrier before snapshotting and widening.
+        if insert && let Some(storage_ty) = self.operand_storage_ty(&second) {
+            second_ty = storage_ty;
+        }
         let second = self.assign_temp(MirValueKind::Operand(second), second_ty, args[1].expr.span);
         let second = if insert && !self.types.equals(element, second_ty.semantic_id()) {
             let payload = self.types.nullable_inner(element).unwrap_or(element);
             let wrap = payload != element;
             let already_optional = self.types.nullable_inner(second_ty.semantic_id()).is_some();
-            let second = if wrap
+            let optional_into_value =
+                !wrap && matches!(self.normalized_type(payload), Type::Primitive(Primitive::Value));
+            let second = if (wrap || optional_into_value)
                 && let Some(source) = self.types.nullable_inner(second_ty.semantic_id())
-                && (radix_types::is_numeric_assignable(self.types, source, payload)
-                    || radix_types::is_instans_assignable(self.types, source, payload)
-                    || (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))
-                        && matches!(self.normalized_type(payload), Type::Primitive(Primitive::String))))
+                && (self.types.equals(source, payload) || self.list_mutation_can_widen(source, payload))
             {
-                self.widen_list_mutation_optional(second, source, payload, element, args[1].expr.span)
+                self.widen_list_mutation_optional(second, source, payload, element, wrap, args[1].expr.span)
             } else if self.types.equals(payload, second_ty.semantic_id()) {
                 second
             } else if self.list_mutation_can_widen(second_ty.semantic_id(), payload) {
@@ -86,22 +90,110 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    /// Admit lossless numeric, instant and character-to-text widening.
+    /// Admit implemented numeric, instant, character and open-data widenings.
     fn list_mutation_can_widen(&self, source: TypeId, target: TypeId) -> bool {
         radix_types::is_numeric_assignable(self.types, source, target)
             || radix_types::is_instans_assignable(self.types, source, target)
+            || (matches!(self.normalized_type(target), Type::Primitive(Primitive::Value))
+                && matches!(
+                    self.normalized_type(source),
+                    Type::Primitive(
+                        Primitive::Bool
+                            | Primitive::Int
+                            | Primitive::Signed
+                            | Primitive::Float
+                            | Primitive::String
+                            | Primitive::Ascii
+                    ) | Type::SizedNumeric(
+                        Primitive::Int,
+                        radix_types::NumericWidth::I8
+                            | radix_types::NumericWidth::I16
+                            | radix_types::NumericWidth::I32
+                            | radix_types::NumericWidth::I64
+                            | radix_types::NumericWidth::U8
+                            | radix_types::NumericWidth::U16
+                            | radix_types::NumericWidth::U32
+                            | radix_types::NumericWidth::U64
+                            | radix_types::NumericWidth::Inf
+                            | radix_types::NumericWidth::SignedBits(65..)
+                            | radix_types::NumericWidth::UnsignedBits(65..)
+                    ) | Type::SizedNumeric(
+                        Primitive::Float,
+                        radix_types::NumericWidth::F16
+                            | radix_types::NumericWidth::BF16
+                            | radix_types::NumericWidth::F32
+                            | radix_types::NumericWidth::F64
+                            | radix_types::NumericWidth::FloatBits(_)
+                    )
+                )
+                && self.types.is_assignable(source, target))
+            || (matches!(self.normalized_type(target), Type::Primitive(Primitive::Value))
+                && matches!(self.normalized_type(source), Type::Array(element)
+                    if self.list_mutation_open_list_element(*element))
+                && self.types.is_assignable(source, target))
+            || (matches!(self.normalized_type(target), Type::Primitive(Primitive::Value))
+                && matches!(self.normalized_type(source), Type::Map(key, element)
+                if matches!(self.normalized_type(*key), Type::Primitive(Primitive::String))
+                && self.list_mutation_open_list_element(*element))
+                && self.types.is_assignable(source, target))
             || (matches!(self.normalized_type(target), Type::Primitive(Primitive::String))
                 && (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))
                     || self.types.ascii_payload_widens_to_textus(source)))
     }
 
-    /// Widen a nullable operand without evaluating it twice or unwrapping none.
+    /// Dynamic boxing recursively copies supported lists and text-keyed maps.
+    fn list_mutation_open_list_element(&self, ty: TypeId) -> bool {
+        match self.normalized_type(ty) {
+            Type::Array(element) => self.list_mutation_open_list_element(*element),
+            Type::Map(key, element) => {
+                matches!(self.normalized_type(*key), Type::Primitive(Primitive::String))
+                    && self.list_mutation_open_list_element(*element)
+            }
+            Type::Primitive(
+                Primitive::Int
+                | Primitive::Float
+                | Primitive::Bool
+                | Primitive::String
+                | Primitive::Ascii
+                | Primitive::Value
+                | Primitive::Instant,
+            )
+            | Type::SizedInstant(_)
+            | Type::Bits(radix_types::BitsWidth::B8)
+            | Type::SizedNumeric(
+                Primitive::Int,
+                NumericWidth::I8
+                | NumericWidth::I16
+                | NumericWidth::I32
+                | NumericWidth::I64
+                | NumericWidth::U8
+                | NumericWidth::U16
+                | NumericWidth::U32
+                | NumericWidth::U64
+                | NumericWidth::Inf
+                | NumericWidth::SignedBits(65..=128)
+                | NumericWidth::UnsignedBits(65..=128),
+            )
+            | Type::SizedNumeric(
+                Primitive::Float,
+                NumericWidth::F16
+                | NumericWidth::BF16
+                | NumericWidth::F32
+                | NumericWidth::F64
+                | NumericWidth::FloatBits(_),
+            ) => true,
+            _ => false,
+        }
+    }
+
+    /// Widen a nullable operand once; open data can hold nil without an option wrapper.
     fn widen_list_mutation_optional(
         &mut self,
         value: MirOperand,
         source: TypeId,
         payload: TypeId,
         target: TypeId,
+        wrap: bool,
         span: Span,
     ) -> MirOperand {
         let target = MirType::semantic(target);
@@ -124,12 +216,24 @@ impl FunctionBuilder<'_> {
             MirType::semantic(source),
             span,
         );
-        let inner = self.convert_operand_to(inner, MirType::semantic(source), payload, span);
-        let some = self.assign_temp(MirValueKind::Option(MirOptionOp::Some(inner)), target, span);
+        let inner = if self.types.equals(source, payload) {
+            inner
+        } else {
+            self.convert_operand_to(inner, MirType::semantic(source), payload, span)
+        };
+        let some = if wrap {
+            self.assign_temp(MirValueKind::Option(MirOptionOp::Some(inner)), target, span)
+        } else {
+            inner
+        };
         self.assign(MirPlace::temp(result), some, target, span);
         self.terminate_current(MirTerminatorKind::Goto(join), span);
         self.switch_to(none_block);
-        let none = self.assign_temp(MirValueKind::Option(MirOptionOp::None), target, span);
+        let none = if wrap {
+            self.assign_temp(MirValueKind::Option(MirOptionOp::None), target, span)
+        } else {
+            MirOperand::Constant(MirConstant::Nil)
+        };
         self.assign(MirPlace::temp(result), none, target, span);
         self.terminate_current(MirTerminatorKind::Goto(join), span);
         self.switch_to(join);
@@ -177,7 +281,7 @@ impl FunctionBuilder<'_> {
                 let inner = self.types.nullable_inner(base.ty?).unwrap_or(base.ty?);
                 if !matches!(
                     self.normalized_type(inner),
-                    Type::Array(_) | Type::RangedArray { .. } | Type::BoundedArray { .. }
+                    Type::Array(_) | Type::RangedArray { .. } | Type::BoundedArray { .. } | Type::Map(..)
                 ) {
                     self.errors
                         .push(MirError::not_yet(expr.span, "list mutation indexed receiver"));

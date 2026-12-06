@@ -226,3 +226,28 @@ fn expanded_rowless_host_pack_is_none_and_lane_record_is_unchanged() {
         radix::module::diagnostics::render_expanded_with_pack(&lane, &pack).ok()
     );
 }
+
+#[test]
+fn host_refusal_wording_names_cause_in_both_renderers() {
+    let pack = crate::package::embedded_conversion_locale_pack("en").expect("locale");
+    for reason in [
+        HostFallback::JitDeclined("unsupported call".to_owned()),
+        HostFallback::KernelHostDeclined("unsupported kernel host".to_owned()),
+        HostFallback::Stats,
+    ] {
+        let diagnostic = host_interpreter_diagnostic(&reason);
+        let expected = format!("cannot run this program: {}", reason.detail());
+        assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::EngineRefused));
+        assert_eq!(arg(&diagnostic, "detail"), Some(reason.detail().as_str()));
+        for rendered in [
+            render_with_pack(&diagnostic, &pack).expect("plain"),
+            render_expanded_with_pack(&diagnostic, &pack).expect("expanded"),
+        ] {
+            // ALLOW_DIAGNOSTIC_RENDER_TEXT: renderer must retain the flat code.
+            assert!(rendered.contains("E0051"), "{rendered}");
+            assert!(rendered.contains(&expected), "{rendered}");
+            assert!(rendered.contains(host_interpreter_guidance()), "{rendered}");
+            assert!(!rendered.contains("refusing to run on the MIR interpreter"));
+        }
+    }
+}

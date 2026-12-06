@@ -1,0 +1,31 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range", "range_expr"]
+canonical = false
+summary = "Single-precision extrema preserve rounded values and empty walks."
+syntax = "reduce via max exclusive <end> let <binder> ↦ f32 { return <binder> }"
+related = ["reduce", "max", "min"]
+
++++ faber
+main {
+    print reduce via max exclusive -1 let x ↦ f32 { return x }
+    print reduce via min inclusive -1 let x ↦ f32 { return x }
+    print reduce via max inclusive 1 let x ↦ f32 { return x }
+    print reduce via min inclusive 0 let x ↦ f32 { return x }
+    print reduce via max inclusive 1 let x ↦ f32 if x ≻ 5.0 { return x }
+    print reduce via max from 16777217 … 16777218 let x ↦ f32 { return x }
+    print reduce via min from 16777218 … 16777217 let x ↦ f32 { return x }
+}
+
++++ text stdout
+none
+none
+1.0
+0.0
+none
+16777218.0
+16777216.0

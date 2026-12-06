@@ -72,6 +72,7 @@ pub(super) enum Phase {
 }
 
 /// An axis reduction's facts.
+#[derive(Clone)]
 pub(super) struct AxisState {
     phase: Phase,
     /// The removed axis's extent.
@@ -133,13 +134,14 @@ impl Lowering<'_> {
         let (extent, inner) = (plan.projection.axis_extent, plan.projection.inner_stride);
         // The full shape is the widest cell count the kernel names.
         let full = self
+            .projection
             .infos
             .values()
             .filter_map(|info| match info {
                 ParamInfo::Tensor { count, .. } => Some(*count),
                 _ => None,
             })
-            .chain(self.outs.iter().map(|out| out.count))
+            .chain(self.projection.outs.iter().map(|out| out.count))
             .max()
             .unwrap_or(0);
         if extent == 0 || inner == 0 || full == 0 || full % extent != 0 {
@@ -159,13 +161,14 @@ impl Lowering<'_> {
         };
         narrow(full)?;
         let dims = self
+            .projection
             .outs
             .iter()
             .find(|out| out.count == full)
             .and_then(|out| out.shape.as_deref())
             .and_then(literal_dims)
             .or_else(|| {
-                self.infos.values().find_map(|info| match info {
+                self.projection.infos.values().find_map(|info| match info {
                     ParamInfo::Tensor { count, shape, .. } if *count == full => {
                         shape.as_deref().and_then(literal_dims)
                     }
@@ -183,13 +186,14 @@ impl Lowering<'_> {
             _ => None,
         };
         let sum_out = self
+            .projection
             .outs
             .iter()
             .position(|out| sum.is_some() && out.local == sum);
         // A result the reduction's destination local names is the reduction's
         // own only at the reduced shape.
         if let Some(position) = sum_out
-            && self.outs[position].count != reduced
+            && self.projection.outs[position].count != reduced
         {
             return Err(internal(
                 "an axis reduction whose result is not of the reduced shape",
@@ -220,7 +224,7 @@ impl Lowering<'_> {
         // Every other result is the tail's, at the full shape or at the
         // reduced one computed from the reduction; a result of neither
         // shape is refused.
-        for out in &self.outs {
+        for out in &self.projection.outs {
             if out.count != full && out.count != reduced {
                 return Err(not_yet(
                     "a result of neither the full nor the reduced shape",
@@ -228,7 +232,7 @@ impl Lowering<'_> {
             }
         }
         let stored = if rewritten { None } else { sum_out };
-        let needs_tail = (0..self.outs.len()).any(|position| Some(position) != stored);
+        let needs_tail = (0..self.projection.outs.len()).any(|position| Some(position) != stored);
         self.axis = Some(AxisState {
             phase: Phase::Operand,
             extent,
@@ -243,7 +247,7 @@ impl Lowering<'_> {
             MirOperand::Place(MirPlace {
                 base: MirPlaceBase::Local(local),
                 projections,
-            }) if projections.is_empty() => match self.infos.get(local) {
+            }) if projections.is_empty() => match self.projection.infos.get(local) {
                 Some(ParamInfo::Tensor {
                     name, cell, count, ..
                 }) if *count == full => Some((name.clone(), *cell)),
@@ -315,14 +319,14 @@ impl Lowering<'_> {
             for (label, body, launch, is_lane) in &stages {
                 builder.stage(
                     Kernel {
-                        signature: self.params.clone(),
+                        signature: self.projection.params.clone(),
                         domain: if *is_lane {
                             lane
                         } else {
                             KernelDomain::Cooperative
                         },
                         name: format!("{}.{label}", self.kernel.name),
-                        params: self.params.clone(),
+                        params: self.projection.params.clone(),
                         shared: if tiled && *label == "reduce" {
                             vec![radix_kir::program::SharedArray {
                                 name: COLUMN_PARTIALS.to_owned(),
@@ -375,12 +379,11 @@ impl Lowering<'_> {
 
     /// Forget what a stage read: the next stage reads the body afresh.
     fn axis_restart(&mut self, phase: Phase) -> Result<(), LowerError> {
-        self.slots.clear();
-        self.values.clear();
-        self.stmts.clear();
+        self.state.slots.clear();
+        self.state.values.clear();
+        self.state.stmts.clear();
         self.axis_mut()?.phase = phase;
-        self.stop_at = None;
-        self.roots = None;
+        self.state.window.reset();
         Ok(())
     }
 
@@ -389,7 +392,7 @@ impl Lowering<'_> {
     /// stage reads follow.
     fn axis_lane_prologue(&mut self) -> Vec<Stmt> {
         let position = self.bind(Self::lane_position());
-        let mut body = std::mem::take(&mut self.stmts);
+        let mut body = std::mem::take(&mut self.state.stmts);
         let past = u32::try_from(self.domain.literal_count().unwrap_or(u64::from(u32::MAX)))
             .unwrap_or(u32::MAX);
         body.push(Stmt::If {
@@ -397,7 +400,7 @@ impl Lowering<'_> {
             then_block: vec![Stmt::Return],
             else_block: Vec::new(),
         });
-        self.lane = position;
+        self.state.lane = position;
         body
     }
 
@@ -410,17 +413,21 @@ impl Lowering<'_> {
     ) -> Result<(Vec<Stmt>, Carrier), LowerError> {
         self.axis_restart(Phase::Operand)?;
         let mut body = self.axis_lane_prologue();
-        self.stop_at = Some(stop);
-        self.roots = Some(operand.clone());
-        self.statements()?;
+        self.in_read_window(
+            ReadWindow::StopBefore {
+                at: stop,
+                roots: operand.clone(),
+            },
+            |this| this.statements(),
+        )?;
         let Item::One(v) = self.item(operand, None)? else {
             return Err(internal(
                 "an axis reduction of something that is not a tensor",
             ));
         };
-        body.append(&mut self.stmts);
+        body.append(&mut self.state.stmts);
         body.push(Stmt::Store {
-            target: expr::scratch_at(OPERAND, self.lane.clone()),
+            target: expr::scratch_at(OPERAND, self.state.lane.clone()),
             value: v.expr,
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
@@ -451,7 +458,7 @@ impl Lowering<'_> {
         for k in 0..16 {
             let partial = add(y.clone(), expr::lit_u32(k * 8));
             let slot = at_partial(partial.clone());
-            self.stmts.push(Stmt::Store {
+            self.state.stmts.push(Stmt::Store {
                 target: expr::shared_at(COLUMN_PARTIALS, slot.clone()),
                 value: expr::lit_f32(0.0),
                 width: AccessWidth::W1,
@@ -468,7 +475,7 @@ impl Lowering<'_> {
                     ),
                     Source::Scratch => expr::load(expr::scratch_at(OPERAND, at)),
                 };
-                self.stmts.push(Stmt::If {
+                self.state.stmts.push(Stmt::If {
                     cond: expr::and(
                         expr::lt(column.clone(), expr::lit_u32(inner)),
                         expr::lt(row, expr::lit_u32(extent)),
@@ -486,13 +493,13 @@ impl Lowering<'_> {
                 });
             }
         }
-        self.stmts.push(Stmt::Barrier);
+        self.state.stmts.push(Stmt::Barrier);
         for step in [64, 32, 16, 8, 4, 2, 1] {
             for k in 0..(step + 7) / 8 {
                 let partial = add(y.clone(), expr::lit_u32(k * 8));
                 let left = at_partial(partial.clone());
                 let right = at_partial(add(partial.clone(), expr::lit_u32(step)));
-                self.stmts.push(Stmt::If {
+                self.state.stmts.push(Stmt::If {
                     cond: expr::lt(partial, expr::lit_u32(step)),
                     then_block: vec![Stmt::Store {
                         target: expr::shared_at(COLUMN_PARTIALS, left.clone()),
@@ -506,7 +513,7 @@ impl Lowering<'_> {
                     else_block: Vec::new(),
                 });
             }
-            self.stmts.push(Stmt::Barrier);
+            self.state.stmts.push(Stmt::Barrier);
         }
         let total = expr::load(expr::shared_at(COLUMN_PARTIALS, x));
         let mut stores = vec![Stmt::Store {
@@ -516,7 +523,10 @@ impl Lowering<'_> {
             policy: StorePolicy::Plain,
         }];
         if let Some(position) = stored {
-            let (name, cell) = (self.outs[position].name.clone(), self.outs[position].cell);
+            let (name, cell) = (
+                self.projection.outs[position].name.clone(),
+                self.projection.outs[position].cell,
+            );
             let value = self.fit(
                 V {
                     expr: total,
@@ -531,7 +541,7 @@ impl Lowering<'_> {
                 policy: cell.policy,
             });
         }
-        self.stmts.push(Stmt::If {
+        self.state.stmts.push(Stmt::If {
             cond: expr::and(
                 expr::eq(y, expr::lit_u32(0)),
                 expr::lt(column, expr::lit_u32(inner)),
@@ -539,7 +549,7 @@ impl Lowering<'_> {
             then_block: stores,
             else_block: Vec::new(),
         });
-        Ok(std::mem::take(&mut self.stmts))
+        Ok(std::mem::take(&mut self.state.stmts))
     }
 
     /// The reduce stage: reduced cell `o` is workgroup `o`.
@@ -562,9 +572,9 @@ impl Lowering<'_> {
         let cell = expr::group_x();
         let outer = self.bind(expr::div(cell.clone(), word(inner)?));
         let within = self.bind(expr::rem(cell.clone(), word(inner)?));
-        let var = VarId(self.next_var);
-        let result = VarId(self.next_var + 1);
-        self.next_var += 2;
+        let first = self.state.allocate(2);
+        let var = VarId(first);
+        let result = VarId(first + 1);
         // The element's index arithmetic cannot fault (a fold element is one
         // expression), so it runs in the ring word: `outer` is bounded by the
         // region `extent * inner`, which lies inside the 32-bit index domain,
@@ -593,7 +603,7 @@ impl Lowering<'_> {
             ),
             Source::Scratch => expr::load(expr::scratch_at(OPERAND, at)),
         };
-        self.stmts.push(Stmt::Fold(radix_kir::Fold {
+        self.state.stmts.push(Stmt::Fold(radix_kir::Fold {
             op: FoldOp::Sum,
             ty: carrier.scalar(),
             domain: Domain {
@@ -613,7 +623,10 @@ impl Lowering<'_> {
             policy: StorePolicy::Plain,
         }];
         if let Some(position) = stored {
-            let (name, out_cell) = (self.outs[position].name.clone(), self.outs[position].cell);
+            let (name, out_cell) = (
+                self.projection.outs[position].name.clone(),
+                self.projection.outs[position].cell,
+            );
             let value = self.fit(
                 V {
                     expr: total,
@@ -631,12 +644,12 @@ impl Lowering<'_> {
                 policy: out_cell.policy,
             });
         }
-        self.stmts.push(Stmt::If {
+        self.state.stmts.push(Stmt::If {
             cond: expr::eq(expr::thread_x(), expr::lit_u32(0)),
             then_block: stores,
             else_block: Vec::new(),
         });
-        Ok(std::mem::take(&mut self.stmts))
+        Ok(std::mem::take(&mut self.state.stmts))
     }
 
     /// The tail stage: the whole body, one position per lane.
@@ -645,7 +658,7 @@ impl Lowering<'_> {
         let mut body = self.axis_lane_prologue();
         let returned = self.statements()?;
         self.store_results(&returned)?;
-        body.append(&mut self.stmts);
+        body.append(&mut self.state.stmts);
         Ok(body)
     }
 
@@ -692,9 +705,9 @@ impl Lowering<'_> {
     /// for a result the body computes from the reduction.
     pub(super) fn axis_store_index(&self, cells: u64) -> Result<Expr, LowerError> {
         if self.axis.is_none() || self.domain.literal_count() == Some(cells) {
-            return Ok(self.lane.clone());
+            return Ok(self.state.lane.clone());
         }
-        self.axis_project(self.lane.clone())
+        self.axis_project(self.state.lane.clone())
             .ok_or_else(|| impossible("an axis reduction extent above 2^32"))
     }
 
@@ -713,7 +726,7 @@ impl Lowering<'_> {
         };
         Ok(Some(expr::eq(
             expr::rem(
-                expr::div(self.lane.clone(), word(axis.inner)?),
+                expr::div(self.state.lane.clone(), word(axis.inner)?),
                 word(axis.extent)?,
             ),
             expr::lit_u32(0),
@@ -730,7 +743,7 @@ impl Lowering<'_> {
             return Err(internal("an axis reduction read before it is folded"));
         }
         let index = self
-            .axis_project(self.lane.clone())
+            .axis_project(self.state.lane.clone())
             // target: device tensor extents are 32-bit
             .ok_or_else(|| impossible("an axis reduction extent above 2^32"))?;
         Ok(V {

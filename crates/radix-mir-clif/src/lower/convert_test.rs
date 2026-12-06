@@ -3595,3 +3595,18 @@ fn packed_word_conversion_classifiers() {
         Some((3, false))
     );
 }
+
+#[test]
+fn byte_decode_failure_labels_keep_wide_unit_neighbor_distinct() {
+    for (mode, expected) in [
+        (8, "list<b8> to text conversion failed"),
+        (1, "list<b8> to ascii conversion failed"),
+        (16, "bits list to text conversion failed"),
+    ] {
+        let super::Failure::Fault { variant, from, to } = super::decode_failure(mode) else {
+            panic!("expected a conversion fault");
+        };
+        let trap = super::conversion_fault(variant, from, to).unwrap();
+        assert_eq!(trap.text(), expected);
+    }
+}

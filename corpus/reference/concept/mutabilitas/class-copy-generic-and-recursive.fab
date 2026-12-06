@@ -1,0 +1,86 @@
++++ toml
+embed = true
+locale = "en"
+term = "mutabilitas"
+kind = "concept"
+category = "binding"
+grammar = ["binding_decl", "genus_decl", "field_decl", "type_arguments", "typed_constructor"]
+canonical = false
+summary = "Generic and recursive class snapshots detach shared nested state."
+syntax = "let Class snapshot ← copy original"
+related = ["genus"]
+
++++ faber
+class Inner { mut int value }
+class Outer { let Inner item }
+class Generic<T> {
+    let T label
+    let Inner item
+}
+class Envelope { let Generic<string> item }
+class Slot<Tag, T> {
+    let Tag label
+    let T item
+    let T other
+}
+class Holder<T> { let Slot<int, Slot<string, T>> slot }
+class Wrapped { let Holder<Inner> holder }
+class Node {
+    let Inner item
+    let Link link
+}
+class Link { let Node ∪ none next }
+
+main {
+    mut Inner original ← Inner { value = 1 }
+    let Outer outer ← Outer { item = original }
+    let Generic<string> labeled ← Generic<string> { label = "generic", item = original }
+    let Envelope envelope ← Envelope { item = labeled }
+    let Node tail ← Node { item = original, link = Link { next = null } }
+    let Node head ← Node { item = original, link = Link { next = tail } }
+    let Generic<string> generic_snapshot ← copy labeled
+    let Envelope envelope_snapshot ← copy envelope
+    let Slot<string, Inner> slot ← Slot<string, Inner> { label = "inner", item = original, other = original }
+    let Slot<int, Slot<string, Inner>> nested ← Slot<int, Slot<string, Inner>> { label = 0, item = slot, other = slot }
+    let Holder<Inner> holder ← Holder<Inner> { slot = nested }
+    let Wrapped wrapped ← Wrapped { holder = holder }
+    let Slot<string, Inner> slot_snapshot ← copy slot
+    mut Wrapped wrapped_snapshot ← copy wrapped
+    let Node node_snapshot ← copy head
+    original.value ← 9
+    print outer.item.value
+    print envelope.item.item.value
+    print head.item.value
+    print generic_snapshot.label
+    print generic_snapshot.item.value
+    print envelope_snapshot.item.item.value
+    print slot.item.value
+    print slot_snapshot.item.value
+    print wrapped_snapshot.holder.slot.item.item.value
+    mut Inner copied_other ← wrapped_snapshot.holder.slot.other.other
+    copied_other.value ← 5
+    print wrapped_snapshot.holder.slot.item.item.value
+    print original.value
+    print node_snapshot.item.value
+    let Link link ← node_snapshot.link
+    let Node node_tail ← link.next coalesce tail
+    print node_tail.item.value
+    let Link tail_link ← node_tail.link
+    print tail_link.next is none
+}
+
++++ text stdout
+9
+9
+9
+generic
+1
+1
+9
+1
+1
+5
+9
+1
+1
+true

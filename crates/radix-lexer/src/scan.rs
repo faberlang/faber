@@ -1047,6 +1047,29 @@ impl<'a> Lexer<'a> {
     /// EOF retains a partial token alongside an error. Hex-pair validation belongs
     /// to `octeti_literal`, used by semantic analysis, rather than to tokenization.
     fn scan_byte_string(&mut self, start: u32) {
+        // A pipe immediately after a declaration's type occupies the union
+        // operator slot, not an expression slot where a byte literal can start.
+        if matches!(self.tokens.as_slice(), [.., Token { kind: TokenKind::Ident(head), .. }, Token { kind: TokenKind::Ident(_), .. }]
+            if self.reader_keyword_latin_keys.get(self.interner.resolve(*head)).is_some_and(|key| matches!(key.as_str(), "sit" | "varia" | "fixum")))
+        {
+            self.emit_error_with_args(
+                DiagnosticId::AsciiOperatorRetired,
+                LexErrorKind::CharacterUnexpected,
+                start,
+                vec![
+                    DiagnosticArg::new("operator", "|"),
+                    DiagnosticArg::new("glyph", "∪"),
+                    DiagnosticArg::new(
+                        "non",
+                        self.reader_keyword_surfaces
+                            .get("non")
+                            .map_or("non", String::as_str),
+                    ),
+                ],
+            );
+            self.emit_token(TokenKind::Cup, start);
+            return;
+        }
         let mut terminated = false;
         loop {
             match self.cursor.peek() {

@@ -530,37 +530,49 @@ fn violations(source: &str, words: &HashSet<String>) -> Vec<String> {
         .collect()
 }
 
-// Check constant initializers separately from the Latin input keys in type_word.
-fn contract_constant_violations(source: &str, words: &HashSet<String>) -> Vec<String> {
-    let mut in_constant = false;
-    let mut declaration = String::new();
-    let mut hits = Vec::new();
-    for line in source.lines() {
-        if !in_constant
-            && line.trim_start().starts_with("pub const ")
-            && !line.trim_start().starts_with("pub const CALLER_LABELS:")
-        {
-            in_constant = true;
-        }
-        if in_constant {
-            declaration.push_str(line);
-            declaration.push('\n');
-            if line.contains(';') {
-                hits.extend(violations(&declaration, words));
-                declaration.clear();
-                in_constant = false;
+// Mapping inputs and the caller inventory are canonical Latin, not emitted text.
+// Scan everything else in the module, including literals produced by functions.
+fn contract_text_violations(source: &str, words: &HashSet<String>) -> Vec<String> {
+    let mut text = source.to_owned();
+    for declaration in ["pub fn type_word(", "pub const CALLER_LABELS:"] {
+        if let Some(start) = text.find(declaration) {
+            let end = if declaration.starts_with("pub fn") {
+                let open = start + text[start..].find('{').expect("type_word body missing");
+                let chars: Vec<_> = text.char_indices().collect();
+                balanced_end(&chars, open, Language::Rust).expect("unclosed type_word body")
+            } else {
+                start + text[start..].find(';').expect("unclosed caller labels") + 1
+            };
+            if declaration.starts_with("pub fn") {
+                // Exclude only quoted match patterns, not their outputs or other literals.
+                let mut body = text[start..end].to_owned();
+                let patterns: Vec<_> = quoted_literals(&body, Language::Rust)
+                    .into_iter()
+                    .filter_map(|(offset, literal)| {
+                        let raw = format!("\"{literal}\"");
+                        let tail = body.get(offset..)?.strip_prefix(&raw)?;
+                        tail.trim_start()
+                            .starts_with("=>")
+                            .then_some((offset, raw.len()))
+                    })
+                    .collect();
+                for (offset, len) in patterns.into_iter().rev() {
+                    body.replace_range(offset..offset + len, " ");
+                }
+                text.replace_range(start..end, &body);
+            } else {
+                text.replace_range(start..end, " ");
             }
         }
     }
-    hits
+    violations(&text, words)
 }
 
 #[test]
-fn contract_trap_constants_are_english() {
+fn contract_trap_text_is_english() {
     let root = workspace_root();
     let mut words = pack_words(&fs::read_to_string(root.join("locale/en/pack.toml")).unwrap());
-    // These canonical type labels are unambiguous in runtime prose. Other pack
-    // keys include ordinary English words such as "in" and "be".
+    // Pack keys also contain ordinary English words, such as "in" and "be".
     words.retain(|word| {
         matches!(
             word.as_str(),
@@ -576,6 +588,10 @@ fn contract_trap_constants_are_english() {
                 | "genus"
                 | "nihil"
                 | "sermo"
+                | "verba"
+                | "paginae"
+                | "conversio"
+                | "potentia"
                 | "itera"
         )
     });
@@ -588,18 +604,100 @@ fn contract_trap_constants_are_english() {
         .split_once("\n}\n")
         .unwrap()
         .0;
-    let hits = contract_constant_violations(text, &words);
+    let hits = contract_text_violations(text, &words);
+    assert!(hits.is_empty(), "Latin words in contract text: {hits:?}");
+}
+
+// Snake-case identifiers are not prose. This module contains only trap text and
+// canonical type-word inputs; neither needs an underscore in a string literal.
+fn contract_snake_case_literals(source: &str) -> Vec<String> {
+    quoted_literals(source, Language::Rust)
+        .into_iter()
+        .map(|(_, literal)| literal)
+        .filter(|literal| {
+            let mut in_placeholder = false;
+            literal.chars().any(|ch| match ch {
+                '{' => {
+                    in_placeholder = true;
+                    false
+                }
+                '}' => {
+                    in_placeholder = false;
+                    false
+                }
+                '_' => !in_placeholder,
+                _ => false,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn contract_text_has_no_snake_case_prose() {
+    let source =
+        fs::read_to_string(workspace_root().join("crates/radix-runtime-contract/src/trap.rs"))
+            .unwrap();
+    let text = source
+        .split_once("pub mod text {")
+        .unwrap()
+        .1
+        .split_once("\n}\n")
+        .unwrap()
+        .0;
+    assert_eq!(contract_snake_case_literals(text), Vec::<String>::new());
+    assert_eq!(
+        contract_snake_case_literals(r#"pub fn bad() { format!("ascii_pack_width_overflow") }"#),
+        ["ascii_pack_width_overflow"]
+    );
     assert!(
-        hits.is_empty(),
-        "Latin words in contract constants: {hits:?}"
+        contract_snake_case_literals(
+            r#"pub fn good() { format!("ascii packing exceeds the available width") }"#
+        )
+        .is_empty()
     );
 }
 
 #[test]
-fn contract_constant_scan_detects_multiline_literals() {
+fn contract_text_scan_covers_functions_but_not_mapping_inputs() {
     let words = HashSet::from(["numerus".to_owned(), "itera".to_owned()]);
-    let source = "pub const BAD: &str =\n    \"numerus overflow\";\npub const GOOD: &str = \"integer overflow\";\n// pub const COMMENT: &str = \"itera\";\n";
-    assert_eq!(contract_constant_violations(source, &words), ["numerus"]);
+    let source = r#"
+        pub fn type_word(label: &str) -> &str { match label { "numerus" => "integer", other => other } }
+        pub const CALLER_LABELS: &[&str] = &["numerus"];
+        pub const GOOD: &str = "integer overflow";
+        pub fn bad() -> String { format!("itera failed") }
+        // "numerus overflow" is not emitted.
+    "#;
+    assert_eq!(contract_text_violations(source, &words), ["itera"]);
+    let bad_output = "pub fn type_word(label: &str) -> &str { match label { \"numerus\" => \"numerus\", _ => label } }";
+    assert_eq!(contract_text_violations(bad_output, &words), ["numerus"]);
+}
+
+// These Swift refusals are surfaced by the package diagnostic adapter. Select
+// the symbolic-capacity family without treating source-language identifiers as prose.
+fn swift_symbolic_capacity_violations(source: &str, words: &HashSet<String>) -> Vec<String> {
+    quoted_literals(source, Language::Rust)
+        .into_iter()
+        .filter(|(_, literal)| {
+            literal.contains("with a symbolic capacity is not supported in the Swift backend")
+        })
+        .flat_map(|(_, literal)| literal_violations(&literal, words))
+        .collect()
+}
+
+#[test]
+fn swift_symbolic_capacity_diagnostics_are_english() {
+    let source =
+        fs::read_to_string(workspace_root().join("crates/radix-hir-swift/src/expr/control.rs"))
+            .unwrap();
+    let words = HashSet::from(["lista".to_owned()]);
+    assert!(swift_symbolic_capacity_violations(&source, &words).is_empty());
+    let planted = r#"CodegenError::not_yet("a bounded lista conversion with a symbolic capacity is not supported in the Swift backend", args)"#;
+    assert_eq!(
+        swift_symbolic_capacity_violations(planted, &words),
+        ["lista"]
+    );
+    let english = planted.replace("lista", "list");
+    assert!(swift_symbolic_capacity_violations(&english, &words).is_empty());
 }
 
 #[test]
@@ -1021,6 +1119,7 @@ const PAREN_TRAP_CALLEES: &[&str] = &[
     "trap_form::fail(",
     "trap_form::fail_raw(",
     "trap_form::conversion_fail(",
+    "raise_conversion(",
     "trap_form::abort(",
     "trap_form::abort_raw(",
     "generate_bounded_bridge_conversion(",
@@ -1467,6 +1566,9 @@ fn trap_literal_hits(
         ranges
             .iter()
             .any(|(start, end)| start <= offset && offset < end)
+            || extracted.literals.iter().any(|(start, text)| {
+                text.contains("{fail}(") && *start <= *offset && *offset < *start + text.len()
+            })
     });
     hits
 }
@@ -1490,6 +1592,27 @@ fn trap_label_hits(
             hits.push((open + offset + inner, literal.clone(), word));
         }
     }
+    hits
+}
+
+// Python's generated unbox helper interpolates these shape-to-word labels.
+fn python_conversion_label_hits(
+    source: &str,
+    core: &HashSet<String>,
+    functions: &HashSet<String>,
+) -> Vec<(usize, String, String)> {
+    let mut hits = Vec::new();
+    let mut found = false;
+    for (offset, literal) in scan_source(source, Language::Rust).literals {
+        if !literal.trim_start().starts_with("words = {") {
+            continue;
+        }
+        found = true;
+        for (inner, word) in word_hit_offsets(&literal, core, functions) {
+            hits.push((offset + inner, literal.clone(), word));
+        }
+    }
+    assert!(found, "Python conversion label table missing");
     hits
 }
 
@@ -1557,16 +1680,22 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
         "\n    ! A store into an i64 slot: the value must fit.\n    function faber_i64(x) result(r)\n        integer(wk), intent(in) :: x\n        integer(int64) :: r\n        character(len=48) :: shown\n        if (x < -9223372036854775807_wk - 1_wk .or. x > 9223372036854775807_wk) then\n            write(shown, '(I0)') x\n            call faber_fail(trim(shown)//' does not fit in `i64`')\n        end if\n        r = int(x, int64)\n    end function faber_i64\n",
         "in",
     ),
+    // crates/radix-hir-go/src/expr/access.rs
+    (
+        "crates/radix-hir-go/src/expr/access.rs",
+        "expected non-negative integer index",
+        "non",
+    ),
+    (
+        "crates/radix-hir-go/src/expr/access.rs",
+        "expected non-negative integer index",
+        "non",
+    ),
     // crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs
     (
         "crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs",
         "does not fit in `{}` (collection element)",
         "in",
-    ),
-    (
-        "crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs",
-        "non-ASCII byte",
-        "non",
     ),
     // crates/radix-hir-go/src/expr/ops.rs
     (
@@ -1620,6 +1749,11 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
         "crates/radix-hir-python/src/store.rs",
         "raise FaberTrap(f\"{{value}} does not fit in `{{ty}}` ({{at}}){{inferred}}{{note}}\", {})",
+        "in",
+    ),
+    (
+        "crates/radix-hir-python/src/store.rs",
+        "raise FaberTrap(f\"NaN does not fit in `saturating<{{ty}}>`{{' (' + at + ')' if at else ''}}{{inferred}}\", {})",
         "in",
     ),
     // crates/radix-hir-python/src/tensor_runtime.py: lookup keys of the
@@ -1721,12 +1855,6 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
         "crates/radix-hir-ts/src/expr/control.rs",
         "((__s, __i) => { const __c = Array.from(__s); if (__i < 0) throw __faberRaise(\"expected non-negative integer index\",70,false); if (__i >= __c.length) throw __faberRaise(\"text index out of bounds\",70,false); return __c[__i]; })(",
-        "non",
-    ),
-    // crates/radix-hir-ts/src/expr/convert.rs
-    (
-        "crates/radix-hir-ts/src/expr/convert.rs",
-        "; if ([...text].some((ch) => ch.charCodeAt(0) > 0x7f)) { throw __faberRaise(\"ascii conversion non-ascii byte\",70,false); } return text; } catch { ",
         "non",
     ),
 ];
@@ -2666,6 +2794,11 @@ fn trap_and_runtime_literals_carry_no_la_spellings() {
             emitter_actual.push(((*file).to_owned(), literal, word));
         }
     }
+    let python_labels = "crates/radix-hir-python/src/valor.rs";
+    let source = fs::read_to_string(root.join(python_labels)).unwrap();
+    for (_, literal, word) in python_conversion_label_hits(&source, &core, &functions) {
+        emitter_actual.push((python_labels.to_owned(), literal, word));
+    }
     let emitter_mismatches = exception_count_mismatches(
         TRAP_LITERAL_EXCEPTIONS.iter().copied(),
         emitter_actual
@@ -2743,6 +2876,35 @@ fn planted_single_word_and_multiline_trap_arguments_are_detected() {
 }
 
 #[test]
+fn swift_json_value_helper_trap_text_is_english() {
+    let source = fs::read_to_string(workspace_root().join("crates/radix-hir-swift/src/lib.rs"))
+        .expect("read Swift helpers");
+    let helper = source
+        .split_once("const JSON_VALOR_HELPERS: &str = r#\"")
+        .expect("JSON value helper")
+        .1
+        .split_once("\"#;")
+        .expect("end of JSON value helper")
+        .0;
+    let pack = fs::read_to_string(workspace_root().join("locale/en/pack.toml")).unwrap();
+    let words = pack_words(&pack);
+    let functions = HashSet::new();
+    assert!(trap_literal_hits(helper, Language::Rust, &words, &functions).is_empty());
+    let planted = r#"faberFail("JSON number is outside the valor range", 65)"#;
+    assert_eq!(
+        hit_words(trap_literal_hits(
+            planted,
+            Language::Rust,
+            &words,
+            &functions
+        )),
+        ["valor"]
+    );
+    let display = r#"let label = "valor""#;
+    assert!(trap_literal_hits(display, Language::Rust, &words, &functions).is_empty());
+}
+
+#[test]
 fn planted_emitter_trap_literals_are_enforced_and_scoped() {
     let (core, functions) = planted_words_and_tables();
     // An emitter template embedding a foreign trap call is trap context, even
@@ -2765,6 +2927,7 @@ fn planted_emitter_trap_literals_are_enforced_and_scoped() {
     // too, in every spelling the emitters use.
     for source in [
         r#"crate::trap_form::fail(codegen, "textus to numerus conversion failed")"#,
+        r#"crate::expr::trap_form::raise_conversion("text", "bivalens")"#,
         r#"crate::trap::c_trap_lit("no ordo member has this value", kind)"#,
         r#"writer.write("throw __faberRaise(\"vector conversio width mismatch\",70,false);")"#,
         r#"write_closed_result_conversion_outcome(emitter, mark, recovery, "bounded lista literal exceeds capacity", abort)"#,
@@ -2829,6 +2992,32 @@ fn planted_trap_label_is_detected() {
     );
     let english = r#"fn label(self) -> &'static str { match self { Self::Number => "integer" } }"#;
     assert!(trap_label_hits(english, &core, &functions).is_empty());
+}
+
+#[test]
+fn planted_interpolated_fail_call_is_detected() {
+    let (core, functions) = planted_words_and_tables();
+    let bad =
+        r#"writer.write(&format!("if bad { {fail}(\"matrix conversio length mismatch\"); }"))"#;
+    assert_eq!(
+        hit_words(trap_literal_hits(bad, Language::Rust, &core, &functions)),
+        ["conversio"]
+    );
+    let good =
+        r#"writer.write(&format!("if bad { {fail}(\"list to matrix conversion failed\"); }"))"#;
+    assert!(trap_literal_hits(good, Language::Rust, &core, &functions).is_empty());
+}
+
+#[test]
+fn planted_python_conversion_label_is_detected() {
+    let (core, functions) = planted_words_and_tables();
+    let latin = r#"writer.writeln("    words = {\"i\": \"numerus\"}");"#;
+    assert_eq!(
+        hit_words(python_conversion_label_hits(latin, &core, &functions)),
+        ["numerus"]
+    );
+    let english = r#"writer.writeln("    words = {\"i\": \"integer\"}");"#;
+    assert!(python_conversion_label_hits(english, &core, &functions).is_empty());
 }
 
 #[test]

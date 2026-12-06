@@ -1,5 +1,27 @@
 use super::{OutputMode, PackageMirArtifactRoute, Target};
 
+#[test]
+fn empty_implied_literal_lockstep_admission_is_pascal_only() {
+    for target in Target::ALL {
+        assert_eq!(
+            target.admits_empty_implied_literal_lockstep(),
+            *target == Target::HirPascal,
+            "{target:?}"
+        );
+    }
+}
+
+#[test]
+fn shortest_range_lockstep_admission_is_fortran_only() {
+    for target in Target::ALL {
+        assert_eq!(
+            target.zips_range_lockstep(),
+            *target == Target::HirFortran,
+            "{target:?}"
+        );
+    }
+}
+
 /// One arm per variant, no wildcard: adding a `Target` variant fails
 /// this function's compilation, forcing the variant into the walk;
 /// removing one fails the same compilation. This match is the domain
@@ -25,6 +47,7 @@ fn universe_spelling(target: Target) -> &'static str {
         Target::MirAmd => "amd",
         Target::MirMetal => "metal-text",
         Target::MirWgsl => "wgsl-text",
+        Target::AirStableHlo => "stablehlo",
         Target::MirSexp => "sexp",
         Target::MirBasic => "basic",
         Target::MirEvm => "evm",
@@ -59,6 +82,7 @@ fn all_is_exactly_the_variant_set() {
         "amd",
         "metal-text",
         "wgsl-text",
+        "stablehlo",
         "sexp",
         "basic",
         "evm",
@@ -421,5 +445,30 @@ fn mir_backed_classification_covers_target_domain() {
                 | "scena"
         );
         assert_eq!(target.is_mir_backed(), expected, "{target:?}");
+    }
+}
+
+#[test]
+fn stablehlo_identity_and_feature() {
+    let target = Target::AirStableHlo;
+    assert_eq!(target.as_str(), "stablehlo");
+    assert_eq!(
+        target.availability_spellings(),
+        &["stablehlo", "tpu", "xla"]
+    );
+    assert_eq!(target.required_feature(), Some("air-stablehlo"));
+    assert_eq!(target.is_available(), cfg!(feature = "air-stablehlo"));
+    assert!(!target.lowers_cli_entry());
+    assert!(target.supported_leaves().is_empty());
+}
+
+#[test]
+fn optional_range_extremum_store_is_target_scoped() {
+    for target in Target::ALL {
+        assert_eq!(
+            target.supports_optional_range_extremum_store(),
+            matches!(target, Target::MirClif | Target::HirRust),
+            "{target:?}"
+        );
     }
 }

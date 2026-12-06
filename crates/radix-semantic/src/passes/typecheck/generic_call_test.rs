@@ -315,6 +315,7 @@ fn math_namespace_interface() -> crate::file_interface::FileInterface {
             type_params: vec![
                 crate::file_interface::InterfaceCallableParam {
                     domain: None,
+                    domain_named: false,
                     name: "M".to_owned(),
                     kind: radix_syntax::GenericParamKind::Size,
                     constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,
@@ -322,6 +323,7 @@ fn math_namespace_interface() -> crate::file_interface::FileInterface {
                 },
                 crate::file_interface::InterfaceCallableParam {
                     domain: None,
+                    domain_named: false,
                     name: "N".to_owned(),
                     kind: radix_syntax::GenericParamKind::Size,
                     constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,
@@ -707,5 +709,90 @@ incipit {
 }",
         DiagnosticId::CannotInferTensorShape,
         &[DiagnosticArg::new("param", "N")],
+    );
+}
+
+#[test]
+fn substituted_union_absorbs_never() {
+    let unit = crate::test_support::analyze_ok_la(
+        r#"functio value<T>(numerus x) → T ∪ numerus {
+    redde x
+}
+incipit {
+    sit _ x ← value<numquam>(1)
+    nota x
+}"#,
+    );
+    let tys = crate::test_support::entry_local_tys(&unit);
+    assert!(
+        matches!(
+            unit.types.get(tys[0]),
+            crate::Type::Primitive(crate::Primitive::Int)
+        ),
+        "{:?}",
+        unit.types.get(tys[0])
+    );
+}
+
+#[test]
+fn substituted_optional_bottom_is_none() {
+    let unit = crate::test_support::analyze_ok_la(
+        r#"functio value<T>(T ∪ nihil x) → T ∪ nihil {
+    redde x
+}
+incipit {
+    sit _ x ← value<numquam>(nulla)
+    nota x
+}"#,
+    );
+    let tys = crate::test_support::entry_local_tys(&unit);
+    assert!(
+        matches!(
+            unit.types.get(tys[0]),
+            crate::Type::Primitive(crate::Primitive::None)
+        ),
+        "{:?}",
+        unit.types.get(tys[0])
+    );
+}
+
+#[test]
+fn substituted_union_keeps_optional_inhabited_member() {
+    let unit = crate::test_support::analyze_ok_la(
+        r#"functio value<T>(T ∪ numerus ∪ nihil x) → T ∪ numerus ∪ nihil {
+    redde x
+}
+incipit {
+    sit _ x ← value<numquam>(1)
+    nota x
+}"#,
+    );
+    let tys = crate::test_support::entry_local_tys(&unit);
+    let crate::Type::Option(inner) = unit.types.get(tys[0]) else {
+        panic!(
+            "expected optional integer, got {:?}",
+            unit.types.get(tys[0])
+        );
+    };
+    assert!(matches!(
+        unit.types.get(*inner),
+        crate::Type::Primitive(crate::Primitive::Int)
+    ));
+}
+
+#[test]
+fn substituted_union_of_two_bottoms_is_bottom() {
+    let unit = crate::test_support::analyze_ok_la(
+        r#"functio value<T, U>() → T ∪ U { itera ∞ { } }
+incipit { sit _ x ← value<numquam, numquam>() }"#,
+    );
+    let tys = crate::test_support::entry_local_tys(&unit);
+    assert!(
+        matches!(
+            unit.types.get(tys[0]),
+            crate::Type::Primitive(crate::Primitive::Never)
+        ),
+        "{:?}",
+        unit.types.get(tys[0])
     );
 }

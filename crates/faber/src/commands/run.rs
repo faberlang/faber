@@ -101,7 +101,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
     // Package discovery and execution require absolute inputs; resolve the
     // caller-relative path before any route selection or package handoff.
     let input_path = package::absolutize_path(&args.path);
-    if package::manifestless_file_is_ir_only(&input_path) {
+    if package::manifestless_file_is_unsupported_ir_only(&input_path) {
         eprintln!("error: cannot run an IR-only file; S-expression IR input is not supported");
         exit_status::exit_usage();
     }
@@ -1641,7 +1641,8 @@ pub(super) fn package_prep_reason(
         Some(HostFallback::CliEntry)
     } else if package::manifestless_file_declares_non_kernel_import_with_locale(
         input_path, cli_locale,
-    ) {
+    ) || package::manifestless_file_is_hir_only(input_path)
+    {
         Some(HostFallback::FileImports)
     } else {
         None
@@ -1665,6 +1666,7 @@ pub(super) fn is_package_interpret_input(path: &Path) -> bool {
 fn is_package_interpret_input_with_locale(path: &Path, cli_locale: Option<&str>) -> bool {
     package::is_manifest_backed_or_directory_package_input(path)
         || package::manifestless_file_declares_non_kernel_import_with_locale(path, cli_locale)
+        || package::manifestless_file_is_hir_only(path)
 }
 
 /// Whether `path` is an existing file with exactly the UTF-8 extension `fab`.

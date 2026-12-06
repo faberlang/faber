@@ -1685,7 +1685,7 @@ fn f086_bytes_append_non_place_returns_modified() {
         .last_mut()
         .unwrap()
         .values
-        .insert(MirValueId(0), crate::Value::Bytes(vec![]));
+        .insert(MirValueId(0), crate::Value::Bytes(vec![].into()));
     // Byte to append: 42.
     runner
         .frames
@@ -1710,7 +1710,7 @@ fn f086_bytes_append_non_place_returns_modified() {
     );
     assert_eq!(
         result.unwrap(),
-        crate::Value::Bytes(vec![42]),
+        crate::Value::Bytes(vec![42].into()),
         "F-086: octeti append must return modified octeti"
     );
 }
@@ -3151,6 +3151,53 @@ fn witness_ended_stores_apply_runtime_bounds_and_all_policies() {
             Some(format!("{name}<i32, witness range>").as_str())
         );
     }
+}
+
+fn run_int_unsigned_cast(value: i64) -> Result<Value, RunnerError> {
+    use crate::host::BufferHost;
+    use radix_lexer::Interner;
+    use radix_mir::{MirConversion, MirConversionFlavor, MirValidationContext};
+    use radix_types::{Primitive, TypeTable};
+
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Int);
+    let unsigned = types.primitive(Primitive::Unsigned);
+    let program = MirProgram::new();
+    let context = MirValidationContext::new(&types);
+    let interner = Interner::new();
+    let mut host = BufferHost::default();
+    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    let conversion = MirConversion {
+        store: None,
+        flavor: MirConversionFlavor::Cast,
+        source_ty: MirType::semantic(numerus),
+        target_ty: MirType::semantic(unsigned),
+        params: Vec::new(),
+        recovery: None,
+        recovery_block: None,
+        struct_defaults: Vec::new(),
+    };
+    runner.eval_convert(
+        &conversion,
+        &[MirOperand::Constant(MirConstant::Int(value))],
+        Span::default(),
+    )
+}
+
+#[test]
+fn int_to_unsigned_cast_carries_magnitude_and_refuses_negative_values() {
+    assert_eq!(
+        run_int_unsigned_cast(0).expect("zero carries to the unsigned carrier"),
+        Value::UInt(0)
+    );
+    assert_eq!(
+        run_int_unsigned_cast(i64::MAX).expect("the full nonnegative range carries"),
+        Value::UInt(i64::MAX as u64)
+    );
+    let trap = run_int_unsigned_cast(-1)
+        .expect_err("a negative integer is out of range for the unsigned carrier");
+    assert_eq!(trap.code, "runner_conversion");
+    assert_eq!(trap.issue, "runner_integer_conversion_out_of_range");
 }
 
 fn run_saturating_float_int_conversion(

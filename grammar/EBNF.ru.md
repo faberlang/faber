@@ -61,9 +61,9 @@ array_destruct ::= ('пусть' | 'изменяемый') array_pattern ('←' 
 # [025] object_destruct
 object_destruct ::= ('пусть' | 'изменяемый') object_pattern ('←' (expression | await_rhs))
 # [026] functio_decl
-functio_decl ::= 'функция' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
+functio_decl ::= 'функция' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? statement_body
 # [027] kernel_decl
-kernel_decl ::= annotation* 'ядро' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? block_stmt
+kernel_decl ::= annotation* 'ядро' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? statement_body
 # [028] kernel_mode
 kernel_mode ::= 'ослабленный' | 'небезопасный'
 # [029] param_list
@@ -161,7 +161,7 @@ genus_const_decl ::= 'константа' type_annotation IDENTIFIER '=' const_i
 # [075] field_decl
 field_decl ::= (('пусть' | 'изменяемый')? type_annotation IDENTIFIER 'опциональный'? ('=' const_init)?) | genus_const_decl
 # [076] functio_method_decl
-functio_method_decl ::= 'функция' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
+functio_method_decl ::= 'функция' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? statement_body
 # [077] annotation
 annotation ::= nucleum_annotation | faber_annotation | radix_annotation | braced_annotation | annotation_sugar
 # [078] annotation_name
@@ -332,369 +332,371 @@ si_stmt ::= 'если' si_tail
 si_tail ::= expression arm ('иначе_если' si_tail | secus_clause)?
 # [161] secus_clause
 secus_clause ::= 'иначе' else_arm
-# [162] arm
-arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [163] else_arm
-else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [164] dum_stmt
-dum_stmt ::= 'пока' expression (block_stmt | ergo_joint statement) cape_clause?
-# [165] itera_stmt
-itera_stmt ::= 'для' (itera_clause (',' itera_clause)* | 'ссылка' expression) apud_clause? filum_clause? (('изменяемый' | 'пусть') itera_binding)? (('пока' | 'до') expression)? ('если' expression)? (block_stmt | ergo_joint statement) cape_clause?
-# [166] itera_clause
+# [162] statement_body
+statement_body ::= block_stmt | ergo_joint statement | '∴' expression
+# [163] arm
+arm ::= statement_body cape_clause?
+# [164] else_arm
+else_arm ::= statement_body cape_clause?
+# [165] dum_stmt
+dum_stmt ::= 'пока' expression statement_body cape_clause?
+# [166] itera_stmt
+itera_stmt ::= 'для' (itera_clause (',' itera_clause)* | 'ссылка' expression) apud_clause? filum_clause? (('изменяемый' | 'пусть') itera_binding)? (('пока' | 'до') expression)? ('если' expression)? statement_body cape_clause?
+# [167] itera_clause
 itera_clause ::= ('из' | 'диапазон') expression ('с' expression)* | implied_range ('с' (implied_range | expression))* | unbounded_range
-# [167] implied_range
+# [168] implied_range
 implied_range ::= ('исключая' | 'включая') additive_expr ('шаг' additive_expr)?
-# [168] unbounded_range
+# [169] unbounded_range
 unbounded_range ::= '∞' ('шаг' additive_expr)?
-# [169] itera_binding
+# [170] itera_binding
 itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('с' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
-# [170] apud_clause
+# [171] apud_clause
 apud_clause ::= 'при' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [171] elige_stmt
+# [172] elige_stmt
 elige_stmt ::= 'выбери' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [172] casu_elige_clause
-casu_elige_clause ::= 'случай' expression (',' expression)* (block_stmt | ergo_joint statement)
-# [173] ceterum_clause
-ceterum_clause ::= 'прочее' (block_stmt | ergo_joint statement)
-# [174] discerne_stmt
+# [173] casu_elige_clause
+casu_elige_clause ::= 'случай' expression (',' expression)* statement_body
+# [174] ceterum_clause
+ceterum_clause ::= 'прочее' statement_body
+# [175] discerne_stmt
 discerne_stmt ::= 'сопоставь' 'все'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [175] discriminants
+# [176] discriminants
 discriminants ::= subject_path ('с' subject_path)*
-# [176] subject_path
+# [177] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [177] casu_variant_clause
-casu_variant_clause ::= 'случай' patterns (block_stmt | ergo_joint statement)
-# [178] patterns
+# [178] casu_variant_clause
+casu_variant_clause ::= 'случай' patterns statement_body
+# [179] patterns
 patterns ::= pattern ('с' pattern)*
-# [179] pattern
+# [180] pattern
 pattern ::= pattern_atom ('или' pattern_atom)*
-# [180] pattern_atom
+# [181] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [181] negated_number
+# [182] negated_number
 negated_number ::= '-' NUMBER
-# [182] type_pattern
+# [183] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [183] ut_pattern
+# [184] ut_pattern
 ut_pattern ::= ('как' IDENTIFIER) | (('пусть' | 'изменяемый') pattern_binding (',' pattern_binding)*)
-# [184] pattern_binding
+# [185] pattern_binding
 pattern_binding ::= (IDENTIFIER ('как' IDENTIFIER)?) | '?'
-# [185] custodi_stmt
+# [186] custodi_stmt
 custodi_stmt ::= 'огради' '{' si_guard_clause+ '}'
-# [186] si_guard_clause
-si_guard_clause ::= 'если' expression (block_stmt | ergo_joint statement)
-# [187] ex_stmt
+# [187] si_guard_clause
+si_guard_clause ::= 'если' expression statement_body
+# [188] ex_stmt
 ex_stmt ::= 'из' expression ('пусть' | 'изменяемый') extract_fields
-# [188] extract_fields
+# [189] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [189] extract_field
+# [190] extract_field
 extract_field ::= IDENTIFIER ('как' IDENTIFIER)?
-# [190] ceteri_field
+# [191] ceteri_field
 ceteri_field ::= 'остаток' IDENTIFIER
-# [191] redde_stmt
+# [192] redde_stmt
 redde_stmt ::= 'верни' ('поток' expression? | 'жди' expression | expression?)
-# [192] exspecta_stmt
+# [193] exspecta_stmt
 exspecta_stmt ::= 'жди' expression
-# [193] await_rhs
+# [194] await_rhs
 await_rhs ::= 'жди' expression
-# [194] cede_stmt
+# [195] cede_stmt
 cede_stmt ::= 'уступи' ('жди' expression | expression)
-# [195] rumpe_stmt
+# [196] rumpe_stmt
 rumpe_stmt ::= 'прерви'
-# [196] perge_stmt
+# [197] perge_stmt
 perge_stmt ::= 'продолжи'
-# [197] tacet_stmt
+# [198] tacet_stmt
 tacet_stmt ::= 'бездействие'
-# [198] siste_stmt
+# [199] siste_stmt
 siste_stmt ::= 'стоп'
-# [199] iace_stmt
+# [200] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [200] iace_expr
+# [201] iace_expr
 iace_expr ::= ('брось' | 'паника') expression
-# [201] iace_guarded_expr
+# [202] iace_guarded_expr
 iace_guarded_expr ::= ('брось' | 'паника') expression NO_NEWLINE 'если' expression
-# [202] cape_clause
+# [203] cape_clause
 cape_clause ::= 'поймай' IDENTIFIER block_stmt
-# [203] adfirma_stmt
+# [204] adfirma_stmt
 adfirma_stmt ::= 'утверди' expression ('паника' expression)?
-# [204] requirit_stmt
+# [205] requirit_stmt
 requirit_stmt ::= 'требуй' expression 'брось' expression
-# [205] reice_stmt
+# [206] reice_stmt
 reice_stmt ::= 'отклони' expression 'брось' expression
-# [206] expression
+# [207] expression
 expression ::= assignment
-# [207] transfer
+# [208] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [208] value_marker
+# [209] value_marker
 value_marker ::= 'владение' | 'копия'
-# [209] assignment
+# [210] assignment
 assignment ::= transfer ('←' ('копия'? assignment | await_rhs) | ('↤' | '↞') (assignment | await_rhs) via_clause? inline_default?)?
-# [210] inc_dec_stmt
+# [211] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [211] place
+# [212] place
 place ::= call_expr
-# [212] ternary
+# [213] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [213] aut_expr
+# [214] aut_expr
 aut_expr ::= et_expr (('или') et_expr)*
-# [214] et_expr
+# [215] et_expr
 et_expr ::= equality (('и') equality)*
-# [215] equality
+# [216] equality
 equality ::= comparison equality_tail*
-# [216] equality_tail
+# [217] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('есть' | 'не' 'есть') type_annotation
-# [217] comparison
+# [218] comparison
 comparison ::= format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
-# [218] format_expr
+# [219] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [219] bitwise_or_expr
+# [220] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [220] bitwise_xor_expr
+# [221] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [221] bitwise_and_expr
+# [222] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [222] shift_expr
+# [223] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [223] range_expr
+# [224] range_expr
 range_expr ::= additive_expr range_tail?
-# [224] range_tail
+# [225] range_tail
 range_tail ::= ('‥' | '…') additive_expr ('шаг' additive_expr)?
-# [225] additive_expr
+# [226] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicative_expr)*
-# [226] multiplicative_expr
+# [227] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [227] vel_expr
+# [228] vel_expr
 vel_expr ::= unary_expr ('либо' 'каждый'? vel_rhs)*
-# [228] vel_rhs
+# [229] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [229] vel_range_tail
+# [230] vel_range_tail
 vel_range_tail ::= ('‥' | '…') unary_expr ('шаг' unary_expr)?
-# [230] unary_expr
+# [231] unary_expr
 unary_expr ::= ('-' | '¬' | 'не' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
-# [231] rounding_expr
+# [232] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [232] gradient_expr
+# [233] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [233] gradient_selection
+# [234] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [234] gradient_place
+# [235] gradient_place
 gradient_place ::= expression
-# [235] cast_expr
+# [236] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr | '↠' type_annotation via_clause? inline_default?)* inline_default?
-# [236] conversio_expr
+# [237] conversio_expr
 conversio_expr ::= conversio_tail
-# [237] conversio_tail
+# [238] conversio_tail
 conversio_tail ::= '↦' type_annotation via_clause? inline_default?
-# [238] via_clause
+# [239] via_clause
 via_clause ::= 'через' IDENTIFIER
-# [239] inline_default
+# [240] inline_default
 inline_default ::= '⊥' unary_expr
-# [240] call_expr
+# [241] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | imaginary_suffix | optional_suffix | non_null_suffix)*
-# [241] call_suffix
+# [242] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [242] member_suffix
+# [243] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [243] transpose_suffix
+# [244] transpose_suffix
 transpose_suffix ::= '⊺'
-# [244] imaginary_suffix
+# [245] imaginary_suffix
 imaginary_suffix ::= 'ⅈ'
-# [245] optional_suffix
+# [246] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [246] non_null_suffix
+# [247] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [247] argument_list
+# [248] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [248] argument
+# [249] argument
 argument ::= template_argument | (call_marker | 'ось')? 'раскрой'? expression
-# [249] call_marker
+# [250] call_marker
 call_marker ::= 'ссылка' | 'изменяемый' | 'владение' | 'копия'
-# [250] template_argument
+# [251] template_argument
 template_argument ::= 'раскрой'? IDENTIFIER ':' expression
-# [251] literal
+# [252] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'истина' | 'ложь' | 'нуль' | '∞' | 'NaN' | 'π'
-# [252] regex_literal
+# [253] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [253] primary
+# [254] primary
 primary ::= IDENTIFIER | literal | regex_literal | 'сам' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | mapa_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [254] ad_expr
+# [255] ad_expr
 ad_expr ::= 'вызов' ASCII_STRING ad_opener?
-# [255] ad_opener
+# [256] ad_opener
 ad_opener ::= '(' expression ')'
-# [256] array_literal
+# [257] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [257] array_element_list
+# [258] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [258] array_element
+# [259] array_element
 array_element ::= argument | '_'
-# [259] iuncta_expr
+# [260] iuncta_expr
 iuncta_expr ::= 'кортеж' type_arguments '[' argument_list? ']'
-# [260] json_literal
+# [261] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [261] json_member
+# [262] json_member
 json_member ::= STRING ':' json_value
-# [262] typed_constructor
+# [263] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [263] field_list
+# [264] field_list
 field_list ::= field_init (',' field_init)*
-# [264] field_init
+# [265] field_init
 field_init ::= (field_key ('←' | '=') expression) | (field_key '↤' expression via_clause? inline_default?) | IDENTIFIER
-# [265] field_key
+# [266] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [266] construction_source
+# [267] construction_source
 construction_source ::= 'из' call_expr
-# [267] json_value
+# [268] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [268] json_object
+# [269] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [269] json_array
+# [270] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [270] json_string
+# [271] json_string
 json_string ::= STRING
-# [271] json_number
+# [272] json_number
 json_number ::= NUMBER
-# [272] finge_expr
+# [273] finge_expr
 finge_expr ::= 'вариант' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [273] qualified_ident
+# [274] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [274] praefixum_expr
+# [275] praefixum_expr
 praefixum_expr ::= 'предвычисление' block_stmt
-# [275] scriptum_expr
+# [276] scriptum_expr
 scriptum_expr ::= 'формат' '(' STRING (',' expression)* ')'
-# [276] lege_expr
+# [277] lege_expr
 lege_expr ::= 'читай' 'строка'?
-# [277] mapa_expr
+# [278] mapa_expr
 mapa_expr ::= 'отображение' 'из' equality ('и' equality)* apud_clause? ('пусть' IDENTIFIER ('и' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
-# [278] reducta_head
+# [279] reducta_head
 reducta_head ::= 'свертка' 'через' reducta_op | '∑' | '∏' | '∀' | '∃'
-# [279] reducta_expr
+# [280] reducta_expr
 reducta_expr ::= reducta_head ('из' reducta_source | implied_range_tight) ('с' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [280] reducta_op
+# [281] reducta_op
 reducta_op ::= 'сумма' | 'произведение' | 'макс' | 'мин' | 'аргмакс' | 'аргмин' | 'все' | 'любой' | 'счет' | 'первый' | IDENTIFIER
-# [281] reducta_source
+# [282] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [282] implied_range_tight
+# [283] implied_range_tight
 implied_range_tight ::= ('исключая' | 'включая') unary_expr ('шаг' unary_expr)?
-# [283] reducta_group
+# [284] reducta_group
 reducta_group ::= 'на' (group_key | '[' expression (',' expression)* ']')
-# [284] group_key
+# [285] group_key
 group_key ::= unary_expr
-# [285] reducta_body
+# [286] reducta_body
 reducta_body ::= ('пусть' | 'изменяемый') IDENTIFIER conversio_expr? ('с' IDENTIFIER conversio_expr?)* ('если' expression)* (block_stmt | '∴' expression)
-# [286] carried_reducta_expr
+# [287] carried_reducta_expr
 carried_reducta_expr ::= 'свертка' (itera_clause (',' itera_clause)* | 'ссылка' expression) apud_clause? 'перенос' expression 'как' IDENTIFIER (('изменяемый' | 'пусть') itera_binding)? ('если' expression)* (block_stmt | '∴' expression)
-# [287] scan_expr
-scan_expr ::= 'скан' 'через' scan_op ('итог' ('включая' | 'исключая'))? 'из' expression apud_clause scan_group? scan_order_clause? filum_clause 'пусть' IDENTIFIER conversio_tail? block_stmt
-# [288] scan_op
+# [288] scan_expr
+scan_expr ::= 'скан' 'через' scan_op ('итог' ('включая' | 'исключая'))? 'из' expression apud_clause scan_group? scan_order_clause? filum_clause 'пусть' IDENTIFIER conversio_tail? (block_stmt | '∴' expression)
+# [289] scan_op
 scan_op ::= 'сумма' | 'произведение' | 'макс' | 'мин' | 'аргмакс' | 'аргмин' | 'первый' | 'все' | 'любой' | 'счет' | IDENTIFIER
-# [289] scan_group
+# [290] scan_group
 scan_group ::= 'на' expression
-# [290] scan_order_clause
+# [291] scan_order_clause
 scan_order_clause ::= 'порядок' ('возрастание' | 'убывание')
-# [291] sort_expr
+# [292] sort_expr
 sort_expr ::= 'сортировка' 'через' sort_direction ('из' | 'ссылка') expression sort_body?
-# [292] sort_direction
+# [293] sort_direction
 sort_direction ::= 'возрастание' | 'убывание' | IDENTIFIER
-# [293] sort_body
-sort_body ::= ('пусть' | 'изменяемый') IDENTIFIER block_stmt
-# [294] filum_clause
+# [294] sort_body
+sort_body ::= ('пусть' | 'изменяемый') IDENTIFIER (block_stmt | '∴' expression)
+# [295] filum_clause
 filum_clause ::= 'поток' ('lane' | 'group')
-# [295] capta_expr
+# [296] capta_expr
 capta_expr ::= 'перехвати' block_stmt
-# [296] object_pattern
+# [297] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [297] pattern_property
+# [298] pattern_property
 pattern_property ::= 'остаток'? IDENTIFIER ('как' IDENTIFIER)?
-# [298] array_pattern
+# [299] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [299] array_pattern_element
+# [300] array_pattern_element
 array_pattern_element ::= '?' | 'остаток'? name_slot
-# [300] nota_stmt
+# [301] nota_stmt
 nota_stmt ::= ('печатай' | 'отладь' | 'предупреди' | 'пиши') expression (',' expression)*
-# [301] entry_header
+# [302] entry_header
 entry_header ::= ('аргументы' IDENTIFIER)? 'асинхронный'? ('выход' expression)?
-# [302] incipit_stmt
+# [303] incipit_stmt
 incipit_stmt ::= 'начало' entry_header block_stmt
-# [303] probandum_decl
+# [304] probandum_decl
 probandum_decl ::= 'опиши' STRING proba_modifier* '{' probandum_body '}'
-# [304] probandum_body
+# [305] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [305] proba_stmt
+# [306] proba_stmt
 proba_stmt ::= 'тест' STRING proba_modifier* block_stmt
-# [306] proba_modifier
+# [307] proba_modifier
 proba_modifier ::= 'откажет' | 'пропусти' STRING | 'предстоит' STRING | 'только' | 'метка' STRING | 'таймаут' NATURAL | 'замер' | 'повтори' NATURAL | 'хрупкий' NATURAL | 'исключительно' STRING
-# [307] praepara_block
+# [308] praepara_block
 praepara_block ::= ('подготовка' | 'подготовит' | 'очистка' | 'очистит') 'все'? 'асинхронный'? block_stmt
-# [308] fac_stmt
+# [309] fac_stmt
 fac_stmt ::= 'делай' fac_modifier* block_stmt cape_clause? ('пока' expression)?
-# [309] fac_modifier
+# [310] fac_modifier
 fac_modifier ::= 'все' | 'пакетно' | 'устройство' | 'пригодный' | 'чистый' | 'неизменяемый' | 'статический'
-# [310] sexp_ir_section
+# [311] sexp_ir_section
 sexp_ir_section ::= (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER) NEWLINE SEXP_IR_LINES
-# [311] IDENTIFIER
+# [312] IDENTIFIER
 IDENTIFIER ::=
-# [312] MATH_WORD
+# [313] MATH_WORD
 MATH_WORD ::=
-# [313] NUMBER
+# [314] NUMBER
 NUMBER ::=
-# [314] NATURAL
+# [315] NATURAL
 NATURAL ::=
-# [315] STRING
+# [316] STRING
 STRING ::=
-# [316] ASCII_STRING
+# [317] ASCII_STRING
 ASCII_STRING ::=
-# [317] BACKTICK_STRING
+# [318] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [318] OCTETI_STRING
+# [319] OCTETI_STRING
 OCTETI_STRING ::=
-# [319] REGEX_TYPE_WORD
+# [320] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [320] REGEX_BODY
+# [321] REGEX_BODY
 REGEX_BODY ::=
-# [321] NEWLINE
+# [322] NEWLINE
 NEWLINE ::=
-# [322] WIDTH_MARKER
+# [323] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [323] COMPLEX_WIDTH_SUGAR
+# [324] COMPLEX_WIDTH_SUGAR
 COMPLEX_WIDTH_SUGAR ::=
-# [324] LISTA_WIDTH_SUGAR
+# [325] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [325] TENSOR_WIDTH_SUGAR
+# [326] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [326] SPARSA_WIDTH_SUGAR
+# [327] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [327] VECTOR_WIDTH_SUGAR
+# [328] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [328] MATRIX_WIDTH_SUGAR
+# [329] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [329] FRONTMATTER_DELIMITER
+# [330] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [330] TOML_LINES
+# [331] TOML_LINES
 TOML_LINES ::=
-# [331] TOML_MARKER
+# [332] TOML_MARKER
 TOML_MARKER ::=
-# [332] FABER_MARKER
+# [333] FABER_MARKER
 FABER_MARKER ::=
-# [333] FABER_TEST_MARKER
+# [334] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [334] STREAM_MARKER
+# [335] STREAM_MARKER
 STREAM_MARKER ::=
-# [335] STREAM_LINES
+# [336] STREAM_LINES
 STREAM_LINES ::=
-# [336] SEXP_HIR_MARKER
+# [337] SEXP_HIR_MARKER
 SEXP_HIR_MARKER ::=
-# [337] SEXP_MIR_MARKER
+# [338] SEXP_MIR_MARKER
 SEXP_MIR_MARKER ::=
-# [338] SEXP_KIR_MARKER
+# [339] SEXP_KIR_MARKER
 SEXP_KIR_MARKER ::=
-# [339] SEXP_IR_LINES
+# [340] SEXP_IR_LINES
 SEXP_IR_LINES ::=
-# [340] ANNOTATION_NAME
+# [341] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [341] ANNOTATION_FIELD_NAME
+# [342] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [342] NON_NEWLINE_TOKEN
+# [343] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [343] NO_NEWLINE
+# [344] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -896,6 +898,7 @@ NO_NEWLINE ::=
 | [`si_stmt`](#si-stmt) | #si-stmt | live |
 | [`si_tail`](#si-tail) | #si-tail | live |
 | [`secus_clause`](#secus-clause) | #secus-clause | live |
+| [`statement_body`](#statement-body) | #statement-body | live |
 | [`arm`](#arm) | #arm | live |
 | [`else_arm`](#else-arm) | #else-arm | live |
 | [`dum_stmt`](#dum-stmt) | #dum-stmt | live |
@@ -1078,10 +1081,10 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `FABER_TEST_MARKER` | `capture-pending` | driver peels a whole line that is exactly `+++ фабер test` before lexing; `test` is reserved on faber sections beside the reserved stream names stdin/stdout/stderr. The test section is compiled and run only by `фабер test`; a file whose only Faber section is the tests is a test-only file (its first marker line declares what the file is), which nothing imports and `фабер run`/`фабер build` refuse or skip |
 | `STREAM_MARKER` | `capture-pending` | driver peels a whole line `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>` before lexing; a base64 stream ends with ` sha256:<64 lowercase hex>`, the digest of its decoded bytes; other recognized markers include the S-expression IR markers below |
 | `STREAM_LINES` | `capture-pending` | driver; raw lines of a stream section, up to the next marker line or end of file |
-| `SEXP_HIR_MARKER` | `capture-pending` | Whole-line S-expression IR markers and their raw payload up to the next marker or EOF. |
-| `SEXP_MIR_MARKER` | `capture-pending` | — |
-| `SEXP_KIR_MARKER` | `capture-pending` | — |
-| `SEXP_IR_LINES` | `capture-pending` | — |
+| `SEXP_HIR_MARKER` | `capture-pending` | Whole line `+++ sexp hir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
+| `SEXP_MIR_MARKER` | `capture-pending` | Whole line `+++ sexp mir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
+| `SEXP_KIR_MARKER` | `capture-pending` | Whole line `+++ sexp kir`; optional ` sha256:` plus exactly 64 lowercase hex digits. |
+| `SEXP_IR_LINES` | `capture-pending` | Raw S-expression IR payload up to the next marker or EOF; must contain non-whitespace text. |
 | `ANNOTATION_NAME` | `capture-pending` | parser; identifier spelling after @, including keyword spellings |
 | `ANNOTATION_FIELD_NAME` | `capture-pending` | parser; identifier spelling in annotation field position |
 | `NON_NEWLINE_TOKEN` | `capture-pending` | parser; one ordinary token other than TokenKind::Newline |
@@ -1544,20 +1547,19 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   through it is `SEM056` `assign_through_ref`, a scalar type takes no marker
   (`SEM008` `scalar_access_marker`), and `копия`/`владение` do not belong on it
   (`PARSE010` `ref_local_value_marker`). Over a bounded buffer —
-  `lista<T, [N]>` (en `list<T, [N]>`), the byte buffer
-  `lista<b8, [N]>`, `textus[N]` (en `string[N]`),
-  `ascii[N]`, or a bounded `queue<T, [N]>` /
-  `stack<T, [N]>` — a `ссылка` view is read-only, and the buffer is
-  frozen while the view is live: a write to the source is `SEM052`
-  `write_while_borrowed` and an `владение` move of it is `SEM053`
-  `cannot_move_while_borrowed`. The source is released after the view's last
-  use. A bounded view cannot escape its source: return is `E1539`
-  `ref_view_escape_return` unless all roots are parameters and the return is
-  `ref`-marked; escaping storage is `E1832` `ref_view_escape_store`. Closure
-  capture is always refused (`E1538` `ref_view_escape_closure`); closure escape
-  is not analyzed. An immutable inferred binding `пусть _ c ← b` inherits the
-  view's roots and freezes them until its last use. Re-pointing an existing
-  `ref` view slot (`cur ← other`) is allowed.
+  `lista<T, [N]>` (en `list<T, [N]>`), upper-bounded ranged lists,
+  `lista<b8, [N]>`, `textus[N]` (en `string[N]`), `ascii[N]`, and bounded
+  `queue<T, [N]>` / `stack<T, [N]>` — `ссылка` is read-only and borrows
+  without copying. Until its last use, a source write is `E1535`
+  `write_while_borrowed` and an `владение` move is `E1537`
+  `cannot_move_while_borrowed`. The source unfreezes
+  after last use, even in the same block. Return requires a `ref` type
+  rooted in borrowed parameters or the borrowed receiver (`E1539`
+  `ref_view_escape_return`). Escaping stores are `E1832`
+  `ref_view_escape_store`. Closure capture is refused (`E1538`
+  `ref_view_escape_closure`); closure escape is not analyzed.
+  `пусть _ c ← b` inherits and freezes the roots until `c`'s last use.
+  Re-pointing (`cur ← other`) requires a source at least as long-lived as the slot.
 - `↢` is the await-directed initializer for an ordinary run-time declaration:
   `изменяемый T name ↢ future` or `пусть T name ↢ future`. It awaits a `promissum<T>`
   or `promissum<T ⇥ E>`, binds the resolved `T`, and propagates a compatible
@@ -1689,9 +1691,22 @@ anywhere else (`x ← встрой "p"`, a call argument, a `верни` value) 
 - Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `вещественное F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Decimal constraints use `десятичное D` (en `decimal D`, witnesses `d64` and any concrete `decimal[W, S]` / `decimal[S]`; bare `decimal` and non-decimal types are refused with `decimal_param_type_arg_not_decimal`). Integer constraints use `знаковый I` (en `signed I`, witnesses concrete `знаковый[W]` for `W ∈ 2..=65535`, including `i8`/`i16`/`i32`/`i64`/`i128`/`i256`/`i512`) and `беззнаковый U` (en `unsigned U`, witnesses concrete `беззнаковый[W]` for `W ∈ 1..=65535`, including `u8`/`u16`/`u32`/`u64`/`u128`/`u256`/`u512`); bare `знаковый`, `беззнаковый`, and `int`, plus policy and ranged integers, are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `биты B` (la `bits` too, witnesses `биты[1]`..`биты[64]` including `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `вещественное`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= d64`, `= i32`), not `реализует` bounds. Defaults must trail (`generic_default_not_trailing`).
 - The `выход` function modifier takes an identifier or a non-negative integer literal; the entry-point `выход` (below) takes an expression.
 
+### Statement and callable bodies
+
+`if`/`elif`/`else`/`while`/`for`/`case`/`default` (including bound patterns
+and guards), and named `fn`, `kernel`, and class methods after the full signature,
+take a block, `then <stmt>` / `тогда <stmt>` (one full statement), or `∴ <expr>` (exactly one
+expression). The latter means `then return <expr>` (`тогда верни <expr>`);
+void return is `then return` / `тогда верни`, not bare `∴`. Explicit bodies
+precede bodyless exemptions. `catch`/`поймай` ownership and positions are unchanged.
+
+Value-producing `reduce` (including glyph and carried forms), `sort`, and `скан`
+take a block or `∴ <expr>` = `{ return <expr> }`. Sort's key body is optional;
+scan's head clauses remain required.
+
 ### Closures
 
-The body joint keeps the existing closure law: `∴` followed by one expression, or `∴ делай { ... }` (`do` in the English reader); bare `{ ... }` is not a closure body.
+Closure syntax is unchanged: `∴ <expr>` or `∴ делай { ... }` (en `∴ do { ... }`); bare `{ ... }` is not a closure body.
 
 - Return syntax: `→` declares the normal success type. A bodyful function with no `→` is effect-only (`vacuum`) and must not contain `верни`. A statement-bodied closure (`делай { ... }` or legacy block body) must also spell `→ T` before it can use `верни`; expression-bodied closures may infer their result from the expression.
 - Recoverable alternate-exit syntax: `⇥` declares the error-channel type. It can appear after `→ T` or alone on an effect-only failable function or closure. A closure body that uses an escaping `брось` must declare its own `⇥ E`; it cannot inherit the enclosing function's error channel. A local `делай { ... } поймай err { ... }` may catch `брось` without an enclosing `⇥`. A failable function call (`→ T ⇥ E`) inside a `⇥`-declaring function propagates to the function's alternate exit without a `делай`/`поймай` wrapper, mirroring how bare `↦` conversio and `брось` throws already behave; the call lowers to Rust `?`. A closure must still declare its own `⇥` to propagate a failable call — the enclosing function's error channel does not cross the closure boundary.
@@ -1702,8 +1717,6 @@ The body joint keeps the existing closure law: `∴` followed by one expression,
 - `остаток` marks rest parameter
 - Ordinary `функция` declarations and genus methods require bodies. Signature-only methods belong in `интерфейс`. The one exception is a top-level `функция` or a genus method marked `@ нестабильный`, which may omit its block (see `nondum_functio_decl`, `nondum_method_decl`).
 - `ошибки NAME` is a legacy runtime-injected `ignotum` local, and `бросает` is a legacy marker with no current semantic effect. Neither declares the typed alternate-exit contract. New failable APIs should use `⇥ E`; whether either legacy modifier should survive is unresolved.
-- `тогда` is the compact **statement-body** joint only (one-statement `если`/`пока`/`случай`/… arms).
-- `∴` is the compact **clausura** joint only. The two are not aliases.
 - Compact closure block bodies must use `делай { ... }`; a closure-local `делай` body may attach `поймай`, but cannot use postfix `пока`.
 
 ### Classes
@@ -2799,14 +2812,14 @@ prefer sugar. Choose per module or file.
   are rejected with a migration diagnostic; write `c ✓ a ✗ b`. `sic` stays a
   reserved word only to carry that diagnostic. The look-alikes `✔` and `✘` are
   rejected with a "did you mean" hint.
-- `тогда` for one-statement bodies, including `тогда верни`, `тогда брось`, `тогда паника`, and `тогда бездействие` (`∴` is not accepted here)
+- `тогда` for one-statement bodies, including `тогда верни`, `тогда брось`, `тогда паника`, and `тогда бездействие` (`∴ <expr>` abbreviates a valued return)
 - `бездействие` for explicit no-op (from musical notation: "it is silent")
 
 ### Loops
 
 
 - `пока` = while
-- `для` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `из`/`from` clause, one or more list sources are joined lockstep by `с`/`with`, with one same-clause binder per source joined by `с`/`with`. An `диапазон`/`range` clause can join range sources with `с`/`with`, with one same-clause binder per source; mixing `из` collection sources with range sources is refused by name. Statically known unequal range lengths are refused, except that the whole head is an admitted no-op when every range source in the head has constant start and end (its step constant or absent) and one source is a provably empty implied range; a head mixing that constant-bounded empty implied range with a dynamically bounded range still refuses its known unequal lengths (`SEM010 itera_lockstep_length_mismatch`). When range lengths are not statically known, an all-range head with no implied-zero source (`исключая n`/`включая n`) is refused with `SEM010 itera_lockstep_length_unproven` unless its lengths are proven — by constant witnesses, by all sources reading the same immutable path, or by pairwise equal proven lengths; a head with at least one implied-zero source is never refused as unproven. At runtime an unproven dynamic range head zips to the shortest range: dynamic range lockstep is current behavior and is lowered by MIR, with no runtime range-length mismatch trap; list lockstep instead traps on a runtime length mismatch. `при`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. Any written binder series opens with `пусть`/`let` or `изменяемый`/`mut` (`let mut` in English makes every head binder mutable). The entire binder series may be omitted when the body or a guard opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at a binderless `{}` boundary must be parenthesized, as in `for from (Empty {}) { … }`. Boolean `и`/`and` remains exclusively logical conjunction in source expressions without extra parentheses. `ссылка` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `шаг` belongs to a range expression, as in `для диапазон 0 ‥ 10 шаг 2 пусть i { печатай i }`.
+- `для` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `из`/`from` clause, one or more list sources are joined lockstep by `с`/`with`, with one same-clause binder per source joined by `с`/`with`. An `диапазон`/`range` clause can join range sources with `с`/`with`, with one same-clause binder per source; mixing `из` collection sources with range sources is refused by name. Statically known unequal range lengths are refused (`E0924 itera_lockstep_length_mismatch`), including an empty implied range paired with a nonempty range. MIR and Rust admit unknown lengths in range-only heads for runtime checking. Other targets retain `E0925 itera_lockstep_length_unproven` for unproven explicit-only heads. In MIR, a dynamic range head checks exact lengths before entering the body and traps on a mismatch, after evaluating each axis once in source order and validating its written step. List lockstep likewise traps on a runtime length mismatch. `при`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. Any written binder series opens with `пусть`/`let` or `изменяемый`/`mut` (`let mut` in English makes every head binder mutable). The entire binder series may be omitted when the body or a guard opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at a binderless `{}` boundary must be parenthesized, as in `for from (Empty {}) { … }`. Boolean `и`/`and` remains exclusively logical conjunction in source expressions without extra parentheses. `ссылка` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `шаг` belongs to a range expression, as in `для диапазон 0 ‥ 10 шаг 2 пусть i { печатай i }`.
 - In an `для ... поток` lane body, `верни поток` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `верни` stays forbidden there; `верни поток` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `продолжи` (en `continue`) also ends the current lane when used at that lane's top level.
 - A host `для ... поток` lane body follows the kernel rules for effects and escaping errors. A direct host effect written in the lane body (such as `print`) is refused with `unproved_call_effect`, the same refusal the same effect gets inside a called helper. An error (`брось`/`throw`) that escapes the lane is admitted, and the winner is the lowest failing lane's first throw site in program order, identical at every thread count including 1. Outside `do batch` (`делай пакетно`, legacy `делай все`) it is delivered at loop completion to the enclosing `поймай`/`catch` or caller; inside `do batch` it is delivered at the next host read or the `do batch` handler. Writes to mutated targets from other lanes on a failing loop are unspecified (partial): only the winning error is deterministic, and backends are not required to roll back lanes after the failing one. Fatal faults are unchanged.
 
@@ -3629,13 +3642,13 @@ call arguments. Copy-with-changes uses `Genus { … } из source`, and labelled
 ### Special Expressions
 
 
-`свертка через <op> из source [при [coords]] [на key | на [key, …]] ([поток lane] (константа | изменяемый) x { верни term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `свертка через сумма из xs + 1` is `(свертка через сумма из xs) + 1`, and a compound source is parenthesized, `свертка через сумма из (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`либо`) fallback clause on a reduction. A grouped `макс` / `мин` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `либо каждый v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `аргмакс` / `аргмин` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `либо каждый v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `либо v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `свертка через макс из xs либо 0.0`. `через` is mandatory and selects exactly one of `сумма`, `произведение`, `макс`, `мин`, `аргмакс`, `аргмин`, `все`, `любой`, `счет`, or `первый`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `через` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.свертка(f)` (en `xs.reduce(f)`).
+`свертка через <op> из source [при [coords]] [на key | на [key, …]] ([поток lane] (константа | изменяемый) x { верни term })?` is the general reduction form. The source is tight: one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `свертка через сумма из xs + 1` is `(свертка через сумма из xs) + 1`, and a compound source is parenthesized, `свертка через сумма из (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`либо`) fallback clause on a reduction. A grouped `макс` / `мин` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `либо каждый v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `аргмакс` / `аргмин` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `либо каждый v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `либо v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `свертка через макс из xs либо 0.0`. `через` is mandatory and selects exactly one of `сумма`, `произведение`, `макс`, `мин`, `аргмакс`, `аргмин`, `все`, `любой`, `счет`, or `первый`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `через` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.свертка(f)` (en `xs.reduce(f)`).
 
 A head may join several sources in lockstep with `with` (la `cum`): `reduce через sum from a with b let x with y { return x * y }` walks both sources together and binds one name per source. `with` directly after a source joins another source; other operators apply to the reduction's result. The old `and` (la `et`) join is retired and reported as `E0194:lockstep_and_retired`. Parenthesize a reduction result before boolean conjunction: `(reduce через all from flags) and ready`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. Written ranges parse in a lockstep reduction head; lockstep with `шаг` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Tensor/matrix lockstep heads desugar on compiling routes. Remaining heads are refused by name (`SEM008:reducta_lockstep_unsupported`), except on Haskell when all sources are ranges, with a binding and body and no coordinates, grouping or `thread`, on C when a range leads or joins the head, with at most the shared walk coordinate and no grouping, `thread` or custom identity, over one of `sum`, `product`, `count`, `all`, `any`, `max`, `min` or `first` (the emitter further rejects Magnus (`inf`) range carriers and requires integer elements for list or tensor companions; qualification alone does not guarantee emission), and on COBOL when all sources are plain integer ranges, with a binding, one binder per source, a single-term body, no coordinates, grouping, `thread`, filter or mutable binder, and a supported operator and result cells: `sum`, `product`, `count`, `all`, `any`, `max`, `min` or `first` over integer cells (`bivalens` for `all`/`any`; optional trapping integer cells for `max`/`min`/`first`, which take no `coalesce` (`либо`) identity).
 
 Carried-state reduction is a separate form: `reduce from xs at [i] carry initial as total let item { … }` (la `reducta ex xs apud [i] fer initial ut total sit item { … }`). It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `with` (`с`), nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. Written binders open with `let` or `mut` (`пусть` or `изменяемый`); omitting the binder series entirely discards all source values, and `?` discards a single slot. `шаг` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `тогда` body; elsewhere both words remain ordinary names. A carried record field whose type is an unbounded list or a list range without an upper bound is refused with `E1835` (`reducta_carry_unbounded_trace`); use a finite maximum for a trace field.
 
-The source is a shaped tensor, matrix, or written range; lists keep their methods. An optional `при [coords]` binds one integer coordinate per source axis. A body is claimed only when `(константа | изменяемый) IDENTIFIER '{'` follows, so a declaration such as `константа numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `верни` term per element. Without a body, each source element is the term. Written-range `счет` requires a body unless the range has an implied zero start (`reducta_range_source_requires_body`). `поток lane` requires a body and a kernel context; it retains the existing sum path, while other `поток` operators fail closed by name until their lowering is implemented. Without `поток`, the reduction is sequential in row-major order for shaped sources and iteration order for ranges. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
+Sources are shaped tensors, matrices, or written ranges; lists keep their methods. `при [coords]` optionally binds one integer per axis. A binder followed by a block or `∴` claims a body, not a following declaration such as `константа numerus x ← 1`. Bodies must be pure and yield one `верни` term per element. Written-range `счет` requires a body unless the range has an implied zero start (`reducta_range_source_requires_body`). `поток lane` requires a body and kernel context; only sum is implemented, other operators fail closed by name. Without `поток`, iteration is sequential: row-major for shaped sources, iteration order for ranges. Width policies apply at stores or conversions, not inside a reduction expression.
 
 | Operators | Term | Result | Empty source |
 | --- | --- | --- | --- |
@@ -3678,7 +3691,7 @@ The old `сумма из`, `макс из`, and `мин из` forms (English `su
 
 The tensor method `.mean()` is not a reduction operator and has no `через` form. It is sugar over the sum reduction: `t.mean()` is `t.сумма() / count`, where `count` is the element count of `t` (en `t.mean()` is `t.sum() / count`). The grouped form `t.mean(ось n)` is the grouped sum divided by the grouped count, elementwise. A mean is not a true reduction (two partial means do not combine; sums and counts do), so the reduction operator set stays the set of real reductions. An empty source is `0 / 0`, which follows the float rules and is not-a-number (NaN); it is not a no-value result and has no fallback.
 
-`сортировка через <direction> (из | ссылка) source [(константа | изменяемый) x { верни key }]` is the sort expression (en `sort via asc from xs`). `через` is mandatory and selects `возрастание` or `убывание` (en `asc`, `desc`). `из` (en `from`) orders a list, a set, or a map's values; `ссылка` (en `ref`) orders a map's keys. The optional body is the reduce body form and returns the sort key; without a body the source elements are the keys. A selector may return a nonempty bracket tuple key, for example `верни [x.a, x.b]` (en `return [x.a, x.b]`); its components can themselves be bracket tuples and must recursively be numbers, text, or bools. Keys are compared lexicographically in the chosen direction, and equal keys retain source order. Brackets have this tuple meaning only in a selector return; ordinary list literals remain lists, and parenthesized comma tuples are not sort-key syntax. The result is always a new list and the source is not changed. The sort is stable. `сортировка`, `возрастание`, and `убывание` are claimed only in their slots and remain ordinary identifiers elsewhere; the list method `.ordina()` (en `.sort()`) is unchanged. The checker types it (`sort_source_unordered` refuses a source with no natural order, such as a nested list with no body key; `sort_source_not_collection` refuses a non-collection; `sort_ref_requires_map` refuses a list or set under `ссылка`/`ref`; `sort_tensor_unsupported` refuses a tensor; `sort_key_unordered` refuses an unordered key; `sort_body_requires_redde` refuses a body with no `верни`); a map under `ссылка`/`ref` yields its keys as `lista<K>`, a map or set under `из`/`from` its values; the list method `.sorted(key)` is retired (`sorted_key_retired`) in favour of this expression. It runs on the MIR runner and on the Rust, Go, TypeScript, Swift, LLVM, Wasm and Python emitters.
+`сортировка через <direction> (из | ссылка) source [(константа | изменяемый) x { верни key }]` is the sort expression (en `sort via asc from xs`). `через` is mandatory and selects `возрастание` or `убывание` (en `asc`, `desc`). `из` (en `from`) orders a list, a set, or a map's values; `ссылка` (en `ref`) orders a map's keys. The optional reduce-form body returns the key; otherwise source elements are keys. A selector may return a nonempty bracket tuple key, e.g. `верни [x.a, x.b]` (en `return [x.a, x.b]`); components recursively contain numbers, text, bools, or bracket tuples. Keys compare lexicographically; equal keys retain source order. Brackets mean tuples only in selector returns; ordinary lists remain lists and parenthesized comma tuples are not sort keys. Sort returns a new list without changing the source. `сортировка`, `возрастание`, and `убывание` are claimed only in their slots and remain ordinary identifiers elsewhere; the list method `.ordina()` (en `.sort()`) is unchanged. The checker reports `sort_source_unordered` for a source without natural order (e.g. a nested list without a key), `sort_source_not_collection` for a non-collection, `sort_ref_requires_map` for a list or set under `ссылка`/`ref`, `sort_tensor_unsupported` for a tensor, `sort_key_unordered` for an unordered key, and `sort_body_requires_redde` for a body without `верни`; a map under `ссылка`/`ref` yields its keys as `lista<K>`, a map or set under `из`/`from` its values; the list method `.sorted(key)` is retired (`sorted_key_retired`) in favour of this expression. It runs on the MIR runner and on the Rust, Go, TypeScript, Swift, LLVM, Wasm and Python emitters.
 
 `формат` and `читай`/`строка` are builtin claims that resolve to a user binding
 when the surface spelling is bound in scope (parameter, local, function, or any
@@ -3925,6 +3938,8 @@ are **stable** in both directions, and coexist with the allocating
 result must be a number or `textus`; other key types are rejected.
 `сортировка[<через ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `сортировка через возрастание из xs пусть x { верни key }` expression for a copy.
+
+List `argsort` / `topk`, each `<через asc | desc>`: argsort defaults asc, topk desc, both stable; topk yields values with source indices, clamps past the end, refuses negatives.
 
 `из` is used for iteration (`для из items пусть x`) and imports (`импорт из "path"`).
 

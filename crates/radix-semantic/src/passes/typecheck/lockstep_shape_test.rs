@@ -256,6 +256,7 @@ fn tensor_shape_preflight_admits_extent_four_but_rejects_five() {
                 &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
                 false,
                 0,
+                false,
                 None,
                 None,
                 &mut body,

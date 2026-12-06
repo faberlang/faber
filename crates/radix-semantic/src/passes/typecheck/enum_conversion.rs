@@ -94,7 +94,7 @@ impl TypeChecker<'_> {
                     })
                 })
                 .collect();
-            self.ordo_members.insert(ordo.def_id, facts);
+            self.variants.ordo_members.insert(ordo.def_id, facts);
         }
     }
 
@@ -103,7 +103,7 @@ impl TypeChecker<'_> {
     /// markers or expand applied carriers; the caller must provide an eligible value type.
     pub(super) fn ordo_def(&self, ty: TypeId) -> Option<DefId> {
         match self.types.get(self.resolve_inferred_type(ty)) {
-            Type::Enum(def_id) if self.ordo_members.contains_key(def_id) => Some(*def_id),
+            Type::Enum(def_id) if self.variants.ordo_members.contains_key(def_id) => Some(*def_id),
             _ => None,
         }
     }
@@ -215,7 +215,7 @@ impl TypeChecker<'_> {
         ordo: DefId,
         row: HirEnumConversionRow,
     ) -> Option<Vec<HirEnumConversionMember>> {
-        let facts = self.ordo_members.get(&ordo)?;
+        let facts = self.variants.ordo_members.get(&ordo)?;
         // The counter already denotes the next implicit value, initially zero. Strings
         // leave it untouched; numeric values advance with the implementation's i64 wrap.
         let mut next = 0i64;

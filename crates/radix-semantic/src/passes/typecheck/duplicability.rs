@@ -287,7 +287,7 @@ impl TypeChecker<'_> {
         depth: u32,
         applied_args: Option<&[AppliedArg]>,
     ) -> Option<(String, String)> {
-        let info = self.structs.get(&def)?;
+        let info = self.nominals.structs.get(&def)?;
         let mut fields: Vec<_> = info
             .fields
             .iter()
@@ -296,6 +296,7 @@ impl TypeChecker<'_> {
             .collect();
         fields.sort_by_key(|(_, field)| field.span.start);
         let parameters = self
+            .nominals
             .type_params_by_def
             .get(&def)
             .cloned()
@@ -352,6 +353,7 @@ impl TypeChecker<'_> {
         applied_args: Option<&[AppliedArg]>,
     ) -> Option<(String, String)> {
         let mut variants: Vec<DefId> = self
+            .variants
             .variant_parent
             .iter()
             .filter(|(_, parent)| **parent == def)
@@ -359,6 +361,7 @@ impl TypeChecker<'_> {
             .collect();
         variants.sort_by_key(|variant| variant.0);
         let parameters = self
+            .nominals
             .type_params_by_def
             .get(&def)
             .cloned()
@@ -379,10 +382,11 @@ impl TypeChecker<'_> {
             }
         }
         for variant in variants {
-            let Some(fields) = self.variant_fields.get(&variant).cloned() else {
+            let Some(fields) = self.variants.variant_fields.get(&variant).cloned() else {
                 continue;
             };
             let names = self
+                .variants
                 .variant_field_names
                 .get(&variant)
                 .cloned()

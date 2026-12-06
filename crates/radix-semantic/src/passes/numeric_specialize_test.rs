@@ -263,6 +263,7 @@ fn float_scale_interface() -> FileInterface {
             mutates_receiver: Some(false),
             type_params: vec![InterfaceCallableParam {
                 domain: None,
+                domain_named: false,
                 name: "F".to_owned(),
                 kind: GenericParamKind::Type,
                 constraint: InterfaceTypeParamConstraint::Float,

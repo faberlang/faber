@@ -47,11 +47,15 @@ pub(crate) mod clif_build;
 
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_cases;
-#[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
+#[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_device;
-#[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
+#[cfg(all(feature = "mir-clif", feature = "run", feature = "test-device"))]
 /// Per-case JIT image routing for `faber test`, owned by `clif_device`.
 pub use clif_device::{CaseDeviceSession, run_test_case};
+#[cfg(all(feature = "mir-clif", feature = "run", not(feature = "test-device")))]
+mod clif_cases_public;
+#[cfg(all(feature = "mir-clif", feature = "run", not(feature = "test-device")))]
+pub use clif_cases_public::{CaseDeviceSession, run_test_case};
 #[cfg(feature = "mir-clif")]
 mod clif_host;
 #[cfg(all(feature = "mir-clif", feature = "run"))]
@@ -59,7 +63,7 @@ mod clif_jit;
 #[cfg(feature = "mir-clif")]
 /// CLIF runtime registration for build-time `praefixum` evaluation, owned by `clif_host`.
 pub use clif_host::register_clif_runtime;
-#[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
+#[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_registry;
 #[cfg(feature = "device-runtime")]
 /// Explicit cluster configuration, worker service, and package execution over opened workers.
@@ -73,7 +77,7 @@ pub(crate) mod composite_plan;
 mod device;
 mod device_eligibility_report;
 #[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
-/// Stable device KIR and target text (compile-time only).
+/// Private KIR inspection and target printer output (compile-time only).
 pub mod device_kernels;
 mod dispatch;
 mod embedded_locale;
@@ -92,6 +96,11 @@ mod host_run;
 #[cfg(all(test, feature = "run", feature = "kir", feature = "device-runtime"))]
 #[path = "inference_metal_admission_test.rs"]
 mod inference_metal_admission_test;
+#[cfg(all(feature = "run", feature = "kir"))]
+mod kir_build;
+#[cfg(all(feature = "run", feature = "kir"))]
+/// Compile-only KIR emission for built-in target profiles.
+pub mod kir_document;
 #[cfg(feature = "hir-rust")]
 mod library_link;
 mod locale;
@@ -265,8 +274,10 @@ pub(crate) use temp_dir::unique_temp_sibling;
 /// Package test analysis and source filtering owned by `test_route`.
 pub use test_route::{analyze_package_for_tests, test_source_filter_for_input};
 #[cfg(feature = "hir-ts")]
-/// Generated TypeScript program execution owned by `ts_build`.
-pub use ts_build::cmd_run_ts;
+pub use {
+    ts_build::cmd_run_ts,
+    ts_project::{TsProjectFile, TsProjectFiles, plan_ts_project},
+};
 
 /// Package-routing override forwarded to emitted-host `faber run --target` launchers.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -709,6 +720,35 @@ pub fn manifestless_file_is_ir_only(path: &Path) -> bool {
                 .map(|split| split.is_ir_only())
         })
         .unwrap_or(false)
+}
+
+/// Whether a source file is an IR-only `+++ sexp hir` document supported by this build.
+pub fn manifestless_file_is_hir_only(
+    #[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))] path: &Path,
+) -> bool {
+    #[cfg(not(feature = "hir-fhir"))]
+    {
+        false
+    }
+    #[cfg(feature = "hir-fhir")]
+    {
+        if !is_runnable_source_file(path) {
+            return false;
+        }
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|source| {
+                radix::module::driver::split_frontmatter(&source)
+                    .ok()
+                    .map(|split| split.is_ir_only() && split.hir_section().is_some())
+            })
+            .unwrap_or(false)
+    }
+}
+
+/// Whether a source file is an IR-only document whose tier `faber run` cannot load.
+pub fn manifestless_file_is_unsupported_ir_only(path: &Path) -> bool {
+    manifestless_file_is_ir_only(path) && !manifestless_file_is_hir_only(path)
 }
 
 pub fn manifestless_file_declares_non_kernel_import(path: &Path) -> bool {
