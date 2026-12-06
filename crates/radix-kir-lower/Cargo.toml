@@ -16,6 +16,7 @@ handroll = { path = "../handroll" }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+radix-mir-values = { path = "../radix-mir-values" }
 radix-mir-clif = { path = "../radix-mir-clif" }
 radix-mir-lower = { path = "../radix-mir-lower" }
 radix-parser = { path = "../radix-parser" }
