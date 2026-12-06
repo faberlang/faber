@@ -66,9 +66,9 @@ pub(crate) struct IntKind {
     /// Declared integer width, preserved even when its full range exceeds the carrier.
     width: NumericWidth,
     /// Inclusive lower bound, required to fit `i64` when this descriptor is built.
-    low: i64,
+    pub(super) low: i64,
     /// Inclusive upper bound, capped at `i64::MAX` for an unsigned 64-bit cell.
-    high: i64,
+    pub(super) high: i64,
     /// Whether the interval is an explicit policy range rather than the width's full range.
     ranged: bool,
 }

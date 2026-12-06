@@ -1164,3 +1164,11 @@ fn tensor_construction_count_text_is_english() {
         "tensor construction element count does not match shape"
     );
 }
+
+#[test]
+fn tensor_gather_non_integer_text() {
+    assert_eq!(
+        text::tensor_gather_non_integer("Float(1.5)"),
+        "tensor gather id is not an integer: Float(1.5)"
+    );
+}

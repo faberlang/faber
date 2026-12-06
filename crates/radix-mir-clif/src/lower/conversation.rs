@@ -1,7 +1,7 @@
 use super::{
-    BitsWidth, Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MirConversion,
-    MirIntrinsic, MirOperand, MirPlace, MirProgram, MirStatementKind, MirType, ModuleState,
-    Primitive, Rep, Type, TypeId, Value, abi, convert, resolve, trap_text, types,
+    BitsWidth, Block, Decline, FunctionLower, FxHashSet, InstBuilder, IntCC, Lowered,
+    MirConversion, MirIntrinsic, MirOperand, MirPlace, MirProgram, MirStatementKind, MirType,
+    ModuleState, Primitive, Rep, Type, TypeId, Value, abi, convert, resolve, trap_text, types,
 };
 
 /// Use `SermoOpen` result types as conversation identities.
@@ -134,6 +134,7 @@ impl FunctionLower<'_, '_> {
             return Ok(());
         };
         let mut list_fallback = None;
+        let mut integer_status = None;
         let (value, rep) = match reply {
             Reply::Drain => {
                 self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
@@ -146,10 +147,20 @@ impl FunctionLower<'_, '_> {
             Reply::Int => {
                 let default = self.builder.ins().iconst(types::I64, 0);
                 let fallback = self.sermo_fallback(conversion, default)?;
-                (
-                    self.call_runtime(&abi::SERMO_MATERIALIZE_I64, &[handle, fallback])?,
-                    Rep::Int,
-                )
+                let convert::Num::Int(kind) =
+                    convert::num_of(types, conversion.target_ty.semantic_id())
+                        .ok_or_else(|| Decline::new("conversation integer target"))?
+                else {
+                    return Err(Decline::new("conversation integer target"));
+                };
+                let low = self.builder.ins().iconst(types::I64, kind.low);
+                let high = self.builder.ins().iconst(types::I64, kind.high);
+                let result = self.call_runtime(
+                    &abi::SERMO_MATERIALIZE_INTEGER,
+                    &[handle, fallback, low, high],
+                )?;
+                integer_status = self.call_runtime(&abi::SERMO_INTEGER_STATUS, &[handle])?;
+                (result, Rep::Int)
             }
             Reply::Float => {
                 let default = self.builder.ins().f64const(0.0);
@@ -244,26 +255,19 @@ impl FunctionLower<'_, '_> {
         }
         let value = value.ok_or_else(|| Decline::new("sermo materialize result"))?;
         let value = self.finish_sermo_region(handle, value, rep, region)?;
-        // The conversation ABI returns an i64 carrier, so narrow replies must apply the
-        // same checked conversion as an ordinary integer before entering a typed slot.
-        let value = if matches!(target, Type::SizedNumeric(Primitive::Int, _)) {
-            let convert::Num::Int(from) =
-                convert::num_of(types, types.primitive(Primitive::Int))
-                    .ok_or_else(|| Decline::new("conversation integer source"))?
-            else {
-                return Err(Decline::new("conversation integer source"));
-            };
-            let convert::Num::Int(to) = convert::num_of(types, conversion.target_ty.semantic_id())
-                .ok_or_else(|| Decline::new("conversation integer target"))?
-            else {
-                return Err(Decline::new("conversation integer target"));
-            };
-            let (value, failed) = self.int_to_int(from, to, value)?;
+        let value = if let Some(status) = integer_status {
+            let failed = self.builder.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
             let recovery = match (&conversion.recovery, region) {
                 (Some(operand), None) => Some(self.scalar(operand)?),
                 _ => None,
             };
-            self.finish_conversion(value, failed, recovery, Rep::Int, region)?
+            self.finish_conversion(
+                value,
+                Some((failed, convert::Failure::Code(status))),
+                recovery,
+                Rep::Int,
+                region,
+            )?
         } else {
             value
         };

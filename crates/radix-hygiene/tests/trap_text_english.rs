@@ -3311,3 +3311,45 @@ fn interpreter_internal_details_are_english() {
         .is_empty()
     );
 }
+
+// These gather messages are interpolated before reaching the trap boundary.
+fn tensor_gather_text_hits(source: &str, words: &HashSet<String>) -> Vec<String> {
+    quoted_literals(source, Language::Rust)
+        .into_iter()
+        .filter(|(_, text)| text.starts_with("tensor gather id is not"))
+        .flat_map(|(_, text)| literal_violations(&text, words))
+        .collect()
+}
+
+#[test]
+fn tensor_gather_trap_text_is_english() {
+    let root = workspace_root();
+    let words = core_words(&fs::read_to_string(root.join("locale/en/pack.toml")).unwrap());
+    for file in [
+        "crates/radix-runtime-contract/src/trap.rs",
+        "runtime/clif/src/tensor.rs",
+        "crates/faber/src/package/clif_tensor_indexed.rs",
+        "crates/faber/src/package/clif_tensor_rows.rs",
+        "crates/radix-mir-interpreter/src/runtime/tensor_layers.rs",
+    ] {
+        let source = fs::read_to_string(root.join(file)).unwrap();
+        assert!(
+            tensor_gather_text_hits(&source, &words).is_empty(),
+            "{file}"
+        );
+    }
+    assert_eq!(
+        tensor_gather_text_hits(
+            r#"format!("tensor gather id is not numerus: {value:?}")"#,
+            &words
+        ),
+        ["numerus"]
+    );
+    assert!(
+        tensor_gather_text_hits(
+            r#"format!("tensor gather id is not an integer: {value:?}")"#,
+            &words
+        )
+        .is_empty()
+    );
+}

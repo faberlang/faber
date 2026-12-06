@@ -5141,7 +5141,7 @@ fn row_id(kind: DenseKind, raw: u64) -> i64 {
             _ => format!("Int({raw}"),
         };
         exit_trap(
-            &format!("tensor gather id is not numerus: {value})"),
+            &trap_text::tensor_gather_non_integer(&format!("{value})")),
             TrapKind::ProgramLogic,
         )
     };
@@ -5691,3 +5691,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
 #[cfg(test)]
 #[path = "tensor_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tensor_gather_trap_test.rs"]
+mod gather_trap_test;

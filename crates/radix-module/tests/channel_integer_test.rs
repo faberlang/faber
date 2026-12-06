@@ -234,15 +234,68 @@ fn channel_integer_clif_traps_and_recovers() {
     use std::io::Write;
     const CHILD: &str = "RADIX_CHANNEL_INTEGER_CLIF_CHILD";
     let cases = [
-        ("trap", "i8", "128", "", 65, "", "error: integer conversion out of range\n"),
-        ("recovery", "i8", "128", " ⊥ 42", 0, "42\n", ""),
-        ("narrow-success", "i8", "127", "", 0, "127\n", ""),
-        ("ordinary-success", "int", "300", "", 0, "300\n", ""),
+        (
+            "trap",
+            "int",
+            "i8",
+            "128",
+            "",
+            65,
+            "",
+            "error[ERR017]: integer conversion out of range\n",
+        ),
+        ("recovery", "int", "i8", "128", " ⊥ 42", 0, "42\n", ""),
+        ("narrow-success", "int", "i8", "127", "", 0, "127\n", ""),
+        ("ordinary-success", "int", "int", "300", "", 0, "300\n", ""),
+        (
+            "float-trap",
+            "float",
+            "i8",
+            "128.5",
+            "",
+            65,
+            "",
+            "error[ERR017]: float to integer conversion out of range\n",
+        ),
+        (
+            "float-integral-trap",
+            "float",
+            "i8",
+            "128.0",
+            "",
+            65,
+            "",
+            "error[ERR017]: float to integer conversion out of range\n",
+        ),
+        ("float-recovery", "float", "i8", "128.5", " ⊥ 42", 0, "42\n", ""),
+        ("float-success", "float", "i8", "127.5", "", 0, "127\n", ""),
+        (
+            "text-range",
+            "string",
+            "i8",
+            "\"128\"",
+            "",
+            65,
+            "",
+            "error[ERR017]: text to integer conversion out of range\n",
+        ),
+        (
+            "text-invalid",
+            "string",
+            "int",
+            "\"invalid\"",
+            "",
+            65,
+            "",
+            "error[ERR016]: text to integer conversion failed\n",
+        ),
+        ("text-recovery", "string", "i8", "\"128\"", " ⊥ 42", 0, "42\n", ""),
+        ("text-success", "string", "i8", "\"127\"", "", 0, "127\n", ""),
     ];
     if let Ok(selected) = std::env::var(CHILD) {
-        let (_, ty, value, recovery, ..) = cases.iter().find(|case| case.0 == selected).unwrap();
+        let (_, source_ty, ty, value, recovery, ..) = cases.iter().find(|case| case.0 == selected).unwrap();
         let source = format!(
-            "main {{ let int source ← {value}\n let {ty} result ← call 'runtime:echo' (source) ↦ {ty}{recovery}\n print result }}"
+            "main {{ let {source_ty} source ← {value}\n let {ty} result ← call 'runtime:echo' (source) ↦ {ty}{recovery}\n print result }}"
         );
         faber_cli::package::register_clif_runtime();
         let session = Session::new(
@@ -259,7 +312,7 @@ fn channel_integer_clif_traps_and_recovers() {
         std::io::stdout().flush().unwrap();
         faber_cli::package::run_image_or_refuse(|| Ok(output.program));
     }
-    for (name, _, _, _, status, expected_stdout, expected_stderr) in cases {
+    for (name, _, _, _, _, status, expected_stdout, expected_stderr) in cases {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -282,5 +335,52 @@ fn channel_integer_clif_traps_and_recovers() {
         );
         assert_eq!(stdout, expected_stdout, "{name}");
         assert_eq!(String::from_utf8_lossy(&output.stderr), expected_stderr, "{name}");
+    }
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn channel_integer_clif_executes_success_and_recovery_in_process() {
+    use radix_module::driver::{Config, ModuleCompileRequest, Session, compile};
+    use radix_module::{ClifEngine, Output, Target};
+    faber_cli::package::register_clif_runtime();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_dev_locale_root()
+            .with_clif_engine(ClifEngine::Jit(radix_module::installed_clif_runtime().unwrap().clone())),
+    );
+    for (source_ty, value, recovery, expected) in [
+        ("float", "128.5", " ⊥ 42", 42),
+        ("float", "128.0", " ⊥ 42", 42),
+        ("float", "127.5", "", 127),
+        ("string", "\"128\"", " ⊥ 42", 42),
+        ("string", "\"bad\"", " ⊥ 42", 42),
+        ("string", "\"127\"", "", 127),
+        ("int", "128", " ⊥ 42", 42),
+        ("int", "100", "", 100),
+    ] {
+        let source = format!(
+            "fn answer() → int {{ let {source_ty} source ← {value}\n let i8 result ← call 'runtime:echo' (source) ↦ i8{recovery}\n return result }}\nmain exit answer() {{ }}"
+        );
+        let result = compile(
+            &session,
+            "channel-integer-execute.fab",
+            &source,
+            ModuleCompileRequest::default(),
+        );
+        let Some(Output::ClifJit(output)) = result.output else {
+            panic!("CLIF: {:?}", result.diagnostics);
+        };
+        let mut status = -1;
+        // SAFETY: the registered host supplies the arena and keeps runtime state live while the image runs.
+        unsafe {
+            (radix_module::installed_clif_host_ops()
+                .unwrap()
+                .run_with_arena)(Vec::new(), &mut |arena| {
+                status = (output.program.incipit())(arena);
+            });
+        }
+        assert_eq!(status, expected, "{source_ty} {value}");
     }
 }

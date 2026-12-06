@@ -781,7 +781,9 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 _ => {
                     return Err(RunnerError::internal(
                         span,
-                        format!("tensor gather id is not numerus: {value:?}"),
+                        radix_runtime_contract::trap::text::tensor_gather_non_integer(&format!(
+                            "{value:?}"
+                        )),
                     ));
                 }
             };
@@ -919,7 +921,9 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             let Value::Int(id) = value else {
                 return Err(RunnerError::internal(
                     span,
-                    format!("tensor gather id is not numerus: {value:?}"),
+                    radix_runtime_contract::trap::text::tensor_gather_non_integer(&format!(
+                        "{value:?}"
+                    )),
                 ));
             };
             if *id < 0 || *id >= rows {

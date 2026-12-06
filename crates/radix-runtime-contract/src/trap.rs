@@ -166,6 +166,12 @@ pub mod text {
         }
     }
 
+    /// A tensor gather ID has a non-integer carrier.
+    #[must_use]
+    pub fn tensor_gather_non_integer(value: &str) -> String {
+        format!("tensor gather id is not an integer: {value}")
+    }
+
     /// A text value that cannot be parsed as a numeric value.
     pub const TEXTUS_TO_NUMERUS_CONVERSION_FAILED: &str = "text to integer conversion failed";
 

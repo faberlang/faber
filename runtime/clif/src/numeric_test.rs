@@ -50,7 +50,8 @@ fn convert_fault_status_rows_keep_the_runner_text() {
         (5, "decimal to integer conversion failed"),
         (6, "integer conversion out of range"),
         (1, "text to integer conversion failed"),
-        (7, "text to integer conversion failed"),
+        (7, "float to integer conversion out of range"),
+        (8, "text to integer conversion failed"),
     ] {
         assert_eq!(convert_fault(status).text(), expected, "status {status}");
     }

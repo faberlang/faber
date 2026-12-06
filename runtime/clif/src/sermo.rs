@@ -420,6 +420,8 @@ struct Slot {
     conversation: Conversation,
     /// The materialization fault. A later unit records leaf faults here.
     fault: Option<Fault>,
+    /// Scalar conversion status, distinct from leaf/frame faults.
+    integer_status: i32,
     /// Exact alternate-exit text from a statically dispatched Faber handler.
     handler_error: Option<String>,
     /// A parked generator and its arena-owned trampoline environment.
@@ -451,6 +453,7 @@ impl Slot {
         Self {
             conversation,
             fault: None,
+            integer_status: 0,
             handler_error: None,
             producer: None,
             generator: false,
@@ -640,6 +643,9 @@ fn unbox_open_element(mut tag: i32, mut bits: i64) -> Option<(i32, i64)> {
 fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
     match tag {
         super::TAG_INT => Some(Arg::Int(bits)),
+        super::TAG_FLOAT | super::TAG_FLOAT32 => {
+            Some(Arg::Float(f64::from_bits(bits.cast_unsigned())))
+        }
         super::TAG_BOOL => Some(Arg::Bool(bits != 0)),
         super::TAG_TEXT => Some(Arg::Str(unsafe {
             super::text_str(super::text_bytes(bits as *const u8)).into_owned()
@@ -1069,6 +1075,82 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_i64(
         return fallback;
     };
     record(open, Conversation::int).unwrap_or(fallback)
+}
+
+/// Materialize a scalar reply into a checked integer interval. Conversion status
+/// uses the numeric conversion status table; leaf faults remain in the fault mailbox.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_integer(
+    _arena: *const super::Arena,
+    handle: i64,
+    fallback: i64,
+    low: i64,
+    high: i64,
+) -> i64 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(open) = slot(&mut table, handle) else {
+        return fallback;
+    };
+    open.integer_status = 0;
+    let served = record(open, |conversation| {
+        let route = conversation.route.clone();
+        let invalid = || Fault::closed(LeafErrorKind::InvalidArgument, &route);
+        let reply = conversation.materialize()?;
+        let value = match reply {
+            Reply::Int(value) => {
+                if (low..=high).contains(value) {
+                    Ok(*value)
+                } else {
+                    Err(6)
+                }
+            }
+            Reply::Float(value) => {
+                let rounded = value.trunc();
+                // Use an exclusive upper bound: i64::MAX rounds up in f64.
+                #[allow(clippy::cast_precision_loss)]
+                if rounded.is_finite() && rounded >= low as f64 && rounded < (high as f64 + 1.0) {
+                    Ok(rounded as i64)
+                } else {
+                    Err(7)
+                }
+            }
+            Reply::Str(value) => {
+                let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+                if digits.is_empty() || !digits.bytes().all(|ch| ch.is_ascii_digit()) {
+                    Err(1)
+                } else {
+                    match value.parse::<i64>() {
+                        Ok(value) if (low..=high).contains(&value) => Ok(value),
+                        _ => Err(2),
+                    }
+                }
+            }
+            _ => return Err(invalid()),
+        };
+        Ok(value)
+    });
+    match served {
+        Ok(Ok(value)) => value,
+        Ok(Err(status)) => {
+            open.integer_status = status;
+            fallback
+        }
+        Err(_) => fallback,
+    }
+}
+
+/// The last scalar integer conversion outcome on this conversation.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_integer_status(
+    _arena: *const super::Arena,
+    handle: i64,
+) -> i32 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    slot(&mut table, handle).map_or(0, |open| open.integer_status)
 }
 
 /// Run one materialization on `open`, clearing or recording its fault.
@@ -1809,3 +1891,7 @@ pub extern "C" fn __faber_clif_v1_sermo_text(arena: *const super::Arena, handle:
     let route = slot(&mut table, handle).map_or("", |slot| slot.conversation.route());
     super::text_new(arena, format!("sermo({route})").as_bytes())
 }
+
+#[cfg(test)]
+#[path = "sermo_integer_test.rs"]
+mod integer_test;

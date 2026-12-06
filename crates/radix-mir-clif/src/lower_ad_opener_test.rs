@@ -163,7 +163,8 @@ fn conversation_signed_widths_materialize_with_region_recovery() {
         )
         .expect("fixed-width conversation with recovery lowers");
         for name in [
-            "__faber_clif_v1_sermo_materialize_i64",
+            "__faber_clif_v1_sermo_materialize_integer",
+            "__faber_clif_v1_sermo_integer_status",
             "__faber_clif_v1_sermo_failed",
         ] {
             assert!(

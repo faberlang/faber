@@ -2457,6 +2457,18 @@ pub const SERMO_MATERIALIZE_I64: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I64],
     ret: Some(I64),
 };
+/// Materialize an integer reply with inclusive destination bounds.
+pub const SERMO_MATERIALIZE_INTEGER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_materialize_integer",
+    params: &[I64, I64, I64, I64],
+    ret: Some(I64),
+};
+/// Retrieve the integer conversion status independently of the leaf fault.
+pub const SERMO_INTEGER_STATUS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_integer_status",
+    params: &[I64],
+    ret: Some(I32),
+};
 /// Materialize a conversation as a `bivalens`: (handle, fallback) -> the leaf
 /// value, or `fallback` when the leaf faults or the handle is unknown.
 pub const SERMO_MATERIALIZE_I8: RuntimeSymbol = RuntimeSymbol {
@@ -4228,6 +4240,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_SET_OPENER_VALOR,
     SERMO_SET_OPENER_BYTES,
     SERMO_MATERIALIZE_I64,
+    SERMO_MATERIALIZE_INTEGER,
+    SERMO_INTEGER_STATUS,
     SERMO_MATERIALIZE_I8,
     SERMO_MATERIALIZE_F64,
     SERMO_MATERIALIZE_TEXT,

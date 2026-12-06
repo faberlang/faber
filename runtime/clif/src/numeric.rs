@@ -380,8 +380,8 @@ pub extern "C" fn __faber_clif_v1_parse_status(_arena: *const Arena) -> i32 {
 ///
 /// The rows are the runner's status table: 2 is an unparsed or out-of-range text,
 /// 3 a malformed float, 4/5 a decimal that does not fit or cannot be computed,
-/// 6 an unbounded integer outside the integer cell, and every other code the
-/// generic text-to-integer failure.
+/// 6 an unbounded integer outside the integer cell, 7 a float outside an integer cell, and every
+/// other code the generic text-to-integer failure.
 #[must_use]
 pub fn convert_fault(status: i32) -> ConversionTrap {
     match status {
@@ -390,6 +390,7 @@ pub fn convert_fault(status: i32) -> ConversionTrap {
         4 => ConversionTrap::out_of_range("decimal", "numerus"),
         5 => ConversionTrap::failed("decimal", "numerus"),
         6 => ConversionTrap::out_of_range("numerus", "numerus"),
+        7 => ConversionTrap::out_of_range("fractus", "numerus"),
         _ => ConversionTrap::failed("textus", "numerus"),
     }
 }

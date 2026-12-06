@@ -34,7 +34,9 @@ fn indexed_axis_and_ids(
                 Value::UInt(id) => (usize::try_from(*id).ok(), id.to_string()),
                 _ => trap(
                     arena,
-                    &format!("tensor gather id is not an integer: {value:?}"),
+                    &radix_runtime_contract::trap::text::tensor_gather_non_integer(&format!(
+                        "{value:?}"
+                    )),
                 ),
             };
             index

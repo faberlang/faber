@@ -410,7 +410,9 @@ fn gather(
         let Value::Int(id) = value else {
             trap(
                 arena,
-                &format!("tensor gather id is not numerus: {value:?}"),
+                &radix_runtime_contract::trap::text::tensor_gather_non_integer(&format!(
+                    "{value:?}"
+                )),
             );
         };
         let row = usize::try_from(*id)

@@ -2862,7 +2862,7 @@ fn conversation_region_recovery_checks_faults_for_every_reply_kind() {
     let reply_types = [
         (
             ty(&types, Primitive::Int),
-            "__faber_clif_v1_sermo_materialize_i64",
+            "__faber_clif_v1_sermo_materialize_integer",
         ),
         (
             ty(&types, Primitive::Float),
@@ -3033,7 +3033,7 @@ fn conversation_lower_scalar_materialization_emits_the_leaf_call() {
     )
     .expect("the sync scalar materialization lowers");
 
-    let name = b"__faber_clif_v1_sermo_materialize_i64";
+    let name = b"__faber_clif_v1_sermo_materialize_integer";
     let named = object
         .bytes
         .windows(name.len())
