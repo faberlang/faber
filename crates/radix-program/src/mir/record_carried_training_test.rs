@@ -481,6 +481,49 @@ fn record_carried_fold_names_an_ambiguous_selection() {
     });
 }
 
+/// The second companion's selection keeps one of its two leaves: the next-state store copies
+/// `extra.b` from the incoming state instead of a step result. That leaf has no step input,
+/// parameter or update, so the selection is uncovered even though its sibling leaf and the first
+/// companion's selection are fully mapped. The one replaced leaf is the only difference from the
+/// admitted control, and the refusal names the partially covered selection and its slot.
+#[test]
+fn record_carried_fold_names_a_partially_covered_selection() {
+    let source = SIBLING_SOURCE.replace(
+        "extra = { a = other_next.left, b = other_next.right }",
+        "extra = { a = other_next.left, b = state.extra.b }",
+    );
+    with_fixture(&source, |lowered| {
+        let other = named(&lowered, "other_backward");
+        let loss = named(&lowered, "loss_backward");
+        let relation = companion_relation(&lowered, other);
+        assert_eq!(relation.selected_inputs.len(), 1);
+        assert_ne!(relation.companion, loss.source.unwrap());
+        let error = record_selection(&lowered)
+            .expect_err("a selected leaf without a replacement leaves its selection uncovered");
+        assert_eq!(error.companion, relation.companion);
+        assert_eq!(error.param, relation.selected_inputs[0].param);
+        assert_eq!(error.slot, relation.selected_inputs[0].gradient_slot);
+        let diagnostic = error.diagnostic();
+        assert_eq!(diagnostic.code.as_deref(), Some("E1750"));
+        for (name, value) in [
+            ("companion", relation.companion.0.to_string()),
+            ("parameter", relation.selected_inputs[0].param.0.to_string()),
+            (
+                "slot",
+                relation.selected_inputs[0].gradient_slot.to_string(),
+            ),
+        ] {
+            assert!(
+                diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == name && arg.value == value),
+                "E1750 names {name}"
+            );
+        }
+    });
+}
+
 /// One entry holding both the carried record fold and a plain tensor training loop. The record
 /// route still recognizes the fold beside the second identity: admitting the record alone would
 /// select a repeating program without the tensor loop's parameter and gradient links, so the
