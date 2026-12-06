@@ -34,6 +34,16 @@ fn rust_carried_range_reference_emits_guard_before_body() {
     let body = code.find("faber::exact::div(").unwrap();
     assert!(initial < first && first < second && second < guard && guard < body, "{code}");
     assert!(code.contains("l_acc = faber::exact::store::<i64>"), "{code}");
+    let binary = crate::backend_smoke::compile_emitted_rust_binary(&code, "carried-range-reference");
+    let run = std::process::Command::new(&binary)
+        .output()
+        .expect("run emitted Rust");
+    assert_eq!(run.status.code(), Some(70), "{run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "bound 9\nbound 2\n");
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length"),
+        "{run:?}"
+    );
 
     // The same admitted fold can complete, rather than only trapping on entry.
     let equal = source
