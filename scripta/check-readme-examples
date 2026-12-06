@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Check the runnable Faber examples in a Markdown file.
+
+Every fenced block whose language is exactly `fab` is written to a throwaway
+directory and handed to `faber check`.  The info string carries the block's
+contract:
+
+  ```fab             the block must pass `faber check`
+  ```fab fragment    an incomplete excerpt; skipped and listed
+
+Any other attribute is an error and is refused before the compiler runs.  The
+checker never inspects run-time output: a program that intentionally traps still
+only has to type-check.
+
+Usage:
+  scripta/check-readme-examples --faber <path> FILE...
+  scripta/check-readme-examples --faber <path> --self-test
+
+`--faber` is required and has no default: the self-containment gate scans
+`scripta/`, so this script names no binary inside or outside the tree.
+
+Each block is reported per `file:line`.  Exit 0 only when every runnable block
+passed; exit 1 otherwise; exit 2 on a usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+FENCE = re.compile(r"^(?P<indent>\s{0,3})(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
+
+SELF_TEST_FIXTURES = (
+    (
+        "a plain fab block passes",
+        "```fab\nmain {\n    print \"hi\"\n}\n```\n",
+        "pass",
+    ),
+    (
+        "a compiler rejection fails the checker",
+        "```fab\nmain {\n    print missing\n}\n```\n",
+        "reject",
+    ),
+    (
+        "an extra fragment attribute fails before the compiler",
+        "```fab fragment typo\nmain {}\n```\n",
+        "invalid",
+    ),
+)
+
+
+@dataclass(frozen=True)
+class Block:
+    """One extracted fenced block: where it starts, its info string and source."""
+
+    line: int
+    info: str
+    source: str
+
+
+@dataclass(frozen=True)
+class Contract:
+    """What a block's info string demands of `faber check`."""
+
+    ok: bool
+    skipped: bool
+    detail: str
+    valid: bool = True
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """The result of checking one block."""
+
+    contract: Contract
+    passed: bool
+    detail: str
+
+
+def extract_blocks(text: str) -> list[Block]:
+    """Return every fenced block whose language is exactly `fab`."""
+    blocks: list[Block] = []
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        match = FENCE.match(lines[index])
+        if match is None:
+            index += 1
+            continue
+        fence = match.group("fence")
+        info = match.group("info").strip()
+        start = index + 1
+        index += 1
+        body: list[str] = []
+        while index < len(lines):
+            closing = FENCE.match(lines[index])
+            if (
+                closing is not None
+                and closing.group("fence")[0] == fence[0]
+                and len(closing.group("fence")) >= len(fence)
+                and not closing.group("info").strip()
+            ):
+                break
+            body.append(lines[index])
+            index += 1
+        index += 1
+        if info and info.split()[0] == "fab":
+            blocks.append(Block(line=start, info=info, source="\n".join(body) + "\n"))
+    return blocks
+
+
+def contract_for(info: str) -> Contract:
+    """Read the block's attribute tokens into a contract."""
+    tokens = info.split()[1:]
+    if not tokens:
+        return Contract(ok=True, skipped=False, detail="must pass")
+    if tokens == ["fragment"]:
+        return Contract(ok=True, skipped=True, detail="fragment")
+    if tokens[0] == "fragment":
+        return Contract(
+            ok=False,
+            skipped=False,
+            detail=f"fragment takes no attribute (got `{' '.join(tokens[1:])}`)",
+            valid=False,
+        )
+    return Contract(ok=False, skipped=False, detail=f"unknown attribute `{' '.join(tokens)}`", valid=False)
+
+
+def check_block(faber: str, directory: Path, line: int, info: str, source: str) -> Outcome:
+    """Write one block out and judge `faber check` against its contract."""
+    contract = contract_for(info)
+    if contract.skipped:
+        return Outcome(contract=contract, passed=True, detail="skipped")
+    if not contract.valid:
+        return Outcome(contract=contract, passed=False, detail=contract.detail)
+
+    path = directory / f"block-{line}.fab"
+    path.write_text(source, encoding="utf-8")
+    result = subprocess.run(
+        [faber, "check", str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        return Outcome(contract=contract, passed=True, detail="passed")
+    output = result.stdout + result.stderr
+    return Outcome(
+        contract=contract,
+        passed=False,
+        detail=f"check exited {result.returncode}: {first_line(output)}",
+    )
+
+
+def first_line(output: str) -> str:
+    for line in output.splitlines():
+        if line.strip():
+            return line.strip()
+    return "(no output)"
+
+
+def check_file(faber: str, path: Path, directory: Path) -> tuple[int, int]:
+    """Check one Markdown file; return (checked, failed)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        print(f"{path}: cannot read: {error}", file=sys.stderr)
+        return (0, 1)
+    checked = 0
+    failed = 0
+    for block in extract_blocks(text):
+        outcome = check_block(faber, directory, block.line, block.info, block.source)
+        checked += 1
+        if outcome.contract.skipped:
+            print(f"{path}:{block.line}: SKIP fab fragment")
+            continue
+        if outcome.passed:
+            print(f"{path}:{block.line}: PASS {outcome.detail}")
+        else:
+            failed += 1
+            print(f"{path}:{block.line}: FAIL {outcome.detail}")
+    return (checked, failed)
+
+
+def self_test(faber: str, directory: Path) -> int:
+    """Run the three inline fixtures through the same check path."""
+    failures = 0
+    for name, markdown, expectation in SELF_TEST_FIXTURES:
+        blocks = extract_blocks(markdown)
+        if len(blocks) != 1:
+            print(f"self-test: {name}: FAIL extracted {len(blocks)} blocks")
+            failures += 1
+            continue
+        block = blocks[0]
+        outcome = check_block(faber, directory, block.line, block.info, block.source)
+        if expectation == "pass":
+            ok = outcome.passed and outcome.contract.ok
+        elif expectation == "reject":
+            ok = not outcome.passed and outcome.contract.ok
+        else:
+            ok = not outcome.passed and not outcome.contract.valid
+        if ok:
+            print(f"self-test: {name}: PASS")
+        else:
+            failures += 1
+            print(f"self-test: {name}: FAIL {outcome.detail}")
+    if failures:
+        print(f"self-test: {failures} fixture(s) failed", file=sys.stderr)
+        return 1
+    print("self-test: ok")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        description="Check the runnable Faber examples fenced in Markdown files.",
+    )
+    parser.add_argument(
+        "--faber",
+        required=True,
+        help="path to the faber binary (required, no default)",
+    )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="run three inline fixtures against the checker",
+    )
+    parser.add_argument("files", nargs="*", metavar="FILE", help="Markdown files to scan")
+    args = parser.parse_args(argv)
+
+    faber = args.faber
+    if not Path(faber).is_file():
+        print(f"check-readme-examples: --faber {faber}: not a file", file=sys.stderr)
+        return 2
+    if not args.self_test and not args.files:
+        parser.error("at least one FILE is required unless --self-test is given")
+
+    with tempfile.TemporaryDirectory(prefix="check-readme-examples-") as temporary:
+        directory = Path(temporary)
+        if args.self_test:
+            return self_test(faber, directory)
+
+        checked = 0
+        failed = 0
+        for name in args.files:
+            file_checked, file_failed = check_file(faber, Path(name), directory)
+            checked += file_checked
+            failed += file_failed
+        print(f"check-readme-examples: {checked} block(s), {failed} failure(s)")
+        return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    if sys.version_info < (3, 11):
+        print("check-readme-examples: Python 3.11 or newer is required", file=sys.stderr)
+        sys.exit(2)
+    sys.exit(main(sys.argv[1:]))

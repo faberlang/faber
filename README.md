@@ -50,7 +50,7 @@ version of what is different:
 
 <br/>
 
-`←` stores, `→` returns, `⇥` is the error channel, `↦` converts, `≡`/`≢` compare, `·` is the matrix product. `=` is never assignment and never a run-time comparison.
+`←` stores, `→` returns, `⇥` is the error channel, `↦` converts, `≡`/`≢` compare, `⋅` is the matrix product. `=` is never assignment and never a run-time comparison.
 
 </td>
 <td width="50%" valign="top">
@@ -107,13 +107,13 @@ main {
 
     let matrix<f32, [3, 2]> left ← a ⊗ p
     let matrix<f32, [2, 4]> right ← p ⊗ s
-    let matrix<f32, [3, 4]> product ← left · right
+    let matrix<f32, [3, 4]> product ← left ⋅ right
     print product
 
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[2, 3] m ← flat ↦ tf32[2, 3]
     let tf32[3, 2] t ← m ⊺.materialize()
-    let tf32[2, 2] gram ← m · t
+    let tf32[2, 2] gram ← m ⋅ t
     let tf32[2, 3] squares ← m ⊙ m
     print gram.flatten()
     print squares.sum()
@@ -217,11 +217,11 @@ error: 256 does not fit in `u8` (declaration of `y`)      (stderr, exit 70)
 </details>
 
 <details>
-<summary><strong>Loops and reductions</strong> — directional ranges, lockstep <code>and</code>, and <code>reduce via</code></summary>
+<summary><strong>Loops and reductions</strong> — directional ranges, lockstep <code>with</code>, and <code>reduce via</code></summary>
 
 Range bounds pick their direction. Nested `for range` clauses compose by comma:
-each comma opens the next loop inward, outermost first. `and` joins sources in
-a single lockstep `from` clause (`for from a and b let x and y`); commas never
+each comma opens the next loop inward, outermost first. `with` joins sources in
+a single lockstep `from` clause (`for from a with b let x with y`); commas never
 join sources. `at [...]` coordinates follow clause order, outer first. A
 reduction is an expression with an optional body.
 
@@ -237,7 +237,7 @@ main {
     let list<int> price ← [4, 9, 2]
     let list<int> count ← [3, 1, 5]
     mut int bill ← 0
-    for from price and count let p and n {
+    for from price with count let p with n {
         bill ← bill + p * n
     }
     print bill
@@ -389,7 +389,7 @@ comparison. Every negation glyph mirrors the glyph it negates (`≡`/`≢`, `≅
 | `↦` | explicit conversion |
 | `≡` `≢` | equality and its negation (whole values, every type) |
 | `∈` `∉` | membership |
-| `⊙` `·` `⊗` `⊺` | element-wise product, matrix/dot product, outer product, transpose |
+| `⊙` `⋅` `⊗` `⊺` | element-wise product, matrix/dot product, outer product, transpose |
 | `=` `:` | compile-time facts only: defaults, aliases, enum members, labels |
 
 <details>

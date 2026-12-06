@@ -25,6 +25,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build faber
         run: cargo build --release -p faber
+      - name: Check README examples
+        run: python3 scripta/check-readme-examples --faber target/release/faber README.md
       - name: Workspace tests
         run: cargo test --workspace
       - name: Corpus suites on the runner
