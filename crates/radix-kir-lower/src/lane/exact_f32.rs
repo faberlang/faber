@@ -1,11 +1,12 @@
 //! Integer to `f32` conversions without binary64, for targets that have none.
 //!
-//! The lane lowering converts an integer into an `f32` the way the reference
-//! runner does: through binary64, so two roundings. A target without `f64`
-//! (Metal) cannot print the intermediate. When the integer is proven to lie in
-//! `[-2^53, 2^53]` every such integer is exact in binary64, so the first
-//! rounding changes nothing and the conversion is the one rounding of an
-//! integer to `f32`: the same bits. This pass rewrites exactly those
+//! The lane lowering converts an integer into an `f32` in one rounding, as the
+//! reference runner does. An explicit conversion to binary64 under one to `f32`
+//! still reaches the printer as `convert<f32>(convert<f64>(x))`, and a target
+//! without `f64` (Metal) cannot print the intermediate. When the integer is
+//! proven to lie in `[-2^53, 2^53]` every such integer is exact in binary64, so
+//! the first rounding changes nothing and the conversion is the one rounding of
+//! an integer to `f32`: the same bits. This pass rewrites exactly those
 //! conversions. An integer it cannot bound keeps the binary64 step, and the
 //! target's capability check refuses the kernel by name as before.
 //!

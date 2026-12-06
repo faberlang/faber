@@ -16,7 +16,7 @@ fn var(id: u32) -> Expr {
     Expr::Var(VarId(id))
 }
 
-/// The conversion the lane lowering writes: through binary64.
+/// The chain an explicit conversion to binary64 under one to `f32` writes.
 fn via_f64(value: Expr) -> Expr {
     convert(convert(value, ScalarType::F64), ScalarType::F32)
 }

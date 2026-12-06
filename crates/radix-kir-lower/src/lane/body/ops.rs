@@ -543,8 +543,8 @@ impl Body<'_> {
     }
 
     /// Convert `value` to `to`. Only the conversions MIR leaves implicit are
-    /// admitted: an integer into a float (an integer into a `f32` through
-    /// binary64, two roundings), and a float to another float width.
+    /// admitted: an integer into a float (one rounding, as the reference runner
+    /// does), and a float to another float width.
     pub(super) fn coerce(&mut self, value: Val, to: Carrier) -> Result<Expr, LowerError> {
         self.coerce_with(value, to, StorePolicy::Plain)
     }
@@ -567,10 +567,9 @@ impl Body<'_> {
             (Carrier::Int | Carrier::UInt, Carrier::F64) => {
                 Ok(convert(value.expr, ScalarType::F64))
             }
-            (Carrier::Int | Carrier::UInt, Carrier::F32) => Ok(convert(
-                convert(value.expr, ScalarType::F64),
-                ScalarType::F32,
-            )),
+            (Carrier::Int | Carrier::UInt, Carrier::F32) => {
+                Ok(convert(value.expr, ScalarType::F32))
+            }
             (Carrier::Int, Carrier::UInt) => Ok(convert_with(value.expr, ScalarType::U64, policy)),
             (Carrier::UInt, Carrier::Int) => Ok(convert_with(value.expr, ScalarType::I64, policy)),
             (Carrier::F32, Carrier::F64) => Ok(convert(value.expr, ScalarType::F64)),
