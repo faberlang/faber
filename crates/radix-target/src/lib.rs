@@ -299,6 +299,12 @@ impl Target {
         )
     }
 
+    /// Whether range lockstep walks stop at the shortest source.
+    #[must_use]
+    pub const fn zips_range_lockstep(self) -> bool {
+        matches!(self, Self::HirFortran)
+    }
+
     /// Whether literal range lockstep admits a zero-length implied axis even
     /// when another literal axis has a different length.
     #[must_use]

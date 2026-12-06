@@ -16,9 +16,9 @@
 //! windows partition a common immutable list as `[0 ‥ n - 1]` and `[1 ‥ n]`.
 //! Exact evidence comes from expression-only array literals and immutable paths
 //! with a recorded initializer length; bounded capacity is only an upper bound.
-//! Direct range heads admit unknown lengths on the guarded MIR and Rust paths;
-//! other targets retain the existing explicit-only refusal. Direct interval HIR
-//! prepares bound types and constant count evidence;
+//! Direct range heads admit unknown lengths on guarded paths and on targets
+//! that walk to the shortest range; other targets retain the explicit-only refusal.
+//! Direct interval HIR prepares bound types and constant count evidence;
 //! lowering retains authored range-lockstep heads in this node so their sources
 //! and binders reach these scope and length laws.
 //!
@@ -214,7 +214,8 @@ pub(super) fn check_lockstep_expr(
         }
     }
 
-    // Known mismatches are rejected; unknown range lengths require a runtime guard.
+    // Known mismatches are rejected unless this target zips written ranges;
+    // unknown range lengths otherwise require a runtime guard.
     // Preserve explicit-only refusal on other targets, whose range emitters may
     // still stop at the shortest cursor. The pre-existing implied-range admission
     // is unchanged; the guarded MIR and Rust paths also admit explicit ranges.
@@ -230,6 +231,10 @@ pub(super) fn check_lockstep_expr(
     // unknown source length, so report it once and do not add `unproven` too.
     if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
         let expected_length = lengths.iter().flatten().copied().next();
+        let shortest_range_walk = checker.config.target.zips_range_lockstep()
+            && sources
+                .iter()
+                .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }));
         // Pascal's literal walk admits an empty implied axis as a no-op, but
         // retains its extent checks for every axis and all nonempty walks.
         let pascal_empty_implied = checker
@@ -268,6 +273,7 @@ pub(super) fn check_lockstep_expr(
                     )
             });
         if !pascal_empty_implied
+            && !shortest_range_walk
             && let Some(expected) = expected_length
             && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)
         {
@@ -280,7 +286,8 @@ pub(super) fn check_lockstep_expr(
                 .with_arg("expected", expected.to_string())
                 .with_arg("actual", actual.to_string()),
             );
-        } else if lengths.iter().any(Option::is_none)
+        } else if !shortest_range_walk
+            && lengths.iter().any(Option::is_none)
             && !(sources
                 .iter()
                 .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
@@ -314,8 +321,7 @@ pub(super) fn check_lockstep_expr(
     for ((def_id, _), element) in bindings.iter().zip(element_tys.iter()) {
         checker.insert_binding_with_scalar(*def_id, *element, false, mutable);
     }
-    // Equality was established above by static evidence or immutable identity;
-    // the range producer still decides which carriers and sources provide a bound.
+    // The range producer decides which carriers and sources provide a bound.
     if let Some(first) = sources.first()
         && let Some(first_ty) = first.ty
     {
