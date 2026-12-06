@@ -726,6 +726,18 @@ fn bounded_byte_ref_binding_and_call_forward_the_same_handle() {
 }
 
 #[test]
+fn element_generic_bounded_byte_ref_forwards_the_same_handle() {
+    let case = include_str!("../../../../corpus/behavior/ref-bounded-view-bytes-en/main.fab");
+    let source = case_body(case)
+        .replace(
+            "fn lend(ref list<b8, [4]> bytes) → ref list<b8, [4]>",
+            "fn lend<T>(ref list<T, [4]> bytes) → ref list<T, [4]>",
+        )
+        .replace("lend(view)", "lend<b8>(view)");
+    assert_bounded_ref_forwards_handle(&source, "en", |ty| matches!(ty, Type::BoundedBytes { .. }));
+}
+
+#[test]
 fn nonbyte_bounded_ref_binding_and_call_forward_the_same_handle() {
     for (ty, init) in [
         ("list<int, size 1 ‥ 4>", "[1, 2]"),

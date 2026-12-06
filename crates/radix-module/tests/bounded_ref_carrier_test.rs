@@ -170,7 +170,7 @@ fn bounded_ref_carrier_variants_forward_the_original_storage() {
             "list<b8, size 4>",
             "|01 02| ↦ list<b8, size 4>",
             "Array<number>",
-            None,
+            Some("[UInt8]"),
             Some("faber_list_b8 *"),
         ),
         ("string[8]", "\"hello\"", "string", Some("String"), Some("const char *")),
