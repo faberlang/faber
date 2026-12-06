@@ -126,6 +126,18 @@ fn lower_case(source: &str, locale: &str) {
 }
 
 #[test]
+fn adjacent_pair_windows_lower_through_validation() {
+    let source =
+        include_str!("../../../../corpus/behavior/lockstep/adjacent-pair-windows-admit-one-immutable-list/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, body)| body.split_once("\n+++ "))
+        .map(|(body, _)| body)
+        .expect("behavior case has a Faber source section");
+    lower_case(body, "la");
+}
+
+#[test]
 fn range_lockstep_walks_lower_through_the_pipeline() {
     let source = include_str!("../../../../corpus/behavior/lockstep/range-heads-walk-one-shared-index/main.fab");
     let body = source
