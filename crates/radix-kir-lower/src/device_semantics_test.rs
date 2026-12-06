@@ -1134,13 +1134,13 @@ fn device_function_with_sermo_effect_rejects_with_named_diagnostic() {
     let mut facts = DeviceLegalityFacts::default();
     facts.device_effects.push(DeviceEffectFact {
         launch: LaunchId(2),
-        kind: DeviceEffectBoundaryKind::Sermo,
+        kind: DeviceEffectBoundaryKind::Channel,
     });
     assert!(matches!(
         facts.validate(&launches),
         Err(DeviceProgramError::DeviceFunctionHostileEffect {
             launch: LaunchId(2),
-            kind: DeviceEffectBoundaryKind::Sermo,
+            kind: DeviceEffectBoundaryKind::Channel,
         })
     ));
 }
@@ -1299,13 +1299,13 @@ fn region_formation_candidate_crossing_a_sermo_effect_fails_closed() {
     let mut legality = DeviceLegalityFacts::default();
     legality.device_effects.push(DeviceEffectFact {
         launch: LaunchId(2),
-        kind: DeviceEffectBoundaryKind::Sermo,
+        kind: DeviceEffectBoundaryKind::Channel,
     });
     assert!(matches!(
         semantics.derive_prepared_regions_with_effect_boundaries(&launches, &legality),
         Err(DeviceProgramError::DeviceFunctionHostileEffect {
             launch: LaunchId(2),
-            kind: DeviceEffectBoundaryKind::Sermo,
+            kind: DeviceEffectBoundaryKind::Channel,
         })
     ));
 }

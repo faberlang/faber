@@ -206,7 +206,7 @@ pub(super) fn collect_kernel_host_requirements(
     requirements: &mut BTreeSet<String>,
 ) {
     match module {
-        radix_module::kernel::KernelModule::Solum => {
+        radix_module::kernel::KernelModule::Filesystem => {
             requirements.insert("host:fs".to_owned());
         }
         radix_module::kernel::KernelModule::Process => match verb {

@@ -4,7 +4,7 @@ use radix_kir_lower::device_semantics::DeviceEffectBoundaryKind;
 fn device_effect_legacy_tags() {
     for (kind, tag, spelling) in [
         (DeviceEffectBoundaryKind::Ad, "Ad", "ad"),
-        (DeviceEffectBoundaryKind::Sermo, "Sermo", "sermo"),
+        (DeviceEffectBoundaryKind::Channel, "Sermo", "sermo"),
         (
             DeviceEffectBoundaryKind::Cancellation,
             "Cancellation",

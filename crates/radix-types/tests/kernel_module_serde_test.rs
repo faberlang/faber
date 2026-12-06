@@ -3,7 +3,7 @@ use radix_types::KernelModule;
 #[test]
 fn kernel_module_legacy_tags() {
     for (module, tag, name) in [
-        (KernelModule::Solum, "Solum", "solum"),
+        (KernelModule::Filesystem, "Solum", "solum"),
         (KernelModule::Process, "Processus", "processus"),
         (KernelModule::Random, "Aleator", "aleator"),
         (KernelModule::Json, "Json", "json"),

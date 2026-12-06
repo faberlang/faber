@@ -257,7 +257,8 @@ pub enum DeviceEffectBoundaryKind {
     Ad,
     /// A Sermo stream operation (open/send/receive/finish/view/cursor) —
     /// non-`ad` Sermo machinery inside the function body.
-    Sermo,
+    #[serde(rename = "Sermo")]
+    Channel,
     /// A cancellation boundary (async suspend / cancellation point) inside
     /// the function body.
     Cancellation,
@@ -272,7 +273,7 @@ impl DeviceEffectBoundaryKind {
     pub fn spelling(self) -> &'static str {
         match self {
             Self::Ad => "ad",
-            Self::Sermo => "sermo",
+            Self::Channel => "sermo",
             Self::Cancellation => "cancellation",
             Self::UnresolvedHostEffect => "unresolved-host-effect",
         }

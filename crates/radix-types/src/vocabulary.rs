@@ -1326,7 +1326,8 @@ impl Lowerability {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum KernelModule {
     /// The retained `solum` coordinate, spelled `faber:solum` in kernel paths.
-    Solum,
+    #[serde(rename = "Solum")]
+    Filesystem,
     /// The retained `processus` coordinate, spelled `faber:processus` in kernel paths.
     #[serde(rename = "Processus")]
     Process,
@@ -1350,7 +1351,7 @@ impl KernelModule {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Solum => "solum",
+            Self::Filesystem => "solum",
             Self::Process => "processus",
             Self::Random => "aleator",
             Self::Json => "json",

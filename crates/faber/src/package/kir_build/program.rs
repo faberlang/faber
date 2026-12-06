@@ -94,7 +94,7 @@ fn device_hostile_effect_kind(intrinsic: &MirIntrinsic) -> Option<DeviceEffectBo
     match intrinsic {
         MirIntrinsic::ChannelOpen => Some(DeviceEffectBoundaryKind::Ad),
         MirIntrinsic::ChannelSetOpener | MirIntrinsic::Channel(_) => {
-            Some(DeviceEffectBoundaryKind::Sermo)
+            Some(DeviceEffectBoundaryKind::Channel)
         }
         MirIntrinsic::Suspend => Some(DeviceEffectBoundaryKind::Cancellation),
         MirIntrinsic::ReadLine | MirIntrinsic::ReadAll => {
