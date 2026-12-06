@@ -136,7 +136,7 @@ fn softmax_dump_is_stable_and_readable() {
 program row_softmax target=metal tier=default determinism=bounded
 extent in.0 <- in.0
 extent in.1 <- in.1
-stage 0
+stage\x200
   launch workgroup=[32, 1, 1] grid=[in.0, 1, 1]
   kernel k
     param buffer in: f32 read align=element

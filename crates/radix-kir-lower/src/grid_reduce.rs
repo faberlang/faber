@@ -25,7 +25,7 @@
 //!
 //! # The stages
 //!
-//! * **Stage 1** (`<name>.partials`): `W` workgroups of 256 lanes. Workgroup
+//! * **Phase 1** (`<name>.partials`): `W` workgroups of 256 lanes. Workgroup
 //!   `s` is slot `s`; its workgroup fold carries the grid-stage data and runs
 //!   over its own elements (`j` is element `(j / 256) * 256 * W + s * 256 +
 //!   j mod 256`; the domain is padded to a whole number of blocks, so every
@@ -33,7 +33,7 @@
 //!   maximum or minimum sees a duplicate of an existing element, never an
 //!   invented value) or, for `Sum` and `Product`, contributes the identity.
 //!   Lane 0 writes the slot's value to `partials[s]`.
-//! * **Stage 2** (`<name>.combine`): one workgroup of 256 lanes folds the `W`
+//! * **Phase 2** (`<name>.combine`): one workgroup of 256 lanes folds the `W`
 //!   partials with the plain 256-partial order and lane 0 stores the result.
 //!
 //! Both stages keep the whole grid's values for `W`, so a split or retried
@@ -69,7 +69,7 @@
 //! ([`crate::lane::term_value_expr`]): no `terms` scratch and no stage ahead
 //! of the fold. Any other term whose statements cannot
 //! fault (no `Fault` at any nesting depth) and that captures
-//! no tensor fuses into stage 1 itself when every expression is proven safe,
+//! no tensor fuses into phase 1 itself when every expression is proven safe,
 //! including integer intermediates of float terms. Plain integer conversions
 //! of record fields fuse only when the source range fits the destination.
 //! Wrapping left shifts are
@@ -85,7 +85,7 @@
 //! which another workgroup owns; a barrier and a device-acquire fence then
 //! hand the written cells to the fold, whose element reads `terms` (a padded
 //! position selects the shared element-0 value, or the identity of a sum or
-//! product). Scalar and record captures bind to stage 1 as they bound to the
+//! product). Scalar and record captures bind to phase 1 as they bound to the
 //! terms stage. One launch fewer, and the fold's order and bits are
 //! unchanged. Every other computed term runs in a stage ahead of the fold:
 //! lane `i` evaluates the term helper over its coordinates and element,
@@ -102,7 +102,7 @@
 //! a lane kernel does (an unproven index into a captured tensor outside its
 //! cells, a zero divisor): the terms stage binds the fault record and the
 //! lowest faulting element wins. A fold's element is one expression with no
-//! statement position, and stage 1's lanes are slots, not elements — a fault
+//! statement position, and phase 1's lanes are slots, not elements — a fault
 //! there would name a lane, not the lowest faulting element — which is why a
 //! term that can fault, or reads a captured tensor it may index outside its
 //! cells, never fuses.
@@ -1233,12 +1233,12 @@ impl FusedTerm {
     }
 }
 
-/// The statement-fused term inside stage 1: every lane evaluates the term over
+/// The statement-fused term inside phase 1: every lane evaluates the term over
 /// the positions its fold partial owns — the fold's own index formula, so the
 /// lane that folds a position is the lane that computed its term — and writes
 /// each valid position's value to `terms`; lane 0 evaluates the term at
 /// element 0 into a one-cell shared array for the padded positions of a
-/// maximum or minimum (element 0 belongs to another workgroup, which stage 1
+/// maximum or minimum (element 0 belongs to another workgroup, which phase 1
 /// cannot wait for); a barrier and a device-acquire fence then hand the
 /// written cells to the fold. Returns the shared element-0 cell when the
 /// operation needs one (`Max` and `Min`), else `None`.
@@ -1255,7 +1255,7 @@ fn lower_fused_term(
     domain: &Size,
     compute: ScalarType,
 ) -> Result<Option<radix_kir::build::ArrayRef>, LowerError> {
-    // The term's scalar and record captures bind to stage 1 as they bound to
+    // The term's scalar and record captures bind to phase 1 as they bound to
     // the terms stage; a tensor capture keeps the separate stage (the fusion
     // gate refuses it), so it never reaches here.
     for capture in &term.captures {
@@ -1745,7 +1745,7 @@ fn declare_scratches(
 }
 
 /// How a computed term reaches the fold: fused into the fold's element, fused
-/// into stage 1's lanes, or written once per element to a `terms` scratch.
+/// into phase 1's lanes, or written once per element to a `terms` scratch.
 struct TermPlan {
     fused: Option<Expr>,
     stmt_fused: bool,
@@ -1762,7 +1762,7 @@ fn plan_terms(
     // A term that computes either fuses into the fold's element (no captures,
     // one pure non-faulting expression per element: no `terms` scratch and
     // no stage) or, when its statements cannot fault
-    // and it captures no tensor, runs inside stage 1 over its fold partial's
+    // and it captures no tensor, runs inside phase 1 over its fold partial's
     // own positions, or is written out once per element, ahead of the fold.
     let fused = if target.kind != TargetKind::Cranelift && !arg {
         spec.term.as_ref().and_then(|term| fusable(term, spec.elem))
@@ -1891,7 +1891,7 @@ struct GridBuild<'a> {
     plan: &'a TermPlan,
 }
 
-/// The value stage 1 writes to `partials`, plus an arg reduction's winner and
+/// The value phase 1 writes to `partials`, plus an arg reduction's winner and
 /// a `d64` sum's low word.
 struct SlotValue {
     value: Expr,
@@ -1899,7 +1899,7 @@ struct SlotValue {
     low: Option<Expr>,
 }
 
-/// Stage 1: every slot folds its own positions and lane 0 writes the slot's
+/// Phase 1: every slot folds its own positions and lane 0 writes the slot's
 /// value to `partials`. The single-pass form also carries the ticket and its
 /// stage-2 fold here.
 fn emit_reduction_stage(
@@ -2273,7 +2273,7 @@ fn emit_single_pass(
     Ok(())
 }
 
-/// Stage 2: one workgroup folds the `W` partials.
+/// Phase 2: one workgroup folds the `W` partials.
 fn emit_combine_stage(
     build: GridBuild<'_>,
     program: &mut ProgramBuilder,
@@ -2676,7 +2676,7 @@ fn build_grouped(
         )
     });
 
-    // Stage 1: every partial takes the identity.
+    // Phase 1: every partial takes the identity.
     let mut kernel = KernelBuilder::new(&format!("{}.init", spec.name));
     kernel.buffer(&spec.input, spec.elem, Access::Read);
     let slot_count = size_expr(&mut kernel, &slots)?;
@@ -2697,7 +2697,7 @@ fn build_grouped(
     );
     program.span(staged.clone());
 
-    // Stage 2: lane `c` walks chunk `c`.
+    // Phase 2: lane `c` walks chunk `c`.
     let mut kernel = KernelBuilder::new(&format!("{}.chunks", spec.name));
     let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
     bind_group_captures(&mut kernel, spec);
@@ -2772,7 +2772,7 @@ fn build_grouped(
     );
     program.span(staged.clone());
 
-    // Stage 3: lane `g` folds the chunk totals of bucket `g`.
+    // Phase 3: lane `g` folds the chunk totals of bucket `g`.
     let mut kernel = KernelBuilder::new(&format!("{}.combine", spec.name));
     kernel.buffer(&spec.input, spec.elem, Access::Read);
     let out = kernel.buffer(&spec.output, spec.output_elem, Access::Write);

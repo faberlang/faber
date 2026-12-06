@@ -1089,7 +1089,7 @@ fn grid_reduce_stage_grids_at_the_boundary_sizes() {
                 grid: [p, 1, 1],
                 block: [256, 1, 1]
             },
-            "stage 1 at n = {n}"
+            "phase 1 at n = {n}"
         );
         assert_eq!(
             second,
@@ -1097,7 +1097,7 @@ fn grid_reduce_stage_grids_at_the_boundary_sizes() {
                 grid: [1, 1, 1],
                 block: [256, 1, 1]
             },
-            "stage 2 at n = {n}"
+            "phase 2 at n = {n}"
         );
     }
 }

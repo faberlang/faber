@@ -19,7 +19,7 @@
 //!   the enclosing window exactly, so no later stage reads another stage's
 //!   span.
 
-use super::tests::elementwise_neg_fixture;
+use super::fixture_tests::elementwise_neg_fixture;
 use super::{
     CollectionKernelPlan, LaneKernel, Lowering, MirOperand, MirTempId, ReadFrames, ReadStep,
     ReadWindow, Target, internal,

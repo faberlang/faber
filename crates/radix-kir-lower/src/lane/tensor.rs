@@ -4709,3 +4709,7 @@ fn widen(value: Expr, scalar: ScalarType, carrier: Carrier) -> Expr {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tensor_fixture_test.rs"]
+mod fixture_tests;

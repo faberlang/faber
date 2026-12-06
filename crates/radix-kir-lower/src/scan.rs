@@ -709,7 +709,7 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
         )
     });
 
-    // Stage 1: lane `l` scans block `l`.
+    // Phase 1: lane `l` scans block `l`.
     let mut kernel = KernelBuilder::new(&format!("{name}.blocks"));
     let input = kernel.buffer(source, source_elem, Access::Read);
     bind_term(&mut kernel, spec);
@@ -881,7 +881,7 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
         && target.supports(Feature::WorkgroupBarrier)
         && target.shared_bytes >= group * elem_bytes;
 
-    // Stage 2: replace each block total with its exclusive carry. Every
+    // Phase 2: replace each block total with its exclusive carry. Every
     // partition computes the same bytes.
     let mut kernel = KernelBuilder::new(&format!("{name}.carries"));
     kernel.buffer(source, source_elem, Access::Read);
@@ -1048,7 +1048,7 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
     );
     program.span(StageSpan::Replicate);
 
-    // Stage 3: lane `i` applies its block's carry in place.
+    // Phase 3: lane `i` applies its block's carry in place.
     let mut kernel = KernelBuilder::new(&format!("{name}.apply"));
     let result = kernel.buffer(output, output_elem, Access::ReadWrite);
     kernel.buffer(source, source_elem, Access::Read);
@@ -1176,7 +1176,7 @@ pub(crate) fn group_bucket(kernel: &mut KernelBuilder, group: &ScanGroup, coords
 }
 
 /// A grouped scan: four stages, every group keeping its own running total.
-/// Prefixes are written to the output in stage 2, and the last stage applies
+/// Prefixes are written to the output in phase 2, and the last stage applies
 /// the carry in place; only the summary table is scratch.
 ///
 /// The traversal is cut into `C` chunks of `B` elements, `B` the larger of
@@ -1276,7 +1276,7 @@ fn build_grouped(
         ))
     };
 
-    // Stage 1: every slot takes the identity.
+    // Phase 1: every slot takes the identity.
     let mut kernel = KernelBuilder::new(&format!("{name}.init"));
     kernel.buffer(source, source_elem, Access::Read);
     let slot_count = size_expr(&mut kernel, &slots)?;
@@ -1291,7 +1291,7 @@ fn build_grouped(
     );
     program.span(staged.clone());
 
-    // Stage 2: lane `c` walks chunk `c`.
+    // Phase 2: lane `c` walks chunk `c`.
     let mut kernel = KernelBuilder::new(&format!("{name}.chunks"));
     let input = kernel.buffer(source, source_elem, Access::Read);
     bind_term(&mut kernel, spec);
@@ -1336,7 +1336,7 @@ fn build_grouped(
     );
     program.span(staged.clone());
 
-    // Stage 3: lane `g` turns the chunk totals of group `g` into carries.
+    // Phase 3: lane `g` turns the chunk totals of group `g` into carries.
     let mut kernel = KernelBuilder::new(&format!("{name}.carries"));
     kernel.buffer(source, source_elem, Access::Read);
     let chunk_count = size_expr(&mut kernel, &chunks)?;
@@ -1362,7 +1362,7 @@ fn build_grouped(
     );
     program.span(staged.clone());
 
-    // Stage 4: lane `p` applies its group's carry.
+    // Phase 4: lane `p` applies its group's carry.
     let mut kernel = KernelBuilder::new(&format!("{name}.apply"));
     let result = kernel.buffer(output, output_elem, Access::ReadWrite);
     kernel.buffer(source, source_elem, Access::Read);
