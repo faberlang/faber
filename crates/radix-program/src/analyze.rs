@@ -403,6 +403,9 @@ pub struct AnalyzedProgramNode {
     /// Includes local and expanded library imports, not this module's own exports;
     /// empty means no namespace export facts were installed.
     pub namespace_exports: BTreeMap<String, BTreeMap<String, VisibilityTier>>,
+    /// Resolved direct-import digests captured during forced source analysis for a
+    /// dual-document cache. `None` means freshness could not be established.
+    pub portable_hir_import_digests: Option<Vec<String>>,
     /// Library import closure in dependency-first order, deduplicated by library
     /// identity. Empty when no library imports are reachable.
     pub expanded_library_imports: Vec<LibraryImportBinding>,
@@ -1019,6 +1022,28 @@ fn analyze_package_spec_with_deadline(
             SourceSelection::Automatic => analyze_source_with_kernel_template_admissions,
             SourceSelection::Forced => analyze_source_forced_with_kernel_template_admissions,
         };
+        let contract = ModuleImportContract {
+            namespace_exports: namespace_exports.clone(),
+            file_interfaces,
+            namespace_seams,
+            namespace_declarations,
+            default_import_names: file.default_import_names.clone(),
+            // A test-section unit self-imports its program section's public
+            // items under the sibling specifier; only units with a program
+            // section beside the tests get the implicit import.
+            self_test_import: (crate::test_sections::is_test_section_unit_path(&file.path))
+                .then(|| {
+                    crate::test_sections::program_path_of_test_unit(&file.path)
+                        .filter(|program_path| files_by_path.contains_key(program_path))
+                        .and_then(|program_path| {
+                            crate::test_sections::self_import_path(&program_path)
+                        })
+                })
+                .flatten(),
+        };
+        #[cfg(feature = "hir-fhir")]
+        let freshness_contract =
+            matches!(selection, SourceSelection::Forced).then(|| contract.clone());
         let analyzed = if let Some(Some(unit)) = portable_standalone.remove(&file.path) {
             Ok(unit)
         } else {
@@ -1028,27 +1053,7 @@ fn analyze_package_spec_with_deadline(
                 &analysis_source,
                 AnalyzeRequest {
                     cli_program: file_cli,
-                    contract: ModuleImportContract {
-                        namespace_exports: namespace_exports.clone(),
-                        file_interfaces,
-                        namespace_seams,
-                        namespace_declarations,
-                        default_import_names: file.default_import_names.clone(),
-                        // A test-section unit self-imports its program section's public
-                        // items under the sibling specifier; only units with a program
-                        // section beside the tests get the implicit import.
-                        self_test_import: (crate::test_sections::is_test_section_unit_path(
-                            &file.path,
-                        ))
-                        .then(|| {
-                            crate::test_sections::program_path_of_test_unit(&file.path)
-                                .filter(|program_path| files_by_path.contains_key(program_path))
-                                .and_then(|program_path| {
-                                    crate::test_sections::self_import_path(&program_path)
-                                })
-                        })
-                        .flatten(),
-                    },
+                    contract,
                 },
                 &kernel_template_admissions,
             )
@@ -1119,6 +1124,16 @@ fn analyze_package_spec_with_deadline(
                 continue;
             }
         };
+        #[cfg(feature = "hir-fhir")]
+        let portable_hir_import_digests = freshness_contract.as_ref().and_then(|contract| {
+            radix_module::driver::portable_hir_imported_interface_digests(
+                &analysis.hir,
+                &analysis.interner,
+                contract,
+            )
+        });
+        #[cfg(not(feature = "hir-fhir"))]
+        let portable_hir_import_digests = None;
         let provenance_imports = file.library_imports.clone();
         if let Err(diag) = attach_library_provenance_with_links(
             &mut analysis,
@@ -1247,6 +1262,7 @@ fn analyze_package_spec_with_deadline(
                     file_interface: file_interface.clone(),
                     export_names: export_names.clone(),
                     namespace_exports: namespace_exports.clone(),
+                    portable_hir_import_digests: None,
                     expanded_library_imports: file.expanded_library_imports.clone(),
                     locale_pack: file.locale_pack.clone(),
                 },
@@ -1324,6 +1340,7 @@ fn analyze_package_spec_with_deadline(
                     file_interface: file_interface.clone(),
                     export_names: export_names.clone(),
                     namespace_exports: namespace_exports.clone(),
+                    portable_hir_import_digests: None,
                     expanded_library_imports: file.expanded_library_imports.clone(),
                     locale_pack: file.locale_pack.clone(),
                 },
@@ -1370,6 +1387,7 @@ fn analyze_package_spec_with_deadline(
                 file_interface,
                 export_names,
                 namespace_exports: node_namespace_exports,
+                portable_hir_import_digests,
                 expanded_library_imports: file.expanded_library_imports.clone(),
                 locale_pack: file.locale_pack.clone(),
             },

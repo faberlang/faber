@@ -45,8 +45,8 @@ mod insere;
 mod portable_hir_input;
 #[cfg(feature = "hir-fhir")]
 pub use portable_hir_input::{
-    load_portable_hir_document, portable_hir_freshness_stamp, portable_hir_interface_digest,
-    portable_hir_payload_digest,
+    load_portable_hir_document, portable_hir_freshness_stamp, portable_hir_imported_interface_digests,
+    portable_hir_interface_digest, portable_hir_payload_digest,
 };
 mod praefixum;
 mod qualify;
@@ -90,8 +90,8 @@ pub use file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 /// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.
 pub use frontmatter::{
     BASE64_SECTION_CAP, FrontmatterError, IrSection, SectionFormat, SectionStream, SectionWarning, SexpIrKind,
-    SplitFrontmatter, StreamSection, TestSection, body_after_hir_splice, normalize_section_text, splice_hir_section,
-    split_frontmatter, stream_section_text,
+    SplitFrontmatter, StreamSection, TestSection, body_after_hir_splice, normalize_section_text,
+    splice_hir_cache_section, splice_hir_section, split_frontmatter, stream_section_text,
 };
 /// Linked build-time constant evaluation operations implemented in `praefixum`.
 #[cfg(feature = "mir-clif")]
@@ -2923,15 +2923,6 @@ pub(crate) fn decode_dual_header_for_preparation(
     peeled: &PeeledSource<'_>,
 ) -> Option<(String, AnalyzedModule)> {
     portable_hir_input::decode_dual_header_for_preparation(session, peeled)
-}
-
-#[cfg(feature = "hir-fhir")]
-pub(crate) fn portable_hir_imported_interface_digests(
-    hir: &crate::hir::HirModule,
-    interner: &crate::lexer::Interner,
-    contract: &ModuleImportContract,
-) -> Option<Vec<String>> {
-    portable_hir_input::portable_hir_imported_interface_digests(hir, interner, contract)
 }
 
 #[cfg(feature = "hir-fhir")]

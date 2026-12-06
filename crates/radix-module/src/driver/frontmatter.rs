@@ -1006,10 +1006,27 @@ pub fn body_after_hir_splice<'a>(source: &'a str, split: &SplitFrontmatter<'a>) 
 /// Returns [`FrontmatterError`] if `source` has invalid or duplicate sections,
 /// or if `payload` contains only whitespace.
 pub fn splice_hir_section(source: &str, stamp: &str, payload: &str) -> Result<String, FrontmatterError> {
+    splice_hir_cache_section(source, Some(stamp), payload)
+}
+
+/// Insert or replace a dual document's HIR section, without claiming freshness
+/// when `stamp` is `None`. The driver uses the authored body for unstamped caches.
+///
+/// # Errors
+/// Returns [`FrontmatterError`] under the same conditions as [`splice_hir_section`].
+pub fn splice_hir_cache_section(source: &str, stamp: Option<&str>, payload: &str) -> Result<String, FrontmatterError> {
     let split = split_frontmatter(source)?;
     if payload.trim().is_empty() {
         return Err(FrontmatterError::EmptySexpIrSection { line: 1 });
     }
+    let write_marker = |out: &mut String| {
+        out.push_str("+++ sexp hir");
+        if let Some(stamp) = stamp {
+            out.push_str(" sha256:");
+            out.push_str(stamp);
+        }
+        out.push('\n');
+    };
     if split.hir_section().is_some() {
         let markers = scan_markers(source)?;
         if let Some((index, marker)) = markers
@@ -1023,9 +1040,7 @@ pub fn splice_hir_section(source: &str, stamp: &str, payload: &str) -> Result<St
                 .map_or(source.len(), |next| content_end(source, marker.after_line, next.start));
             let mut out = String::with_capacity(source.len() + payload.len() + 96);
             out.push_str(&source[..marker.start]);
-            out.push_str("+++ sexp hir sha256:");
-            out.push_str(stamp);
-            out.push('\n');
+            write_marker(&mut out);
             out.push_str(payload);
             if !payload.ends_with('\n') {
                 out.push('\n');
@@ -1044,9 +1059,7 @@ pub fn splice_hir_section(source: &str, stamp: &str, payload: &str) -> Result<St
             out.push_str("\n\n");
         }
     }
-    out.push_str("+++ sexp hir sha256:");
-    out.push_str(stamp);
-    out.push('\n');
+    write_marker(&mut out);
     out.push_str(payload);
     if !payload.ends_with('\n') {
         out.push('\n');

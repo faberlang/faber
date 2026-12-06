@@ -750,7 +750,7 @@ fn build_fhir_package(context: &BuildContext) {
                 context.command.diagnostic_mode,
             ),
         };
-        println!("{}", artifact.package_path.display());
+        println!("{}", artifact.root.display());
     }
 }
 

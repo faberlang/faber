@@ -26,6 +26,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Generated portable package tree, excluded from source discovery.
+pub(crate) const FHIR_BUNDLE_DIR: &str = "target/faber-hir";
+
 /// Maximum selected source-path count accepted by one directory discovery.
 ///
 /// Both `.fab` and included `.proba` paths count, including aliases of the same
@@ -108,7 +111,8 @@ pub struct LoadedPackageSource {
 /// Discover selected source paths recursively beneath `source_root`.
 ///
 /// Includes lowercase `.fab` extensions and, when `include_proba` is true,
-/// lowercase `.proba` extensions. Hidden directories are not skipped. Results
+/// lowercase `.proba` extensions. The generated `target/faber-hir` tree is
+/// skipped; hidden directories are not. Results
 /// are sorted by path and retain the input root's spelling; an empty tree
 /// succeeds with an empty vector. The caller must provide a directory tree
 /// without directory-symlink cycles: canonical containment is checked for every
@@ -135,6 +139,7 @@ pub fn package_source_files(
 ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
     let canonical_root = fs::canonicalize(source_root)
         .map_err(|error| vec![Diagnostic::io_error(source_root, &error)])?;
+    let bundle_dir = source_root.join(FHIR_BUNDLE_DIR);
     let mut pending = vec![source_root.to_path_buf()];
     let mut files = Vec::new();
     let mut total_bytes = 0_u64;
@@ -174,6 +179,10 @@ pub fn package_source_files(
                     .with_file(path.display().to_string())
                     .with_arg("issue", "package_source_symlink_escape"),
                 );
+                continue;
+            }
+            // Root-layout packages must not rediscover their emitted `.fab` copies.
+            if path == bundle_dir {
                 continue;
             }
             if path.is_dir() {

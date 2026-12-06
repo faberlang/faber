@@ -51,6 +51,8 @@ handroll = { path = "../handroll" }
 # format); faber's package test suite consumes the summaries as a dependent.
 postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 
+radix-hir-fhir = { path = "../radix-hir-fhir", optional = true }
+
 [dev-dependencies]
 radix-hir-fhir = { path = "../radix-hir-fhir" }
 radix-kir = { path = "../radix-kir" }
@@ -74,7 +76,7 @@ full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "air-stablehlo", "mir-clif"
 package-mir = ["radix-module/mir-core", "dep:radix-mir-fmir", "dep:radix-mir", "dep:radix-mir-lower", "dep:radix-mir-values"]
 hir-faber = ["radix-module/hir-faber"]
 hir-c = ["radix-module/hir-c"]
-hir-fhir = ["radix-module/hir-fhir", "dep:radix-mir-lower"]
+hir-fhir = ["radix-module/hir-fhir", "dep:radix-hir-fhir", "dep:radix-mir-lower"]
 mir-fmir = ["package-mir", "radix-module/mir-fmir"]
 air-stablehlo = ["radix-module/air-stablehlo"]
 mir-clif = ["package-mir", "radix-module/mir-clif", "dep:radix-mir-clif", "dep:radix-mir-values"]

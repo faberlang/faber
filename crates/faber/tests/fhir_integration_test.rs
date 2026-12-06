@@ -120,10 +120,10 @@ entry = "main.fab"
     let artifact = PathBuf::from(stdout.trim());
     assert_eq!(
         artifact,
-        package.join("target/faber-fhir/package.fhirpkg"),
+        package.join("target/faber-hir"),
         "fhir build must print the package artifact path:\n{stdout}"
     );
-    assert!(artifact.is_file(), "package artifact must exist");
+    assert!(artifact.is_dir(), "package bundle directory must exist");
     // The portable route must not emit a generated Rust crate.
     assert!(
         !package.join("target/faber/Cargo.toml").exists(),

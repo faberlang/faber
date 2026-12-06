@@ -204,6 +204,7 @@ pub(crate) fn loaded_package_to_analyzed(
                 file_interface: radix::module::file_interface::FileInterface::new(),
                 export_names: module.export_names,
                 namespace_exports: namespace_exports_all[index].clone(),
+                portable_hir_import_digests: None,
                 expanded_library_imports,
                 locale_pack: None,
             },

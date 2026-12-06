@@ -213,6 +213,7 @@ pub(super) fn expand_carried_provider_nodes(
                     file_interface: provider_interface,
                     export_names: provider_export_names,
                     namespace_exports: nested_exports,
+                    portable_hir_import_digests: None,
                     expanded_library_imports: Vec::new(),
                     locale_pack: ctx.locale_pack.cloned(),
                 },

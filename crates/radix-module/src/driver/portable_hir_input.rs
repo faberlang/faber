@@ -71,7 +71,7 @@ pub fn portable_hir_freshness_stamp(body: &str, imported_interface_digests: &[St
 /// Returns `None` if `hir` contains a target-native import, if any direct
 /// import binding is missing from `contract.file_interfaces`, or if an
 /// import-free unit carries unproven contract entries.
-pub(crate) fn portable_hir_imported_interface_digests(
+pub fn portable_hir_imported_interface_digests(
     hir: &crate::hir::HirModule,
     interner: &crate::lexer::Interner,
     contract: &ModuleImportContract,

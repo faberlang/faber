@@ -161,6 +161,7 @@ pub(crate) fn run_deferred_site(
             export_names: template.map_or_else(Vec::new, |node| node.export_names.clone()),
             namespace_exports: template
                 .map_or_else(BTreeMap::new, |node| node.namespace_exports.clone()),
+            portable_hir_import_digests: None,
             expanded_library_imports: template
                 .map_or_else(Vec::new, |node| node.expanded_library_imports.clone()),
             locale_pack: template.and_then(|node| node.locale_pack.clone()),
