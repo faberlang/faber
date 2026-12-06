@@ -44,6 +44,7 @@ fn program_with(expr: Expr) -> Program {
             trailing_comment: None,
         }],
         span: Span::default(),
+        shaped_operator_spans: Vec::new(),
         end_trivia: Vec::new(),
         region: None,
     }
@@ -117,6 +118,7 @@ fn frame_member_only_in_entrypoint_exit_is_a_use() {
             trailing_comment: None,
         }],
         span: Span::default(),
+        shaped_operator_spans: Vec::new(),
         end_trivia: Vec::new(),
         region: None,
     };

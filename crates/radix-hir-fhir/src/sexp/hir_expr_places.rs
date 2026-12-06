@@ -90,6 +90,34 @@ pub(super) fn encode(kind: &K, i: &Interner) -> Result<Sexp, HirArtifactError> {
                 ),
             ],
         ),
+        K::ShapedConversion(conversion) => node(
+            "shaped-conversion",
+            [
+                encode_span(conversion.operator_span),
+                encode_span(conversion.span),
+                expr(&conversion.source)?,
+                encode_u64(conversion.target_element.0.into()),
+                node(
+                    "parameters",
+                    conversion.params.iter().map(|s| encode_symbol(*s, i)),
+                ),
+                optional(conversion.recovery.as_deref())?,
+            ],
+        ),
+        K::ShapedConversionAssign(assignment) => node(
+            "shaped-conversion-assign",
+            [
+                encode_span(assignment.operator_span),
+                encode_span(assignment.span),
+                expr(&assignment.target)?,
+                expr(&assignment.source)?,
+                node(
+                    "parameters",
+                    assignment.params.iter().map(|s| encode_symbol(*s, i)),
+                ),
+                optional(assignment.recovery.as_deref())?,
+            ],
+        ),
         K::ShapedCompare(compare) => node(
             "shaped-compare",
             [
@@ -153,20 +181,40 @@ pub(super) fn decode(
             marker: read_marker(access)?.ok_or_else(|| invalid("missing access marker"))?,
             expr: expr(value, i)?,
         },
-        ("conversion-assign", [target, source, recovery, params]) => {
-            let ("parameters", params) = index_tag(params)? else {
-                return Err(invalid("expected conversion parameters"));
-            };
-            K::ConversionAssign {
+        (
+            "shaped-conversion",
+            [
+                operator_span,
+                span,
+                source,
+                target_element,
+                params,
+                recovery,
+            ],
+        ) => K::ShapedConversion(radix_hir::HirShapedConversion {
+            operator_span: decode_span(operator_span)?,
+            span: decode_span(span)?,
+            source: expr(source, i)?,
+            target_element: TypeId(index_number(target_element)?),
+            params: decode_conversion_params(params, i)?,
+            recovery: optional(recovery, i)?,
+        }),
+        ("shaped-conversion-assign", [operator_span, span, target, source, params, recovery]) => {
+            K::ShapedConversionAssign(radix_hir::HirShapedConversionAssign {
+                operator_span: decode_span(operator_span)?,
+                span: decode_span(span)?,
                 target: expr(target, i)?,
                 source: expr(source, i)?,
+                params: decode_conversion_params(params, i)?,
                 recovery: optional(recovery, i)?,
-                params: params
-                    .iter()
-                    .map(|arg| decode_symbol(arg, i))
-                    .collect::<Result<_, _>>()?,
-            }
+            })
         }
+        ("conversion-assign", [target, source, recovery, params]) => K::ConversionAssign {
+            target: expr(target, i)?,
+            source: expr(source, i)?,
+            recovery: optional(recovery, i)?,
+            params: decode_conversion_params(params, i)?,
+        },
         ("copy-into", [target, value]) => K::CopyInto {
             target: expr(target, i)?,
             value: expr(value, i)?,
@@ -246,4 +294,14 @@ pub(super) fn decode(
         }
         _ => return Err(invalid("unknown expression or arity")),
     })
+}
+
+fn decode_conversion_params(
+    params: &Sexp,
+    i: &mut Interner,
+) -> Result<Vec<Symbol>, HirArtifactError> {
+    let ("parameters", params) = index_tag(params)? else {
+        return Err(invalid("expected conversion parameters"));
+    };
+    params.iter().map(|arg| decode_symbol(arg, i)).collect()
 }

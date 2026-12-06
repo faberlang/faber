@@ -258,7 +258,7 @@ scalar target element and preserves the container and shape; `place ↞ value`
 and a typed declaration with `↞` use the destination type and require the same
 family and shape. Their precedence, `via` and `⊥` tails follow `↦` and `↤`,
 respectively; `↞` requires a concrete place and associates right. These forms
-are not yet parsed or executable; do not use them in programs.
+parse, but semantic analysis refuses execution with `E1419` at each glyph.
 
 ## Conversion-Directed Assignment (`↤`)
 
@@ -470,7 +470,7 @@ Primitives:
 - `char` (la `littera`) — one Unicode scalar value (4 bytes, never allocates); element of `string`/`ascii` iteration and `string[i]`/`ascii[i]` indexing
 - There is no `bytes` or `byte` type. A byte string is `list<b8>` (la `lista<b8>`, bounded `list<b8, [N]>`); a raw byte is `b8`; a numeric byte is `u8`. `list<b8>` is not a list of numbers: it converts to `list<u8>` only with an explicit `↦`
 
-Sized integers use `signed[W]` / `unsigned[W]` (la `signatus[W]` / `insignatus[W]`), with bare byte/word shorthands `i8`/`i16`/`i32`/`i64`/`i128`/`i256`/`i512` and `u8`/`u16`/`u32`/`u64`/`u128`/`u256`/`u512`. Parameterized binary floats use `float[E, M]` / `float[S, E, M]` (la `fractus[E, M]` / `fractus[S, E, M]`): the two-parameter form is signed shorthand for `float[1, E, M]`. `S ∈ {0, 1}`, `E ∈ 1..=11` (`E ≥ 2` when `M ≥ 1`), `M ∈ 0..=52`, and `S + E + M ≤ 64`. `M = 0` uses OCP exponent-only encoding; unsigned `float[0, 8, 0]` is 8-bit UE8M0. Other numeric markers are `f16`, `bf16`, `f32`, `f64`, `d64`, and `inf`. Bare `int` / `float` are `i64` / `f64`. Policy words keep their argument: `trapping<W>` / `wrapping<W>` / `saturating<W>`.
+Sized integers use `signed[W]` / `unsigned[W]` (la `signatus[W]` / `insignatus[W]`), with bare byte/word shorthands `i8`/`i16`/`i32`/`i64`/`i128`/`i256`/`i512` and `u8`/`u16`/`u32`/`u64`/`u128`/`u256`/`u512`. Non-byte widths use the parameterized form, e.g. `signed[7]` or `unsigned[4]`, not `i7` or `u4`. Count names such as `w4` and `p2` are not built-in types; use `words[4]` and `pages[2]`. Parameterized binary floats use `float[E, M]` / `float[S, E, M]` (la `fractus[E, M]` / `fractus[S, E, M]`): the two-parameter form is signed shorthand for `float[1, E, M]`. `S ∈ {0, 1}`, `E ∈ 1..=11` (`E ≥ 2` when `M ≥ 1`), `M ∈ 0..=52`, and `S + E + M ≤ 64`. `M = 0` uses OCP exponent-only encoding; unsigned `float[0, 8, 0]` is 8-bit UE8M0. Other numeric markers are `f16`, `bf16`, `f32`, `f64`, `d64`, and `inf`. Bare `int` / `float` are `i64` / `f64`. Policy words keep their argument: `trapping<W>` / `wrapping<W>` / `saturating<W>`.
 
 **Ruled, implementation pending:** Width constants use `Type.MEMBER`: signed byte/word shorthands and `int` have `MIN`/`MAX`; unsigned byte/word shorthands have `MIN`/`MAX`; `f16`, `bf16`, `f32`, `f64`, and `float` have `MIN`/`MAX` (finite endpoints) and `NAN` (canonical quiet NaN). `signed I`, `unsigned U`, and `float F` parameters expose the corresponding members, resolved at monomorphization. These are legal in constant expressions, host code, and kernel bodies, subject to target support.
 

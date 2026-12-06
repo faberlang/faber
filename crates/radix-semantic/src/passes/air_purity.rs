@@ -546,6 +546,27 @@ impl AirPurityChecker<'_> {
                     self.check_block(body);
                 }
             }
+            HirExpressionKind::ShapedConversion(conversion) => {
+                self.reject(
+                    conversion.operator_span,
+                    DiagnosticId::ShapedConversionExecutionUnsupported,
+                );
+                self.check_expr(&conversion.source);
+                if let Some(recovery) = &conversion.recovery {
+                    self.check_expr(recovery);
+                }
+            }
+            HirExpressionKind::ShapedConversionAssign(assignment) => {
+                self.reject(
+                    assignment.operator_span,
+                    DiagnosticId::ShapedConversionExecutionUnsupported,
+                );
+                self.check_expr(&assignment.target);
+                self.check_expr(&assignment.source);
+                if let Some(recovery) = &assignment.recovery {
+                    self.check_expr(recovery);
+                }
+            }
             HirExpressionKind::ShapedCompare(compare) => {
                 self.check_expr(compare.operands.left());
                 self.check_expr(compare.operands.right());

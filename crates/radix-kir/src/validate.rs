@@ -1045,7 +1045,7 @@ fn span_checks(
             }
         }
     }
-    if kernel.domain == KernelDomain::Cooperative {
+    if kernel.domain != KernelDomain::Lane {
         asserted.push(format!(
             "kernel `{}`: each {units} owns its stated writes (cooperative split)",
             kernel.name

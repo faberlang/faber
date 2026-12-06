@@ -3139,6 +3139,7 @@ fn matmul_kernel_descriptor_reports_tiled_matmul_recipe() {
         batch: 1,
         right_batch: 1,
         right_transposed: false,
+        right_view: None,
     };
     let kernel = KernelUnit {
         function: MirFunctionId(0),

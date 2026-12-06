@@ -337,6 +337,14 @@ impl HirVisitor for TypeSiteRegistry {
                     *target,
                 );
             }
+            radix_hir::HirExpressionKind::ShapedConversion(conversion) => {
+                register_site(
+                    &mut self.sites,
+                    radix_hir::HirOwnerRef::Hir(expr.id),
+                    radix_hir::HirTypeSlot::ConversionTarget,
+                    conversion.target_element,
+                );
+            }
             radix_hir::HirExpressionKind::Conversion { target: radix_hir::HirConversionTarget::Type(ty), .. } => {
                 register_site(
                     &mut self.sites,

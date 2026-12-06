@@ -178,6 +178,11 @@ pub(super) fn resolve_expr(
         ExprKind::Assign(assign) => {
             resolve_expr(resolver, interner, &assign.target, errors);
             resolve_expr(resolver, interner, &assign.value, errors);
+            if matches!(assign.op, radix_syntax::AssignOp::ShapedConversionAssign(_))
+                && let Some(recovery) = &assign.recovery
+            {
+                resolve_expr(resolver, interner, recovery, errors);
+            }
         }
         ExprKind::Ascribe(verte) => {
             resolve_expr(resolver, interner, &verte.expr, errors);
@@ -197,6 +202,13 @@ pub(super) fn resolve_expr(
         ExprKind::Array(array) => resolve_array_expr(resolver, interner, array, errors),
         ExprKind::Object(object) => resolve_object_expr(resolver, interner, object, errors),
         ExprKind::Range(range) => resolve_intervallum_expr(resolver, interner, range, errors),
+        ExprKind::ShapedConversion(conversion) => {
+            resolve_expr(resolver, interner, &conversion.expr, errors);
+            resolve_type_expr(resolver, interner, &conversion.target, errors);
+            if let Some(recovery) = &conversion.recovery {
+                resolve_expr(resolver, interner, recovery, errors);
+            }
+        }
         ExprKind::Conversion(conversio) => {
             resolve_conversio_expr(resolver, interner, conversio, errors);
         }

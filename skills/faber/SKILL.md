@@ -75,7 +75,7 @@ The question mark has other punctuation uses outside a name slot, including
 optional access (`x?.field`); those are not name holes.
 
 
-- List search: `xs.bisect(value)` (la `biseca`) returns the lower-bound insertion index, and `xs.bisect<via upper>(value)` (la `biseca<via superior>`) the upper bound; `xs.position(pred)` (la `positio`) returns the first matching index as `int ∪ none`. The element type must be orderable for `bisect` (`E1064`).
+- List search: `xs.bisect(value)` (la `biseca`) returns the lower-bound insertion index, and `xs.bisect<via upper>(value)` (la `biseca<via superior>`) the upper bound; `xs.position(pred)` (la `positio`) returns the first matching index as `int ∪ none`. The element type must be orderable and non-optional for `bisect` (`E1064`).
 - List selection: `xs.argsort()` (la `argsort`) returns the stable source-index permutation, ascending by default; `xs.argsort<via desc>()` reverses the order while equal elements keep source order. `xs.topk(k)` (la `topk`) returns the `{ values, indices }` tuple, descending by default, and `xs.topk<via asc>(k)` selects the smallest. `k` is a run-time count; a negative count is refused, and a count above the length takes the whole list.
 - Checked mutation: `xs.insert(i, value)` (la `insere`) admits `0 ≤ i ≤ length`, while `xs.swap(i, j)` (la `commuta`) requires both indices below length. Both need a mutable receiver; invalid method indices fail without mutation after evaluating both arguments, while receiver access fails before arguments. Rust and host MIR support unbounded local list places with field/list/map-index projections and asserted locals; bounded carriers, other receiver shapes and some MIR inserted-value conversions remain not yet supported.
 

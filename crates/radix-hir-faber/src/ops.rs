@@ -94,7 +94,9 @@ impl super::FaberCodegen<'_> {
             {
                 5
             }
-            HirExpressionKind::Assign(_, _) | HirExpressionKind::ConversionAssign { .. } => 1,
+            HirExpressionKind::Assign(_, _)
+            | HirExpressionKind::ShapedConversionAssign(_)
+            | HirExpressionKind::ConversionAssign { .. } => 1,
             // `⇇` sits between assignment and the ternary level: the target
             // and value are complete ternaries (parser locks it just above
             // assignment), so it shares the Si/Conversio level.
@@ -104,6 +106,7 @@ impl super::FaberCodegen<'_> {
             // member would be absorbed into that tail. Parenthesize them as an
             // operand of anything tighter than the ternary level.
             HirExpressionKind::If { .. }
+            | HirExpressionKind::ShapedConversion(_)
             | HirExpressionKind::Conversion { .. }
             | HirExpressionKind::CallDefault { .. }
             | HirExpressionKind::CopyInto { .. }

@@ -211,7 +211,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Gradient(gradient) => lowerer.lower_gradient(gradient),
         ExprKind::OptionalChain(optional) => lowerer.lower_optional_chain(optional),
         ExprKind::NonNull(non_null) => lowerer.lower_non_null(non_null),
-        ExprKind::Assign(assign) => lowerer.lower_assign(assign),
+        ExprKind::Assign(assign) => lowerer.lower_assign(assign, expr.span),
         ExprKind::Ascribe(verte) => lowerer.lower_verte(verte, id),
         ExprKind::Yield(cede_expr) => lowerer.lower_cede(cede_expr),
         ExprKind::Array(array) => lowerer.lower_serie(array),
@@ -226,6 +226,31 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Closure(closure) => lowerer.lower_clausura(closure, id),
         ExprKind::Range(range) => lowerer.lower_intervallum(range),
         ExprKind::Conversion(conversion) => lowerer.lower_conversion(conversion),
+        ExprKind::ShapedConversion(conversion) => {
+            let source = Box::new(lower_expr(lowerer, &conversion.expr));
+            let target_element = lowerer.lower_authored_type(
+                radix_hir::HirTypeSite {
+                    owner: radix_hir::HirOwnerRef::Hir(id),
+                    slot: radix_hir::HirTypeSlot::ConversionTarget,
+                },
+                &conversion.target,
+                false,
+                false,
+            );
+            let params = conversion.via.iter().map(|via| via.word.name).collect();
+            let recovery = conversion
+                .recovery
+                .as_ref()
+                .map(|fallback| Box::new(lower_expr(lowerer, fallback)));
+            HirExpressionKind::ShapedConversion(radix_hir::HirShapedConversion {
+                operator_span: conversion.operator_span,
+                source,
+                target_element,
+                params,
+                recovery,
+                span: expr.span,
+            })
+        }
         ExprKind::Route(ad_expr) => lowerer.lower_ad_expr(ad_expr),
         ExprKind::FormatCall(scriptum) => lowerer.lower_scriptum_or_binding(expr.id, scriptum),
         ExprKind::Read(lege) => {
@@ -2213,7 +2238,11 @@ impl Lowerer<'_> {
     /// never erased into plain `Assign`) to be checked against the same
     /// conversion registry an explicit `↦` uses, and the inline `⊥` recovery
     /// and `via` hint travel with it.
-    fn lower_assign(&mut self, assign: &radix_syntax::AssignExpr) -> HirExpressionKind {
+    fn lower_assign(
+        &mut self,
+        assign: &radix_syntax::AssignExpr,
+        span: radix_lexer::Span,
+    ) -> HirExpressionKind {
         let target = lower_expr(self, &assign.target);
         let mut source = lower_expr(self, &assign.value);
 
@@ -2234,6 +2263,20 @@ impl Lowerer<'_> {
                     };
                 }
                 HirExpressionKind::Assign(Box::new(target), Box::new(source))
+            }
+            radix_syntax::AssignOp::ShapedConversionAssign(operator_span) => {
+                let recovery = assign
+                    .recovery
+                    .as_ref()
+                    .map(|fallback| Box::new(lower_expr(self, fallback)));
+                HirExpressionKind::ShapedConversionAssign(radix_hir::HirShapedConversionAssign {
+                    operator_span,
+                    target: Box::new(target),
+                    source: Box::new(source),
+                    params: assign.via.iter().map(|via| via.word.name).collect(),
+                    recovery,
+                    span,
+                })
             }
             // `↤` (U+21A4) is conversion-directed assignment: the operator is
             // preserved through HIR (never erased into `Assign`) until the

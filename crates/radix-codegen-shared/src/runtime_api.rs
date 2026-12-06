@@ -217,6 +217,8 @@ pub const EXACT_MUL_REM: RuntimeItem = exact_row_for("mul_rem", RuntimeKind::Fn,
 pub const EXACT_MUL_WIDE: RuntimeItem = exact_row("mul_wide", RuntimeKind::Fn);
 /// `exact.pow`: Exact integer intermediate exponentiation entry, not a destination-width store.
 pub const EXACT_POW: RuntimeItem = exact_row_for("pow", RuntimeKind::Fn, EXACT_RUST_GO_TS);
+/// Checked fixed-limb power for inferred wide integer expressions.
+pub const EXACT_POW_WIDE: RuntimeItem = exact_row("pow_wide", RuntimeKind::Fn);
 /// `exact.rem`: Exact integer intermediate remainder entry, not a destination-width store.
 pub const EXACT_REM: RuntimeItem = exact_row("rem", RuntimeKind::Fn);
 /// `exact.rem_word`: exact integer remainder with the modular-word zero-divisor wording.
@@ -1571,6 +1573,7 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_MUL_REM,
     EXACT_MUL_WIDE,
     EXACT_POW,
+    EXACT_POW_WIDE,
     EXACT_REM,
     EXACT_REM_WORD,
     EXACT_SHL,

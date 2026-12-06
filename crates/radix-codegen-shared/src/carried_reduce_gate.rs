@@ -65,6 +65,18 @@ pub fn shaped_compare_target_unsupported_named(target: &str) -> CodegenError {
     )
 }
 
+/// Refuse an authored shaped conversion on an executable source target.
+#[must_use]
+pub fn shaped_conversion_target_unsupported_named(target: &str) -> CodegenError {
+    CodegenError::not_yet(
+        format!("shaped conversion execution is not supported on the {target} target"),
+        vec![
+            DiagnosticArg::new("issue", "shaped_conversion_target_unsupported"),
+            DiagnosticArg::new("target", target.to_owned()),
+        ],
+    )
+}
+
 /// Reject carried-state reduction nodes on source emitters that do not support them.
 ///
 /// # Errors

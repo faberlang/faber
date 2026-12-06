@@ -123,6 +123,7 @@ pub mod logsumexp;
 mod packed_negative_matrix_test;
 pub mod product;
 pub mod product_recipe;
+mod product_view;
 pub mod profile;
 pub mod profile_resources;
 pub mod quantized;

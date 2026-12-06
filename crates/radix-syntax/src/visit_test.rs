@@ -741,6 +741,7 @@ fn walk_func_decl_walks_param_alias_and_default() {
 fn shaped_conversion_carrier_walks_operand_type_and_optional_recovery() {
     let mut probe = DepthProbe::new();
     let mut conversion = crate::ShapedConversionExpr {
+        operator_span: Span::default(),
         expr: Box::new(lit_expr(1)),
         target: infer_type(),
         via: None,

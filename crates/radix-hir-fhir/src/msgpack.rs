@@ -46,9 +46,9 @@ use crate::artifact::{
 use crate::decode::{decode as decode_unit_bytes, encode as encode_unit_bytes};
 use crate::error::HirArtifactError;
 use crate::package::{
-    FhirPackage, FhirPackageError, FhirPackageModule, LibraryImportWire, LocalLinkWire,
-    PACKAGE_SCHEMA_VERSION, PackageDependencyWire, PackageIdentityWire, validate_dependencies,
-    validate_identity, validate_local_links, validate_module_table,
+    BundleManifest, FhirPackage, FhirPackageError, FhirPackageModule, LibraryImportWire,
+    LocalLinkWire, PACKAGE_SCHEMA_VERSION, PackageDependencyWire, PackageIdentityWire,
+    validate_bundle_manifest,
 };
 use crate::shape::wire_shape_hash;
 use crate::validate::validate_referential_integrity;
@@ -1633,10 +1633,7 @@ impl FhirPackageDto {
     /// Check each artifact's integrity and hash agreement before re-encoding; then apply shared
     /// module, dependency, and link checks. No partial package escapes a later failure.
     fn into_package(self) -> Result<FhirPackage, MsgpackError> {
-        use crate::package::DecodedFhirPackageModule;
-
         let mut modules = Vec::with_capacity(self.modules.len());
-        let mut decoded = Vec::with_capacity(self.modules.len());
         for module in self.modules {
             let mut artifact = HirArtifact::from(module.unit);
             let type_count = artifact.types.type_count();
@@ -1682,15 +1679,6 @@ impl FhirPackageDto {
                 unit_schema_version: module.unit_schema_version,
                 unit,
             });
-            decoded.push(DecodedFhirPackageModule {
-                path: module.path,
-                module_segments: module.module_segments,
-                is_entry: module.is_entry,
-                export_names: module.export_names,
-                local_links: module.local_links,
-                library_imports: module.library_imports,
-                unit: artifact,
-            });
         }
         let pkg = FhirPackage {
             package_schema_version: self.package_schema_version,
@@ -1700,10 +1688,7 @@ impl FhirPackageDto {
             modules,
             dependencies: self.dependencies,
         };
-        validate_identity(&pkg)?;
-        validate_module_table(&pkg, &decoded)?;
-        validate_dependencies(&pkg)?;
-        validate_local_links(&pkg)?;
+        validate_bundle_manifest(&BundleManifest::from(&pkg))?;
         Ok(pkg)
     }
 }

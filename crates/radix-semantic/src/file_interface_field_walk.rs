@@ -602,7 +602,16 @@ fn rewrite_template(
                         self.rewrite_store_site(site);
                     }
                 }
-                HirExpressionKind::ConversionAssign { params, .. } => {
+                HirExpressionKind::ShapedConversion(conversion) => {
+                    self.try_ty(&mut conversion.target_element);
+                    for param in &mut conversion.params {
+                        self.try_text(param);
+                    }
+                }
+                HirExpressionKind::ConversionAssign { params, .. }
+                | HirExpressionKind::ShapedConversionAssign(
+                    radix_hir::HirShapedConversionAssign { params, .. },
+                ) => {
                     for p in params {
                         self.try_text(p);
                     }

@@ -554,16 +554,16 @@ impl Validator<'_, '_> {
         // Static, well-typed views have a KIR materialization path. Dynamic views still
         // retain the staging refusal, and malformed calls must not bypass their diagnostics.
         self.require_arg_count(call.args.len(), 1, span, "tensor permute runtime call");
-        let mut source_ty = None;
+        let mut source = None;
         for (index, arg) in call.args.iter().enumerate() {
             let ty = self.validate_operand(scope, arg, span);
             if index == 0 {
-                source_ty = ty;
+                source = ty.map(|ty| self.permute_source(scope, arg, ty));
             }
         }
-        let conforms = source_ty
-            .map(|source_ty| self.validate_tensor_permute_contract(payload, source_ty, call, span))
-            .unwrap_or(false);
+        let conforms = source.is_some_and(|(source_ty, leading_index)| {
+            self.validate_tensor_permute_contract(payload, source_ty, leading_index, call, span)
+        });
         if conforms && call.args.len() == 1 {
             return;
         }
@@ -574,6 +574,37 @@ impl Validator<'_, '_> {
         ));
     }
 
+    /// In a permutation receiver only, a single literal index into a tensor
+    /// projects its leading axis. Other indexed reads keep their scalar typing.
+    fn permute_source(
+        &self,
+        scope: &FunctionScope<'_, '_>,
+        operand: &crate::MirOperand,
+        ty: MirType,
+    ) -> (MirType, Option<u64>) {
+        use crate::{MirConstant, MirOperand, MirPlaceBase};
+        if let MirOperand::Place(place) = operand
+            && let [projection] = place.projections.as_slice()
+            && let Some(index) = projection.index_operand()
+        {
+            let base_ty = match place.base {
+                MirPlaceBase::Local(local) => scope.locals.get(&local),
+                MirPlaceBase::Temp(temp) => scope.temps.get(&temp),
+            };
+            let index = match index {
+                MirOperand::Constant(MirConstant::Int(index)) => u64::try_from(*index).ok(),
+                MirOperand::Constant(MirConstant::UInt(index)) => Some(*index),
+                _ => None,
+            };
+            if let (Some(&base_ty), Some(index)) = (base_ty, index)
+                && matches!(self.type_kind(base_ty), Type::Tensor(..))
+            {
+                return (base_ty, Some(index));
+            }
+        }
+        (ty, None)
+    }
+
     /// Check the permute receiver/result contract: both tensors, equal element types, and,
     /// when both shapes are literal, result dims equal to the mapped receiver dims. Returns
     /// whether the contract holds with static dims; a dynamic or non-tensor shape reports
@@ -582,6 +613,7 @@ impl Validator<'_, '_> {
         &mut self,
         payload: &MirTensorPermute,
         source_ty: MirType,
+        leading_index: Option<u64>,
         call: &MirRuntimeCall,
         span: Span,
     ) -> bool {
@@ -613,6 +645,23 @@ impl Validator<'_, '_> {
             // A dynamic shape carries no comparable extents; the survivor refusal owns it.
             return false;
         }
+        let source_dims = if let Some(index) = leading_index {
+            match source_dims.as_slice() {
+                [crate::tensor_type::Dim::Literal(extent), trailing @ ..] if index < *extent => {
+                    trailing
+                }
+                _ => {
+                    self.errors.push(MirValidationError::with_issue(
+                        span,
+                        TENSOR_PERMUTE_MISMATCH,
+                        "a permute with an invalid leading index",
+                    ));
+                    return false;
+                }
+            }
+        } else {
+            &source_dims
+        };
         let axes = payload.as_slice();
         let dims_match = source_dims.len() == axes.len()
             && result_dims.len() == axes.len()

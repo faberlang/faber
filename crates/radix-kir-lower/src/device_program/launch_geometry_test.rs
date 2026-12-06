@@ -107,6 +107,7 @@ fn matmul() -> KernelUnit {
         batch: 1,
         right_batch: 1,
         right_transposed: false,
+        right_view: None,
     });
     unit(
         plan,

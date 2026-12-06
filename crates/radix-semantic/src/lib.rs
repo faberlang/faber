@@ -910,6 +910,7 @@ pub fn analyze_with_cli(
         .iter()
         .any(|diag| diag.is_error() && !is_use_site_only_error(diag))
     {
+        complete_shaped_conversion_diagnostics(program, &mut diagnostics);
         return early_semantic_result(
             types,
             resolver,
@@ -953,6 +954,7 @@ pub fn analyze_with_cli(
     // attachments; lowering diagnostics are therefore fatal for this pipeline.
     // Pre-existing warnings (file-interface skips, etc.) must not abort analysis.
     if diagnostics.iter().any(SemanticError::is_error) {
+        complete_shaped_conversion_diagnostics(program, &mut diagnostics);
         return early_semantic_result(
             types,
             resolver,
@@ -1374,6 +1376,7 @@ pub fn analyze_with_cli(
     // AIR can synthesize new callable identities after the original-body scan.
     // Cover them with missing-proof rows instead of inheriting a template's proof.
     kernel_eligibility.cover_synthesized(&hir);
+    complete_shaped_conversion_diagnostics(program, &mut diagnostics);
     SemanticResult {
         kernel_eligibility,
         callable_discipline: callable_discipline_report,
@@ -1430,6 +1433,34 @@ fn run_air_passes(
         diagnostics.extend(e);
     }
     diagnostics
+}
+
+/// Typecheck can be skipped, prune a subtree, or check one glyph more than once.
+/// Complete the refusal from the authored ledger, not a walk of rewritten HIR.
+fn complete_shaped_conversion_diagnostics(program: &Program, diagnostics: &mut Vec<SemanticError>) {
+    use radix_diagnostics::DiagnosticId;
+
+    const ID: DiagnosticId = DiagnosticId::ShapedConversionExecutionUnsupported;
+    if program.shaped_operator_spans.is_empty() {
+        return;
+    }
+    let mut seen = FxHashSet::default();
+    diagnostics.retain(|diag| {
+        let Some(id) = diag.diagnostic_id else {
+            return true;
+        };
+        let inserted = seen.insert((id, diag.span.start, diag.span.end));
+        id != ID || inserted
+    });
+    for &span in &program.shaped_operator_spans {
+        if seen.insert((ID, span.start, span.end)) {
+            diagnostics.push(SemanticError::from_id(
+                ID,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            ));
+        }
+    }
 }
 
 /// Construct a failure result that deliberately withholds HIR and access facts.
@@ -1850,6 +1881,8 @@ mod list_tensor_conversion_test;
 #[cfg(test)]
 #[path = "mod_test.rs"]
 mod mod_test;
+#[cfg(test)]
+mod shaped_conversion_test;
 
 #[cfg(test)]
 #[path = "numeric_width_test.rs"]

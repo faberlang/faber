@@ -375,6 +375,7 @@ impl Parser {
                     self.peek_at(3).kind,
                     TokenKind::Assign
                         | TokenKind::ConversioAssign
+                        | TokenKind::ConversioShapedAssign
                         | TokenKind::AwaitAssign
                         | TokenKind::Eq
                 )
@@ -633,7 +634,10 @@ impl Parser {
         } else if allow_compile_time && self.check(&TokenKind::Eq) {
             compile_time = true;
             self.parse_compile_time_initializer(mutability, &binding)?
-        } else if self.check(&TokenKind::ConversioAssign) {
+        } else if self.check(&TokenKind::ConversioAssign)
+            || ((!allow_compile_time || mutability == AstMutability::Mutable)
+                && self.check(&TokenKind::ConversioShapedAssign))
+        {
             (
                 Some(Box::new(self.parse_conversion_assign_initializer(
                     ty.as_ref(),
@@ -869,6 +873,7 @@ impl Parser {
                     TokenKind::Assign
                         | TokenKind::Eq
                         | TokenKind::ConversioAssign
+                        | TokenKind::ConversioShapedAssign
                         | TokenKind::AwaitAssign
                 )
             {
@@ -988,18 +993,8 @@ impl Parser {
         }))
     }
 
-    /// Parse a `↤` conversion-directed initializer whose binding is already
-    /// parsed. The current token is `↤`.
-    ///
-    /// The binding pattern becomes the assignment target; the operator is
-    /// preserved as `AssignOp::ConversioAssign` through the syntax tree (no
-    /// erasure into `←`). The `⊥` default is parsed through the shared assignment
-    /// tail so it attaches exactly as it does in expression position.
-    ///
-    /// Rejects every binding form without a concrete conversion destination:
-    /// inferred-type bindings (`fixum _`, `sit _`), untyped destructuring, and
-    /// wildcard bindings — all with the stable
-    /// `conversio_assign_requires_concrete_type` issue identity.
+    /// Synthesize a concrete, identifier-only destination for `↤` or `↞`.
+    /// The shared assignment tail preserves the operator and its clauses.
     fn parse_conversion_assign_initializer(
         &mut self,
         ty: Option<&TypeExpr>,
@@ -1025,10 +1020,14 @@ impl Parser {
             }),
             span: ident_span,
         };
+        // A declaration enters the assignment tail without `parse_expression`'s root reset.
+        if self.expression_contexts == 0 && self.check(&TokenKind::ConversioShapedAssign) {
+            self.folded_operators = 0;
+        }
         self.parse_assignment_tail(target, ident_span)
     }
 
-    /// The `↤` destination error shared by declarations whose written type
+    /// The conversion-assignment destination error shared by declarations whose written type
     /// cannot name a conversion target (inferred types, untyped destructuring, or wildcards).
     fn conversion_assign_requires_concrete_type_error(&self) -> ParseError {
         ParseError::from_id(
@@ -1164,6 +1163,7 @@ impl Parser {
         match self.peek_at(1).kind {
             TokenKind::Assign
             | TokenKind::ConversioAssign
+            | TokenKind::ConversioShapedAssign
             | TokenKind::AwaitAssign
             | TokenKind::Eq
             | TokenKind::RBrace
@@ -3262,7 +3262,10 @@ impl Parser {
             }
             return !matches!(
                 &self.peek_at(offset).kind,
-                TokenKind::Assign | TokenKind::ConversioAssign | TokenKind::AwaitAssign
+                TokenKind::Assign
+                    | TokenKind::ConversioAssign
+                    | TokenKind::ConversioShapedAssign
+                    | TokenKind::AwaitAssign
             );
         }
 

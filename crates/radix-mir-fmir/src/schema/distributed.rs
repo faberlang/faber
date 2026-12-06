@@ -819,6 +819,7 @@ fn wire_tiled_matmul_plan(plan: &super::wire::WireMatMulPlan) -> CollectionKerne
         batch: 1,
         right_batch: 1,
         right_transposed: false,
+        right_view: None,
     })
 }
 
@@ -850,6 +851,7 @@ fn wire_batched_tiled_matmul_plan(
         batch: plan.batch,
         right_batch: plan.right_batch,
         right_transposed: false,
+        right_view: None,
     })
 }
 

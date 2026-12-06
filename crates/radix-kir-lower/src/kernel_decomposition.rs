@@ -860,9 +860,49 @@ pub fn decompose_kernel_function_split(
     let return_tuple_fields = source_return_tuple_fields(function).unwrap_or_default();
     let terminator_return_local =
         radix_mir::read_analysis::terminator_return_local(&block.terminator.kind);
+    let product_views: BTreeMap<_, _> = block
+        .statements
+        .iter()
+        .enumerate()
+        .filter_map(|(index, statement)| {
+            let chain = crate::product_view::product_view_chain(function, index)?;
+            if statement_destination_is_dead(function, statement) {
+                return None;
+            }
+            crate::product_view::resolve_product_view(function, index, &chain, validation)?;
+            Some((chain.statements.start, index))
+        })
+        .collect();
     let mut index = 0usize;
     while index < block.statements.len() {
         let statement = &block.statements[index];
+        if let Some(&product) = product_views.get(&index) {
+            // Isolate the read-only chain with its consumer. The backing's producer
+            // (if any) stays in an earlier group; only its original buffer crosses.
+            if !current.is_empty() {
+                close_current(
+                    &mut slices,
+                    &mut current,
+                    &mut current_writes,
+                    &mut current_temp_defs,
+                    &mut current_lineage,
+                    &mut current_has_recipe,
+                    &mut lineage_of_local,
+                    &mut lineage_of_temp,
+                );
+            }
+            for at in index..=product {
+                current.push(at);
+                record_writes(
+                    &block.statements[at],
+                    &mut current_writes,
+                    &mut current_temp_defs,
+                );
+            }
+            current_has_recipe = true;
+            index = product + 1;
+            continue;
+        }
         // A resident view call (a transpose, or the rank-2 permute swap) is its product's
         // out-major right operand, not a recipe of its own: the check runs before the
         // collection-op scan because a permute call is not a collection op. The view's

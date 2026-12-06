@@ -183,9 +183,9 @@ impl Parser {
     ///
     /// The initial conditional and any copy/sink suffix form the target, followed
     /// by at most one assignment tail. Recursing on the value makes `a ← b ← c`
-    /// and `a ↤ b ↤ c` right-associated. Conversion-directed assignment (`↤`)
-    /// shares the plain-assignment tier and may claim a unary-tight `⊥` default.
-    /// An assignment default attaches to the nearest `↤` in such a chain;
+    /// and `a ↤ b ↞ c` right-associated. Conversion-directed assignments share
+    /// the plain-assignment tier and may claim a unary-tight `⊥` default.
+    /// An assignment default attaches to the nearest conversion assignment;
     /// call and postfix-conversion defaults are claimed at their own tiers.
     ///
     /// A `⊥` left over after a complete assignment follows neither a call
@@ -199,7 +199,7 @@ impl Parser {
         Ok(expr)
     }
 
-    /// Parse an assignment without the trailing-`⊥` rejection, so a `↤` tail
+    /// Parse an assignment without the trailing-`⊥` rejection, so a conversion assignment tail
     /// can claim the `⊥` default that follows its value.
     fn parse_assignment_open(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
@@ -260,23 +260,14 @@ impl Parser {
         })
     }
 
-    /// Continue an assignment whose left operand is already parsed.
-    ///
-    /// Shared by the expression grammar (ternary LHS) and typed declaration
-    /// initializers (binding LHS) so the `↤` contract — same precedence as
-    /// `←`, right-associative, `⊥` default on `↤` only — lives in one place.
-    /// The cursor follows `target`; `start` is the target's first span. Without
-    /// an assignment operator this returns `target` unchanged and consumes nothing.
-    /// Only plain assignment claims a value-side `copy` marker here. `via` and
-    /// `recovery` are `None` unless conversion assignment supplies their clauses.
-    /// The declaration caller has already checked its concrete destination type;
-    /// expression callers leave target validity to semantic analysis.
+    /// Continue from an expression place or typed declaration binding.
+    /// Without an operator, return `target` unchanged. `←` accepts `copy`;
+    /// `↤` and `↞` accept `via` and `⊥`. All three associate right.
+    /// Expressions defer place validity to semantic analysis.
     ///
     /// # Errors
     ///
-    /// Returns operand, type-hint, or budget errors. A following `⇥` is rejected as
-    /// retired inline recovery syntax; `⊥` with propagation is also rejected.
-    /// On error the consumed tail is not rolled back.
+    /// Operand, hint, budget and recovery errors do not roll back the tail.
     pub(super) fn parse_assignment_tail(
         &mut self,
         target: Expr,
@@ -285,11 +276,16 @@ impl Parser {
         let op = match self.peek().kind {
             TokenKind::Assign => AssignOp::Assign,
             TokenKind::ConversioAssign => AssignOp::ConversionAssign,
+            TokenKind::ConversioShapedAssign => {
+                let operator_span = self.peek().span;
+                self.shaped_operator_spans.push(operator_span);
+                AssignOp::ShapedConversionAssign(operator_span)
+            }
             _ => return Ok(target),
         };
 
         self.advance();
-        let is_conversion = matches!(op, AssignOp::ConversionAssign);
+        let is_conversion = !matches!(op, AssignOp::Assign);
         let value_marker = if matches!(op, AssignOp::Assign) {
             self.parse_value_marker(Some(TypeMode::Copy))
         } else {
@@ -1072,7 +1068,11 @@ impl Parser {
         let mut expr = self.parse_range()?;
         let start = expr.span;
         let mut folded = false;
-        while self.check_keyword(&TokenKind::Conversio) {
+        while self.at_conversion_postfix() {
+            // This path bypasses the inner postfix loop's budget charge.
+            if self.check(&TokenKind::ConversioShaped) {
+                self.charge_fold(start)?;
+            }
             expr = self.parse_conversion_postfix(expr, start)?;
             folded = true;
         }
@@ -1087,13 +1087,20 @@ impl Parser {
         Ok(expr)
     }
 
+    fn at_conversion_postfix(&self) -> bool {
+        matches!(
+            self.peek().kind,
+            TokenKind::Conversio | TokenKind::ConversioShaped
+        )
+    }
+
     /// The operator token of a tier already closed inside the range bound
     /// (multiplicative and additive), which therefore cannot bind after the
     /// fold. Comparison, bitwise, and shift tiers sit above this fold and
     /// legitimately consume their operators here (`(x ↦ i32) ≻ 0` parses);
     /// another conversion is the fold's own continuation.
     fn peek_binary_operator(&self) -> Option<()> {
-        if self.conversion_postfix_enabled && self.check_keyword(&TokenKind::Conversio) {
+        if self.conversion_postfix_enabled && self.at_conversion_postfix() {
             return None;
         }
         match self.peek().kind {
@@ -1656,6 +1663,7 @@ impl Parser {
                 | ExprKind::Assign(_)
                 | ExprKind::Ascribe(_)
                 | ExprKind::Conversion(_)
+                | ExprKind::ShapedConversion(_)
                 | ExprKind::CopyInto(_)
                 | ExprKind::Range(_)
                 | ExprKind::TypeCheck(_)
@@ -1861,7 +1869,7 @@ impl Parser {
                 return Err(self.spent_budget_error(ParseErrorKind::ExpressionInvalid, start));
             }
             let has_conversion_postfix =
-                self.conversion_postfix_enabled && self.check_keyword(&TokenKind::Conversio);
+                self.conversion_postfix_enabled && self.at_conversion_postfix();
             let has_postfix = self.check(&TokenKind::LtAscii)
                 || self.check(&TokenKind::LParen)
                 || self.check(&TokenKind::Dot)
@@ -2293,18 +2301,29 @@ impl Parser {
         ))
     }
 
-    /// Parse `↦ target [via hint] [⊥ default]` bound to an already-parsed operand.
-    ///
-    /// The target finishes before the optional hint and unary-tight default.
-    /// Absent clauses leave `via`/`recovery` as `None`. An explicit type target
-    /// is checked for retired hint-as-type-argument syntax. `⇥` and `vel` are
-    /// refused here as conversion recovery spellings; operand/target type
-    /// compatibility and the meaning of a valid hint remain semantic checks.
+    /// Attach `↦` or `↠` with a type target, optional hint and unary-tight default.
     fn parse_conversion_postfix(
         &mut self,
         operand: Expr,
         span_start: Span,
     ) -> Result<Expr, ParseError> {
+        if self.check(&TokenKind::ConversioShaped) {
+            let operator_span = self.peek().span;
+            self.shaped_operator_spans.push(operator_span);
+            self.advance();
+            let (target, via, recovery, span) = self.parse_conversion_type_tail(span_start)?;
+            return Ok(Expr {
+                id: self.next_id(),
+                kind: ExprKind::ShapedConversion(ShapedConversionExpr {
+                    operator_span,
+                    expr: Box::new(operand),
+                    target,
+                    via,
+                    recovery,
+                }),
+                span,
+            });
+        }
         self.advance();
         let tail = self.parse_conversion_tail(span_start)?;
         let span = tail.span;
@@ -2340,8 +2359,7 @@ impl Parser {
         })
     }
 
-    /// Parse a type-only conversion tail for reuse by the shaped form.
-    /// The shaped operator is not admitted until its execution gate is in place.
+    /// Parse the shared scalar and shaped conversion type tail.
     fn parse_conversion_type_tail(
         &mut self,
         span_start: Span,
@@ -5486,6 +5504,9 @@ impl Parser {
                 });
             } else {
                 let ident = self.parse_ident()?;
+                if self.check(&TokenKind::ConversioShapedAssign) {
+                    return Err(self.expected_expression_error(DiagnosticId::FieldValueSeparator));
+                }
                 let (op, value, via, recovery) = if let Some(op) = self.eat_field_value_separator()
                 {
                     let (value, via, recovery) = self.parse_field_init_value(op)?;
@@ -5799,7 +5820,9 @@ impl Parser {
     ///
     /// The caller must establish the brace. This only inspects the following
     /// tokens: empty braces, a retired spread, or an identifier/string plus
-    /// `←`, `↤`, or legacy `=`. It is intentionally narrower than
+    /// `←`, `↤`, or legacy `=`. A field followed by `↞` also claims the block
+    /// here so it is rejected as a field initializer, not split into a separate block.
+    /// Lookahead is narrower than
     /// `parse_object_fields`, which can parse shorthand and computed keys after
     /// constructor dispatch has committed.
     fn looks_like_typed_constructor_fields_at(&self, brace: usize) -> bool {
@@ -5810,7 +5833,8 @@ impl Parser {
             || matches!(
                 self.peek_at(brace + 1).kind,
                 TokenKind::Ident(_) | TokenKind::String(_)
-            ) && Self::is_field_value_separator(&self.peek_at(brace + 2).kind)
+            ) && (Self::is_field_value_separator(&self.peek_at(brace + 2).kind)
+                || self.peek_at(brace + 2).kind == TokenKind::ConversioShapedAssign)
     }
 
     /// Require and consume `←`, `↤`, or legacy `=` for a construction field;

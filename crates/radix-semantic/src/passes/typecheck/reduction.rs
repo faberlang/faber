@@ -2901,7 +2901,13 @@ impl ReductionBodyState {
                 source,
                 recovery,
                 ..
-            } => {
+            }
+            | HirExpressionKind::ShapedConversionAssign(radix_hir::HirShapedConversionAssign {
+                target,
+                source,
+                recovery,
+                ..
+            }) => {
                 if recovery.is_some() {
                     effect(checker, expr.span, "alternate_exit");
                 }
@@ -3026,7 +3032,12 @@ impl ReductionBodyState {
             }
             HirExpressionKind::Conversion {
                 source, recovery, ..
-            } => {
+            }
+            | HirExpressionKind::ShapedConversion(radix_hir::HirShapedConversion {
+                source,
+                recovery,
+                ..
+            }) => {
                 if recovery.is_some() {
                     effect(checker, expr.span, "alternate_exit");
                 }

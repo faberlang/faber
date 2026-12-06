@@ -3263,7 +3263,7 @@ scalar element type and preserves the container family and shape; `place ↞ val
 and typed `设`/`变量` initializers use the declared destination shape. Both
 mirror the scalar arrows' `经由` and `⊥` tails; assignment is right-associative
 and requires a concrete place. Only fixed-rank numeric tensors, vectors and
-matrices are admitted. The parser and execution gate are not implemented yet.
+matrices qualify for future execution. Both forms parse but emit `E1419`.
 
 **Runtime conversion (`↦` / conversio):**
 

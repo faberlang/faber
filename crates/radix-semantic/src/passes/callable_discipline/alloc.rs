@@ -286,6 +286,8 @@ pub(super) fn classify_static_expr(expr: &HirExpression) -> StaticExprAction<'_>
         | HirExpressionKind::CarriedReduction { .. }
         | HirExpressionKind::CarriedReduce { .. }
         | HirExpressionKind::Scan { .. }
+        | HirExpressionKind::ShapedConversion(_)
+        | HirExpressionKind::ShapedConversionAssign(_)
         | HirExpressionKind::ShapedCompare { .. } => StaticExprAction::None,
     }
 }

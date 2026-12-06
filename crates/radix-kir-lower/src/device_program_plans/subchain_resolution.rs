@@ -28,7 +28,10 @@ use radix_mir::abi::{
     CollectionOpContract, MatMulDispatch, MirKernelResourceAccess, MirKernelResourceKind,
     MirKernelSignature, collection_op_contract,
 };
-use radix_mir::{MirCollectionOp, MirFunction, MirLayoutKind, MirType, MirValidationContext};
+use radix_mir::{
+    MirCollectionOp, MirFunction, MirLayoutKind, MirOperand, MirStatementKind, MirType,
+    MirValidationContext,
+};
 
 // ---------------------------------------------------------------------------
 // SUBCHAIN PLAN RESOLUTION
@@ -101,16 +104,21 @@ pub fn resolve_subchain_plan(
             return Err(super::unplanned_collection_op(op));
         }
     }
+    let product_view = if recipe_op == Some(MirCollectionOp::TensorMatMul) {
+        crate::product_view::product_view_in_slice(function, read_context, validation)
+    } else {
+        None
+    };
     let permutes: Vec<_> = function
         .blocks
         .iter()
-        .flat_map(|block| &block.statements)
-        .filter(|statement| {
-            !residents
-                .iter()
-                .any(|resident| resident.is_view_statement(statement))
+        .flat_map(|block| block.statements.iter().enumerate())
+        .filter(|(index, statement)| {
+            !residents.iter().any(|resident| resident.is_view_statement(statement))
+                // A product view is admitted only for a single-block slice.
+                && !product_view.as_ref().is_some_and(|(chain, _)| chain.contains(index))
         })
-        .filter_map(|statement| match super::recipe_statement(statement) {
+        .filter_map(|(_, statement)| match super::recipe_statement(statement) {
             Some(super::RecipeStatement::Permute(statement)) => {
                 super::permute_statement_is_live(read_context, statement).then_some(statement)
             }
@@ -124,7 +132,17 @@ pub fn resolve_subchain_plan(
             ));
         }
         return CollectionKernelPlan::from_permute_chain(function, &permutes, validation)
-            .ok_or_else(|| PlanMappingError::mapping("invalid static tensor permute chain"));
+            .ok_or_else(|| {
+                let projected = permutes.iter().any(|statement| {
+                    matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(call.args.as_slice(), [MirOperand::Place(place)] if !place.projections.is_empty()))
+                });
+                PlanMappingError::mapping(if projected {
+                    "a projected tensor permute without an in-place consumer or materialization"
+                } else {
+                    "invalid static tensor permute chain"
+                })
+            });
     }
     let Some(recipe_op) = recipe_op else {
         return Ok(CollectionKernelPlan::Elementwise);
@@ -169,7 +187,15 @@ pub fn resolve_subchain_plan(
     } else {
         None
     };
-    let plan = plan_for_collection_op(&signature, &contract, recipe_op, shapes)?;
+    let mut plan = plan_for_collection_op(&signature, &contract, recipe_op, shapes)?;
+    if let Some((_, view)) = product_view {
+        let CollectionKernelPlan::TiledMatMul(matmul) = &mut plan else {
+            return Err(PlanMappingError::mapping(
+                "a strided right operand without a product plan",
+            ));
+        };
+        matmul.right_view = Some(view);
+    }
     if residents.is_empty() {
         return Ok(plan);
     }
