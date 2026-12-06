@@ -4,9 +4,16 @@ version = "1.32.0"
 edition = "2024"
 description = "Faber project and package tool"
 license = "MIT OR Apache-2.0"
+homepage = "https://faberlang.dev"
+repository = "https://github.com/faberlang/faber"
 # The integration tests build as one binary (tests/main.rs declares every file
 # beside it as a module), so the compiler is linked once for all of them.
 autotests = false
+
+[package.metadata.binstall]
+pkg-url = "https://github.com/faberlang/releases/releases/download/faber-v{ version }/faber-v{ version }-{ target }.tar.gz"
+pkg-fmt = "tgz"
+bin-dir = "bin/{ bin }{ binary-ext }"
 
 [lib]
 name = "faber_cli"

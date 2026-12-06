@@ -536,11 +536,28 @@ curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh | s
 ```
 
 <details>
-<summary>Homebrew, version pinning, updates, and manual tarball install</summary>
+<summary>Homebrew, npm, PyPI, Cargo binstall, version pinning, updates, and manual tarball install</summary>
 
 **Homebrew (macOS Apple silicon / Linux x86-64)**
 ```sh
 brew install faberlang/tap/faber
+```
+
+**npm (Node.js / TypeScript)**
+```sh
+npx faberlang --version
+npm install -g faberlang
+```
+
+**PyPI (Python / uv / pipx)**
+```sh
+uvx faberlang --version
+pipx install faberlang
+```
+
+**Cargo (`cargo-binstall` — prebuilt official binary)**
+```sh
+cargo binstall --git https://github.com/faberlang/faber faber
 ```
 
 **Pin an exact release or custom prefix**
