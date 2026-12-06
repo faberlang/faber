@@ -187,6 +187,14 @@ fn conversion_failure_messages_match_the_runner_contract() {
         "bits list length mismatch"
     );
     assert_eq!(
+        super::text::BYTES_VECTOR_LENGTH_MISMATCH,
+        "list<b8> to vector length mismatch"
+    );
+    assert_eq!(
+        super::text::VECTOR_BYTES_LENGTH_MISMATCH,
+        "vector to list<b8> length mismatch"
+    );
+    assert_eq!(
         super::text::BYTES_TO_LISTA_REQUIRES_U8,
         "list<b8> to list conversion requires list<u8>"
     );

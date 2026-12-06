@@ -905,6 +905,10 @@ fn typescript_runtime_messages_are_english() {
         "channel text materialization requires item frames",
         "channel integer materialization requires one item frame",
         "channel integer materialization failed",
+        "text to integer conversion failed",
+        "text to integer conversion out of range",
+        "float to integer conversion out of range",
+        "integer conversion out of range",
         "channel boolean materialization requires one item frame",
         "channel instant materialization requires one item frame",
         "channel list materialization requires item frames",
@@ -1593,6 +1597,23 @@ fn trap_label_hits(
         }
     }
     hits
+}
+
+// The Rust byte-vector decoder passes this constant through a result wrapper;
+// it is not textually inside the generated trap call.
+fn byte_vector_label_hits(source: &str, words: &HashSet<String>) -> Vec<String> {
+    let declaration = "const BYTES_VECTOR_LENGTH_MISMATCH_MSG:";
+    let start = source
+        .find(declaration)
+        .expect("byte-vector failure constant missing");
+    let end = start
+        + source[start..]
+            .find(';')
+            .expect("byte-vector constant has no end");
+    quoted_literals(&source[start..end], Language::Rust)
+        .into_iter()
+        .flat_map(|(_, literal)| literal_violations(&literal, words))
+        .collect()
 }
 
 // Python's generated unbox helper interpolates these shape-to-word labels.
@@ -2762,6 +2783,10 @@ fn trap_and_runtime_literals_carry_no_la_spellings() {
     // The emitter and mir-backend roots carry legitimate la spellings in
     // non-trap literals, so only their trap literals are enforced.
     let mut emitter_actual: Vec<(String, String, String)> = Vec::new();
+    // The retired byte-buffer word is no longer a pack key, but still must not
+    // reappear in user-visible traps. Identifiers are not whole-word hits.
+    let mut emitter_core = core.clone();
+    emitter_core.insert("octeti".to_owned());
     for (dir, extensions, rust) in TRAP_LITERAL_ROOTS {
         let path = root.join(dir);
         let files = production_sources(&path, extensions)
@@ -2783,7 +2808,9 @@ fn trap_and_runtime_literals_carry_no_la_spellings() {
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
-            for (_, literal, word) in trap_literal_hits(&source, language, &core, &functions) {
+            for (_, literal, word) in
+                trap_literal_hits(&source, language, &emitter_core, &functions)
+            {
                 emitter_actual.push((rel.clone(), literal, word));
             }
         }
@@ -2793,6 +2820,15 @@ fn trap_and_runtime_literals_carry_no_la_spellings() {
         for (_, literal, word) in trap_label_hits(&source, &core, &functions) {
             emitter_actual.push(((*file).to_owned(), literal, word));
         }
+    }
+    let byte_vector = "crates/radix-hir-rust/src/expr/convert/bytes_vector.rs";
+    let source = fs::read_to_string(root.join(byte_vector)).unwrap();
+    for word in byte_vector_label_hits(&source, &emitter_core) {
+        emitter_actual.push((
+            byte_vector.to_owned(),
+            "byte-vector failure constant".to_owned(),
+            word,
+        ));
     }
     let python_labels = "crates/radix-hir-python/src/valor.rs";
     let source = fs::read_to_string(root.join(python_labels)).unwrap();
@@ -2909,6 +2945,26 @@ fn planted_emitter_trap_literals_are_enforced_and_scoped() {
     let (core, functions) = planted_words_and_tables();
     // An emitter template embedding a foreign trap call is trap context, even
     // though the la spelling sits inside a decoded string literal.
+    let mut retired = core.clone();
+    retired.insert("octeti".to_owned());
+    assert_eq!(
+        hit_words(trap_literal_hits(
+            r#"raise FaberError("octeti vector length mismatch")"#,
+            Language::Rust,
+            &retired,
+            &functions
+        )),
+        ["octeti"]
+    );
+    assert!(
+        trap_literal_hits(
+            r#"let octeti_src = data; faberFail("list<b8> to vector length mismatch", 65)"#,
+            Language::Rust,
+            &retired,
+            &functions
+        )
+        .is_empty()
+    );
     let template = r#"writer.write("faberFail(\"numerus overflow\", 70)");"#;
     assert_eq!(
         hit_words(trap_literal_hits(
@@ -2936,6 +2992,27 @@ fn planted_emitter_trap_literals_are_enforced_and_scoped() {
     ] {
         assert!(!trap_literal_hits(source, Language::Rust, &core, &functions).is_empty());
     }
+}
+
+#[test]
+fn planted_byte_vector_failure_constant_is_enforced() {
+    let (mut words, _) = planted_words_and_tables();
+    words.insert("octeti".to_owned());
+    assert_eq!(
+        byte_vector_label_hits(
+            r#"const BYTES_VECTOR_LENGTH_MISMATCH_MSG: &str = "octeti vector length mismatch";"#,
+            &words
+        ),
+        ["octeti"]
+    );
+    assert!(byte_vector_label_hits(r#"const BYTES_VECTOR_LENGTH_MISMATCH_MSG: &str = "list<b8> to vector length mismatch";"#, &words).is_empty());
+    assert!(
+        byte_vector_label_hits(
+            "const BYTES_VECTOR_LENGTH_MISMATCH_MSG: &str = text::BYTES_VECTOR_LENGTH_MISMATCH;",
+            &words
+        )
+        .is_empty()
+    );
 }
 
 #[test]

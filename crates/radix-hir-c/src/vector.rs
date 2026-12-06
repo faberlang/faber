@@ -535,11 +535,11 @@ impl Emitter<'_> {
             "(__extension__ ({{ {declaration} if (({bytes})->len % {lane_bytes} != 0) {len_trap}; if (({bytes})->len / {lane_bytes} != {width}) {width_trap}; {carrier} {result}; for (size_t {lane} = 0; {lane} < {width}; ++{lane}) {{ uint64_t {word} = 0; for (size_t {byte_idx} = 0; {byte_idx} < {lane_bytes}; ++{byte_idx}) {{ {word} |= (uint64_t)({bytes})->items[{lane} * {lane_bytes} + {byte_idx}] << ({shift} * 8); }} {result}.lanes[{lane}] = ({lane_c_type}){word}; }} {result}; }}))",
             bytes = bytes.text,
             len_trap = crate::trap::c_trap_lit(
-                "bits list length mismatch",
+                radix_runtime_contract::trap::text::BITS_LIST_LENGTH_MISMATCH,
                 radix_runtime_contract::trap::TrapKind::Conversion,
             ),
             width_trap = crate::trap::c_trap_lit(
-                "octeti to vector width mismatch",
+                radix_runtime_contract::trap::text::BYTES_VECTOR_LENGTH_MISMATCH,
                 radix_runtime_contract::trap::TrapKind::Conversion,
             ),
         );

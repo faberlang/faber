@@ -14,9 +14,20 @@ mod backward_skip_test;
 mod bare_block_ts_test;
 #[cfg(feature = "hir-ts")]
 mod bits_list_conversion_test;
+#[cfg(feature = "hir-ts")]
+mod bounded_copy_test;
 mod bounded_ref_carrier_test;
+#[cfg(any(
+    feature = "hir-c",
+    feature = "hir-python",
+    feature = "hir-rust",
+    feature = "mir-sexp"
+))]
+mod byte_vector_trap_test;
 mod c_binder_conversion_test;
 mod c_discard_binding_test;
+#[cfg(feature = "hir-ts")]
+mod channel_integer_test;
 mod conversio_assign_backend_test;
 mod convert_test;
 mod faber_render_trivia;

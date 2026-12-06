@@ -285,6 +285,12 @@ pub mod text {
     /// converted to.
     pub const LIST_TO_BOUNDED_FAILED: &str = "list to bounded list conversion failed";
 
+    /// A byte list whose length does not fill the vector it is converted to.
+    pub const BYTES_VECTOR_LENGTH_MISMATCH: &str = "list<b8> to vector length mismatch";
+
+    /// A vector whose encoded bytes do not fill the requested byte list.
+    pub const VECTOR_BYTES_LENGTH_MISMATCH: &str = "vector to list<b8> length mismatch";
+
     /// A byte list whose length does not fill the tensor it is converted to.
     pub const BYTES_TENSOR_LENGTH_MISMATCH: &str = "list<b8> tensor length mismatch";
 
