@@ -2595,6 +2595,10 @@ mod tests;
 mod bitwise_tests;
 
 #[cfg(test)]
+#[path = "simplify_division_test.rs"]
+mod division_tests;
+
+#[cfg(test)]
 #[path = "simplify_coords_test.rs"]
 mod coords_tests;
 

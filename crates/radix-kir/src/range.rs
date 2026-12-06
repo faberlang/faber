@@ -477,6 +477,10 @@ impl Facts {
     }
 
     fn apply_flow_comparison(&mut self, op: CompareOp, branch: bool, left: &Expr, right: &Expr) {
+        // A later store may change a load without assigning any KIR local.
+        if left.reads_memory() || right.reads_memory() {
+            return;
+        }
         let effective = effective_compare(op, branch);
         let left_range = self.range(left);
         let right_range = self.range(right);
