@@ -47,7 +47,7 @@ use radix_hir::{
     DefId, HirArrayElement, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirFunction,
     HirLocal,
 };
-use radix_intrinsics::{IntrinsicParamKind, mir_collection_op};
+use radix_intrinsics::{IntrinsicParamKind, IntrinsicReceiver, mir_collection_op};
 use radix_lexer::{Span, Symbol};
 use radix_types::{MirCollectionOp, MirKernelBuiltin};
 
@@ -542,15 +542,15 @@ impl KernelWalk<'_, '_> {
         );
     }
 
-    /// Whether `arg` is the literal coordinate list of a tensor read or write.
+    /// Whether `arg` is a literal coordinate list or reshape shape of a tensor.
     ///
     /// Typechecking gives such a literal an `Array` type at the i64 index
-    /// boundary, but device code reads its elements as coordinates instead of
-    /// allocating a `lista` value. Only literal lists are exempt here: a
-    /// `lista` binding passed as the coordinate argument stays host-only, and
-    /// every element is still walked so a host call inside a coordinate is
-    /// reported. Shift, reshape and expand shape literals keep their own rules.
-    fn tensor_coordinate_literal(
+    /// boundary, but the intrinsic consumes its elements as coordinates or a
+    /// shape instead of allocating a `lista` value. Only literal lists are
+    /// exempt here: a `lista` binding stays host-only, and every element is
+    /// still walked so a host call inside it is reported. Shift and expand
+    /// shape literals keep their own rules.
+    fn tensor_intrinsic_literal(
         &self,
         receiver: &HirExpression,
         method: Symbol,
@@ -573,16 +573,18 @@ impl KernelWalk<'_, '_> {
         ) else {
             return false;
         };
+        let op = mir_collection_op(entry);
         entry.params.get(arg_index) == Some(&IntrinsicParamKind::IntArray)
-            && matches!(
-                mir_collection_op(entry),
+            && (matches!(
+                op,
                 Some(
                     MirCollectionOp::TensorGet
                         | MirCollectionOp::TensorSet
                         | MirCollectionOp::SparseGet
                         | MirCollectionOp::SparseSet
                 )
-            )
+            ) || (entry.receiver == IntrinsicReceiver::Tensor
+                && op == Some(MirCollectionOp::TensorReshape)))
     }
 }
 
@@ -687,14 +689,14 @@ impl HirVisitor for KernelWalk<'_, '_> {
                         && matches!(&arg.expr.kind, HirExpressionKind::Array(elements) if elements.iter().all(|element| {
                             matches!(element, HirArrayElement::Expr(value) if crate::passes::const_int_value(value).and_then(|v| i64::try_from(v).ok()).is_some())
                         }));
-                    let coordinate_literal = self.tensor_coordinate_literal(
+                    let intrinsic_literal = self.tensor_intrinsic_literal(
                         receiver,
                         *method,
                         arg_index,
                         args.len(),
                         arg,
                     );
-                    if offset_literal || coordinate_literal {
+                    if offset_literal || intrinsic_literal {
                         walk_expr(self, &arg.expr);
                     } else {
                         self.visit_expr(&arg.expr);

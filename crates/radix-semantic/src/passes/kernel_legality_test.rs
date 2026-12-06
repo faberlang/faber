@@ -378,6 +378,55 @@ functio k(varia tensor<f32, [2, 3]> grid) → vacuum {
 }
 
 #[test]
+fn reshape_shape_literal_is_not_a_device_list() {
+    let source = r"
+@ nucleum
+@ publica
+functio k(tf32[4] src) → tf32[2, 2] {
+    redde src.reshape([2, 2])
+}
+";
+    let result = analyze_source_la(source);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn reshape_shape_literal_does_not_hide_host_calls() {
+    let source = r"
+functio host() → i32 {
+    scribe 1
+    redde 2
+}
+@ nucleum
+@ publica
+functio k(tf32[4] src) → tf32[2, 2] {
+    redde src.reshape([host(), 2])
+}
+";
+    expect_kernel_error(
+        source,
+        DiagnosticId::KernelHostCall,
+        &[("reason", "not_a_kernel")],
+    );
+}
+
+#[test]
+fn expand_shape_literal_still_checks_the_list_value() {
+    let source = r"
+@ nucleum
+@ publica
+functio k(tf32[4] src) → tf32[2, 4] {
+    redde src.expande([2, 4])
+}
+";
+    expect_kernel_error(
+        source,
+        HOST_TYPE,
+        &[("family", "lista"), ("site", "expression")],
+    );
+}
+
+#[test]
 fn a_lista_coordinate_binding_is_still_refused() {
     let source = r"
 @ nucleum
