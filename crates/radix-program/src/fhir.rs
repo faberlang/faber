@@ -9,12 +9,10 @@ use crate::analyze::{AnalysisSeams, AnalyzedProgram, AnalyzedProgramNode};
 use crate::discovery::PackageSpec;
 use crate::import_graph::{ImportResolution, resolve_import};
 use crate::source_files::FHIR_BUNDLE_DIR;
-use radix_hir_fhir::{SCHEMA_VERSION, decode_sexp, encode_sexp};
+pub use radix_hir_fhir::SCHEMA_VERSION;
+use radix_hir_fhir::{decode_sexp, encode_sexp};
 use radix_module::diagnostics::Diagnostic;
-use radix_module::driver::{
-    Config, body_after_hir_splice, portable_hir_freshness_stamp, splice_hir_cache_section,
-    split_frontmatter,
-};
+use radix_module::driver::{Config, splice_hir_cache_section, split_frontmatter};
 use radix_module::hir::HirItemKind;
 use radix_module::hir::package::{
     FhirPackage, LibraryImportWire, LocalLinkWire, PackageDependencyWire, PackageIdentityWire,
@@ -45,8 +43,8 @@ pub struct PackageFhir {
 ///
 /// Test sources are excluded. The writer copies the authored `faber.toml` verbatim,
 /// or synthesizes one for manifestless input. It refreshes any existing HIR section
-/// in place, preserving the authored text. Units whose import freshness cannot be
-/// proven have unstamped HIR and are analyzed from their authored source on reuse.
+/// in place, preserving the authored text. Marker stamps follow the ordinary
+/// source analyzer’s import-aware cache freshness check.
 /// No package envelope or sidecar is emitted.
 ///
 /// # Errors
@@ -66,7 +64,9 @@ pub fn build_package_fhir(
     )?;
     let mut modules = BTreeMap::new();
     for unit in package.nodes.values() {
-        let (record, source) = module_record(&package, unit)?;
+        let (mut record, source) = module_record(&package, unit)?;
+        record.source_hash = bundle_prefix_hash(&source)
+            .map_err(|error| vec![fhir_issue_diag(&unit.path, "fhir_encode_failed", error)])?;
         if modules
             .insert(record.path.clone(), (record, source, unit))
             .is_some()
@@ -101,8 +101,8 @@ pub fn build_package_fhir(
     let root = reset_bundle_root(&package.spec.package_root)?;
     let package_path = root.join(BUNDLE_MANIFEST_FILE);
     write_bundle_file(&root.join(crate::MANIFEST_FILE), &manifest_text)?;
-    for (record, source, unit) in modules.into_values() {
-        let document = bundle_document(unit, &record, &source)?;
+    for (mut record, source, unit) in modules.into_values() {
+        let document = bundle_document(unit, &mut record, &source)?;
         write_bundle_file(&root.join(&record.path), document.as_bytes())?;
         index.modules.push(record);
     }
@@ -115,6 +115,156 @@ pub fn build_package_fhir(
     })?;
     write_bundle_file(&package_path, index_text.as_bytes())?;
     Ok(PackageFhir { root, package_path })
+}
+
+/// Bundle cache refusal, distinguishing stale source caches from malformed packages.
+#[derive(Debug)]
+pub enum BundleLoadError {
+    /// Source or an older schema requires source analysis.
+    Stale(String),
+    /// The bundle is malformed or cannot be read.
+    Invalid(String),
+}
+
+impl std::fmt::Display for BundleLoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stale(detail) | Self::Invalid(detail) => f.write_str(detail),
+        }
+    }
+}
+
+impl std::error::Error for BundleLoadError {}
+
+/// Load a bundle and reconstruct its analyzed units without analyzing source.
+///
+/// The index binds each authored prefix and optional import-aware marker to the
+/// bundled unit. An absent marker makes no freshness claim to the source analyzer;
+/// the bundle loader checks the indexed source bytes of every packaged module.
+/// External dependencies and package authenticity are not revalidated here.
+///
+/// # Errors
+/// Returns a stale-cache error for missing or outdated HIR, and an invalid-bundle
+/// error for malformed metadata, unsafe paths, or invalid unit contents.
+pub fn load_bundle(
+    root: &Path,
+) -> Result<radix_module::hir::package::LoadedHirPackage, BundleLoadError> {
+    use radix_module::hir::package::{
+        LoadedHirModule, LoadedHirPackage, nucleum_metadata_from_loaded_modules,
+    };
+    let invalid = |error: String| BundleLoadError::Invalid(error);
+    let text =
+        fs::read_to_string(root.join(BUNDLE_MANIFEST_FILE)).map_err(|e| invalid(e.to_string()))?;
+    let index: BundleManifest =
+        toml::from_str(&text).map_err(|e: toml::de::Error| invalid(e.to_string()))?;
+    let canonical_root = root.canonicalize().map_err(|e| invalid(e.to_string()))?;
+    if index.modules.iter().all(|module| !module.is_entry) {
+        let manifest = crate::manifest::read_manifest(&root.join(crate::MANIFEST_FILE))
+            .map_err(|e| invalid(e.message.clone()))?;
+        let entry = Path::new(&index.entry_path);
+        if manifest.build.kind != "lib"
+            || !entry
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+            || !root
+                .join(entry)
+                .canonicalize()
+                .is_ok_and(|path| path.starts_with(&canonical_root))
+        {
+            return Err(invalid(
+                "entryless bundle is not a library with a safe source path".to_owned(),
+            ));
+        }
+        radix_hir_fhir::package::validate_library_bundle_manifest(&index)
+            .map_err(|e| invalid(e.to_string()))?;
+    } else {
+        radix_hir_fhir::validate_bundle_manifest(&index).map_err(|e| invalid(e.to_string()))?;
+    }
+    let mut modules = Vec::with_capacity(index.modules.len());
+    for record in index.modules {
+        let path = Path::new(&record.path);
+        if path.as_os_str().is_empty()
+            || !path.components().all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(invalid(format!(
+                "unsafe bundle module path: {}",
+                record.path
+            )));
+        }
+        let path = root
+            .join(path)
+            .canonicalize()
+            .map_err(|e| invalid(e.to_string()))?;
+        if !path.starts_with(&canonical_root) {
+            return Err(invalid(format!(
+                "bundle module escapes root: {}",
+                record.path
+            )));
+        }
+        if record.unit_schema_version < SCHEMA_VERSION {
+            return Err(BundleLoadError::Stale(format!(
+                "old unit schema: {}",
+                record.path
+            )));
+        }
+        if record.unit_schema_version != SCHEMA_VERSION {
+            return Err(invalid(format!("unsupported unit schema: {}", record.path)));
+        }
+        let document = fs::read_to_string(path).map_err(|e| invalid(e.to_string()))?;
+        let split = split_frontmatter(&document).map_err(|e| invalid(e.to_string()))?;
+        let section = split
+            .hir_section()
+            .ok_or_else(|| BundleLoadError::Stale(format!("missing HIR: {}", record.path)))?;
+        let start = document
+            .split_inclusive('\n')
+            .take(section.line - 1)
+            .map(str::len)
+            .sum::<usize>();
+        let end = section.byte_offset as usize + section.content.len();
+        if section.digest != record.freshness_stamp.as_deref()
+            || !document[end..].trim().is_empty()
+            || handroll::sha256_hex(document[..start].as_bytes()) != record.source_hash
+        {
+            return Err(BundleLoadError::Stale(format!(
+                "stale HIR: {}",
+                record.path
+            )));
+        }
+        let artifact = decode_sexp(section.content).map_err(|e| match e {
+            radix_hir_fhir::HirArtifactError::UnsupportedSchemaVersion { found, expected }
+                if found < expected =>
+            {
+                BundleLoadError::Stale(format!("old unit schema: {}", record.path))
+            }
+            other => invalid(other.to_string()),
+        })?;
+        if artifact.source_identity.content_hash != record.source_hash
+            || artifact.source_identity.relative_path != record.path
+        {
+            return Err(invalid(format!("unit identity mismatch: {}", record.path)));
+        }
+        let unit = radix_module::hir::artifact::load_package_unit_sexp(section.content)
+            .map_err(|e| invalid(e.to_string()))?;
+        modules.push(LoadedHirModule {
+            relative_path: record.path,
+            module_segments: record.module_segments,
+            is_entry: record.is_entry,
+            export_names: record.export_names,
+            local_links: record.local_links,
+            library_imports: record.library_imports,
+            unit,
+        });
+    }
+    let nucleum =
+        nucleum_metadata_from_loaded_modules(&modules).map_err(|e| invalid(e.to_string()))?;
+    Ok(LoadedHirPackage {
+        identity: index.identity,
+        entry_path: index.entry_path,
+        entry_frontmatter: index.entry_frontmatter,
+        dependencies: index.dependencies,
+        modules,
+        nucleum,
+    })
 }
 
 fn package_index(
@@ -182,33 +332,51 @@ fn module_record(
             local_links,
             library_imports,
             source_hash: handroll::sha256_hex(source.as_bytes()),
+            freshness_stamp: None,
             unit_schema_version: SCHEMA_VERSION,
         },
         source,
     ))
 }
 
+/// Hash the exact authored prefix that precedes the HIR marker in the resulting bundle.
+fn bundle_prefix_hash(source: &str) -> Result<String, String> {
+    let document = splice_hir_cache_section(source, None, "(placeholder)")
+        .map_err(|error| error.to_string())?;
+    let split = split_frontmatter(&document).map_err(|error| error.to_string())?;
+    let section = split.hir_section().ok_or("missing HIR section")?;
+    let start = document
+        .split_inclusive('\n')
+        .take(section.line - 1)
+        .map(str::len)
+        .sum::<usize>();
+    Ok(handroll::sha256_hex(document[..start].as_bytes()))
+}
+
 fn bundle_document(
     unit: &AnalyzedProgramNode,
-    record: &BundleModule,
+    record: &mut BundleModule,
     source: &str,
 ) -> Result<String, Vec<Diagnostic>> {
     let encode_error =
         |message: String| vec![fhir_issue_diag(&unit.path, "fhir_encode_failed", message)];
-    let split = split_frontmatter(source).map_err(|error| encode_error(error.to_string()))?;
-    let stamp = unit.portable_hir_import_digests.as_deref().map(|digests| {
-        portable_hir_freshness_stamp(&body_after_hir_splice(source, &split), digests)
-    });
-    let content_hash = stamp.as_deref().unwrap_or(&record.source_hash);
-    let mut artifact =
-        radix_module::hir::serialize::from_analyzed(&unit.analysis, content_hash, &record.path);
+    let mut artifact = radix_module::hir::serialize::from_analyzed(
+        &unit.analysis,
+        &record.source_hash,
+        &record.path,
+    );
     artifact.analysis_stamp = 0;
-    // Dual documents resolve current providers from source and the import contract.
-    artifact.provider_units.clear();
+    // Package loads do not rerun import resolution; retain the analyzed provider units.
     let payload = encode_sexp(&artifact).map_err(|error| encode_error(error.to_string()))?;
     // Preserve the binary writer's unit-integrity gate on the actual portable representation.
     decode_sexp(&payload).map_err(|error| encode_error(error.to_string()))?;
-    splice_hir_cache_section(source, stamp.as_deref(), &payload)
+    let split = split_frontmatter(source).map_err(|error| encode_error(error.to_string()))?;
+    let body = radix_module::driver::body_after_hir_splice(source, &split);
+    record.freshness_stamp = unit
+        .portable_hir_import_digests
+        .as_ref()
+        .map(|digests| radix_module::driver::portable_hir_freshness_stamp(&body, digests));
+    splice_hir_cache_section(source, record.freshness_stamp.as_deref(), &payload)
         .map_err(|error| encode_error(error.to_string()))
 }
 

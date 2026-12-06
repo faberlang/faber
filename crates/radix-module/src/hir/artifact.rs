@@ -380,6 +380,15 @@ pub fn load_fhir_sexp(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
     reconstruct_unit(artifact)
 }
 
+/// Decode and reconstruct a package unit from its S-expression payload.
+///
+/// # Errors
+/// Returns an error for invalid unit data or arena reconstruction.
+pub fn load_package_unit_sexp(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
+    let artifact = radix_hir_fhir::decode_sexp(text)?;
+    reconstruct_unit(artifact)
+}
+
 /// Reconstruct a unit already accepted by the FHIR codec's integrity checks.
 ///
 /// Both standalone and package loaders use this adapter so their arenas and side tables are

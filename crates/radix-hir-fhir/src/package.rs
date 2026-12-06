@@ -84,8 +84,11 @@ pub struct BundleModule {
     pub local_links: Vec<LocalLinkWire>,
     /// Provider-qualified library references, sorted by binding/package/module.
     pub library_imports: Vec<LibraryImportWire>,
-    /// SHA-256 hex of the original authored file, including frontmatter.
+    /// SHA-256 hex of the bytes preceding the embedded HIR marker.
     pub source_hash: String,
+    /// Import-aware dual-document stamp, absent when freshness cannot be proven.
+    #[serde(default)]
+    pub freshness_stamp: Option<String>,
     /// Version of the embedded unit's portable HIR schema.
     pub unit_schema_version: u32,
 }
@@ -238,6 +241,7 @@ impl From<&FhirPackage> for BundleManifest {
                     local_links: module.local_links.clone(),
                     library_imports: module.library_imports.clone(),
                     source_hash: module.source_hash.clone(),
+                    freshness_stamp: None,
                     unit_schema_version: module.unit_schema_version,
                 })
                 .collect(),
@@ -245,7 +249,7 @@ impl From<&FhirPackage> for BundleManifest {
     }
 }
 
-/// Validate the package-level identity, ordering, entry, dependency and link invariants.
+/// Validate bundle identity, ordering, entry, dependency and link invariants.
 ///
 /// This does not check unit schemas, paths, source hashes or unit contents.
 ///
@@ -261,9 +265,28 @@ pub fn validate_bundle_manifest(pkg: &BundleManifest) -> Result<(), FhirPackageE
     validate_manifest_tables(pkg)
 }
 
-fn validate_manifest_tables(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
+/// Validate a library bundle, permitting no flagged entry module.
+///
+/// The caller must independently establish that the bundle is a library.
+///
+/// # Errors
+/// Returns the first unsupported schema, identity, module table, dependency or local link.
+pub fn validate_library_bundle_manifest(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
+    if pkg.bundle_schema_version != BUNDLE_SCHEMA_VERSION {
+        return Err(FhirPackageError::UnsupportedPackageSchemaVersion {
+            found: pkg.bundle_schema_version,
+            expected: BUNDLE_SCHEMA_VERSION,
+        });
+    }
     validate_identity(pkg)?;
-    validate_module_table(pkg)?;
+    validate_module_table(pkg, true)?;
+    validate_dependencies(pkg)?;
+    validate_local_links(pkg)
+}
+
+pub(crate) fn validate_manifest_tables(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
+    validate_identity(pkg)?;
+    validate_module_table(pkg, false)?;
     validate_dependencies(pkg)?;
     validate_local_links(pkg)
 }
@@ -646,11 +669,14 @@ fn validate_identity(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
     Ok(())
 }
 
-/// Check strict module-path order and exactly one flagged module matching the declared entry.
+/// Check strict module-path order and entry flags, allowing entryless bundle libraries.
 ///
 /// Paths are string keys, not normalized here. Returns the first adjacent duplicate or
 /// decreasing pair, or `MissingEntry` for inconsistent flags.
-fn validate_module_table(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
+fn validate_module_table(
+    pkg: &BundleManifest,
+    allow_entryless: bool,
+) -> Result<(), FhirPackageError> {
     for pair in pkg.modules.windows(2) {
         if pair[0].path >= pair[1].path {
             if pair[0].path == pair[1].path {
@@ -672,7 +698,9 @@ fn validate_module_table(pkg: &BundleManifest) -> Result<(), FhirPackageError> {
         .filter(|module| module.is_entry)
         .map(|module| module.path.as_str())
         .collect();
-    if flagged.len() != 1 || flagged[0] != pkg.entry_path {
+    if !(allow_entryless && flagged.is_empty())
+        && (flagged.len() != 1 || flagged[0] != pkg.entry_path)
+    {
         return Err(FhirPackageError::MissingEntry {
             entry: pkg.entry_path.clone(),
         });

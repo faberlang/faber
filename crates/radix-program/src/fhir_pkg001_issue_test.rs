@@ -189,21 +189,19 @@ fn read_bundle(root: &Path, artifact: &super::PackageFhir, paths: &[&str]) -> Ve
         let text = fs::read_to_string(artifact.root.join(&record.path)).expect("bundled module");
         assert!(text.starts_with(&source), "authored bytes were changed");
         assert_eq!(text.matches("+++ sexp hir sha256:").count(), 1);
-        assert_eq!(record.source_hash, handroll::sha256_hex(source.as_bytes()));
+        assert_eq!(
+            record.source_hash,
+            super::bundle_prefix_hash(&source).unwrap()
+        );
         let split = radix_module::driver::split_frontmatter(&text).expect("parse bundled `.fab`");
         let section = split.hir_section().expect("HIR section");
         let stamp = section.digest.expect("freshness stamp");
         let unit = radix_hir_fhir::decode_sexp(section.content).expect("valid unit HIR");
         assert_eq!(unit.analysis_stamp, 0);
         assert_eq!(unit.source_identity.relative_path, record.path);
-        assert_eq!(unit.source_identity.content_hash, stamp);
+        assert_eq!(unit.source_identity.content_hash, record.source_hash);
+        assert_eq!(Some(stamp), record.freshness_stamp.as_deref());
         assert_eq!(unit.schema_version, record.unit_schema_version);
-        if record.local_links.is_empty() && record.library_imports.is_empty() {
-            assert_eq!(
-                stamp,
-                radix_module::driver::portable_hir_freshness_stamp(split.body, &[])
-            );
-        }
         files.push(text);
     }
     files
@@ -302,41 +300,55 @@ fn fhir_untargeted_library_bundle_is_deterministic_and_tracks_direct_interfaces(
             .expect("freshness stamp")
             .to_owned()
     };
-    let split = radix_module::driver::split_frontmatter(&first[1]).expect("split consumer");
-    assert_ne!(
-        stamp(&first[1]),
-        radix_module::driver::portable_hir_freshness_stamp(split.body, &[])
-    );
-
     let analyzed = crate::analyze::analyze_package_forced_source(
         &Config::default().with_target(target),
         root,
         &test_seams(),
     )
-    .expect("resolve provider interface");
-    let (_, node) = analyzed
+    .expect("analyze provider interface");
+    let (_, provider_node) = analyzed
         .node_by_path(&provider_path)
         .expect("provider node");
-    let digest =
-        radix_module::driver::portable_hir_interface_digest("./nested/math", &node.file_interface);
+    let digest = radix_module::driver::portable_hir_interface_digest(
+        "./nested/math",
+        &provider_node.file_interface,
+    );
+    let split = radix_module::driver::split_frontmatter(&first[1]).unwrap();
     assert_eq!(
         stamp(&first[1]),
         radix_module::driver::portable_hir_freshness_stamp(split.body, &[digest])
     );
+    super::load_bundle(&artifact.root).expect("load entryless library bundle");
+    fs::write(
+        artifact.root.join(paths[1]),
+        first[2].replacen("fn one()", "fn changed()", 1),
+    )
+    .expect("modify bundled provider");
+    assert!(matches!(
+        super::load_bundle(&artifact.root),
+        Err(super::BundleLoadError::Stale(_))
+    ));
 
     fs::write(artifact.root.join("removed.fab"), "stale output").expect("add stale file");
     let second = build(target, root);
     assert_eq!(first, read_bundle(root, &second, &paths));
     assert!(!second.root.join("removed.fab").exists());
 
-    // Adding a public export changes the consumer's freshness stamp, not its authored text.
+    // Changing the provider interface invalidates the consumer stamp.
     fs::write(
         &provider_path,
         format!("{provider}\n@ public\nfn two() → i32 {{ return 2 }}\n"),
     )
     .expect("change provider export surface");
     let changed = read_bundle(root, &build(target, root), &paths);
+    let changed_index: super::BundleManifest =
+        toml::from_str(&changed[0]).expect("parse changed index");
+    assert_eq!(
+        index.modules[0].source_hash,
+        changed_index.modules[0].source_hash
+    );
     assert_ne!(stamp(&first[1]), stamp(&changed[1]));
+    assert_ne!(stamp(&first[2]), stamp(&changed[2]));
 }
 
 #[test]
@@ -378,12 +390,17 @@ fn fhir_library_with_native_import_writes_hir_that_falls_back_to_source() {
     assert_eq!(split.body, source);
     let section = split.hir_section().expect("HIR section");
     assert_eq!(section.digest, None, "no unproven freshness claim");
+    super::load_bundle(&artifact.root).expect("load freshly built unstamped bundle");
     let unit = radix_hir_fhir::decode_sexp(section.content).expect("valid unit HIR");
     assert_eq!(unit.analysis_stamp, 0);
     assert_eq!(unit.schema_version, record.unit_schema_version);
     assert_eq!(unit.source_identity.content_hash, record.source_hash);
 
     fs::write(&path, text.replacen("fn value()", "fn updated()", 1)).expect("edit bundled source");
+    assert!(matches!(
+        super::load_bundle(&artifact.root),
+        Err(super::BundleLoadError::Stale(_))
+    ));
     let analyzed = crate::analyze::analyze_package(
         &Config::default().with_target(target),
         &artifact.root,
@@ -456,4 +473,59 @@ fn fhir_bundle_manifest_validates_written_module_tables() {
         radix_hir_fhir::validate_bundle_manifest(&manifest),
         Err(radix_hir_fhir::FhirPackageError::MissingEntry { .. })
     ));
+}
+
+#[test]
+fn fhir_bundle_load_checks_source_marker_and_schema() {
+    let (root, _) = write_package("load-checks");
+    let artifact = build(radix_module::codegen::Target::HirFhir, &root);
+    let path = artifact.root.join("src/main.fab");
+    let original = fs::read_to_string(&path).unwrap();
+    let loaded = super::load_bundle(&artifact.root).expect("fresh bundle loads");
+    assert_eq!(loaded.modules.len(), 1);
+    assert_eq!(loaded.modules[0].relative_path, "src/main.fab");
+    assert!(loaded.modules[0].is_entry);
+
+    fs::write(&path, original.replacen("print", "xxxxx", 1)).unwrap();
+    assert!(matches!(
+        super::load_bundle(&artifact.root),
+        Err(super::BundleLoadError::Stale(_))
+    ));
+    let source = original.split("+++ sexp hir").next().unwrap();
+    fs::write(&path, source).unwrap();
+    assert!(matches!(
+        super::load_bundle(&artifact.root),
+        Err(super::BundleLoadError::Stale(_))
+    ));
+    let split = radix_module::driver::split_frontmatter(&original).unwrap();
+    let marker = split.hir_section().unwrap().digest.unwrap();
+    fs::write(&path, original.replacen(marker, &"0".repeat(64), 1)).unwrap();
+    assert!(matches!(
+        super::load_bundle(&artifact.root),
+        Err(super::BundleLoadError::Stale(_))
+    ));
+    fs::write(&path, &original).unwrap();
+    let text = fs::read_to_string(&artifact.package_path).unwrap();
+    let mut index: super::BundleManifest = toml::from_str(&text).unwrap();
+    index.modules[0].unit_schema_version = super::SCHEMA_VERSION - 1;
+    fs::write(&artifact.package_path, toml::to_string(&index).unwrap()).unwrap();
+    assert!(matches!(
+        super::load_bundle(&artifact.root),
+        Err(super::BundleLoadError::Stale(_))
+    ));
+    index.modules[0].unit_schema_version = super::SCHEMA_VERSION + 1;
+    fs::write(&artifact.package_path, toml::to_string(&index).unwrap()).unwrap();
+    assert!(matches!(
+        super::load_bundle(&artifact.root),
+        Err(super::BundleLoadError::Invalid(_))
+    ));
+    index.modules[0].unit_schema_version = super::SCHEMA_VERSION;
+    index.modules[0].path = "../outside.fab".into();
+    index.entry_path = index.modules[0].path.clone();
+    fs::write(&artifact.package_path, toml::to_string(&index).unwrap()).unwrap();
+    assert!(matches!(
+        super::load_bundle(&artifact.root),
+        Err(super::BundleLoadError::Invalid(_))
+    ));
+    let _ = fs::remove_dir_all(root);
 }

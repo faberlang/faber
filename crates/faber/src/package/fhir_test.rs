@@ -548,8 +548,9 @@ fn triga_math_content_builds_fhir_package() {
         artifact.package_path,
         package_root.join("target/faber-hir/faber-hir.toml")
     );
+    radix::program::fhir::load_bundle(&artifact.root).expect("load library bundle");
     let path = write_legacy_fhir_fixture(&Config::default(), &package_root.join("src/math.fab"));
-    load_package_fhir(&path).expect("load FHIR package");
+    load_legacy_package_fhir(&path).expect("load FHIR package");
 }
 
 #[test]
@@ -560,8 +561,10 @@ fn build_load_round_trip_with_local_import() {
         build_fhir_with_faber_seams(&Config::default(), &entry).expect("build FHIR package");
     assert!(artifact.package_path.is_file(), "package artifact written");
 
-    let package_path = write_legacy_fhir_fixture(&Config::default(), &entry);
-    let loaded = load_package_fhir(&package_path).expect("load FHIR package");
+    let package_path = build_fhir_with_faber_seams(&Config::default(), &entry)
+        .expect("build bundle")
+        .root;
+    let loaded = radix::program::fhir::load_bundle(&package_path).expect("load FHIR bundle");
     assert_eq!(loaded.identity.name, "fhir-fixture");
     assert_eq!(loaded.identity.version, "1.0.0");
     assert_eq!(loaded.entry_path, "src/main.fab");
@@ -865,7 +868,7 @@ fn build_is_deterministic_byte_identical() {
 #[test]
 fn load_rejects_missing_file_fail_closed() {
     let dir = test_temp_dir("fhir-missing");
-    let result = load_package_fhir(&dir.join("absent.fhirpkg"));
+    let result = load_legacy_package_fhir(&dir.join("absent.fhirpkg"));
     assert!(result.is_err(), "missing artifact must fail closed");
 }
 
@@ -901,13 +904,13 @@ fn loaded_package_rust_parity_matches_direct() {
         &generated.module_tree.render(0),
     );
 
-    let package_path = write_legacy_fhir_fixture(&config, &entry);
-    let loaded = load_package_fhir(&package_path).expect("load FHIR package");
-    let links =
-        loaded_links_by_unit_path(&loaded, package_path.parent().expect("artifact directory"));
+    let package_path = build_fhir_with_faber_seams(&config, &entry)
+        .expect("build bundle")
+        .root;
+    let loaded = radix::program::fhir::load_bundle(&package_path).expect("load FHIR bundle");
+    let links = loaded_links_by_unit_path(&loaded, package_path.as_path());
     let mut adapted =
-        loaded_package_to_analyzed(loaded, package_path.parent().expect("artifact directory"))
-            .expect("adapt loaded package");
+        loaded_package_to_analyzed(loaded, package_path.as_path()).expect("adapt loaded package");
     let generated_loaded = generate_package_rust(
         &mut adapted,
         &crate::library::default_library_resolver(),
@@ -964,13 +967,13 @@ fn loaded_package_rust_parity_generics_patterns() {
         &generated.module_tree.render(0),
     );
 
-    let package_path = write_legacy_fhir_fixture(&config, &entry);
-    let loaded = load_package_fhir(&package_path).expect("load FHIR package");
-    let links =
-        loaded_links_by_unit_path(&loaded, package_path.parent().expect("artifact directory"));
+    let package_path = build_fhir_with_faber_seams(&config, &entry)
+        .expect("build bundle")
+        .root;
+    let loaded = radix::program::fhir::load_bundle(&package_path).expect("load FHIR bundle");
+    let links = loaded_links_by_unit_path(&loaded, package_path.as_path());
     let mut adapted =
-        loaded_package_to_analyzed(loaded, package_path.parent().expect("artifact directory"))
-            .expect("adapt loaded package");
+        loaded_package_to_analyzed(loaded, package_path.as_path()).expect("adapt loaded package");
     let generated_loaded = generate_package_rust(
         &mut adapted,
         &crate::library::default_library_resolver(),
@@ -1006,8 +1009,10 @@ fn loaded_package_canonical_faber_parity() {
     let config = Config::default();
 
     let direct = analyze_with_faber_seams(&config, &entry).expect("direct analysis");
-    let package_path = write_legacy_fhir_fixture(&config, &entry);
-    let loaded = load_package_fhir(&package_path).expect("load FHIR package");
+    let package_path = build_fhir_with_faber_seams(&config, &entry)
+        .expect("build bundle")
+        .root;
+    let loaded = radix::program::fhir::load_bundle(&package_path).expect("load FHIR bundle");
     assert_eq!(direct.nodes.len(), loaded.modules.len());
 
     // Direct units are in analysis (dependency-first) order; loaded modules
@@ -1062,16 +1067,13 @@ fn loaded_package_fmir_run_parity_matches_direct() {
     run_mir_with_faber_seams(&config, &entry, &mut direct_host).expect("direct FMIR run");
     let direct_lines = direct_host.stdout_lines.clone();
 
-    let package_path = write_legacy_fhir_fixture(&config, &entry);
-    let loaded = load_package_fhir(&package_path).expect("load FHIR package");
+    let package_path = build_fhir_with_faber_seams(&config, &entry)
+        .expect("build bundle")
+        .root;
+    let loaded = radix::program::fhir::load_bundle(&package_path).expect("load FHIR bundle");
     let mut loaded_host = BufferHost::default();
-    run_loaded_package_fhir(
-        &config,
-        loaded,
-        package_path.parent().expect("artifact directory"),
-        &mut loaded_host,
-    )
-    .expect("loaded FMIR run");
+    run_loaded_package_fhir(&config, loaded, package_path.as_path(), &mut loaded_host)
+        .expect("loaded FMIR run");
 
     assert_eq!(
         loaded_host.stdout_lines, direct_lines,
@@ -1179,7 +1181,7 @@ fn loaded_package_evaluates_cross_module_comptime_after_load() {
     // The neutral envelope carries the `comptime` bodies that reach the
     // sibling unevaluated: no single module could evaluate them at write time.
     let package_path = write_neutral_comptime_envelope(&dir, &entry);
-    let loaded = load_package_fhir(&package_path).expect("load FHIR package");
+    let loaded = load_legacy_package_fhir(&package_path).expect("load FHIR package");
     let mut adapted = loaded_package_to_analyzed(loaded, &dir).expect("adapt loaded package");
     assert_eq!(
         unevaluated_sites(&adapted),
@@ -1193,7 +1195,7 @@ fn loaded_package_evaluates_cross_module_comptime_after_load() {
     assert_eq!(unevaluated_sites(&adapted), 0);
 
     // The loaded package runs to the direct result.
-    let loaded = load_package_fhir(&package_path).expect("reload FHIR package");
+    let loaded = load_legacy_package_fhir(&package_path).expect("reload FHIR package");
     let mut loaded_host = BufferHost::default();
     run_loaded_package_fhir(&config, loaded, &dir, &mut loaded_host).expect("loaded FMIR run");
     assert_eq!(loaded_host.stdout_lines, direct_host.stdout_lines);
@@ -1301,7 +1303,7 @@ fn package_fhir_artifact_carries_unevaluated_comptime_bodies() {
     let neutral = Config::default().with_target(Target::HirFhir);
 
     let package_path = write_legacy_fhir_fixture(&neutral, &entry);
-    let loaded = load_package_fhir(&package_path).expect("load FHIR package");
+    let loaded = load_legacy_package_fhir(&package_path).expect("load FHIR package");
     let mut adapted = loaded_package_to_analyzed(loaded, &dir).expect("adapt loaded package");
     assert_eq!(
         unevaluated_sites(&adapted),
@@ -1316,7 +1318,7 @@ fn package_fhir_artifact_carries_unevaluated_comptime_bodies() {
     assert_eq!(unevaluated_sites(&adapted), 0);
 
     // The loaded package runs to the linked value.
-    let loaded = load_package_fhir(&package_path).expect("reload FHIR package");
+    let loaded = load_legacy_package_fhir(&package_path).expect("reload FHIR package");
     let mut loaded_host = BufferHost::default();
     run_loaded_package_fhir(&config, loaded, &dir, &mut loaded_host).expect("loaded FMIR run");
     assert_eq!(loaded_host.stdout_lines, ["10"]);
@@ -1336,16 +1338,13 @@ fn loaded_package_const_data_member_parity() {
     run_mir_with_faber_seams(&config, &entry, &mut direct_host).expect("direct FMIR run");
     let direct_lines = direct_host.stdout_lines.clone();
 
-    let package_path = write_legacy_fhir_fixture(&config, &entry);
-    let loaded = load_package_fhir(&package_path).expect("load FHIR package");
+    let package_path = build_fhir_with_faber_seams(&config, &entry)
+        .expect("build bundle")
+        .root;
+    let loaded = radix::program::fhir::load_bundle(&package_path).expect("load FHIR bundle");
     let mut loaded_host = BufferHost::default();
-    run_loaded_package_fhir(
-        &config,
-        loaded,
-        package_path.parent().expect("artifact directory"),
-        &mut loaded_host,
-    )
-    .expect("loaded FMIR run");
+    run_loaded_package_fhir(&config, loaded, package_path.as_path(), &mut loaded_host)
+        .expect("loaded FMIR run");
 
     assert_eq!(
         loaded_host.stdout_lines, direct_lines,
@@ -1435,8 +1434,10 @@ fn loaded_package_library_import_unit_parity() {
         direct.diagnostics
     );
 
-    let package_path = write_legacy_fhir_fixture(&config, &entry);
-    let loaded = load_package_fhir(&package_path).expect("load FHIR package");
+    let package_path = build_fhir_with_faber_seams(&config, &entry)
+        .expect("build bundle")
+        .root;
+    let loaded = radix::program::fhir::load_bundle(&package_path).expect("load FHIR bundle");
     assert_eq!(loaded.modules.len(), 1);
     // The envelope carries the resolved library closure: the entry's direct
     // `norma:fs` import plus `norma:fs`'s own `norma:value` / `norma:fault`
@@ -1501,13 +1502,14 @@ fn loaded_package_undeclared_library_import_fails_before_codegen() {
     // Analysis succeeds (norma resolves via the dev library home) and the
     // envelope builds, but the manifest declares no dependency record for
     // norma — the adapter must reject the load before any codegen.
-    let package_path = write_legacy_fhir_fixture(&config, &entry);
-    let loaded = load_package_fhir(&package_path).expect("load FHIR package");
+    let package_path = build_fhir_with_faber_seams(&config, &entry)
+        .expect("build bundle")
+        .root;
+    let loaded = radix::program::fhir::load_bundle(&package_path).expect("load FHIR bundle");
     assert!(loaded.dependencies.is_empty());
     assert!(!loaded.modules[0].library_imports.is_empty());
 
-    let result =
-        loaded_package_to_analyzed(loaded, package_path.parent().expect("artifact directory"));
+    let result = loaded_package_to_analyzed(loaded, package_path.as_path());
     match result {
         Err(diagnostics) => {
             assert!(

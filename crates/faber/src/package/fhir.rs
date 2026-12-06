@@ -1,10 +1,8 @@
 //! Product-side loading, graph adaptation, and execution of analyzed-HIR package artifacts.
 //!
-//! `load_package_fhir` reads an envelope and delegates decoding, integrity checks, and coherent
-//! per-module arena reconstruction to `radix::module::hir::package::load_package`. The format
-//! belongs to `radix-hir-fhir`; package writing belongs to `radix::program::fhir`. Loading does
-//! not lex, parse, resolve, or typecheck the original module sources. Device metadata collection
-//! does recompute effect summaries from the loaded HIR; loading is not a new source analysis.
+//! `load_package_fhir` reads a bundle through the program loader and falls back to
+//! source analysis for unavailable or rejected caches. Loaded units retain their
+//! own arena identities.
 //!
 //! Adaptation consumes those loaded modules and their explicit local-link table to construct
 //! an `AnalyzedProgram`. `artifact_dir` anchors synthetic paths, not a source discovery walk or
@@ -20,9 +18,8 @@
 #![allow(dead_code)] // Binary build/run and lib tests exercise different surfaces.
 
 use radix::module::diagnostics::Diagnostic;
-#[cfg(feature = "interpreter")]
 use radix::module::driver::Config;
-use radix::module::hir::package::{LoadedHirModule, LoadedHirPackage, load_package};
+use radix::module::hir::package::{LoadedHirModule, LoadedHirPackage};
 use radix::module::lexer::Span;
 use radix::module::semantic::passes::visibility_annotation::VisibilityTier;
 use radix::module::syntax::Visibility;
@@ -32,6 +29,7 @@ use radix::program::discovery::PackageSpec;
 use radix::program::library::LibraryResolver;
 use radix::program::library::ResolvedLibraryModule;
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(all(feature = "interpreter", test))]
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -39,27 +37,30 @@ use std::path::{Path, PathBuf};
 // Loader
 // ---------------------------------------------------------------------------
 
-/// Read a `.fhirpkg` envelope and reconstruct its analyzed modules without source access.
-///
-/// The compiler loader accepts the current `MessagePack` package format, rejects legacy postcard
-/// envelopes, validates package/unit versions, module/link tables, source hashes, and unit
-/// integrity, then rebuilds each module's matching HIR, type, symbol, and analysis state. Source
-/// hashes are compared between carried records, not recomputed from source files; they do not
-/// authenticate an artifact. Device metadata is recollected from HIR with empty canonical-MIR
-/// bodies, not loaded from a sidecar. This wrapper reads only `path` and does not adapt the graph.
-/// Entry-frontmatter text and declared dependency availability are not checked by this loader.
+/// Load a bundle, falling back to source analysis when its cache cannot be loaded.
 ///
 /// # Errors
-/// Returns a file-associated package diagnostic on read failure. Decode, integrity, and unit
-/// reconstruction failures carry issue `fhir_package_invalid` and the loader's error text.
-pub(crate) fn load_package_fhir(path: &Path) -> Result<LoadedHirPackage, Vec<Diagnostic>> {
+/// Returns diagnostics if source analysis or loaded-package adaptation fails.
+pub(crate) fn load_package_fhir(
+    config: &Config,
+    seams: &radix::program::analyze::AnalysisSeams,
+    root: &Path,
+) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
+    match radix::program::fhir::load_bundle(root) {
+        Ok(loaded) => loaded_package_to_analyzed(loaded, root),
+        Err(_) => radix::program::analyze::analyze_package(config, root, seams),
+    }
+}
+
+#[cfg(all(feature = "interpreter", test))]
+fn load_legacy_package_fhir(path: &Path) -> Result<LoadedHirPackage, Vec<Diagnostic>> {
     let bytes = fs::read(path).map_err(|error| {
         vec![fhir_diag(
             path,
             format!("could not read FHIR package: {error}"),
         )]
     })?;
-    load_package(&bytes).map_err(|error| {
+    radix::module::hir::package::load_package(&bytes).map_err(|error| {
         vec![fhir_issue_diag(
             path,
             "fhir_package_invalid",
@@ -91,8 +92,7 @@ pub(crate) fn load_package_fhir(path: &Path) -> Result<LoadedHirPackage, Vec<Dia
 /// or proved available by this operation.
 ///
 /// The marked entry is the sole root when present; otherwise all nodes become roots in map
-/// order and `entry` is `None`. That fallback supports manually constructed input; the compiler
-/// loader requires exactly one entry. Downstream qualification, linking, and emission still apply.
+/// order and `entry` is `None`. This supports entryless library bundles.
 /// Duplicate-route diagnostic rendering may attempt source reads at the synthetic paths;
 /// missing files do not prevent it from returning the route error.
 ///
@@ -377,3 +377,7 @@ fn fhir_issue_diag(path: &Path, issue: &'static str, message: impl Into<String>)
 #[cfg(all(feature = "interpreter", test))]
 #[path = "fhir_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "fhir_bundle_test.rs"]
+mod bundle_tests;
