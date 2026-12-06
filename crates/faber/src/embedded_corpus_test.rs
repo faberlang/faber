@@ -133,6 +133,27 @@ fn embedded_corpus_projects_locale_terms_for_english_search_and_display() {
         term_hits.iter().any(|e| e.term == "bivalens"),
         "--term bool in en locale should match canonical term 'bivalens'"
     );
+
+    let fs_hits = search(
+        Some("fs lege carpe hauri"),
+        &CorpusFilter::default(),
+        Some("en"),
+    )
+    .expect("fs search");
+    let fs_entry = fs_hits
+        .iter()
+        .find(|e| e.term == "fs lege carpe hauri")
+        .expect("the fs routes example");
+    let displayed_term = en_proj.term_for(fs_entry);
+    assert!(
+        displayed_term.contains("read") && !displayed_term.contains("lege"),
+        "composite terms should project `lege` to `read`: {displayed_term}"
+    );
+    let displayed_summary = en_proj.summary_for(&fs_entry.summary);
+    assert!(
+        displayed_summary.contains("read<string>") && !displayed_summary.contains("textus"),
+        "bare summary identifiers should project: {displayed_summary}"
+    );
 }
 
 #[test]
@@ -238,4 +259,116 @@ fn package_grammar_derivation_extracts_valid_productions() {
     assert!(derived.contains(&"proba_stmt".to_owned()));
     build_corpus_frontmatter::validate_grammar_ids("product/demo", &derived, true, &known)
         .expect("derived package grammar must validate against grammar.jsonl");
+}
+
+#[test]
+fn embedded_corpus_search_accepts_multi_word_queries_in_any_order() {
+    let filter = CorpusFilter::default();
+    let forward = search(Some("string split"), &filter, Some("en")).expect("forward search");
+    let reversed = search(Some("split string"), &filter, Some("en")).expect("reversed search");
+    assert!(!forward.is_empty(), "multi-word search must return entries");
+    assert!(
+        forward
+            .iter()
+            .any(|entry| entry.id == "reference/keyword/textus/textus-transformationes.fab"),
+        "string split should reach the text transformation example"
+    );
+
+    let mut forward_ids: Vec<&str> = forward.iter().map(|entry| entry.id.as_str()).collect();
+    let mut reversed_ids: Vec<&str> = reversed.iter().map(|entry| entry.id.as_str()).collect();
+    forward_ids.sort_unstable();
+    reversed_ids.sort_unstable();
+    assert_eq!(
+        forward_ids, reversed_ids,
+        "word order must not change the matched set"
+    );
+}
+
+#[test]
+fn embedded_corpus_search_ranks_phrase_matches_first() {
+    let hits = search(
+        Some("fs lege carpe hauri"),
+        &CorpusFilter::default(),
+        Some("en"),
+    )
+    .expect("phrase search");
+    assert_eq!(
+        hits.first().map(|entry| entry.id.as_str()),
+        Some("reference/concept/fs-lege-carpe-hauri/solum-lege-generic.fab"),
+        "the entry carrying the whole phrase must rank first"
+    );
+}
+
+#[test]
+fn embedded_corpus_search_common_english_queries_return_canonical_examples() {
+    let cases = [
+        (
+            "split",
+            "reference/keyword/textus/textus-transformationes.fab",
+        ),
+        ("join", "reference/concept/extende/methodi-extende.fab"),
+        (
+            "parse int",
+            "reference/operator-group/conversion/conversion-trap.fab",
+        ),
+        (
+            "read file",
+            "reference/concept/fs-lege-carpe-hauri/solum-lege-generic.fab",
+        ),
+        (
+            "write file",
+            "reference/concept/fs-lege-carpe-hauri/solum-lege-generic.fab",
+        ),
+        (
+            "uppercase",
+            "reference/keyword/textus/textus-transformationes.fab",
+        ),
+        (
+            "length",
+            "reference/operator-group/list-t-size-lo-dot-dot-hi/ranged-length.fab",
+        ),
+        (
+            "map iteration",
+            "reference/keyword/itera/optional-binder.fab",
+        ),
+    ];
+    for (query, expected) in cases {
+        let hits = search(Some(query), &CorpusFilter::default(), Some("en"))
+            .unwrap_or_else(|err| panic!("search {query}: {err}"));
+        assert!(!hits.is_empty(), "search {query} returned no entries");
+        assert!(
+            hits.iter().any(|entry| entry.id == expected),
+            "search {query} did not include {expected}; got {:?}",
+            hits.iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn embedded_corpus_search_finds_file_writes_and_map_loops() {
+    for (query, id, source_fragment) in [
+        (
+            "write file",
+            "reference/concept/fs-lege-carpe-hauri/solum-lege-generic.fab",
+            "charta.write_file(textPath",
+        ),
+        (
+            "map iteration",
+            "reference/keyword/itera/optional-binder.fab",
+            "let map<string, string> people ← { \"a\": \"A\", \"b\": \"B\" }\n\n    for ref people {",
+        ),
+    ] {
+        let hits = search(Some(query), &CorpusFilter::default(), Some("en")).expect("search");
+        let entry = hits
+            .iter()
+            .find(|entry| entry.id == id)
+            .expect("relevant example");
+        let source = read_source(entry).expect("embedded source");
+        assert!(
+            source.contains(source_fragment),
+            "{id} must demonstrate {query}"
+        );
+    }
 }

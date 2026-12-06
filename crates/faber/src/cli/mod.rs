@@ -1173,9 +1173,9 @@ pub struct CorpusListArgs {
 /// Arguments for `faber corpus search`.
 #[derive(clap::Args, Debug)]
 pub struct CorpusSearchArgs {
-    /// Full-text search query across metadata and source
-    #[arg(value_name = "QUERY")]
-    pub query: Option<String>,
+    /// Full-text search query across metadata and source (multiple words accepted)
+    #[arg(value_name = "QUERY", num_args = 1..)]
+    pub query: Vec<String>,
 
     /// Reader locale for projected metadata (defaults to active package locale or `en`)
     #[arg(long, value_name = "LOCALE")]

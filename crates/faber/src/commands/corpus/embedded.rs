@@ -25,11 +25,8 @@ fn resolve_reader_locale(explicit: Option<&str>) -> String {
     embedded_corpus::resolve_active_locale(explicit)
 }
 
-fn display_term<'a>(
-    entry: &'a CorpusEntryMeta,
-    projection: Option<&'a LocaleProjection>,
-) -> &'a str {
-    projection.map_or(entry.term.as_str(), |proj| proj.term_for(entry))
+fn display_term(entry: &CorpusEntryMeta, projection: Option<&LocaleProjection>) -> String {
+    projection.map_or_else(|| entry.term.clone(), |proj| proj.term_for(entry))
 }
 
 fn display_summary(entry: &CorpusEntryMeta, projection: Option<&LocaleProjection>) -> String {
@@ -141,8 +138,9 @@ pub(super) fn cmd_search(args: &CorpusSearchArgs) {
     let filter = to_filter(&args.filter);
     let locale = resolve_reader_locale(args.locale.as_deref());
     let projection = LocaleProjection::load(Some(&locale));
-    let hits = embedded_corpus::search(args.query.as_deref(), &filter, Some(&locale))
-        .unwrap_or_else(|err| {
+    let query = (!args.query.is_empty()).then(|| args.query.join(" "));
+    let hits =
+        embedded_corpus::search(query.as_deref(), &filter, Some(&locale)).unwrap_or_else(|err| {
             eprintln!("error: {err}");
             exit_status::exit_software();
         });

@@ -2396,18 +2396,32 @@ fn corpus_subcommands_and_shorthand_compat_parse() {
         "faber",
         "corpus",
         "search",
-        "reduce",
+        "string",
+        "split",
         "--diagnostic",
         "E0992",
     ])
-    .expect("parse corpus search");
-    assert!(matches!(
-        search.command,
-        Some(crate::cli::Command::Corpus(crate::cli::CorpusArgs {
-            command: Some(crate::cli::CorpusCommand::Search(_)),
-            ..
-        }))
-    ));
+    .expect("parse corpus search without shell quotes");
+    let Some(crate::cli::Command::Corpus(crate::cli::CorpusArgs {
+        command: Some(crate::cli::CorpusCommand::Search(args)),
+        ..
+    })) = search.command
+    else {
+        panic!("corpus search");
+    };
+    assert_eq!(args.query, ["string", "split"]);
+    assert_eq!(args.filter.diagnostic.as_deref(), Some("E0992"));
+
+    let no_query = Cli::try_parse_from(["faber", "corpus", "search", "--json"])
+        .expect("parse corpus search without a query");
+    let Some(crate::cli::Command::Corpus(crate::cli::CorpusArgs {
+        command: Some(crate::cli::CorpusCommand::Search(args)),
+        ..
+    })) = no_query.command
+    else {
+        panic!("corpus search without a query");
+    };
+    assert!(args.query.is_empty());
 
     let show = Cli::try_parse_from(["faber", "corpus", "show", "verbum-01", "--locale", "la"])
         .expect("parse corpus show");

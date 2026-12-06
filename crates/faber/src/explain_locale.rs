@@ -201,10 +201,31 @@ fn is_word(text: &str) -> bool {
 /// split-based treatment does not implement Markdown escapes or multi-backtick delimiters. It
 /// returns text without I/O.
 pub(crate) fn rewrite_prose(text: &str, words: &BTreeMap<String, String>) -> String {
+    rewrite_prose_with_bare_words(text, words, None)
+}
+
+/// Rewrite prose and, when `bare_min_len` is `Some`, bare words at least that long.
+///
+/// Corpus summaries are authored prose over canonical identifiers, so a long bare word can be
+/// localized; short bare words remain untouched because several identities are ordinary English
+/// words. Backtick spans always use every mapped word, as in [`rewrite_prose`].
+pub(crate) fn rewrite_prose_with_bare_words(
+    text: &str,
+    words: &BTreeMap<String, String>,
+    bare_min_len: Option<usize>,
+) -> String {
+    let rewrite = |segment: &str| match bare_min_len {
+        Some(min_len) => rewrite_words(segment, words, min_len),
+        None => segment.to_owned(),
+    };
     let mut out = String::with_capacity(text.len());
     let mut segments = text.split('`');
     if let Some(first) = segments.next() {
-        out.push_str(first);
+        let rewritten = rewrite(first);
+        if rewritten != first {
+            agree_article(&mut out, &rewritten);
+        }
+        out.push_str(&rewritten);
     }
     // After the first split segment, segments alternate span, prose, span, ... An unterminated
     // final span is treated as prose, as it renders.
@@ -223,7 +244,11 @@ pub(crate) fn rewrite_prose(text: &str, words: &BTreeMap<String, String>) -> Str
             out.push('`');
             out.push_str(segment);
         } else {
-            out.push_str(segment);
+            let rewritten = rewrite(segment);
+            if rewritten != *segment {
+                agree_article(&mut out, &rewritten);
+            }
+            out.push_str(&rewritten);
         }
     }
     out

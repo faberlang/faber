@@ -7,7 +7,7 @@
 //! once per process.
 
 use crate::corpus_index::{CorpusArchive, CorpusEntryMeta};
-use crate::explain_locale::rewrite_prose;
+use crate::explain_locale::{rewrite_prose_with_bare_words, rewrite_words};
 use flate2::read::GzDecoder;
 use radix::module::locale::LocalePack;
 use std::collections::BTreeMap;
@@ -20,6 +20,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 include!(concat!(env!("OUT_DIR"), "/corpus_embedded.rs"));
 
 pub(crate) const COMPLETE_MARKER: &str = ".faber-corpus-complete";
+
+/// Bare identifier words at least this long are localized in projected prose.
+const LOCALIZED_BARE_WORD_MIN_LEN: usize = 4;
+
+/// Entries whose full query appears as a phrase rank before entries that only contain the terms.
+const QUERY_PHRASE_PENALTY: u32 = 10_000;
+
+/// Field weight for a source-text match; every metadata field ranks lower.
+const QUERY_SOURCE_WEIGHT: u8 = 5;
 
 static INDEX_CACHE: OnceLock<Result<Vec<CorpusEntryMeta>, String>> = OnceLock::new();
 static ARCHIVE_CACHE: OnceLock<Result<BTreeMap<String, Vec<u8>>, String>> = OnceLock::new();
@@ -65,9 +74,13 @@ impl LocaleProjection {
 
     /// Project a corpus entry's canonical `term` into this reader locale.
     #[must_use]
-    pub fn term_for<'a>(&'a self, entry: &'a CorpusEntryMeta) -> &'a str {
-        self.spelling_for(&entry.term, entry.kind.eq_ignore_ascii_case("type"))
-            .unwrap_or(&entry.term)
+    pub fn term_for(&self, entry: &CorpusEntryMeta) -> String {
+        if let Some(spelling) =
+            self.spelling_for(&entry.term, entry.kind.eq_ignore_ascii_case("type"))
+        {
+            return spelling.to_owned();
+        }
+        rewrite_words(&entry.term, &self.prose_words, LOCALIZED_BARE_WORD_MIN_LEN)
     }
 
     /// Project a canonical identity token (e.g., a `related` key) into this reader locale.
@@ -76,13 +89,17 @@ impl LocaleProjection {
         self.spelling_for(identity, false).unwrap_or(identity)
     }
 
-    /// Project backtick-delimited canonical identifiers in an entry's `summary`.
+    /// Project canonical identifiers in an entry's `summary`, including long bare words.
     #[must_use]
     pub fn summary_for(&self, summary: &str) -> String {
         if summary.is_empty() {
             return String::new();
         }
-        rewrite_prose(summary, &self.prose_words)
+        rewrite_prose_with_bare_words(
+            summary,
+            &self.prose_words,
+            Some(LOCALIZED_BARE_WORD_MIN_LEN),
+        )
     }
 
     fn spelling_for(&self, identity: &str, prefer_type: bool) -> Option<&str> {
@@ -202,8 +219,11 @@ pub fn read_source(entry: &CorpusEntryMeta) -> Result<&'static str, String> {
 /// Search and filter embedded corpus entries.
 ///
 /// When `query` is `None`, only the uncompressed metadata index is consulted.
-/// When `query` is `Some`, both locale-projected metadata (`term`, `related`,
-/// `summary`) and source text are searched.
+/// When `query` is `Some`, it is split on whitespace; an entry matches only when every term
+/// appears in its metadata (`term`, `related`, `summary`, and their locale projections),
+/// grammar IDs, category, ID, or source. Entries containing the whole query as a phrase rank
+/// before entries that only contain the individual terms, and all-term matches rank by where
+/// the terms occur. Word order does not change the matched set.
 ///
 /// # Errors
 /// Returns an error if the embedded corpus index cannot be decoded.
@@ -219,17 +239,145 @@ pub fn search(
         .map(str::trim)
         .filter(|q| !q.is_empty())
         .map(str::to_ascii_lowercase);
+    let plan = query_lower.as_deref().and_then(QueryPlan::new);
 
-    Ok(entries
+    let mut scored: Vec<(u32, &'static CorpusEntryMeta)> = entries
         .iter()
         .filter(|entry| matches_filter(entry, filter, include_reject, projection.as_ref()))
-        .filter(|entry| {
-            let Some(q) = query_lower.as_deref() else {
-                return true;
-            };
-            matches_query(entry, q, projection.as_ref())
+        .filter_map(|entry| match plan.as_ref() {
+            None => Some((0, entry)),
+            Some(plan) => query_score(entry, plan, projection.as_ref()).map(|score| (score, entry)),
         })
-        .collect())
+        .collect();
+    scored.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(scored.into_iter().map(|(_, entry)| entry).collect())
+}
+
+/// A lowercased query split into its whole phrase and its required terms.
+struct QueryPlan<'a> {
+    phrase: String,
+    terms: Vec<&'a str>,
+}
+
+impl<'a> QueryPlan<'a> {
+    fn new(query_lower: &'a str) -> Option<Self> {
+        let terms: Vec<&str> = query_lower.split_whitespace().collect();
+        if terms.is_empty() {
+            return None;
+        }
+        Some(Self {
+            phrase: terms.join(" "),
+            terms,
+        })
+    }
+}
+
+/// Score one entry against `plan`; `None` means at least one query term is absent.
+///
+/// Lower is better. Each term contributes its best field match, and a phrase match removes the
+/// penalty that otherwise keeps all-term-only matches behind phrase hits.
+fn query_score(
+    entry: &CorpusEntryMeta,
+    plan: &QueryPlan<'_>,
+    projection: Option<&LocaleProjection>,
+) -> Option<u32> {
+    let mut best: Vec<Option<u32>> = vec![None; plan.terms.len()];
+    let mut phrase_hit = false;
+
+    score_query_text(&mut best, &mut phrase_hit, plan, &entry.id, 1);
+    score_query_text(&mut best, &mut phrase_hit, plan, &entry.term, 0);
+    score_query_text(&mut best, &mut phrase_hit, plan, &entry.category, 3);
+    score_query_text(&mut best, &mut phrase_hit, plan, &entry.summary, 3);
+    for grammar in &entry.grammar {
+        score_query_text(&mut best, &mut phrase_hit, plan, grammar, 4);
+    }
+    for related in &entry.related {
+        score_query_text(&mut best, &mut phrase_hit, plan, related, 2);
+    }
+    if let Some(proj) = projection {
+        let term = proj.term_for(entry);
+        score_query_text(&mut best, &mut phrase_hit, plan, &term, 0);
+        let summary = proj.summary_for(&entry.summary);
+        score_query_text(&mut best, &mut phrase_hit, plan, &summary, 3);
+        for related in &entry.related {
+            score_query_text(
+                &mut best,
+                &mut phrase_hit,
+                plan,
+                proj.related_for(related),
+                2,
+            );
+        }
+    }
+
+    if best.iter().any(Option::is_none) || !phrase_hit {
+        if let Ok(source) = read_source(entry) {
+            let source_lower = source.to_ascii_lowercase();
+            if !phrase_hit && source_lower.contains(&plan.phrase) {
+                phrase_hit = true;
+            }
+            for (index, term) in plan.terms.iter().enumerate() {
+                if best[index].is_some() {
+                    continue;
+                }
+                if let Some(quality) = query_term_quality(&source_lower, term) {
+                    best[index] = Some(u32::from(QUERY_SOURCE_WEIGHT) * 10 + u32::from(quality));
+                }
+            }
+        }
+    }
+
+    let mut term_score = 0u32;
+    for score in best {
+        term_score += score?;
+    }
+    Some(if phrase_hit {
+        term_score
+    } else {
+        term_score + QUERY_PHRASE_PENALTY
+    })
+}
+
+fn score_query_text(
+    best: &mut [Option<u32>],
+    phrase_hit: &mut bool,
+    plan: &QueryPlan<'_>,
+    text: &str,
+    weight: u8,
+) {
+    if text.is_empty() {
+        return;
+    }
+    let lower = text.to_ascii_lowercase();
+    if !*phrase_hit && lower.contains(&plan.phrase) {
+        *phrase_hit = true;
+    }
+    for (index, term) in plan.terms.iter().enumerate() {
+        let Some(quality) = query_term_quality(&lower, term) else {
+            continue;
+        };
+        let score = u32::from(weight) * 10 + u32::from(quality);
+        if best[index].is_none_or(|current| score < current) {
+            best[index] = Some(score);
+        }
+    }
+}
+
+/// Classify a term hit: whole text, a whole word or prefix, then an embedded substring.
+fn query_term_quality(haystack: &str, term: &str) -> Option<u8> {
+    if !haystack.contains(term) {
+        return None;
+    }
+    if haystack == term || haystack.starts_with(term) {
+        return Some(0);
+    }
+    if haystack
+        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+        .any(|word| word == term)
+    {
+        return Some(1);
+    }
+    Some(2)
 }
 
 fn matches_filter(
@@ -292,58 +440,6 @@ fn matches_filter(
         return false;
     }
     true
-}
-
-fn matches_query(
-    entry: &CorpusEntryMeta,
-    query_lower: &str,
-    projection: Option<&LocaleProjection>,
-) -> bool {
-    if entry.id.to_ascii_lowercase().contains(query_lower)
-        || entry.term.to_ascii_lowercase().contains(query_lower)
-        || entry.category.to_ascii_lowercase().contains(query_lower)
-        || entry.summary.to_ascii_lowercase().contains(query_lower)
-        || entry
-            .grammar
-            .iter()
-            .any(|g| g.to_ascii_lowercase().contains(query_lower))
-        || entry
-            .related
-            .iter()
-            .any(|r| r.to_ascii_lowercase().contains(query_lower))
-    {
-        return true;
-    }
-    if let Some(proj) = projection {
-        if proj
-            .term_for(entry)
-            .to_ascii_lowercase()
-            .contains(query_lower)
-        {
-            return true;
-        }
-        if entry.related.iter().any(|r| {
-            proj.related_for(r)
-                .to_ascii_lowercase()
-                .contains(query_lower)
-        }) {
-            return true;
-        }
-        if !entry.summary.is_empty()
-            && proj
-                .summary_for(&entry.summary)
-                .to_ascii_lowercase()
-                .contains(query_lower)
-        {
-            return true;
-        }
-    }
-    if let Ok(source) = read_source(entry)
-        && source.to_ascii_lowercase().contains(query_lower)
-    {
-        return true;
-    }
-    false
 }
 
 /// Resolve an embedded corpus entry by full ID, stem, unique path suffix, or term.
