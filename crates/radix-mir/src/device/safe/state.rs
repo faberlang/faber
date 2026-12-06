@@ -129,8 +129,8 @@ pub(super) enum ExecutionForm<U, L> {
     /// Structurizable sequential single-lane body: permits `i64`/`u64`/`d64`, scalar conversions,
     /// and scalar extremum/ldexp, without lane-only struct admissions.
     SingleLane,
-    /// Structurizable Lane body or structurizable reduction/scan helper: permits all lane scalar,
-    /// local struct/record, and lane-parameter admissions.
+    /// Structurizable lane body, reduction/scan helper, or pointwise class copy: permits
+    /// lane scalar, local struct/record, and lane-parameter admissions.
     LaneForm(LaneParamTable<U, L>),
 }
 
@@ -382,6 +382,8 @@ pub(super) struct DeviceFunctionScope<U, L, A> {
     pub(super) execution_form: ExecutionForm<U, L>,
     pub(super) narrow_slots: NarrowSlots,
     pub(super) exemptions: SlotExemptions<A>,
+    /// The sole full-buffer store admitted in a pointwise class-copy body.
+    pub(super) pointwise_class_copy: Option<(MirLocalId, radix_lexer::Symbol)>,
 }
 
 /// Lifecycle state of the classifier across a program walk.

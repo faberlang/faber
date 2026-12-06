@@ -76,7 +76,7 @@
 //! of a device tensor is `nihil`, so there is no element to replace), and any statement it has no
 //! reading of.
 
-use super::body::{convert, convert_with, policy_of, record_tensor};
+use super::body::{RecordFieldKind, RecordParam, convert, convert_with, policy_of, record_tensor};
 use super::types::{
     Carrier, Cell, carrier, cell, impossible, internal, modular_width, native_fma_carrier,
     non_native_width, not_yet, resolve, tensor_element, vector_shape,
@@ -95,12 +95,14 @@ use radix_kir::{
     Determinism, Expr, Feature, Kernel, KernelTier, Launch, Place, Program, ScalarType,
     ScratchInit, Size, SpanReason, StageSpan, Stmt, Target, VarId,
 };
+use radix_lexer::Symbol;
 use radix_mir::{
     MirBinOp, MirCollectionOp, MirConstant, MirConversion, MirConversionFlavor, MirIntrinsic,
     MirKernelResourceAccess, MirKernelResourceKind, MirLiftOp, MirLocalId, MirOperand, MirPlace,
     MirPlaceBase, MirProjection, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp,
     MirValue, MirValueId, MirValueKind,
     abi::RUNTIME_SHAPED_ELEMENT_COUNT,
+    device_copy_into::{pointwise_class_copy, projected_copy_operands},
     kernel_shift_view::{ShiftViewEdge, WholeTensorShiftView},
 };
 use radix_types::{IndexExpr, MirBinaryMathFunction, MirMathFunction, Type};
@@ -665,6 +667,8 @@ fn literal_element(place: &MirPlace) -> Result<Option<u64>, LowerError> {
 struct Projection {
     params: Vec<Param>,
     infos: BTreeMap<MirLocalId, ParamInfo>,
+    fields: HashMap<(MirLocalId, Symbol), ParamInfo>,
+    uniforms: BTreeMap<MirLocalId, RecordParam>,
     outs: Vec<Out>,
 }
 
@@ -738,6 +742,7 @@ impl<E> ElementwiseGroup<E> {
 #[derive(Clone)]
 struct Lowering<'a> {
     kernel: &'a LaneKernel<'a>,
+    class_copy: Option<(MirLocalId, Symbol)>,
     /// Whether the target is the CPU: a workgroup is one lane, so a reduction's folds are
     /// serial (in the same defined order) and its partials are lanes of their own.
     cpu: bool,
@@ -1047,6 +1052,9 @@ impl<'a> Lowering<'a> {
     ) -> Result<Self, LowerError> {
         let mut this = Self {
             kernel,
+            class_copy: matches!(plan, CollectionKernelPlan::Elementwise)
+                .then(|| pointwise_class_copy(kernel.function))
+                .flatten(),
             cpu: target.kind == radix_kir::TargetKind::Cranelift,
             float64: target.supports(Feature::Float64),
             tiled_transpose: target.supports(Feature::WorkgroupBarrier)
@@ -1063,6 +1071,8 @@ impl<'a> Lowering<'a> {
             projection: Projection {
                 params: Vec::new(),
                 infos: BTreeMap::new(),
+                fields: HashMap::new(),
+                uniforms: BTreeMap::new(),
                 outs: Vec::new(),
             },
             state: TensorState::new(expr::lit_u32(0)),
@@ -1137,6 +1147,8 @@ impl<'a> Lowering<'a> {
         let mut params = Vec::new();
         let mut outs = Vec::new();
         let mut infos: BTreeMap<MirLocalId, ParamInfo> = BTreeMap::new();
+        let mut fields = HashMap::new();
+        let mut uniforms = BTreeMap::new();
         // An axis reduction's result carries the reduced projection.
         let reduces = matches!(plan, CollectionKernelPlan::AxisReduction(_));
         // WHY: Run-time transposes and whole-tensor tree reductions derive their
@@ -1157,6 +1169,15 @@ impl<'a> Lowering<'a> {
                 | MirKernelResourceKind::FaultRecord { .. }
                 | MirKernelResourceKind::TensorAxisExtent { .. } => continue,
                 MirKernelResourceKind::StorageBuffer => {}
+                MirKernelResourceKind::StructParam { .. } if self.class_copy.is_some() => {
+                    let local = resource
+                        .source_local
+                        .ok_or_else(|| internal("a uniform with no parameter"))?;
+                    let (param, record) = super::record_param(kernel.context, resource)?;
+                    params.push(param);
+                    uniforms.insert(local, record);
+                    continue;
+                }
                 other => {
                     return Err(not_yet(format!("the resource kind {}", other.spelling())));
                 }
@@ -1166,14 +1187,18 @@ impl<'a> Lowering<'a> {
             }
             let name = param_name(resource.binding);
             let written = resource.access != MirKernelResourceAccess::Read;
-            let param_ty = resource.source_local.and_then(|local| {
-                kernel
-                    .function
-                    .params
-                    .iter()
-                    .find(|param| param.local == local)
-                    .map(|param| param.ty)
-            });
+            let field = resource.source_field();
+            let param_ty = radix_mir::class_param::resource_tensor_type(
+                resource.source_local,
+                field,
+                kernel.function,
+                kernel.context,
+            );
+            if field.is_some() && (self.class_copy.is_none() || param_ty.is_none()) {
+                return Err(not_yet(
+                    "a class tensor field outside a pointwise class copy",
+                ));
+            }
             if resource.element_count == RUNTIME_SHAPED_ELEMENT_COUNT
                 && let Some(local) = resource.source_local
                 && let Ok(rank) =
@@ -1196,12 +1221,17 @@ impl<'a> Lowering<'a> {
                         name: name.clone(),
                         cell: *cell,
                         count: *count,
-                        local: Some(local),
+                        // A field store uses its own binding, not the slot of its parent class.
+                        local: field.is_none().then_some(local),
                         parameter: true,
                         shape: shape.clone(),
                     });
                 }
-                infos.insert(local, info);
+                if let Some(field) = field {
+                    fields.insert((local, field), info);
+                } else {
+                    infos.insert(local, info);
+                }
             } else if written {
                 if resource.element_count == RUNTIME_SHAPED_ELEMENT_COUNT
                     && !runtime_non_param_result
@@ -1250,6 +1280,8 @@ impl<'a> Lowering<'a> {
             params,
             outs,
             infos,
+            fields,
+            uniforms,
         })
     }
 
@@ -1594,6 +1626,13 @@ impl<'a> Lowering<'a> {
                     self.write(place, item)?;
                 }
                 MirStatementKind::RuntimeCall { destination, call } => {
+                    if destination.is_none()
+                        && let Some((key, source)) = projected_copy_operands(call)
+                        && Some(key) == self.class_copy
+                    {
+                        self.store_class_copy(key, source)?;
+                        continue;
+                    }
                     let Some(place) = destination else {
                         return Err(internal("a tensor operation with no destination"));
                     };
@@ -1670,6 +1709,17 @@ impl<'a> Lowering<'a> {
         }
         let mut live = vec![false; block.statements.len()];
         for (index, statement) in block.statements.iter().enumerate().rev() {
+            if let MirStatementKind::RuntimeCall {
+                destination: None,
+                call,
+            } = &statement.kind
+                && let Some((key, source)) = projected_copy_operands(call)
+                && Some(key) == self.class_copy
+            {
+                live[index] = true;
+                read_live_operand(source, &mut live_projection);
+                continue;
+            }
             let (destination, own_value) = match &statement.kind {
                 MirStatementKind::Assign { place, value } => (Some(place), Some(value.id)),
                 MirStatementKind::RuntimeCall { destination, .. } => (destination.as_ref(), None),
@@ -1781,6 +1831,36 @@ impl<'a> Lowering<'a> {
                 self.state.stmts.push(store);
             }
         }
+        Ok(())
+    }
+
+    /// Store the computed cell into the already-bound field buffer. Do not set the
+    /// parent local or pass the source as a replacement result buffer.
+    fn store_class_copy(
+        &mut self,
+        key: (MirLocalId, Symbol),
+        source: &MirOperand,
+    ) -> Result<(), LowerError> {
+        let Some(ParamInfo::Tensor { name, cell, .. }) = self.projection.fields.get(&key).cloned()
+        else {
+            return Err(internal("a class copy with no tensor field binding"));
+        };
+        if !self.projection.outs.iter().any(|out| out.name == name) {
+            return Err(internal("a class copy with no writable binding"));
+        }
+        let Item::One(value) = self.item(source, Some(cell.carrier))? else {
+            return Err(not_yet("a class copy of a non-scalar tensor cell"));
+        };
+        self.state.stmts.push(Stmt::Store {
+            target: Place::Buffer {
+                param: name.clone(),
+                index: Box::new(self.state.lane.clone()),
+            },
+            value: self.fit(value, cell)?,
+            width: AccessWidth::W1,
+            policy: cell.policy,
+        });
+        self.explicit.insert(name);
         Ok(())
     }
 
@@ -1951,13 +2031,34 @@ impl<'a> Lowering<'a> {
         local: MirLocalId,
         projections: &[MirProjection],
     ) -> Result<Item, LowerError> {
-        let info = self
-            .projection
-            .infos
-            .get(&local)
-            .cloned()
-            .ok_or_else(|| internal("a local read before it is written"))?;
-        match (info, projections) {
+        let (info, projections) = if self.class_copy.is_some()
+            && let [MirProjection::Field(field)] = projections
+        {
+            if let Some(info) = self.projection.fields.get(&(local, *field)) {
+                (info, &[][..])
+            } else if let Some(record) = self.projection.uniforms.get(&local)
+                && let Some(leaf) = record.fields.iter().find(|leaf| leaf.path == [*field])
+                && let RecordFieldKind::Scalar { carrier, scalar } = leaf.kind
+            {
+                return Ok(Item::One(V {
+                    expr: widen(expr::field_of(&record.name, &leaf.field), scalar, carrier),
+                    carrier,
+                }));
+            } else {
+                return Err(not_yet(
+                    "a class-field read without a scalar or tensor binding",
+                ));
+            }
+        } else {
+            (
+                self.projection
+                    .infos
+                    .get(&local)
+                    .ok_or_else(|| internal("a local read before it is written"))?,
+                projections,
+            )
+        };
+        match (info.clone(), projections) {
             (
                 ParamInfo::Scalar {
                     name,

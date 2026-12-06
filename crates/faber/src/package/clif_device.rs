@@ -2930,6 +2930,10 @@ mod log_test;
 mod tests;
 
 #[cfg(all(test, feature = "test-device"))]
+#[path = "clif_device_e0478_test.rs"]
+mod e0478_test;
+
+#[cfg(all(test, feature = "test-device"))]
 #[path = "clif_device_softmax_jit_test.rs"]
 mod softmax_jit_test;
 
