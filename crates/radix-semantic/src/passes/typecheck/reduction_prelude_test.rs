@@ -1077,6 +1077,23 @@ fn carried_dispatch_runs_the_shared_lockstep_length_proof() {
             },
         )
     };
+    let mut guarded = reduction(
+        200,
+        lockstep(
+            210,
+            vec![unknown_range(220, BINDER), unknown_range(230, OTHER)],
+        ),
+    );
+    checker.check_expr(&mut guarded);
+    assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+
+    // Targets without a carried-range guard still require a static proof.
+    let mut types = TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirFortran);
+    let number = checker.number_type();
+    checker.push_scope();
+    checker.insert_binding_with_scalar(BINDER, number, false, false);
+    checker.insert_binding_with_scalar(OTHER, number, false, false);
     let mut unproven = reduction(
         200,
         lockstep(
@@ -1088,7 +1105,7 @@ fn carried_dispatch_runs_the_shared_lockstep_length_proof() {
     assert!(
         has_id(
             &checker,
-            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven
         ),
         "{:?}",
         checker.errors

@@ -674,15 +674,15 @@ fn lockstep_tensor_shared_coordinate_is_in_scope() {
 }
 
 #[test]
-fn carried_lockstep_length_refusals() {
-    for (source, id) in [
+fn carried_lockstep_length_checks() {
+    for (source, expected) in [
         (
             r#"fn fold() → int {
     return reduce from [1, 2] with [10, 20, 30] carry 0 as acc let x with y {
         return acc + x * y
     }
 }"#,
-            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch,
+            Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch),
         ),
         (
             r#"fn fold(int n, int m) → int {
@@ -690,7 +690,7 @@ fn carried_lockstep_length_refusals() {
         return acc + x + y
     }
 }"#,
-            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
+            None,
         ),
         (
             r#"fn fold(int n, int m) → int {
@@ -698,16 +698,35 @@ fn carried_lockstep_length_refusals() {
         return acc + i + x + y
     }
 }"#,
-            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
+            None,
         ),
     ] {
         let diagnostics = analyze_en_kernel(source);
-        assert!(
-            diagnostics
-                .iter()
-                .any(|error| error.diagnostic_id == Some(id)),
-            "expected {id:?}: {diagnostics:?}"
-        );
+        if let Some(id) = expected {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|error| error.diagnostic_id == Some(id)),
+                "expected {id:?}: {diagnostics:?}"
+            );
+        } else {
+            assert!(
+                diagnostics.iter().all(|error| !error.is_error()),
+                "{diagnostics:?}"
+            );
+            let mut config = crate::PassConfig::for_target(radix_target::Target::HirFortran);
+            config.locale_pack = Some(
+                crate::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+                    .unwrap(),
+            );
+            let unguarded = crate::test_support::analyze_source_with_config(source, config);
+            assert!(
+                unguarded.diagnostics.iter().any(|error| error.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven)),
+                "{:?}",
+                unguarded.diagnostics
+            );
+        }
     }
 }
 
