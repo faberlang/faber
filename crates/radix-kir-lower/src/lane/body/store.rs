@@ -359,6 +359,7 @@ impl Body<'_> {
             value: stored,
             width: AccessWidth::W1,
             policy: private.cell.policy,
+            align: radix_kir::AlignFact::Element,
         });
         Ok(())
     }
@@ -451,6 +452,7 @@ impl Body<'_> {
             value: stored,
             width: AccessWidth::W1,
             policy: buffer.cell.policy,
+            align: radix_kir::AlignFact::Element,
         });
         Ok(())
     }
@@ -498,6 +500,7 @@ impl Body<'_> {
             value: convert(value.expr, cell.scalar),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         });
         Ok(())
     }

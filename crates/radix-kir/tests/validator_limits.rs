@@ -763,6 +763,7 @@ fn constant_private_array_rules_are_enforced() {
         value: Expr::f32(1.0),
         width: radix_kir::types::AccessWidth::W1,
         policy: StorePolicy::Plain,
+        align: radix_kir::AlignFact::Element,
     });
     assert!(type_error(
         &errors_of(&bad_store, &t),

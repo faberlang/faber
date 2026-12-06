@@ -1397,6 +1397,7 @@ impl<'a> Types<'a> {
                 value,
                 width,
                 policy,
+                align: _,
             } => {
                 self.store(target, value, *width, *policy);
             }

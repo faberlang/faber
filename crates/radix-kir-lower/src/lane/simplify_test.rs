@@ -92,6 +92,7 @@ fn store(buffer: &str, index: Expr, value: Expr) -> Stmt {
         value,
         width: AccessWidth::W1,
         policy: StorePolicy::Plain,
+        align: radix_kir::AlignFact::Element,
     }
 }
 
@@ -738,6 +739,7 @@ fn u8_store(value: i128) -> (Block, Vec<Param>, Launch) {
         }),
         width: AccessWidth::W1,
         policy: StorePolicy::Trapping,
+        align: radix_kir::AlignFact::Element,
     }];
     let params = vec![Param::buffer(
         "b2",
@@ -897,6 +899,7 @@ fn ranged_trapping_store_and_convert_relax_only_when_proven_within_bounds() {
             value: int(5),
             width: AccessWidth::W1,
             policy: ranged,
+            align: radix_kir::AlignFact::Element,
         },
         Stmt::Store {
             target: Place::Buffer {
@@ -906,6 +909,7 @@ fn ranged_trapping_store_and_convert_relax_only_when_proven_within_bounds() {
             value: int(10),
             width: AccessWidth::W1,
             policy: ranged,
+            align: radix_kir::AlignFact::Element,
         },
         Stmt::Store {
             target: Place::Buffer {
@@ -920,6 +924,7 @@ fn ranged_trapping_store_and_convert_relax_only_when_proven_within_bounds() {
             },
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         },
         Stmt::Store {
             target: Place::Buffer {
@@ -934,6 +939,7 @@ fn ranged_trapping_store_and_convert_relax_only_when_proven_within_bounds() {
             },
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         },
     ];
     let launch = Launch::linear(Size::lit(LANE_WORKGROUP), Size::lit(1));

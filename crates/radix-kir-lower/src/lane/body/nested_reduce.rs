@@ -389,6 +389,7 @@ impl Body<'_> {
             value: lowered.value,
             width: AccessWidth::W1,
             policy: radix_kir::ir::StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         };
         let store = if cpu {
             store

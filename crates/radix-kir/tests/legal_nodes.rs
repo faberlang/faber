@@ -163,8 +163,8 @@ stage\x200
     param buffer out: u32 write align=element
     param buffer flag: bool write align=element
     body
-      store global:out[0u32] = word.add<u32>(1u32, 2u32) width=1 policy=plain
-      store global:flag[0u32] = overflows.mul<i64>(2i64, 3i64) width=1 policy=plain
+      store global:out[0u32] = word.add<u32>(1u32, 2u32) width=1 policy=plain align=element
+      store global:flag[0u32] = overflows.mul<i64>(2i64, 3i64) width=1 policy=plain align=element
 ";
     assert_eq!(dump, expected);
 }

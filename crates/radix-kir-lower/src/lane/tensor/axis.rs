@@ -431,6 +431,7 @@ impl Lowering<'_> {
             value: v.expr,
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         });
         Ok((body, v.carrier))
     }
@@ -463,6 +464,7 @@ impl Lowering<'_> {
                 value: expr::lit_f32(0.0),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
             });
             for offset in (0..extent).step_by(128) {
                 let row = add(partial.clone(), expr::lit_u32(offset));
@@ -488,6 +490,7 @@ impl Lowering<'_> {
                         ),
                         width: AccessWidth::W1,
                         policy: StorePolicy::Plain,
+                        align: radix_kir::AlignFact::Element,
                     }],
                     else_block: Vec::new(),
                 });
@@ -509,6 +512,7 @@ impl Lowering<'_> {
                         ),
                         width: AccessWidth::W1,
                         policy: StorePolicy::Plain,
+                        align: radix_kir::AlignFact::Element,
                     }],
                     else_block: Vec::new(),
                 });
@@ -521,6 +525,7 @@ impl Lowering<'_> {
             value: total.clone(),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         }];
         if let Some(position) = stored {
             let (name, cell) = (
@@ -539,6 +544,7 @@ impl Lowering<'_> {
                 value,
                 width: AccessWidth::W1,
                 policy: cell.policy,
+                align: radix_kir::AlignFact::Element,
             });
         }
         self.state.stmts.push(Stmt::If {
@@ -621,6 +627,7 @@ impl Lowering<'_> {
             value: total.clone(),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         }];
         if let Some(position) = stored {
             let (name, out_cell) = (
@@ -642,6 +649,7 @@ impl Lowering<'_> {
                 value,
                 width: AccessWidth::W1,
                 policy: out_cell.policy,
+                align: radix_kir::AlignFact::Element,
             });
         }
         self.state.stmts.push(Stmt::If {

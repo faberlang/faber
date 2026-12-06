@@ -112,7 +112,7 @@ stage\x200
       var v0: f32
       v0 = 0.5f32
       if (thread_id.x < 4u32) {
-        store global:out[thread_id.x] = v0 width=1 policy=plain
+        store global:out[thread_id.x] = v0 width=1 policy=plain align=element
       }
       else {
         return

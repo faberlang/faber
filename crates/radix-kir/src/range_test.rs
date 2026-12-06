@@ -302,6 +302,7 @@ fn an_extent_seeded_guarded_counter_is_not_a_single_extent_alias() {
                         value: i64_lit(0),
                         width: AccessWidth::W1,
                         policy: StorePolicy::Plain,
+                        align: AlignFact::Element,
                     },
                     Stmt::Assign {
                         var: VarId(0),
@@ -344,6 +345,7 @@ fn a_guarded_counter_keeps_local_aliases_across_a_store() {
             value: i64_lit(0),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: AlignFact::Element,
         },
     );
     let mut facts = Facts::analyze(&block, &params(), None);
@@ -1005,6 +1007,7 @@ fn inner_counted_loop_preserves_invariant_locals_params_coordinates_and_guards()
             value: var(12),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: AlignFact::Element,
         }],
     });
     block.extend(counted(i64_lit(8), i64_lit(1)));

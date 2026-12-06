@@ -177,12 +177,14 @@ fn memory_width_index_and_access_modes_are_checked() {
         value: wide(),
         width: AccessWidth::W4,
         policy: StorePolicy::Plain,
+        align: radix_kir::AlignFact::Element,
     }]));
     rejects_type(vec![Stmt::Store {
         target: buf("out", lit(0)),
         value: Expr::f32(1.0),
         width: AccessWidth::W4,
         policy: StorePolicy::Plain,
+        align: radix_kir::AlignFact::Element,
     }]);
     rejects_type(vec![bind(load_f32("in", Expr::f32(0.0)))]);
     rejects_type(vec![store_f32("in", lit(0), Expr::f32(1.0))]);
@@ -345,6 +347,7 @@ fn stripe_widths_prevent_vector_and_cross_statement_races() {
         value: vector.clone(),
         width: AccessWidth::W4,
         policy: StorePolicy::Plain,
+        align: radix_kir::AlignFact::Element,
     };
     accepts(&lane(vec![store(expr::mul(global(), lit(4)))], 4));
     assert!(owns(&lane(vec![store(global())], 4)));
@@ -383,6 +386,7 @@ fn private_and_shared_spaces_have_distinct_ownership_laws() {
             value: Expr::f32(1.0),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         }],
         4,
     );
@@ -406,6 +410,7 @@ fn private_and_shared_spaces_have_distinct_ownership_laws() {
         value: Expr::f32(1.0),
         width: AccessWidth::W1,
         policy: StorePolicy::Plain,
+        align: radix_kir::AlignFact::Element,
     }];
     accepts(&p);
     if let Stmt::Store { target, .. } = &mut kernel_mut(&mut p.stages[0]).body[0] {

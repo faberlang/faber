@@ -159,6 +159,25 @@ pub fn decode_programs(text: &str) -> Result<Vec<(Program, Target)>, ProgramCode
     })
 }
 
+// Schema 1 predates store alignment. Normalize only that missing field before
+// the strict round-trip check, which must still reject other missing fields.
+fn default_legacy_store_alignment(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Object(store)) = map.get_mut("Store") {
+                store
+                    .entry("align")
+                    .or_insert(Value::String("Element".into()));
+            }
+            for child in map.values_mut() {
+                default_legacy_store_alignment(child);
+            }
+        }
+        Value::Array(values) => values.iter_mut().for_each(default_legacy_store_alignment),
+        _ => {}
+    }
+}
+
 fn decode_program_inner(text: &str) -> Result<(Program, Target), ProgramCodecError> {
     let mut parser = Parser {
         text,
@@ -169,12 +188,13 @@ fn decode_program_inner(text: &str) -> Result<(Program, Target), ProgramCodecErr
     if parser.token()? != "kir" {
         return Err(parser.err());
     }
-    let value = parser.value()?;
+    let mut value = parser.value()?;
     parser.byte(b')')?;
     parser.ws();
     if parser.pos != text.len() {
         return Err(ProgramCodecError("trailing input".into()));
     }
+    default_legacy_store_alignment(&mut value);
     let wire: Wire =
         serde_json::from_value(value.clone()).map_err(|e| ProgramCodecError(e.to_string()))?;
     if serde_json::to_value(&wire).map_err(|e| ProgramCodecError(e.to_string()))? != value {

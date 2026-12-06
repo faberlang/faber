@@ -686,6 +686,7 @@ mod tests {
             value: lit(1),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: AlignFact::Element,
         }
     }
 

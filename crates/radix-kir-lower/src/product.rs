@@ -598,6 +598,26 @@ pub(crate) fn group_align(elem: ScalarType) -> AlignFact {
     }
 }
 
+/// The alignment fact of one whole-group store into the shared arena.
+///
+/// The arena holds `f32`, and every offset the wide staging writes is a
+/// multiple of four elements: `c` steps by four, `a_pitch` is `k + TILE_PAD`
+/// and `b_pitch` is `n + TILE_PAD`, so each pitch is a multiple of four when
+/// its `k` or `n` is, which also makes the ping-pong buffer offsets
+/// (`a_len`, `2 * a_len`, `b_len`) whole groups. The base is the shared array
+/// declaration, which the printers that act on a store's alignment fact
+/// declare aligned to the widest vector access; the printers that do not act
+/// on it write packed vectors that need element alignment only. A geometry
+/// that proves only some of that states element alignment.
+fn arena_store_align(geometry: &TileGeometry) -> AlignFact {
+    let groups = geometry.a_pitch() % 4 == 0 && geometry.b_pitch() % 4 == 0;
+    if groups {
+        AlignFact::Bytes(16)
+    } else {
+        AlignFact::Element
+    }
+}
+
 fn check(spec: &ProductSpec) -> Result<(), LowerError> {
     let shape = |reason| LowerError::Shape {
         reason,
@@ -1356,6 +1376,9 @@ struct Tile {
     /// groups: 16 bytes of `f32`, 8 of `bf16`.
     left_align: AlignFact,
     right_align: AlignFact,
+    /// The alignment fact of one whole-group store into the arena
+    /// ([`arena_store_align`]).
+    arena_align: AlignFact,
     layout: RightLayout,
     geometry: TileGeometry,
     lanes: u32,
@@ -1524,11 +1547,12 @@ impl Tile {
                     AccessWidth::W4,
                     self.left_align,
                 ));
-                kernel.store_with(
+                kernel.store_aligned(
                     self.arena_at(a_off, slot),
                     vector,
                     AccessWidth::W4,
                     StorePolicy::Plain,
+                    self.arena_align,
                 );
                 continue;
             }
@@ -1548,11 +1572,12 @@ impl Tile {
                         AccessWidth::W4,
                         self.left_align,
                     ));
-                    kb.store_with(
+                    kb.store_aligned(
                         self.arena_at(a_off, slot.clone()),
                         vector,
                         AccessWidth::W4,
                         StorePolicy::Plain,
+                        self.arena_align,
                     );
                 },
                 |kb| {
@@ -1612,11 +1637,12 @@ impl Tile {
                 }
             } else {
                 // The group's four slots are contiguous: one whole-group write.
-                kernel.store_with(
+                kernel.store_aligned(
                     self.arena_at(b_off, index(slot)),
                     vector,
                     AccessWidth::W4,
                     StorePolicy::Plain,
+                    self.arena_align,
                 );
             }
         }
@@ -1749,6 +1775,7 @@ fn build_tile_of(
         output_elem: spec.output.1,
         left_align: group_align(spec.left.1),
         right_align: group_align(spec.right.1),
+        arena_align: arena_store_align(&geometry),
         layout: spec.layout,
         geometry,
         lanes,

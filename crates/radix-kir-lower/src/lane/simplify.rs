@@ -193,11 +193,13 @@ fn rewrite_block(block: Block, subst: &mut Subst) -> Block {
                 value,
                 width,
                 policy,
+                align,
             } => out.push(Stmt::Store {
                 target,
                 value: rewrite_expr(value, subst),
                 width,
                 policy,
+                align,
             }),
             Stmt::If {
                 cond,
@@ -1274,6 +1276,7 @@ fn narrow_stmt(
             value,
             width,
             policy,
+            align,
         } => {
             let cell = match &target {
                 Place::Buffer { param, .. } => buffer_scalar(params, param),
@@ -1298,6 +1301,7 @@ fn narrow_stmt(
                 value,
                 width,
                 policy,
+                align,
             }
         }
         Stmt::If {

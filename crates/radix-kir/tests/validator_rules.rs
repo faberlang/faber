@@ -307,6 +307,7 @@ fn shared_flag_does_not_make_a_workgroup_fold_branch_uniform() {
                 value: lit(1),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
             }],
             else_block: vec![],
         },
@@ -422,6 +423,7 @@ fn trapping_store(value: Expr) -> Stmt {
         value,
         width: AccessWidth::W1,
         policy: StorePolicy::Trapping,
+        align: radix_kir::AlignFact::Element,
     }
 }
 
@@ -1895,6 +1897,7 @@ fn store_policies_are_data_not_validation_errors() {
         ),
         width: AccessWidth::W4,
         policy: StorePolicy::Saturating,
+        align: radix_kir::AlignFact::Element,
     };
     ok(&program(&t, io_params(), vec![store]), &t);
 }

@@ -184,6 +184,7 @@ fn wide_test_program(
             value,
             width: AccessWidth::W1,
             policy,
+            align: radix_kir::AlignFact::Element,
         }],
     )
 }
@@ -239,6 +240,7 @@ fn checked_index_program(
             value: i64_value(0),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         });
     }
     body.extend([
@@ -260,6 +262,7 @@ fn checked_index_program(
             ),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         },
     ]);
     program(
@@ -413,6 +416,7 @@ fn checked_index_arithmetic_uses_its_immediate_bounds_fault_as_the_overflow_guar
             value: i64_value(0),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         }],
     );
     assert!(needs_wide(&unchecked), "an unchecked index remains refused");
@@ -558,6 +562,7 @@ fn rank3_lane_offset_wraps_every_admitted_site() {
         value: Expr::u32(0),
         width: AccessWidth::W1,
         policy: radix_kir::ir::StorePolicy::Plain,
+        align: radix_kir::AlignFact::Element,
     };
     let body = vec![Stmt::For {
         var: v(1),
@@ -687,6 +692,7 @@ fn checked_index_rejects_an_overflow_that_can_become_a_negative_multiplicand() {
             ),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         },
     ];
 
@@ -830,6 +836,7 @@ fn an_aliased_lane_quotient_times_its_stride_needs_no_wide_carrier() {
                 value: i64_value(0),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
             },
         ],
         radix_kir::Launch::linear(
@@ -867,6 +874,7 @@ fn carrier_admission_accounts_for_let_assignments_and_launch_ranges() {
                 value: var(0),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Trapping,
+                align: radix_kir::AlignFact::Element,
             },
         ],
     );
@@ -901,6 +909,7 @@ fn carrier_admission_accounts_for_let_assignments_and_launch_ranges() {
             value: masked,
             width: AccessWidth::W1,
             policy: StorePolicy::Trapping,
+            align: radix_kir::AlignFact::Element,
         }],
     );
     assert!(!needs_wide(&mask_program));
@@ -921,6 +930,7 @@ fn carrier_admission_accounts_for_let_assignments_and_launch_ranges() {
             value: lane_plus_one,
             width: AccessWidth::W1,
             policy: StorePolicy::Trapping,
+            align: radix_kir::AlignFact::Element,
         }],
     );
     assert!(!needs_wide(&lane));
@@ -940,6 +950,7 @@ fn carrier_admission_accounts_for_let_assignments_and_launch_ranges() {
             value: i64_value(0),
             width: AccessWidth::W1,
             policy: StorePolicy::Trapping,
+            align: radix_kir::AlignFact::Element,
         }],
     );
     assert!(needs_wide(&signed_index_program));
@@ -1000,6 +1011,7 @@ fn u32_products_can_land_in_i64_but_not_u64_without_a_wide_carrier() {
             value: product,
             width: AccessWidth::W1,
             policy: StorePolicy::Trapping,
+            align: radix_kir::AlignFact::Element,
         }],
     );
     assert!(!needs_wide(&i64_product));
@@ -1027,6 +1039,7 @@ fn u32_products_can_land_in_i64_but_not_u64_without_a_wide_carrier() {
             value: i64_value(0),
             width: AccessWidth::W1,
             policy: StorePolicy::Trapping,
+            align: radix_kir::AlignFact::Element,
         }],
     );
     // The printer's checked index-address path handles a direct u32 product.
@@ -1056,6 +1069,7 @@ fn u32_products_can_land_in_i64_but_not_u64_without_a_wide_carrier() {
             value: product,
             width: AccessWidth::W1,
             policy: StorePolicy::Trapping,
+            align: radix_kir::AlignFact::Element,
         }],
     );
     assert!(needs_wide(&program));
@@ -1103,6 +1117,7 @@ fn let_bound_trapping_conversion_preserves_u32_product_landing() {
                     value: var(1),
                     width: AccessWidth::W1,
                     policy: StorePolicy::Trapping,
+                    align: radix_kir::AlignFact::Element,
                 },
             ],
         )
@@ -1150,6 +1165,7 @@ fn chained_u32_products_use_checked_index_admission_only_for_index_uses() {
                 value: lit(0),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
             },
         ];
         if also_store_product {
@@ -1158,6 +1174,7 @@ fn chained_u32_products_use_checked_index_admission_only_for_index_uses() {
                 value: var(0),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Saturating,
+                align: radix_kir::AlignFact::Element,
             });
         }
         body
@@ -1197,6 +1214,7 @@ fn chained_u32_products_use_checked_index_admission_only_for_index_uses() {
                 value: lit(0),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
             },
         ],
     );
@@ -1265,6 +1283,7 @@ fn guarded_u32_products_are_index_admitted_only_when_they_supply_an_index() {
                     value: lit(0),
                     width: AccessWidth::W1,
                     policy: StorePolicy::Plain,
+                    align: radix_kir::AlignFact::Element,
                 },
             ],
         )
@@ -1314,6 +1333,7 @@ fn guarded_u32_products_are_index_admitted_only_when_they_supply_an_index() {
                 value: lit(0),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
             },
         ],
     );
@@ -1343,6 +1363,7 @@ fn guarded_u32_products_are_index_admitted_only_when_they_supply_an_index() {
                 value: lit(0),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
             },
         ],
     );
@@ -1381,6 +1402,7 @@ fn a_u32_product_needs_the_unsigned_wide_carrier_only_where_the_target_has_one()
                 value: product(),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Saturating,
+                align: radix_kir::AlignFact::Element,
             }],
         )
     };
@@ -1497,6 +1519,7 @@ fn checked_index_assign_with_interleaved_guards_admits_rem_extent_product() {
                 ),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
             },
         ]);
         body
@@ -1587,6 +1610,7 @@ fn guarded_lane_quotient_times_i32_scalar_needs_no_wide_integer_carrier() {
                 ),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Trapping,
+                align: radix_kir::AlignFact::Element,
             },
         ],
     }];
@@ -1648,6 +1672,7 @@ fn rank3_sum_of_products_offset_wraps_every_admitted_term() {
         value: Expr::u32(0),
         width: AccessWidth::W1,
         policy: radix_kir::ir::StorePolicy::Plain,
+        align: radix_kir::AlignFact::Element,
     };
     let looped = |wrapped: Expr| {
         vec![Stmt::For {
@@ -1778,6 +1803,7 @@ fn a_checked_rank3_sum_of_products_offset_needs_no_wide_carrier() {
                         ),
                         width: AccessWidth::W1,
                         policy: radix_kir::ir::StorePolicy::Plain,
+                        align: radix_kir::AlignFact::Element,
                     },
                 ],
             }],
@@ -1877,6 +1903,7 @@ fn a_runtime_loaded_rank3_lane_value_needs_no_wide_carrier() {
                             },
                             width: AccessWidth::W1,
                             policy: StorePolicy::Plain,
+                            align: radix_kir::AlignFact::Element,
                         },
                     ],
                 }],

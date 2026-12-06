@@ -208,7 +208,7 @@ stage\x200
     body
       let v0 = ((group_id.x * group_size.x) + thread_id.x)
       if (v0 < extent(out.0)) {
-        store global:out[v0] = fma(load(global:a[v0], width=1, align=element), load(global:b[v0], width=1, align=element), load(global:c[v0], width=1, align=element)) width=1 policy=plain
+        store global:out[v0] = fma(load(global:a[v0], width=1, align=element), load(global:b[v0], width=1, align=element), load(global:c[v0], width=1, align=element)) width=1 policy=plain align=element
       }
 ";
     assert_eq!(dump(&program), expected);

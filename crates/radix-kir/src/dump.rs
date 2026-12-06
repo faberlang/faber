@@ -161,10 +161,7 @@ fn expr(e: &Expr) -> String {
             args(&list.iter().collect::<Vec<_>>())
         ),
         Expr::Load { from, width, align } => {
-            let align = match align {
-                AlignFact::Element => "element".to_owned(),
-                AlignFact::Bytes(n) => n.to_string(),
-            };
+            let align = align_name(*align);
             format!(
                 "load({}, width={}, align={align})",
                 place(from),
@@ -172,10 +169,7 @@ fn expr(e: &Expr) -> String {
             )
         }
         Expr::PackedLoad { from, width, align } => {
-            let align = match align {
-                AlignFact::Element => "element".to_owned(),
-                AlignFact::Bytes(n) => n.to_string(),
-            };
+            let align = align_name(*align);
             format!(
                 "packed_load({}, bytes={}, align={align})",
                 place(from),
@@ -240,6 +234,13 @@ fn expr(e: &Expr) -> String {
         Expr::ExtentOf { buffer, axis } => format!("extent({buffer}.{axis})"),
         Expr::RangeOf(name) => format!("range({name})"),
         Expr::SlabOriginOf(buffer) => format!("slab_origin({buffer})"),
+    }
+}
+
+fn align_name(align: AlignFact) -> String {
+    match align {
+        AlignFact::Element => "element".to_owned(),
+        AlignFact::Bytes(n) => n.to_string(),
     }
 }
 
@@ -342,10 +343,7 @@ impl Dumper {
                     access,
                     align,
                 } => {
-                    let align = match align {
-                        AlignFact::Element => "element".to_owned(),
-                        AlignFact::Bytes(n) => n.to_string(),
-                    };
+                    let align = align_name(*align);
                     format!(
                         "param buffer {name}: {elem} {} align={align}",
                         access.name()
@@ -412,12 +410,14 @@ impl Dumper {
                 value,
                 width,
                 policy,
+                align,
             } => self.line(&format!(
-                "store {} = {} width={} policy={}",
+                "store {} = {} width={} policy={} align={}",
                 place(target),
                 expr(value),
                 width.lanes(),
-                policy.name()
+                policy.name(),
+                align_name(*align)
             )),
             Stmt::If {
                 cond,

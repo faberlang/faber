@@ -35,12 +35,16 @@
 //!   byte lanes of two `u32` words into an `i32` accumulator. `FloatFromBits`
 //!   reads the low 16 bits of a `u32` as an IEEE binary16 or bfloat16 value
 //!   and widens it to `f32` exactly.
-//! * **`Load` and `Store` widths** are 1, 2 or 4 elements. A width-4 `Load`
+//! * **`Load` and `Store` widths** are 1, 2 or 4 elements, and both state
+//!   their [`AlignFact`]. A width-4 `Load`
 //!   with [`AlignFact::Element`] is a packed vector load; a printer never
 //!   assumes alignment the fact does not prove. A wide `Load` is bound with
 //!   `Let` and its lanes are read with `Extract` of the variable (the lane
 //!   lowering's vectorized unit-stride walks); every printer takes that form
-//!   for `f32` and `i32` elements.
+//!   for `f32` and `i32` elements. A wide `Store` states the proven alignment
+//!   of its effective destination address: a printer writes one vector store
+//!   when the fact proves the vector's natural alignment, and one element
+//!   store per lane otherwise.
 //! * **Escape hatch.** There is no `Intrinsic` or `TargetOp` node. Target
 //!   specifics live in a printer, as the lowering of a named operation, and a
 //!   printer that cannot lower a name refuses the program by name.
@@ -1008,6 +1012,10 @@ impl SerialLaw {
     }
 }
 
+fn store_alignment_default() -> AlignFact {
+    AlignFact::Element
+}
+
 /// A statement.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Stmt {
@@ -1025,12 +1033,16 @@ pub enum Stmt {
         var: VarId,
         value: Expr,
     },
-    /// Write `width` consecutive elements at `target`.
+    /// Write `width` consecutive elements at `target`. `align` states the
+    /// proven alignment of the effective destination address; a printer never
+    /// assumes alignment the fact does not prove.
     Store {
         target: Place,
         value: Expr,
         width: AccessWidth,
         policy: StorePolicy,
+        #[serde(default = "store_alignment_default")]
+        align: AlignFact,
     },
     If {
         cond: Expr,

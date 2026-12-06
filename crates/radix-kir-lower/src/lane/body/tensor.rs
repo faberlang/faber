@@ -574,6 +574,7 @@ impl<'a> Body<'a> {
                 value,
                 width: AccessWidth::W1,
                 policy,
+                align: radix_kir::AlignFact::Element,
             }],
         });
         Ok(())
@@ -613,6 +614,7 @@ impl<'a> Body<'a> {
                 value: loaded,
                 width: AccessWidth::W1,
                 policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
             }],
         });
     }
@@ -1240,6 +1242,7 @@ impl<'a> Body<'a> {
                 value: stored,
                 width: AccessWidth::W1,
                 policy: tensor.cell.policy,
+                align: radix_kir::AlignFact::Element,
             });
         }
         Ok(())
@@ -1440,6 +1443,7 @@ impl<'a> Body<'a> {
                     value: stored,
                     width: AccessWidth::W1,
                     policy: cell.policy,
+                    align: radix_kir::AlignFact::Element,
                 });
             }
             let info = PrivateTensor {

@@ -980,6 +980,7 @@ fn coalesce_copy_stores(
                 value: Expr::Var(value),
                 width: AccessWidth::W1,
                 policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
             } = stmt
             else {
                 continue;
@@ -1022,6 +1023,7 @@ fn coalesce_copy_stores(
         value: Expr::Var(source),
         width: AccessWidth::W4,
         policy: StorePolicy::Plain,
+        align: radix_kir::AlignFact::Element,
     };
     for lane in 1..4 {
         groups[lane].remove(matches[lane]);
@@ -1820,6 +1822,7 @@ impl<'a> Lowering<'a> {
                 value: stored,
                 width: AccessWidth::W1,
                 policy: cell.policy,
+                align: radix_kir::AlignFact::Element,
             };
             if let Some(cond) = self.axis_store_guard(cells)? {
                 self.state.stmts.push(Stmt::If {
@@ -1859,6 +1862,7 @@ impl<'a> Lowering<'a> {
             value: self.fit(value, cell)?,
             width: AccessWidth::W1,
             policy: cell.policy,
+            align: radix_kir::AlignFact::Element,
         });
         self.explicit.insert(name);
         Ok(())
@@ -1923,6 +1927,7 @@ impl<'a> Lowering<'a> {
             value,
             width: AccessWidth::W1,
             policy: cell.policy,
+            align: radix_kir::AlignFact::Element,
         });
         self.explicit.insert(name);
         Ok(())
@@ -3317,6 +3322,7 @@ impl<'a> Lowering<'a> {
             value: stored,
             width: AccessWidth::W1,
             policy: output.cell.policy,
+            align: radix_kir::AlignFact::Element,
         });
         body.append(&mut self.state.stmts);
         let launch = Launch::linear(
@@ -3581,6 +3587,7 @@ impl<'a> Lowering<'a> {
             value: stored,
             width: AccessWidth::W1,
             policy: output.cell.policy,
+            align: radix_kir::AlignFact::Element,
         });
         body.append(&mut self.state.stmts);
         let launch = Launch::linear(
@@ -3613,6 +3620,7 @@ impl<'a> Lowering<'a> {
                     value: expr::load(expr::buffer_at(&input.name, source)),
                     width: AccessWidth::W1,
                     policy: StorePolicy::Plain,
+                    align: radix_kir::AlignFact::Element,
                 }],
                 else_block: Vec::new(),
             });
@@ -3628,6 +3636,7 @@ impl<'a> Lowering<'a> {
                     value: expr::load(expr::shared_at(TRANSPOSE_TILE, shared)),
                     width: AccessWidth::W1,
                     policy: output.cell.policy,
+                    align: radix_kir::AlignFact::Element,
                 }],
                 else_block: Vec::new(),
             });
@@ -3661,6 +3670,7 @@ impl<'a> Lowering<'a> {
                     value: expr::load(expr::buffer_at(source, index)),
                     width: AccessWidth::W1,
                     policy: StorePolicy::Plain,
+                    align: radix_kir::AlignFact::Element,
                 }],
                 else_block: Vec::new(),
             });
@@ -4193,6 +4203,7 @@ impl<'a> Lowering<'a> {
             value: value.expr,
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         });
         let size = match &self.domain {
             ResultDomain::Literal { count, .. } => Size::lit(*count),
@@ -4715,6 +4726,7 @@ impl<'a> Lowering<'a> {
             value: partial.clone(),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         }];
         // Index the typed scratch by group, matching the partial output
         // layout: the tail stage folds these cells in ascending order, the
@@ -4725,6 +4737,7 @@ impl<'a> Lowering<'a> {
                 value: partial,
                 width: AccessWidth::W1,
                 policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
             });
         }
         self.state.stmts.push(Stmt::If {

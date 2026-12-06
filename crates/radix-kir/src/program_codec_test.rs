@@ -197,6 +197,7 @@ fn program_codec_round_trips_legalized_arithmetic_and_rejects_invalid_stages() {
         value: crate::build::expr::lit_int(ScalarType::I64, 1),
         width: crate::types::AccessWidth::W1,
         policy: StorePolicy::Trapping,
+        align: crate::AlignFact::Element,
     });
     assert!(decode_program(&document(invalid, &target)).is_err());
 }

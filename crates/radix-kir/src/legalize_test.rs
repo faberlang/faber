@@ -190,6 +190,7 @@ fn legalize_elides_guarded_loop_and_flow_checks_but_keeps_unguarded() {
                     ),
                     width: crate::types::AccessWidth::W1,
                     policy: StorePolicy::Plain,
+                    align: crate::AlignFact::Element,
                 },
                 Stmt::Assign {
                     var: counter.id(),
@@ -261,6 +262,7 @@ fn legalize_elides_guarded_loop_and_flow_checks_but_keeps_unguarded() {
             value: x.clone(),
             width: crate::types::AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: crate::AlignFact::Element,
         }],
         else_block: vec![],
     });

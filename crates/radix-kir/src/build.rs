@@ -400,7 +400,7 @@ impl KernelBuilder {
         self.store_with(target, value, AccessWidth::W1, StorePolicy::Plain);
     }
 
-    /// A store with its width and policy stated.
+    /// A store with its width and policy stated, at element alignment.
     pub fn store_with(
         &mut self,
         target: Place,
@@ -408,11 +408,24 @@ impl KernelBuilder {
         width: AccessWidth,
         policy: StorePolicy,
     ) {
+        self.store_aligned(target, value, width, policy, AlignFact::Element);
+    }
+
+    /// A store with its width, policy and proven destination alignment stated.
+    pub fn store_aligned(
+        &mut self,
+        target: Place,
+        value: Expr,
+        width: AccessWidth,
+        policy: StorePolicy,
+        align: AlignFact,
+    ) {
         self.push(Stmt::Store {
             target,
             value,
             width,
             policy,
+            align,
         });
     }
 

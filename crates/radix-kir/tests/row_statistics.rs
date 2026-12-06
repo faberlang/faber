@@ -150,7 +150,7 @@ stage\x200
       fold v4: f32 = max scope=subgroup order=defined(partials=128, tree=halving, grid=none) over v3 in 0..in.1 of load(global:in[(v2 + v3)], width=1, align=element)
       fold v6: f32 = sum scope=subgroup order=defined(partials=128, tree=halving, grid=none) over v5 in 0..in.1 of exp((load(global:in[(v2 + v5)], width=1, align=element) - v4))
       for v7 in thread_id.x..v1 step 32 {
-        store global:out[(v2 + v7)] = (exp((load(global:in[(v2 + v7)], width=1, align=element) - v4)) / v6) width=1 policy=plain
+        store global:out[(v2 + v7)] = (exp((load(global:in[(v2 + v7)], width=1, align=element) - v4)) / v6) width=1 policy=plain align=element
       }
 ";
     assert_eq!(first, expected);

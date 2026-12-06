@@ -42,6 +42,7 @@ pub fn store_f32(name: &str, index: Expr, value: Expr) -> Stmt {
         value,
         width: AccessWidth::W1,
         policy: StorePolicy::Plain,
+        align: radix_kir::AlignFact::Element,
     }
 }
 

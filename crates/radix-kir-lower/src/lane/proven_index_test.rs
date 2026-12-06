@@ -483,6 +483,7 @@ fn checker_proven_tree_index_wraps_the_admitted_root_and_product_without_binding
             value: i64_value(7),
             width: AccessWidth::W1,
             policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
         }],
     }];
     let params = vec![
@@ -537,6 +538,7 @@ fn unresolved_cancelling_products_remain_exact_and_unwrapped() {
         value: i64_value(1),
         width: AccessWidth::W1,
         policy: StorePolicy::Plain,
+        align: radix_kir::AlignFact::Element,
     }];
     let params = ["x", "y", "z", "w"]
         .into_iter()

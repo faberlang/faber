@@ -478,6 +478,7 @@ impl<'a> State<'a> {
                     value,
                     width,
                     policy,
+                    align,
                 } => {
                     let (pre_idx, idx) = self.expr(target.index().clone())?;
                     let target = replace_index(target, idx);
@@ -499,6 +500,7 @@ impl<'a> State<'a> {
                                         value,
                                         width,
                                         policy: StorePolicy::Plain,
+                                        align,
                                     });
                                     continue;
                                 }
@@ -522,6 +524,7 @@ impl<'a> State<'a> {
                                         value: Expr::Var(source.0),
                                         width,
                                         policy: StorePolicy::Plain,
+                                        align,
                                     });
                                     continue;
                                 }
@@ -534,6 +537,7 @@ impl<'a> State<'a> {
                                             value,
                                             width,
                                             policy: StorePolicy::Wrapping,
+                                            align,
                                         });
                                         continue;
                                     }
@@ -564,6 +568,7 @@ impl<'a> State<'a> {
                                 value: Expr::Var(var),
                                 width,
                                 policy: StorePolicy::Plain,
+                                align,
                             });
                             continue;
                         }
@@ -573,6 +578,7 @@ impl<'a> State<'a> {
                         value,
                         width,
                         policy,
+                        align,
                     });
                 }
                 Stmt::For {

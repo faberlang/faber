@@ -992,11 +992,13 @@ fn map_stmt(
             value,
             width,
             policy,
+            align,
         } => Stmt::Store {
             target: map_place(target, top)?,
             value: map_expr(value, top)?,
             width: *width,
             policy: *policy,
+            align: *align,
         },
         Stmt::If {
             cond,

@@ -196,6 +196,7 @@ fn program_codec_roundtrip_stages_lane_fold_tile_scan_and_traps() {
         value: thread_x(),
         width: AccessWidth::W1,
         policy: StorePolicy::Trapping,
+        align: radix_kir::AlignFact::Element,
     };
     assert_roundtrip(
         &program(&target, params, vec![Stmt::Barrier, trap]),
@@ -243,6 +244,7 @@ fn program_codec_roundtrip_large_integer_and_ranged_policy() {
                     lo: i128::MIN,
                     hi: i128::MAX,
                 },
+                align: radix_kir::AlignFact::Element,
             },
             Stmt::Let {
                 var: v(1),
