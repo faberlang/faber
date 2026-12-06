@@ -670,13 +670,11 @@ impl FunctionBuilder<'_> {
             // without ever producing an out-of-range positive signed value.
             let one = MirOperand::Constant(MirConstant::Int(1));
             let shift = i64::from(bits - if signed { 2 } else { 1 });
-            let top = self.binary_temp(
-                MirBinOp::Shl,
-                one.clone(),
-                MirOperand::Constant(MirConstant::Int(shift)),
-                ty,
-                span,
-            );
+            // The shift must start with a wide operand; two bare constants would
+            // otherwise perform a narrow shift before reaching the wide result.
+            let wide_one = MirOperand::Temp(self.assign_new_temp(MirValueKind::Operand(one.clone()), ty, span));
+            let top =
+                self.binary_temp(MirBinOp::Shl, wide_one, MirOperand::Constant(MirConstant::Int(shift)), ty, span);
             let below = self.binary_temp(MirBinOp::Sub, top, one.clone(), ty, span);
             let twice = self.binary_temp(MirBinOp::Mul, below, MirOperand::Constant(MirConstant::Int(2)), ty, span);
             let max = self.binary_temp(MirBinOp::Add, twice, one.clone(), ty, span);

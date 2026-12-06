@@ -536,3 +536,7 @@ mod visit_unit;
 #[cfg(all(test, feature = "interpreter"))]
 #[path = "eligible_scope_test.rs"]
 mod eligible_scope_tests;
+
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "negative_power_jit_test.rs"]
+mod negative_power_jit_test;
