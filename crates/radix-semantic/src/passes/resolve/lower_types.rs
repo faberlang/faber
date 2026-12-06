@@ -533,7 +533,11 @@ fn lower_type_expr_with_context(
         TypeExprKind::PromiseFailable(success, alternate) => {
             let success = lower_type_expr(success, resolver, interner, types)?;
             let alternate = lower_type_expr(alternate, resolver, interner, types)?;
-            types.promissum_failable(success, alternate)
+            if types.inhabited_error_channel(Some(alternate)).is_none() {
+                types.promissum(success)
+            } else {
+                types.promissum_failable(success, alternate)
+            }
         }
         TypeExprKind::Named(name, params) => lower_named_type(
             name,
@@ -637,6 +641,7 @@ fn lower_func_type_expr(
         .as_ref()
         .map(|err| lower_type_expr(err, resolver, interner, types))
         .transpose()?;
+    let err = types.inhabited_error_channel(err);
     Ok(types.function(FuncSig {
         type_params: Vec::new(),
         params,
@@ -842,8 +847,12 @@ pub(super) fn type_lower_error_from_message(message: &str) -> TypeLowerError {
     TypeLowerError::Issue(issue)
 }
 
-/// Reject an unbounded integer tensor-family element: it has no fixed device layout.
+/// Reject an unbounded integer or `never` tensor-family element.
 fn reject_unbounded_element(types: &TypeTable, elem_ty: TypeId) -> Result<(), TypeLowerError> {
+    let (_, resolved) = types.peel_access_marker(elem_ty);
+    if matches!(types.get(resolved), Type::Primitive(Primitive::Never)) {
+        return Err(TypeLowerError::Issue("tensor_element_never"));
+    }
     if crate::numeric_width::is_unbounded_integer_type(types, elem_ty) {
         return Err(TypeLowerError::Issue(
             crate::numeric_width::TENSOR_ELEMENT_UNBOUNDED_ISSUE,

@@ -2157,3 +2157,6 @@ mod assoc_size_witness_test;
 #[cfg(test)]
 #[path = "decimal_abs_store_test.rs"]
 mod decimal_abs_store_test;
+
+#[cfg(test)]
+mod never_channel_test;

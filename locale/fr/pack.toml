@@ -8300,3 +8300,7 @@ help = "écrivez le type avant le nom (`{sit} int x ← 5`) et déclarez les fon
 message = "le corps d'une carte de champs doit renvoyer le propre type du champ ({field})"
 help = "renvoie une valeur du type du champ"
 
+
+[diagnostics.E1854]
+message = "un élément de tenseur, vecteur, matrice ou structure creuse ne peut pas être `never`"
+help = "utilisez un type numérique habité pour les éléments"

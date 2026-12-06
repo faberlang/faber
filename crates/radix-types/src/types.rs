@@ -2327,6 +2327,13 @@ impl TypeTable {
         })
     }
 
+    /// Remove an uninhabited optional error channel, including transparent aliases.
+    /// Open type parameters remain present until their substitution is known.
+    #[must_use]
+    pub fn inhabited_error_channel(&self, err: Option<TypeId>) -> Option<TypeId> {
+        err.filter(|&ty| !self.equals(ty, self.primitive(Primitive::Never)))
+    }
+
     /// Intern a callable's contract type from `sig`; a structurally identical
     /// signature already present shares its entry.
     pub fn function(&mut self, sig: FuncSig) -> TypeId {

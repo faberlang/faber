@@ -759,6 +759,7 @@ impl Lowerer<'_> {
             )
         });
         self.signature_type_nesting -= 1;
+        let err_ty = self.types.inhabited_error_channel(err_ty);
         if let Some(ret_ty) = ret_ty {
             self.destructure_callable_returns.insert(def_id, ret_ty);
         }
@@ -1173,6 +1174,7 @@ impl Lowerer<'_> {
 
         let ret_ty = method.ret.as_ref().map(|ty| self.lower_signature_type(ty));
         let err_ty = method.err.as_ref().map(|ty| self.lower_signature_type(ty));
+        let err_ty = self.types.inhabited_error_channel(err_ty);
         self.pop_type_params();
 
         let posture = self.resolve_callable_posture(method.posture, &annotations, member.span);
@@ -1466,6 +1468,8 @@ impl Lowerer<'_> {
             })
             .collect();
         self.check_readonly_params(qualifiers.is_readonly, &params, &method.params);
+        let err_ty = method.err.as_ref().map(|ty| self.lower_signature_type(ty));
+        let err_ty = self.types.inhabited_error_channel(err_ty);
         HirInterfaceMethod {
             def_id,
             availability,
@@ -1473,7 +1477,7 @@ impl Lowerer<'_> {
             // Interface signatures keep the declared name; aliases are binding-only.
             params,
             ret_ty: method.ret.as_ref().map(|ty| self.lower_signature_type(ty)),
-            err_ty: method.err.as_ref().map(|ty| self.lower_signature_type(ty)),
+            err_ty,
             posture,
             is_capturing: false,
             is_pure: qualifiers.is_pure,

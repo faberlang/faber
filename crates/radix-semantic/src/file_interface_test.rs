@@ -1304,3 +1304,54 @@ fn library_identity_display_key_preserves_optional_and_empty_components() {
     identity.package = Some("pkg".into());
     assert_eq!(identity.display_key(), "provider::pkg::one::two");
 }
+
+#[test]
+fn empty_error_channel_imports_as_infallible_callable_and_promise() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let promise = InterfaceTypeSnapshot::PromissumFailable(
+        Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Never)),
+        Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Never)),
+    );
+    let imported = import_interface_type(&promise, &mut types, &mut interner).unwrap();
+    assert!(
+        matches!(types.get(imported), Type::Promise(inner) if *inner == types.primitive(Primitive::Never))
+    );
+    for is_async in [false, true] {
+        let callable = InterfaceCallable {
+            mutates_receiver: Some(false),
+            type_params: Vec::new(),
+            tensor_edge_policy_requirements: Vec::new(),
+            params: Vec::new(),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+            err: Some(Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Never))),
+            is_async,
+            is_generator: false,
+            eligibility: None,
+            device: None,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+        };
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let imported = import_interface_type(
+            &InterfaceTypeSnapshot::Func(callable),
+            &mut types,
+            &mut interner,
+        )
+        .unwrap();
+        let Type::Func(sig) = types.get(imported) else {
+            panic!("not callable")
+        };
+        assert_eq!(sig.err, None);
+        if is_async {
+            assert!(
+                matches!(types.get(sig.ret), Type::Promise(inner) if *inner == types.primitive(Primitive::Int))
+            );
+        } else {
+            assert_eq!(sig.ret, types.primitive(Primitive::Int));
+        }
+    }
+}

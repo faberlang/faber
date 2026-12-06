@@ -8335,3 +8335,7 @@ help = "先寫型別再寫名稱（`{sit} int x ← 5`），函式寫作 `{funct
 message = "欄位映射的主體必須回傳該欄位自身的型別 ({field})"
 help = "回傳一個與欄位型別相同的值"
 
+
+[diagnostics.E1854]
+message = "張量、向量、矩陣或稀疏結構的元素不能是 `never`"
+help = "使用有值的數值元素型別"

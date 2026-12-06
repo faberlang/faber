@@ -96,6 +96,7 @@ fn import_callable_return_shape(
     mut err: Option<TypeId>,
     types: &mut TypeTable,
 ) -> (TypeId, Option<TypeId>) {
+    err = types.inhabited_error_channel(err);
     let shape = if matches!(types.get(ret), Type::AsyncCursor(_, _)) {
         ReturnWrapper::AsyncCursor
     } else if matches!(

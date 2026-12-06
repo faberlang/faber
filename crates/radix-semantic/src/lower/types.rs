@@ -245,7 +245,15 @@ impl Lowerer<'_> {
             TypeExprKind::PromiseFailable(success, alternate) => {
                 let success = self.lower_nested_type(success);
                 let alternate = self.lower_nested_type(alternate);
-                self.types.promissum_failable(success, alternate)
+                if self
+                    .types
+                    .inhabited_error_channel(Some(alternate))
+                    .is_none()
+                {
+                    self.types.promissum(success)
+                } else {
+                    self.types.promissum_failable(success, alternate)
+                }
             }
             TypeExprKind::Named(name, params) => self.lower_named_type(
                 name,
@@ -505,6 +513,7 @@ impl Lowerer<'_> {
             .collect();
         let ret = self.lower_signature_type(&func.ret);
         let err = func.err.as_ref().map(|err| self.lower_signature_type(err));
+        let err = self.types.inhabited_error_channel(err);
         self.types.function(FuncSig {
             type_params: Vec::new(),
             params,
@@ -2672,11 +2681,15 @@ impl Lowerer<'_> {
         self.types.intern(Type::Error)
     }
 
-    /// Reject unbounded integer elements, which have no tensor-family device layout.
+    /// Reject unbounded integers and `never` as tensor-family elements.
     ///
-    /// Reports `tensor_element_unbounded` and returns `true` on a hit; it does not otherwise
-    /// establish that the element has a supported layout or is numeric.
+    /// Other element types are not necessarily numeric or supported by the target.
     fn reject_unbounded_element(&mut self, elem_ty: TypeId) -> bool {
+        let (_, resolved) = self.types.peel_access_marker(elem_ty);
+        if matches!(self.types.get(resolved), Type::Primitive(Primitive::Never)) {
+            self.error(radix_diagnostics::DiagnosticId::TensorElementNever);
+            return true;
+        }
         if !crate::numeric_width::is_unbounded_integer_type(self.types, elem_ty) {
             return false;
         }
@@ -2686,7 +2699,7 @@ impl Lowerer<'_> {
 
     /// Construct a tensor with an interned shape, recording that shape in an active form frame.
     ///
-    /// Unbounded integers and shape-lowering failures return an error type. Other element and
+    /// Unbounded integers, `never`, and shape-lowering failures return an error type. Other element and
     /// shape constraints remain for typechecking; successful shapes may still contain holes.
     fn lower_tensor_type(&mut self, elem: &TypeExpr, figura: &ShapeExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
@@ -2709,7 +2722,7 @@ impl Lowerer<'_> {
 
     /// Construct a vector from an element and scalar-width syntax, without target-width checking.
     ///
-    /// Width errors and unbounded integer elements diagnose and return an error type.
+    /// Width errors and unbounded integer or `never` elements diagnose and return an error type.
     fn lower_vector_type(&mut self, elem: &TypeExpr, width: &ShapeExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
         if self.reject_unbounded_element(elem_ty) {
@@ -2726,7 +2739,7 @@ impl Lowerer<'_> {
 
     /// Construct a matrix with a row/column index pair, leaving target dimensions to typechecking.
     ///
-    /// Rejects unbounded integer elements and failed outer-shape/index lowering.
+    /// Rejects unbounded integer or `never` elements and failed outer-shape/index lowering.
     fn lower_matrix_type(&mut self, elem: &TypeExpr, shape: &ShapeExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
         if self.reject_unbounded_element(elem_ty) {

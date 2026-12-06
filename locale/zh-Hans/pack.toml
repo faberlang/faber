@@ -8335,3 +8335,7 @@ help = "先写类型再写名称（`{sit} int x ← 5`），函数写作 `{funct
 message = "字段映射的主体必须返回该字段自身的类型 ({field})"
 help = "返回一个与字段类型相同的值"
 
+
+[diagnostics.E1854]
+message = "张量、向量、矩阵或稀疏结构的元素不能是 `never`"
+help = "使用有值的数值元素类型"

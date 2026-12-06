@@ -66,3 +66,77 @@ fn count_types_reemit_in_both_locales() {
         );
     }
 }
+
+#[test]
+fn empty_error_channel_reemits_canonically_in_both_locales() {
+    for (locale, source, expected) in [
+        (
+            "en",
+            "fn f(promise<int ⇥ never> p) → int ⇥ never { return 1 }\n",
+            "promise<int>",
+        ),
+        (
+            "la",
+            "functio f(promissum<numerus ⇥ numquam> p) → numerus ⇥ numquam { redde 1 }\n",
+            "promissum<numerus>",
+        ),
+    ] {
+        let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).unwrap();
+        let mut config = radix_semantic::PassConfig::base();
+        config.locale_pack = Some(pack);
+        let mut text = source.to_owned();
+        for round in 0..2 {
+            let mut parsed = radix_parser::parse(lex_with_locale_pack(
+                &text,
+                config.locale_pack.as_ref().unwrap(),
+            ));
+            assert!(parsed.success(), "{locale}: {:?}", parsed.errors);
+            let mut interner = parsed.interner;
+            let analysis =
+                radix_semantic::analyze(&parsed.program.take().unwrap(), &config, &mut interner);
+            assert!(analysis.success(), "{locale}: {:?}", analysis.diagnostics);
+            let surface = Surface(PackSurface::locale(config.locale_pack.as_ref().unwrap()));
+            let output = FaberCodegen::new(&analysis.types, &interner)
+                .generate(
+                    analysis.hir.as_ref().unwrap(),
+                    &analysis.presentation,
+                    &surface,
+                )
+                .unwrap()
+                .code;
+            assert!(output.contains(expected), "{locale}: {output}");
+            assert!(!output.contains('⇥'), "{locale}: {output}");
+            if round == 1 {
+                assert_eq!(text, output);
+            }
+            text = output;
+        }
+    }
+}
+
+#[test]
+fn empty_channel_format_keeps_nonempty_channels_and_comments() {
+    let source = "# keep this comment\n\
+        fn f((int) → int ⇥ never cb, promise<never> p) → int ⇥ string { return 1 }\n";
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let mut interner = parsed.interner;
+    let analysis = radix_semantic::analyze(&parsed.program.take().unwrap(), &config, &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let surface = Surface(PackSurface::locale(config.locale_pack.as_ref().unwrap()));
+    let output = FaberCodegen::new(&analysis.types, &interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &surface,
+        )
+        .unwrap()
+        .code;
+    assert!(output.contains("# keep this comment"), "{output}");
+    assert!(output.contains("promise<never>"), "{output}");
+    assert!(output.contains("⇥ string"), "{output}");
+    assert!(!output.contains("⇥ never"), "{output}");
+}

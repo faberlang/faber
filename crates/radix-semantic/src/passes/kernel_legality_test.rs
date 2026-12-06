@@ -1398,3 +1398,35 @@ fn checked_list_windows_in_kernels_follow_recovery_rule() {
         );
     }
 }
+
+#[test]
+fn never_is_not_a_kernel_scalar_parameter() {
+    expect_kernel_error(
+        "@ nucleum\nfunctio k(numquam x) → u32 { redde 1 }\n",
+        HOST_TYPE,
+        &[("family", "numquam"), ("site", "parameter")],
+    );
+}
+
+#[test]
+fn never_alias_is_not_a_kernel_scalar_parameter() {
+    expect_kernel_error(
+        "typus Inane = numquam\n@ nucleum\nfunctio k(Inane x) → u32 { redde 1 }\n",
+        HOST_TYPE,
+        &[("family", "numquam"), ("site", "parameter")],
+    );
+}
+
+#[test]
+fn never_kernel_return_is_not_a_scalar_slot() {
+    assert_accepts_la("@ nucleum\nfunctio k() → numquam { mori \"stop\" }\n");
+}
+
+#[test]
+fn never_is_not_a_kernel_scalar_local() {
+    expect_kernel_error(
+        "@ nucleum\nfunctio k(u32 x) → u32 { sit numquam y\n redde x }\n",
+        HOST_TYPE,
+        &[("family", "numquam"), ("site", "local")],
+    );
+}

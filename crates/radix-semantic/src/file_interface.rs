@@ -1994,7 +1994,13 @@ fn import_interface_type_inner(
         InterfaceTypeSnapshot::PromissumFailable(success, alternate) => {
             let success = import_interface_type_inner(success, types, interner, resolver)?;
             let alternate = import_interface_type_inner(alternate, types, interner, resolver)?;
-            Ok(types.promissum_failable(success, alternate))
+            Ok(
+                if types.inhabited_error_channel(Some(alternate)).is_none() {
+                    types.promissum(success)
+                } else {
+                    types.promissum_failable(success, alternate)
+                },
+            )
         }
         InterfaceTypeSnapshot::Cursor(inner) => {
             let inner = import_interface_type_inner(inner, types, interner, resolver)?;

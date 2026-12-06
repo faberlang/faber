@@ -8300,3 +8300,7 @@ help = "escribe el tipo antes del nombre (`{sit} int x ← 5`) y declara funcion
 message = "el cuerpo de un mapa de campos debe devolver el propio tipo del campo ({field})"
 help = "devuelve un valor del tipo del campo"
 
+
+[diagnostics.E1854]
+message = "un elemento de tensor, vector, matriz o disperso no puede ser `never`"
+help = "usa un tipo numérico habitado para el elemento"

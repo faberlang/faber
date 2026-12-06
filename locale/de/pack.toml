@@ -8300,3 +8300,7 @@ help = "schreibe den Typ vor den Namen (`{sit} int x ← 5`) und deklariere Funk
 message = "der Rumpf einer Feldabbildung muss den eigenen Typ des Felds zurückgeben ({field})"
 help = "gib einen Wert vom Typ des Felds zurück"
 
+
+[diagnostics.E1854]
+message = "Ein Tensor-, Vektor-, Matrix- oder Sparse-Element kann nicht `never` sein"
+help = "Einen bewohnten numerischen Elementtyp verwenden"

@@ -8145,3 +8145,6 @@ help = "write the type before the name (`{sit} int x ← 5`) and declare functio
 message = "corpus mapae agrum reddere debet generis ipsius ({field})"
 help = "valorem generis agri redde"
 
+[diagnostics.E1854]
+message = "elementum tensoris, vectoris, matricis, vel sparsae `numquam` esse non potest"
+help = "typum numeralem habitatum elementi adhibe"

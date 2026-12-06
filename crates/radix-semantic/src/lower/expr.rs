@@ -2850,6 +2850,7 @@ impl Lowerer<'_> {
                 true,
             )
         });
+        let err = self.types.inhabited_error_channel(err);
         self.resolver.record_clausura_qualifiers(
             owner,
             crate::scope::CallableQualifiers {

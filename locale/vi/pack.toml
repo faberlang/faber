@@ -8335,3 +8335,7 @@ help = "viết kiểu trước tên (`{sit} int x ← 5`) và khai báo hàm b�
 message = "thân của bản đồ trường phải trả về chính kiểu của trường ({field})"
 help = "trả về một giá trị có kiểu của trường"
 
+
+[diagnostics.E1854]
+message = "phần tử tensor, vector, ma trận hoặc cấu trúc thưa không thể là `never`"
+help = "dùng kiểu phần tử số có giá trị"

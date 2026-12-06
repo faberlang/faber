@@ -8462,3 +8462,6 @@ help = "write the type before the name (`{sit} int x ← 5`) and declare functio
 message = "field map body must return the field's own type ({field})"
 help = "return a value of the field's type"
 
+[diagnostics.E1854]
+message = "a tensor, vector, matrix, or sparse element cannot be `never`"
+help = "use an inhabited numeric element type"

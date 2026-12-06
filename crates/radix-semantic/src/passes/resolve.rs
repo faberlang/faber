@@ -482,6 +482,7 @@ pub(crate) fn lowering_diagnostic_id(issue: &'static str) -> radix_diagnostics::
         crate::numeric_width::TENSOR_ELEMENT_UNBOUNDED_ISSUE => {
             DiagnosticId::TensorElementUnbounded
         }
+        "tensor_element_never" => DiagnosticId::TensorElementNever,
         "tensor_incomplete" => DiagnosticId::SemanticTensorIncomplete,
         "tensor_missing_figura" => DiagnosticId::SemanticTensorMissingShape,
         WidthLowerIssue::TRAPPING_WORD_WIDTH_REQUIRED => DiagnosticId::TrappingWordWidthRequired,
