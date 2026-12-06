@@ -11,9 +11,9 @@
 //! through the package MIR route on clif, so a fixture that stops compiling fails here before
 //! any release build smokes it.
 //!
-//! The console leaf writes to the real process stdout even under a buffering host, so the
-//! value oracles here use the host-routed `print` channel for the same source shape; the
-//! corpus cases carry the console-level stdout oracle for `faber corpus`/`faber run`.
+//! The console leaf writes to the real process stdout even under a buffering host. An
+//! isolated test process captures the actual corpus fixture's console output; the other
+//! value oracles use the host-routed `print` channel for the same source shape.
 
 use super::*;
 use radix_mir_interpreter::BufferHost;
@@ -166,6 +166,40 @@ fn release_smoke_consumer_case_links_and_runs_on_clif() {
         ["amor".to_owned(), "{\"n\":42}".to_owned()],
         "the fixture oracle must stay the smoke gate's expected output"
     );
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn release_smoke_consumer_case_prints_exact_stdout() {
+    const CHILD: &str = "RADIX_RELEASE_SMOKE_STDOUT_CHILD";
+    const START: &str = "release-smoke-stdout-start";
+    const END: &str = "release-smoke-stdout-end";
+    if std::env::var_os(CHILD).is_some() {
+        println!("{START}");
+        let relative = "corpus/behavior/release-archive-norma-consumer/main.fab";
+        let (_dir, _host, result) =
+            run_consumer_on_clif("release-smoke-stdout", &faber_section(relative));
+        result.unwrap_or_else(|diagnostics| panic!("consumer failed: {diagnostics:?}"));
+        println!("{END}");
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "mir::release_smoke_consumer_test::release_smoke_consumer_case_prints_exact_stdout",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .expect("run consumer in isolated test process");
+    assert!(output.status.success(), "child failed: {output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
+    let actual = stdout
+        .split_once(&format!("{START}\n"))
+        .and_then(|(_, rest)| rest.split_once(&format!("{END}\n")))
+        .expect("child stdout markers")
+        .0;
+    assert_eq!(actual, "amor\n{\"n\":42}\n");
 }
 
 #[cfg(feature = "mir-clif")]
