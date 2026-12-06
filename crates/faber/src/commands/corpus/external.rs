@@ -1483,15 +1483,17 @@ fn compile_api_emit(
     {
         return faber_cli::package::compile_clif_package_input(&case.input);
     }
-    radix::services::compile_cli_input_with_locale_pack(
-        &[case.input.display().to_string()],
+    let input = [case.input.display().to_string()];
+    let result = radix::services::compile_cli_input_with_locale_pack(
+        &input,
         false,
         api_target,
         None,
         radix::module::codegen::OutputMode::Application,
         None,
         Some(locale_base),
-    )
+    );
+    retry_corpus_package_analysis(&input, api_target, locale_base, None, result)
 }
 
 /// Compile one case in process with a fixed host worker count baked in.
@@ -1501,8 +1503,9 @@ fn compile_api_emit_with_host_workers(
     locale_base: &radix::module::driver::Config,
     workers: radix::module::driver::HostWorkerCount,
 ) -> radix::CompileResult {
-    radix::services::compile_cli_input_with_host_workers(
-        &[case.input.display().to_string()],
+    let input = [case.input.display().to_string()];
+    let result = radix::services::compile_cli_input_with_host_workers(
+        &input,
         false,
         api_target,
         None,
@@ -1510,6 +1513,28 @@ fn compile_api_emit_with_host_workers(
         None,
         Some(locale_base),
         workers,
+    );
+    retry_corpus_package_analysis(&input, api_target, locale_base, Some(workers), result)
+}
+
+fn retry_corpus_package_analysis(
+    input: &[String],
+    target: radix::module::Target,
+    locale_base: &radix::module::driver::Config,
+    host_worker_count: Option<radix::module::driver::HostWorkerCount>,
+    result: radix::CompileResult,
+) -> radix::CompileResult {
+    crate::commands::emit::retry_single_file_via_package_analysis_with_base(
+        crate::commands::emit::PackageAnalysisRetry {
+            input,
+            target,
+            output_mode: radix::module::codegen::OutputMode::Application,
+            module_name: None,
+            host_worker_count,
+        },
+        None,
+        result,
+        Some(locale_base),
     )
 }
 

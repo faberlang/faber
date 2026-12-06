@@ -635,6 +635,15 @@ pub(super) fn retry_single_file_via_package_analysis(
     code_pack: Option<&radix::module::locale::LocalePack>,
     single_file: radix::CompileResult,
 ) -> radix::CompileResult {
+    retry_single_file_via_package_analysis_with_base(retry, code_pack, single_file, None)
+}
+
+pub(super) fn retry_single_file_via_package_analysis_with_base(
+    retry: PackageAnalysisRetry<'_>,
+    code_pack: Option<&radix::module::locale::LocalePack>,
+    single_file: radix::CompileResult,
+    base: Option<&radix::module::driver::Config>,
+) -> radix::CompileResult {
     let Some(path) = retry_input_path(retry.input) else {
         return single_file;
     };
@@ -647,7 +656,7 @@ pub(super) fn retry_single_file_via_package_analysis(
     }) {
         return single_file;
     }
-    emit_through_package_analysis(retry, code_pack, path)
+    emit_through_package_analysis_with_base(retry, code_pack, path, base)
 }
 
 /// The `.fab` path a retry may act on: stdin, an empty input and directories
@@ -680,10 +689,20 @@ fn retry_input_path(input: &[String]) -> Option<&Path> {
 /// entry identity/node also returns no output with the package diagnostics. On emission success or
 /// failure, package diagnostics are appended to those from `compile_analyzed`. The initial
 /// single-file result is not retained by this operation.
+#[cfg(test)]
 pub(super) fn emit_through_package_analysis(
     retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,
     input: &Path,
+) -> radix::CompileResult {
+    emit_through_package_analysis_with_base(retry, code_pack, input, None)
+}
+
+fn emit_through_package_analysis_with_base(
+    retry: PackageAnalysisRetry<'_>,
+    code_pack: Option<&radix::module::locale::LocalePack>,
+    input: &Path,
+    base: Option<&radix::module::driver::Config>,
 ) -> radix::CompileResult {
     #[cfg(test)]
     PACKAGE_ANALYSIS_ENTRIES.with(|entries| entries.set(entries.get() + 1));
@@ -692,7 +711,7 @@ pub(super) fn emit_through_package_analysis(
     // resolves its package root to the empty path and refuses every local
     // import as `package_import_escape`.
     let input = faber_cli::package::absolutize_path(input);
-    let config = package_analysis_config(retry, code_pack);
+    let config = package_analysis_config_with_base(retry, code_pack, base);
     let mut package = match radix::program::analyze::analyze_package(
         &config,
         &input,
@@ -757,11 +776,22 @@ pub(super) fn emit_through_package_analysis(
 /// view are carried over. In particular, the caller's warning policy and explicit-reader flag are
 /// not preserved. `None` pack leaves reader selection to source/default policy; `Some` is a
 /// fallback, so each file's own frontmatter can still win. No files are read here.
+#[cfg(test)]
 pub(super) fn package_analysis_config(
     retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,
 ) -> radix::module::driver::Config {
-    let config = faber_cli::package::product_locale_base()
+    package_analysis_config_with_base(retry, code_pack, None)
+}
+
+fn package_analysis_config_with_base(
+    retry: PackageAnalysisRetry<'_>,
+    code_pack: Option<&radix::module::locale::LocalePack>,
+    base: Option<&radix::module::driver::Config>,
+) -> radix::module::driver::Config {
+    let config = base
+        .cloned()
+        .unwrap_or_else(faber_cli::package::product_locale_base)
         .with_target(retry.target)
         .with_output_mode(retry.output_mode);
     let config = match retry.module_name {

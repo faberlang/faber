@@ -2252,3 +2252,72 @@ fn select_emit_route_sweeps_threads_only_when_the_recipe_bakes_them() {
     let route = super::select_emit_route(&test_case, "go", "external", &recipe);
     assert!(!route.thread_sweep);
 }
+
+#[cfg(feature = "hir-go")]
+#[test]
+fn go_corpus_retries_imported_comptime_with_package_analysis() {
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.input = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/keyword/praefixum/cross-module.fab");
+    let base = super::corpus_locale_base();
+    let single = radix::services::compile_cli_input_with_locale_pack(
+        &[test_case.input.display().to_string()],
+        false,
+        radix::module::Target::HirGo,
+        None,
+        radix::module::codegen::OutputMode::Application,
+        None,
+        Some(&base),
+    );
+    assert!(single.output.is_none());
+    assert!(
+        single.diagnostics.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id()
+                == Some(radix::module::diagnostics::DiagnosticId::ComptimeImportUnavailable)
+        }),
+        "{:?}",
+        single.diagnostics
+    );
+    crate::commands::emit::reset_package_analysis_entries();
+    let workers = radix::module::driver::HostWorkerCount::Fixed(
+        std::num::NonZeroU32::new(3).expect("workers"),
+    );
+    let results = [
+        super::compile_api_emit(&test_case, radix::module::Target::HirGo, &base),
+        super::compile_api_emit_with_host_workers(
+            &test_case,
+            radix::module::Target::HirGo,
+            &base,
+            workers,
+        ),
+    ];
+    assert_eq!(crate::commands::emit::package_analysis_entries(), 2);
+    for (index, result) in results.into_iter().enumerate() {
+        assert!(result.success(), "{:?}", result.diagnostics);
+        let code = radix::services::output_code(result.output.expect("Go output"));
+        let dir = tempfile::tempdir().expect("Go workspace");
+        let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../runtime/go")
+            .canonicalize()
+            .expect("runtime");
+        fs::write(dir.path().join("main.go"), &code).expect("Go source");
+        fs::write(dir.path().join("go.mod"), format!(
+            "module corpusretry\n\ngo 1.22\n\nrequire faber/rt v0.0.0\nreplace faber/rt => {}\n",
+            runtime.display()
+        )).expect("go.mod");
+        let output = std::process::Command::new("go")
+            .args(["run", "."])
+            .current_dir(dir.path())
+            .output()
+            .expect("go run");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"6\n7\n");
+        if index == 1 {
+            assert!(code.contains("var faberGeneratedWorkerCount = 3"), "{code}");
+        }
+    }
+}
