@@ -1431,19 +1431,16 @@ pub fn use_package_compiler_with_locale(
     false
 }
 
-/// Build-only package routing: [`use_package_compiler`] plus the C and
+/// Build-only package routing: [`use_package_compiler`] plus the C, Go and
 /// TypeScript builds' wider rule.
 ///
-/// `faber build --target c` and `faber build --target ts` send a lone
+/// `faber build --target c`, `--target go` and `--target ts` send a lone
 /// importing `.fab` to the package builder, because a build must link/compile
-/// sibling modules: a single translation unit or TypeScript file carries no
-/// sibling code, so the imported reference would fail to link (`CODEGEN001` in
-/// C, `TS2307` in TypeScript). Emit and check keep the shared single-file route.
+/// sibling modules: a single translation unit or emitted file carries no
+/// sibling code. Emit and check keep the shared single-file route.
 ///
-/// A `norma:` import widens the TypeScript build too: the package builder emits
-/// the provider module (`norma-fs.ts`, `norma-tensor.ts`, `norma-text.ts`) that
-/// the consumer's `./norma-*.js` specifier names, while the single-file route
-/// emits no provider and `tsc` fails `TS2307`.
+/// A `norma:` import widens the TypeScript build too: its package builder
+/// carries provider modules that single-file emission does not supply.
 ///
 /// The extra cases use the same source-reading import probe as `clif`: kernel
 /// imports alone do not widen the route, and probe failures do not become
@@ -1468,7 +1465,7 @@ pub fn use_package_compiler_for_build_with_locale(
     if use_package_compiler_with_locale(target, path, force_package, locale) {
         return true;
     }
-    matches!(target, Target::HirC | Target::HirTypeScript)
+    matches!(target, Target::HirC | Target::HirGo | Target::HirTypeScript)
         && path.extension().is_some_and(|ext| ext == "fab")
         && (super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
             || (target == Target::HirTypeScript

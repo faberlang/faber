@@ -333,6 +333,11 @@ fn an_import_declaring_entry_file_is_package_shaped_for_a_ts_build() {
         &plain,
         false,
     ));
+    assert!(!super::use_package_compiler_for_build(
+        Target::HirGo,
+        &plain,
+        false,
+    ));
     assert!(!super::use_package_compiler(
         Target::HirTypeScript,
         &entry,
@@ -374,6 +379,31 @@ fn a_norma_importing_file_is_package_shaped_for_a_ts_build() {
         &importa,
         false,
     ));
+}
+
+#[test]
+fn go_import_reference_cases_use_package_builds() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/keyword/importa");
+    for name in [
+        "alias.fab",
+        "importa.fab",
+        "imported-constant-projection.fab",
+        "imported-failable-record-call.fab",
+        "imported-record-return.fab",
+        "wildcard.fab",
+    ] {
+        let path = root.join(name);
+        assert!(path.is_file(), "missing {}", path.display());
+        assert!(
+            super::use_package_compiler_for_build(Target::HirGo, &path, false),
+            "{name}"
+        );
+        assert!(
+            !super::use_package_compiler(Target::HirGo, &path, false),
+            "{name}"
+        );
+    }
 }
 
 #[test]

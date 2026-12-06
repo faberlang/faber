@@ -2198,6 +2198,27 @@ fn select_emit_route_detects_package_directory_input() {
 }
 
 #[test]
+fn go_import_reference_cases_route_through_package_build() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/keyword/importa");
+    for name in [
+        "alias.fab",
+        "importa.fab",
+        "imported-constant-projection.fab",
+        "imported-failable-record-call.fab",
+        "imported-record-return.fab",
+        "wildcard.fab",
+    ] {
+        let mut test_case = case(Outcome::Pass, None);
+        test_case.input = root.join(name);
+        let route = super::select_emit_route(&test_case, "go", "external", &external_recipe());
+        assert!(route.package_build, "{name}");
+        let emit = super::select_emit_route(&test_case, "go", "emit", &external_recipe());
+        assert!(!emit.package_build, "{name}: emit stays single-file");
+    }
+}
+
+#[test]
 fn select_emit_route_detects_product_recipe() {
     let dir = tempfile::tempdir().expect("temporary case");
     let input = dir.path().join("main.fab");

@@ -840,7 +840,9 @@ fn select_emit_route(case: &Case, target: &str, mode: &str, recipe: &SuiteTarget
         || api_target.is_some_and(|api_target| {
             matches!(
                 api_target,
-                radix::module::Target::HirC | radix::module::Target::HirTypeScript
+                radix::module::Target::HirC
+                    | radix::module::Target::HirGo
+                    | radix::module::Target::HirTypeScript
             ) && faber_cli::package::use_package_compiler_for_build(api_target, &case.input, false)
         }))
         && matches!(mode, "external" | "build");
