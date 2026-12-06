@@ -180,6 +180,46 @@ fn release_smoke_consumer_prints_text_and_json_results() {
 
 #[cfg(feature = "mir-clif")]
 #[test]
+fn release_smoke_json_escapes_and_invalid_escapes() {
+    let source = r#"import from "norma:json"
+
+main {
+    do {
+        let json doc ← json.parse("{\"s\":\"\\n\\u0041\"}")
+        print json.stringify(doc)
+    }
+    catch err {
+        print "unexpected failure"
+    }
+
+    do {
+        let json doc ← json.parse("{\"s\":\"\\q\"}")
+        print json.stringify(doc)
+    }
+    catch err {
+        print "invalid escape"
+    }
+
+    do {
+        let json doc ← json.parse("{\"s\":\"\\u00X1\"}")
+        print json.stringify(doc)
+    }
+    catch err {
+        print "invalid unicode"
+    }
+}
+"#;
+    let (_dir, host, result) = run_consumer_on_clif("release-smoke-json-escapes", source);
+    result
+        .unwrap_or_else(|diagnostics| panic!("consumer should link and execute: {diagnostics:?}"));
+    assert_eq!(
+        host.stdout_lines,
+        [r#"{"s":"\nA"}"#, "invalid escape", "invalid unicode"]
+    );
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
 fn release_smoke_invalid_json_case_links_and_runs_on_clif() {
     let relative = "corpus/behavior/release-archive-norma-invalid-json/main.fab";
     let (_dir, _host, result) =

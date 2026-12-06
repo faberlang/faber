@@ -147,7 +147,7 @@ fn quote(mut list<u8> parts, string raw) → void {
 
         if letter not is none {
             parts.append(92 ↦ u8 ⊥ 0)
-            parts.append((letter coalesce 0) ↦ u8 ⊥ 0)
+            parts.append(letter ↦ u8 ⊥ 0)
         }
         elif lexer.is_control(c) {
             parts.append(92 ↦ u8 ⊥ 0)
