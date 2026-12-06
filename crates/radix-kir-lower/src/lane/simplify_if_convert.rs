@@ -265,6 +265,7 @@ fn safe_cost(expr: &Expr, params: &[Param], vars: &HashMap<VarId, ScalarType>) -
         Expr::Unary(UnaryOp::Not | UnaryOp::BitNot, _)
         | Expr::Compare(..)
         | Expr::Bitcast { .. } => 1,
+        Expr::Select { .. } if infer_scalar(expr, params, vars).is_some() => 1,
         Expr::Arith(
             ArithOp::BitAnd | ArithOp::BitOr | ArithOp::BitXor | ArithOp::And | ArithOp::Or,
             ..,

@@ -2600,3 +2600,7 @@ mod coords_tests;
 
 #[path = "simplify_if_convert.rs"]
 mod if_convert;
+
+#[cfg(test)]
+#[path = "simplify_if_convert_test.rs"]
+mod if_convert_tests;
