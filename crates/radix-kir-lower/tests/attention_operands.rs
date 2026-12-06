@@ -2,7 +2,7 @@
 //! kernel body and signature, the spec they make, and the by-name refusals.
 use radix_kir::{Determinism, KernelTier, ScalarType, Size, Target, validate};
 use radix_kir_lower::attention_operands::{
-    attention_form, attention_operands, attention_spec, lower_attention_kernel,
+    ScaleOperand, attention_form, attention_operands, attention_spec, lower_attention_kernel,
 };
 use radix_kir_lower::kernel_plan::BatchedAttentionKind;
 use radix_kir_lower::{CollectionKernelPlan, KernelEmission, LowerError};
@@ -193,7 +193,7 @@ fn the_live_form_reads_its_operands_from_the_body() {
     let (emission, plan, elems) = emission([2, 3, 64], 9, 9, false);
     let operands = attention_operands(&emission, &plan).expect("operands");
     assert_eq!(operands.cursor, None);
-    assert!((operands.scale - 0.125).abs() < f32::EPSILON);
+    assert_eq!(operands.scale, ScaleOperand::Literal(0.125));
     assert!(!operands.rows_runtime && !operands.capacity_runtime);
     let spec = attention_spec(
         "attention",

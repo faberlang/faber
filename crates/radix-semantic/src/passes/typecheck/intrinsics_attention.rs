@@ -2,8 +2,7 @@
 //!
 //! The catalog registers both the uncached three-argument row and the cached five-argument
 //! row. This module interprets them after lookup: the uncached call checks Q, K, V, and the
-//! explicit scale and returns the computed `[rows, kv * qpk * D]` shape; the cached call is
-//! refused until cache execution lands. Policy-word validation and forwarding stay in
+//! explicit scale and returns the computed `[rows, kv * qpk * D]` shape; the cached call also checks its two i32 cursor arguments. Policy-word validation and forwarding stay in
 //! `intrinsics`, which owns every tensor policy row.
 
 use super::TypeChecker;
@@ -14,8 +13,7 @@ use radix_lexer::Span;
 
 /// Check an attention call after its exact-arity row has been resolved.
 ///
-/// The five-argument cached form fails closed with `attention_cached_pending` and does not
-/// inspect cache semantics. The three-argument form requires a rank-four f32 Q
+/// Both forms require a rank-four f32 Q
 /// `[kv, qpk, rows, D]`, rank-three f32 K and V sharing `[kv, T, D]`, and an f32 scalar scale;
 /// it returns an f32 tensor whose second extent is `kv * qpk * D`. Static contradictions use
 /// `attention_shape_unsupported`, and non-f32 operands use `attention_element_unsupported`.
@@ -26,15 +24,7 @@ pub(super) fn check_tensor_attention(
     args: &mut [HirCallArg],
     span: Span,
 ) -> TypeId {
-    if args.len() == 5 {
-        checker.invalid_operand_types(
-            radix_diagnostics::DiagnosticId::AttentionCachedPending,
-            span,
-        );
-        checker.typecheck_call_arg_exprs(args);
-        return checker.error_type;
-    }
-    if args.len() != 3 {
+    if args.len() != 3 && args.len() != 5 {
         checker.wrong_arity(
             radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
             span,
@@ -48,6 +38,21 @@ pub(super) fn check_tensor_attention(
     let key_ty = checker.check_expr(&mut args[0].expr);
     let value_ty = checker.check_expr(&mut args[1].expr);
     let scale_ty = checker.check_expr_with_expected(&mut args[2].expr, Some(f32_ty));
+    let cursors_ok = if args.len() == 5 {
+        let i32_ty = checker
+            .types
+            .sized_numeric(Primitive::Int, NumericWidth::I32);
+        let valid = checker.check_expr_with_expected(&mut args[3].expr, Some(i32_ty));
+        let pos = checker.check_expr_with_expected(&mut args[4].expr, Some(i32_ty));
+        [valid, pos].into_iter().all(|ty| {
+            matches!(
+                checker.types.get(checker.resolve_inferred_type(ty)),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::I32)
+            )
+        })
+    } else {
+        true
+    };
     let Some((query_element, query_dims)) = tensor_element_and_dims(checker, receiver_ty) else {
         return attention_shape_error(checker, span);
     };
@@ -70,6 +75,7 @@ pub(super) fn check_tensor_attention(
         || !is_f32(checker, key_element)
         || !is_f32(checker, value_element)
         || !is_f32(checker, scale_ty)
+        || !cursors_ok
     {
         checker.invalid_operand_types(
             radix_diagnostics::DiagnosticId::AttentionElementUnsupported,

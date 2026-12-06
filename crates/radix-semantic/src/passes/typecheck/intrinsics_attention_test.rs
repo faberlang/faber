@@ -172,10 +172,17 @@ fn attention_wrong_value_arity_is_an_unknown_method() {
 }
 
 #[test]
-fn attention_refuses_the_cached_five_argument_form() {
+fn attention_accepts_the_cached_five_argument_form() {
+    let _ = analyze_ok_la(
+        "functio attend(tensor<f32, [2, 4, 3, 8]> q, tensor<f32, [2, 5, 8]> k, tensor<f32, [2, 5, 8]> v, f32 scale, i32 valid, i32 pos) → tensor<f32, [3, 64]> {\n    redde q.attention<via causal>(k, v, scale, valid, pos)\n}\n",
+    );
+}
+
+#[test]
+fn attention_rejects_non_i32_cursors() {
     assert_rejects_with_id_la(
-        "functio attend(tensor<f32, [2, 4, 3, 8]> q, tensor<f32, [2, 5, 8]> k, tensor<f32, [2, 5, 8]> v, f32 scale, i32 valid, i32 pos) {\n    redde q.attention<via causal>(k, v, scale, valid, pos)\n}\n",
-        DiagnosticId::AttentionCachedPending,
+        "functio attend(tensor<f32, [2, 4, 3, 8]> q, tensor<f32, [2, 5, 8]> k, tensor<f32, [2, 5, 8]> v, f32 scale, f32 valid, i32 pos) {\n    redde q.attention<via causal>(k, v, scale, valid, pos)\n}\n",
+        DiagnosticId::AttentionElementUnsupported,
     );
 }
 

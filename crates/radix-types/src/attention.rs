@@ -8,22 +8,27 @@ use crate::{IndexExpr, Type, TypeId, TypeTable};
 /// # Errors
 /// Returns `attention_shape_unsupported` for incompatible or non-static shapes.
 pub fn attention_axes(types: &TypeTable, operands: [TypeId; 3]) -> Result<[i64; 5], &'static str> {
+    attention_axes_for_cache(types, operands, false)
+}
+
+/// Infer attention axes, allowing cache capacity to differ from query rows when cached.
+///
+/// # Errors
+/// Returns `attention_shape_unsupported` for incompatible or non-static shapes.
+pub fn attention_axes_for_cache(
+    types: &TypeTable,
+    operands: [TypeId; 3],
+    cached: bool,
+) -> Result<[i64; 5], &'static str> {
     const ISSUE: &str = "attention_shape_unsupported";
-    fn dims(types: &TypeTable, ty: TypeId) -> Option<Vec<u64>> {
+    fn dims(types: &TypeTable, ty: TypeId) -> Option<Vec<crate::IndexId>> {
         let shape = match types.get(ty) {
             Type::Tensor(_, shape) => shape,
             Type::Alias(_, target) => return dims(types, *target),
             _ => return None,
         };
         match types.get_index(*shape) {
-            IndexExpr::Literal(n) => Some(vec![*n]),
-            IndexExpr::Tuple(dims) => dims
-                .iter()
-                .map(|dim| match types.get_index(*dim) {
-                    IndexExpr::Literal(n) => Some(*n),
-                    _ => None,
-                })
-                .collect(),
+            IndexExpr::Tuple(dims) => Some(dims.clone()),
             _ => None,
         }
     }
@@ -36,21 +41,29 @@ pub fn attention_axes(types: &TypeTable, operands: [TypeId; 3]) -> Result<[i64; 
     else {
         return Err(ISSUE);
     };
-    if [*kv, *qpk, *seq, *dim].contains(&0)
-        || kv != kkv
-        || kv != vkv
-        || seq != kseq
-        || seq != vseq
-        || dim != kdim
-        || dim != vdim
+    let literal = |id| match types.get_index(id) {
+        IndexExpr::Literal(n) if *n > 0 => Some(*n),
+        _ => None,
+    };
+    let (Some(kv), Some(qpk), Some(seq), Some(dim)) =
+        (literal(*kv), literal(*qpk), literal(*seq), literal(*dim))
+    else {
+        return Err(ISSUE);
+    };
+    if literal(*kkv) != Some(kv)
+        || literal(*vkv) != Some(kv)
+        || literal(*kdim) != Some(dim)
+        || literal(*vdim) != Some(dim)
+        || !types.index_equals(*kseq, *vseq)
+        || matches!(types.get_index(*kseq), IndexExpr::Literal(0))
+        || (!cached && literal(*kseq) != Some(seq))
     {
         return Err(ISSUE);
     }
     let hidden = kv
-        .checked_mul(*qpk)
-        .and_then(|n| n.checked_mul(*dim))
+        .checked_mul(qpk)
+        .and_then(|n| n.checked_mul(dim))
         .ok_or(ISSUE)?;
-    let [a, b, c, d, e] =
-        [*kv, *qpk, *seq, *dim, hidden].map(|n| i64::try_from(n).map_err(|_| ISSUE));
+    let [a, b, c, d, e] = [kv, qpk, seq, dim, hidden].map(|n| i64::try_from(n).map_err(|_| ISSUE));
     Ok([a?, b?, c?, d?, e?])
 }

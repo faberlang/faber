@@ -506,21 +506,22 @@ kernel attend(tensor<f32, [2, 2, 4, 8]> q, tensor<f32, [{kshape}]> k, tensor<f32
         .expect("attention plan");
     assert!(matches!(plan, radix_kir_lower::CollectionKernelPlan::BatchedAttention(_)));
     let emission = radix_kir_lower::KernelEmission { function: function.clone(), signature, types: None };
-    radix_kir_lower::attention_operands::attention_operands(&emission, &plan)
+    let operands = radix_kir_lower::attention_operands::attention_operands(&emission, &plan)
         .unwrap_or_else(|e| panic!("fused operands: {e:?}; {:#?}", emission.function));
+    assert_eq!(operands.scale, radix_kir_lower::attention_operands::ScaleOperand::Literal(0.5));
     let mut wrong_return = emission.clone();
     wrong_return.function.blocks[0].terminator.kind =
         radix_mir::MirTerminatorKind::Return(Some(radix_mir::MirOperand::Constant(radix_mir::MirConstant::Unit)));
     assert!(radix_kir_lower::attention_operands::attention_operands(&wrong_return, &plan).is_err());
     assert_eq!(call.args.len(), 10);
-    assert!(matches!(call.args[3], MirOperand::Constant(MirConstant::Float(v)) if v == 0.5));
     for (operand, n) in call.args[4..].iter().zip([5, 2, 2, 4, 8, 32]) {
         assert!(matches!(operand, MirOperand::Constant(MirConstant::Int(v)) if *v == n));
     }
+    let runtime = analyze(&source("<via causal>", "scale", "2, 4, 8"));
+    lower_analyzed_unit(runtime.application_view(), MirLoweringOptions::default()).expect("runtime scale lowers");
     for (policy, scale, shape, issue) in [
         ("", "0.5", "2, 4, 8", "attention_policy_full_unsupported"),
         ("<via full>", "0.5", "2, 4, 8", "attention_policy_full_unsupported"),
-        ("<via causal>", "scale", "2, 4, 8", "attention_scale_not_constant"),
         ("<via causal>", "0.5", "2, 3, 8", "attention_shape_unsupported"),
     ] {
         let analysis = analyze(&source(policy, scale, shape));

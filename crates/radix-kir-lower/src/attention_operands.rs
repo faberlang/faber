@@ -19,7 +19,9 @@
 use crate::CollectionKernelPlan;
 use crate::KernelEmission;
 use crate::LowerError;
-use crate::attention::{AttentionOperand, AttentionSpec, build_classes};
+use crate::attention::{
+    AttentionOperand, AttentionScale, AttentionSpec, CursorScalar, CursorSource, build_classes,
+};
 use crate::kernel_plan::{BatchedAttentionKind, BatchedAttentionPlan};
 use radix_kir::{Determinism, KernelTier, Program, ScalarType, Size, Target};
 use radix_mir::{
@@ -37,9 +39,11 @@ pub struct AttentionOperands {
     pub v: u32,
     /// The invocation-state cursor of the prefix form.
     pub cursor: Option<u32>,
+    /// Cached source form: (valid length, query position).
+    pub scalar_cursor: Option<(CursorOperand, CursorOperand)>,
     pub out: u32,
     /// The score scale, as the `f32` the operation computes with.
-    pub scale: f32,
+    pub scale: ScaleOperand,
     /// Whether the signature binds the query's row count (axis 2) as a
     /// run-time extent.
     pub rows_runtime: bool,
@@ -48,6 +52,20 @@ pub struct AttentionOperands {
     pub capacity_runtime: bool,
     /// The key's element count, when literal.
     pub k_count: Option<u64>,
+}
+
+/// Scale as a literal or a scalar resource binding.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScaleOperand {
+    Literal(f32),
+    Binding(u32),
+}
+
+/// Cursor word, literal or scalar resource binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorOperand {
+    Literal(i32),
+    Binding(u32),
 }
 
 /// The recipe name of a batched-attention kind this lowering does not take,
@@ -110,9 +128,18 @@ pub fn attention_operands(
     let [block] = emission.function.blocks.as_slice() else {
         return Err(fused());
     };
-    let [statement] = block.statements.as_slice() else {
+    let Some((statement, prefix)) = block.statements.split_last() else {
         return Err(fused());
     };
+    // Literal expressions may leave a dead temporary assignment before the
+    // call. No other computation is part of the fused kernel.
+    if !prefix.iter().all(|statement| matches!(
+        &statement.kind,
+        MirStatementKind::Assign { place: MirPlace { base: MirPlaceBase::Temp(_), projections }, value }
+            if projections.is_empty() && matches!(&value.kind, radix_mir::MirValueKind::Operand(MirOperand::Constant(_)))
+    )) {
+        return Err(fused());
+    }
     let MirStatementKind::RuntimeCall {
         destination: Some(destination),
         call,
@@ -130,21 +157,19 @@ pub fn attention_operands(
     {
         return Err(fused());
     }
-    let places: Vec<&MirOperand> = call
-        .args
-        .iter()
-        .take_while(|operand| matches!(operand, MirOperand::Place(_)))
-        .collect();
-    if places.len() < 3 {
-        return Err(LowerError::NotYet {
-            recipe: "batched attention unfused context",
-        });
-    }
-    if places.len() > 4 {
-        return Err(shape(
-            "an attention call with more than four tensor operands",
-        ));
-    }
+    // The kind and five axes are trailing constants. The source cached form
+    // inserts valid_len and query_pos between scale and kind.
+    let kind_index = call.args.len().checked_sub(6).ok_or_else(fused)?;
+    let (scale_index, has_buffer, has_scalars) = match kind_index {
+        4 => (3, false, false),
+        5 => (4, true, false),
+        6 => (3, false, true),
+        _ => {
+            return Err(LowerError::NotYet {
+                recipe: "batched attention unfused context",
+            });
+        }
+    };
     let signature = &emission.signature;
     let output_local = signature.output.source_local;
     if operand_local(&MirOperand::Place(destination.clone())) != output_local
@@ -165,23 +190,66 @@ pub fn attention_operands(
             })
             .ok_or(shape("an attention operand with no storage binding"))
     };
-    let q = storage(places[0])?;
-    let k = storage(places[1])?;
-    let v = storage(places[2])?;
-    let cursor = places.get(3).map(|operand| storage(operand)).transpose()?;
-    // The score scale: the call's first float constant.
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "the scale is an f32 operand, as the plan narrows it"
-    )]
-    let scale = call
-        .args
-        .iter()
-        .find_map(|operand| match operand {
-            MirOperand::Constant(MirConstant::Float(value)) => Some(*value as f32),
-            _ => None,
-        })
-        .ok_or(shape("an attention call with no scale constant"))?;
+    let q = storage(&call.args[0])?;
+    let k = storage(&call.args[1])?;
+    let v = storage(&call.args[2])?;
+    let cursor = if has_buffer {
+        Some(storage(&call.args[3])?)
+    } else {
+        None
+    };
+    let cursor_scalar = |operand: &MirOperand| -> Result<CursorOperand, LowerError> {
+        match operand {
+            MirOperand::Constant(MirConstant::Int(value)) => i32::try_from(*value)
+                .map(CursorOperand::Literal)
+                .map_err(|_| shape("an attention cursor outside i32")),
+            operand => {
+                let resource = storage(operand)?;
+                if resource.element_count != 1 {
+                    return Err(shape("an attention cursor that is not scalar"));
+                }
+                Ok(CursorOperand::Binding(resource.binding))
+            }
+        }
+    };
+    let scalar_cursor = if has_scalars {
+        Some((cursor_scalar(&call.args[4])?, cursor_scalar(&call.args[5])?))
+    } else {
+        None
+    };
+    #[allow(clippy::cast_possible_truncation, reason = "the scale computes as f32")]
+    let scale = match &call.args[scale_index] {
+        MirOperand::Constant(MirConstant::Float(value)) => ScaleOperand::Literal(*value as f32),
+        MirOperand::Temp(temp) => {
+            let value = prefix
+                .iter()
+                .rev()
+                .find_map(|statement| match &statement.kind {
+                    MirStatementKind::Assign {
+                        place:
+                            MirPlace {
+                                base: MirPlaceBase::Temp(id),
+                                projections,
+                            },
+                        value,
+                    } if id == temp && projections.is_empty() => Some(&value.kind),
+                    _ => None,
+                });
+            match value {
+                Some(radix_mir::MirValueKind::Operand(MirOperand::Constant(
+                    MirConstant::Float(value),
+                ))) => ScaleOperand::Literal(*value as f32),
+                _ => return Err(fused()),
+            }
+        }
+        operand => {
+            let resource = storage(operand)?;
+            if resource.element_count != 1 {
+                return Err(shape("an attention scale that is not scalar"));
+            }
+            ScaleOperand::Binding(resource.binding)
+        }
+    };
     let extent = |binding: u32, wanted: u32| {
         resources.iter().any(|r| {
             matches!(
@@ -200,6 +268,7 @@ pub fn attention_operands(
         k: k.binding,
         v: v.binding,
         cursor: cursor.map(|c| c.binding),
+        scalar_cursor,
         out: signature.output.binding,
         scale,
         rows_runtime: extent(q.binding, 2),
@@ -247,7 +316,7 @@ pub fn attention_spec(
         Size::lit(plan.seq)
     };
     let capacity = if operands.capacity_runtime {
-        if operands.cursor.is_none() {
+        if operands.cursor.is_none() && operands.scalar_cursor.is_none() {
             return Err(shape(
                 "a run-time cache capacity with no invocation-state cursor",
             ));
@@ -260,7 +329,10 @@ pub fn attention_spec(
             _ => return Err(shape("a key whose element count does not fit the plan")),
         }
     };
-    if operands.cursor.is_none() && capacity != Size::lit(plan.seq) {
+    if operands.cursor.is_none()
+        && operands.scalar_cursor.is_none()
+        && capacity != Size::lit(plan.seq)
+    {
         return Err(shape("a cache-shaped key with no invocation-state cursor"));
     }
     Ok(AttentionSpec {
@@ -268,12 +340,39 @@ pub fn attention_spec(
         q: operand(operands.q)?,
         k: operand(operands.k)?,
         v: operand(operands.v)?,
-        cursor: operands.cursor.map(operand).transpose()?,
+        cursor: if let Some((valid_len, pos)) = operands.scalar_cursor {
+            let scalar = |value| match value {
+                CursorOperand::Literal(value) => Ok(CursorScalar::Literal(value)),
+                CursorOperand::Binding(binding) => {
+                    if elem(binding)? != ScalarType::I32 {
+                        return Err(shape("an attention cursor that is not i32"));
+                    }
+                    Ok(CursorScalar::Binding(name(binding)))
+                }
+            };
+            Some(CursorSource::Scalars {
+                pos: scalar(pos)?,
+                valid_len: scalar(valid_len)?,
+            })
+        } else {
+            operands
+                .cursor
+                .map(|binding| operand(binding).map(CursorSource::Buffer))
+                .transpose()?
+        },
         out: operand(operands.out)?,
         kv_heads: plan.kv_heads,
         q_per_kv: plan.q_per_kv,
         head_dim: plan.head_dim,
-        scale: operands.scale,
+        scale: match operands.scale {
+            ScaleOperand::Literal(value) => AttentionScale::Literal(value),
+            ScaleOperand::Binding(binding) => {
+                if elem(binding)? != ScalarType::F32 {
+                    return Err(shape("an attention scale that is not f32"));
+                }
+                AttentionScale::Scalar(name(binding))
+            }
+        },
         query_rows,
         capacity,
         determinism,

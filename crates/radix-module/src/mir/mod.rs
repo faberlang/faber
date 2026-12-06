@@ -546,3 +546,7 @@ mod eligible_scope_tests;
 #[cfg(all(test, feature = "mir-clif"))]
 #[path = "negative_power_jit_test.rs"]
 mod negative_power_jit_test;
+
+#[cfg(test)]
+#[path = "attention_cached_test.rs"]
+mod attention_cached_test;

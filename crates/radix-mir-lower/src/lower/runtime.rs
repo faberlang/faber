@@ -1742,21 +1742,18 @@ impl FunctionBuilder<'_> {
             TensorSoftmaxMask::Causal => None,
             TensorSoftmaxMask::Forwarded(param) => Some(param),
         };
-        let [k, v, scale] = args else {
-            self.errors
-                .push(attention_error(expr.span, "attention_shape_unsupported"));
-            return None;
-        };
-        let scale = match &scale.expr.kind {
-            HirExpressionKind::Literal(HirLiteral::Float(value) | HirLiteral::FloatText { value, .. }) => *value,
+        let (k, v, scale, cursors) = match args {
+            [k, v, scale] => (k, v, scale, None),
+            [k, v, scale, valid, pos] => (k, v, scale, Some((valid, pos))),
             _ => {
                 self.errors
-                    .push(attention_error(expr.span, "attention_scale_not_constant"));
+                    .push(attention_error(expr.span, "attention_shape_unsupported"));
                 return None;
             }
         };
         let operand_types = [receiver.ty?, k.expr.ty?, v.expr.ty?].map(|ty| self.method_receiver_payload_id(ty));
-        let axes = match radix_types::attention::attention_axes(self.types, operand_types) {
+        let axes = match radix_types::attention::attention_axes_for_cache(self.types, operand_types, cursors.is_some())
+        {
             Ok(axes) => axes,
             Err(issue) => {
                 self.errors.push(attention_error(expr.span, issue));
@@ -1766,13 +1763,13 @@ impl FunctionBuilder<'_> {
         let q = self.lower_expr_value(receiver)?;
         let k = self.lower_expr_value(&k.expr)?;
         let v = self.lower_expr_value(&v.expr)?;
-        let mut operands = vec![
-            q,
-            k,
-            v,
-            MirOperand::Constant(MirConstant::Float(scale)),
-            MirOperand::Constant(MirConstant::Int(5)),
-        ];
+        let scale = self.lower_expr_value(&scale.expr)?;
+        let mut operands = vec![q, k, v, scale];
+        if let Some((valid, pos)) = cursors {
+            operands.push(self.lower_expr_value(&valid.expr)?);
+            operands.push(self.lower_expr_value(&pos.expr)?);
+        }
+        operands.push(MirOperand::Constant(MirConstant::Int(5)));
         operands.extend(
             axes.into_iter()
                 .map(|n| MirOperand::Constant(MirConstant::Int(n))),

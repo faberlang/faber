@@ -111,8 +111,8 @@
 
 use crate::LowerError;
 use radix_kir::build::expr::{
-    add, and, bit_xor, convert, div, eq, group_x, gt, index, lit_f32, lit_u32, lit_u64, lt, math1,
-    mul, or, rem, select, sub, subgroup_broadcast, subgroup_shuffle, thread_x,
+    add, and, bit_xor, convert, div, eq, group_x, gt, index, lit_f32, lit_i32, lit_u32, lit_u64,
+    lt, math1, mul, or, rem, select, sub, subgroup_broadcast, subgroup_shuffle, thread_x,
 };
 use radix_kir::build::{KernelBuilder, ProgramBuilder};
 use radix_kir::ir::{ArithOp, MathFn};
@@ -144,6 +144,30 @@ impl AttentionOperand {
     }
 }
 
+/// The score scale is either fixed in the call or supplied as a scalar parameter.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AttentionScale {
+    Literal(f32),
+    Scalar(String),
+}
+
+/// A cursor word supplied by value or bound as an i32 kernel parameter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CursorScalar {
+    Literal(i32),
+    Binding(String),
+}
+
+/// The prefix cursor's source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CursorSource {
+    Buffer(AttentionOperand),
+    Scalars {
+        pos: CursorScalar,
+        valid_len: CursorScalar,
+    },
+}
+
 /// Everything an attention program is built from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AttentionSpec {
@@ -156,14 +180,14 @@ pub struct AttentionSpec {
     pub v: AttentionOperand,
     /// The invocation-state cursor (`u32[4]`) of the prefix form; `None` is
     /// the causal live form.
-    pub cursor: Option<AttentionOperand>,
+    pub cursor: Option<CursorSource>,
     /// The output, `[rows, kv_heads * q_per_kv * head_dim]`.
     pub out: AttentionOperand,
     pub kv_heads: u64,
     pub q_per_kv: u64,
     pub head_dim: u64,
     /// The score scale (applied to the dot product).
-    pub scale: f32,
+    pub scale: AttentionScale,
     /// The query row count: a literal or an extent of the query buffer.
     pub query_rows: Size,
     /// The token stride of K and V: a literal or an extent of the key buffer.
@@ -246,7 +270,9 @@ pub fn build(
     if spec.head_dim > MAX_HEAD_DIM {
         return Err(shape("an attention head wider than 1024"));
     }
-    if !spec.scale.is_finite() || spec.scale == 0.0 {
+    if let AttentionScale::Literal(scale) = spec.scale
+        && (!scale.is_finite() || scale == 0.0)
+    {
         return Err(shape("an attention scale that is zero or not finite"));
     }
     let width = target.subgroup_width;
@@ -269,7 +295,7 @@ pub fn build(
         loaded(operand.elem)?;
     }
     loaded(spec.out.elem)?;
-    if let Some(cursor) = &spec.cursor
+    if let Some(CursorSource::Buffer(cursor)) = &spec.cursor
         && cursor.elem != ScalarType::U32
     {
         return Err(shape("an attention cursor that is not u32"));
@@ -288,11 +314,39 @@ pub fn build(
     let qb = kernel.buffer(&spec.q.name, spec.q.elem, Access::Read);
     let kb = kernel.buffer(&spec.k.name, spec.k.elem, Access::Read);
     let vb = kernel.buffer(&spec.v.name, spec.v.elem, Access::Read);
-    let cursor = spec
-        .cursor
-        .as_ref()
-        .map(|cursor| kernel.buffer(&cursor.name, cursor.elem, Access::Read));
+    let cursor_buffer = match &spec.cursor {
+        Some(CursorSource::Buffer(cursor)) => {
+            Some(kernel.buffer(&cursor.name, cursor.elem, Access::Read))
+        }
+        _ => None,
+    };
     let out = kernel.buffer(&spec.out.name, spec.out.elem, Access::Write);
+    let scale = match &spec.scale {
+        AttentionScale::Literal(value) => lit_f32(*value),
+        AttentionScale::Scalar(name) => kernel.scalar(name, ScalarType::F32),
+    };
+    let cursor_scalars = if let Some(CursorSource::Scalars { pos, valid_len }) = &spec.cursor {
+        let mut scalar = |value: &CursorScalar| match value {
+            CursorScalar::Literal(value) => lit_i32(*value),
+            CursorScalar::Binding(name) => kernel.scalar(name, ScalarType::I32),
+        };
+        let pos_expr = scalar(pos);
+        let valid_expr = if pos == valid_len {
+            pos_expr.clone()
+        } else {
+            scalar(valid_len)
+        };
+        // Signed source values must never become large unsigned buffer indices.
+        let nonnegative = |value: Expr| {
+            convert(
+                select(lt(value.clone(), lit_i32(0)), lit_i32(0), value),
+                ScalarType::U32,
+            )
+        };
+        Some((nonnegative(pos_expr), nonnegative(valid_expr)))
+    } else {
+        None
+    };
     let window = kernel.range(UNIT_WINDOW);
     let query_rows = size_expr(&mut kernel, &spec.query_rows)?;
     let capacity = size_expr(&mut kernel, &spec.capacity)?;
@@ -352,7 +406,6 @@ pub fn build(
     let slots = u32::try_from(spec.head_dim.div_ceil(u64::from(width)))
         .map_err(|_| shape("an attention head wider than 2^32 - 1"))?;
     let whole = spec.head_dim.is_multiple_of(u64::from(width));
-    let scale = spec.scale;
     let hd_u64 = || lit_u64(spec.head_dim);
 
     kernel.if_then(live, |b| {
@@ -371,27 +424,34 @@ pub fn build(
         };
         let group = b.bind(div(head.clone(), lit_u32(q_per_kv)));
         // The tokens this row reads.
-        let token_end = match &cursor {
-            // The live form reads the row's own prefix, never past the
-            // token stride (a run-time row count can exceed a literal one).
-            None => min(index(add(row.clone(), lit_u32(1))), capacity.clone()),
-            Some(cursor) => {
-                let position = cursor.load(lit_u32(0));
-                let valid_len = cursor.load(lit_u32(1));
-                let invocation_rows = cursor.load(lit_u32(2));
-                // `position + row + 1` in 64 bits: a cursor near 2^32 must not
-                // wrap before the bounds below.
-                let causal_end = add(add(u64_of(position), u64_of(row.clone())), lit_u64(1));
-                let bounded = convert(
-                    min(min(causal_end, u64_of(valid_len)), u64_of(capacity.clone())),
-                    ScalarType::U32,
-                );
-                let readable = and(
-                    lt(row.clone(), query_rows.clone()),
-                    lt(row.clone(), invocation_rows),
-                );
-                select(readable, bounded, lit_u32(0))
-            }
+        let token_end = if let Some((position, valid_len)) = &cursor_scalars {
+            let causal_end = add(
+                add(u64_of(position.clone()), u64_of(row.clone())),
+                lit_u64(1),
+            );
+            convert(
+                min(
+                    min(causal_end, u64_of(valid_len.clone())),
+                    u64_of(capacity.clone()),
+                ),
+                ScalarType::U32,
+            )
+        } else if let Some(cursor) = &cursor_buffer {
+            let position = cursor.load(lit_u32(0));
+            let valid_len = cursor.load(lit_u32(1));
+            let invocation_rows = cursor.load(lit_u32(2));
+            let causal_end = add(add(u64_of(position), u64_of(row.clone())), lit_u64(1));
+            let bounded = convert(
+                min(min(causal_end, u64_of(valid_len)), u64_of(capacity.clone())),
+                ScalarType::U32,
+            );
+            let readable = and(
+                lt(row.clone(), query_rows.clone()),
+                lt(row.clone(), invocation_rows),
+            );
+            select(readable, bounded, lit_u32(0))
+        } else {
+            min(index(add(row.clone(), lit_u32(1))), capacity.clone())
         };
         let token_end = b.bind(token_end);
         // Flat offsets, `u64`: the query row's first element, the KV head's
@@ -523,7 +583,7 @@ pub fn build(
                         },
                     )
                 };
-                let score = b.bind(mul(dot, lit_f32(scale)));
+                let score = b.bind(mul(dot, scale.clone()));
                 let next = b.bind(select(gt(score.clone(), m.get()), score.clone(), m.get()));
                 // While every score so far is `-inf`, the maximum is `-inf` and
                 // `exp(-inf - -inf)` is NaN: rescale against zero instead, so

@@ -768,8 +768,11 @@ pub fn contract_shape_signature(
             );
             for (ordinal, &local) in operands.iter().enumerate() {
                 let ty = function_local_ty(function, local)?;
-                let dims = radix_mir::tensor_type::tensor_dims(ty, validation)
-                    .map_err(PlanMappingError::mapping)?;
+                let Ok(dims) = radix_mir::tensor_type::tensor_dims(ty, validation) else {
+                    // Scalar scale and cursor parameters are bound by value.
+                    data_flow_element_ty_and_count_or_runtime(ty, validation)?;
+                    continue;
+                };
                 let runtime_projection_rows = runtime_projection
                     && ordinal == 0
                     && matches!(
@@ -777,7 +780,9 @@ pub fn contract_shape_signature(
                         [radix_mir::tensor_type::Dim::Runtime, radix_mir::tensor_type::Dim::Literal(width)]
                             if *width == hidden
                     );
-                if !runtime_projection_rows {
+                if !runtime_projection_rows
+                    && kind != crate::kernel_plan::BatchedAttentionKind::ContextSequenceMajor
+                {
                     radix_mir::tensor_type::tensor_literal_dims(ty, validation)
                         .map_err(PlanMappingError::mapping)?;
                 }
@@ -827,8 +832,9 @@ pub fn contract_shape_signature(
             };
             for &local in &operands {
                 let ty = function_local_ty(function, local)?;
-                let dims = radix_mir::tensor_type::tensor_dims(ty, validation)
-                    .map_err(PlanMappingError::mapping)?;
+                let Ok(dims) = radix_mir::tensor_type::tensor_dims(ty, validation) else {
+                    continue;
+                };
                 let binding = signature
                     .resources()
                     .find(|resource| {
@@ -2475,6 +2481,28 @@ fn recipe_operand_locals_with_right_source(
     } else {
         call.args.len()
     };
+    if matches!(
+        call.intrinsic,
+        MirIntrinsic::Collection(MirCollectionOp::TensorBatchedAttention)
+    ) {
+        let kind_index = call.args.len().saturating_sub(6);
+        if matches!(
+            call.args.get(kind_index),
+            Some(MirOperand::Constant(
+                MirConstant::Int(5) | MirConstant::UInt(5)
+            ))
+        ) {
+            let mut locals = Vec::new();
+            for arg in &call.args[..kind_index] {
+                if let Some(local) = radix_mir::read_analysis::operand_local(arg)
+                    && !locals.contains(&local)
+                {
+                    locals.push(local);
+                }
+            }
+            return Ok(locals);
+        }
+    }
     // A resident transposed view binds its source parameter: the product reads that physical
     // buffer out-major, and the view itself has no storage.
     let residents = radix_mir::resident_transpose::structural_resident_transposes(function);
