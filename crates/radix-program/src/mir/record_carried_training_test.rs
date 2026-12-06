@@ -216,3 +216,185 @@ fn nil()"#).replace("let _ gradients ← backward[0]", "let _ unused ← other_b
         );
     });
 }
+
+/// One entry holding both the carried record fold and a plain tensor training loop. The record
+/// route still recognizes the fold beside the second identity: admitting the record alone would
+/// select a repeating program without the tensor loop's parameter and gradient links, so the
+/// tensor identity must stay visible to admission next to the complete record rows.
+#[test]
+fn record_carried_fold_beside_tensor_loop_keeps_both_identities_visible() {
+    let source = SOURCE
+        .replace(
+            "fn nil()",
+            r#"@ radix { lane = "air" }
+@ radix backward "tensor_loss_backward"
+@ public
+kernel tensor_loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> c) → f32 {
+    let _ product ← x ⋅ w
+    let _ shifted ← product + c
+    return shifted.mean()
+}
+
+fn nil()"#,
+        )
+        .replace(
+            "fn step(",
+            r#"fn tensor_step<size K, size N>(tensor<f32, [K, N]> p, tensor<f32, [K, N]> g, f32 lr) → tuple<tensor<f32, [K, N]>, tensor<f32, [K, N]>> {
+    let tensor<f32, [K, N]> updated ← p - g * lr
+    return tuple<tensor<f32, [K, N]>, tensor<f32, [K, N]>> [updated, g]
+}
+
+fn step("#,
+        )
+        .replace(
+            "        return { weights = { a = next.left, b = next.right }, history = [i] }\n    }\n}\n",
+            r#"        return { weights = { a = next.left, b = next.right }, history = [i] }
+    }
+
+    let list<f32> values ← [1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [4, 4]> x ← values ↦ tensor<f32, [4, 4]>
+    mut tensor<f32, [4, 4]> w ← values ↦ tensor<f32, [4, 4]>
+    let tensor<f32, [4, 4]> c ← values ↦ tensor<f32, [4, 4]>
+    let list<f32> scales ← [0.5, 1.0, 1.5]
+    let list<f32> rates ← [1.0, 2.0, 4.0]
+    let f32 total ← reduce from scales with rates carry 0.0 as acc let sx with sy {
+        return acc + sx * sy
+    }
+    let int steps ← scales.length()
+    for exclusive steps let s {
+        let f32 sx ← scales[s]
+        let f32 sy ← rates[s]
+        let _ gradients ← tensor_loss_backward(x, w, c, nil(), 1.0)
+        let [dx, dw, dc] ← gradients
+        let _ updated ← tensor_step(w, dw, sx)
+        let [w_next, dw_next] ← updated
+        w ← w_next
+        print dx[[0, 0]]
+        print dc[[3, 3]]
+    }
+    print total
+    print tensor_loss(x, w, c)
+}
+"#,
+        );
+    with_fixture(&source, |lowered| {
+        let mir = &lowered.validated;
+        let names = radix_mir::names::MirNames::new(
+            mir.program(),
+            mir.validation().types.as_table(),
+            &lowered.interner,
+        );
+        let entry = names.entry_function().unwrap();
+        let facts = record_carried_training(entry, mir, &lowered.interner, &lowered.companions)
+            .expect("the record selection stays covered")
+            .expect("record training");
+        let path = |labels: &[&str]| {
+            TrainingLeafPath(
+                labels
+                    .iter()
+                    .map(|label| lowered.interner.lookup(label).unwrap())
+                    .collect(),
+            )
+        };
+        let named = |name: &str| {
+            mir.program()
+                .functions
+                .iter()
+                .find(|function| {
+                    function
+                        .name
+                        .is_some_and(|symbol| lowered.interner.resolve(symbol) == name)
+                })
+                .unwrap()
+        };
+        // The record rows are the pure fixture's rows, unchanged by the tensor loop.
+        assert_eq!(
+            facts
+                .trainable
+                .iter()
+                .map(|row| (row.carried_path.clone(), row.update_path.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (path(&["weights", "a"]), path(&["left"])),
+                (path(&["weights", "b"]), path(&["right"]))
+            ]
+        );
+        assert!(
+            facts
+                .trainable
+                .iter()
+                .all(|row| row.selected_by == Some(facts.record_selections[0]))
+        );
+        assert_eq!(facts.record_selections.len(), 1);
+        assert_eq!(
+            facts
+                .gradients
+                .iter()
+                .map(|row| (row.producer_path.clone(), row.consumer_path.clone()))
+                .collect::<Vec<_>>(),
+            [(path(&["a"]), path(&["x"])), (path(&["b"]), path(&["y"]))]
+        );
+        assert_eq!(facts.sources.len(), 1);
+        assert_eq!(facts.sources[0].source_position, 1);
+        assert_eq!(
+            facts.traces,
+            [DeviceCarriedTrace {
+                state: facts.range.as_ref().unwrap().state,
+                path: path(&["history"])
+            }]
+        );
+
+        // The tensor identity stays in the same entry: a selected tensor local that the
+        // tuple-return step both reads and rebinds.
+        let step = named("tensor_step");
+        let backward = named("tensor_loss_backward");
+        let relation = lowered
+            .companions
+            .iter()
+            .find(|relation| Some(relation.companion) == backward.source)
+            .unwrap();
+        assert!(relation.device_resident && !relation.selected_inputs.is_empty());
+        let w = entry
+            .locals
+            .iter()
+            .find(|local| {
+                local
+                    .name
+                    .is_some_and(|name| lowered.interner.resolve(name) == "w")
+            })
+            .unwrap()
+            .id;
+        let is_w = |operand: &radix_mir::MirOperand| {
+            *operand == radix_mir::MirOperand::Place(radix_mir::MirPlace::local(w))
+        };
+        let mut calls = entry
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|statement| match &statement.kind {
+                radix_mir::MirStatementKind::Call { callee, args, .. } => Some((callee, args)),
+                _ => None,
+            })
+            .filter(|(callee, _)| {
+                let called = match callee {
+                    radix_mir::MirCallee::Definition { source, .. } => mir
+                        .program()
+                        .functions
+                        .iter()
+                        .find(|function| function.source == Some(*source))
+                        .map(|function| function.id),
+                    radix_mir::MirCallee::Function(id) => Some(*id),
+                    radix_mir::MirCallee::Value(radix_mir::MirOperand::Constant(
+                        radix_mir::MirConstant::Function(id),
+                    )) => Some(*id),
+                    _ => None,
+                };
+                called == Some(backward.id) || called == Some(step.id)
+            });
+        let (_, backward_args) = calls.next().expect("the entry calls the tensor companion");
+        assert!(backward_args.iter().any(is_w));
+        let (_, step_args) = calls.next().expect("the entry calls the tensor step");
+        assert!(step_args.iter().any(is_w));
+        assert!(calls.next().is_none());
+    });
+}
