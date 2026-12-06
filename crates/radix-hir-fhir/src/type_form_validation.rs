@@ -3,6 +3,17 @@
 use crate::artifact::HirArtifact;
 use crate::error::HirArtifactError;
 use handroll::{FxHashMap, FxHashSet};
+use radix_syntax::GenericParamKind;
+use radix_types::{IndexExpr, IndexId};
+
+type AliasParams = FxHashMap<radix_types::DefId, Vec<(radix_lexer::Symbol, GenericParamKind)>>;
+
+pub(super) enum AliasSizeArgument {
+    Authored(radix_types::IndexId),
+    Default(u64),
+}
+
+type AliasSizeBindings<'a> = &'a [(radix_lexer::Symbol, AliasSizeArgument)];
 
 // ---------------------------------------------------------------------------
 // Authored type-site inventory and form validation
@@ -452,18 +463,9 @@ fn collect_named_type_defs(artifact: &HirArtifact) -> FxHashSet<radix_types::Def
     defs
 }
 
-/// Every typus parameter each type-alias item declares, keyed by the item's
-/// `DefId`.
-///
-/// A generic alias body is parametric in its declared typus parameters only:
-/// `magnitudo` size parameters are compile-time facts that never appear as a
-/// `Type::Param` in the recorded body, so collecting them would invite
-/// bindings no structural match can consume. Nongeneric and size-only aliases
-/// retain an empty vector so the named-form fallback can distinguish them from
-/// aliases with typus parameters. Imported alias declarations are not inventoried.
-pub(super) fn collect_generic_alias_params(
-    artifact: &HirArtifact,
-) -> FxHashMap<radix_types::DefId, Vec<radix_lexer::Symbol>> {
+/// The parameters of each local alias, in declaration order. The presentation
+/// validator uses their kinds to bind authored type and size arguments.
+pub(super) fn collect_generic_alias_params(artifact: &HirArtifact) -> AliasParams {
     let mut params = FxHashMap::default();
     for item in &artifact.hir.items {
         if let radix_hir::HirItemKind::TypeAlias(alias) = &item.kind {
@@ -472,8 +474,7 @@ pub(super) fn collect_generic_alias_params(
                 alias
                     .type_params
                     .iter()
-                    .filter(|param| param.is_typus())
-                    .map(|param| param.name)
+                    .map(|param| (param.name, param.kind))
                     .collect(),
             );
         }
@@ -535,7 +536,7 @@ fn validate_type_arg(
     root_slot: &radix_hir::HirTypeSlot,
     types: &radix_types::TypeTableSnapshot,
     named_defs: &FxHashSet<radix_types::DefId>,
-    alias_params: &FxHashMap<radix_types::DefId, Vec<radix_lexer::Symbol>>,
+    alias_params: &AliasParams,
     named_defaults: &FxHashMap<
         radix_types::DefId,
         Vec<Option<radix_types::SemanticGenericParamDefault>>,
@@ -671,7 +672,7 @@ fn validate_named_form(
     site: &radix_hir::HirTypeSite,
     types: &radix_types::TypeTableSnapshot,
     named_defs: &FxHashSet<radix_types::DefId>,
-    alias_params: &FxHashMap<radix_types::DefId, Vec<radix_lexer::Symbol>>,
+    alias_params: &AliasParams,
     named_defaults: &FxHashMap<
         radix_types::DefId,
         Vec<Option<radix_types::SemanticGenericParamDefault>>,
@@ -716,9 +717,13 @@ fn validate_named_form(
             // Accept that form only when the applied base is exactly the recorded alias body.
             if let Some(applied) = transparent_applied_alias_witness(types, path_def, form) {
                 (path_def, applied)
-            } else if let Some(applied) =
-                transparent_generic_alias_witness(types, alias_params, path_def, form)
-            {
+            } else if let Some(applied) = transparent_generic_alias_witness(
+                types,
+                alias_params,
+                named_defaults.get(&path_def).map(Vec::as_slice),
+                path_def,
+                form,
+            ) {
                 (path_def, applied)
             } else if alias_params.get(&path_def).is_none_or(Vec::is_empty)
                 && transparent_alias_body_witness(types, path_def, form.ty)
@@ -945,25 +950,218 @@ fn transparent_alias_body_witness(
     })
 }
 
+/// Normalize only the reachable terms, without mutating the artifact or
+/// expanding shared subexpressions. Operands are already normalized when an
+/// arithmetic node is visited, so folding never rewalks the source graph.
+struct AliasIndices<'a> {
+    types: &'a radix_types::TypeTableSnapshot,
+    bindings: AliasSizeBindings<'a>,
+    visited: FxHashMap<(IndexId, bool), Option<IndexId>>,
+    canonical: FxHashMap<IndexExpr, IndexId>,
+    terms: Vec<IndexExpr>,
+}
+
+impl<'a> AliasIndices<'a> {
+    fn new(types: &'a radix_types::TypeTableSnapshot, bindings: AliasSizeBindings<'a>) -> Self {
+        Self {
+            types,
+            bindings,
+            visited: FxHashMap::default(),
+            canonical: FxHashMap::default(),
+            terms: Vec::new(),
+        }
+    }
+
+    fn intern(&mut self, term: IndexExpr) -> Option<IndexId> {
+        match self.canonical.entry(term) {
+            std::collections::hash_map::Entry::Occupied(entry) => Some(*entry.get()),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let id = IndexId(u32::try_from(self.terms.len()).ok()?);
+                self.terms.push(entry.key().clone());
+                Some(*entry.insert(id))
+            }
+        }
+    }
+
+    fn term(&self, id: IndexId) -> &IndexExpr {
+        &self.terms[id.0 as usize]
+    }
+
+    fn literal(&self, id: IndexId) -> Option<u64> {
+        match self.term(id) {
+            IndexExpr::Literal(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    fn scalar(&self, id: IndexId) -> Option<IndexId> {
+        (!matches!(self.term(id), IndexExpr::Tuple(_) | IndexExpr::Unspecified)).then_some(id)
+    }
+
+    fn affine(&mut self, base: IndexId, offset: i128) -> Option<IndexId> {
+        let (base, offset) = match *self.term(base) {
+            IndexExpr::Affine {
+                base,
+                offset: inner,
+            } => (base, inner.checked_add(offset)?),
+            _ => (self.scalar(base)?, offset),
+        };
+        if offset == 0 {
+            return Some(base);
+        }
+        let term = if let Some(value) = self.literal(base) {
+            IndexExpr::Literal(u64::try_from(i128::from(value).checked_add(offset)?).ok()?)
+        } else {
+            IndexExpr::Affine { base, offset }
+        };
+        self.intern(term)
+    }
+
+    fn normalize(&mut self, index: IndexId, substitute: bool) -> Option<IndexId> {
+        self.normalize_bounded(index, substitute, 256)
+    }
+
+    fn normalize_bounded(
+        &mut self,
+        index: IndexId,
+        substitute: bool,
+        depth: usize,
+    ) -> Option<IndexId> {
+        // Index references have passed bounds checks, but can still form cycles
+        // or deeply nested terms. An active entry is not a valid substitution.
+        if depth == 0 {
+            return None;
+        }
+        let key = (index, substitute);
+        match self.visited.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => return *entry.get(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(None);
+            }
+        }
+        let term = self.normalize_term(
+            self.types.indices().get(index.0 as usize)?,
+            substitute,
+            depth - 1,
+        );
+        self.visited.insert(key, term);
+        term
+    }
+
+    fn normalize_term(
+        &mut self,
+        expr: &IndexExpr,
+        substitute: bool,
+        depth: usize,
+    ) -> Option<IndexId> {
+        let mut child = |index| self.normalize_bounded(index, substitute, depth);
+        let term = match *expr {
+            IndexExpr::Param(name) if substitute => {
+                match self.bindings.iter().find(|(param, _)| *param == name) {
+                    // Actual arguments belong to the caller's scope. Do not
+                    // substitute alias parameters inside them a second time.
+                    Some((_, AliasSizeArgument::Authored(index))) => {
+                        return self.normalize_bounded(*index, false, depth);
+                    }
+                    Some((_, AliasSizeArgument::Default(value))) => IndexExpr::Literal(*value),
+                    None => expr.clone(),
+                }
+            }
+            IndexExpr::Affine { base, offset } => {
+                let base = child(base)?;
+                return self.affine(base, offset);
+            }
+            IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+                let (lhs, rhs) = (child(lhs)?, child(rhs)?);
+                let (lhs, rhs) = (self.scalar(lhs)?, self.scalar(rhs)?);
+                let add = matches!(expr, IndexExpr::Add { .. });
+                if let Some(value) = self.literal(rhs) {
+                    let offset = i128::from(value);
+                    return self.affine(lhs, if add { offset } else { -offset });
+                }
+                if add {
+                    if let Some(value) = self.literal(lhs) {
+                        return self.affine(rhs, i128::from(value));
+                    }
+                    IndexExpr::Add { lhs, rhs }
+                } else {
+                    IndexExpr::Subtract { lhs, rhs }
+                }
+            }
+            IndexExpr::Divide { numerator, divisor } => {
+                let numerator = child(numerator)?;
+                let numerator = self.scalar(numerator)?;
+                if divisor == 0 {
+                    return None;
+                }
+                if divisor == 1 {
+                    return Some(numerator);
+                }
+                if let Some(value) = self.literal(numerator) {
+                    if value % divisor != 0 {
+                        return None;
+                    }
+                    IndexExpr::Literal(value / divisor)
+                } else {
+                    IndexExpr::Divide { numerator, divisor }
+                }
+            }
+            IndexExpr::Scale { base, factor } => {
+                let base = child(base)?;
+                let base = self.scalar(base)?;
+                if factor == 1 {
+                    return Some(base);
+                }
+                match *self.term(base) {
+                    IndexExpr::Literal(value) => IndexExpr::Literal(value.checked_mul(factor)?),
+                    IndexExpr::Scale {
+                        base,
+                        factor: inner,
+                    } => IndexExpr::Scale {
+                        base,
+                        factor: inner.checked_mul(factor)?,
+                    },
+                    _ => IndexExpr::Scale { base, factor },
+                }
+            }
+            IndexExpr::Tuple(ref dims) => {
+                IndexExpr::Tuple(dims.iter().copied().map(child).collect::<Option<_>>()?)
+            }
+            IndexExpr::Literal(_)
+            | IndexExpr::Param(_)
+            | IndexExpr::Runtime(_)
+            | IndexExpr::LengthRange { .. }
+            | IndexExpr::Infer(_)
+            | IndexExpr::Unspecified => expr.clone(),
+        };
+        self.intern(term)
+    }
+}
+
 fn alias_index_expression_matches(
     types: &radix_types::TypeTableSnapshot,
     left: radix_types::IndexId,
     right: radix_types::IndexId,
-    seen: &mut FxHashSet<(radix_types::IndexId, radix_types::IndexId)>,
+    checked: &mut FxHashMap<(radix_types::IndexId, radix_types::IndexId), bool>,
 ) -> bool {
     if left == right {
         return true;
     }
-    if !seen.insert((left, right)) {
-        return false;
+    // An active pair fails closed on cycles; completed pairs can be reused
+    // when multiple dimensions share an expression.
+    match checked.entry((left, right)) {
+        std::collections::hash_map::Entry::Occupied(entry) => return *entry.get(),
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            entry.insert(false);
+        }
     }
-    let (Some(left), Some(right)) = (
+    let (Some(left_expr), Some(right_expr)) = (
         types.indices().get(left.0 as usize),
         types.indices().get(right.0 as usize),
     ) else {
         return false;
     };
-    match (left, right) {
+    let result = match (left_expr, right_expr) {
         (
             radix_types::IndexExpr::Affine {
                 base: left_base,
@@ -975,7 +1173,7 @@ fn alias_index_expression_matches(
             },
         ) => {
             left_offset == right_offset
-                && alias_index_expression_matches(types, *left_base, *right_base, seen)
+                && alias_index_expression_matches(types, *left_base, *right_base, checked)
         }
         (
             radix_types::IndexExpr::Add {
@@ -997,8 +1195,8 @@ fn alias_index_expression_matches(
                 rhs: right_rhs,
             },
         ) => {
-            alias_index_expression_matches(types, *left_lhs, *right_lhs, seen)
-                && alias_index_expression_matches(types, *left_rhs, *right_rhs, seen)
+            alias_index_expression_matches(types, *left_lhs, *right_lhs, checked)
+                && alias_index_expression_matches(types, *left_rhs, *right_rhs, checked)
         }
         (
             radix_types::IndexExpr::Divide {
@@ -1011,17 +1209,31 @@ fn alias_index_expression_matches(
             },
         ) => {
             left_divisor == right_divisor
-                && alias_index_expression_matches(types, *left_numerator, *right_numerator, seen)
+                && alias_index_expression_matches(types, *left_numerator, *right_numerator, checked)
         }
         (radix_types::IndexExpr::Tuple(left), radix_types::IndexExpr::Tuple(right)) => {
             left.len() == right.len()
-                && left
-                    .iter()
-                    .zip(right)
-                    .all(|(left, right)| alias_index_expression_matches(types, *left, *right, seen))
+                && left.iter().zip(right).all(|(left, right)| {
+                    alias_index_expression_matches(types, *left, *right, checked)
+                })
+        }
+        (
+            radix_types::IndexExpr::Scale {
+                base: left_base,
+                factor: left_factor,
+            },
+            radix_types::IndexExpr::Scale {
+                base: right_base,
+                factor: right_factor,
+            },
+        ) => {
+            *left_factor == *right_factor
+                && alias_index_expression_matches(types, *left_base, *right_base, checked)
         }
         (left, right) => left == right,
-    }
+    };
+    checked.insert((left, right), result);
+    result
 }
 
 /// Whether a recorded alias body names `target`, directly or through a chain of
@@ -1071,7 +1283,7 @@ fn alias_body_matches(
                 types,
                 *body_capacity,
                 *target_capacity,
-                &mut FxHashSet::default(),
+                &mut FxHashMap::default(),
             )
         }
         (Some(radix_types::Type::Array(left)), Some(radix_types::Type::Array(right)))
@@ -1136,7 +1348,7 @@ fn alias_body_matches(
                     types,
                     *left_shape,
                     *right_shape,
-                    &mut FxHashSet::default(),
+                    &mut FxHashMap::default(),
                 )
                 && pair(*left, *right)
         }
@@ -1202,15 +1414,15 @@ fn strip_transparent_aliases(
 /// keeps its declared parameters (`map<K, V>`) while the authored site is
 /// finalized to the substitution (`map<string, int>`), so an exact-body
 /// comparison can never agree. Matching therefore binds each authored argument
-/// to the alias parameter that names it — `bindings[i]` pairs the i-th
-/// parameter name with that argument's witness — and compares the two shapes
-/// structurally. A body parameter matches only a named binding; recursive
+/// to its declared parameter name (`bindings` for types, `sizes` for index
+/// expressions) and compares the two shapes structurally. Recursive
 /// arms preserve the variant and its checked attributes. Other pairs use
 /// equality of the stored `Type` values. Call after checking transparent chains;
 /// this recursive comparison does not maintain its own visited-pair set.
 pub(super) fn generic_alias_body_matches(
     types: &radix_types::TypeTableSnapshot,
     bindings: &[(radix_lexer::Symbol, radix_types::TypeId)],
+    sizes: AliasSizeBindings<'_>,
     body: radix_types::TypeId,
     witness: radix_types::TypeId,
 ) -> bool {
@@ -1221,9 +1433,25 @@ pub(super) fn generic_alias_body_matches(
         return false;
     };
     let recurse = |body: radix_types::TypeId, witness: radix_types::TypeId| {
-        generic_alias_body_matches(types, bindings, body, witness)
+        generic_alias_body_matches(types, bindings, sizes, body, witness)
+    };
+    let index_matches = |body, witness| {
+        if sizes.is_empty() {
+            alias_index_expression_matches(types, body, witness, &mut FxHashMap::default())
+        } else {
+            let mut terms = AliasIndices::new(types, sizes);
+            terms
+                .normalize(body, true)
+                .is_some_and(|body| terms.normalize(witness, false) == Some(body))
+        }
     };
     let same_variant = std::mem::discriminant(body_ty) == std::mem::discriminant(witness_ty);
+    let index_value = |index| {
+        let mut terms = AliasIndices::new(types, sizes);
+        let index = terms.normalize(index, true)?;
+        terms.literal(index)
+    };
+    use radix_types::{BitsWidth, NumericWidth, Primitive, Type};
     match (body_ty, witness_ty) {
         // A parameter binds by name against the authored argument witness, so a
         // permuted body (`map<V, K>`) still matches its own substitution.
@@ -1253,7 +1481,17 @@ pub(super) fn generic_alias_body_matches(
         (
             radix_types::Type::Range(body_child, body_step),
             radix_types::Type::Range(witness_child, witness_step),
-        ) => body_step == witness_step && recurse(*body_child, *witness_child),
+        ) => index_matches(*body_step, *witness_step) && recurse(*body_child, *witness_child),
+        (
+            radix_types::Type::BoundedString { capacity: body }
+            | radix_types::Type::BoundedAscii { capacity: body }
+            | radix_types::Type::BoundedBytes { capacity: body }
+            | radix_types::Type::Pages { count: body },
+            radix_types::Type::BoundedString { capacity: witness }
+            | radix_types::Type::BoundedAscii { capacity: witness }
+            | radix_types::Type::BoundedBytes { capacity: witness }
+            | radix_types::Type::Pages { count: witness },
+        ) => same_variant && index_matches(*body, *witness),
         (
             radix_types::Type::Ref(body_mutability, body_child),
             radix_types::Type::Ref(witness_mutability, witness_child),
@@ -1301,7 +1539,7 @@ pub(super) fn generic_alias_body_matches(
             },
         ) => {
             same_variant
-                && body_capacity == witness_capacity
+                && index_matches(*body_capacity, *witness_capacity)
                 && recurse(*body_child, *witness_child)
         }
         (
@@ -1313,7 +1551,11 @@ pub(super) fn generic_alias_body_matches(
             | radix_types::Type::Vector(witness_child, witness_shape)
             | radix_types::Type::Matrix(witness_child, witness_shape)
             | radix_types::Type::Sparse(witness_child, witness_shape),
-        ) => same_variant && body_shape == witness_shape && recurse(*body_child, *witness_child),
+        ) => {
+            same_variant
+                && index_matches(*body_shape, *witness_shape)
+                && recurse(*body_child, *witness_child)
+        }
         (
             radix_types::Type::Map(body_key, body_value)
             | radix_types::Type::Ledger(body_key, body_value)
@@ -1362,7 +1604,7 @@ pub(super) fn generic_alias_body_matches(
                         (
                             radix_types::AppliedArg::Size(body),
                             radix_types::AppliedArg::Size(witness),
-                        ) => body == witness,
+                        ) => index_matches(*body, *witness),
                         (
                             radix_types::AppliedArg::Policy(body),
                             radix_types::AppliedArg::Policy(witness),
@@ -1389,8 +1631,67 @@ pub(super) fn generic_alias_body_matches(
                         .is_some_and(|witness_field| recurse(*body_field, *witness_field))
                 })
         }
-        // Unhandled carriers use stored-value equality rather than attempting
-        // substitution through a shape this matcher does not understand.
+        (
+            Type::SymbolicSigned { width: body }
+            | Type::SymbolicUnsigned { width: body }
+            | Type::SymbolicBits { width: body },
+            Type::SymbolicSigned { width: witness }
+            | Type::SymbolicUnsigned { width: witness }
+            | Type::SymbolicBits { width: witness },
+        ) => same_variant && index_matches(*body, *witness),
+        (
+            Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width },
+            Type::SizedNumeric(Primitive::Int, witness),
+        ) => index_value(*width).is_some_and(|value| {
+            let signed = matches!(body_ty, Type::SymbolicSigned { .. });
+            NumericWidth::parameterized_integer(value, signed) == Ok(*witness)
+        }),
+        (Type::SymbolicBits { width }, Type::Bits(witness)) => index_value(*width)
+            .is_some_and(|value| BitsWidth::parameterized_bits(value) == Ok(*witness)),
+        (
+            Type::SymbolicFloat { sign, exp, mant },
+            Type::SymbolicFloat {
+                sign: ws,
+                exp: we,
+                mant: wm,
+            },
+        ) => index_matches(*sign, *ws) && index_matches(*exp, *we) && index_matches(*mant, *wm),
+        (
+            Type::SymbolicFloat { sign, exp, mant },
+            Type::SizedNumeric(Primitive::Float, witness),
+        ) => {
+            let width = || {
+                let signed = match index_value(*sign)? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                };
+                NumericWidth::float_bits(
+                    signed,
+                    u8::try_from(index_value(*exp)?).ok()?,
+                    u8::try_from(index_value(*mant)?).ok()?,
+                )
+            };
+            width() == Some(*witness)
+        }
+        (
+            Type::SymbolicDecimal { width, scale },
+            Type::SymbolicDecimal {
+                width: ww,
+                scale: ws,
+            },
+        ) => index_matches(*width, *ww) && index_matches(*scale, *ws),
+        (Type::SymbolicDecimal { width, scale }, Type::SizedNumeric(Primitive::Int, witness)) => {
+            let width = || {
+                NumericWidth::decimal_bits(
+                    u8::try_from(index_value(*width)?).ok()?,
+                    u8::try_from(index_value(*scale)?).ok()?,
+                )
+            };
+            width() == Some(*witness)
+        }
+        // These carriers can hide a size parameter, but are not compared here.
+        (Type::Func(_) | Type::WitnessRangedInt { .. }, _) if !sizes.is_empty() => false,
         (body_ty, witness_ty) => body_ty == witness_ty,
     }
 }
@@ -1415,19 +1716,12 @@ fn transparent_applied_alias_witness(
     (*base == declared_body).then(|| args.clone())
 }
 
-/// The applied-argument witness for a generic alias form, when it resolves.
-///
-/// A generic alias site is finalized to the substitution (`pairs<int, str>`)
-/// while the recorded body keeps its declared parameters (`pairs<K, V>`), so
-/// the authored arguments cannot be checked against the body directly. This
-/// helper binds each typus parameter to the authored argument that names it
-/// and accepts only when the body structurally matches the site witness under
-/// those bindings (see `generic_alias_body_matches`); the returned arguments
-/// are the authored children's witness IDs. An undeclared alias, missing body,
-/// arity mismatch, or non-type argument returns `None`.
+/// Bind the declared type and size parameters of a transparent alias and check
+/// that their substitution yields the finalized type at the authored site.
 pub(super) fn transparent_generic_alias_witness(
     types: &radix_types::TypeTableSnapshot,
-    alias_params: &FxHashMap<radix_types::DefId, Vec<radix_lexer::Symbol>>,
+    alias_params: &AliasParams,
+    defaults: Option<&[Option<radix_types::SemanticGenericParamDefault>]>,
     path_def: radix_types::DefId,
     form: &radix_hir::HirTypeForm,
 ) -> Option<Vec<radix_types::AppliedArg>> {
@@ -1436,31 +1730,44 @@ pub(super) fn transparent_generic_alias_witness(
         radix_types::Type::Alias(def, alias_body) if *def == path_def => Some(*alias_body),
         _ => None,
     })?;
-    if form.args.len() != params.len() {
+    if form.args.len() > params.len() {
         return None;
     }
-    let children: Vec<&radix_hir::HirTypeForm> = form
-        .args
-        .iter()
-        .map(|arg| match arg {
-            radix_hir::HirTypeFormArg::Type(child) => Some(child.as_ref()),
-            radix_hir::HirTypeFormArg::Name(_)
-            | radix_hir::HirTypeFormArg::Size(_)
-            | radix_hir::HirTypeFormArg::Range(_)
-            | radix_hir::HirTypeFormArg::Policy(_) => None,
-        })
-        .collect::<Option<Vec<&radix_hir::HirTypeForm>>>()?;
-    let bindings: Vec<(radix_lexer::Symbol, radix_types::TypeId)> = params
-        .iter()
-        .copied()
-        .zip(children.iter().map(|child| child.ty))
-        .collect();
-    generic_alias_body_matches(types, &bindings, body, form.ty).then(|| {
-        children
-            .iter()
-            .map(|child| radix_types::AppliedArg::Type(child.ty))
-            .collect()
-    })
+    let mut type_bindings = Vec::new();
+    let mut size_bindings = Vec::new();
+    let mut applied = Vec::with_capacity(form.args.len());
+    for ((name, kind), arg) in params.iter().zip(&form.args) {
+        match (kind, arg) {
+            (GenericParamKind::Type, radix_hir::HirTypeFormArg::Type(child)) => {
+                type_bindings.push((*name, child.ty));
+                applied.push(radix_types::AppliedArg::Type(child.ty));
+            }
+            (GenericParamKind::Size, radix_hir::HirTypeFormArg::Size(index)) => {
+                if types.indices().get(index.0 as usize).is_none() {
+                    return None;
+                }
+                size_bindings.push((*name, AliasSizeArgument::Authored(*index)));
+                applied.push(radix_types::AppliedArg::Size(*index));
+            }
+            _ => return None,
+        }
+    }
+    // Omitted arguments are checked against the instantiated body here, not
+    // returned as authored arguments: there is no Applied node to validate.
+    for (index, (name, kind)) in params.iter().enumerate().skip(form.args.len()) {
+        let default = defaults?.get(index)?.as_ref()?;
+        match (kind, default) {
+            (GenericParamKind::Type, radix_types::SemanticGenericParamDefault::Type(ty)) => {
+                type_bindings.push((*name, *ty));
+            }
+            (GenericParamKind::Size, radix_types::SemanticGenericParamDefault::Size(size)) => {
+                size_bindings.push((*name, AliasSizeArgument::Default(*size)));
+            }
+            _ => return None,
+        }
+    }
+    generic_alias_body_matches(types, &type_bindings, &size_bindings, body, form.ty)
+        .then_some(applied)
 }
 
 /// Find a named identity through references and applied bases.
@@ -1665,7 +1972,7 @@ fn validate_type_form(
     root_slot: &radix_hir::HirTypeSlot,
     types: &radix_types::TypeTableSnapshot,
     named_defs: &FxHashSet<radix_types::DefId>,
-    alias_params: &FxHashMap<radix_types::DefId, Vec<radix_lexer::Symbol>>,
+    alias_params: &AliasParams,
     named_defaults: &FxHashMap<
         radix_types::DefId,
         Vec<Option<radix_types::SemanticGenericParamDefault>>,

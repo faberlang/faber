@@ -2232,21 +2232,27 @@ fn generic_alias_body_matches_binds_params_by_name() {
 
     let bindings = [(Symbol(1), int_ty), (Symbol(2), string_ty)];
     assert!(
-        super::generic_alias_body_matches(&snapshot, &bindings, swapped_body, swapped_witness),
+        super::generic_alias_body_matches(&snapshot, &bindings, &[], swapped_body, swapped_witness),
         "map<V, K> must bind K=int and V=string into map<string, int>"
     );
     assert!(
-        !super::generic_alias_body_matches(&snapshot, &bindings, swapped_body, misordered_witness),
+        !super::generic_alias_body_matches(
+            &snapshot,
+            &bindings,
+            &[],
+            swapped_body,
+            misordered_witness
+        ),
         "map<V, K> must not match map<int, string> for the same bindings"
     );
 
     let one_binding = [(Symbol(1), int_ty)];
     assert!(
-        super::generic_alias_body_matches(&snapshot, &one_binding, list_body, list_int),
+        super::generic_alias_body_matches(&snapshot, &one_binding, &[], list_body, list_int),
         "list<T> must match list<int> when T is bound to int"
     );
     assert!(
-        !super::generic_alias_body_matches(&snapshot, &one_binding, list_body, list_string),
+        !super::generic_alias_body_matches(&snapshot, &one_binding, &[], list_body, list_string),
         "list<T> must not match list<string> when T is bound to int"
     );
 }
@@ -2264,24 +2270,22 @@ fn generic_alias_body_matches_fails_closed() {
     let bindings = [(Symbol(1), int_ty)];
 
     assert!(
-        !super::generic_alias_body_matches(&snapshot, &bindings, list_body, int_ty),
+        !super::generic_alias_body_matches(&snapshot, &bindings, &[], list_body, int_ty),
         "list<T> must not match an unrelated primitive witness"
     );
     assert!(
-        !super::generic_alias_body_matches(&snapshot, &bindings, body_alias, witness_alias),
+        !super::generic_alias_body_matches(&snapshot, &bindings, &[], body_alias, witness_alias),
         "aliases with different DefIds must not match"
     );
     assert!(
-        !super::generic_alias_body_matches(&snapshot, &bindings, int_ty, param_t),
+        !super::generic_alias_body_matches(&snapshot, &bindings, &[], int_ty, param_t),
         "a Param on the witness side never binds"
     );
 }
 
-/// The collector keeps every declared typus parameter of an alias and drops
-/// `magnitudo` size parameters, and non-alias items contribute nothing: a
-/// generic alias body only ever binds `Type::Param` names.
+/// The collector keeps alias parameter names, kinds and declaration order.
 #[test]
-fn collect_generic_alias_params_maps_typus_only() {
+fn collect_generic_alias_params_keeps_kinds_in_order() {
     let mut artifact = stub_artifact();
     let alias_def = DefId(USER_DEF_ID_BASE + 1);
     artifact.hir.items.push(radix_hir::HirItem {
@@ -2318,8 +2322,11 @@ fn collect_generic_alias_params_maps_typus_only() {
     let params = super::collect_generic_alias_params(&artifact);
     assert_eq!(
         params.get(&alias_def),
-        Some(&vec![Symbol(3)]),
-        "only the typus parameter must be collected"
+        Some(&vec![
+            (Symbol(3), radix_syntax::GenericParamKind::Type),
+            (Symbol(4), radix_syntax::GenericParamKind::Size)
+        ]),
+        "both parameter kinds must be collected in declaration order"
     );
     assert_eq!(params.len(), 1, "only the alias item must contribute");
     assert!(
@@ -2345,7 +2352,10 @@ fn transparent_generic_alias_witness_binds_authored_args() {
     let _list_string = types.array(string_ty);
     let snapshot = types.snapshot();
     let sym_pairs = Symbol(2);
-    let alias_params = handroll::FxHashMap::from_iter([(pairs_def, vec![sym_t])]);
+    let alias_params = handroll::FxHashMap::from_iter([(
+        pairs_def,
+        vec![(sym_t, radix_syntax::GenericParamKind::Type)],
+    )]);
     let named_head = radix_hir::HirTypeFormHead::Named {
         def_id: pairs_def,
         path: vec![sym_pairs],
@@ -2364,7 +2374,13 @@ fn transparent_generic_alias_witness_binds_authored_args() {
         label: None,
     };
     assert_eq!(
-        super::transparent_generic_alias_witness(&snapshot, &alias_params, pairs_def, &int_form),
+        super::transparent_generic_alias_witness(
+            &snapshot,
+            &alias_params,
+            None,
+            pairs_def,
+            &int_form
+        ),
         Some(vec![radix_types::AppliedArg::Type(int_ty)]),
         "list<T> with T=int must witness its applied argument"
     );
@@ -2378,7 +2394,13 @@ fn transparent_generic_alias_witness_binds_authored_args() {
         label: None,
     };
     assert_eq!(
-        super::transparent_generic_alias_witness(&snapshot, &alias_params, pairs_def, &string_form),
+        super::transparent_generic_alias_witness(
+            &snapshot,
+            &alias_params,
+            None,
+            pairs_def,
+            &string_form
+        ),
         None,
         "a T=string binding must not match a list<int> site witness"
     );
@@ -2388,12 +2410,117 @@ fn transparent_generic_alias_witness_binds_authored_args() {
         super::transparent_generic_alias_witness(
             &snapshot,
             &undeclared_params,
+            None,
             pairs_def,
             &int_form
         ),
         None,
         "an alias the artifact never declared must fail closed"
     );
+}
+
+#[test]
+fn transparent_generic_alias_witness_checks_bound_vector_extent() {
+    use radix_hir::{HirTypeForm, HirTypeFormArg, HirTypeFormHead};
+    use radix_syntax::GenericParamKind;
+
+    let mut types = TypeTable::new();
+    let alias = DefId(USER_DEF_ID_BASE + 8);
+    let size_name = Symbol(2);
+    let param = types.intern_index(IndexExpr::Param(size_name));
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let five = types.intern_index(IndexExpr::Literal(5));
+    let byte = types.sized_numeric(Primitive::Int, NumericWidth::I8);
+    let body = types.intern(Type::Vector(byte, param));
+    types.intern(Type::Alias(alias, body));
+    let witness = types.intern(Type::Vector(byte, four));
+    let snapshot = types.snapshot();
+    let params =
+        handroll::FxHashMap::from_iter([(alias, vec![(size_name, GenericParamKind::Size)])]);
+    let form = |actual| HirTypeForm {
+        ty: witness,
+        head: HirTypeFormHead::Named {
+            def_id: alias,
+            path: vec![Symbol(1)],
+        },
+        args: vec![HirTypeFormArg::Size(actual)],
+        label: None,
+    };
+    assert_eq!(
+        super::transparent_generic_alias_witness(&snapshot, &params, None, alias, &form(four)),
+        Some(vec![radix_types::AppliedArg::Size(four)])
+    );
+    assert_eq!(
+        super::transparent_generic_alias_witness(&snapshot, &params, None, alias, &form(five)),
+        None
+    );
+    let uninstantiated = HirTypeForm {
+        ty: body,
+        ..form(four)
+    };
+    assert_eq!(
+        super::transparent_generic_alias_witness(&snapshot, &params, None, alias, &uninstantiated),
+        None,
+        "the original parameterized body is not the concrete applied witness"
+    );
+    let omitted = HirTypeForm {
+        args: Vec::new(),
+        ..form(four)
+    };
+    for (extent, expected) in [(4, Some(Vec::new())), (5, None)] {
+        let defaults = [Some(radix_types::SemanticGenericParamDefault::Size(extent))];
+        assert_eq!(
+            super::transparent_generic_alias_witness(
+                &snapshot,
+                &params,
+                Some(&defaults),
+                alias,
+                &omitted
+            ),
+            expected,
+        );
+    }
+}
+
+#[test]
+fn generic_alias_numeric_witness_checks_width_and_kind() {
+    use super::type_form_validation::AliasSizeArgument;
+
+    let mut types = TypeTable::new();
+    let name = Symbol(1);
+    let param = types.intern_index(IndexExpr::Param(name));
+    let width = types.intern_index(IndexExpr::Affine {
+        base: param,
+        offset: 1,
+    });
+    let fifteen = types.intern_index(IndexExpr::Literal(15));
+    let too_large = types.intern_index(IndexExpr::Literal(u64::MAX));
+    let symbolic = types.symbolic_signed(width);
+    let signed = types.sized_numeric(Primitive::Int, NumericWidth::I16);
+    let wrong_width = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let wrong_sign = types.sized_numeric(Primitive::Int, NumericWidth::U16);
+    let caller_name = Symbol(2);
+    let caller_param = types.intern_index(IndexExpr::Param(caller_name));
+    let caller_width = types.intern_index(IndexExpr::Affine {
+        base: caller_param,
+        offset: 1,
+    });
+    let forwarded = types.symbolic_signed(caller_width);
+    let snapshot = types.snapshot();
+    let matches = |index, witness| {
+        super::generic_alias_body_matches(
+            &snapshot,
+            &[],
+            &[(name, AliasSizeArgument::Authored(index))],
+            symbolic,
+            witness,
+        )
+    };
+    assert!(matches(fifteen, signed));
+    assert!(!matches(fifteen, wrong_width));
+    assert!(!matches(fifteen, wrong_sign));
+    assert!(!matches(too_large, signed));
+    assert!(matches(caller_param, forwarded));
 }
 
 // ―─ Conversation constructor (`sermo`) authored-form pairing ─────────────

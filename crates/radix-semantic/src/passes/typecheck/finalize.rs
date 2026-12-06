@@ -254,10 +254,19 @@ impl TypeChecker<'_> {
         ) {
             return erased;
         }
-        // Vector applications must expose their concrete lanes to both HIR emitters
-        // and MIR expansion, including parameter, local and expression slots.
+        // Vector applications expose their concrete lanes to emission. Local
+        // tensor aliases must also expose the substituted carrier here:
+        // rebuilding their application would peel the alias declaration, so a
+        // later normalization would mistake size arguments for the full shape
+        // and drop fixed dimensions.
         let carrier = self.normalize_applied_alias(resolved);
-        if carrier != resolved && matches!(self.types.get(carrier), Type::Vector(..)) {
+        let local_tensor_alias = matches!(self.types.get(carrier), Type::Tensor(..))
+            && matches!(self.types.get(resolved), Type::Applied(base, _)
+                if matches!(self.types.get(*base), Type::Alias(def, _)
+                    if self.nominals.alias_type_params.contains_key(def)));
+        if carrier != resolved
+            && (matches!(self.types.get(carrier), Type::Vector(..)) || local_tensor_alias)
+        {
             return self.canonicalize_type(carrier);
         }
         match self.types.get(resolved).clone() {

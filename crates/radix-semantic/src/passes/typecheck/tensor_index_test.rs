@@ -680,24 +680,60 @@ fn dense_cross_entropy_borrowed_applied_logits_alias_keeps_peer_dispatch() {
     let pack =
         crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
             .unwrap();
-    for source in [
-        r"type Logits<size B> = tf32[B, 4]
+    for (source, expected_shape) in [
+        (
+            r"type Logits<size B> = tf32[B, 4]
 fn loss(ref Logits<size 2> logits, tf32[2, 4] targets) → f32 {
     return logits.cross_entropy(targets)
 }
 main {}",
+            [2, 4],
+        ),
         // The declaration's dimension order, not the parameter order,
         // determines the carrier shape.
-        r"type Logits<size B, size V> = tf32[V, B]
+        (
+            r"type Logits<size B, size V> = tf32[V, B]
 fn loss(ref Logits<size 2, size 4> logits, tf32[4, 2] targets) → f32 {
     return logits.cross_entropy(targets)
 }
 main {}",
+            [4, 2],
+        ),
     ] {
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
         config.locale_pack = Some(pack.clone());
         let result = crate::test_support::analyze_source_with_config(source, config);
         assert!(result.is_ok(), "{:?}", result.diagnostics);
+        let function = result
+            .hir
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .find_map(|item| {
+                if let radix_hir::HirItemKind::Function(function) = &item.kind {
+                    Some(function)
+                } else {
+                    None
+                }
+            })
+            .expect("loss function");
+        let (_, logits) = result.types.peel_access_marker(function.params[0].ty);
+        let radix_types::Type::Tensor(_, shape) = result.types.get(logits) else {
+            panic!(
+                "expected finalized tensor, got {:?}",
+                result.types.get(logits)
+            );
+        };
+        let crate::IndexExpr::Tuple(dims) = result.types.get_index(*shape) else {
+            panic!("expected tensor dimensions");
+        };
+        assert!(
+            dims.iter()
+                .map(|dim| result.types.get_index(*dim))
+                .eq(expected_shape.map(crate::IndexExpr::Literal).iter()),
+            "finalized dimensions must preserve the alias declaration's shape"
+        );
     }
 }
 

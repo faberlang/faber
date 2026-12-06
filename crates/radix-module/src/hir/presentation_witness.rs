@@ -475,8 +475,12 @@ fn normalize_type_form(form: &mut radix_hir::HirTypeForm, expected: TypeId, type
             normalize_first_type_arg(form, *inner, types);
         }
         Type::Tensor(inner, shape) => {
-            normalize_first_type_arg(form, *inner, types);
-            normalize_size_arg(form, *shape);
+            // A named alias still spells its own arguments after its carrier
+            // is finalized. Its size argument is not the tensor's full shape.
+            if !matches!(form.head, radix_hir::HirTypeFormHead::Named { .. }) {
+                normalize_first_type_arg(form, *inner, types);
+                normalize_size_arg(form, *shape);
+            }
         }
         Type::Map(key, value) | Type::PromiseFailable(key, value) | Type::AsyncCursor(key, value) => {
             normalize_type_args(form, &[*key, *value], types);
