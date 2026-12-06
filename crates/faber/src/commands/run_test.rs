@@ -2052,6 +2052,7 @@ main {
         .join("../../corpus/behavior/record-tensor");
     for (case, expected) in [
         ("kernel-q8-block-via-le", vec!["12.0", "-2.5"]),
+        ("kernel-q8-0-32-via-le", vec!["12.0", "-2.5"]),
         ("kernel-helper-and-narrow-locals", vec!["11.0", "-33.0"]),
     ] {
         let case_path = corpus_root.join(case).join("main.fab");
