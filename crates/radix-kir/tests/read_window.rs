@@ -540,3 +540,48 @@ fn extent_bound_lanes_with_a_covering_clamp_still_derive_the_halo() {
         "clamp hi=63 below the Facts index bound must not derive a relative halo: {reads:#?}"
     );
 }
+
+#[test]
+fn domain_edge_clamp_only_accepts_the_split_domain_extent() {
+    let last = |name: &str| {
+        Expr::arith(
+            ArithOp::Sub,
+            Expr::ExtentOf {
+                buffer: name.into(),
+                axis: 0,
+            },
+            lit(1),
+        )
+    };
+    let clamp = |edge: Expr, value: Expr| Expr::Select {
+        cond: Box::new(Expr::compare(CompareOp::Lt, edge.clone(), value.clone())),
+        then: Box::new(edge),
+        otherwise: Box::new(value),
+    };
+    let make = |edge: Expr| {
+        let mut p = split_program(
+            vec![Stmt::Let {
+                var: v(0),
+                value: load_f32("u", clamp(edge, add(lane_index(), lit(1)))),
+            }],
+            false,
+            vec![],
+        );
+        let StageSpan::SplitLanes { lanes, .. } = &mut p.stages[0].span else {
+            unreachable!()
+        };
+        *lanes = Size::extent("u", 0);
+        p
+    };
+    let safe = lane_read_windows(&make(last("u")).stages[0]);
+    let relative = safe[0].relative.as_ref().expect("domain bound");
+    assert_eq!(bytes(&relative.before_bytes), 0);
+    assert_eq!(bytes(&relative.after_bytes), 4);
+    for edge in [last("out"), lit(3)] {
+        let reads = lane_read_windows(&make(edge).stages[0]);
+        assert!(
+            reads.iter().all(|r| r.relative.is_none()),
+            "unrelated bound: {reads:?}"
+        );
+    }
+}

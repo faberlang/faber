@@ -668,12 +668,24 @@ impl Body<'_> {
         .ok_or_else(|| internal("a tensor extent whose parameter has no type"))?;
         // The index-domain proof keys extents by buffer name; same-axis
         // parameters must share one name for its dispatch bound to apply.
+        let domain_binding = self
+            .kernel()
+            .signature
+            .resources_by_binding()
+            .filter(|resource| {
+                matches!(
+                    resource.kind,
+                    radix_mir::MirKernelResourceKind::StorageBuffer
+                )
+            })
+            .nth(self.kernel().domain)
+            .map(|resource| super::super::param_name(resource.binding));
         let extent_buffer = self
             .bindings()
             .buffers
             .map
             .iter()
-            .find_map(|(&(candidate_local, candidate_field), candidate)| {
+            .filter_map(|(&(candidate_local, candidate_field), candidate)| {
                 let candidate_ty = radix_mir::class_param::resource_tensor_type(
                     Some(candidate_local),
                     candidate_field,
@@ -688,6 +700,7 @@ impl Body<'_> {
                         .contains(&(candidate.name.clone(), axis)))
                 .then_some(candidate.name.as_str())
             })
+            .min_by_key(|name| (domain_binding.as_deref() != Some(*name), *name))
             .unwrap_or(&buffer.name);
         Ok(Val {
             expr: convert(expr::extent_of(extent_buffer, axis), ScalarType::I64),

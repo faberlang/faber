@@ -218,6 +218,23 @@ fn decompose(
     aliases: &HashMap<crate::ir::VarId, Expr>,
     facts: &mut Facts,
 ) -> Option<(u64, i128, i128)> {
+    // Shift views clamp a lane to a literal lower edge or to the domain's
+    // last cell. Both clamps preserve a bounded offset from an active lane.
+    if let Some((a, b, is_min)) = select_minmax(index, aliases) {
+        for (value, edge) in [(a, b), (b, a)] {
+            if let Some((1, lo, hi)) = decompose(value, stage, aliases, facts) {
+                if is_min && is_domain_last(edge, stage, aliases) {
+                    return Some((1, lo.min(0), hi.max(0)));
+                }
+                if !is_min
+                    && let Some(k) = lane_expr::signed_literal(edge, aliases)
+                    && k >= 0
+                {
+                    return Some((1, lo.min(0), hi.max(k)));
+                }
+            }
+        }
+    }
     let (index, upper_clamp) = unwrap_clamp_or_plain(index, aliases, facts);
     let result = decompose_inner(index, stage, aliases, facts)?;
     if let Some(hi) = upper_clamp {
@@ -273,6 +290,15 @@ fn decompose_inner(
                 let (stride, lo, hi) = decompose(b, stage, aliases, facts)?;
                 return Some((stride, lo.checked_add(c)?, hi.checked_add(c)?));
             }
+            if let Some((b_lo, b_hi)) = bounded_domain_min(b, stage, aliases)
+                && let Some((stride, lo, hi)) = decompose(a, stage, aliases, facts)
+            {
+                return Some(if op == ArithOp::Add {
+                    (stride, lo.checked_add(b_lo)?, hi.checked_add(b_hi)?)
+                } else {
+                    (stride, lo.checked_sub(b_hi)?, hi.checked_sub(b_lo)?)
+                });
+            }
             if let (Some(b_lo), Some(b_hi)) = facts.range(b)
                 && b_lo <= b_hi
                 && let Some((stride, lo, hi)) = decompose(a, stage, aliases, facts)
@@ -289,6 +315,80 @@ fn decompose_inner(
                 && let Some((stride, lo, hi)) = decompose(b, stage, aliases, facts)
             {
                 return Some((stride, lo.checked_add(a_lo)?, hi.checked_add(a_hi)?));
+            }
+        }
+    }
+    None
+}
+
+/// Recognize the exact select idiom for `min(a,b)` or `max(a,b)`.
+fn select_minmax<'a>(
+    expr: &'a Expr,
+    aliases: &'a HashMap<crate::ir::VarId, Expr>,
+) -> Option<(&'a Expr, &'a Expr, bool)> {
+    let Expr::Select {
+        cond,
+        then,
+        otherwise,
+    } = lane_expr::resolve(expr, aliases)
+    else {
+        return None;
+    };
+    let Expr::Compare(op, a, b) = lane_expr::resolve(cond, aliases) else {
+        return None;
+    };
+    let (a, b) = (
+        lane_expr::resolve(a, aliases),
+        lane_expr::resolve(b, aliases),
+    );
+    let (then, otherwise) = (
+        lane_expr::resolve(then, aliases),
+        lane_expr::resolve(otherwise, aliases),
+    );
+    let less = match op {
+        CompareOp::Lt | CompareOp::Le => true,
+        CompareOp::Gt | CompareOp::Ge => false,
+        _ => return None,
+    };
+    if then == a && otherwise == b {
+        Some((a, b, less))
+    } else if then == b && otherwise == a {
+        Some((a, b, !less))
+    } else {
+        None
+    }
+}
+
+/// An executing lane is strictly below this exact stage domain extent.
+fn is_domain_last(expr: &Expr, stage: &Stage, aliases: &HashMap<crate::ir::VarId, Expr>) -> bool {
+    let crate::program::StageSpan::SplitLanes {
+        lanes: Size::Extent { buffer, axis },
+        ..
+    } = &stage.span
+    else {
+        return false;
+    };
+    let Some((extent, one)) = lane_expr::arith(expr, ArithOp::Sub, aliases) else {
+        return false;
+    };
+    lane_expr::literal(one, aliases) == Some(1)
+        && matches!(lane_expr::resolve(extent, aliases), Expr::ExtentOf { buffer: b, axis: a } if b == buffer && a == axis)
+}
+
+fn bounded_domain_min(
+    expr: &Expr,
+    stage: &Stage,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+) -> Option<(i128, i128)> {
+    let (a, b, is_min) = select_minmax(expr, aliases)?;
+    if !is_min {
+        return None;
+    }
+    for (edge, literal) in [(a, b), (b, a)] {
+        if is_domain_last(edge, stage, aliases) {
+            let k = lane_expr::signed_literal(literal, aliases)?;
+            if k >= 0 {
+                return Some((0, k));
             }
         }
     }
