@@ -89,7 +89,7 @@
 //!
 //! # Numbers
 //!
-//! Operands are `f32` or `bf16` (a load widens exactly; a store narrows).
+//! Inputs are `f32`, `f16`, or `bf16` (narrow loads widen exactly); outputs are `f32` or `bf16`.
 //! Index arithmetic is 32-bit within one operand matrix (as the bodies this
 //! replaces); a batch and a matrix base are 64-bit. Width limits apply only at
 //! the store. The grid is one workgroup per tile of every batch, laid out
@@ -335,6 +335,13 @@ pub fn tile_geometry(
     // A fragment multiply accumulates in an order the target picks, which a
     // deterministic program cannot have: it takes the explicit `Fma` tile.
     let deterministic = spec.determinism == Determinism::Deterministic;
+    // Narrow inputs that must fall back may not be routed through a reduced
+    // f32 fragment in place of their exact mixed-input operation.
+    let narrow_fallback = matches!(spec.left.1, ScalarType::Bf16 | ScalarType::F16)
+        && spec.left.1 == spec.right.1
+        && target
+            .fragment(ScalarType::F32, tier)
+            .is_some_and(|entry| entry.precision != radix_kir::fragment::FragPrecision::Exact);
     let mut tile_error = None;
     for (m, n, k, subgroups, fma_lanes) in TILE_CANDIDATES {
         let geometry = TileGeometry {
@@ -347,7 +354,7 @@ pub fn tile_geometry(
         if geometry.shared_bytes() > target.shared_bytes {
             continue;
         }
-        let core = if deterministic {
+        let core = if deterministic || narrow_fallback {
             TileCore::Fma
         } else {
             match tile_core(target, tier, &geometry) {
@@ -494,6 +501,124 @@ pub fn build_classes(
     })
 }
 
+/// Build classes for a backend that prints the target's narrow fragments.
+/// The generic builder remains usable by printers that do not implement them.
+///
+/// # Errors
+/// As [`build_classes`].
+pub fn build_mixed_classes(
+    spec: &ProductSpec,
+    target: &Target,
+    tier: KernelTier,
+) -> Result<Vec<Program>, LowerError> {
+    check(spec)?;
+    if let Some(program) = exact_narrow_product(spec, target, tier)? {
+        return Ok(vec![program]);
+    }
+    build_classes(spec, target, tier)
+}
+
+/// A whole-tile narrow product can read its operands directly into the native
+/// mixed-input registers. Other shapes keep the existing guarded classes.
+fn exact_narrow_product(
+    spec: &ProductSpec,
+    target: &Target,
+    tier: KernelTier,
+) -> Result<Option<Program>, LowerError> {
+    let shape = match (target.kind, spec.left.1, spec.right.1) {
+        (TargetKind::Nvptx, ScalarType::Bf16, ScalarType::Bf16)
+        | (TargetKind::Nvptx, ScalarType::F16, ScalarType::F16) => FragShape { m: 16, n: 8, k: 16 },
+        (TargetKind::Metal, ScalarType::F16, ScalarType::F16) => FragShape { m: 8, n: 8, k: 8 },
+        _ => return Ok(None),
+    };
+    let (fm, fn_, fk) = (u64::from(shape.m), u64::from(shape.n), u64::from(shape.k));
+    let literal = |size: &Size| size.literal().ok().flatten();
+    let (Some(m), Some(k), Some(n)) = (literal(&spec.m), literal(&spec.k), literal(&spec.n)) else {
+        return Ok(None);
+    };
+    if spec.determinism == Determinism::Deterministic
+        || spec.output.1 != ScalarType::F32
+        || literal(&spec.batch) != Some(1)
+        || literal(&spec.right_batch) != Some(1)
+        || !matches!(spec.layout, RightLayout::RowMajor | RightLayout::OutIn)
+        || m == 0
+        || n == 0
+        || k == 0
+        || m % fm != 0
+        || n % fn_ != 0
+        || k % fk != 0
+        || (m / fm)
+            .checked_mul(n / fn_)
+            .is_none_or(|grid| grid > target.max_grid[0])
+        || [m, n, k].into_iter().any(|x| x > u64::from(u32::MAX))
+        || [m.checked_mul(k), k.checked_mul(n), m.checked_mul(n)]
+            .into_iter()
+            .any(|x| !x.is_some_and(|v| v <= u64::from(u32::MAX)))
+        || !target.fragments.iter().any(|entry| {
+            entry.elem == spec.left.1
+                && entry.acc == ScalarType::F32
+                && entry.shape == shape
+                && entry.precision == radix_kir::fragment::FragPrecision::Exact
+                && entry.tier <= tier
+        })
+        || target.subgroup_width != 32
+        || target.max_workgroup < 32
+    {
+        return Ok(None);
+    }
+    let (m, k, n) = (m as u32, k as u32, n as u32);
+    let mut kernel = KernelBuilder::new(&format!("{}.narrow_mma", spec.name));
+    let (left, right) = read_buffers(&mut kernel, spec);
+    let output = kernel.buffer(&spec.output.0, ScalarType::F32, Access::Write);
+    let tile = group_x();
+    let row = kernel.bind(mul(
+        div(tile.clone(), lit_u32(n / u32::from(shape.n))),
+        lit_u32(u32::from(shape.m)),
+    ));
+    let col = kernel.bind(mul(
+        rem(tile, lit_u32(n / u32::from(shape.n))),
+        lit_u32(u32::from(shape.n)),
+    ));
+    let frag = FragmentSpec {
+        elem: spec.left.1,
+        shape,
+    };
+    let acc = kernel.frag_fill(frag, lit_f32(0.0));
+    kernel.for_range(lit_u32(0), lit_u32(k), Size::lit(fk), |kb, kk| {
+        let a = kb.frag_load(
+            frag,
+            left.at(index(add(mul(row.clone(), lit_u32(k)), kk.clone()))),
+            lit_u32(k),
+            false,
+        );
+        let (offset, pitch, transpose) = if spec.layout == RightLayout::OutIn {
+            (add(mul(col.clone(), lit_u32(k)), kk), k, true)
+        } else {
+            (add(mul(kk, lit_u32(n)), col.clone()), n, false)
+        };
+        let b = kb.frag_load(frag, right.at(index(offset)), lit_u32(pitch), transpose);
+        kb.tile_mma(frag, a, b, acc);
+    });
+    kernel.frag_store(
+        acc,
+        output.at(index(add(mul(row, lit_u32(n)), col))),
+        lit_u32(n),
+    );
+    let mut program = ProgramBuilder::new(&spec.name, target, tier);
+    program.determinism(spec.determinism);
+    program.stage(
+        kernel.finish(),
+        Launch::linear(
+            Size::lit(32),
+            Size::lit(u64::from(m) / fm * (u64::from(n) / fn_)),
+        ),
+    );
+    program.span(StageSpan::First {
+        reason: SpanReason::Recipe,
+    });
+    Ok(Some(program.build()))
+}
+
 /// The tile classes of `spec` for `target` at `tier`, in selection order; the
 /// last is always selected.
 ///
@@ -623,9 +748,13 @@ fn check(spec: &ProductSpec) -> Result<(), LowerError> {
         reason,
         class: crate::RefusalClass::Impossible,
     };
-    let supported = |elem: ScalarType| matches!(elem, ScalarType::F32 | ScalarType::Bf16);
-    if !supported(spec.left.1) || !supported(spec.right.1) || !supported(spec.output.1) {
-        return Err(shape("a product operand that is not f32 or bf16"));
+    let supported =
+        |elem: ScalarType| matches!(elem, ScalarType::F32 | ScalarType::F16 | ScalarType::Bf16);
+    if !supported(spec.left.1)
+        || !supported(spec.right.1)
+        || !matches!(spec.output.1, ScalarType::F32 | ScalarType::Bf16)
+    {
+        return Err(shape("a product operand that is not f32, f16 or bf16"));
     }
     if spec.left.0 == spec.right.0 && spec.left.1 != spec.right.1 {
         return Err(shape(

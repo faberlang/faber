@@ -300,7 +300,7 @@ impl Target {
     /// memory are the Apple GPU family limits (Metal feature set tables).
     /// `packed_float4` loads need only element alignment (the current MSL
     /// emitter relies on it). Fragments: `simdgroup_float8x8` at both tiers
-    /// (KIR fragment table). No `f64`: MSL has no `double`. Grid limit
+    /// (KIR fragment table), plus f16 inputs accumulating to f32. No `f64`: MSL has no `double`. Grid limit
     /// and banking are unverified.
     pub fn metal() -> Self {
         Self {
@@ -332,6 +332,14 @@ impl Target {
                     8,
                     FragPrecision::Exact,
                 ),
+                frag(
+                    ScalarType::F16,
+                    KernelTier::Default,
+                    8,
+                    8,
+                    8,
+                    FragPrecision::Exact,
+                ),
             ],
             math_library: MathLibrary::MetalPreciseFast,
             fill: FILL,
@@ -348,8 +356,8 @@ impl Target {
     /// `2^31 - 1` by `65,535` by `65,535`; 32 banks of 4 bytes; local memory
     /// is 512 KiB per thread. Vector loads need natural alignment (the PTX
     /// emitter never assumes it). Fragments: tensor cores take tf32, so the
-    /// only float entry is `tf32` `m16n8k8` at `relaxed`; at the default tier
-    /// the builder writes a plain `Fma` tile. The integer entries are `mma.sync`
+    /// f32 entry is `tf32` `m16n8k8` at `relaxed`; f16 and bf16 inputs use
+    /// exact `m16n8k16` fragments accumulating to f32. The integer entries are `mma.sync`
     /// `s8`/`u8` `m16n8k32` and `s4`/`u4` `m16n8k64` (the PTX ISA's `sm_80`
     /// shapes), exact at every tier. The `shared_pad` of 1 is the usual
     /// one-element row pad for 4-byte elements on 32 banks (builder policy,
@@ -378,6 +386,22 @@ impl Target {
                     8,
                     8,
                     FragPrecision::Tf32,
+                ),
+                frag(
+                    ScalarType::F16,
+                    KernelTier::Default,
+                    16,
+                    8,
+                    16,
+                    FragPrecision::Exact,
+                ),
+                frag(
+                    ScalarType::Bf16,
+                    KernelTier::Default,
+                    16,
+                    8,
+                    16,
+                    FragPrecision::Exact,
                 ),
                 // `mma.sync` integer shapes: s8/u8 `m16n8k32`, s4/u4 `m16n8k64`.
                 int_frag(ScalarType::I8, 8, 16, 8, 32),

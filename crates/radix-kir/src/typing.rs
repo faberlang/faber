@@ -1434,7 +1434,7 @@ impl<'a> Types<'a> {
             Stmt::Fold(fold) => self.check_fold(fold),
             Stmt::Scan(scan) => self.check_scan(scan),
             Stmt::FragFill { frag, spec, value } => {
-                self.expect(value, &spec.elem.into(), "fragment fill");
+                self.expect(value, &spec.accumulator().into(), "fragment fill");
                 self.fragment(*frag, *spec);
             }
             Stmt::FragLoad {
@@ -1561,7 +1561,11 @@ impl<'a> Types<'a> {
     fn check_frag_load(&mut self, frag: FragId, spec: FragmentSpec, from: &Place, pitch: &Expr) {
         if let Some(ty) = self.place(from, false, true) {
             self.require(
-                widened(ty) == spec.elem.into(),
+                if matches!(spec.elem, ScalarType::F16 | ScalarType::Bf16) {
+                    ty == spec.elem.into()
+                } else {
+                    widened(ty) == spec.elem.into()
+                },
                 "fragment load",
                 "element type differs from fragment",
             );
@@ -1576,7 +1580,7 @@ impl<'a> Types<'a> {
         let spec = self.state.lookup_frag(&frag).copied();
         if let (Some(ty), Some(spec)) = (dest, spec) {
             self.require(
-                storable(&spec.elem.into(), &ty),
+                storable(&spec.accumulator().into(), &ty),
                 "fragment store",
                 "element type differs from fragment",
             );

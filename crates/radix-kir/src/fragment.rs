@@ -61,11 +61,22 @@ impl FragPrecision {
     }
 }
 
-/// What a fragment statement asks for: an element type and a shape.
+/// What a fragment statement asks for: an input element type and a shape.
+/// Narrow floating inputs accumulate in f32.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FragmentSpec {
     pub elem: ScalarType,
     pub shape: FragShape,
+}
+
+impl FragmentSpec {
+    /// Accumulator element type for this input format.
+    pub const fn accumulator(self) -> ScalarType {
+        match self.elem {
+            ScalarType::F16 | ScalarType::Bf16 => ScalarType::F32,
+            other => other,
+        }
+    }
 }
 
 /// One row of a target's fragment table.
