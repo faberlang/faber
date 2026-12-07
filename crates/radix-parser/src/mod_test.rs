@@ -2761,6 +2761,11 @@ impl KeywordPack for SurfaceArgsPack {
             "warn" => Some("mone"),
             "print" => Some("nota"),
             "main" => Some("incipit"),
+            "switch" => Some("elige"),
+            "match" => Some("discerne"),
+            "case" => Some("casu"),
+            "default" => Some("ceterum"),
+            "return" => Some("redde"),
             _ => None,
         }
     }
@@ -2780,6 +2785,11 @@ impl KeywordPack for SurfaceArgsPack {
             "mone" => Some("warn"),
             "nota" => Some("print"),
             "incipit" => Some("main"),
+            "elige" => Some("switch"),
+            "discerne" => Some("match"),
+            "casu" => Some("case"),
+            "ceterum" => Some("default"),
+            "redde" => Some("return"),
             _ => None,
         }
     }
@@ -3558,6 +3568,25 @@ fn discerne_missing_casu_rejected() {
     assert_eq!(err.args[0].value, "casu");
     assert_eq!(err.args[1].name, "ceterum");
     assert_eq!(err.args[1].value, "ceterum");
+}
+
+#[test]
+fn english_match_and_switch_missing_case_report_english_keywords() {
+    for source in ["switch value { return 1 }", "match value { return 1 }"] {
+        let result = parse_surface_args(source);
+        let err = result
+            .errors
+            .iter()
+            .find(|err| err.kind == ParseErrorKind::CasuArmInvalid)
+            .expect("invalid case arm diagnostic");
+
+        assert_parse_error_has_no_legacy_message(err);
+        assert_eq!(err.args.len(), 2);
+        assert_eq!(err.args[0].name, "casu");
+        assert_eq!(err.args[0].value, "case");
+        assert_eq!(err.args[1].name, "ceterum");
+        assert_eq!(err.args[1].value, "default");
+    }
 }
 
 #[test]

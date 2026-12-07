@@ -2836,3 +2836,23 @@ fn three_shape_sort_scan_missing_payload_rejected() {
         assert!(!parse_program_la(source).success(), "{source}");
     }
 }
+
+#[test]
+fn bare_variant_in_if_and_while_conditions_leaves_block_brace_alone() {
+    let result = parse_ok_la(
+        r#"
+functio step() {
+    si t ≢ finge Token.EOF {
+        pos ← pos + 1
+    }
+    dum peek() ≡ finge Token.Plus aut peek() ≡ finge Token.Minus {
+        consume()
+    }
+    si t ≡ (finge Token.Num { value ← 1 }) {
+        consume()
+    }
+}
+"#,
+    );
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+}

@@ -938,8 +938,8 @@ message = "chorda litteralis exspectabatur"
 help = "pone chordam litteralem virgulis inclusam hic"
 
 [diagnostics.E0150]
-message = "`=` exspectabatur"
-help = "utere `=` inter nomen campi et valorem"
+message = "`←`, `↤`, aut `=` exspectabatur"
+help = "utere `←` (aut `↤` / `=`) inter nomen campi et valorem"
 
 [diagnostics.E0151]
 message = "uncus claudens post campos `{finge}` exspectabatur"

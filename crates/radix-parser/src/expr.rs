@@ -4606,7 +4606,10 @@ impl Parser {
             variant.push(self.parse_ident()?);
         }
 
-        let fields = if self.check(&TokenKind::LBrace) {
+        let fields = if self.check(&TokenKind::LBrace)
+            && !self.typed_constructor_brace_barred()
+            && !self.empty_brace_starts_loop_body()
+        {
             self.advance();
             let mut fields = Vec::new();
             while !self.check(&TokenKind::RBrace) && !self.is_at_end() {

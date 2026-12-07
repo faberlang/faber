@@ -1042,8 +1042,11 @@ impl Parser {
             ParseErrorKind::CasuArmInvalid,
             self.current_span(),
         )
-        .with_arg("casu", "casu")
-        .with_arg("ceterum", "ceterum")
+        .with_arg("casu", self.keyword_surface(radix_lexer::KeywordId::Casu))
+        .with_arg(
+            "ceterum",
+            self.keyword_surface(radix_lexer::KeywordId::Ceterum),
+        )
     }
 
     /// Parse `custodi`.

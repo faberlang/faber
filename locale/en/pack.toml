@@ -1229,8 +1229,8 @@ message = "expected a string literal"
 help = "put a quoted string literal here"
 
 [diagnostics.E0150]
-message = "expected `=`"
-help = "use = between field name and value"
+message = "expected `←`, `↤`, or `=`"
+help = "use `←` (or `↤` / `=`) between field name and value"
 
 [diagnostics.E0151]
 message = "expected a closing brace after the {finge} fields"

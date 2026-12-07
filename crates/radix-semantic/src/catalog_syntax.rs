@@ -876,7 +876,7 @@ fn expected_message(args: &[DiagnosticArg]) -> Option<String> {
                 return Some("JSON keys must be quoted strings; use \"name\": value".to_owned());
             }
             "json_string_key" => return Some("expected JSON string key".to_owned()),
-            "field_value_separator" => return Some("expected '='".to_owned()),
+            "field_value_separator" => return Some("expected `←`, `↤`, or `=`".to_owned()),
             "call_type_args_start" => return Some("expected '<'".to_owned()),
             "gradient_empty_selector_list" => {
                 return Some(
@@ -988,7 +988,7 @@ fn expected_help_issue_late(issue: &str, args: &[DiagnosticArg]) -> Option<Strin
             return Some("start the JSON key with a string literal".to_owned());
         }
         "field_value_separator" => {
-            return Some("use = between field name and value".to_owned());
+            return Some("use `←` (or `↤` / `=`) between field name and value".to_owned());
         }
         "call_type_args_start" => {
             return Some("start call-site type arguments with <".to_owned());
