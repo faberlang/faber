@@ -2562,3 +2562,7 @@ impl AssignmentTargetCollector<'_> {
 #[cfg(test)]
 #[path = "control_error_slot_test.rs"]
 mod error_slot_tests;
+
+#[cfg(test)]
+#[path = "cfa_join_driver_test.rs"]
+mod cfa_join_driver_test;
