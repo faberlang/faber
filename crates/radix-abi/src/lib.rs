@@ -347,6 +347,8 @@ abi_string_family! {
         SYMBOL_VALOR_GET_TEXT = "__faber_rt_v1_valor_get_text",
         SYMBOL_VALOR_GET_ASCII = "__faber_rt_v1_valor_get_ascii",
         SYMBOL_VALOR_GET_NIHIL = "__faber_rt_v1_valor_get_nihil",
+        // Dynamic-value membership: payload, VALOR_CLASS_* selector, and optional origin tag.
+        SYMBOL_VALOR_IS = "__faber_rt_v1_valor_is",
         // Octeti byte sequences are opaque host values, not borrowed slices inferred from a ptr.
         // Text/ASCII conversions therefore have explicit construction and extraction rows.
         SYMBOL_OCTETI_NEW = "__faber_rt_v1_octeti_new",

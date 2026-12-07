@@ -104,6 +104,7 @@ pub mod convert;
 #[cfg(test)]
 #[path = "copy_marked_operand_test.rs"]
 mod copy_marked_operand_test;
+mod deprecated_io;
 /// Expected-type normalization of dense `empty` values to their typed zero construction.
 mod empty_dense;
 #[cfg(test)]

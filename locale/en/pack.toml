@@ -8173,7 +8173,7 @@ help = "write `i32` (or another explicit integer width)"
 
 [diagnostics.W0064]
 message = "this I/O form is deprecated"
-help = "import the console namespace (`{importa} {ex} \"norma:console\" {sit} console`), then use `{replacement}` (or `console.print(\"…\")` for a stdout line, or `{each}` once per argument when the keyword writes them separately)"
+help = "import the console namespace (`{importa} {ex} \"norma:console\"`), then use `{replacement}`, or `{each}` once per argument when the keyword writes them separately"
 
 [diagnostics.W0065]
 message = "prefer `≡` when both operand types already match"

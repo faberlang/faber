@@ -689,7 +689,7 @@ use radix_module::hir::{
     DefId, HirItemKind, LibraryBinding, LibraryIdentity, LibraryItem, LibraryItemKind,
     LibraryProvider,
 };
-use radix_module::lexer::{Interner, Symbol};
+use radix_module::lexer::{Interner, Span, Symbol};
 use radix_module::parser;
 use radix_module::program::program_export_surface;
 use radix_module::semantic::passes::visibility_annotation::{
@@ -1737,7 +1737,7 @@ fn analyze_cached_library_interface_body(
         ));
     });
     let mut diagnostics = Vec::new();
-    let expanded = expand_library_imports(
+    let mut expanded = expand_library_imports(
         std::slice::from_ref(import),
         library_resolver,
         library_cache,
@@ -1764,7 +1764,7 @@ fn analyze_cached_library_interface_body(
         return Err(error);
     }
 
-    let (namespace_exports, file_interfaces) = library_import_interface_maps(
+    let (namespace_exports, mut file_interfaces) = library_import_interface_maps(
         &expanded,
         &direct_imports,
         key,
@@ -1772,10 +1772,21 @@ fn analyze_cached_library_interface_body(
         library_cache,
     )?;
 
-    let analysis_source = {
-        let cached = load_cached_library_interface(&import.module, library_cache)?;
-        cached.peeled_body.clone()
-    };
+    let cached = load_cached_library_interface(&import.module, library_cache)?;
+    let console_required =
+        radix_module::semantic::deprecated_io::required(&cached.program, &cached.interner)
+            .is_some();
+    let analysis_source = cached.peeled_body.clone();
+    let deprecated_console = console_required
+        .then(|| {
+            install_deprecated_console(
+                &import.module.interface_path,
+                &mut file_interfaces,
+                library_resolver,
+                library_cache,
+            )
+        })
+        .transpose()?;
 
     let (session, namespace_seams, namespace_declarations, kernel_template_admissions) =
         library_analysis_session(import, &direct_imports, library_resolver, library_cache)?;
@@ -1854,6 +1865,11 @@ fn analyze_cached_library_interface_body(
         library_resolver,
         library_cache,
     )?;
+    if let Some(console) = deprecated_console {
+        carry_deprecated_console(&mut analysis, &console, &session)?;
+        expanded.push(console);
+    }
+    extend_deprecated_console_closure(&mut expanded, library_cache);
     install_library_file_interface(
         import,
         key,
@@ -2004,6 +2020,125 @@ type LibraryImportInterfaceMaps = (
     BTreeMap<String, BTreeMap<String, VisibilityTier>>,
     BTreeMap<String, FileInterface>,
 );
+
+/// Install the completed console interface and its nominal dependencies without
+/// adding source bindings. The ordinary unfinished-library guard also covers
+/// dependency backedges (e.g. console → fault → console); no partially analyzed
+/// interface is used to break a cycle.
+pub(crate) fn install_deprecated_console(
+    consumer: &Path,
+    file_interfaces: &mut BTreeMap<String, FileInterface>,
+    resolver: &LibraryResolver,
+    cache: &mut LibraryInterfaceCache,
+) -> Result<LibraryImportBinding, Diagnostic> {
+    use radix_module::semantic::deprecated_io::CONSOLE;
+    let fail = |reason: String| {
+        crate::package_diagnostic_error(reason)
+            .with_file(consumer.display().to_string())
+            .with_arg("specifier", CONSOLE)
+            .with_arg("issue", "deprecated_io_console_dependency")
+    };
+    let module = resolver
+        .resolve(CONSOLE)
+        .map_err(|error| fail(format!("cannot resolve `{CONSOLE}`: {error:?}")))?
+        .ok_or_else(|| fail("deprecated I/O requires the Norma console module".to_owned()))?;
+    let import = LibraryImportBinding {
+        binding: CONSOLE.to_owned(),
+        selective: false,
+        visibility: radix_module::syntax::Visibility::Private,
+        import_span: Span::default(),
+        module,
+    };
+    let interface = library_cached_file_interface(&import, resolver, cache)
+        .map_err(|diagnostic| fail(diagnostic.message))?;
+    crate::file_interface::validate_deprecated_console_interface(&interface)
+        .map_err(|reason| fail(reason.to_owned()))?;
+    let key = library_identity_key(&library_identity(&import.module));
+    let closure = cache
+        .entries
+        .get(&key)
+        .ok_or_else(|| fail("analyzed console provider was not cached".to_owned()))?
+        .expanded_imports
+        .clone();
+    for dependency in closure {
+        let module = &dependency.module;
+        if module.interface_path == import.module.interface_path {
+            continue;
+        }
+        let key = format!(
+            "{CONSOLE}/{}:{}",
+            module.package,
+            module.module_path.join("/")
+        );
+        file_interfaces.insert(
+            key,
+            library_cached_file_interface(&dependency, resolver, cache)
+                .map_err(|diagnostic| fail(diagnostic.message))?,
+        );
+    }
+    file_interfaces.insert(CONSOLE.to_owned(), interface);
+    Ok(import)
+}
+
+/// Add compatibility provider bodies required by a unit or any nested authored library.
+pub(crate) fn extend_deprecated_console_closure(
+    imports: &mut Vec<LibraryImportBinding>,
+    cache: &LibraryInterfaceCache,
+) {
+    use radix_module::semantic::deprecated_io::CONSOLE;
+    let console = imports
+        .iter()
+        .find(|import| import.binding == CONSOLE)
+        .cloned()
+        .or_else(|| {
+            imports.iter().find_map(|import| {
+                let key = library_identity_key(&library_identity(&import.module));
+                cache
+                    .entries
+                    .get(&key)?
+                    .expanded_imports
+                    .iter()
+                    .find(|dependency| dependency.binding == CONSOLE)
+                    .cloned()
+            })
+        });
+    let Some(console) = console else { return };
+    let key = library_identity_key(&library_identity(&console.module));
+    if let Some(cached) = cache.entries.get(&key) {
+        for dependency in &cached.expanded_imports {
+            if dependency.module.interface_path != console.module.interface_path
+                && !imports
+                    .iter()
+                    .any(|row| row.module.interface_path == dependency.module.interface_path)
+            {
+                imports.push(dependency.clone());
+            }
+        }
+    }
+    if !imports.iter().any(|row| row.binding == CONSOLE) {
+        imports.push(console);
+    }
+}
+
+/// Carry the exact installed provider for source emitters and portable units.
+pub(crate) fn carry_deprecated_console(
+    analysis: &mut AnalyzedModule,
+    import: &LibraryImportBinding,
+    session: &Session,
+) -> Result<(), Diagnostic> {
+    use radix_module::semantic::deprecated_io::CONSOLE;
+    let path = &import.module.interface_path;
+    let source = fs::read_to_string(path).map_err(|error| Diagnostic::io_error(path, &error))?;
+    let provider = radix_module::program::provider_unit_for_target(session, path, &source);
+    if let radix_module::driver::CarriedProviderUnit::Failed { message } = &provider {
+        return Err(crate::package_diagnostic_error(message.clone())
+            .with_file(path.display().to_string())
+            .with_arg("specifier", CONSOLE)
+            .with_arg("issue", "deprecated_io_console_dependency"));
+    }
+    analysis.provider_units.insert(CONSOLE, provider);
+    Ok(())
+}
 
 /// The import-contract maps for one module's analysis: namespace export
 /// surfaces and file interfaces, both keyed by binding name.

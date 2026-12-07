@@ -239,3 +239,6 @@ mod bounded_param_pkg001_test;
 #[cfg(all(test, feature = "hir-c"))]
 #[path = "c_test.rs"]
 mod c_test;
+
+#[cfg(test)]
+mod deprecated_io_rewrite_test;

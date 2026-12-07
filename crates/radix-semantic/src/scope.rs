@@ -2565,6 +2565,33 @@ impl Resolver {
         def_id
     }
 
+    /// Find the compiler-only console module, including on restored analyzed units.
+    #[must_use]
+    pub fn deprecated_io_console(&self, interner: &radix_lexer::Interner) -> Option<DefId> {
+        let name = interner.lookup(crate::deprecated_io::CONSOLE_NAMESPACE)?;
+        self.symbols.values().find_map(|symbol| {
+            (symbol.name == name && symbol.kind == SymbolKind::Module).then_some(symbol.def_id)
+        })
+    }
+
+    /// Rename the reserved namespace in a throwaway source-emission view. This
+    /// does not add a lexical binding or change the original resolver.
+    pub fn rename_deprecated_io_console_for_emission(&mut self, def: DefId, alias: LexSymbol) {
+        let Some(symbol) = self.symbols.get_mut(&def) else {
+            return;
+        };
+        if let Some(interface) = self
+            .imported_interfaces
+            .file_interfaces
+            .remove(&symbol.name)
+        {
+            self.imported_interfaces
+                .file_interfaces
+                .insert(alias, interface);
+        }
+        symbol.name = alias;
+    }
+
     /// Look up the nearest visible definition for a source name.
     ///
     /// Returns `None` if no active binding has that spelling. This nearest-name query does not

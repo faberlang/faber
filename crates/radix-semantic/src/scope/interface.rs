@@ -245,18 +245,50 @@ impl Resolver {
         let mut imported_interfaces = FxHashMap::default();
         let mut skipped = Vec::new();
 
+        use crate::deprecated_io::{CONSOLE, CONSOLE_NAMESPACE};
+        // A selective `import from "norma:console" let { … }` uses the specifier
+        // as its authored interface key too. Keep that surface projected when
+        // present, and give synthesis a separate canonical-only namespace.
+        let authored_console = interner
+            .lookup(CONSOLE)
+            .is_some_and(|key| self.namespaces.exports.contains_key(&key));
+        let snapshots: Vec<_> = interfaces
+            .iter()
+            .flat_map(|(name, interface)| {
+                if name == CONSOLE {
+                    [
+                        authored_console.then_some((name.as_str(), interface)),
+                        Some((CONSOLE_NAMESPACE, interface)),
+                    ]
+                } else {
+                    [Some((name.as_str(), interface)), None]
+                }
+            })
+            .flatten()
+            .collect();
+        let reader_for = |namespace: &str| {
+            if namespace == CONSOLE_NAMESPACE
+                || namespace
+                    .strip_prefix(CONSOLE)
+                    .is_some_and(|tail| tail.starts_with('/'))
+            {
+                None
+            } else {
+                locale_pack
+            }
+        };
         // Phase 1: install every nominal shell before remapping any payload.
         // A public file interface may name a nominal exported by another
         // namespace that sorts later in `interfaces` (e.g. scene -> triga).
         // Keeping this phase global prevents BTreeMap order from hollowing
         // otherwise valid struct fields and callable signatures.
-        for (namespace_name, interface) in interfaces {
+        for &(namespace_name, interface) in &snapshots {
             let mut ctx = InterfaceInstallContext {
                 namespace_name,
                 interface,
                 interner,
                 types,
-                locale_pack,
+                locale_pack: reader_for(namespace_name),
             };
             let (namespace, imported) =
                 self.install_namespace_nominal_shells(&mut ctx, &mut skipped);
@@ -265,7 +297,7 @@ impl Resolver {
 
         // Phase 2 & 3: remap aliases/constants, fill nominal members, then install functions
         // now that every nominal shell exists across all namespaces.
-        for (namespace_name, interface) in interfaces {
+        for &(namespace_name, interface) in &snapshots {
             let namespace = interner.intern(namespace_name);
             let Some(imported) = imported_interfaces.get_mut(&namespace) else {
                 continue;
@@ -280,7 +312,7 @@ impl Resolver {
                 interface,
                 interner,
                 types,
-                locale_pack,
+                locale_pack: reader_for(namespace_name),
             };
             self.install_namespace_type_aliases_and_consts(&mut ctx, imported, &mut skipped);
             self.install_namespace_nominal_members(&mut ctx, imported, same_package, &mut skipped);
@@ -2928,6 +2960,84 @@ impl Resolver {
                     .then(|| interface.identity.clone())
                     .flatten()
             })
+    }
+
+    /// Recover nominal names and exact import keys for linked artifact bodies.
+    /// The wire stores local declarations in HIR and imported declarations in
+    /// file-interface exports. Neither needs a lexical binding on reload.
+    pub fn restore_artifact_nominals(&mut self, hir: &radix_hir::HirModule, types: &TypeTable) {
+        use radix_hir::HirItemKind;
+        for item in &hir.items {
+            let (name, kind) = match &item.kind {
+                HirItemKind::Struct(def) => (def.name, SymbolKind::Struct),
+                HirItemKind::Enum(def) => {
+                    for variant in &def.variants {
+                        self.insert_variant(
+                            variant.def_id,
+                            item.def_id,
+                            variant.name,
+                            variant.span,
+                        );
+                    }
+                    (def.name, SymbolKind::Enum)
+                }
+
+                HirItemKind::Interface(def) => (def.name, SymbolKind::Interface),
+                _ => continue,
+            };
+            self.register_unbound_symbol(Symbol {
+                def_id: item.def_id,
+                name,
+                kind,
+                ty: None,
+                mutable: false,
+                span: item.span,
+            });
+        }
+        for interface in self.imported_interfaces.file_interfaces.values() {
+            for (&surface, export) in &interface.exports {
+                let (ty, def_id) = match export {
+                    ImportedFileExport::Struct(def) => (def.ty, def.def_id),
+                    ImportedFileExport::Type(ty) => {
+                        let Some(def_id) = ty.def_id else { continue };
+                        (ty.ty, def_id)
+                    }
+                    _ => continue,
+                };
+                let (nominal, kind) = match types.get(ty) {
+                    Type::Struct(id) if *id == def_id => {
+                        (InterfaceNominalKind::Struct, SymbolKind::Struct)
+                    }
+                    Type::Enum(id) if *id == def_id => {
+                        (InterfaceNominalKind::Enum, SymbolKind::Enum)
+                    }
+                    Type::Interface(id) if *id == def_id => {
+                        (InterfaceNominalKind::Interface, SymbolKind::Interface)
+                    }
+                    _ => continue,
+                };
+                let name = interface
+                    .canonical_exports
+                    .iter()
+                    .find_map(|(&name, &projected)| (surface == projected).then_some(name))
+                    .unwrap_or(surface);
+                self.imported_nominals.register(
+                    nominal,
+                    interface.identity.as_ref(),
+                    name,
+                    ty,
+                    def_id,
+                );
+                self.symbols.entry(def_id).or_insert(Symbol {
+                    def_id,
+                    name,
+                    kind,
+                    ty: Some(ty),
+                    mutable: false,
+                    span: Span::default(),
+                });
+            }
+        }
     }
 
     /// Maintain ownership, canonical lookup, and legacy short-name ambiguity together. Once the

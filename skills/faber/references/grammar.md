@@ -366,7 +366,7 @@ The copy-into rules, each a named diagnostic:
 - There is no value use (`E0864`), for either pair.
 - There is no chain (`a ⇇ b ⇇ c` is `E0393`), for either pair.
 - A whole-tensor `←` into a host `mut` tensor parameter is an ordinary rebind (`corpus/reference/operator/transfer/copy-into-rebind-host.fab`). Inside a kernel a `mut` tensor parameter is device storage and cannot be rebound whole (`E1561`, help names `⇇`); use `⇇` to write its existing storage (`corpus/reference/reject/transfer/copy-into-rebind-reject.fab`).
-- A `⇇` target is currently a place (tensor storage or a `Sink<T>` value); the ruled contiguous-window targets above are not yet admitted. Program output is `print` (la `nota`).
+- A `⇇` target is currently a place (tensor storage or a `Sink<T>` value); the ruled contiguous-window targets above are not yet admitted. Program output is `console.out ⇇ "§\n"(x)` after `import from "norma:console"`; `print` (la `nota`) is Faber 1.x compatibility syntax (`W0064`).
 
 Execution paths: the MIR interpreter, Cranelift JIT, Rust (`Tensor::write_values`), and Metal/WGSL
 kernels (the value is computed straight into the output buffer) carry it. TypeScript and Python

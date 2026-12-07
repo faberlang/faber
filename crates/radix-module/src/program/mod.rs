@@ -24,6 +24,8 @@ pub mod compile;
 pub mod default_import;
 /// Syntax-level declaration/export inventories with effective visibility tiers.
 pub mod export_surface;
+/// Portable interface extraction from fully analyzed provider units.
+pub mod interface_snapshot;
 /// Shared preparation and compilation APIs; contracts are owned by `compile`.
 pub use compile::{
     LibraryBindingsResolver, PreparedProgramModule, analyze_prepared_program_name,

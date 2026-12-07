@@ -558,3 +558,25 @@ fn io_form_deprecated_literal_and_multiple_arguments_keep_order() {
         .collect();
     assert_eq!(actual, ["\"literal §\"", "1 + 2", "3", "4"]);
 }
+
+#[test]
+fn deprecated_io_rewrite_discovery_uses_parser_claims_and_resolution() {
+    use crate::deprecated_io::required;
+    for (source, expected) in [
+        ("incipit { nota 42 }", true),
+        ("incipit { sit _ line ← lege lineam }", true),
+        ("incipit { sit _ all ← lege }", false),
+        (
+            "incipit { sit textus lineam ← \"local\"\n sit _ x ← lineam }",
+            false,
+        ),
+    ] {
+        let parsed = radix_parser::parse(radix_lexer::lex(source));
+        assert!(parsed.success(), "{source}: {:?}", parsed.errors);
+        assert_eq!(
+            required(parsed.program.as_ref().unwrap(), &parsed.interner).is_some(),
+            expected,
+            "{source}"
+        );
+    }
+}

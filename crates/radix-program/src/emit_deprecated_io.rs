@@ -1,0 +1,176 @@
+//! Link a prepared single-file unit only when it uses the reserved console.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use radix_module::driver::{AnalyzeRequest, Config, Session};
+use radix_module::semantic::deprecated_io::CONSOLE;
+use radix_module::{ClifEngine, CompileResult, Diagnostic, Output};
+
+use crate::analyze::analyze_carried::{CarriedExpandCtx, expand_carried_provider_nodes};
+use crate::analyze::{AnalyzedProgram, AnalyzedProgramNode, ModuleId};
+use crate::discovery::PackageSpec;
+use crate::mir::MirSeams;
+
+/// Compile a file using the single-module import contract. If compatibility I/O
+/// needs linking, lend the already analyzed unit and its carried graph to the
+/// same MIR linker as loaded packages. Do not rediscover a source package or
+/// consult a package manifest to select roots, including for `--no-package`.
+pub fn compile_file_clif(
+    config: &Config,
+    input: &Path,
+    seams: &MirSeams,
+    arguments: &[String],
+) -> CompileResult {
+    let source = match std::fs::read_to_string(input) {
+        Ok(source) => source,
+        Err(error) => return failure(vec![Diagnostic::io_error(input, &error)]),
+    };
+    let session = Session::new(config.clone());
+    let prepared = match radix_module::program::prepare_program_module(input, &source, &session) {
+        Ok(prepared) => prepared,
+        Err(diagnostic) => return failure(vec![*diagnostic]),
+    };
+    let name = input.display().to_string();
+    let mut analysis = match radix_module::driver::analyze_source(
+        &prepared.session,
+        &name,
+        &source,
+        AnalyzeRequest {
+            cli_program: None,
+            contract: prepared.contract,
+        },
+    ) {
+        Ok(analysis) => analysis,
+        Err(diagnostics) => return failure(diagnostics),
+    };
+    analysis.package_import_identities = prepared.package_identities;
+    if !prepared.provider_units.is_empty() || analysis.provider_units.is_empty() {
+        analysis.provider_units = prepared.provider_units;
+    }
+    if analysis
+        .resolver
+        .deprecated_io_console(&analysis.interner)
+        .is_none()
+    {
+        return radix_module::driver::compile_analyzed(&prepared.session, &name, &source, analysis);
+    }
+    radix_module::driver::apply_diagnostic_policy_with_scopes(
+        &mut analysis.diagnostics,
+        &config.diagnostic_policy,
+        &analysis.scoped_policies,
+    );
+    if analysis.diagnostics.iter().any(Diagnostic::is_error) {
+        return failure(analysis.diagnostics);
+    }
+    let input = crate::paths::normalize_path(input);
+    let root = input.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let spec = PackageSpec {
+        package_root: root.clone(),
+        source_root: root.clone(),
+        entry: input.clone(),
+        templates: BTreeMap::new(),
+        manifest_backed: false,
+        explicit_file_input: true,
+        entry_import_dir: None,
+    };
+    let mut package = AnalyzedProgram::from_spec(spec);
+    package.locale_pack = prepared.session.config.locale_pack.clone();
+    package.device_mode = config.device_mode;
+    let segments = vec![
+        input
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("main")
+            .to_owned(),
+    ];
+    let id = ModuleId::for_spec(&package.spec, segments.clone());
+    let mut edges = BTreeMap::new();
+    let namespace_exports = match expand_carried_provider_nodes(
+        &mut CarriedExpandCtx {
+            spec: &package.spec,
+            package_name: None,
+            locale_pack: package.locale_pack.as_ref(),
+            nodes: &mut package.nodes,
+            real_nodes: &BTreeMap::from([(id.clone(), input.clone())]),
+            imports: &mut package.imports,
+            carried_links: &mut edges,
+            visited: &mut BTreeSet::from([input.clone()]),
+        },
+        &id,
+        &input,
+        &analysis,
+    ) {
+        Ok(exports) => exports,
+        Err(diagnostics) => return failure(diagnostics),
+    };
+    debug_assert!(
+        edges
+            .get(&input)
+            .is_some_and(|bindings| bindings.contains_key(CONSOLE))
+    );
+    package.diagnostics = std::mem::take(&mut analysis.diagnostics);
+    package.entry = Some(id.clone());
+    package.roots = vec![id.clone()];
+    package.nodes.insert(
+        id,
+        AnalyzedProgramNode {
+            path: input.clone(),
+            module_segments: segments,
+            is_entry: true,
+            analysis,
+            file_interface: Default::default(),
+            export_names: Vec::new(),
+            namespace_exports,
+            portable_hir_import_digests: None,
+            expanded_library_imports: Vec::new(),
+            locale_pack: package.locale_pack.clone(),
+        },
+    );
+    match crate::mir::driver::with_prepared_package_mir_from_loaded(
+        config,
+        package,
+        &edges,
+        arguments,
+        seams,
+        |prepared, lowered| {
+            if let Some(diagnostic) = super::clif_leaf_gate(lowered, &input) {
+                return Err(vec![diagnostic]);
+            }
+            let output = match &config.clif_engine {
+                ClifEngine::Jit(runtime) => radix_mir_clif::emit_jit(
+                    &lowered.validated,
+                    &lowered.interner,
+                    &runtime.symbols(),
+                )
+                .map(|program| Output::ClifJit(radix_module::ClifJitOutput { program })),
+                ClifEngine::Object => radix_mir_clif::emit_object_with_cli_help(
+                    &lowered.validated,
+                    &lowered.interner,
+                    &radix_mir_clif::capability::DeviceRoute::default(),
+                    prepared.native_help.clone(),
+                )
+                .map(|object| {
+                    Output::ClifObject(radix_module::ClifObjectOutput {
+                        bytes: object.bytes,
+                    })
+                }),
+            }
+            .map_err(|error| vec![super::clif_refusal_diagnostic(&input, error)])?;
+            Ok(CompileResult {
+                output: Some(output),
+                diagnostics: prepared.analysis_diagnostics.clone(),
+            })
+        },
+    ) {
+        Ok(result) => result,
+        Err(diagnostics) => failure(diagnostics),
+    }
+}
+
+fn failure(diagnostics: Vec<Diagnostic>) -> CompileResult {
+    CompileResult {
+        output: None,
+        diagnostics,
+    }
+}

@@ -125,6 +125,8 @@ pub mod builtins;
 pub mod cli;
 /// Typed-HIR lowerability classification without target tool execution.
 pub mod coverage;
+/// Discovery and identity for the reserved Faber 1.x console dependency.
+pub mod deprecated_io;
 /// Portable file export snapshots remapped into each importer's arenas.
 pub mod file_interface;
 pub use faber_annotations::{

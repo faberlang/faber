@@ -15,7 +15,9 @@
 //! No file I/O, process execution, or diagnostic emission is performed here.
 
 use crate::diagnostics::Diagnostic;
-use crate::hir::{DefId, HirId, HirModule, HirPresentation, LibraryRegistry};
+use crate::hir::{
+    DefId, HirId, HirImport, HirImportItem, HirItem, HirItemKind, HirModule, HirPresentation, LibraryRegistry,
+};
 use crate::lexer::Interner;
 use crate::runtime_contract::display_tokens::DisplayTokens;
 use crate::semantic::{
@@ -164,4 +166,117 @@ pub enum CodegenProvider<'a> {
     /// Copying out an ID does not extend the arena's lifetime or make that ID
     /// meaningful in the importing module.
     Unit(Box<dyn CodegenAnalysis + 'a>),
+}
+
+/// Source-only namespace adapter. The transient import gives the leaf emitter
+/// its normal provider binding; analysis, lints, and portable HIR never see it.
+pub(super) struct DeprecatedConsoleEmission<'a> {
+    base: &'a dyn CodegenAnalysis,
+    hir: HirModule,
+    interner: Interner,
+    resolver: Resolver,
+}
+
+impl<'a> DeprecatedConsoleEmission<'a> {
+    pub(super) fn new(base: &'a dyn CodegenAnalysis) -> Option<Self> {
+        use crate::semantic::deprecated_io::CONSOLE;
+        let def_id = base.resolver().deprecated_io_console(base.interner())?;
+        let mut interner = base.interner().clone();
+        let mut resolver = base.resolver().clone();
+        let mut hir = base.hir().clone();
+        let mut index = 0;
+        let alias = loop {
+            let name = format!("__faber_compat_console_{index}");
+            if interner.lookup(&name).is_none() {
+                break interner.intern(&name);
+            }
+            index += 1;
+        };
+        let path = interner.intern(CONSOLE);
+        let module = interner.intern("console");
+        resolver.rename_deprecated_io_console_for_emission(def_id, alias);
+        hir.items.insert(
+            0,
+            HirItem {
+                id: HirId(crate::semantic::passes::statics::max_hir_id(&hir) + 1),
+                def_id,
+                annotations: Vec::new(),
+                kind: HirItemKind::Import(HirImport {
+                    path,
+                    visibility: crate::syntax::Visibility::Private,
+                    items: vec![HirImportItem { def_id, name: module, alias: Some(alias) }],
+                    selective: false,
+                    target: None,
+                }),
+                span: Default::default(),
+            },
+        );
+        Some(Self { base, hir, interner, resolver })
+    }
+}
+
+impl CodegenAnalysis for DeprecatedConsoleEmission<'_> {
+    fn interner(&self) -> &Interner {
+        &self.interner
+    }
+    fn resolver(&self) -> &Resolver {
+        &self.resolver
+    }
+    fn hir(&self) -> &HirModule {
+        &self.hir
+    }
+    fn types(&self) -> &TypeTable {
+        self.base.types()
+    }
+    fn function_facts(&self) -> &FunctionFactTable {
+        self.base.function_facts()
+    }
+    fn presentation(&self) -> &HirPresentation {
+        self.base.presentation()
+    }
+    fn discard_binding_exprs(&self) -> &[HirId] {
+        self.base.discard_binding_exprs()
+    }
+    fn diagnostics(&self) -> &[Diagnostic] {
+        self.base.diagnostics()
+    }
+    fn libraries(&self) -> &LibraryRegistry {
+        self.base.libraries()
+    }
+    fn tensor_edge_policies(&self) -> &TensorEdgePolicyTable {
+        self.base.tensor_edge_policies()
+    }
+    fn resolved_uses(&self) -> &ResolvedUseIndex {
+        self.base.resolved_uses()
+    }
+    fn gpu_builtins(&self) -> &[(DefId, MirKernelBuiltin)] {
+        self.base.gpu_builtins()
+    }
+    fn radix_lanes(&self) -> Option<&crate::semantic::RadixLaneMetadata> {
+        self.base.radix_lanes()
+    }
+    fn deprecations(&self) -> Option<&radix_hir::HirDeprecationTable> {
+        self.base.deprecations()
+    }
+    fn callable_discipline(&self) -> Option<&crate::semantic::passes::callable_discipline::CallableDisciplineReport> {
+        self.base.callable_discipline()
+    }
+    fn module_identity(&self) -> Option<&crate::file_interface::InterfaceLibraryIdentity> {
+        self.base.module_identity()
+    }
+    fn shape_obligations(&self) -> &ShapeObligationTable {
+        self.base.shape_obligations()
+    }
+    fn provenance(&self) -> &FunctionProvenanceTable {
+        self.base.provenance()
+    }
+    fn display_tokens(&self) -> &DisplayTokens {
+        self.base.display_tokens()
+    }
+    fn provider_keys(&self) -> Vec<String> {
+        self.base.provider_keys()
+    }
+    fn provider(&self, import_path: &str) -> Option<CodegenProvider<'_>> {
+        self.base.provider(import_path)
+    }
 }

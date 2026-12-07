@@ -1127,6 +1127,16 @@ fn try_prepare_portable_dual(
             contract.provider_units.insert(import_path, provider_unit);
         }
     }
+    if unit
+        .resolver
+        .deprecated_io_console(&unit.interner)
+        .is_some()
+    {
+        install_deprecated_console(session, path, resolved_pack, templates, &mut contract);
+        if !contract.import_resolve_failures.is_empty() {
+            return None;
+        }
+    }
     let provider_units = contract.provider_units.clone();
     let module_contract = contract.into_module_contract();
     if !crate::driver::portable_hir_freshness_matches(&stamp, peeled.body, &unit.hir, &unit.interner, &module_contract)
@@ -2212,6 +2222,10 @@ pub(crate) fn import_contract_for_parsed_file(
             );
         }
     }
+    // FABER-2-SUNSET: demand comes from the actual AST, not an authored import.
+    if crate::semantic::deprecated_io::required(program, interner).is_some() {
+        install_deprecated_console(session, path, resolved_pack, templates, &mut contract);
+    }
     // Transitive sibling interfaces install under their producer-side
     // bindings; a consumer's own binding for the same name always wins, and
     // the extra namespaces stay inert (the consumer's HIR has no import
@@ -2220,6 +2234,129 @@ pub(crate) fn import_contract_for_parsed_file(
         contract.file_interfaces.entry(binding).or_insert(interface);
     }
     contract
+}
+
+/// Resolve and carry the actual console provider. Unlike ordinary authored
+/// imports the hidden dependency cannot use a provisional syntax interface.
+fn install_deprecated_console(
+    session: &crate::driver::Session,
+    path: &Path,
+    pack: ReaderPackRef<'_>,
+    templates: Option<&BTreeMap<String, String>>,
+    contract: &mut ImportContract,
+) {
+    use super::interface_snapshot::{
+        ExportIdentityContext, extract_file_interface_with_identity, validate_deprecated_console_interface,
+    };
+    use crate::semantic::deprecated_io::CONSOLE;
+    let pack_key = pack.map(|pack| &pack.metadata.id);
+    let mut failure = |message: String| {
+        contract.import_resolve_failures.push(ImportResolveFailure {
+            binding: CONSOLE.to_owned(),
+            import_path: CONSOLE.to_owned(),
+            provider: "norma".to_owned(),
+            message,
+            cause_issue: "deprecated_io_console_dependency",
+        });
+    };
+    let target = match cached_import_target(session, path, CONSOLE, pack_key, pack, templates) {
+        ImportTargetLookup::Parsed(target) => target,
+        ImportTargetLookup::UnresolvedProvider(error) => return failure(error.message.clone()),
+        _ => return failure("deprecated I/O requires the Norma console module".to_owned()),
+    };
+    let Some(provider) = target.provider_unit.as_ref() else {
+        return failure("console dependency analysis is unfinished".to_owned());
+    };
+    let Some(guard) = provider.lock_unit() else {
+        let crate::driver::CarriedProviderUnit::Failed { message } = provider else {
+            return failure("console dependency analysis is unavailable".to_owned());
+        };
+        return failure(message.clone());
+    };
+    // The provider arenas belong to its analyzed unit, never to the consumer.
+    let analysis = crate::driver::AnalyzedModule::from_carried_provider(
+        &guard,
+        radix_runtime_contract::display_tokens::DisplayTokens::latin(),
+    );
+    drop(guard);
+    if let Some(reason) = incomplete_console_dependency(&analysis.hir, &analysis.interner, &analysis.provider_units) {
+        return failure(reason);
+    }
+    let identity = target
+        .interface
+        .identity
+        .as_ref()
+        .map(|identity| ExportIdentityContext {
+            provider: identity.provider.clone(),
+            package: identity.package.clone(),
+            module_path: identity.module_path.clone(),
+        });
+    let interface = match extract_file_interface_with_identity(
+        &analysis,
+        &target.exports.into_keys().collect::<Vec<_>>(),
+        &target.target_path.display().to_string(),
+        identity.as_ref(),
+    ) {
+        Ok(interface) => interface,
+        Err(diagnostic) => return failure(diagnostic.message),
+    };
+    if let Err(reason) = validate_deprecated_console_interface(&interface) {
+        return failure(reason.to_owned());
+    }
+    let mut dependencies = Vec::new();
+    collect_transitive_same_package_interfaces(
+        session,
+        &target.target_path,
+        target.interface.identity.as_ref(),
+        pack_key,
+        templates,
+        &mut BTreeSet::new(),
+        &mut dependencies,
+    );
+    for (binding, interface) in dependencies {
+        contract
+            .file_interfaces
+            .entry(format!("{CONSOLE}/{binding}"))
+            .or_insert(interface);
+    }
+    contract
+        .file_interfaces
+        .insert(CONSOLE.to_owned(), interface);
+    contract.provider_units.insert(CONSOLE, provider.clone());
+}
+
+/// A parsed import can supply a provisional signature during discovery, even
+/// when its body failed (for example on a backedge to the console). The hidden
+/// import requires a completed closure, not just a typed root signature.
+fn incomplete_console_dependency(
+    hir: &crate::hir::HirModule,
+    interner: &crate::lexer::Interner,
+    providers: &crate::driver::ProviderUnitView,
+) -> Option<String> {
+    for item in &hir.items {
+        let HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.target.is_some() {
+            continue;
+        }
+        let path = interner.resolve(import.path);
+        match providers.get(path) {
+            None => return Some(format!("console dependency `{path}` analysis is unfinished")),
+            Some(crate::driver::CarriedProviderUnit::Failed { message }) => {
+                return Some(format!("console dependency `{path}` failed: {message}"));
+            }
+            Some(provider) => {
+                let Some(unit) = provider.lock_unit() else {
+                    return Some(format!("console dependency `{path}` analysis is unavailable"));
+                };
+                if let Some(failure) = incomplete_console_dependency(&unit.hir, &unit.interner, &unit.nested) {
+                    return Some(failure);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Collect nominal dependencies reachable through an imported module's own imports.
@@ -4497,7 +4634,11 @@ fn parse_program_for_namespace_exports_with_config(
         return None;
     }
 
-    let parse_result = crate::parser::parse(lex_result);
+    let edition = crate::driver::resolve_peeled_edition_for_config(config, &peeled, name, &mut Vec::new()).ok()?;
+    let parse_result = crate::parser::parse_with_options(
+        lex_result,
+        crate::parser::ParseOptions { allow_bodyless_functions: config.allow_bodyless_functions, edition },
+    );
     if !parse_result.success() {
         return None;
     }

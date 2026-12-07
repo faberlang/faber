@@ -267,8 +267,21 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                         ],
                         expr.span,
                     );
+                    // FABER-2-SUNSET: only parser-claimed, unshadowed line reads use Norma.
+                    if let Some(receiver) = lowerer.deprecated_io_receiver(expr.span) {
+                        HirExpressionKind::MethodCall(
+                            Box::new(receiver),
+                            lowerer.interner.intern("read_line"),
+                            Vec::new(),
+                            Vec::new(),
+                            None,
+                        )
+                    } else {
+                        HirExpressionKind::ReadLine(true)
+                    }
+                } else {
+                    HirExpressionKind::ReadLine(false)
                 }
-                HirExpressionKind::ReadLine(lege.is_line)
             }
         }
 

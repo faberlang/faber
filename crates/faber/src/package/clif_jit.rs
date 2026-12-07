@@ -105,7 +105,12 @@ fn compile_jit(
     let result: CompileResult = if is_package {
         package_compile_result(&config, &input_path, target, program_args)
     } else {
-        radix::module::Compiler::new(config).compile(&input_path)
+        radix::program::emit::compile_file_clif(
+            &config,
+            &input_path,
+            &crate::package::mir::faber_mir_seams(),
+            program_args,
+        )
     };
     match result.output {
         Some(Output::ClifJit(image)) => JitCompile::Accepted {

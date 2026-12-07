@@ -2629,12 +2629,11 @@ impl Lowerer<'_> {
         })
     }
 
-    /// Preserve diagnostic-output kind and argument order in a `Scribe` expression.
-    /// `scribe`, `vide`, `mone`, and `nota` remain distinct HIR kinds. Lowering only
-    /// constructs the call shape; it neither formats arguments nor writes output.
+    /// Preserve the output stream, line ending, and argument order in the sink rewrite.
+    /// Contract-free semantic callers still receive legacy output HIR.
     ///
     /// The W0064 replacement carries two forms because the keyword's grouping is
-    /// decided in MIR: two or three arguments starting with a string literal
+    /// decided from typed arguments: two or three arguments starting with a string literal
     /// group regardless of type; otherwise all types must support grouped
     /// display (`replacement`), or each argument is written separately (`each`).
     fn lower_scribe(&mut self, stmt: &radix_syntax::OutputStmt) -> HirStatementKind {
@@ -2658,6 +2657,36 @@ impl Lowerer<'_> {
             self.current_span,
         );
         let args = stmt.args.iter().map(|arg| self.lower_expr(arg)).collect();
+        // FABER-2-SUNSET: use the caller's format operation and normal sink typing.
+        if let Some(receiver) = self.deprecated_io_receiver(span) {
+            let target = HirExpression {
+                id: self.next_hir_id(),
+                kind: HirExpressionKind::Field(Box::new(receiver), self.interner.intern(sink)),
+                ty: None,
+                span,
+            };
+            self.interner.intern("§");
+            self.interner.intern("§\n");
+            let template = self.interner.intern(&format!(
+                "{slots}{}",
+                if newline.is_empty() { "" } else { "\n" }
+            ));
+            let value = HirExpression {
+                id: self.next_hir_id(),
+                kind: HirExpressionKind::FormatCall(template, args),
+                ty: None,
+                span,
+            };
+            return HirStatementKind::Expr(HirExpression {
+                id: self.next_hir_id(),
+                kind: HirExpressionKind::CopyInto {
+                    target: Box::new(target),
+                    value: Box::new(value),
+                },
+                ty: None,
+                span,
+            });
+        }
         let kind = match stmt.kind {
             radix_syntax::OutputKind::Print => HirOutputKind::Print,
             radix_syntax::OutputKind::Debug => HirOutputKind::Debug,

@@ -911,7 +911,7 @@ fn prepare_unit_links(
 ///
 /// # Errors
 /// Returns preparation or callback diagnostics; no callback runs after a preparation failure.
-pub(super) fn with_prepared_package_mir_from_loaded<R>(
+pub(crate) fn with_prepared_package_mir_from_loaded<R>(
     config: &Config,
     package: AnalyzedProgram,
     loaded_links: &BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,

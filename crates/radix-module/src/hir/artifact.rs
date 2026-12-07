@@ -380,7 +380,8 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
 
     // The emission-facing import snapshot omits ordinary definitions, scopes, and builtin
     // registrations. Do not resume source resolution against the resulting reset counters.
-    let resolver = Resolver::from_snapshot(artifact.resolver);
+    let mut resolver = Resolver::from_snapshot(artifact.resolver);
+    resolver.restore_artifact_nominals(&artifact.hir, &types);
 
     // Persisted use rows are authoritative; rebuild indexes without walking or resolving HIR.
     let resolved_uses: Vec<ResolvedUse> = artifact
@@ -677,11 +678,13 @@ fn provider_units_live(
                         kernel_eligibility,
                         nested,
                     } = *unit;
+                    let mut resolver = Resolver::from_snapshot(artifact.resolver);
+                    resolver.restore_artifact_nominals(&artifact.hir, &types);
                     CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(ProviderUnit {
                         hir: artifact.hir,
                         types,
                         interner,
-                        resolver: Resolver::from_snapshot(artifact.resolver),
+                        resolver,
                         tensor_edge_policies,
                         shape_obligations,
                         radix_lanes: map_radix_lanes(radix_lanes),

@@ -219,6 +219,9 @@ pub struct Lowerer<'a> {
     /// Resolver produced by the previous compiler pass.
     resolver: &'a mut Resolver,
 
+    /// Unbound namespace for synthesized Faber 1.x console operations.
+    deprecated_io_console: Option<radix_hir::DefId>,
+
     /// Shared semantic type table used when lowering type syntax and CLI records.
     types: &'a mut TypeTable,
 
@@ -445,6 +448,7 @@ impl<'a> Lowerer<'a> {
     ) -> Self {
         Self {
             resolver,
+            deprecated_io_console: None,
             types,
             interner,
             next_id: 0,
@@ -485,6 +489,24 @@ impl<'a> Lowerer<'a> {
             compile_time_depth: 0,
             body_frames: Vec::new(),
         }
+    }
+
+    /// Form a path to the unbound console namespace.
+    fn deprecated_io_receiver(&mut self, span: Span) -> Option<radix_hir::HirExpression> {
+        let def_id = match self.deprecated_io_console {
+            Some(def_id) => def_id,
+            None => {
+                let def_id = crate::deprecated_io::register(self.resolver, self.interner)?;
+                self.deprecated_io_console = Some(def_id);
+                def_id
+            }
+        };
+        Some(radix_hir::HirExpression {
+            id: self.next_hir_id(),
+            kind: radix_hir::HirExpressionKind::Path(def_id),
+            ty: None,
+            span,
+        })
     }
 
     /// Preserve a qualified variant spelling that would otherwise disappear

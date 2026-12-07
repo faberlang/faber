@@ -36,7 +36,7 @@
 //! caught here. Sessions and interface caches are run-scoped, with no persistent package cache.
 
 #[path = "analyze_carried.rs"]
-mod analyze_carried;
+pub(crate) mod analyze_carried;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -908,7 +908,7 @@ fn analyze_package_spec_with_deadline(
                 continue;
             }
         };
-        let file_interfaces = match file_interfaces_for_file(
+        let mut file_interfaces = match file_interfaces_for_file(
             &spec,
             file,
             &files_by_path,
@@ -928,6 +928,32 @@ fn analyze_package_spec_with_deadline(
                 continue;
             }
         };
+        let deprecated_console =
+            if radix_module::semantic::deprecated_io::required(&file.program, &file.interner)
+                .is_some()
+            {
+                match crate::library::install_deprecated_console(
+                    &file.path,
+                    &mut file_interfaces,
+                    library_resolver,
+                    &mut library_cache,
+                ) {
+                    Ok(console) => Some(console),
+                    Err(diagnostic) => {
+                        diagnostics.push(diagnostic);
+                        failed_interface_paths.insert(file.path.clone());
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+        let mut expanded_library_imports = file.expanded_library_imports.clone();
+        expanded_library_imports.extend(deprecated_console.iter().cloned());
+        crate::library::extend_deprecated_console_closure(
+            &mut expanded_library_imports,
+            &library_cache,
+        );
         let selected_portable = portable_standalone.contains_key(&file.path);
         let analysis_source = if selected_portable {
             file.raw_source.clone()
@@ -1127,6 +1153,14 @@ fn analyze_package_spec_with_deadline(
                 continue;
             }
         };
+        if let Some(console) = &deprecated_console
+            && let Err(diagnostic) =
+                crate::library::carry_deprecated_console(&mut analysis, console, &file_session)
+        {
+            diagnostics.push(diagnostic);
+            failed_interface_paths.insert(file.path.clone());
+            continue;
+        }
         #[cfg(feature = "hir-fhir")]
         let portable_hir_import_digests = freshness_contract.as_ref().and_then(|contract| {
             radix_module::driver::portable_hir_imported_interface_digests(
@@ -1266,7 +1300,7 @@ fn analyze_package_spec_with_deadline(
                     export_names: export_names.clone(),
                     namespace_exports: namespace_exports.clone(),
                     portable_hir_import_digests: None,
-                    expanded_library_imports: file.expanded_library_imports.clone(),
+                    expanded_library_imports: expanded_library_imports.clone(),
                     locale_pack: file.locale_pack.clone(),
                 },
             );
@@ -1344,7 +1378,7 @@ fn analyze_package_spec_with_deadline(
                     export_names: export_names.clone(),
                     namespace_exports: namespace_exports.clone(),
                     portable_hir_import_digests: None,
-                    expanded_library_imports: file.expanded_library_imports.clone(),
+                    expanded_library_imports: expanded_library_imports.clone(),
                     locale_pack: file.locale_pack.clone(),
                 },
             );
@@ -1391,7 +1425,7 @@ fn analyze_package_spec_with_deadline(
                 export_names,
                 namespace_exports: node_namespace_exports,
                 portable_hir_import_digests,
-                expanded_library_imports: file.expanded_library_imports.clone(),
+                expanded_library_imports,
                 locale_pack: file.locale_pack.clone(),
             },
         );

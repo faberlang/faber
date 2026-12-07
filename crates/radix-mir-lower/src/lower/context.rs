@@ -1017,60 +1017,75 @@ impl<'a> LoweringContextCollector<'a> {
             return;
         }
 
-        for item in &unit.hir.items {
-            let HirItemKind::Import(import) = &item.kind else {
+        let bindings = unit
+            .hir
+            .items
+            .iter()
+            .filter_map(|item| {
+                let HirItemKind::Import(import) = &item.kind else {
+                    return None;
+                };
+                Some(
+                    import
+                        .items
+                        .iter()
+                        .map(|item| item.alias.unwrap_or(item.name)),
+                )
+            })
+            .flatten()
+            .chain(
+                unit.resolver
+                    .deprecated_io_console(self.interner)
+                    .and_then(|def| unit.resolver.get_symbol(def))
+                    .map(|symbol| symbol.name),
+            );
+        for (owner_def, _, methods, type_params) in
+            bindings.flat_map(|binding| unit.resolver.imported_file_structs_for_namespace(binding))
+        {
+            if !type_params.is_empty() {
+                continue;
+            }
+            let Some(receiver_ty) = self.validation.types.find_struct(owner_def) else {
                 continue;
             };
-            for import_item in &import.items {
-                let binding = import_item.alias.unwrap_or(import_item.name);
-                for (owner_def, _, methods, type_params) in unit.resolver.imported_file_structs_for_namespace(binding) {
-                    if !type_params.is_empty() {
-                        continue;
-                    }
-                    let Some(receiver_ty) = self.validation.types.find_struct(owner_def) else {
-                        continue;
-                    };
-                    for method in &methods {
-                        let name = self.interner.resolve(method.name).to_owned();
-                        let Some(target_def) = package_identities
-                            .method_targets
-                            .get(&(owner_def, name))
-                            .copied()
-                        else {
-                            continue;
-                        };
-                        let target = MethodTarget { def_id: target_def };
-                        self.dispatch
-                            .method_targets
-                            .insert((owner_def, method.name), target);
-                        self.dispatch
-                            .method_targets
-                            .insert((owner_def, method.surface_name), target);
-                        let (return_ty, error_ty) =
-                            imported_method_call_signature(self.validation.types.as_table(), &method.sig);
-                        self.callables
-                            .function_async
-                            .insert(target_def, method.sig.is_async);
-                        if let Some(err_ty) = error_ty {
-                            self.callables
-                                .function_errors
-                                .insert(target_def, MirType::semantic(err_ty));
-                        }
-                        self.validation.method_defs.insert(target_def);
-                        let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false })
-                            .chain(
-                                method
-                                    .sig
-                                    .params
-                                    .iter()
-                                    .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
-                            );
-                        self.validation.functions.insert(
-                            target_def,
-                            function_signature(self.validation.types.as_table(), params, return_ty, error_ty),
-                        );
-                    }
+            for method in &methods {
+                let name = self.interner.resolve(method.name).to_owned();
+                let Some(target_def) = package_identities
+                    .method_targets
+                    .get(&(owner_def, name))
+                    .copied()
+                else {
+                    continue;
+                };
+                let target = MethodTarget { def_id: target_def };
+                self.dispatch
+                    .method_targets
+                    .insert((owner_def, method.name), target);
+                self.dispatch
+                    .method_targets
+                    .insert((owner_def, method.surface_name), target);
+                let (return_ty, error_ty) =
+                    imported_method_call_signature(self.validation.types.as_table(), &method.sig);
+                self.callables
+                    .function_async
+                    .insert(target_def, method.sig.is_async);
+                if let Some(err_ty) = error_ty {
+                    self.callables
+                        .function_errors
+                        .insert(target_def, MirType::semantic(err_ty));
                 }
+                self.validation.method_defs.insert(target_def);
+                let params = std::iter::once(HirParamSignatureProxy { ty: receiver_ty, optional: false }).chain(
+                    method
+                        .sig
+                        .params
+                        .iter()
+                        .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
+                );
+                self.validation.functions.insert(
+                    target_def,
+                    function_signature(self.validation.types.as_table(), params, return_ty, error_ty),
+                );
             }
         }
     }

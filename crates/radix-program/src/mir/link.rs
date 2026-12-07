@@ -495,7 +495,7 @@ pub(super) fn local_namespace_call_targets(
         loaded_links,
     );
 
-    if consumer == PackageMirConsumer::Interpreted {
+    if consumer == PackageMirConsumer::Interpreted || !links.libraries.is_empty() {
         link_nested_library_imports(&mut links, library_resolver, library_cache);
         // Method lookup must see the complete library closure: both the receiver's defining
         // module and callers discovered through nested imports need source identities.
@@ -549,6 +549,48 @@ fn link_package_unit_imports(
         .unwrap_or_default();
 
     for unit in package.nodes.values() {
+        use radix_module::semantic::deprecated_io::CONSOLE;
+        if let Some(site) = deprecated_console_site(&unit.path, &unit.analysis) {
+            let provider = unit
+                .expanded_library_imports
+                .iter()
+                .find(|import| import.binding == CONSOLE)
+                .map(|import| &import.module);
+            let sibling = if let Some(edges) = loaded_links {
+                edges
+                    .get(&unit.path)
+                    .and_then(|bindings| bindings.get(CONSOLE))
+                    .and_then(|path| units_by_path.get(path))
+            } else {
+                provider.and_then(|module| {
+                    units_by_path.get(&crate::paths::normalize_path(&module.interface_path))
+                })
+            };
+            if let Some(sibling) = sibling {
+                link_sibling_import_item(
+                    links,
+                    &unit.path,
+                    site.items[0].def_id,
+                    sibling,
+                    &sibling.export_names.iter().cloned().collect(),
+                    &sibling_product,
+                );
+            } else if let Some(module) = provider.filter(|_| loaded_links.is_none()) {
+                // The compiler-owned dependency has no external-target import to
+                // delegate to. Link its body even for MIR inspection consumers.
+                link_library_import_site(links, &site, module, library_resolver, library_cache);
+            } else {
+                links.diagnostics.push(
+                    crate::package_diagnostic_error(
+                        "missing linked Norma console for deprecated I/O",
+                    )
+                    .with_file(unit.path.display().to_string())
+                    .with_arg("issue", "deprecated_io_console_dependency")
+                    .with_arg("specifier", CONSOLE),
+                );
+            }
+        }
+
         for item in &unit.analysis.hir.items {
             let HirItemKind::Import(import) = &item.kind else {
                 continue;
@@ -1144,6 +1186,26 @@ fn link_nested_library_imports(
     }
 }
 
+/// The compatibility import exists only as a caller-local link site.
+fn deprecated_console_site(
+    path: &Path,
+    analysis: &radix_module::driver::AnalyzedModule,
+) -> Option<LibraryImportSite> {
+    use radix_module::semantic::deprecated_io::CONSOLE;
+    let def_id = analysis
+        .resolver
+        .deprecated_io_console(&analysis.interner)?;
+    Some(LibraryImportSite {
+        caller_path: path.to_path_buf(),
+        import_path: CONSOLE.to_owned(),
+        visibility: radix_module::syntax::Visibility::Private,
+        items: vec![LibraryImportSiteItem {
+            def_id,
+            binding: CONSOLE.to_owned(),
+        }],
+    })
+}
+
 /// Snapshot a cached library's HIR imports in declaration order, owning all relevant spellings.
 ///
 /// Returns an empty vector when there are no imports and propagates a cache/analysis diagnostic on
@@ -1155,7 +1217,7 @@ fn nested_library_import_sites(
     library_cache: &mut LibraryInterfaceCache,
 ) -> Result<Vec<LibraryImportSite>, Diagnostic> {
     let analysis = library_cached_analysis(import, library_resolver, library_cache)?;
-    Ok(analysis
+    let mut sites: Vec<_> = analysis
         .hir
         .items
         .iter()
@@ -1180,7 +1242,12 @@ fn nested_library_import_sites(
                     .collect(),
             })
         })
-        .collect())
+        .collect();
+    sites.extend(deprecated_console_site(
+        &import.module.interface_path,
+        analysis,
+    ));
+    Ok(sites)
 }
 
 /// Register cross-module struct-method targets using each caller's imported nominal identities.

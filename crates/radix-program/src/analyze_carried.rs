@@ -78,20 +78,20 @@ fn carried_provider_export_surface(
 
 /// Shared mutable state while recursively expanding carried provider units into
 /// package graph nodes and explicit link edges.
-pub(super) struct CarriedExpandCtx<'a> {
-    pub(super) spec: &'a PackageSpec,
-    pub(super) package_name: Option<&'a String>,
-    pub(super) locale_pack: Option<&'a radix_module::locale::LocalePack>,
-    pub(super) nodes: &'a mut BTreeMap<ModuleId, AnalyzedProgramNode>,
-    pub(super) real_nodes: &'a BTreeMap<ModuleId, PathBuf>,
-    pub(super) imports: &'a mut ModuleGraph,
-    pub(super) carried_links: &'a mut BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
-    pub(super) visited: &'a mut BTreeSet<PathBuf>,
+pub(crate) struct CarriedExpandCtx<'a> {
+    pub(crate) spec: &'a PackageSpec,
+    pub(crate) package_name: Option<&'a String>,
+    pub(crate) locale_pack: Option<&'a radix_module::locale::LocalePack>,
+    pub(crate) nodes: &'a mut BTreeMap<ModuleId, AnalyzedProgramNode>,
+    pub(crate) real_nodes: &'a BTreeMap<ModuleId, PathBuf>,
+    pub(crate) imports: &'a mut ModuleGraph,
+    pub(crate) carried_links: &'a mut BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
+    pub(crate) visited: &'a mut BTreeSet<PathBuf>,
 }
 
 /// Recursively expand carried `provider_units` from a loaded portable HIR entry
 /// into package graph nodes and explicit link edges without touching disk.
-pub(super) fn expand_carried_provider_nodes(
+pub(crate) fn expand_carried_provider_nodes(
     ctx: &mut CarriedExpandCtx<'_>,
     parent_id: &ModuleId,
     parent_path: &Path,
@@ -99,14 +99,38 @@ pub(super) fn expand_carried_provider_nodes(
 ) -> Result<BTreeMap<String, BTreeMap<String, VisibilityTier>>, Vec<Diagnostic>> {
     let mut parent_namespace_exports = BTreeMap::new();
     let mut unit_links = BTreeMap::new();
-    for item in &parent_analysis.hir.items {
-        let radix_module::hir::HirItemKind::Import(import) = &item.kind else {
-            continue;
-        };
-        if import.target.is_some() {
-            continue;
-        }
-        let import_path = parent_analysis.interner.resolve(import.path);
+    use radix_module::semantic::deprecated_io::CONSOLE;
+    let edges = parent_analysis
+        .hir
+        .items
+        .iter()
+        .filter_map(|item| {
+            let radix_module::hir::HirItemKind::Import(import) = &item.kind else {
+                return None;
+            };
+            if import.target.is_some() {
+                return None;
+            }
+            let interner = &parent_analysis.interner;
+            let path = interner.resolve(import.path);
+            let bindings = if import.selective {
+                vec![path]
+            } else {
+                import
+                    .items
+                    .iter()
+                    .map(|item| interner.resolve(item.alias.unwrap_or(item.name)))
+                    .collect()
+            };
+            Some((path, bindings, true))
+        })
+        .chain(
+            parent_analysis
+                .resolver
+                .deprecated_io_console(&parent_analysis.interner)
+                .map(|_| (CONSOLE, vec![CONSOLE], false)),
+        );
+    for (import_path, bindings, authored) in edges {
         let Some(carried) = parent_analysis.provider_units.get(import_path) else {
             return Err(vec![
                 crate::package_diagnostic_error(format!(
@@ -115,7 +139,7 @@ pub(super) fn expand_carried_provider_nodes(
                 .with_file(parent_path.display().to_string()),
             ]);
         };
-        let provider_analysis = match carried.lock_unit() {
+        let mut provider_analysis = match carried.lock_unit() {
             Some(guard) => AnalyzedModule::from_carried_provider(
                 &guard,
                 parent_analysis.display_tokens.clone(),
@@ -162,25 +186,14 @@ pub(super) fn expand_carried_provider_nodes(
         }
         let provider_export_surface =
             carried_provider_export_surface(&provider_analysis.hir, &provider_analysis.interner);
-        let bindings: Vec<String> = if import.selective {
-            vec![import_path.to_owned()]
-        } else {
-            import
-                .items
-                .iter()
-                .map(|item| {
-                    parent_analysis
-                        .interner
-                        .resolve(item.alias.unwrap_or(item.name))
-                        .to_owned()
-                })
-                .collect()
-        };
         for binding in bindings {
-            unit_links.insert(binding.clone(), provider_path.clone());
-            parent_namespace_exports.insert(binding.clone(), provider_export_surface.clone());
+            unit_links.insert(binding.to_owned(), provider_path.clone());
+            if authored {
+                parent_namespace_exports
+                    .insert(binding.to_owned(), provider_export_surface.clone());
+            }
             ctx.imports
-                .insert_local(parent_id.clone(), binding, provider_id.clone());
+                .insert_local(parent_id.clone(), binding.to_owned(), provider_id.clone());
         }
         if ctx.visited.insert(provider_path.clone()) {
             let nested_exports = expand_carried_provider_nodes(
@@ -191,10 +204,39 @@ pub(super) fn expand_carried_provider_nodes(
             )?;
             let provider_export_names: Vec<String> =
                 provider_export_surface.keys().cloned().collect();
-            let export_identity = crate::file_interface::ExportIdentityContext {
-                provider: "package".to_owned(),
-                package: ctx.package_name.cloned(),
-                module_path: provider_segments.clone(),
+            // Virtual paths are graph addresses, not nominal identities. Provider-form edges
+            // already carry the actual module identity in the consumer's file interface.
+            let identity = parent_analysis
+                .interner
+                .lookup(if authored {
+                    import_path
+                } else {
+                    radix_module::semantic::deprecated_io::CONSOLE_NAMESPACE
+                })
+                .and_then(|binding| parent_analysis.resolver.namespace_file_identity(binding))
+                .cloned()
+                .or_else(|| {
+                    import_path.split_once(':').map(|(provider, module)| {
+                        radix_module::file_interface::InterfaceLibraryIdentity {
+                            provider: provider.to_owned(),
+                            package: None,
+                            module_path: module.split('/').map(str::to_owned).collect(),
+                        }
+                    })
+                });
+            let export_identity = if let Some(identity) = identity {
+                provider_analysis.module_identity = Some(identity.clone());
+                crate::file_interface::ExportIdentityContext {
+                    provider: identity.provider,
+                    package: identity.package,
+                    module_path: identity.module_path,
+                }
+            } else {
+                crate::file_interface::ExportIdentityContext {
+                    provider: "package".to_owned(),
+                    package: ctx.package_name.cloned(),
+                    module_path: provider_segments.clone(),
+                }
             };
             let provider_interface = crate::file_interface::extract_file_interface_with_identity(
                 &provider_analysis,

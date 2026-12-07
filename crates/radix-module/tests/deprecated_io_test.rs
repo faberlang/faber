@@ -13,6 +13,15 @@ use radix_module::{ClifEngine, Output, Target};
 /// stdout sink write fails; a following stderr sink write marks survival.
 #[test]
 fn deprecated_io_rewrite_failing_console_sink_write_terminates_host() {
+    assert_failed_write(false);
+}
+
+#[test]
+fn deprecated_io_rewrite_failing_keyword_write_terminates_host() {
+    assert_failed_write(true);
+}
+
+fn assert_failed_write(rewritten: bool) {
     const CHILD: &str = "FABER_DEPRECATED_IO_FATAL_WRITE_CHILD";
     const READY: &str = "-- deprecated-io fatal write: entering JIT image --";
     const SURVIVED: &str = "-- deprecated-io fatal write: host survived --\n";
@@ -29,12 +38,12 @@ fn deprecated_io_rewrite_failing_console_sink_write_terminates_host() {
                     .expect("runtime symbols")
                     .clone(),
             ));
-        // Use package linking to supply the real imported console sink implementations.
-        let result = radix_program::emit::compile_package_clif(
-            &config,
-            Path::new(&entry),
-            &faber_cli::package::mir::faber_mir_seams(),
-        );
+        let seams = faber_cli::package::mir::faber_mir_seams();
+        let result = if rewritten {
+            radix_program::emit::compile_file_clif(&config, Path::new(&entry), &seams, &[])
+        } else {
+            radix_program::emit::compile_package_clif(&config, Path::new(&entry), &seams)
+        };
         assert!(result.success(), "compile: {:?}", result.diagnostics);
         let Some(Output::ClifJit(output)) = result.output else {
             panic!("no JIT image");
@@ -71,23 +80,28 @@ fn deprecated_io_rewrite_failing_console_sink_write_terminates_host() {
         return;
     }
 
-    let source = concat!(
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n",
-        "import from \"norma:console\"\n\n",
-        "main {\n",
-        "    console.out ⇇ \"§\\n\"(\"ante\")\n",
-        "    console.err ⇇ \"§\\n\"(\"post\")\n",
-        "}\n",
-    );
+    let source = if rewritten {
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    write \"ante\"\n    warn \"post\"\n}\n"
+    } else {
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n",
+            "import from \"norma:console\"\n\n",
+            "main {\n",
+            "    console.out ⇇ \"§\\n\"(\"ante\")\n",
+            "    console.err ⇇ \"§\\n\"(\"post\")\n",
+            "}\n",
+        )
+    };
     let dir = tempfile::tempdir().expect("temporary source directory");
     let entry = dir.path().join("fatal-write.fab");
     std::fs::write(&entry, source).expect("write test source");
+    let test = if rewritten {
+        "deprecated_io_test::deprecated_io_rewrite_failing_keyword_write_terminates_host"
+    } else {
+        "deprecated_io_test::deprecated_io_rewrite_failing_console_sink_write_terminates_host"
+    };
     let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-        .args([
-            "--exact",
-            "deprecated_io_test::deprecated_io_rewrite_failing_console_sink_write_terminates_host",
-            "--nocapture",
-        ])
+        .args(["--exact", test, "--nocapture"])
         .env(CHILD, &entry)
         .output()
         .expect("run fatal-write case");
@@ -108,4 +122,113 @@ fn deprecated_io_rewrite_failing_console_sink_write_terminates_host() {
         "host exited cleanly after a failed console sink write: {:?}\nstdout: {stdout}\nstderr: {stderr}",
         output.status
     );
+}
+
+/// Compare host bytes without rendering any compiler diagnostics into stderr.
+#[test]
+fn deprecated_io_rewrite_manifestless_bytes() {
+    const CHILD: &str = "FABER_DEPRECATED_IO_BYTES_CHILD";
+    const START: &str = "-- stdout start --\n";
+    const END: &str = "-- stdout end --\n";
+    const GROUPING: &str = include_str!("../../../corpus/behavior/deprecated-io/print-grouping/main.fab");
+    let (grouping, expected) = GROUPING.split_once("+++ text stdout\n").unwrap();
+    if let Some(path) = std::env::var_os(CHILD) {
+        faber_cli::package::register_clif_runtime();
+        let config = Config::default()
+            .with_target(Target::MirClif)
+            .with_dev_locale_root()
+            .with_library_home(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib"))
+            .with_clif_engine(ClifEngine::Jit(radix_module::installed_clif_runtime().unwrap().clone()));
+        let result = radix_program::emit::compile_file_clif(
+            &config,
+            Path::new(&path),
+            &faber_cli::package::mir::faber_mir_seams(),
+            &[],
+        );
+        assert!(result.success(), "{:?}", result.diagnostics);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diag| diag.diagnostic_id() == Some(radix_module::diagnostics::DiagnosticId::IoFormDeprecated))
+        );
+        let Some(Output::ClifJit(image)) = result.output else {
+            panic!("expected image")
+        };
+        print!("{START}");
+        std::io::Write::flush(&mut std::io::stdout()).unwrap();
+        let mut status = None;
+        // SAFETY: the runtime owns the live arena provided to the image.
+        unsafe {
+            (radix_module::installed_clif_host_ops()
+                .unwrap()
+                .run_with_arena)(Vec::new(), &mut |arena| {
+                status = Some((image.program.incipit())(arena.cast_mut()));
+            });
+        }
+        assert_eq!(status, Some(0));
+        print!("{END}");
+        return;
+    }
+    const WRITE: &str = include_str!("../../../corpus/behavior/deprecated-io/write/main.fab");
+    const READ_LINE: &str = include_str!("../../../corpus/behavior/deprecated-io/read-line/main.fab");
+    const COLLECTIONS: &str = include_str!("../../../corpus/behavior/deprecated-io/print-collections/main.fab");
+    const LEADING: &str = include_str!("../../../corpus/behavior/deprecated-io/print-literal-arguments/main.fab");
+    let (write, write_stdout) = WRITE.split_once("+++ text stdout\n").unwrap();
+    let (read, read_stdout) = READ_LINE.split_once("+++ text stdout\n").unwrap();
+    let (collections, collections_stdout) = COLLECTIONS.split_once("+++ text stdout\n").unwrap();
+    let (leading, leading_stdout) = LEADING.split_once("+++ text stdout\n").unwrap();
+    for (source, stdout, stderr, input) in [
+        (grouping, expected, "", ""),
+        (write, write_stdout, "", ""),
+        (read, read_stdout, "", "one\ntwo\n"),
+        (collections, collections_stdout, "", ""),
+        (leading, leading_stdout, "", ""),
+        (
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn first() → int { write \"a\"\n return 1 }\nfn second() → int { write \"b\"\n return 2 }\nmain {\n let _ line ← read line\n print line\n print true, first(), second()\n warn 42, 73\n debug 62, 91\n}\n",
+            "one\nabtrue 1 2\n",
+            "42 73\n62 91\n",
+            "one\n",
+        ),
+        (include_str!("fixtures/deprecated-io-standalone.fab"), "verum falsum\n!", "", ""),
+    ] {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("standalone.fab");
+        std::fs::write(&path, source).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "deprecated_io_test::deprecated_io_rewrite_manifestless_bytes",
+                "--nocapture",
+            ])
+            .env(CHILD, &path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let actual = String::from_utf8(output.stdout).unwrap();
+        assert!(output.status.success(), "{actual}\n{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(
+            actual
+                .split_once(START)
+                .unwrap()
+                .1
+                .split_once(END)
+                .unwrap()
+                .0
+                .as_bytes(),
+            stdout.as_bytes()
+        );
+        assert_eq!(output.stderr, stderr.as_bytes());
+    }
 }

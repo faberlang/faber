@@ -102,6 +102,17 @@ pub fn portable_hir_imported_interface_digests(
             }
         }
     }
+    use crate::semantic::deprecated_io::CONSOLE;
+    for (key, interface) in &contract.file_interfaces {
+        if key == CONSOLE
+            || key
+                .strip_prefix(CONSOLE)
+                .is_some_and(|tail| tail.starts_with('/'))
+        {
+            digests.push(portable_hir_interface_digest(key, interface));
+            matched = true;
+        }
+    }
     if !matched
         && (!contract.namespace_exports.is_empty()
             || !contract.file_interfaces.is_empty()
@@ -262,6 +273,17 @@ pub(super) fn decode_dual(
     request: &AnalyzeRequest,
 ) -> Option<AnalyzedModule> {
     let (stamp, mut unit) = decode_dual_header(session, peeled, request)?;
+    if unit
+        .resolver
+        .deprecated_io_console(&unit.interner)
+        .is_some()
+        != request
+            .contract
+            .file_interfaces
+            .contains_key(crate::semantic::deprecated_io::CONSOLE)
+    {
+        return None;
+    }
     if !portable_hir_freshness_matches(stamp, peeled.body, &unit.hir, &unit.interner, &request.contract) {
         return None;
     }
@@ -318,6 +340,25 @@ fn decode_dual_header<'a>(
         return None;
     }
     let unit = crate::hir::artifact::load_hir_sexp(section.content).ok()?;
+    // FABER-2-SUNSET: old dual caches may still hold keyword I/O HIR. Rebuild
+    // such a cache from source; an IR-only artifact has no source to rebuild.
+    struct LegacyIo(bool);
+    impl crate::hir::visit::HirVisitor for LegacyIo {
+        fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+            self.0 |= matches!(
+                expr.kind,
+                crate::hir::HirExpressionKind::Output(..) | crate::hir::HirExpressionKind::ReadLine(true)
+            );
+            if !self.0 {
+                crate::hir::visit::walk_expr(self, expr);
+            }
+        }
+    }
+    let mut legacy = LegacyIo(false);
+    crate::hir::visit::walk_program(&mut legacy, &unit.hir);
+    if legacy.0 {
+        return None;
+    }
     Some((stamp, unit))
 }
 
@@ -539,8 +580,15 @@ fn check_carried_provider_completeness(
     hir: &crate::hir::HirModule,
     interner: &crate::lexer::Interner,
     providers: &ProviderUnitView,
+    resolver: &crate::semantic::Resolver,
     name: &str,
 ) -> Result<(), Vec<Diagnostic>> {
+    use crate::semantic::deprecated_io::CONSOLE;
+    if resolver.deprecated_io_console(interner).is_some()
+        && !matches!(providers.get(CONSOLE), Some(super::CarriedProviderUnit::Unit(_)))
+    {
+        return Err(invalid(name, "missing analyzed Norma console provider for deprecated I/O"));
+    }
     for item in &hir.items {
         let crate::hir::HirItemKind::Import(import) = &item.kind else {
             continue;
@@ -555,7 +603,13 @@ fn check_carried_provider_completeness(
     }
     for (import_path, carried) in &providers.units {
         if let Some(provider) = carried.lock_unit() {
-            check_carried_provider_completeness(&provider.hir, &provider.interner, &provider.nested, import_path)?;
+            check_carried_provider_completeness(
+                &provider.hir,
+                &provider.interner,
+                &provider.nested,
+                &provider.resolver,
+                import_path,
+            )?;
         }
     }
     Ok(())
@@ -705,7 +759,7 @@ fn admit_loaded(
         return Err(invalid(name, "a source-less unit cannot use a source CLI override"));
     }
     if carriage == CarriageSource::Carried {
-        check_carried_provider_completeness(&unit.hir, &unit.interner, &unit.provider_units, name)?;
+        check_carried_provider_completeness(&unit.hir, &unit.interner, &unit.provider_units, &unit.resolver, name)?;
     }
     let mut diagnostics = section_warning_diagnostics(name, &peeled.warnings);
     diagnostics.extend(local_availability_diagnostics(&unit, session.config.target, name));

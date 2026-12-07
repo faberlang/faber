@@ -1118,3 +1118,9 @@ mod tests;
 #[cfg(all(test, feature = "mir-clif"))]
 #[path = "elementary_math_refusal_test.rs"]
 mod elementary_math_refusal_test;
+
+#[cfg(feature = "mir-clif")]
+#[path = "emit_deprecated_io.rs"]
+mod emit_deprecated_io;
+#[cfg(feature = "mir-clif")]
+pub use emit_deprecated_io::compile_file_clif;

@@ -1119,6 +1119,7 @@ impl TypeChecker<'_> {
                 },
                 other => other,
             };
+            self.split_deprecated_output(expr, ty);
         }
         if let Some(plan) = rewrite_shaped_compare {
             expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Error) {

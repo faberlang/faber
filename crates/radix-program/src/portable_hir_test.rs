@@ -535,8 +535,11 @@ fn portable_hir_package_loads_carried_providers_into_hir_and_mir_without_source(
     let rust_config = Config::default().with_target(Target::HirRust);
     let rust_package = analyze_package(&rust_config, &entry, &test_seams())
         .expect("package analysis admits IR-only entry with carried providers");
-    assert_eq!(rust_package.nodes.len(), 3);
-    assert!(rust_package.carried_links.is_some());
+    // Original three units plus the reserved console and its carried Norma dependencies.
+    assert_eq!(rust_package.nodes.len(), 7);
+    let links = rust_package.carried_links.as_ref().unwrap();
+    let entry_path = &rust_package.entry_node().unwrap().path;
+    assert!(links[entry_path].contains_key(radix_module::semantic::deprecated_io::CONSOLE));
     let entry_node = rust_package.entry_node().expect("entry node");
     let outer = entry_node
         .analysis

@@ -504,6 +504,17 @@ pub fn generate_from_analyzed_with_host(
             ],
         });
     }
+    let console_read = analysis
+        .resolver()
+        .deprecated_io_console(analysis.interner())
+        .and_then(|module| {
+            let member = analysis.interner().lookup("read_line")?;
+            Some((module, member))
+        });
+    let console = input::DeprecatedConsoleEmission::new(analysis);
+    let analysis = console
+        .as_ref()
+        .map_or(analysis, |view| view as &dyn CodegenAnalysis);
     // Declaration-only `@ nondum` functions have nothing to emit. The Faber
     // re-emitter below reads the full module so the declaration survives.
     let emit_hir = analysis
@@ -559,7 +570,7 @@ pub fn generate_from_analyzed_with_host(
                 Err(unavailable_target_error(Target::HirTypeScript))
             }
         }
-        Target::HirGo => generate_go_from_analyzed(analysis, hir, module_name, host_worker_count),
+        Target::HirGo => generate_go_from_analyzed(analysis, hir, module_name, host_worker_count, console_read),
         Target::HirSwift => generate_swift_from_analyzed(analysis, hir, output_mode, module_name, host_worker_count),
         Target::HirPython => generate_python_from_analyzed(analysis, hir, host_worker_count),
         Target::HirC => generate_c_from_analyzed(analysis, hir, host_worker_count),
@@ -590,8 +601,7 @@ fn generate_rust_from_analyzed(
 ) -> Result<crate::Output, CodegenError> {
     reject_rust_unsupported_types(analysis.types())?;
 
-    let mut namespace_info =
-        rust::build_file_import_namespaces(hir, analysis.interner(), &rust::ResolverImportsBridge(analysis.resolver()));
+    let mut namespace_info = rust::file_namespaces(analysis, hir);
     let callback_identities = imported_tensor_edge_policy_callback_identities(analysis.resolver(), analysis.interner());
     // Reserve consumer-owned policy keys before visiting providers, so an implementation
     // shared by both is emitted once while each provider still uses its own type arena.
@@ -1249,6 +1259,7 @@ fn generate_go_from_analyzed(
     hir: &HirModule,
     private_nominal_prefix: Option<&str>,
     host_worker_count: Option<crate::driver::HostWorkerCount>,
+    console_read: Option<(crate::hir::DefId, crate::lexer::Symbol)>,
 ) -> Result<crate::Output, CodegenError> {
     /// Imported functions that declare a `⇥` channel, keyed by (module path def,
     /// member) with the declared error type. The file interface carries each
@@ -1532,6 +1543,7 @@ fn generate_go_from_analyzed(
     r#gen.set_imported_constants(go_imported_constants(analysis, hir));
     r#gen.set_console_sinks(go_console_sinks(analysis, hir));
     r#gen.set_console_writes(go_console_writes(analysis, hir));
+    r#gen.set_console_line_read(console_read);
     r#gen.set_time_sleeps(go_time_sleeps(analysis, hir));
     r#gen.set_imported_selective_bindings(go_selective_import_bindings(analysis, hir));
     r#gen.set_imported_generators(go_imported_generators(analysis, hir));
@@ -1978,8 +1990,13 @@ pub fn rust_console_sinks(
                 && let Some(namespace) = self.analysis.resolver().get_symbol(*module)
                 && namespace.kind == crate::semantic::SymbolKind::Module
                 && let Some(import_path) = import_path_for_module(self.hir, *module)
+                    .map(|path| self.analysis.interner().resolve(path))
+                    .or_else(|| {
+                        use crate::semantic::deprecated_io::{CONSOLE, CONSOLE_NAMESPACE};
+                        (self.analysis.interner().resolve(namespace.name) == CONSOLE_NAMESPACE).then_some(CONSOLE)
+                    })
                 && is_console_module(
-                    self.analysis.interner().resolve(import_path),
+                    import_path,
                     self.analysis
                         .resolver()
                         .namespace_file_identity(namespace.name),
@@ -2226,6 +2243,7 @@ fn generate_go_from_analyzed(
     _hir: &HirModule,
     _private_nominal_prefix: Option<&str>,
     _host_worker_count: Option<crate::driver::HostWorkerCount>,
+    _console_read: Option<(crate::hir::DefId, crate::lexer::Symbol)>,
 ) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirGo))
 }
@@ -2704,12 +2722,16 @@ fn map_provider_modules(
             continue;
         };
         let import_path = analysis.interner().resolve(import.path);
-        for import_item in &import.items {
-            let binding = import_item.alias.unwrap_or(import_item.name);
-            if !analysis.resolver().namespace_has_file_interface(binding) {
-                continue;
-            }
-            let module_name = analysis.interner().resolve(binding).replace('-', "_");
+        let namespaces = import.items.iter().filter_map(|item| {
+            let binding = item.alias.unwrap_or(item.name);
+            analysis
+                .resolver()
+                .namespace_has_file_interface(binding)
+                .then(|| analysis.interner().resolve(binding).replace('-', "_"))
+        });
+        // A selective trait import in Norma's console still needs its provider body.
+        let sink = (import.selective && import_path == "norma:sink").then(|| "sink".to_owned());
+        for module_name in namespaces.chain(sink) {
             if modules.contains_key(&module_name) {
                 continue;
             }
@@ -2753,9 +2775,13 @@ fn map_provider_modules(
             // Nested imports become sibling Rust modules, because provider calls use
             // crate-qualified paths. Only completed keys are memoized; termination
             // depends on finite, acyclic carriage rather than a cycle check in this walk.
-            map_provider_modules(&*provider, emitted_tensor_policy_providers, host_worker_count, modules)?;
+            let console = input::DeprecatedConsoleEmission::new(&*provider);
+            let provider = console
+                .as_ref()
+                .map_or(&*provider, |view| view as &dyn CodegenAnalysis);
+            map_provider_modules(provider, emitted_tensor_policy_providers, host_worker_count, modules)?;
             emit_provider_module_code(
-                &*provider,
+                provider,
                 &module_name,
                 emitted_tensor_policy_providers,
                 host_worker_count,
@@ -2780,11 +2806,7 @@ fn emit_provider_module_code(
     host_worker_count: Option<crate::driver::HostWorkerCount>,
     modules: &mut std::collections::BTreeMap<String, (String, std::collections::BTreeSet<String>)>,
 ) -> Result<(), CodegenError> {
-    let namespace_info = rust::build_file_import_namespaces(
-        provider.hir(),
-        provider.interner(),
-        &rust::ResolverImportsBridge(provider.resolver()),
-    );
+    let namespace_info = rust::file_namespaces(provider, provider.hir());
     let callback_identities = imported_tensor_edge_policy_callback_identities(provider.resolver(), provider.interner());
     let mut policy_identity_codegen =
         rust::RustCodegen::new_with_types(provider.hir(), provider.interner(), provider.types());
