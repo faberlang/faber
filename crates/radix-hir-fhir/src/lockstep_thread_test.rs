@@ -1,7 +1,6 @@
-//! A lockstep walk's `thread lane` directive rides the wire as data in every
-//! codec: mode and domain round-trip, and the previous schema is refused.
+//! A lockstep walk's `thread lane` directive rides the text wire as data: mode and domain round-trip, and the previous schema is refused.
 use super::*;
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
 use radix_hir::*;
 use radix_lexer::{Span, Symbol};
 
@@ -54,14 +53,9 @@ fn artifact_with(thread: HirFilum) -> HirArtifact {
 }
 
 #[test]
-fn lockstep_thread_mode_and_domain_round_trip_in_both_codecs() {
+fn lockstep_thread_mode_and_domain_round_trip_in_text_artifact() {
     for (mode, domain) in [(HirFilumMode::Lane, 7), (HirFilumMode::Group, 44)] {
         let artifact = artifact_with(HirFilum { mode, domain });
-        let bytes = crate::encode(&artifact).expect("encode threaded lockstep");
-        assert_eq!(
-            crate::decode(&bytes).expect("decode threaded lockstep"),
-            artifact
-        );
         let text = crate::encode_sexp(&artifact).expect("encode threaded lockstep as text");
         assert_eq!(
             crate::decode_sexp(&text).expect("decode threaded lockstep from text"),
@@ -107,16 +101,16 @@ fn the_wire_schema_version_covers_the_lockstep_thread_directive() {
 }
 
 #[test]
-fn lockstep_thread_rejects_the_immediately_previous_schema_in_both_codecs() {
+fn lockstep_thread_rejects_the_immediately_previous_schema() {
     let previous = SCHEMA_VERSION - 1;
     let mut artifact = artifact_with(HirFilum {
         mode: HirFilumMode::Lane,
         domain: 7,
     });
     artifact.schema_version = previous;
-    let bytes = crate::decode::encode(&artifact).expect("encode old schema header");
+    let bytes = crate::encode_sexp(&artifact).expect("encode old schema header");
     assert!(matches!(
-        crate::decode::decode(&bytes),
+        crate::decode_sexp(&bytes),
         Err(HirArtifactError::UnsupportedSchemaVersion { found, expected })
             if found == previous && expected == SCHEMA_VERSION
     ));

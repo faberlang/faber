@@ -104,7 +104,7 @@ fn portable_hir_validity_rejects_untyped_returned_locals_in_each_unit() {
     unit.provider_units.insert("./provider", provider);
     let artifact = crate::hir::serialize::from_analyzed(&unit, "", "unit.fab");
     let valid = radix_hir_fhir::encode_sexp(&artifact).unwrap();
-    crate::hir::artifact::load_fhir_sexp(&valid).expect("analyzed assignment and provider load");
+    crate::hir::artifact::load_hir_sexp(&valid).expect("analyzed assignment and provider load");
 
     for provider in [false, true] {
         let mut invalid = artifact.clone();
@@ -163,14 +163,14 @@ fn portable_hir_validity_checks_field_steps_not_authored_body() {
     let unit = analyze_source(&session, "campi-record.fab", source, AnalyzeRequest::default()).unwrap();
     let mut artifact = crate::hir::serialize::from_analyzed(&unit, "test", "campi-record.fab");
     let payload = radix_hir_fhir::encode_sexp(&artifact).unwrap();
-    super::super::load_fhir_sexp(&payload).expect("untyped authored bodies are not executed");
+    super::super::load_hir_sexp(&payload).expect("untyped authored bodies are not executed");
 
     let mut corrupt = CorruptFieldStep(false);
     corrupt.visit_program_mut(&mut artifact.hir);
     assert!(corrupt.0, "erase a type in the checked step, not the authored copy");
     let payload = radix_hir_fhir::encode_sexp(&artifact).unwrap();
     assert!(matches!(
-        super::super::load_fhir_sexp(&payload),
+        super::super::load_hir_sexp(&payload),
         Err(radix_hir_fhir::HirArtifactError::MalformedSnapshot { kind: "HIR", .. })
     ));
 }

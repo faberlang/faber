@@ -66,8 +66,8 @@ pub use migrate::{
 #[cfg(feature = "hir-fhir")]
 pub use portable_hir::{
     PortableHirOutput, PortableHirVerifyFailure, debug_portable_hir_payload, emit_portable_hir_document,
-    emit_portable_hir_document_with_host_float_widen, encode_package_portable_hir_document,
-    encode_portable_hir_document, refresh_portable_hir_cache, validate_analyzed_for_portable_hir,
+    emit_portable_hir_document_with_host_float_widen, encode_portable_hir_document,
+    encode_portable_hir_package_document, refresh_portable_hir_cache, validate_analyzed_for_portable_hir,
     verify_portable_hir_cache,
 };
 /// Optional GPU reflection JSON projection; requires `mir-core` and an enabled Metal/WGSL output.

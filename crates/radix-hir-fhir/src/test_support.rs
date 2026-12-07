@@ -27,6 +27,20 @@ use radix_lexer::{Span, Symbol};
 use radix_types::{DefId, TypeTable};
 use std::collections::BTreeMap;
 
+/// Build the stub with its definition in the text codec's valid user band.
+pub(crate) fn text_stub_artifact() -> HirArtifact {
+    let mut artifact = stub_artifact();
+    let old = artifact.hir.items[0].def_id;
+    let new = DefId(radix_types::USER_DEF_ID_BASE + 1);
+    artifact.hir.items[0].def_id = new;
+    for (def, _) in &mut artifact.kernel_eligibility.functions {
+        if *def == old {
+            *def = new;
+        }
+    }
+    artifact
+}
+
 /// Build a current-schema artifact containing one bodiless synchronous function and no entry.
 ///
 /// The item has `HirId(0)` and `DefId(0)` and its name is `Symbol(0)` in the returned interner.

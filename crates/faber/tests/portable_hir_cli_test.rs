@@ -549,7 +549,7 @@ fn portable_hir_verify_hir_accepts_fresh_and_rejects_stale_tampered_missing_and_
     assert!(decoy_debug.status.success());
     let decoy_payload = String::from_utf8(decoy_debug.stdout).expect("UTF-8 decoy payload");
     // Confirm the decoy payload is genuinely valid decodable HIR.
-    radix::module::hir::artifact::load_fhir_sexp(&decoy_payload)
+    radix::module::hir::artifact::load_hir_sexp(&decoy_payload)
         .expect("decoy payload must be valid decodable HIR");
 
     let split_fresh =

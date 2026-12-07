@@ -2,10 +2,10 @@
 //!
 //! The two await IR variants are distinct: return-await produces the awaited
 //! payload, await discards it. Both are legal HIR shapes and must survive the
-//! positional unit codec as themselves rather than collapsing into one another.
+//! text unit codec as themselves rather than collapsing into one another.
 
-use crate::decode::{decode, encode};
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
+use crate::{decode_sexp as decode, encode_sexp as encode};
 use radix_hir::{HirBlock, HirExpression, HirExpressionKind, HirId, HirItemKind, HirLiteral};
 use radix_lexer::Span;
 

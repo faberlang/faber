@@ -12,7 +12,7 @@
 use radix_module::Output;
 use radix_module::codegen::{Target, generate_from_analyzed};
 use radix_module::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};
-use radix_module::hir::artifact::load_fhir_sexp;
+use radix_module::hir::artifact::load_hir_sexp;
 use radix_module::locale::{KeywordSurface, LocalePack};
 
 fn pack_for(locale: &str) -> LocalePack {
@@ -78,7 +78,7 @@ fn assert_roundtrip_is_identical(target: Target, unit: &AnalyzedModule, loaded: 
 #[test]
 fn marked_size_arguments_render_identically_through_fhir() {
     let unit = analyze_source_once();
-    let loaded = load_fhir_sexp(&export_fhir(&unit)).expect("FHIR artifact should load");
+    let loaded = load_hir_sexp(&export_fhir(&unit)).expect("FHIR artifact should load");
 
     // The `HirRust` leg needs the private rust leaf, so it compiles out of the
     // public cut and the `HirFaber` leg proves the seam alone there.
@@ -90,7 +90,7 @@ fn marked_size_arguments_render_identically_through_fhir() {
 #[test]
 fn faber_emit_keeps_the_marker_and_the_whole_shape() {
     let unit = analyze_source_once();
-    let loaded = load_fhir_sexp(&export_fhir(&unit)).expect("FHIR artifact should load");
+    let loaded = load_hir_sexp(&export_fhir(&unit)).expect("FHIR artifact should load");
     let faber = emit(Target::HirFaber, &loaded);
 
     for form in [
@@ -109,7 +109,7 @@ fn faber_emit_keeps_the_marker_and_the_whole_shape() {
 #[test]
 fn rust_emit_never_spells_a_size_or_shape_as_a_type() {
     let unit = analyze_source_once();
-    let loaded = load_fhir_sexp(&export_fhir(&unit)).expect("FHIR artifact should load");
+    let loaded = load_hir_sexp(&export_fhir(&unit)).expect("FHIR artifact should load");
     let rust = emit(Target::HirRust, &loaded);
 
     assert!(

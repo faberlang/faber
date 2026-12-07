@@ -10,7 +10,7 @@ fn portable_hir_host_float_widen_changes_only_requested_output() {
     let widened = emit_portable_hir_document_with_host_float_widen(&config, "widen.fab", source, true).unwrap();
     let extract = |text: &str| {
         let split = crate::driver::split_frontmatter(text).unwrap();
-        crate::hir::artifact::load_fhir_sexp(split.hir_section().unwrap().content).unwrap()
+        crate::hir::artifact::load_hir_sexp(split.hir_section().unwrap().content).unwrap()
     };
     let original = extract(&neutral.text);
     let adapted = extract(&widened.text);
@@ -43,7 +43,7 @@ fn portable_hir_host_float_widen_preserves_kernels_and_adapts_nested_providers()
             .unwrap();
     let split = crate::driver::split_frontmatter(&output.text).unwrap();
     let payload = split.hir_section().unwrap().content;
-    crate::hir::artifact::load_fhir_sexp(payload).expect("adapted provider graph remains loadable");
+    crate::hir::artifact::load_hir_sexp(payload).expect("adapted provider graph remains loadable");
     let artifact = radix_hir_fhir::decode_sexp(payload).unwrap();
     assert!(
         !format!("{:?}", artifact.hir).contains("Conversion"),

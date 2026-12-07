@@ -6,7 +6,7 @@
 //! symbol must resolve in the artifact's interner table.
 
 use crate::decode::{decode, encode};
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
 use radix_hir::{HirBlock, HirExpression, HirExpressionKind, HirId, HirItemKind};
 use radix_lexer::{Span, Symbol};
 
@@ -32,7 +32,8 @@ fn insere_artifact(path: Symbol) -> crate::artifact::HirArtifact {
 #[test]
 fn insere_node_round_trips_with_its_path() {
     let artifact = insere_artifact(Symbol(0));
-    let decoded = decode(&encode(&artifact).expect("encode")).expect("decode");
+    let decoded =
+        crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode")).expect("decode");
     let HirItemKind::Function(function) = &decoded.hir.items[0].kind else {
         panic!("stub artifact item must be a function");
     };

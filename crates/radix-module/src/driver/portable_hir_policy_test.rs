@@ -19,7 +19,7 @@ fn portable_hir_dual_requires_producer_policy_for_module_and_prepared_path() {
         "permissive producer cannot certify neutral policy"
     );
     let payload = radix_hir_fhir::encode_sexp(&artifact).unwrap();
-    crate::hir::artifact::load_fhir_sexp(&payload)
+    crate::hir::artifact::load_hir_sexp(&payload)
         .expect("the codec and HIR validity accept this cache, so provenance is the deciding guard");
     let stamp = super::portable_hir_freshness_stamp(body, &[]);
     let doc = format!("+++ faber\n{body}\n+++ sexp hir sha256:{stamp}\n{payload}");

@@ -197,7 +197,7 @@ pub(super) fn load_ir_only(
     {
         return Err(invalid(name, "payload digest mismatch"));
     }
-    let unit = crate::hir::artifact::load_fhir_sexp(section.content).map_err(|error| invalid(name, error))?;
+    let unit = crate::hir::artifact::load_hir_sexp(section.content).map_err(|error| invalid(name, error))?;
     admit_loaded(session, name, peeled, request, admissions, unit, CarriageSource::Carried)
 }
 
@@ -317,7 +317,7 @@ fn decode_dual_header<'a>(
     if artifact.portable_policy != policy {
         return None;
     }
-    let unit = crate::hir::artifact::load_fhir_sexp(section.content).ok()?;
+    let unit = crate::hir::artifact::load_hir_sexp(section.content).ok()?;
     Some((stamp, unit))
 }
 

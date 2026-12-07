@@ -7,7 +7,7 @@
 use crate::codegen::Target;
 use crate::diagnostics::DiagnosticId;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source, qualify_for_target};
-use crate::hir::artifact::load_fhir_sexp;
+use crate::hir::artifact::load_hir_sexp;
 use crate::hir::serialize::from_analyzed;
 use crate::hir::visit::HirVisitor;
 use crate::hir::{HirExpression, HirExpressionKind, HirLiteral, HirLocal};
@@ -35,7 +35,7 @@ fn analyze(target: Target, source: &str) -> Result<AnalyzedModule, Vec<crate::di
 fn loaded(unit: &AnalyzedModule) -> AnalyzedModule {
     let artifact = from_analyzed(unit, "hash", "qualify.fab");
     let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize artifact");
-    load_fhir_sexp(&bytes).expect("load artifact")
+    load_hir_sexp(&bytes).expect("load artifact")
 }
 
 fn pending_sites(unit: &AnalyzedModule) -> usize {

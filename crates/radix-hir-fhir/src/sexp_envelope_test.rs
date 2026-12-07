@@ -2,9 +2,9 @@
 //!
 //! Each fixture is a structurally coherent artifact; the tests prove the envelope
 //! composes the component codecs losslessly and that the same integrity walk that
-//! guards postcard decoding guards the text form. The fixtures place their lone
-//! function at the invalid `DefId(0)` sentinel, which the postcard wire tolerates but
-//! the text definition-band codec refuses, so the tests remap it into the user band
+//! checks references in the text form. The fixtures place their lone
+//! function at the invalid `DefId(0)` sentinel, which the text definition-band
+//! codec refuses, so the tests remap it into the user band
 //! before encoding (and keep the eligibility row keyed to the same definition).
 
 use super::envelope::{decode_sexp, encode_sexp};
@@ -58,7 +58,7 @@ fn selective_import_artifact_round_trips_the_envelope() {
 }
 
 #[test]
-fn callable_discipline_survives_all_unit_codecs() {
+fn callable_discipline_survives_text_codec() {
     let mut artifact = banded(stub_artifact());
     artifact
         .callable_discipline
@@ -70,10 +70,6 @@ fn callable_discipline_survives_all_unit_codecs() {
             settled_static: true,
         });
     assert_eq!(round_trip(&artifact), artifact);
-    assert_eq!(
-        crate::decode(&crate::encode(&artifact).unwrap()).unwrap(),
-        artifact
-    );
 }
 
 #[test]
@@ -269,16 +265,11 @@ fn sexp_envelope_rejects_malformed_authored_type_variants() {
 }
 
 #[test]
-fn portable_policy_round_trips_sexp_and_binary_codecs() {
+fn portable_policy_round_trips_sexp_codec() {
     let mut artifact = banded(stub_artifact());
     artifact.portable_policy = "neutral-v1:reader-digest".to_owned();
     assert_eq!(
         round_trip(&artifact).portable_policy,
-        artifact.portable_policy
-    );
-    let binary = crate::encode(&artifact).unwrap();
-    assert_eq!(
-        crate::decode(&binary).unwrap().portable_policy,
         artifact.portable_policy
     );
 }

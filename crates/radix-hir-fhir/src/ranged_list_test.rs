@@ -4,8 +4,8 @@
 //! the type table, so a loaded unit lowers the same checked push, removal and
 //! conversion. The sugar forms never reach the wire as a range.
 
-use crate::decode::{decode, encode};
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
+use crate::{decode_sexp as decode, encode_sexp as encode};
 use radix_types::{Primitive, Type, TypeTable};
 
 #[test]
@@ -46,8 +46,8 @@ fn a_length_range_round_trips_through_the_unit_codec() {
     let mut artifact = stub_artifact();
     artifact.types = types.snapshot();
 
-    let bytes = crate::encode(&artifact).expect("unit encode");
-    let decoded = crate::decode(&bytes).expect("unit decode");
+    let bytes = crate::encode_sexp(&artifact).expect("unit encode");
+    let decoded = crate::decode_sexp(&bytes).expect("unit decode");
     let restored = TypeTable::from_snapshot(decoded.types).expect("restore the type table");
     assert!(matches!(
         restored.get(huge),

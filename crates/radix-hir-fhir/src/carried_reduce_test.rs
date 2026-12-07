@@ -2,7 +2,7 @@
 
 use crate::artifact::SCHEMA_VERSION;
 use crate::decode::{decode, encode};
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
 use radix_hir::{
     DefId, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirId, HirItemKind, HirLiteral,
     HirStatement, HirStatementKind,
@@ -108,7 +108,8 @@ fn carried_reduction_round_trips_through_fhir() {
     };
     tail.kind = HirExpressionKind::CarriedReduction { init, carry, walk };
 
-    let decoded = decode(&encode(&artifact).expect("encode")).expect("decode");
+    let decoded =
+        crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode")).expect("decode");
     let HirItemKind::Function(function) = &decoded.hir.items[0].kind else {
         panic!("stub artifact item must be a function");
     };
@@ -131,7 +132,8 @@ fn carried_reduce_schema_version_is_bumped() {
 #[test]
 fn carried_reduce_round_trips_through_fhir() {
     let artifact = carried_reduce_artifact(Some(TypeId(0)));
-    let decoded = decode(&encode(&artifact).expect("encode")).expect("decode");
+    let decoded =
+        crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode")).expect("decode");
     let HirItemKind::Function(function) = &decoded.hir.items[0].kind else {
         panic!("stub artifact item must be a function");
     };

@@ -1,4 +1,4 @@
-//! End-to-end analyze → `encode_sexp` → `decode_sexp` → `load_fhir_sexp` proof.
+//! End-to-end analyze → `encode_sexp` → `decode_sexp` → `load_hir_sexp` proof.
 //!
 //! The fixture is a real corpus source with a nonempty discard set, analyzed through
 //! the live frontend. The text artifact is decoded twice: once at the wire level
@@ -7,7 +7,7 @@
 //! HIR, presentation, side tables, display tokens, and discard facts, and must drive
 //! the TypeScript emitter identically.
 
-use super::load_fhir_sexp;
+use super::load_hir_sexp;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use std::path::Path;
 
@@ -27,7 +27,7 @@ fn analyze_fixture() -> crate::driver::AnalyzedModule {
 }
 
 #[test]
-fn load_fhir_sexp_round_trips_an_analyzed_module() {
+fn load_hir_sexp_round_trips_an_analyzed_module() {
     let original = analyze_fixture();
     let artifact = crate::hir::serialize::from_analyzed(&original, "name-hole", "name-hole.fab");
 
@@ -41,7 +41,7 @@ fn load_fhir_sexp_round_trips_an_analyzed_module() {
     );
 
     // Loader level: reconstruction through the text artifact matches the source unit.
-    let loaded = load_fhir_sexp(&text).expect("text artifact loads");
+    let loaded = load_hir_sexp(&text).expect("text artifact loads");
     assert_eq!(
         postcard::to_allocvec(&loaded.hir).expect("loaded HIR serializes"),
         postcard::to_allocvec(&original.hir).expect("original HIR serializes"),
@@ -119,13 +119,13 @@ fn callable_discipline_round_trips_methods_and_closures() {
 
     let artifact = crate::hir::serialize::from_analyzed(&original, "callable-static", "callable-static.fab");
     let text = radix_hir_fhir::encode_sexp(&artifact).expect("encode callable-static artifact");
-    let loaded = load_fhir_sexp(&text).expect("load callable-static artifact");
+    let loaded = load_hir_sexp(&text).expect("load callable-static artifact");
     assert_eq!(&loaded.callable_discipline, facts);
 }
 
 #[cfg(feature = "hir-ts")]
 #[test]
-fn load_fhir_sexp_emits_identical_typescript() {
+fn load_hir_sexp_emits_identical_typescript() {
     use crate::codegen::{Target, generate_from_analyzed};
     use crate::locale::LocalePack;
 
@@ -162,7 +162,7 @@ fn load_fhir_sexp_emits_identical_typescript() {
 
     let artifact = crate::hir::serialize::from_analyzed(&original, "name-hole", "name-hole.fab");
     let text = radix_hir_fhir::encode_sexp(&artifact).expect("analyzed artifact encodes as text");
-    let loaded = load_fhir_sexp(&text).expect("text artifact loads");
+    let loaded = load_hir_sexp(&text).expect("text artifact loads");
     let restored = generate_from_analyzed(Target::HirTypeScript, &loaded, &surface).expect("loaded TypeScript codegen");
     let restored_code = match &restored {
         crate::Output::TypeScript(output) => output.code.as_str(),
@@ -177,13 +177,13 @@ fn load_fhir_sexp_emits_identical_typescript() {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-fn load_fhir_sexp_real_file_emits_identical_rust() {
+fn load_hir_sexp_real_file_emits_identical_rust() {
     use crate::codegen::{Target, generate_from_analyzed};
 
     let original = analyze_fixture();
     let artifact = crate::hir::serialize::from_analyzed(&original, "name-hole", "name-hole.fab");
     let text = radix_hir_fhir::encode_sexp(&artifact).expect("artifact encodes");
-    let loaded = load_fhir_sexp(&text).expect("artifact loads");
+    let loaded = load_hir_sexp(&text).expect("artifact loads");
     let latin = crate::locale::latin_locale_pack();
     let surface = crate::locale::KeywordSurface::new(&latin);
     let code = |unit: &crate::driver::AnalyzedModule| match generate_from_analyzed(Target::HirRust, unit, &surface)

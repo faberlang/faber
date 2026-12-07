@@ -1,7 +1,7 @@
 //! Yield-await wire witnesses must describe the actual lowering, not authored locals.
 
 use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
-use radix_module::hir::artifact::load_fhir_sexp;
+use radix_module::hir::artifact::load_hir_sexp;
 
 #[test]
 fn yield_await_wire_accepts_lowering_and_rejects_authored_binding() {
@@ -17,7 +17,7 @@ fn yield_await_wire_accepts_lowering_and_rejects_authored_binding() {
         analyze_source(&session, "yield-wire.fab", source, AnalyzeRequest::default()).expect("analyze generator");
     let artifact = radix_module::hir::serialize::from_analyzed(&unit, "hash", "yield-wire.fab");
     let bytes = radix_hir_fhir::encode_sexp(&artifact).unwrap();
-    let loaded = load_fhir_sexp(&bytes).expect("load synthetic expansion");
+    let loaded = load_hir_sexp(&bytes).expect("load synthetic expansion");
     let latin = radix_module::locale::latin_locale_pack();
     let surface = radix_module::locale::KeywordSurface::new(&latin);
     let output =
@@ -52,7 +52,7 @@ fn yield_await_wire_accepts_lowering_and_rejects_authored_binding() {
         .mark(local, radix_hir::HirDefMarkKind::YieldAwait);
     let bytes = radix_hir_fhir::encode_sexp(&forged).unwrap();
     assert!(matches!(
-        load_fhir_sexp(&bytes),
+        load_hir_sexp(&bytes),
         Err(radix_hir_fhir::HirArtifactError::InvalidPresentation { issue: "invalid_yield_await_expansion", .. })
     ));
 
@@ -95,7 +95,7 @@ fn yield_await_wire_accepts_lowering_and_rejects_authored_binding() {
     expr.span = span;
     let bytes = radix_hir_fhir::encode_sexp(&forged).unwrap();
     assert!(matches!(
-        load_fhir_sexp(&bytes),
+        load_hir_sexp(&bytes),
         Err(radix_hir_fhir::HirArtifactError::InvalidPresentation { issue: "invalid_yield_await_expansion", .. })
     ));
 }

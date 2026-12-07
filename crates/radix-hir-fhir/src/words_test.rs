@@ -1,8 +1,8 @@
 //! FHIR wire round-trip tests for unified `words[N]` ≡ `bits[32 * N]` and `<word W>` (schema 130).
 
 use crate::artifact::SCHEMA_VERSION;
-use crate::decode::{decode, encode};
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
+use crate::{decode_sexp as decode, encode_sexp as encode};
 use radix_types::{BitsWidth, IndexExpr, Type, TypeTable};
 
 #[test]

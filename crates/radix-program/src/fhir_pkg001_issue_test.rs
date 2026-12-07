@@ -179,9 +179,6 @@ fn read_bundle(root: &Path, artifact: &super::PackageFhir, paths: &[&str]) -> Ve
             .collect::<Vec<_>>(),
         paths
     );
-    assert!(!root.join("target/faber-fhir").exists());
-    assert!(!artifact.root.join("package.fhirpkg").exists());
-    assert!(!artifact.root.join("nucleum-fragments.bin").exists());
 
     let mut files = vec![index_text];
     for record in &index.modules {

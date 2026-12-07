@@ -6,7 +6,7 @@
 //! the `from` and `to` types must resolve in the artifact's type table.
 
 use crate::decode::{decode, encode};
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
 use radix_hir::{HirBlock, HirExpression, HirExpressionKind, HirId, HirItemKind, HirLiteral};
 use radix_lexer::Span;
 use radix_types::TypeId;
@@ -43,7 +43,8 @@ fn widen_artifact(from: TypeId, to: TypeId) -> crate::artifact::HirArtifact {
 #[test]
 fn widen_node_round_trips_with_both_types() {
     let artifact = widen_artifact(TypeId(0), TypeId(1));
-    let decoded = decode(&encode(&artifact).expect("encode")).expect("decode");
+    let decoded =
+        crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode")).expect("decode");
     let HirItemKind::Function(function) = &decoded.hir.items[0].kind else {
         panic!("stub artifact item must be a function");
     };

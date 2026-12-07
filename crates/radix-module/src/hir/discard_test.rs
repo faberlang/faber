@@ -1,4 +1,4 @@
-use super::{HirArtifactError, load_fhir_sexp};
+use super::{HirArtifactError, load_hir_sexp};
 use crate::driver::AnalyzeRequest;
 use std::path::Path;
 
@@ -15,16 +15,16 @@ fn discard_bindings_survive_neutral_artifact() {
     assert!(!original.discard_binding_exprs.is_empty());
     let mut artifact = crate::hir::serialize::from_analyzed(&original, "fixture", "fixture.fab");
     assert_eq!(artifact.discard_binding_exprs, original.discard_binding_exprs);
-    let loaded = load_fhir_sexp(&radix_hir_fhir::encode_sexp(&artifact).unwrap()).expect("artifact loads");
+    let loaded = load_hir_sexp(&radix_hir_fhir::encode_sexp(&artifact).unwrap()).expect("artifact loads");
     assert_eq!(loaded.discard_binding_exprs, original.discard_binding_exprs);
     artifact.presentation = radix_hir::HirPresentation::empty();
-    let loaded = load_fhir_sexp(&radix_hir_fhir::encode_sexp(&artifact).unwrap()).expect("neutral artifact loads");
+    let loaded = load_hir_sexp(&radix_hir_fhir::encode_sexp(&artifact).unwrap()).expect("neutral artifact loads");
     assert_eq!(loaded.discard_binding_exprs, original.discard_binding_exprs);
     artifact
         .discard_binding_exprs
         .push(radix_hir::HirId(u32::MAX));
     assert!(matches!(
-        load_fhir_sexp(&radix_hir_fhir::encode_sexp(&artifact).unwrap()),
+        load_hir_sexp(&radix_hir_fhir::encode_sexp(&artifact).unwrap()),
         Err(HirArtifactError::DanglingIndex { kind: "HirId", .. })
     ));
 }

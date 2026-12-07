@@ -30,7 +30,7 @@ incipit { nota computa(7) }
     );
     let artifact = crate::hir::serialize::from_analyzed(&original, "hash", "main.fab");
     let text = radix_hir_fhir::encode_sexp(&artifact).expect("encode");
-    let loaded = crate::hir::artifact::load_fhir_sexp(&text).expect("load");
+    let loaded = crate::hir::artifact::load_hir_sexp(&text).expect("load");
     let latin = latin_locale_pack();
     let surface = KeywordSurface::new(&latin);
     let original_output = generate_from_analyzed(Target::HirFaber, &original, &surface).expect("original emit");

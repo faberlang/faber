@@ -1,7 +1,7 @@
 //! Arg-extremum axis-sugar presentation variants on the FHIR wire (schema 77).
 
-use crate::decode::{decode, encode};
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
+use crate::{decode_sexp as decode, encode_sexp as encode};
 use radix_hir::{HirAxisMethod, HirAxisSugar, HirId};
 
 #[test]

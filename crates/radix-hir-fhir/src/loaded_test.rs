@@ -1,9 +1,5 @@
 use super::*;
-use crate::test_support::stub_artifact;
-
-fn load(bytes: &[u8]) -> Result<LoadedUnit, HirArtifactError> {
-    reconstruct(crate::decode(bytes)?)
-}
+use crate::test_support::text_stub_artifact as stub_artifact;
 
 #[test]
 fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
@@ -70,44 +66,13 @@ fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
         kernel_eligibility: artifact.kernel_eligibility.clone(),
         nested,
     };
-    // Reconstruct the schema-146 provider's positional layout, without lane,
-    // eligibility, or conversion policy facts, and check the version gate.
+    // Reject the old schema before inspecting its truncated provider layout.
     let mut old = artifact.clone();
     old.schema_version = 146;
-    let current_provider = postcard::to_allocvec(&provider).unwrap();
-    let legacy_provider = postcard::to_allocvec(&(
-        &provider.hir,
-        &provider.types,
-        &provider.authored_wide_int,
-        &provider.resolved_generic_calls,
-        &provider.interner,
-        &provider.resolver,
-        &provider.tensor_edge_policies,
-        &provider.shape_obligations,
-        &provider.nested,
-    ))
-    .unwrap();
     old.provider_units.insert(
         "provider".to_owned(),
         ProviderCarriageEntryWire::Unit(Box::new(provider)),
     );
-    let mut legacy_bytes = crate::encode(&old).unwrap();
-    let positions: Vec<_> = legacy_bytes
-        .windows(current_provider.len())
-        .enumerate()
-        .filter_map(|(i, bytes)| (bytes == current_provider).then_some(i))
-        .collect();
-    assert_eq!(positions.len(), 1);
-    let start = positions[0];
-    legacy_bytes.splice(start..start + current_provider.len(), legacy_provider);
-    assert!(matches!(
-        crate::decode(&legacy_bytes),
-        Err(crate::HirArtifactError::UnsupportedSchemaVersion {
-            found: 146,
-            expected: crate::SCHEMA_VERSION
-        })
-    ));
-
     let text = crate::encode_sexp(&old).unwrap();
     let mut sexp = crate::sexp::parse_text(&text).unwrap();
     fn remove_provider_facts(value: &mut handroll::sexp::Sexp) -> usize {
@@ -133,10 +98,8 @@ fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
         "provider".to_owned(),
         old.provider_units.remove("provider").unwrap(),
     );
-    let bytes = crate::encode(&artifact).expect("encode");
     let text = crate::encode_sexp(&artifact).expect("encode sexp");
     for loaded in [
-        load(&bytes).expect("load bytes"),
         load_sexp(&text).expect("load text"),
         load_sexp(&format!("+++ sexp hir\r\n{text}")).expect("load section"),
     ] {
@@ -204,8 +167,8 @@ fn loaded_rejects_duplicate_provider_symbols() {
         "provider".into(),
         ProviderCarriageEntryWire::Unit(Box::new(provider)),
     );
-    let bytes = crate::encode(&artifact).unwrap();
-    assert!(load(&bytes).is_err());
+    let text = crate::encode_sexp(&artifact).unwrap();
+    assert!(load_sexp(&text).is_err());
 }
 
 #[test]
@@ -247,7 +210,7 @@ fn loaded_provider_rejects_invalid_lane_and_helper_proofs() {
         unreachable!()
     };
     provider.kernel_eligibility.functions.clear();
-    assert!(load(&crate::encode(&invalid).unwrap()).is_err());
+    assert!(load_sexp(&crate::encode_sexp(&invalid).unwrap()).is_err());
     let ProviderCarriageEntryWire::Unit(provider) =
         artifact.provider_units.get_mut("provider").unwrap()
     else {
@@ -258,5 +221,5 @@ fn loaded_provider_rejects_invalid_lane_and_helper_proofs() {
         lane: crate::RadixLaneWire::Air,
         backward: None,
     });
-    assert!(load(&crate::encode(&artifact).unwrap()).is_err());
+    assert!(load_sexp(&crate::encode_sexp(&artifact).unwrap()).is_err());
 }

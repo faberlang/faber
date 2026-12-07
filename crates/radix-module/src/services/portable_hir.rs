@@ -135,7 +135,7 @@ pub fn encode_portable_hir_document(
 ///
 /// # Errors
 /// Returns diagnostics if the analyzed module or a carried provider is invalid.
-pub fn encode_package_portable_hir_document(
+pub fn encode_portable_hir_package_document(
     name: &str,
     unit: &AnalyzedModule,
     config: &Config,

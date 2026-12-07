@@ -24,7 +24,7 @@ fn an_inf_module_round_trips_through_portable_hir_with_its_spellings() {
         analyze_source(&session, "main.fab", INF_SOURCE, AnalyzeRequest::default()).expect("analyze inf source");
     let artifact = crate::hir::serialize::from_analyzed(&analysis, "sha256:inf", "main.fab");
     let text = radix_hir_fhir::encode_sexp(&artifact).expect("encode artifact");
-    let unit = crate::hir::artifact::load_fhir_sexp(&text).expect("the presentation validator must admit inf levels");
+    let unit = crate::hir::artifact::load_hir_sexp(&text).expect("the presentation validator must admit inf levels");
 
     let latin = latin_locale_pack();
     let surface = KeywordSurface::new(&latin);

@@ -1,7 +1,7 @@
 //! Decode-boundary re-derivation of range step facts.
 
-use crate::decode::{decode, encode};
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
+use crate::{decode_sexp as decode, encode_sexp as encode};
 use radix_hir::{
     HirBlock, HirExpression, HirExpressionKind, HirId, HirItemKind, HirLiteral, HirRangeKind,
     HirRangeStepFact, HirUnOp,
@@ -73,8 +73,8 @@ fn folded_step() -> HirExpression {
 
 /// The decoded fact after the wire boundary re-derives it.
 fn decoded_fact(artifact: &crate::artifact::HirArtifact) -> HirRangeStepFact {
-    let bytes = encode(artifact).expect("encode postcard");
-    let artifact = decode(&bytes).expect("decode postcard");
+    let bytes = encode(artifact).expect("encode text");
+    let artifact = decode(&bytes).expect("decode text");
     let HirItemKind::Function(function) = &artifact.hir.items[0].kind else {
         panic!("stub artifact item must be a function");
     };

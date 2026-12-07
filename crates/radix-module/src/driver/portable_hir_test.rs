@@ -126,7 +126,7 @@ fn portable_hir_loader_rejects_untyped_root_and_provider_expressions() {
         .nested
         .insert("./nested".to_owned(), ProviderCarriageEntryWire::Unit(nested));
     let encode = |value: &radix_hir_fhir::HirArtifact| radix_hir_fhir::encode_sexp(value).expect("encode");
-    crate::hir::artifact::load_fhir_sexp(&encode(&artifact)).expect("valid analyzed unit loads");
+    crate::hir::artifact::load_hir_sexp(&encode(&artifact)).expect("valid analyzed unit loads");
 
     for (location, error_type) in [
         ("root", false),
@@ -168,7 +168,7 @@ fn portable_hir_loader_rejects_untyped_root_and_provider_expressions() {
         assert!(corrupt.changed, "fixture must contain a literal");
         let text = encode(&invalid);
         radix_hir_fhir::decode_sexp(&text).expect("codec permits missing and error expression types");
-        let error = crate::hir::artifact::load_fhir_sexp(&text)
+        let error = crate::hir::artifact::load_hir_sexp(&text)
             .err()
             .expect("loader must refuse incomplete expressions");
         assert!(matches!(error, HirArtifactError::MalformedSnapshot { kind: "HIR", .. }));
@@ -189,7 +189,7 @@ fn portable_hir_loader_accepts_analyzed_field_default() {
         .expect("field default analyzes");
     let artifact = crate::hir::serialize::from_analyzed(&unit, "test", "default.fab");
     let text = radix_hir_fhir::encode_sexp(&artifact).expect("field default encodes");
-    crate::hir::artifact::load_fhir_sexp(&text).expect("valid field default must load");
+    crate::hir::artifact::load_hir_sexp(&text).expect("valid field default must load");
 }
 
 #[test]

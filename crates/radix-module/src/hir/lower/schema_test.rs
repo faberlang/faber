@@ -139,7 +139,7 @@ fn schema_artifact_round_trip_preserves_ordered_metadata() {
     };
     let artifact = crate::hir::serialize::from_analyzed(&unit, &content_hash, "schema_test.fab");
     let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("encode");
-    let loaded = crate::hir::artifact::load_fhir_sexp(&bytes).expect("load");
+    let loaded = crate::hir::artifact::load_hir_sexp(&bytes).expect("load");
 
     let original = schema_item(&unit.hir);
     let decoded = schema_item(&loaded.hir);

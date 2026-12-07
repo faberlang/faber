@@ -141,7 +141,7 @@ pub(super) fn prepare(
         let mut tiers = Vec::new();
         #[cfg(feature = "hir-fhir")]
         if hir {
-            let text = radix::services::encode_package_portable_hir_document(
+            let text = radix::services::encode_portable_hir_package_document(
                 &source,
                 &node.analysis,
                 &config,

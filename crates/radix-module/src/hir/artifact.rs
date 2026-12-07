@@ -337,7 +337,7 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
 /// or wire shape, failed referential integrity, incomplete executable expressions, or an invalid
 /// type snapshot in the unit or a nested provider. No partially reconstructed module is returned
 /// on any error.
-pub fn load_fhir_sexp(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
+pub fn load_hir_sexp(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
     let artifact = radix_hir_fhir::decode_sexp(text)?;
     portable_validity::check(&artifact)?;
     reconstruct_unit(artifact)
@@ -757,8 +757,8 @@ fn map_kernel_eligibility(
 mod tests;
 
 #[cfg(test)]
-#[path = "load_fhir_sexp_test.rs"]
-mod load_fhir_sexp_tests;
+#[path = "load_hir_sexp_test.rs"]
+mod load_hir_sexp_tests;
 
 #[cfg(test)]
 #[path = "discard_test.rs"]

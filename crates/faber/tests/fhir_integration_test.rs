@@ -12,7 +12,7 @@ mod temp;
 use temp::TempDir;
 
 fn temp_dir(label: &str) -> TempDir {
-    TempDir::new("faber-fhir-integration", label)
+    TempDir::new("faber-hir-integration", label)
 }
 
 fn run_faber(args: &[&str]) -> (String, String, bool) {

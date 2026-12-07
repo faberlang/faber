@@ -91,7 +91,7 @@ fn cmd_hir_load_malformed_payload() {
 }
 
 #[test]
-fn cmd_hir_load_fhir_nonexistent_file() {
+fn cmd_hir_load_nonexistent_file() {
     let path = managed_temp_root().join("does-not-exist-42.fab");
     let (_stdout, stderr, code) = run_hir_load(path.to_str().expect("valid utf-8 path"));
 
@@ -134,7 +134,7 @@ fn cmd_hir_load_obsolete_schema_rejected() {
 }
 
 #[test]
-fn cmd_hir_load_fhir_binary_input() {
+fn cmd_hir_load_binary_input() {
     // Write arbitrary binary data (not valid postcard) to a temp file under
     // the cargo-managed temp root.
     let path = managed_temp_root().join("hir-load-binary.fab");

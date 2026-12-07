@@ -42,7 +42,7 @@ fn file_interface_identity_rejects_empty_provider_and_module_path() {
             module_path: Vec::new(),
         },
     ] {
-        let mut artifact = stub_artifact();
+        let mut artifact = crate::test_support::text_stub_artifact();
         artifact.resolver.file_interfaces.push((
             Symbol(0),
             FileInterfaceSnapshot {
@@ -63,8 +63,9 @@ fn file_interface_identity_rejects_empty_provider_and_module_path() {
                 identity: Some(identity),
             },
         ));
-        let error = decode(&encode(&artifact).expect("encode malformed identity"))
-            .expect_err("incomplete file-interface identity must fail closed");
+        let error =
+            crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode malformed identity"))
+                .expect_err("incomplete file-interface identity must fail closed");
         assert!(
             matches!(
                 error,
@@ -106,7 +107,7 @@ fn round_trip_preserves_float_generic_constraint() {
 
 #[test]
 fn decode_accepts_intervallum_child_hir_ids() {
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     let body = HirBlock::simple(
         Vec::new(),
         Some(Box::new(HirExpression {
@@ -126,13 +127,16 @@ fn decode_accepts_intervallum_child_hir_ids() {
     );
     stub_function(&mut artifact).body = Some(body);
 
-    let bytes = encode(&artifact).expect("encode artifact");
-    decode(&bytes).expect("intervallum child HirIds must be in the registry");
+    let bytes = crate::encode_sexp(&artifact).expect("encode artifact");
+    crate::decode_sexp(&bytes).expect("intervallum child HirIds must be in the registry");
 }
 
 #[test]
 fn decode_accepts_def_sites_inside_parameter_default() {
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
+    let def = DefId(USER_DEF_ID_BASE + 3);
+    artifact.hir.items[0].def_id = def;
+    artifact.kernel_eligibility.functions[0].0 = def;
     let mut types = TypeTable::new();
     let ty = types.intern(Type::Error);
     artifact.types = types.snapshot();
@@ -168,8 +172,8 @@ fn decode_accepts_def_sites_inside_parameter_default() {
         span: Span::default(),
     });
 
-    let bytes = encode(&artifact).expect("encode artifact");
-    decode(&bytes).expect("closure params in a default must register as def sites");
+    let bytes = crate::encode_sexp(&artifact).expect("encode artifact");
+    crate::decode_sexp(&bytes).expect("closure params in a default must register as def sites");
 }
 
 #[test]

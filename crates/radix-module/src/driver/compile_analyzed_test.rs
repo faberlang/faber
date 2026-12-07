@@ -135,7 +135,7 @@ fn device_mode_loaded_hir_obeys_consumer_policy_at_direct_emit() {
     let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("encode eligible HIR");
     for target in device_mode_emit_targets() {
         for mode in [DeviceMode::Explicit, DeviceMode::Eligible] {
-            let loaded = crate::hir::artifact::load_fhir_sexp(&bytes).expect("load eligible HIR");
+            let loaded = crate::hir::artifact::load_hir_sexp(&bytes).expect("load eligible HIR");
             let consumer = Session::new(Config::default().with_target(target).with_device_mode(mode));
             let result = compile_analyzed(&consumer, "device-mode.fab", DEVICE_HELPER_SOURCE, loaded);
             assert!(result.success(), "{target:?} {mode:?}: {:?}", result.diagnostics);

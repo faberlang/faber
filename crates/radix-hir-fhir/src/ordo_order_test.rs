@@ -6,9 +6,9 @@
 //! the comparison as a plain operator and gave wrong results on every target.
 
 use crate::artifact::{HirArtifact, OrdoOrderComparisonWire};
-use crate::decode::{decode, encode};
 use crate::error::HirArtifactError;
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
+use crate::{decode_sexp as decode, encode_sexp as encode};
 use radix_hir::{
     HirBinOp, HirBlock, HirEnum, HirExpression, HirExpressionKind, HirId, HirItem, HirItemKind,
     HirLiteral, HirStatement, HirStatementKind, HirVariant,
@@ -106,7 +106,7 @@ fn rejected(artifact: &HirArtifact) -> HirArtifactError {
 }
 
 #[test]
-fn ordo_order_rows_survive_the_postcard_round_trip() {
+fn ordo_order_rows_survive_the_text_round_trip() {
     let original = ordo_comparison_artifact();
     let bytes = encode(&original).expect("encode ordo comparison artifact");
     let decoded = decode(&bytes).expect("an ordo comparison artifact must validate");

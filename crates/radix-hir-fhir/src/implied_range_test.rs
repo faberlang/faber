@@ -1,8 +1,8 @@
 //! FHIR validation for implied-start range node invariants.
 
-use crate::decode::{decode, encode};
 use crate::error::HirArtifactError;
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
+use crate::{decode_sexp as decode, encode_sexp as encode};
 use radix_hir::{
     HirBlock, HirExpression, HirExpressionKind, HirId, HirItemKind, HirLiteral, HirRangeKind,
 };
@@ -97,17 +97,17 @@ fn nonliteral_zero_start_is_rejected_only_for_implied_ranges() {
             })),
             Span::default(),
         ));
-        let postcard = decode(&encode(&artifact).expect("encode postcard"));
+        let text = decode(&encode(&artifact).expect("encode text"));
         if implied {
             assert!(matches!(
-                postcard,
+                text,
                 Err(HirArtifactError::InvalidPresentation {
                     issue: "implied_range_start_not_zero",
                     anchor: 77
                 })
             ));
         } else {
-            postcard.expect("explicit nonliteral start is valid in postcard");
+            text.expect("explicit nonliteral start is valid in text");
         }
     }
 }
@@ -139,9 +139,8 @@ fn implied_and_explicit_ranges_survive_wire_round_trip() {
                 span: Span::default(),
             }));
         }
-        let postcard =
-            decode(&encode(&artifact).expect("encode postcard")).expect("decode postcard");
-        for decoded in [&postcard] {
+        let text = decode(&encode(&artifact).expect("encode text")).expect("decode text");
+        for decoded in [&text] {
             let HirItemKind::Function(function) = &decoded.hir.items[0].kind else {
                 panic!("expected function");
             };
@@ -229,7 +228,7 @@ fn implied_negative_end_and_invalid_step_survive_validation() {
                 ty: None,
                 span: Span::default(),
             }));
-            decode(&encode(&artifact).unwrap()).expect("postcard accepts runtime step validation");
+            decode(&encode(&artifact).unwrap()).expect("text accepts runtime step validation");
         }
     }
 }
@@ -237,14 +236,14 @@ fn implied_negative_end_and_invalid_step_survive_validation() {
 #[test]
 fn malformed_implied_start_is_rejected() {
     let explicit = range_artifact(HirLiteral::Int(1), false);
-    let bytes = crate::encode(&explicit).expect("encode explicit range");
-    crate::decode(&bytes).expect("nonzero explicit start is valid");
+    let bytes = crate::encode_sexp(&explicit).expect("encode explicit range");
+    crate::decode_sexp(&bytes).expect("nonzero explicit start is valid");
 
     for start in [HirLiteral::Int(1), HirLiteral::Bool(false)] {
         let artifact = range_artifact(start, true);
-        let bytes = crate::encode(&artifact).expect("encode malformed range");
+        let bytes = crate::encode_sexp(&artifact).expect("encode malformed range");
         assert!(matches!(
-            crate::decode(&bytes),
+            crate::decode_sexp(&bytes),
             Err(HirArtifactError::InvalidPresentation {
                 issue: "implied_range_start_not_zero",
                 anchor: 77
@@ -310,7 +309,7 @@ fn method_annotation_ranges_validate_the_implied_start() {
                 "{result:?}"
             );
         } else {
-            result.expect("valid start accepted by postcard");
+            result.expect("valid start accepted by text");
         }
     }
 }
@@ -359,7 +358,7 @@ fn implied_range_parameter_defaults_are_validated() {
                     "{result:?}"
                 );
             } else {
-                result.expect("valid default in postcard");
+                result.expect("valid default in text");
             }
         }
     }
@@ -442,8 +441,8 @@ fn folded_authored_range_origin_survives_wire_round_trip() {
         };
         *implied_start = implied;
 
-        let binary = decode(&encode(&artifact).unwrap()).unwrap();
-        for decoded in [binary] {
+        let text = decode(&encode(&artifact).unwrap()).unwrap();
+        for decoded in [text] {
             let HirItemKind::Constant(constant) = &decoded.hir.items[1].kind else {
                 panic!("expected constant");
             };
@@ -490,9 +489,9 @@ fn folded_authored_body_rejects_invalid_implied_start() {
         span: Span::default(),
     }));
     start.kind = HirExpressionKind::Literal(HirLiteral::Int(1));
-    let bytes = crate::encode(&artifact).unwrap();
+    let bytes = crate::encode_sexp(&artifact).unwrap();
     assert!(matches!(
-        crate::decode(&bytes),
+        crate::decode_sexp(&bytes),
         Err(HirArtifactError::InvalidPresentation {
             issue: "implied_range_start_not_zero",
             anchor: 90
@@ -566,8 +565,8 @@ fn ordered_lockstep_ranges_preserve_zero_provenance() {
             thread: None,
         },
     }));
-    let postcard = decode(&encode(&artifact).unwrap()).unwrap();
-    for decoded in [postcard] {
+    let text = decode(&encode(&artifact).unwrap()).unwrap();
+    for decoded in [text] {
         let HirItemKind::Function(function) = &decoded.hir.items[0].kind else {
             panic!("function")
         };
@@ -685,20 +684,20 @@ fn interface_size_annotation_ranges_validate_the_implied_start() {
             }),
             span: Span::default(),
         });
-        let postcard = decode(&encode(&artifact).unwrap());
+        let text = decode(&encode(&artifact).unwrap());
         if implied && start != 0 {
             assert!(
                 matches!(
-                    postcard,
+                    text,
                     Err(HirArtifactError::InvalidPresentation {
                         issue: "implied_range_start_not_zero",
                         anchor: 77
                     })
                 ),
-                "{postcard:?}"
+                "{text:?}"
             );
         } else {
-            postcard.expect("valid annotation range in postcard");
+            text.expect("valid annotation range in text");
         }
     }
 }
@@ -748,20 +747,20 @@ fn test_hook_ranges_validate_implied_starts_on_decode() {
                     span: Span::default(),
                 });
         }
-        let postcard = decode(&encode(&artifact).unwrap());
+        let text = decode(&encode(&artifact).unwrap());
         if implied && (nonliteral || start_value != 0) {
             assert!(
                 matches!(
-                    postcard,
+                    text,
                     Err(HirArtifactError::InvalidPresentation {
                         issue: "implied_range_start_not_zero",
                         anchor: 77
                     })
                 ),
-                "{postcard:?}"
+                "{text:?}"
             );
         } else {
-            postcard.expect("valid hook range in postcard");
+            text.expect("valid hook range in text");
         }
     }
 }

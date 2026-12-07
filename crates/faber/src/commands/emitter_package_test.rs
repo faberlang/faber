@@ -166,7 +166,7 @@ fn hir_package_retains_external_provider_coordinates_and_payload() {
     .unwrap();
     let node = &package.nodes[package.entry.as_ref().unwrap()];
     let encode = |widen| {
-        radix::services::encode_package_portable_hir_document(
+        radix::services::encode_portable_hir_package_document(
             "src/main.fab",
             &node.analysis,
             &config,

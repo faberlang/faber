@@ -2229,7 +2229,7 @@ fn cli_binding_symbols_survive_fhir_round_trip() {
     let lean = radix_hir_fhir::loaded::load_sexp(&bytes).expect("lean CLI load");
     assert_eq!(lean.failable_facts.failable, direct.function_facts.failable_defs());
     assert_eq!(lean.failable_facts.async_defs, direct.function_facts.async_defs());
-    let loaded = load_fhir_sexp(&bytes).expect("CLI binding symbols survive validated FHIR load");
+    let loaded = load_hir_sexp(&bytes).expect("CLI binding symbols survive validated FHIR load");
     assert_eq!(
         format!("{:?}", lean.cli_program.as_ref().expect("lean CLI")),
         format!(
@@ -3224,8 +3224,8 @@ fn size_generic_class_applied_to_size_survives_round_trip() {
     let original = analyze_source(&session, "size-generic.fab", source, AnalyzeRequest::default())
         .expect("size-generic fixture analyzes");
     let artifact = from_analyzed(&original, "size-generic", "size-generic.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize size-generic artifact");
-    load_fhir(&bytes).expect("size-generic artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize size-generic artifact");
+    load_package_unit_sexp(&bytes).expect("size-generic artifact must load");
 }
 
 /// Analyze an English-locale `source` for `target`, serialize it to FHIR, and

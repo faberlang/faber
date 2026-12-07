@@ -1,7 +1,7 @@
 //! TEU4: FHIR round-trip of `@ commune` union fields.
 
-use crate::decode::{decode, encode};
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
+use crate::{decode_sexp as decode, encode_sexp as encode};
 use radix_hir::{HirEnum, HirId, HirItem, HirItemKind, HirVariant, HirVariantField};
 use radix_lexer::{Interner, Span};
 use radix_types::{DefId, Primitive, TypeTable};

@@ -31,7 +31,7 @@
 
 use radix_module::codegen::{CodegenError, Target, generate_from_analyzed};
 use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
-use radix_module::hir::artifact::load_fhir_sexp;
+use radix_module::hir::artifact::load_hir_sexp;
 use radix_module::locale::{KeywordSurface, latin_locale_pack};
 
 /// Returns the documented F23 exclusion issue code for a failing
@@ -88,7 +88,7 @@ fn imported_enum_pattern_spelling_survives_fhir_round_trip() {
     let direct = analyze_prepared_program_path(&session, &path, source).expect("imported variant source analyzes");
     let artifact = from_analyzed(&direct, "imported-enum-pattern", "src/main.fab");
     let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize imported variant artifact");
-    let loaded = load_fhir_sexp(&bytes).expect("load imported variant artifact");
+    let loaded = load_hir_sexp(&bytes).expect("load imported variant artifact");
     let latin = latin_locale_pack();
     let surface = KeywordSurface::new(&latin);
     let direct_code =
@@ -118,7 +118,7 @@ fn imported_enum_pattern_spelling_survives_fhir_round_trip() {
 /// 1. analyze_source → original unit
 /// 2. generate_from_analyzed for each target → original code strings
 ///    (F23-excluded pairs are skipped with a note; unexpected errors panic)
-/// 3. HirArtifact::from_analyzed → S-expression → load_fhir_sexp → loaded unit
+/// 3. HirArtifact::from_analyzed → S-expression → load_hir_sexp → loaded unit
 /// 4. generate_from_analyzed for each target → loaded code strings
 /// 5. assert byte-for-byte equality for each target pair
 fn run_round_trip(fixture_path: &str, session: &Session, surface: &KeywordSurface, targets: &[Target]) {
@@ -182,7 +182,7 @@ fn run_round_trip(fixture_path: &str, session: &Session, surface: &KeywordSurfac
     // Step 2: serialize → bytes → load
     let artifact = radix_module::hir::serialize::from_analyzed(&unit, "test_hash", "test.faber");
     let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("FHIR text serialization should succeed");
-    let loaded = load_fhir_sexp(&bytes).unwrap_or_else(|e| panic!("load_fhir_sexp failed for {fixture_stem}.fab: {e}"));
+    let loaded = load_hir_sexp(&bytes).unwrap_or_else(|e| panic!("load_hir_sexp failed for {fixture_stem}.fab: {e}"));
 
     // Schema-v2 presentation sidecar must round-trip exactly: the loader
     // reconstructs HIR and presentation together (U-4 gate).
