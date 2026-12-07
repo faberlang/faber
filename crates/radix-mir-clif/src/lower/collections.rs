@@ -228,7 +228,24 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         match (op, rep) {
             (MirCollectionOp::Length, Rep::List) => {
-                self.collection_length_list(destination, handle)
+                let ty = self.operand_type(receiver).ok();
+                if let Some(ty) = ty.filter(|ty| {
+                    matches!(
+                        self.state.input.types.get(
+                            self.state
+                                .input
+                                .types
+                                .peel_access_marker(ty.semantic_id())
+                                .1
+                        ),
+                        super::Type::Matrix(..)
+                    )
+                }) {
+                    let length = self.matrix_length(ty)?;
+                    self.finish_collection(destination, (Some(length), Rep::Int))
+                } else {
+                    self.collection_length_list(destination, handle)
+                }
             }
             (MirCollectionOp::Minimum | MirCollectionOp::Maximum, Rep::List) => {
                 self.collection_minimum_list(destination, op, args, receiver, handle)

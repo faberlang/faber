@@ -573,6 +573,12 @@ fn mir_clif_host_lowers_tensor_vector_and_matrix_shaped_compare_without_mask_sym
                 !contains_symbol(host_abi::LIST_WITH_CAPACITY.name),
                 "shaped compare must not allocate a mask list"
             );
+            if family == ShapedFamily::Matrix {
+                assert!(
+                    !contains_symbol(host_abi::LIST_LEN.name),
+                    "matrix comparison derives cell count from its literal shape"
+                );
+            }
             if family == ShapedFamily::Tensor {
                 assert!(
                     contains_symbol(host_abi::device::TENSOR_SHAPED_COMPARE.name),

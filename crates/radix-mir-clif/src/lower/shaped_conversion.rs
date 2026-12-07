@@ -103,9 +103,12 @@ impl FunctionLower<'_, '_> {
         } else {
             None
         };
-        let length = self
-            .call_runtime(length_symbol, &[source])?
-            .expect("cell count");
+        let length = if plan.family == ShapedFamily::Matrix {
+            self.matrix_length(conversion.source_ty)?
+        } else {
+            self.call_runtime(length_symbol, &[source])?
+                .expect("cell count")
+        };
         let result = self.call_runtime(&abi::LIST_NEW, &[])?.expect("cell list");
         let raw_decimal = plan.kind.is_some() && plan.to == Rep::Dec;
         let tag = if raw_decimal {

@@ -846,10 +846,10 @@ impl FunctionLower<'_, '_> {
         if rep == Rep::Tensor {
             self.call_unrooted(&abi::device::TENSOR_PIN, &[value])
                 .expect("tensor pin symbol");
-        } else if super::wide_limbs::is_wide_rep(rep)
-            && let Ok(Some(boxed)) = self.call_runtime(&abi::WIDE_LIMBS_BOX, &[value])
-        {
-            return Ok(boxed);
+        } else if super::wide_limbs::is_wide_rep(rep) {
+            return self
+                .call_runtime(&abi::WIDE_LIMBS_BOX, &[value])?
+                .ok_or_else(|| Decline::new("wide payload box result"));
         }
         self.element_bits_unpinned(value, rep)
     }

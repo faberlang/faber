@@ -602,14 +602,21 @@ impl FunctionLower<'_, '_> {
         if (right_shaped && right_rep != Rep::List) || (!right_shaped && right_rep != elem_rep) {
             return Err(Decline::new("shaped compare right operand representation"));
         }
+        let matrix = compare.family == ShapedFamily::Matrix;
         let length = match (left_shaped, right_shaped) {
             (true, true) => {
-                let left_len = self
-                    .call_runtime(&abi::LIST_LEN, &[left_val])?
-                    .ok_or_else(|| Decline::new("list length result"))?;
-                let right_len = self
-                    .call_runtime(&abi::LIST_LEN, &[right_val])?
-                    .ok_or_else(|| Decline::new("list length result"))?;
+                let left_len = if matrix {
+                    self.matrix_length(self.operand_type(left_arg)?)?
+                } else {
+                    self.call_runtime(&abi::LIST_LEN, &[left_val])?
+                        .ok_or_else(|| Decline::new("list length result"))?
+                };
+                let right_len = if matrix {
+                    self.matrix_length(self.operand_type(right_arg)?)?
+                } else {
+                    self.call_runtime(&abi::LIST_LEN, &[right_val])?
+                        .ok_or_else(|| Decline::new("list length result"))?
+                };
                 let differ = self
                     .builder
                     .ins()
@@ -617,6 +624,8 @@ impl FunctionLower<'_, '_> {
                 self.trap_if(differ, "shaped compare operand shapes differ")?;
                 left_len
             }
+            (true, false) if matrix => self.matrix_length(self.operand_type(left_arg)?)?,
+            (false, true) if matrix => self.matrix_length(self.operand_type(right_arg)?)?,
             (true, false) => self
                 .call_runtime(&abi::LIST_LEN, &[left_val])?
                 .ok_or_else(|| Decline::new("list length result"))?,

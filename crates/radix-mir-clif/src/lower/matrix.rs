@@ -19,7 +19,7 @@ fn plain_float(table: &TypeTable, ty: TypeId) -> bool {
 }
 
 fn shape(table: &TypeTable, ty: TypeId) -> Option<(u8, u8)> {
-    let Type::Matrix(_, shape) = resolve(table, ty) else {
+    let Type::Matrix(_, shape) = table.get(table.peel_access_marker(ty).1) else {
         return None;
     };
     radix_mir::matrix_shape::literal_matrix_shape(*shape, table)
@@ -67,6 +67,17 @@ impl FunctionLower<'_, '_> {
             ));
         }
         Ok(())
+    }
+
+    /// The number of cells follows from the validated literal shape, including empty axes.
+    pub(super) fn matrix_length(&mut self, ty: MirType) -> Lowered<Value> {
+        let (rows, columns) = shape(self.state.input.types, ty.semantic_id()).ok_or_else(|| {
+            crate::lower::decline_not_yet!("nonliteral_matrix_shape", "nonliteral matrix shape")
+        })?;
+        Ok(self
+            .builder
+            .ins()
+            .iconst(types::I64, i64::from(rows) * i64::from(columns)))
     }
 
     /// Resolve a validated literal cell into its row-major list offset.
@@ -168,9 +179,6 @@ impl FunctionLower<'_, '_> {
             (Some(operand), None) => Some(self.scalar(operand)?),
             _ => None,
         };
-        let result = self
-            .call_runtime(&abi::LIST_NEW, &[])?
-            .expect("list result");
         let length = self
             .call_runtime(&abi::LIST_LEN, &[source])?
             .expect("list length");
@@ -208,6 +216,13 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().brif(failed, invalid, &[], next, &[]);
                 self.builder.switch_to_block(next);
             }
+        }
+        // Allocate only on the successful edge, after all shape checks.  This also
+        // keeps a future carrier allocation out of the lazy recovery path.
+        let result = self
+            .call_runtime(&abi::LIST_NEW, &[])?
+            .expect("list result");
+        if nested {
             for row in 0..rows {
                 let index = self.builder.ins().iconst(types::I64, i64::from(row));
                 let cells = self
@@ -395,7 +410,7 @@ impl FunctionLower<'_, '_> {
                 .expect("matrix cell");
             if optional {
                 let value = self.element_value(bits, element_rep);
-                self.wrap_some(value, element_rep)?
+                self.wrap_some_typed(value, element_rep, element)?
             } else {
                 bits
             }
