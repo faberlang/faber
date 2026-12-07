@@ -1,7 +1,13 @@
 //! Same-block coalescing of independently proven scalar reads.
 use super::*;
 
-pub(super) fn coalesce(body: Block, facts: &ReadFacts, params: &[Param], next: &mut u32) -> Block {
+pub(super) fn coalesce(
+    body: Block,
+    facts: &ReadFacts,
+    params: &[Param],
+    zero_slab_origins: &HashSet<String>,
+    next: &mut u32,
+) -> Block {
     let aligned: HashMap<_, _> = params
         .iter()
         .filter_map(|p| match p {
@@ -19,7 +25,15 @@ pub(super) fn coalesce(body: Block, facts: &ReadFacts, params: &[Param], next: &
     collect_float_vars(&body, &mut typed_floats, &mut non_floats);
     typed_floats.retain(|v| !non_floats.contains(v));
     let aligned_vars = HashSet::new();
-    block(body, facts, &aligned, &aligned_vars, &typed_floats, next)
+    block(
+        body,
+        facts,
+        &aligned,
+        zero_slab_origins,
+        &aligned_vars,
+        &typed_floats,
+        next,
+    )
 }
 
 fn collect_float_vars(
@@ -63,6 +77,34 @@ struct Read {
     mode: Option<ArithOp>,
     index: Expr,
     aligned: bool,
+    shifted: bool,
+}
+
+fn unwrap_slab_load_index(param: &str, index: &Expr) -> Option<(VarId, bool)> {
+    match index {
+        Expr::Var(var) => Some((*var, false)),
+        Expr::Arith(ArithOp::WrapSub, inner, rhs) => {
+            let Expr::Var(var) = inner.as_ref() else {
+                return None;
+            };
+            let origin = match rhs.as_ref() {
+                Expr::Convert {
+                    value,
+                    to: ScalarType::I64 | ScalarType::U64,
+                    policy: StorePolicy::Plain | StorePolicy::Wrapping,
+                    ..
+                } => value.as_ref(),
+                other => other,
+            };
+            matches!(
+                origin,
+                Expr::Extract { vector, lane: 0 }
+                    if matches!(vector.as_ref(), Expr::SlabOriginOf(buf) if buf == param)
+            )
+            .then_some((*var, true))
+        }
+        _ => None,
+    }
 }
 
 fn is_aligned(align: AlignFact) -> bool {
@@ -466,6 +508,7 @@ fn block(
     mut body: Block,
     facts: &ReadFacts,
     aligned: &HashMap<String, (bool, ScalarType)>,
+    zero_slab_origins: &HashSet<String>,
     outer_aligned_vars: &HashSet<VarId>,
     typed_floats: &HashSet<VarId>,
     next: &mut u32,
@@ -490,7 +533,15 @@ fn block(
                     .filter(|v| !mutated.contains(v))
                     .collect();
                 let taken = std::mem::take(inner);
-                *inner = block(taken, facts, aligned, &inner_aligned, typed_floats, next);
+                *inner = block(
+                    taken,
+                    facts,
+                    aligned,
+                    zero_slab_origins,
+                    &inner_aligned,
+                    typed_floats,
+                    next,
+                );
                 aligned_vars.retain(|v| !mutated.contains(v));
                 reads.clear();
                 env.values.clear();
@@ -511,6 +562,7 @@ fn block(
                     taken_then,
                     facts,
                     aligned,
+                    zero_slab_origins,
                     &aligned_vars,
                     typed_floats,
                     next,
@@ -520,6 +572,7 @@ fn block(
                     taken_else,
                     facts,
                     aligned,
+                    zero_slab_origins,
                     &aligned_vars,
                     typed_floats,
                     next,
@@ -543,7 +596,15 @@ fn block(
                     .filter(|v| !mutated.contains(v))
                     .collect();
                 let taken = std::mem::take(inner);
-                *inner = block(taken, facts, aligned, &inner_aligned, typed_floats, next);
+                *inner = block(
+                    taken,
+                    facts,
+                    aligned,
+                    zero_slab_origins,
+                    &inner_aligned,
+                    typed_floats,
+                    next,
+                );
                 aligned_vars.retain(|v| !mutated.contains(v));
                 reads.clear();
                 env.values.clear();
@@ -597,11 +658,11 @@ fn block(
             align,
         } = value
         {
-            let Expr::Var(index_var) = index.as_ref() else {
+            let Some((index_var, shifted)) = unwrap_slab_load_index(param, index) else {
                 reads.clear();
                 continue;
             };
-            if !facts.is_proven(param, *index_var) {
+            if !facts.is_proven(param, index_var) {
                 reads.clear();
                 continue;
             }
@@ -610,14 +671,17 @@ fn block(
             let Some((base_aligned, _)) = aligned.get(param) else {
                 continue;
             };
-            let Some(resolved) = env.subst(index) else {
+            let var_expr = Expr::Var(index_var);
+            let Some(resolved) = env.subst(&var_expr) else {
                 reads.clear();
                 continue;
             };
+            let origin_aligned = !shifted || zero_slab_origins.contains(param);
             let access_aligned = is_aligned(*align)
                 || (*base_aligned
+                    && origin_aligned
                     && (aligned_index(&resolved)
-                        || expr_aligned_by_four(index, &aligned_vars)
+                        || expr_aligned_by_four(&var_expr, &aligned_vars)
                         || expr_aligned_by_four(&resolved, &aligned_vars)));
             let (base, offset, mode) = split(resolved);
             if reads.len() == 64 {
@@ -631,11 +695,13 @@ fn block(
                 mode,
                 index: index.as_ref().clone(),
                 aligned: access_aligned,
+                shifted,
             });
             if let Some(first) = reads
                 .iter()
                 .find(|r| {
                     r.param == *param
+                        && r.shifted == shifted
                         && r.base == base
                         && compatible(r.mode, mode)
                         && r.offset.checked_add(3) == Some(offset)
@@ -648,6 +714,7 @@ fn block(
                             .iter()
                             .find(|r| {
                                 r.param == *param
+                                    && r.shifted == shifted
                                     && r.base == base
                                     && compatible(r.mode, first.mode)
                                     && compatible(r.mode, mode)

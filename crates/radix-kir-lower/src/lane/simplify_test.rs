@@ -2240,3 +2240,120 @@ fn wide_division_invalidated_and_branch_bounds() {
         );
     }
 }
+
+#[test]
+fn windowed_lane_product_copy_chain_prunes_overflow_fault() {
+    let v_first = VarId(1);
+    let v_lane = VarId(2);
+    let v_warp = VarId(3);
+    let v_prod = VarId(4);
+    let v_copy = VarId(5);
+    let v_sum = VarId(6);
+    let mut parameters = params();
+    parameters.push(Param::Range {
+        name: "lanes".into(),
+    });
+    let fault_cond = |v: VarId| {
+        Expr::arith(
+            ArithOp::Or,
+            Expr::compare(CompareOp::Lt, Expr::Var(v), int(i128::from(i32::MIN))),
+            Expr::compare(CompareOp::Gt, Expr::Var(v), int(i128::from(i32::MAX))),
+        )
+    };
+    let fault = || {
+        Stmt::Fault(FaultRecord {
+            code: 1,
+            detail: None,
+        })
+    };
+    let body = vec![
+        Stmt::Let {
+            var: v_first,
+            value: expr::convert(
+                Expr::Extract {
+                    vector: Box::new(Expr::RangeOf("lanes".into())),
+                    lane: 0,
+                },
+                ScalarType::U64,
+            ),
+        },
+        Stmt::Let {
+            var: v_lane,
+            value: Expr::arith(
+                ArithOp::Add,
+                Expr::Var(v_first),
+                expr::convert(Expr::ThreadId(radix_kir::ir::Axis::X), ScalarType::U64),
+            ),
+        },
+        Stmt::If {
+            cond: Expr::compare(
+                CompareOp::Ge,
+                Expr::Var(v_lane),
+                expr::convert(
+                    Expr::Extract {
+                        vector: Box::new(Expr::RangeOf("lanes".into())),
+                        lane: 1,
+                    },
+                    ScalarType::U64,
+                ),
+            ),
+            then_block: vec![Stmt::Return],
+            else_block: vec![],
+        },
+        Stmt::Let {
+            var: v_warp,
+            value: expr::convert(
+                Expr::arith(
+                    ArithOp::Shr,
+                    expr::convert(Expr::Var(v_lane), ScalarType::U32),
+                    Expr::Const(Constant::Int {
+                        ty: ScalarType::U32,
+                        value: 5,
+                    }),
+                ),
+                ScalarType::I64,
+            ),
+        },
+        Stmt::Let {
+            var: v_prod,
+            value: Expr::arith(ArithOp::Mul, Expr::Var(v_warp), int(4096)),
+        },
+        Stmt::Let {
+            var: v_copy,
+            value: Expr::Var(v_prod),
+        },
+        Stmt::If {
+            cond: fault_cond(v_copy),
+            then_block: vec![fault()],
+            else_block: vec![],
+        },
+        Stmt::Let {
+            var: v_sum,
+            value: Expr::arith(ArithOp::Add, Expr::Var(v_copy), int(4095)),
+        },
+        Stmt::If {
+            cond: fault_cond(v_sum),
+            then_block: vec![fault()],
+            else_block: vec![],
+        },
+        Stmt::Store {
+            target: Place::Buffer {
+                param: "out".into(),
+                index: Box::new(int(0)),
+            },
+            value: Expr::Var(v_sum),
+            width: AccessWidth::W1,
+            policy: StorePolicy::Plain,
+            align: AlignFact::Element,
+        },
+    ];
+    let result = simplify(body, &parameters, None);
+    let fault_count = result
+        .iter()
+        .filter(|stmt| any(&vec![(*stmt).clone()], &|s| matches!(s, Stmt::Fault(_))))
+        .count();
+    assert_eq!(
+        fault_count, 1,
+        "second fault on `w_base + 4095` should be pruned once RangeOf substitutes: {result:#?}"
+    );
+}

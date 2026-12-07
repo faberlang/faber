@@ -854,21 +854,6 @@ fn lower_shaped(
         Some(&launch),
         &assumptions,
     );
-    // A proven unit-stride walk is read through vector loads on every target
-    // whose printer takes them (see `vectorize`).
-    let mut body = if target.kind == TargetKind::Wgsl {
-        let mut body = body;
-        simplify::narrow_wgsl_place_indices(&mut body);
-        body
-    } else {
-        vectorize::vectorize(body, &facts.reads, &params)
-    };
-    // A target without binary64 reads an integer into an `f32` in one rounding
-    // where that is the same value (see `exact_f32`).
-    if !bindings.policy.float64 {
-        exact_f32::exact_int_to_f32_with_assumptions(&mut body, &params, &assumptions);
-    }
-
     let build = |domain: KernelDomain, body: radix_kir::Block, span: Option<StageSpan>| {
         let stage = Kernel {
             signature: params.clone(),
@@ -891,6 +876,96 @@ fn lower_shaped(
         }
         builder.build()
     };
+    let zero_slab_origins = if let (Some(total_lanes), true) = (lanes.as_ref(), windowed) {
+        let storage: Vec<&MirKernelResource> = kernel
+            .signature
+            .resources_by_binding()
+            .filter(|resource| matches!(resource.kind, MirKernelResourceKind::StorageBuffer))
+            .collect();
+        let private_read_buffers: std::collections::HashSet<String> = storage
+            .get(kernel.domain)
+            .and_then(|resource| resource.source_local)
+            .and_then(|domain| {
+                radix_mir::abi::lane_read_maps(
+                    kernel.function,
+                    kernel.context,
+                    kernel.signature,
+                    domain,
+                )
+            })
+            .map(|maps| {
+                maps.into_iter()
+                    .filter_map(|map| {
+                        let resource = storage
+                            .iter()
+                            .find(|resource| resource.binding == map.binding)?;
+                        let local = resource.source_local?;
+                        bindings
+                            .buffers
+                            .map
+                            .get(&(local, resource.source_field()))
+                            .map(|b| b.name.clone())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let probe = build(
+            KernelDomain::Lane,
+            body.clone(),
+            Some(StageSpan::SplitLanes {
+                range: LANE_WINDOW.to_owned(),
+                lanes: total_lanes.clone(),
+                owned: Vec::new(),
+                reads: Vec::new(),
+            }),
+        );
+        let reads = radix_kir::lane_read_windows(&probe.stages[0]);
+        params
+            .iter()
+            .filter_map(|param| match param {
+                Param::Buffer {
+                    name,
+                    access: radix_kir::Access::Read,
+                    ..
+                } if bindings.launch.slab_origins.contains(name)
+                    && !private_read_buffers.contains(name) =>
+                {
+                    match reads.iter().find(
+                        |r| matches!(&r.target, WriteTarget::Buffer(target) if target == name),
+                    ) {
+                        None => Some(name.clone()),
+                        Some(window)
+                            if window.relative.is_none()
+                                && window
+                                    .absolute
+                                    .as_ref()
+                                    .is_some_and(|(off, _)| off.literal() == Ok(Some(0))) =>
+                        {
+                            Some(name.clone())
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    // A proven unit-stride walk is read through vector loads on every target
+    // whose printer takes them (see `vectorize`).
+    let mut body = if target.kind == TargetKind::Wgsl {
+        let mut body = body;
+        simplify::narrow_wgsl_place_indices(&mut body);
+        body
+    } else {
+        vectorize::vectorize_with_zero_slab_origins(body, &facts.reads, &params, &zero_slab_origins)
+    };
+    // A target without binary64 reads an integer into an `f32` in one rounding
+    // where that is the same value (see `exact_f32`).
+    if !bindings.policy.float64 {
+        exact_f32::exact_int_to_f32_with_assumptions(&mut body, &params, &assumptions);
+    }
     // The one lane of a single-lane kernel owns every cell it stores, and a
     // spanned launch runs it whole on every partition.
     if matches!(shape, single::Shape::Single) {

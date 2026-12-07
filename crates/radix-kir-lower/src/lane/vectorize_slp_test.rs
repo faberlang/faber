@@ -810,3 +810,99 @@ fn slp_coalesces_across_bounded_swar_and_loop_outer_aligned_base() {
         .is_empty()
     );
 }
+
+#[test]
+fn slp_spanned_slab_loads_coalesce_only_for_proven_zero_origins() {
+    use super::vectorize_with_zero_slab_origins;
+    use std::collections::HashSet;
+
+    let slab_origin_i64 = || Expr::Convert {
+        value: Box::new(Expr::Extract {
+            vector: Box::new(Expr::SlabOriginOf("src".into())),
+            lane: 0,
+        }),
+        to: ScalarType::I64,
+        policy: StorePolicy::Plain,
+        rounding: radix_kir::ir::Rounding::NearestEven,
+    };
+    let build = |mix_unshifted: bool| {
+        let mut facts = ReadFacts::default();
+        let mut body = vec![Stmt::Let {
+            var: VarId(1),
+            value: expr::mul(expr::convert(expr::thread_x(), ScalarType::I64), lit(4)),
+        }];
+        for i in 0..4u32 {
+            let idx = VarId(10 + i);
+            body.push(Stmt::Let {
+                var: idx,
+                value: if i == 0 {
+                    var(1)
+                } else {
+                    expr::add(var(1), lit(i128::from(i)))
+                },
+            });
+            facts.record("src", &var(10 + i), true);
+            let load_idx = if mix_unshifted && i == 2 {
+                var(10 + i)
+            } else {
+                Expr::arith(ArithOp::WrapSub, var(10 + i), slab_origin_i64())
+            };
+            body.push(Stmt::Let {
+                var: VarId(20 + i),
+                value: Expr::Load {
+                    from: Place::Buffer {
+                        param: "src".into(),
+                        index: Box::new(load_idx),
+                    },
+                    width: AccessWidth::W1,
+                    align: AlignFact::Element,
+                },
+            });
+        }
+        (body, facts)
+    };
+
+    let (body, facts) = build(false);
+    let zero_origins = HashSet::from(["src".to_owned()]);
+    let coalesced = vectorize_with_zero_slab_origins(
+        body.clone(),
+        &facts,
+        &params(AlignFact::Bytes(16)),
+        &zero_origins,
+    );
+    let wides = wide(&coalesced);
+    assert_eq!(wides, vec![AlignFact::Bytes(16)], "{coalesced:#?}");
+    assert!(
+        coalesced.iter().any(|stmt| matches!(
+            stmt,
+            Stmt::Let {
+                value: Expr::Load {
+                    from: Place::Buffer { index, .. },
+                    width: AccessWidth::W4,
+                    align: AlignFact::Bytes(16),
+                },
+                ..
+            } if matches!(index.as_ref(), Expr::Arith(ArithOp::WrapSub, _, _))
+        )),
+        "{coalesced:#?}"
+    );
+
+    // Negative 1: without a proven zero origin, WrapSub slab loads must not claim 16-byte alignment.
+    let unaligned_origin = vectorize_with_zero_slab_origins(
+        body,
+        &facts,
+        &params(AlignFact::Bytes(16)),
+        &HashSet::new(),
+    );
+    assert!(wide(&unaligned_origin).is_empty(), "{unaligned_origin:#?}");
+
+    // Negative 2: never group slab-shifted and unshifted reads of the same buffer together.
+    let (mixed_body, mixed_facts) = build(true);
+    let mixed = vectorize_with_zero_slab_origins(
+        mixed_body,
+        &mixed_facts,
+        &params(AlignFact::Bytes(16)),
+        &zero_origins,
+    );
+    assert!(wide(&mixed).is_empty(), "{mixed:#?}");
+}

@@ -539,21 +539,27 @@ impl Facts {
     /// proven non-wrapping multiplication in `ty`) to both `factor` and the
     /// exact multiple-aligned interval of `factor * k`.
     fn push_product_flow_guard(&mut self, target: &Expr, iv: Interval, vars: &BTreeSet<VarId>) {
-        let mul_expr = match target {
-            Expr::Arith(ArithOp::Mul, _, _) => Some(target.clone()),
-            Expr::Var(var) => match self.flow.lookup_flow_predicate(*var) {
-                FlowPredicateLookup::Live(value) => Some(value.clone()),
-                FlowPredicateLookup::Invalidated => None,
-                FlowPredicateLookup::Unpinned => self
-                    .defs
-                    .single_plain_let(*var)
-                    .filter(|value| is_immutable_expr(value, &self.defs))
-                    .cloned(),
+        let mut cursor = target.clone();
+        for _ in 0..8 {
+            match cursor {
+                Expr::Arith(ArithOp::Mul, _, _) => break,
+                Expr::Var(var) => {
+                    let next = match self.flow.lookup_flow_predicate(var) {
+                        FlowPredicateLookup::Live(value) => Some(value.clone()),
+                        FlowPredicateLookup::Invalidated => None,
+                        FlowPredicateLookup::Unpinned => self
+                            .defs
+                            .single_plain_let(var)
+                            .filter(|value| is_immutable_expr(value, &self.defs))
+                            .cloned(),
+                    };
+                    let Some(next) = next else { return };
+                    cursor = next;
+                }
+                _ => return,
             }
-            .filter(|expr| matches!(expr, Expr::Arith(ArithOp::Mul, _, _))),
-            _ => None,
-        };
-        let Some(Expr::Arith(ArithOp::Mul, a, b)) = mul_expr else {
+        }
+        let Expr::Arith(ArithOp::Mul, a, b) = cursor else {
             return;
         };
         let (factor, ty, k) = match (a.as_ref(), b.as_ref()) {

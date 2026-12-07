@@ -86,7 +86,17 @@ impl ReadFacts {
 }
 
 /// `body` with every proven unit-stride walk read through vector loads.
+#[cfg(test)]
 pub(super) fn vectorize(body: Block, facts: &ReadFacts, params: &[Param]) -> Block {
+    vectorize_with_zero_slab_origins(body, facts, params, &HashSet::new())
+}
+
+pub(super) fn vectorize_with_zero_slab_origins(
+    body: Block,
+    facts: &ReadFacts,
+    params: &[Param],
+    zero_slab_origins: &HashSet<String>,
+) -> Block {
     let elems = params
         .iter()
         .filter_map(|param| match param {
@@ -126,7 +136,7 @@ pub(super) fn vectorize(body: Block, facts: &ReadFacts, params: &[Param]) -> Blo
     cx.scan(&body);
     cx.next += 1;
     let body = cx.block(body);
-    slp::coalesce(body, facts, params, &mut cx.next)
+    slp::coalesce(body, facts, params, zero_slab_origins, &mut cx.next)
 }
 
 struct Cx<'a> {

@@ -2939,3 +2939,39 @@ fn flow_guard_on_constant_multiple_tightens_factor_and_aligned_product() {
     );
     mut_facts.pop_guards(p_mark);
 }
+
+#[test]
+fn product_flow_guard_follows_single_assign_copy_chain() {
+    let params = vec![Param::Scalar {
+        name: "lane_u32".into(),
+        ty: Type::Scalar(ScalarType::U32),
+    }];
+    let v0 = VarId(1);
+    let v1 = VarId(2);
+    let v2 = VarId(3);
+    let factor = expr::convert(expr::scalar_of("lane_u32"), ScalarType::I64);
+    let mul = Expr::arith(ArithOp::Mul, factor.clone(), i64_lit(4096));
+    let body = vec![
+        Stmt::Let {
+            var: v0,
+            value: mul.clone(),
+        },
+        Stmt::Let {
+            var: v1,
+            value: Expr::Var(v0),
+        },
+        Stmt::Let {
+            var: v2,
+            value: Expr::Var(v1),
+        },
+    ];
+    let mut facts = Facts::analyze(&body, &params, None);
+    facts.pin_let(v0, &mul);
+    facts.pin_let(v1, &Expr::Var(v0));
+    facts.pin_let(v2, &Expr::Var(v1));
+    let guard = Expr::compare(CompareOp::Gt, Expr::Var(v2), i64_lit(i32::MAX.into()));
+    let mark = facts.push_flow_guard(&guard, false);
+    assert_eq!(facts.range(&factor), (Some(0), Some(524_287)));
+    assert_eq!(facts.range(&Expr::Var(v2)), (Some(0), Some(2_147_479_552)));
+    facts.pop_guards(mark);
+}
