@@ -12,7 +12,7 @@ related = ["reduce", "sort"]
 
 # C target limitation; see radix-hir-c README.
 [case.targets.c]
-diagnostics = ["E0019"]
+diagnostics = ["E1765"]
 
 +++ faber
 @ public

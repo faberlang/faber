@@ -385,9 +385,9 @@ impl Emitter<'_> {
             HirStatementKind::Expr(expr) => self.expr_statement(out, expr),
             HirStatementKind::Return(value) => self.redde(out, value.as_ref()),
             HirStatementKind::ReturnThread(_) => Err(not_yet("return_thread_lowering_pending")),
-            HirStatementKind::ReduceNext(_)
-            | HirStatementKind::ReduceStop
-            | HirStatementKind::UnsupportedReduceStop => {
+            HirStatementKind::ReduceNext(next) => self.carried_next(out, next),
+            HirStatementKind::ReduceStop => self.carried_stop(out),
+            HirStatementKind::UnsupportedReduceStop => {
                 Err(radix_codegen_shared::carried_reduce_target_unsupported_named("HirC"))
             }
             HirStatementKind::Break => self.loop_jump(out, "break;"),

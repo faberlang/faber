@@ -10,10 +10,6 @@ summary = "Carried-state reduction supports unchanged fields, constant replaceme
 syntax = "reduce from <source> carry State { ... } as ctx let <item> { return State { ... } }"
 related = ["reduce", "class"]
 
-# C target limitation; see radix-hir-c README.
-[case.targets.c]
-diagnostics = ["E0019"]
-
 +++ faber
 class State {
     let int kept

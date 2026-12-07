@@ -128,27 +128,40 @@ Grouped tensor `sum` and `count` also support indexed integer keys when the resu
 extents are representable in C; each key is evaluated and bounds-checked even
 when the count predicate is false. Grouped extrema still require coordinate keys.
 
-The C driver currently refuses carried-state reductions (`E0019`, target `HirC`).
+Carried-state reductions (`reduce <head> carry <init> as <carry> { … }`) fold in one
+statement expression: the state is a mutable cell of its resolved type (an `int`, an
+optional, or a genus pointer), the lowered head nest walks list and tensor sources as
+ordinary loops, and the body's step boundary writes that cell. `return v` stores the
+next state and continues the innermost carried loop; `stop` leaves the whole nest with
+the last accepted state, including from inside an inner ordinary `for`; a body that falls
+through keeps the state; a nested carried reduction owns its own cell and exit; and a
+fault raised inside the body leaves the fold for the enclosing handler. Lockstep `with`
+heads over lists and comma heads over lists and tensors run; tensor lockstep heads
+that desugar to ordinary lockstep iteration are refused. A `return` inside a nested loop or
+closure, a `stop` inside a closure, a text source, and a lockstep head whose source is a
+range remain named refusals (`E1765`).
 Other known reduction gaps (`E1765`, `c_target_unsupported_not_yet`) include
 non-integer scalar tensor folds outside the supported floating forms, grouped extrema with non-coordinate keys and unsupported grid reductions,
 tuple types, and value blocks outside reduction tails and local bindings. Tensor lockstep folds with unproven equal literal extents are refused. The
-reference corpus first-refusal checks in `reduction_corpus_test.rs` identify the
-current earliest blocker; they do not imply that later constructs in a case
-are supported or that the gaps are permanent target limits. In particular,
-`reducta-arg` still needs tuple types and rank-two arg-extrema; its rank-one forms run after removing those tuple-dependent functions,
-and `reduction-outer-locals` also needs kernel scan lowering after carried state.
-The carried-fault examples' handlers work with a direct failing call substituted
-for the fold; that does not establish fault propagation inside a carried fold.
+reference corpus checks in `reduction_corpus_test.rs` pin the whole-file first
+refusal and isolate later declarations or heads to expose additional blockers.
+These are current capability gaps, not permanent target limits. In particular,
+`reducta-arg` still needs tuple types and rank-two arg-extrema; its rank-one forms run after removing those tuple-dependent functions.
 The C-specific reference headers pin the current diagnostic for each refused
 case; declaration-only cases retain their check-only suite context.
 
 For the reduction reference inventory, the C/CPU expectations are:
 
-| Cases (`reference/concept/`) | C expectation / first limit |
+| Cases (`reference/concept/`) | C expectation / limits |
 | --- | --- |
-| `reducta-carry-*` and `reduction-outer-locals` | `E0019`: carried-state reductions |
+| `reducta-carry-{fault,fields,heads,nesting,nullable,states}-{en,la}` | compile and run against their stdout: carried-state folds |
+| `reducta-carry-range-lockstep-{en,la}` | check-only: C declarations compile |
+| `reducta-carry-roundtrip-{en,la}` | `E1765`: both tensor lockstep folds and the mixed tensor-lockstep/comma fold reject a lockstep source that is not a list. Isolating the other declarations builds C objects: single list with coordinate, explicit and implied ranges, map reference, and hole/omitted/mutable/filtered binders. Removing the mixed fold also exposes compilable tensor/list comma heads, with and without coordinates. |
+| `reduction-outer-locals` | `E1765`: kernel scan has no verified execution plan; removing it exposes another `E1765`, the sort key's capturing closure. Removing both permits the scalar and carried folds to run (33, 36). |
 | `reducta-arg` | `E1765`: tuple type; rank-two arg-extrema also require coordinate-tuple results |
-| `reducta-filum-en`, `reducta-lockstep-kernel-en`, `reducta-range-kernel-en` | `E1765`: unverified kernel execution plan |
+| `reducta-filum-en` | `E1765`: entry kernel has no verified plan. Isolated max, min, product, argmax and argmin kernel declarations build; count, any and all each refuse grid reduction outside the floating subset. Removing the kernel declarations lets all host twins run. |
+| `reducta-lockstep-kernel-en` | `E1765`: unverified kernel execution plan |
+| `reducta-range-kernel-en` | `E1765`: matmul has no verified kernel plan; independently, rampsum refuses a nested lane loop, while fill runs in isolation. |
 | `reducta-first-kernel-en` | `E1765`: grid reduction outside the floating subset; its host twin runs when the kernel is removed |
 | `reducta-lockstep-roundtrip-{en,la}`, `reducta-range-en/reducta-lockstep-check.fab` | check-only: C declarations compile |
 | `reducta-filter-{en,la}`, `reducta-first{,-en}`, `reducta-glyph-{en,la}`, `reducta-lockstep-{en,la}`, `reducta-ops{,-en}`, `reducta-pro`, `reducta-pro-multikey{,-en}`, `reducta-range-en/reducta-range-en.fab`, and the four listed `summa` files | compile and run against their stdout |

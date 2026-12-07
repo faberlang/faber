@@ -10,10 +10,6 @@ summary = "Error intra corpus reductionis cum statu ad `fac`/`cape` externum pro
 syntax = "fac { res ← reducta ex xs fer 0 ut acc sit x { iace \"malum\" } } cape err { ... }"
 related = ["reducta", "iace", "cape"]
 
-# C target limitation; see radix-hir-c README.
-[case.targets.c]
-diagnostics = ["E0019"]
-
 +++ faber
 functio accipe_positivum(numerus x) → numerus ⇥ textus {
     si x ≺ 0 {

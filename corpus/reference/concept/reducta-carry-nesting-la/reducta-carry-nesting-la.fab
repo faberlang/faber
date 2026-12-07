@@ -10,10 +10,6 @@ summary = "Clausura nidificata suum `redde` possidet, `siste` intra `itera` ordi
 syntax = "reducta ex ordines fer 0 ut total sit ordo { sit numerus pars ← reducta ex ordo fer 0 ut acc sit x { si x < 0 { siste } redde acc + x } redde total + pars }"
 related = ["reducta", "itera"]
 
-# C target limitation; see radix-hir-c README.
-[case.targets.c]
-diagnostics = ["E0019"]
-
 +++ faber
 incipit {
     sit numerus cum_clausura ← reducta ex [1, 2, 3] fer 0 ut acc sit x {

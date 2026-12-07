@@ -10,10 +10,6 @@ summary = "A fault inside a carried-state reduction body propagates to an enclos
 syntax = "do { out ← reduce from xs carry 0 as acc let x { throw \"bad\" } } catch err { ... }"
 related = ["reduce", "throw", "catch"]
 
-# C target limitation; see radix-hir-c README.
-[case.targets.c]
-diagnostics = ["E0019"]
-
 +++ faber
 fn accept_positive(int x) → int ⇥ string {
     if x ≺ 0 {

@@ -932,6 +932,7 @@ impl CCodegen<'_> {
             entry_args: None,
             uses_args: false,
             fac_exits: Vec::new(),
+            carried: Vec::new(),
             unbounded_literals: false,
             support: Support::default(),
             depth: 0,
@@ -1067,6 +1068,8 @@ pub(crate) struct Emitter<'a> {
     /// Plain `fac` blocks being written: the loop depth they opened at, the
     /// label `rumpe` jumps to, and whether any `rumpe` did.
     fac_exits: Vec<(usize, String, bool)>,
+    /// Carried-state reductions being written, innermost last.
+    carried: Vec<crate::expr::carried::CarriedFrame>,
     /// A list literal is being written under `∷ list<T>`: it is growable
     /// whatever length its own type has.
     unbounded_literals: bool,

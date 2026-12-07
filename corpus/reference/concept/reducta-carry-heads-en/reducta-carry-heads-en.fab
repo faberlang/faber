@@ -10,10 +10,6 @@ summary = "Carried-state reduction supports lockstep `with` heads, nested comma 
 syntax = "reduce from xs with ys, from zs carry 0 as acc let x with y, z { return acc + x * y + z }"
 related = ["reduce", "for"]
 
-# C target limitation; see radix-hir-c README.
-[case.targets.c]
-diagnostics = ["E0019"]
-
 +++ faber
 main {
     let list<int, [3]> xs ← [1, 2, 3]

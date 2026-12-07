@@ -1819,6 +1819,7 @@ fn direct_entry_outcome(
         entry_args: None,
         uses_args: false,
         fac_exits: Vec::new(),
+        carried: Vec::new(),
         unbounded_literals: false,
         support: Support::default(),
         depth: 0,

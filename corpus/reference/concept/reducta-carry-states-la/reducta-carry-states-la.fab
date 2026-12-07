@@ -10,10 +10,6 @@ summary = "Reducta cum statu statum per gradus plicat, statum immutatum servat, 
 syntax = "reducta ex <fons> fer <initium> ut <status> sit <elementum> { redde <sequens> }"
 related = ["reducta", "itera"]
 
-# C target limitation; see radix-hir-c README.
-[case.targets.c]
-diagnostics = ["E0019"]
-
 +++ faber
 incipit {
     sit lista<numerus> numeri ← [1, 2, 3, 4]

@@ -10,10 +10,6 @@ summary = "Returning `null` advances a nullable carried state to `none` and cont
 syntax = "let int ∪ none res ← reduce from xs carry 1 as acc let x { return null }"
 related = ["reduce", "none"]
 
-# C target limitation; see radix-hir-c README.
-[case.targets.c]
-diagnostics = ["E0019"]
-
 +++ faber
 main {
     # `return null` sets state to `none` and continues to later elements:

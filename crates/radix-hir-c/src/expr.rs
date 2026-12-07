@@ -36,6 +36,7 @@
 //! declarations without mutating the source HIR. Errors do not roll those changes back, so callers
 //! discard the failed emission. No files are read or written and no tools are launched.
 
+pub(crate) mod carried;
 mod fold;
 mod labels;
 mod reduction;
@@ -876,6 +877,7 @@ impl Emitter<'_> {
                 self.tensor_axis_reduction(expr)
             }
             HirExpressionKind::Reduction { .. } => self.range_sum_reduction(expr),
+            HirExpressionKind::CarriedReduce { .. } => self.carried_reduce(expr),
             HirExpressionKind::Block(block) => self.block_expression(block),
             HirExpressionKind::Array(elements) => {
                 match expr

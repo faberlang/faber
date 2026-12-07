@@ -70,19 +70,18 @@ fn gate_admits_fhir_faber_and_mir_targets() {
     assert!(reject_carried_reduce(&hir, Target::HirTypeScript).is_ok());
     assert!(reject_carried_reduce(&hir, Target::HirSwift).is_ok());
     assert!(reject_carried_reduce(&hir, Target::HirGo).is_ok());
+    assert!(reject_carried_reduce(&hir, Target::HirC).is_ok());
 }
 
 #[test]
-fn gate_refuses_source_emitters() {
-    let hir = module_with_carried_reduce();
-    for target in [Target::HirC] {
-        let err = reject_carried_reduce(&hir, target)
-            .expect_err("source emitter must refuse carried reduce by name");
-        assert!(
-            err.args.iter().any(|arg| arg.name == "issue"
+fn named_refusal_keeps_its_issue() {
+    let err = super::carried_reduce_target_unsupported_named("HirC");
+    assert!(
+        err.args
+            .iter()
+            .any(|arg| arg.name == "issue"
                 && arg.value == "reducta_carry_target_unsupported_not_yet"),
-            "unexpected args for {target:?}: {:?}",
-            err.args
-        );
-    }
+        "unexpected args: {:?}",
+        err.args
+    );
 }

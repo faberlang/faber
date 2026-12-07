@@ -10,10 +10,6 @@ summary = "`redde nulla` statum optionalem ad `nihil` promovet et iterationem pe
 syntax = "sit numerus ∪ nihil res ← reducta ex xs fer 1 ut acc sit x { redde nulla }"
 related = ["reducta", "nihil"]
 
-# C target limitation; see radix-hir-c README.
-[case.targets.c]
-diagnostics = ["E0019"]
-
 +++ faber
 incipit {
     sit numerus ∪ nihil resumptum ← reducta ex [1, 0, 5] fer 10 ut acc sit x {
