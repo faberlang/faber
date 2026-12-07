@@ -7,7 +7,7 @@
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh | sh
-#   curl -fsSL .../install.sh | sh -s -- --version 1.32.0 --prefix "$HOME/.faber"
+#   curl -fsSL .../install.sh | sh -s -- --version 1.33.0 --prefix "$HOME/.faber"
 #
 # The default version is the latest published release. Pass --version to
 # install another one.
@@ -59,7 +59,7 @@ fi
 VERSION="${VERSION#v}"
 case "$VERSION" in
     [0-9]*.[0-9]*.[0-9]*) ;;
-    *) echo "error: --version must look like 1.32.0 (got ${VERSION})" >&2; exit 2 ;;
+    *) echo "error: --version must look like 1.33.0 (got ${VERSION})" >&2; exit 2 ;;
 esac
 
 case "$(uname -s):$(uname -m)" in
