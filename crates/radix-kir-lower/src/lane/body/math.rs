@@ -337,6 +337,72 @@ impl Body<'_> {
                 let one_minus = expr::sub(flit(1.0), expr::mul(x.clone(), x.clone()));
                 expr::math2(MathFn::Atan2, expr::math1(MathFn::Sqrt, one_minus), x)
             }
+            MirMathFunction::Sinh if carrier == Carrier::F32 => {
+                // A polynomial avoids cancellation near zero; splitting the
+                // exponential keeps the result finite up to the sinh limit.
+                let ax = expr::math1(MathFn::Abs, x.clone());
+                let x2 = expr::mul(x.clone(), x.clone());
+                let poly = expr::mul(
+                    x.clone(),
+                    expr::add(
+                        flit(1.0),
+                        expr::mul(
+                            x2.clone(),
+                            expr::add(
+                                flit(1.0 / 6.0),
+                                expr::mul(
+                                    x2.clone(),
+                                    expr::add(
+                                        flit(1.0 / 120.0),
+                                        expr::mul(
+                                            x2.clone(),
+                                            expr::add(
+                                                flit(1.0 / 5040.0),
+                                                expr::mul(
+                                                    x2.clone(),
+                                                    expr::add(
+                                                        flit(1.0 / 362880.0),
+                                                        expr::mul(x2, flit(1.0 / 39916800.0)),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                );
+                let e = self
+                    .bind(Val {
+                        expr: expr::math1(MathFn::Exp, expr::mul(ax.clone(), flit(0.5))),
+                        carrier,
+                    })
+                    .expr;
+                let magnitude = expr::sub(
+                    expr::mul(expr::mul(e.clone(), flit(0.5)), e),
+                    expr::mul(flit(0.5), expr::math1(MathFn::Exp, expr::neg(ax.clone()))),
+                );
+                let signed = expr::select(
+                    Expr::compare(CompareOp::Lt, x.clone(), flit(0.0)),
+                    expr::neg(magnitude.clone()),
+                    magnitude,
+                );
+                expr::select(Expr::compare(CompareOp::Lt, ax, flit(1.0)), poly, signed)
+            }
+            MirMathFunction::Cosh if carrier == Carrier::F32 => {
+                let ax = expr::math1(MathFn::Abs, x);
+                let e = self
+                    .bind(Val {
+                        expr: expr::math1(MathFn::Exp, expr::mul(ax.clone(), flit(0.5))),
+                        carrier,
+                    })
+                    .expr;
+                expr::add(
+                    expr::mul(expr::mul(e.clone(), flit(0.5)), e),
+                    expr::mul(flit(0.5), expr::math1(MathFn::Exp, expr::neg(ax))),
+                )
+            }
             MirMathFunction::Sinh => expr::mul(
                 flit(0.5),
                 expr::sub(
@@ -437,10 +503,8 @@ impl Body<'_> {
                 expr: expr::math1(MathFn::Sqrt, value.expr),
                 carrier: Carrier::F32,
             },
-            other if !self.bindings().policy.float64 && narrow => {
-                // No binary64 here: an `f32` argument and result is the
-                // target's own `f32` function, a transcendental within the
-                // kernel tolerance rather than binary64 rounded once.
+            other if narrow && self.bindings().policy.narrow_f32_transcendentals => {
+                // Device kernels round narrow scalar math at its declared width.
                 self.eval_scalar_math(other, value, ScalarType::F32, Carrier::F32)?
             }
             other => self.eval_scalar_math(other, value, ScalarType::F64, Carrier::F64)?,
