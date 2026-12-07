@@ -309,6 +309,65 @@ fn lower_tensor_kernel_impl(
     if let CollectionKernelPlan::AxisReduction(plan) = plan {
         return lowering.axis_reduction(plan, target, tier, determinism);
     }
+    // Unequal literal results are independent lane domains. Lower each result's
+    // dependency slice separately, so a smaller result never evaluates reads at
+    // the larger result's lane position.
+    if matches!(plan, CollectionKernelPlan::Elementwise)
+        && lowering
+            .projection
+            .outs
+            .iter()
+            .any(|out| out.count != lowering.projection.outs[0].count)
+    {
+        if lowering.projection.outs.iter().any(|out| {
+            out.count == RUNTIME_SHAPED_ELEMENT_COUNT || out.local.is_none() || out.parameter
+        }) {
+            return Err(not_yet("results of different element counts"));
+        }
+        let outs = lowering.projection.outs.clone();
+        let assumptions = super::assumptions::extract_tensor_assumptions(
+            kernel,
+            &lowering.projection.params,
+            prelaunch,
+        );
+        let mut stages = Vec::new();
+        for out in outs {
+            let mut result = lowering.clone();
+            result.projection.outs = vec![out.clone()];
+            result.result_root = out.local;
+            result.spanned = false;
+            let (body, launch, _) = result.elementwise()?;
+            stages.push((body, launch));
+        }
+        let assemble = |domain| {
+            let mut builder = radix_kir::build::ProgramBuilder::new(kernel.name, target, tier);
+            builder.determinism(determinism);
+            for (index, (body, launch)) in stages.iter().enumerate() {
+                builder.stage(
+                    Kernel {
+                        signature: lowering.projection.params.clone(),
+                        domain,
+                        name: format!("{}.result{index}", kernel.name),
+                        params: lowering.projection.params.clone(),
+                        shared: Vec::new(),
+                        private: Vec::new(),
+                        body: body.clone(),
+                        assumptions: assumptions.clone(),
+                    },
+                    launch.clone(),
+                );
+                builder.span(StageSpan::First {
+                    reason: SpanReason::Staged,
+                });
+            }
+            builder.build()
+        };
+        return Ok(proven_lane_or_cooperative(
+            target,
+            assemble(KernelDomain::Lane),
+            || assemble(KernelDomain::Cooperative),
+        ));
+    }
     let (body, launch, shared_fold) = match plan {
         CollectionKernelPlan::Elementwise => lowering.elementwise()?,
         CollectionKernelPlan::Permute(plan) => lowering.permute(plan)?,
@@ -922,6 +981,8 @@ struct Lowering<'a> {
     max_grid: [u64; 3],
     shared: Vec<radix_kir::program::SharedArray>,
     projection: Projection,
+    /// Restrict an unequal-result stage to the dependency slice of this output.
+    result_root: Option<MirLocalId>,
     state: TensorState<
         Key,
         MirValueId,
@@ -1248,6 +1309,7 @@ impl<'a> Lowering<'a> {
                 uniforms: BTreeMap::new(),
                 outs: Vec::new(),
             },
+            result_root: None,
             state: TensorState::new(expr::lit_u32(0)),
             explicit: std::collections::BTreeSet::new(),
             group: ElementwiseGroup::Scalar,
@@ -1880,6 +1942,9 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
+        if self.result_root.is_some() {
+            return Ok(Vec::new());
+        }
         match &block.terminator.kind {
             MirTerminatorKind::Return(None) => Ok(Vec::new()),
             MirTerminatorKind::Return(Some(operand)) => {
@@ -1896,7 +1961,9 @@ impl<'a> Lowering<'a> {
     /// Which statements of `block` a result (or a later live statement) reads.
     fn live(&self, block: &radix_mir::MirBlock) -> Vec<bool> {
         let mut live_projection = LiveProjection::new();
-        if !read_window_root(&self.state.window, &mut live_projection) {
+        if let Some(root) = self.result_root {
+            live_projection.read_key(Key::Local(root.0));
+        } else if !read_window_root(&self.state.window, &mut live_projection) {
             for out in &self.projection.outs {
                 if let Some(local) = out.local {
                     live_projection.read_key(Key::Local(local.0));
@@ -4128,7 +4195,7 @@ impl<'a> Lowering<'a> {
         permutation: Option<&[u8]>,
     ) -> Result<(InBuf, OutBuf), LowerError> {
         let (input, origins) = self.scan_single_operation(op, permutation)?;
-        let output = self.operation_output(&origins, permutation.is_some())?;
+        let output = self.operation_output(&origins, true)?;
         Ok((input, output))
     }
 
@@ -4268,7 +4335,7 @@ impl<'a> Lowering<'a> {
                 MirStatementKind::Construct {
                     destination,
                     aggregate,
-                } if permutation.is_some() => {
+                } => {
                     let tuple_read = function.blocks.iter().any(|block| {
                         block.statements.iter().any(|statement| {
                             radix_mir::read_analysis::statement_read_slots(statement)
@@ -4304,7 +4371,7 @@ impl<'a> Lowering<'a> {
                     }
                     origins.insert(key_of(&destination.base), SlotOrigin::OperationResult);
                 }
-                MirStatementKind::Call { .. } | MirStatementKind::Construct { .. } => {
+                MirStatementKind::Call { .. } => {
                     return Err(not_yet("a non-copy statement in a single-operation body"));
                 }
             }
@@ -4660,6 +4727,15 @@ impl<'a> Lowering<'a> {
         let origin = match read {
             MirOperand::Constant(_) => return Ok(false),
             MirOperand::Place(place) if place.projections.is_empty() => {
+                if let MirPlaceBase::Local(local) = place.base
+                    && matches!(
+                        self.projection.infos.get(&local),
+                        Some(ParamInfo::Scalar { .. })
+                    )
+                    && !origins.contains_key(&key_of(&place.base))
+                {
+                    return Ok(false);
+                }
                 origins.get(&key_of(&place.base))
             }
             MirOperand::Temp(temp) => origins.get(&Key::Temp(temp.0)),

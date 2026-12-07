@@ -1639,6 +1639,24 @@ pub(crate) fn recipe_subchain_signature(
     let mut signature = contract_shape_signature(function, contract, validation)?;
     let mut operands =
         recipe_operand_locals_with_right_source(function, right_view.map(|v| v.source))?;
+    // A reduction can compute its operand in the same slice. Its primary ABI input
+    // must then be a real parameter; lane lowering materializes the computed value.
+    if matches!(contract, CollectionOpContract::Reduction { .. })
+        && operands
+            .first()
+            .is_some_and(|local| !function.params.iter().any(|p| p.local == *local))
+    {
+        let first = function
+            .params
+            .iter()
+            .find(|param| radix_mir::tensor_type::tensor_dims(param.ty, validation).is_ok())
+            .ok_or_else(|| {
+                PlanMappingError::mapping("computed reduction has no tensor input parameter")
+            })?;
+        let (element_ty, count) = data_flow_element_ty_and_count_or_runtime(first.ty, validation)?;
+        signature.input = storage_input_with_local(0, element_ty, count, first.local);
+        operands = vec![first.local];
+    }
     if matches!(
         contract,
         CollectionOpContract::BatchedAttention {
@@ -1691,6 +1709,11 @@ pub(crate) fn recipe_subchain_signature(
         &operands,
         source,
     )?;
+    if matches!(contract, CollectionOpContract::Reduction { .. })
+        && let Some(&output) = outputs.first()
+    {
+        signature.output.source_local = Some(output);
+    }
     Ok(signature)
 }
 

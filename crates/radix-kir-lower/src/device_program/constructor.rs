@@ -14,8 +14,8 @@
 //! loop get one launch per call site, not per runtime iteration. Other kernels get one launch.
 //!
 //! Buffer and launch IDs belong to the returned program; MIR function/local IDs retain their input
-//! scope, including when several decomposed kernels share one function ID. All buffers use content
-//! version 1; logical writes advance separate semantic generations. Every nonempty output passes
+//! scope, including when several decomposed kernels share one function ID. Shape-specific content
+//! versions are independent of the semantic generations advanced by logical writes. Every nonempty output passes
 //! `DeviceProgram::validate_with_semantics`. An empty selection returns empty program/semantics
 //! without that validation. Neither outcome establishes backend support or device-effect legality.
 //!
@@ -323,6 +323,8 @@ struct ResourceBuild {
     access: MirKernelResourceAccess,
     /// Registered program buffer; every slot must resolve before materialization.
     buffer_id: BufferId,
+    /// Shape-specific content version, assigned after all storage joins.
+    version: u32,
     /// Host argument/result key, when this resource can be rebound at a call site.
     host_slot: Option<Slot>,
     /// Element type in the matching MIR type/layout context, not the tensor's container type.
@@ -797,7 +799,7 @@ fn admits_device_entry(
 /// sidecar records matching observations, write generations, and relations.
 ///
 /// Every nonempty result passes [`DeviceProgram::validate_with_semantics`]. Buffer and launch IDs
-/// are local to that result, buffer content versions are 1, and semantic generations count logical
+/// are local to that result, buffer content versions reflect shape, and semantic generations count logical
 /// writes separately. One launch row is created per kernel build, even when host MIR calls a
 /// function repeatedly; several child kernels may retain the same MIR function ID. Every library
 /// operation is `Generated` and every launch resource uses `DeviceHandle` storage. With no
@@ -1340,43 +1342,21 @@ pub fn build_device_program_with_emissions(
         })
         .unwrap_or_default();
 
-    let loop_launches = if training.is_none() && companion_ids.is_empty() {
+    let mut loop_launches = if training.is_none() && companion_ids.is_empty() {
         builder.bind_loop_launches()
     } else {
         Vec::new()
     };
-    let resource_builds = || {
+    let versions = assign_resource_versions(
         builder
             .builds
-            .iter()
-            .flat_map(|build| &build.resources)
-            .chain(loop_launches.iter().flat_map(|launch| &launch.resources))
-    };
-
-    // Every slot of a buffer will carry content version 1. Reconcile all present projections
-    // before emitting any resource, so a consumer missing its own projection inherits the
-    // shared fact rather than disagreeing with its producer. Conflicting present facts fail.
-    let mut projection_by_buffer: BTreeMap<BufferId, radix_mir::abi::ReducedProjection> =
-        BTreeMap::new();
-    for resource in resource_builds() {
-        let Some(projection) = resource.reduced_projection else {
-            continue;
-        };
-        if let Some(previous) = projection_by_buffer.insert(resource.buffer_id, projection)
-            && previous != projection
-        {
-            return Err(DeviceProgramBuildError::ReducedProjection {
-                buffer: resource.buffer_id,
-                first: format!("Some({previous:?})"),
-                second: format!("Some({projection:?})"),
-            });
-        }
-    }
-
-    // Literal dimensions likewise describe the shared version, not a particular binding.
-    // Missing vectors add no assertion; every present vector must agree before propagation.
-    let shape_by_buffer = reconcile_resource_shapes(
-        resource_builds().map(|resource| (resource.buffer_id, resource.shape.as_deref())),
+            .iter_mut()
+            .flat_map(|build| &mut build.resources)
+            .chain(
+                loop_launches
+                    .iter_mut()
+                    .flat_map(|launch| &mut launch.resources),
+            ),
     )?;
 
     // Pass 2: materialize declarations with the merged identity facts, then append any
@@ -1396,13 +1376,7 @@ pub fn build_device_program_with_emissions(
                 storage: MirTensorStorageLayout::DeviceHandle,
                 lifetime: unified_lifetime(buffer, training_program, per_step_observation),
             },
-            version: BufferVersion {
-                version: 1,
-                element_ty: resource.element_ty,
-                element_count: resource.element_count,
-                reduced_projection: projection_by_buffer.get(&resource.buffer_id).copied(),
-                shape: shape_by_buffer.get(&resource.buffer_id).cloned(),
-            },
+            version: versions[&resource.buffer_id][(resource.version - 1) as usize].clone(),
             binding: Binding {
                 group: resource.group,
                 binding: resource.binding,
@@ -1455,8 +1429,6 @@ pub fn build_device_program_with_emissions(
     device_program.results = declared_result_rows(
         &device_program,
         &builder.buffers,
-        &projection_by_buffer,
-        &shape_by_buffer,
         training_program,
         per_step_observation,
         &train_step_gradients,
@@ -3123,6 +3095,7 @@ impl<'a> KernelBuilder<'a> {
                 binding: resource.binding,
                 access: resource.access,
                 buffer_id,
+                version: 0,
                 host_slot,
                 element_ty: resource.element_ty,
                 element_count: resource.element_count,
@@ -3309,6 +3282,93 @@ fn merge_buffer_roles(previous: BufferRole, next: BufferRole) -> BufferRole {
     }
 }
 
+/// Assign a shape-specific version after buffer identities have been resolved.
+fn assign_resource_versions<'a>(
+    resources: impl IntoIterator<Item = &'a mut ResourceBuild>,
+) -> Result<BTreeMap<BufferId, Vec<BufferVersion>>, DeviceProgramBuildError> {
+    let resources: Vec<_> = resources.into_iter().collect();
+    let mut versions: BTreeMap<BufferId, Vec<BufferVersion>> = BTreeMap::new();
+    // Seed the most specific facts first. A missing shape seen earlier in launch
+    // order must not silently pick the first of several later concrete shapes.
+    let mut order: Vec<usize> = (0..resources.len()).collect();
+    order.sort_by_key(|&i| {
+        std::cmp::Reverse(
+            usize::from(resources[i].shape.is_some())
+                + usize::from(resources[i].reduced_projection.is_some()),
+        )
+    });
+    let mut assigned = vec![0; resources.len()];
+    for i in order {
+        let resource = &resources[i];
+        let entries = versions.entry(resource.buffer_id).or_default();
+        let compatible: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, version)| {
+                version.element_ty == resource.element_ty
+                    && version.element_count == resource.element_count
+                    && version
+                        .shape
+                        .as_ref()
+                        .zip(resource.shape.as_ref())
+                        .is_none_or(|(a, b)| a == b)
+                    && version
+                        .reduced_projection
+                        .zip(resource.reduced_projection)
+                        .is_none_or(|(a, b)| a == b)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let index = match compatible.as_slice() {
+            [index] => *index,
+            [] => {
+                if let Some(previous) = entries.iter().find(|version| {
+                    version.element_ty == resource.element_ty
+                        && version.element_count == resource.element_count
+                        && version.shape == resource.shape
+                        && version.reduced_projection.is_some()
+                        && resource.reduced_projection.is_some()
+                        && version.reduced_projection != resource.reduced_projection
+                }) {
+                    return Err(DeviceProgramBuildError::ReducedProjection {
+                        buffer: resource.buffer_id,
+                        first: format!("{:?}", previous.reduced_projection),
+                        second: format!("{:?}", resource.reduced_projection),
+                    });
+                }
+                entries.push(BufferVersion {
+                    version: u32::try_from(entries.len() + 1).unwrap_or(u32::MAX),
+                    element_ty: resource.element_ty,
+                    element_count: resource.element_count,
+                    shape: resource.shape.clone(),
+                    reduced_projection: resource.reduced_projection,
+                });
+                entries.len() - 1
+            }
+            _ => {
+                return Err(DeviceProgramBuildError::BufferShape {
+                    buffer: resource.buffer_id,
+                    first: format!("{:?}", entries[compatible[0]].shape),
+                    second: "ambiguous missing shape or projection".to_owned(),
+                });
+            }
+        };
+        let version = &mut entries[index];
+        if version.shape.is_none() {
+            version.shape.clone_from(&resource.shape);
+        }
+        if version.reduced_projection.is_none() {
+            version.reduced_projection = resource.reduced_projection;
+        }
+        assigned[i] = version.version;
+    }
+    for (resource, version) in resources.into_iter().zip(assigned) {
+        resource.version = version;
+    }
+    Ok(versions)
+}
+
+#[cfg(test)]
 pub(super) fn reconcile_resource_shapes<'a>(
     shapes: impl IntoIterator<Item = (BufferId, Option<&'a [u64]>)>,
 ) -> Result<BTreeMap<BufferId, Vec<u64>>, DeviceProgramBuildError> {
@@ -4010,8 +4070,7 @@ fn unified_lifetime(
 }
 
 /// Find the last write/read-write launch in execution order for final observation.
-/// `None` means no launch writes this buffer. Content version is shared by all constructor
-/// resources, so execution order, not the numeric version, distinguishes the observed write.
+/// `None` means no launch writes this buffer. Execution order determines the observed write.
 fn producing_launch(program: &DeviceProgram, buffer: BufferId) -> Option<LaunchId> {
     let mut produced: Option<LaunchId> = None;
     for launch in &program.launches {
@@ -4032,7 +4091,7 @@ fn producing_launch(program: &DeviceProgram, buffer: BufferId) -> Option<LaunchI
 }
 
 /// Declare observation-eligible written buffers in buffer-registration order.
-/// Each row names the last writing launch in execution order and carries content version 1;
+/// Each row names the last writing launch and its content version;
 /// this is distinct from the semantic generation counter. Buffers with no writer are omitted.
 /// Cadence follows training selection and aggregate state, never a buffer shape or name:
 ///
@@ -4040,13 +4099,10 @@ fn producing_launch(program: &DeviceProgram, buffer: BufferId) -> Option<LaunchI
 ///   linked gradients, and unconsumed pure outputs are `EndOfRun`;
 /// - without training facts, only `ObservationPoint`-lifetime finals are `PerStep` results.
 ///
-/// Projection and shape maps supply reconciled facts; absent entries mean no asserted projection
-/// or literal shape, respectively. The caller later validates cadence against allocation lifetime.
+/// The caller later validates cadence against allocation lifetime.
 fn declared_result_rows(
     program: &DeviceProgram,
     buffers: &[ProgramBuffer],
-    projection_by_buffer: &BTreeMap<BufferId, radix_mir::abi::ReducedProjection>,
-    shape_by_buffer: &BTreeMap<BufferId, Vec<u64>>,
     training_program: bool,
     per_step_observation: Option<BufferId>,
     train_step_gradients: &BTreeSet<BufferId>,
@@ -4083,13 +4139,20 @@ fn declared_result_rows(
                 storage: MirTensorStorageLayout::DeviceHandle,
                 lifetime,
             },
-            version: BufferVersion {
-                version: 1,
-                element_ty: buffer.element_ty,
-                element_count: buffer.element_count,
-                reduced_projection: projection_by_buffer.get(&buffer.id).copied(),
-                shape: shape_by_buffer.get(&buffer.id).cloned(),
-            },
+            version: program
+                .launches
+                .iter()
+                .find(|launch| launch.id == produced_by)
+                .and_then(|launch| program.launch_resources(launch))
+                .and_then(|resources| {
+                    resources.iter().find(|resource| {
+                        resource.buffer.id == buffer.id
+                            && resource.access != MirKernelResourceAccess::Read
+                    })
+                })
+                .expect("producing launch writes the result")
+                .version
+                .clone(),
             role: buffer.role,
             produced_by,
             cadence,
@@ -4466,3 +4529,7 @@ fn tensor_param_rank(ty: MirType, validation: &MirValidationContext<'_>) -> Opti
 #[cfg(test)]
 #[path = "constructor_subchain_leaf_test.rs"]
 mod subchain_leaf_test;
+
+#[cfg(test)]
+#[path = "constructor_version_shape_test.rs"]
+mod version_shape_test;
