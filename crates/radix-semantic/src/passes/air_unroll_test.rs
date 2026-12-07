@@ -886,7 +886,7 @@ fn nan_unsafe_div_under_conversion_declines_with_reason() {
 @ radix lane "air"
 @ radix backward "div_conversio_backward"
 functio unsafe_div_conversio(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 {
-    varia tensor<f32, [4]> acc ← x.divisa(mask) ↦ tensor<f32, [4]> ⊥ x
+    varia tensor<f32, [4]> acc ← x.divisa(mask) ↠ f32
     itera ab 0‥4 sit i {
         acc ← acc + x
     }

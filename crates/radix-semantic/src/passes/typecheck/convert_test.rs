@@ -386,12 +386,12 @@ fn tensor_conversion_matrix_cases() -> &'static [TensorMatrixCase] {
         },
         TensorMatrixCase {
             name: "tensor_numerus_to_fractus",
-            source: "incipit {\n  sit tensor<numerus, []> a ← vacua\n  sit _ b ← a ↦ tensor<fractus, []>\n}",
+            source: "incipit {\n  sit tensor<numerus, []> a ← vacua\n  sit _ b ← a ↠ fractus\n}",
             expect: MatrixExpect::Accepts,
         },
         TensorMatrixCase {
             name: "tensor_fractus_to_numerus",
-            source: "incipit {\n  sit tensor<fractus, []> b ← vacua\n  sit _ a ← b ↦ tensor<numerus, []>\n}",
+            source: "incipit {\n  sit tensor<fractus, []> b ← vacua\n  sit _ a ← b ↠ numerus via trunc\n}",
             expect: MatrixExpect::Accepts,
         },
         // Element-width lattice pairs: see `tensor_element_width_lattice_matrix_typecheck` (100 cells).
@@ -1014,6 +1014,7 @@ fn conversion_assign_composes_declared_channel_through_conversion_seam() {
     h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(number));
 
+    let sample = h.interner.intern("42");
     let mut checker = h.checker();
     checker.callables.functions.insert(row_fn, row_sig);
     checker.body.error_sink = Some(super::ErrorSink::Function(number));
@@ -1026,7 +1027,10 @@ fn conversion_assign_composes_declared_channel_through_conversion_seam() {
         ty: None,
         span: crate::test_support::test_span(),
     };
-    let mut source = text_literal_expr(2);
+    let mut source = HirExpression {
+        kind: HirExpressionKind::Literal(HirLiteral::String(sample)),
+        ..text_literal_expr(2)
+    };
     let result = checker.check_conversion_assign(
         HirId(0),
         &mut target,
@@ -1056,6 +1060,7 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
     h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
 
+    let sample = h.interner.intern("42");
     let mut checker = h.checker();
     checker.callables.functions.insert(row_fn, row_sig);
     checker.body.error_sink = Some(super::ErrorSink::Function(number));
@@ -1068,7 +1073,10 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
         ty: None,
         span: crate::test_support::test_span(),
     };
-    let mut source = text_literal_expr(2);
+    let mut source = HirExpression {
+        kind: HirExpressionKind::Literal(HirLiteral::String(sample)),
+        ..text_literal_expr(2)
+    };
     checker.check_conversion_assign(
         HirId(0),
         &mut target,

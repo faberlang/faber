@@ -271,7 +271,7 @@ fn tensor_narrowing_inside_trap_accumulates_a_textus_channel() {
     let result = analyze_source_la(concat!(
         "incipit {\n",
         "    sit tensor<i16, [2]> wide ← [1, 2] ↦ tensor<i16, [2]>\n",
-        "    sit _ r ← capta { wide ↦ tensor<i8, [2]> }\n",
+        "    sit _ r ← capta { wide ↠ i8 }\n",
         "    nota r\n",
         "}\n",
     ));
@@ -308,7 +308,7 @@ fn tensor_widening_inside_trap_keeps_the_channel_empty() {
     let result = analyze_source_la(concat!(
         "incipit {\n",
         "    sit tensor<i8, [2]> narrow ← [1, 2] ↦ tensor<i8, [2]>\n",
-        "    sit _ r ← capta { narrow ↦ tensor<i16, [2]> }\n",
+        "    sit _ r ← capta { narrow ↠ i16 }\n",
         "    nota r\n",
         "}\n",
     ));
@@ -342,7 +342,7 @@ fn unhandled_tensor_narrowing_outside_main_needs_a_handler() {
     assert_rejects_with_id_la(
         concat!(
             "functio g(tensor<i16, [2]> wide) → vacuum {\n",
-            "    sit tensor<i8, [2]> narrow ← wide ↦ tensor<i8, [2]>\n",
+            "    sit tensor<i8, [2]> narrow ← wide ↠ i8\n",
             "    nota narrow\n",
             "}\n",
         ),
@@ -354,7 +354,7 @@ fn unhandled_tensor_narrowing_outside_main_needs_a_handler() {
 fn tensor_narrowing_is_accepted_under_a_declared_text_channel() {
     assert_accepts_la(concat!(
         "functio g(tensor<i16, [2]> wide) → tensor<i8, [2]> ⇥ textus {\n",
-        "    redde wide ↦ tensor<i8, [2]>\n",
+        "    redde wide ↠ i8\n",
         "}\n",
     ));
 }

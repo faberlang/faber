@@ -210,3 +210,6 @@ fn tanh_and_tensor_neg_backward_companion_lowers() {
         "tanh/neg backward companion must be installed; got functions: {names:?}"
     );
 }
+
+#[path = "shaped_conversion_test.rs"]
+mod shaped_conversion_tests;

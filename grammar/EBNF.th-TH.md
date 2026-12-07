@@ -3251,12 +3251,14 @@ sit lista<numerus> xs ← vacua
 
 Only the `∷` glyph is accepted as the postfix static type-ascription operator. The Latin forms `qua`, `innatum`, and `novum` were aliases and have been removed (see verte-alias-clean-break).
 
-**Shaped conversion (ruled, not yet executable):** `value ↠ ElemType` names a
+**Shaped conversion:** `value ↠ ElemType` names a
 scalar element type and preserves the container family and shape; `place ↞ value`
 and typed `กำหนด`/`แปร` initializers use the declared destination shape. Both
 mirror the scalar arrows' `ผ่านทาง` and `⊥` tails; assignment is right-associative
 and requires a concrete place. Only fixed-rank numeric tensors, vectors and
-matrices qualify for future execution. Both forms parse but emit `E1419`.
+matrices qualify. Each element uses the scalar conversion policy and any
+scalar default. Same-family conversions on `↦` and `↤` are rejected;
+cross-family, codec and capacity conversions still use the scalar arrows.
 
 **Runtime conversion (`↦` / conversio):**
 

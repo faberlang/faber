@@ -2881,6 +2881,11 @@ impl<'a> Lowering<'a> {
             this.settle(arg, hint)
         };
         let out = match call.intrinsic {
+            MirIntrinsic::Convert(ref conversion)
+                if conversion.flavor == MirConversionFlavor::Shaped =>
+            {
+                self.shaped_cast(conversion, single(args)?)?
+            }
             MirIntrinsic::Convert(ref conversion) => self.converted(conversion, args, hint)?,
             MirIntrinsic::Collection(op) => match op {
                 MirCollectionOp::TensorAdd => self.lifted(MirBinOp::Add, args, hint)?,
@@ -3170,6 +3175,59 @@ impl<'a> Lowering<'a> {
             }
         };
         Ok(Item::One(self.bind_v(out)))
+    }
+
+    /// The source slot already holds this lane's logical cell. Bind the converted
+    /// value in the same lane program; only the result-store path owns buffers.
+    fn shaped_cast(
+        &mut self,
+        conversion: &MirConversion,
+        operand: &MirOperand,
+    ) -> Result<V, LowerError> {
+        use radix_types::shaped_conversion::{ShapedFamily, lane_float, parts, same_shape};
+        let types = self.kernel.context.types.as_table();
+        let source = parts(types, conversion.source_ty.semantic_id());
+        let target = parts(types, conversion.target_ty.semantic_id());
+        let (
+            Some((ShapedFamily::Tensor, from, source_shape)),
+            Some((ShapedFamily::Tensor, to, target_shape)),
+        ) = (source, target)
+        else {
+            return Err(not_yet("a shaped cast outside a tensor lane program"));
+        };
+        if !same_shape(types, source_shape, target_shape) {
+            return Err(internal("a shaped cast that changes tensor axes"));
+        }
+        if !conversion.params.is_empty()
+            || conversion.recovery.is_some()
+            || !lane_float(types, from)
+            || !lane_float(types, to)
+        {
+            return Err(not_yet(
+                "a policy-bearing or non-float shaped cast in a tensor lane",
+            ));
+        }
+        let from = MirType::semantic(from);
+        let to = MirType::semantic(to);
+        let source_carrier = carrier(types, from)?;
+        let target_carrier = carrier(types, to)?;
+        self.check_carrier(target_carrier)?;
+        let value = self.arg(operand)?;
+        let value = self.settle(value, Some(source_carrier))?;
+        let mut expr = if source_carrier == target_carrier {
+            value.expr
+        } else {
+            convert(value.expr, target_carrier.scalar())
+        };
+        if let Some(format) = super::types::half_float_format(types, to)
+            && super::types::half_float_format(types, from) != Some(format)
+        {
+            expr = expr::float_from_bits(expr::float_to_bits(expr, format), format);
+        }
+        Ok(V {
+            expr,
+            carrier: target_carrier,
+        })
     }
 
     /// One lane's value read as the conversion's target type. The guards are

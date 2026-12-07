@@ -2,12 +2,12 @@
 embed = true
 term = "↦"
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "array_literal", "conversio_expr", "expression", "literal"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "array_literal", "conversio_expr", "cast_expr", "via_clause", "expression", "literal"]
 category = "conversion"
 canonical = false
-summary = "Tensor bridges and element-width conversio."
-syntax = "<tensor> ↦ <tensor-type> | <lista> ↦ tensor | tensor ↦ lista"
-related = ["↦", "tensor", "lista"]
+summary = "Tensor bridges and element-width conversion."
+syntax = "<tensor> ↠ <element-type> | <lista> ↦ tensor | tensor ↦ lista"
+related = ["↦", "↠", "tensor", "lista"]
 locale = "en"
 
 +++ faber
@@ -17,7 +17,7 @@ locale = "en"
 #
 # What this teaches:
 #   • Collection↔tensor — `lista ↦ tensor` with literal target shape or 1-d fallback; `tensor ↦ lista` flattens.
-#   • Element-width lattice — tensor element types widen/narrow following the scalar signed int (i8→i16→i32→i64), unsigned int, and float (f32→f64) lattices.
+#   • Element-width lattice — `tensor ↠ ElemType` widens/narrows every element following the scalar signed int (i8→i16→i32→i64), unsigned int, and float (f32→f64) lattices.
 #   • Conversion boundaries — scalar extraction, reshape, and broadcast construction reject at typecheck (use `accipe`, `forma`, `crea` instead).
 #
 # Common mistakes:
@@ -31,13 +31,14 @@ locale = "en"
 # WHY: `lista ↦ tensor` uses a literal target shape when the target witnesses
 # `Figura`; otherwise it falls back to default 1-d construction. `tensor ↦ lista`
 # flattens.
-# `tensor<numerus, [N]> ↦ tensor<fractus, [N]>` widens element-wise; the reverse
-# truncates toward zero (Rust `as`). Sized integer / float width-marker pairs mirror
-# the scalar lattice element-wise on each chain:
+# `tensor<numerus, [N]> ↠ fractus` widens element-wise; `tensor<fractus, [N]> ↠ numerus via
+# trunc` truncates toward zero. The scalar arrow `↦` refuses a same-shape
+# tensor pair and names `↠`. Sized integer / float width-marker
+# pairs mirror the scalar lattice element-wise on each chain:
 #   signed int: i8 → i16 → i32 → i64
 #   unsigned int: u8 → u16 → u32 → u64
 #   float: f32 → f64; signed int may widen to f64 (bare `fractus`)
-#   fractus → numerus is explicit narrow (any width)
+#   fractus → numerus is an explicit narrow (any width) that names its rounding rule
 # Exhaustive pair regression lives in radix lattice matrix tests (100 cells).
 # Scalar extraction, reshape, and broadcast construction reject at typecheck —
 # use `accipe`, `forma`, and `crea` instead.
@@ -48,26 +49,26 @@ main {
     let tensor<int, [4]> grid ← xs ↦ tensor<int, [4]>
     let list<int> flat ← grid ↦ list<int>
     print flat.length()
-    let tensor<float, [4]> floats ← grid ↦ tensor<float, [4]>
-    let tensor<int, [4]> ints ← floats ↦ tensor<int, [4]>
+    let tensor<float, [4]> floats ← grid ↠ float
+    let tensor<int, [4]> ints ← floats ↠ int via trunc
     print ints.length()
     let tensor<i32, []> narrow ← empty
-    let tensor<i64, []> wide ← narrow ↦ tensor<i64, []>
-    let tensor<i32, []> narrowed ← wide ↦ tensor<i32, []>
+    let tensor<i64, []> wide ← narrow ↠ i64
+    let tensor<i32, []> narrowed ← wide ↠ i32
     print narrowed.length()
     let tensor<u8, []> bytes ← empty
-    let tensor<u16, []> words ← bytes ↦ tensor<u16, []>
-    let tensor<u8, []> shrunk ← words ↦ tensor<u8, []>
+    let tensor<u16, []> words ← bytes ↠ u16
+    let tensor<u8, []> shrunk ← words ↠ u8
     print shrunk.length()
     let tensor<f32, []> half ← empty
-    let tensor<float, []> full ← half ↦ tensor<float, []>
-    let tensor<f32, []> single ← full ↦ tensor<f32, []>
+    let tensor<float, []> full ← half ↠ float
+    let tensor<f32, []> single ← full ↠ f32
     print single.length()
     let tensor<float, []> fromFloat ← empty
-    let tensor<i32, []> fromFractus ← fromFloat ↦ tensor<i32, []>
+    let tensor<i32, []> fromFractus ← fromFloat ↠ i32 via trunc
     print fromFractus.length()
     let tensor<i32, []> signed ← empty
-    let tensor<float, []> promoted ← signed ↦ tensor<float, []>
+    let tensor<float, []> promoted ← signed ↠ float
     print promoted.length()
 }
 

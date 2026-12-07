@@ -57,12 +57,8 @@ impl TypeChecker<'_> {
         None
     }
 
-    /// Reject tensor/scalar crossings and incompatible tensor/tensor pairs.
-    ///
-    /// Tensor pairs need locally unifiable shapes and the numeric-width
-    /// helper's element-conversion permission. `None` means no refusal here,
-    /// including for unrelated pairs; it does not settle recovery or channels.
-    /// `Some(error_type)` reports the first applicable shape/element refusal.
+    /// Reject tensor/scalar crossings. The authored same-family firewall is
+    /// checked before dispatch, independently of any selected scalar policy.
     pub(super) fn check_tensor_conversion(
         &mut self,
         source_ty: TypeId,
@@ -70,18 +66,6 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         let source_resolved = self.resolve_inferred_type(source_ty);
-        let tensor_pair = match (
-            self.types.get(source_resolved),
-            self.types.get(target_resolved),
-        ) {
-            (Type::Tensor(from_elem, from_shape), Type::Tensor(to_elem, to_shape)) => {
-                Some((*from_elem, *from_shape, *to_elem, *to_shape))
-            }
-            _ => None,
-        };
-        let shapes_unify = tensor_pair.is_none_or(|(_, from_shape, _, to_shape)| {
-            self.index_shapes_unify(from_shape, to_shape)
-        });
         let issue = match (
             self.types.get(source_resolved),
             self.types.get(target_resolved),
@@ -91,16 +75,6 @@ impl TypeChecker<'_> {
             }
             (source, Type::Tensor(_, _)) if Self::is_tensor_scalar_extract_target(source) => {
                 Some(radix_diagnostics::DiagnosticId::ScalarToTensorUnsupported)
-            }
-            (Type::Tensor(_, _), Type::Tensor(_, _)) if !shapes_unify => {
-                Some(radix_diagnostics::DiagnosticId::TensorShapeMismatch)
-            }
-            (Type::Tensor(from_elem, _), Type::Tensor(to_elem, _))
-                if !crate::numeric_width::tensor_element_conversio_allowed(
-                    self.types, *from_elem, *to_elem,
-                ) =>
-            {
-                Some(radix_diagnostics::DiagnosticId::TensorElementMismatch)
             }
             _ => None,
         };
@@ -245,7 +219,11 @@ impl TypeChecker<'_> {
     /// Whether two shape index expressions unify (equal literals match,
     /// holes bind). The substitutions are local and discarded: this is a
     /// query, not a constraint recorded for later.
-    fn index_shapes_unify(&mut self, from_shape: crate::IndexId, to_shape: crate::IndexId) -> bool {
+    pub(super) fn index_shapes_unify(
+        &mut self,
+        from_shape: crate::IndexId,
+        to_shape: crate::IndexId,
+    ) -> bool {
         let mut subs = handroll::FxHashMap::default();
         let mut index_unifier = crate::IndexUnifier::new(self.types, &mut subs);
         index_unifier.unify(from_shape, to_shape).is_ok()

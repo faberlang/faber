@@ -1018,7 +1018,13 @@ impl TypeChecker<'_> {
         element: TypeId,
         span: radix_lexer::Span,
     ) -> Option<(TypeId, TypeId, TypeId)> {
-        let source = self.value_carrier_type(self.resolve_inferred_type(source));
+        // A writable place (a `varia` parameter, a field) types as a reference with an
+        // access marker; the cast reads and writes the value it carries.
+        let source = self.value_carrier_type(
+            self.types
+                .peel_access_marker(self.resolve_inferred_type(source))
+                .1,
+        );
         if source == self.error_type {
             return None;
         }
@@ -1050,7 +1056,11 @@ impl TypeChecker<'_> {
             return None;
         }
         let target_element = if let Some(destination) = destination {
-            let destination = self.value_carrier_type(self.resolve_inferred_type(destination));
+            let destination = self.value_carrier_type(
+                self.types
+                    .peel_access_marker(self.resolve_inferred_type(destination))
+                    .1,
+            );
             if destination == self.error_type {
                 return None;
             }
@@ -1277,6 +1287,9 @@ impl TypeChecker<'_> {
         // requirement: explicit conversion may still round.
         if !self.check_float_conversion_constant(source, target_resolved, span) {
             return self.error_type;
+        }
+        if let Some(refusal) = self.check_shaped_scalar_firewall(source_ty, target_resolved, span) {
+            return refusal;
         }
         if self.conversion_has_symbolic_policy(params) {
             return self.check_symbolic_policy_conversion(
@@ -1521,9 +1534,6 @@ impl TypeChecker<'_> {
         // substituted builtin carrier, while a successful conversion keeps
         // returning the written target identity.
         let target_carrier = self.value_carrier_type(target_resolved);
-        if let Some(result_ty) = self.check_matrix_element_row(source_ty, target_resolved, span) {
-            return result_ty;
-        }
         if let Some(result_ty) = self.check_nominal_family_rows(
             source,
             source_ty,
@@ -1784,6 +1794,44 @@ impl TypeChecker<'_> {
             self.check_conversion_failure_channel(source_ty, target_resolved, span);
         }
         Some(target_resolved)
+    }
+
+    /// Scalar arrows never reinterpret a same-family shaped value. Preserve
+    /// the family's shape diagnostics before suggesting a shape-preserving cast.
+    fn check_shaped_scalar_firewall(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        use radix_diagnostics::DiagnosticId;
+        use radix_types::shaped_conversion::{ShapedFamily, parts};
+        let source = self.value_carrier_type(self.resolve_inferred_type(source));
+        let target = self.value_carrier_type(self.resolve_inferred_type(target));
+        let (family, _, from) = parts(self.types, source)?;
+        let (to_family, _, to) = parts(self.types, target)?;
+        if family != to_family {
+            return None;
+        }
+        match family {
+            ShapedFamily::Matrix => {
+                return self.check_matrix_element_row(
+                    self.types.peel_access_marker(source).1,
+                    self.types.peel_access_marker(target).1,
+                    span,
+                );
+            }
+            ShapedFamily::Tensor if !self.index_shapes_unify(from, to) => {
+                self.invalid_conversion(DiagnosticId::TensorShapeMismatch, span);
+            }
+            ShapedFamily::Vector
+                if super::lockstep_shape::prove_equal_shapes(self, from, to).is_err() =>
+            {
+                self.invalid_conversion(DiagnosticId::RegisterBridgeWidthMismatch, span);
+            }
+            _ => self.invalid_conversion(DiagnosticId::MatrixConversionRequiresShapedArrow, span),
+        }
+        Some(self.error_type)
     }
 
     /// Matrix element conversions have no scalar-arrow execution route.

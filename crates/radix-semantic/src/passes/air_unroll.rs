@@ -2815,7 +2815,12 @@ impl MaskCollector<'_> {
             HirExpressionKind::Ascribe { source, .. } => self.scan_expr(source),
             HirExpressionKind::Conversion {
                 source, recovery, ..
-            } => {
+            }
+            | HirExpressionKind::ShapedConversion(radix_hir::HirShapedConversion {
+                source,
+                recovery,
+                ..
+            }) => {
                 self.scan_expr(source);
                 if let Some(recovery) = recovery {
                     self.scan_expr(recovery);

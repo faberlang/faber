@@ -6,7 +6,7 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "inline_default", "expression", "literal"]
 category = "conversion"
 canonical = true
-summary = "Converts a value; `↠` is planned element conversion preserving container shape and is not yet implemented."
+summary = "Converts a value; `↠` converts every element of a tensor, vector or matrix while preserving its shape."
 syntax = "<expression> ↦ <type> [⊥ <recovery>] | <expression> ↠ <element-type> [via <policy>] [⊥ <recovery>]"
 aliases = ["convert", "conversio", "cast", "try_parse"]
 related = ["∷", "⊥"]
@@ -18,7 +18,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Shaped conversion — `value ↠ ElemType` converts elements while preserving container family and shape, with optional `via` and `⊥` tails. Fixed-rank numeric tensors, vectors and matrices are planned; parsing and execution are not implemented.
+#   • Shaped conversion — `value ↠ ElemType` converts elements while preserving container family and shape, with optional `via` and `⊥` tails. Fixed-rank numeric tensors, vectors and matrices convert element by element through the same per-element conversion as `↦`.
 #   • Core conversion — the `↦` operator converts between types with explicit parsing (textus→numerus) and coercion (numerus→textus).
 #   • Default with `⊥` — the `⊥` operator supplies a default value when conversion fails at runtime (`⇥` only names error types).
 #   • Safe parsing (`try_parse`) — parse strings to numbers with `s ↦ int ⊥ default` or `do { let int n ↤ s } catch err { ... }`; for optional JSON parsing use `json.try_parse(wire)` from `norma:json` (`faber doc norma:json`).

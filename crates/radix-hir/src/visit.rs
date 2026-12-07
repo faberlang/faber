@@ -397,6 +397,45 @@ pub fn walk_local<V: HirVisitor>(visitor: &mut V, local: &HirLocal) {
 /// Paths, literals, recovery `Error` nodes, and other childless forms produce
 /// no child callbacks. Type arguments, resolved IDs, symbols, and inferred-array
 /// placeholders are metadata, not subtrees. Visiting `Error` does not reject it.
+/// Whether `expr` contains an explicit call or method-call form anywhere in its
+/// subtree, including arguments and closure bodies.
+///
+/// This is a syntactic scan, not an effect analysis: it does not resolve callees
+/// and ignores calls hidden behind named bindings or operators.
+pub fn expr_contains_call(expr: &HirExpression) -> bool {
+    struct CallScan {
+        found: bool,
+    }
+    impl HirVisitor for CallScan {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(
+                &expr.kind,
+                HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..)
+            ) {
+                self.found = true;
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut scan = CallScan { found: false };
+    scan.visit_expr(expr);
+    scan.found
+}
+
+/// Whether `expr` is a value read that cannot fail or run an effect: a literal, a
+/// named place, or a field of one.
+///
+/// A shaped cast's `⊥` default is evaluated once, before any element converts, so only
+/// such a read preserves the lazy rule that a default runs only when an element fails.
+/// This is a syntactic scan: an index, a conversion, an operator or a call is never a read.
+pub fn expr_is_eager_safe_read(expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Literal(_) | HirExpressionKind::Path(_) => true,
+        HirExpressionKind::Field(base, _) => expr_is_eager_safe_read(base),
+        _ => false,
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
     // Keep this exhaustive: a new HIR variant needs an explicit traversal decision.

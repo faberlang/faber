@@ -20,6 +20,7 @@ fn lower_with_handler_result(
     let number = types.primitive(Primitive::Int);
     let source = MirOperand::Temp(builder.push_temp(MirType::semantic(text), span));
     let result = builder.lower_handled_conversio(HandledConversio {
+        flavor: MirConversionFlavor::Runtime,
         source,
         shape: None,
         source_ty: MirType::semantic(text),

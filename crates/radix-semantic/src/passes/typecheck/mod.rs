@@ -509,9 +509,6 @@ pub(crate) struct TypeChecker<'a> {
     /// A nonempty list makes the wrapper return `Err`; admission still depends on severity.
     pub errors: Vec<SemanticError>,
 
-    /// Authored shaped operators visited by typecheck.
-    shaped_checked: Vec<Span>,
-
     /// Immutable per-run target, availability, locale, and source-text configuration.
     pub(crate) config: CheckerConfig<'a>,
 
@@ -696,7 +693,6 @@ pub(crate) fn typecheck_with_interner(
         &mut tensor_edge_policies,
         &mut dead_call_defaults,
         &mut callable_coercions,
-        &mut Vec::new(),
         &mut FxHashSet::default(),
     )
 }
@@ -747,7 +743,6 @@ pub(crate) fn typecheck_with_config(
     tensor_edge_policies: &mut crate::TensorEdgePolicyTable,
     dead_call_defaults: &mut Vec<Span>,
     callable_coercions: &mut Vec<crate::passes::callable_discipline::CallableCoercionObligation>,
-    shaped_checked: &mut Vec<Span>,
     implicit_throw_sites: &mut FxHashSet<HirId>,
 ) -> Result<(), Vec<SemanticError>> {
     let mut checker = TypeChecker::new(resolver, types, interner, config.target);
@@ -855,7 +850,6 @@ pub(crate) fn typecheck_with_config(
     }
     // Preserve partial facts alongside partial HIR for diagnostics; the result below, not the
     // mere presence of output tables, determines whether this run was diagnostic-free.
-    *shaped_checked = checker.shaped_checked;
     *shape_obligations = checker.shape_obligations;
     *tensor_edge_policies = checker.tensor_policy.tensor_edge_policies;
     *implicit_throw_sites = checker.failable_calls.throw_sites;
@@ -906,7 +900,6 @@ impl<'a> TypeChecker<'a> {
             interner,
             types,
             errors: Vec::new(),
-            shaped_checked: Vec::new(),
             config: CheckerConfig::for_target(target),
             body: BodyFrame::root_host(),
             fn_scope: FunctionScopeFrame::default(),

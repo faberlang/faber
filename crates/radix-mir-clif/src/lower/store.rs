@@ -81,6 +81,9 @@ impl FunctionLower<'_, '_> {
             }
             _ => return Err(Decline::new("conversion arity")),
         };
+        if conversion.flavor == radix_mir::MirConversionFlavor::Shaped {
+            return self.shaped_convert(destination, conversion, argument);
+        }
         if self
             .operand_rep(argument)
             .is_ok_and(|rep| rep == Rep::ByteRef)

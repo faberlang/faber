@@ -625,7 +625,9 @@ impl<'a> ClifCapability<'a> {
                     let source_type = peel_aliases(source);
                     let target_type = peel_aliases(target);
                     let tensor_conversion =
-                        crate::lower::tensor_bytes_conversion(types, source, target).is_some()
+                        crate::lower::shaped_conversion::supported(types, conversion)
+                            || crate::lower::tensor_bytes_conversion(types, source, target)
+                                .is_some()
                             || crate::lower::bytes_tensor_conversion(types, source, target)
                                 .is_some()
                             || crate::lower::bytes_view_tensor_conversion(types, source, target)
@@ -1271,6 +1273,11 @@ impl<'a> ClifCapability<'a> {
 
     /// Share the scalar and open-data allowlists without accepting arbitrary runtime intrinsics.
     fn supported_conversion(&self, intrinsic: &MirIntrinsic) -> bool {
+        if let MirIntrinsic::Convert(conversion) = intrinsic
+            && conversion.flavor == radix_mir::MirConversionFlavor::Shaped
+        {
+            return crate::lower::shaped_conversion::supported(self.types, conversion);
+        }
         let scalar = self.supported_scalar_conversion(intrinsic);
         let open = self.supported_open_conversion(intrinsic);
         scalar || open

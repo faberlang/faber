@@ -2630,7 +2630,7 @@ pub struct MirStructFieldDefaults {
 }
 
 /// Conversion implementation category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MirConversionFlavor {
     /// Statically selected cast between the declared source and target types.
     Cast,
@@ -2639,6 +2639,9 @@ pub enum MirConversionFlavor {
     /// An implicit narrowing store whose value range was proven to fit at
     /// compile time; never traps, carries no store site.
     Proven,
+    /// Shape-preserving element conversion. The types carry the original family
+    /// and extents; the policy and recovery describe a scalar conversion per cell.
+    Shaped,
 }
 
 /// Provider classification for host dispatch routing.

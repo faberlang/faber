@@ -745,7 +745,7 @@ fn map_to_list_values_conversion_emits_values_cloned() {
 #[test]
 fn tensor_integer_to_float_conversion_emits_convert_elements() {
     let session = test_session_la(Target::HirRust);
-    let source = "incipit {\n  sit tensor<numerus, []> a ← vacua\n  sit _ b ← a ↦ tensor<fractus, []>\n}";
+    let source = "incipit {\n  sit tensor<numerus, []> a ← vacua\n  sit _ b ← a ↠ fractus\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
     let code = super::rust_output(result).code;
@@ -759,12 +759,12 @@ fn tensor_integer_to_float_conversion_emits_convert_elements() {
 #[test]
 fn tensor_float_to_integer_conversion_emits_convert_elements() {
     let session = test_session_la(Target::HirRust);
-    let source = "incipit {\n  sit tensor<fractus, []> b ← vacua\n  sit _ a ← b ↦ tensor<numerus, []>\n}";
+    let source = "incipit {\n  sit tensor<fractus, []> b ← vacua\n  sit _ a ← b ↠ numerus via trunc\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
     let code = super::rust_output(result).code;
     assert!(
-        code.contains(".convert_elements(|v: f64| v as i64)"),
+        code.contains(".try_convert_elements(|v: f64|") && code.contains("i64::try_from(n as i128)"),
         "expected element-wise tensor narrow, got:\n{code}"
     );
 }
@@ -773,7 +773,7 @@ fn tensor_float_to_integer_conversion_emits_convert_elements() {
 #[test]
 fn tensor_integer_i32_to_i64_conversion_emits_convert_elements() {
     let session = test_session_la(Target::HirRust);
-    let source = "incipit {\n  sit tensor<i32, []> a ← vacua\n  sit _ b ← a ↦ tensor<i64, []>\n}";
+    let source = "incipit {\n  sit tensor<i32, []> a ← vacua\n  sit _ b ← a ↠ i64\n}";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
     let code = super::rust_output(result).code;
@@ -797,7 +797,7 @@ fn tensor_element_width_lattice_codegen_matrix() {
                 continue;
             }
             let case = format!("{}_to_{}", from.label, to.label);
-            let source = crate::semantic::tensor_element_lattice::conversion_source(from, to);
+            let source = crate::semantic::tensor_element_lattice::shaped_conversion_source(from, to);
             let result = compile(&session, "test.fab", &source, ModuleCompileRequest::default());
             assert!(result.success(), "{case}: {:?}", result.diagnostics);
             let code = super::rust_output(result).code;
@@ -807,7 +807,9 @@ fn tensor_element_width_lattice_codegen_matrix() {
                 from.rust, to.rust
             );
             assert!(
-                code.contains(&widen) || code.contains(&store),
+                code.contains(&widen)
+                    || code.contains(&store)
+                    || (from.rust.starts_with('f') && code.contains(&format!("{}::try_from(n as i128)", to.rust))),
                 "{case}: expected {widen:?} or {store:?} in:\n{code}"
             );
         }

@@ -201,6 +201,12 @@ pub trait HirExpressionLoweringVisitor {
                 self.visit_sort_expr(*direction, *source_mode, source, binding.as_ref(), body.as_ref(), expr)
             }
             HirExpressionKind::ShapedCompare(compare) => self.visit_shaped_compare_expr(compare, expr),
+            // `src ↠ U via … ⊥ d` keeps its container family and shape; the fallback runs the
+            // same per-element `↦` the typed whole-shape conversion would, evaluating `src` once.
+            HirExpressionKind::ShapedConversion(conversion) => self.visit_shaped_conversion_expr(conversion, expr),
+            HirExpressionKind::ShapedConversionAssign(assignment) => {
+                self.visit_shaped_conversion_assign_expr(assignment, expr)
+            }
             HirExpressionKind::Handled { body, catch } => self.visit_handled_expr(body, catch, expr),
             HirExpressionKind::Trap(body) => self.visit_trap_expr(body, expr),
             HirExpressionKind::CallDefault { body, default, err_ty } => {
@@ -487,6 +493,20 @@ pub trait HirExpressionLoweringVisitor {
         source: &HirExpression,
         route: &radix_hir::HirConversionRoute,
         recovery: Option<&HirExpression>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand>;
+
+    /// Lower `src ↠ U …` through the whole-shape conversion fallback.
+    fn visit_shaped_conversion_expr(
+        &mut self,
+        conversion: &radix_hir::HirShapedConversion,
+        expr: &HirExpression,
+    ) -> Option<MirOperand>;
+
+    /// Lower `place ↞ src …` into the destination's element type.
+    fn visit_shaped_conversion_assign_expr(
+        &mut self,
+        assignment: &radix_hir::HirShapedConversionAssign,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
 
@@ -1090,6 +1110,30 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         self.lower_conversio_route(source, route, recovery, expr)
+    }
+
+    fn visit_shaped_conversion_expr(
+        &mut self,
+        conversion: &radix_hir::HirShapedConversion,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let target = self.expr_ty(expr)?.semantic_id();
+        self.lower_conversio(
+            &conversion.source,
+            target,
+            &conversion.params,
+            conversion.recovery.as_deref(),
+            None,
+            expr,
+        )
+    }
+
+    fn visit_shaped_conversion_assign_expr(
+        &mut self,
+        assignment: &radix_hir::HirShapedConversionAssign,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        self.lower_shaped_conversion_assign(assignment, expr)
     }
 
     fn visit_block_expr(&mut self, block: &HirBlock, expr: &HirExpression) -> Option<MirOperand> {

@@ -94,6 +94,9 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 Some(shape) => self.eval_runtime_convert_shaped(conversion, value, shape, span),
                 None => self.eval_runtime_convert(conversion, value, span),
             },
+            MirConversionFlavor::Shaped => {
+                self.eval_shaped_element_conversion(conversion, value, span)
+            }
             MirConversionFlavor::Proven => {
                 self.eval_proven_narrow(value, &conversion.target_ty, span)
             }

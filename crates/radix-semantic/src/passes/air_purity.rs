@@ -551,20 +551,28 @@ impl AirPurityChecker<'_> {
                 }
             }
             HirExpressionKind::ShapedConversion(conversion) => {
-                self.reject(
-                    conversion.operator_span,
-                    DiagnosticId::ShapedConversionExecutionUnsupported,
-                );
+                use radix_types::shaped_conversion::{ShapedFamily, lane_float, parts};
+                let supported = conversion.params.is_empty()
+                    && conversion.recovery.is_none()
+                    && conversion
+                        .source
+                        .ty
+                        .and_then(|ty| parts(self.types, ty))
+                        .is_some_and(|(family, from, _)| {
+                            family == ShapedFamily::Tensor
+                                && lane_float(self.types, from)
+                                && lane_float(self.types, conversion.target_element)
+                        });
+                if !supported {
+                    self.reject(conversion.operator_span, DiagnosticId::RuntimeConversion);
+                }
                 self.check_expr(&conversion.source);
                 if let Some(recovery) = &conversion.recovery {
                     self.check_expr(recovery);
                 }
             }
             HirExpressionKind::ShapedConversionAssign(assignment) => {
-                self.reject(
-                    assignment.operator_span,
-                    DiagnosticId::ShapedConversionExecutionUnsupported,
-                );
+                self.reject(assignment.operator_span, DiagnosticId::RuntimeConversion);
                 self.check_expr(&assignment.target);
                 self.check_expr(&assignment.source);
                 if let Some(recovery) = &assignment.recovery {

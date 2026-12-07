@@ -74,6 +74,7 @@ mod operand;
 mod option;
 mod place;
 mod runtime;
+pub(crate) mod shaped_conversion;
 mod slots;
 mod state;
 mod stepped;

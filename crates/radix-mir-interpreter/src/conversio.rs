@@ -129,6 +129,77 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         )
     }
 
+    /// A standalone cast materializes in logical order, including strided tensor views.
+    pub(crate) fn eval_shaped_element_conversion(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        use radix_types::shaped_conversion::{ShapedFamily, parts};
+        let source = conversion.source_ty.semantic_id();
+        let target = conversion.target_ty.semantic_id();
+        let (Some((family, from, _)), Some((target_family, to, _))) =
+            (parts(self.types, source), parts(self.types, target))
+        else {
+            return Err(RunnerError::internal(span, "unshaped element conversion"));
+        };
+        if family != target_family {
+            return Err(RunnerError::internal(
+                span,
+                "element conversion changes family",
+            ));
+        }
+        let mut convert = |items: Vec<Value>| -> Result<Vec<Value>, RunnerError> {
+            items
+                .into_iter()
+                .map(|item| {
+                    self.convert_to_target(
+                        item,
+                        from,
+                        to,
+                        &conversion.params,
+                        conversion.recovery.as_ref(),
+                        &[],
+                        span,
+                    )
+                })
+                .collect()
+        };
+        match (family, value) {
+            (ShapedFamily::Tensor, Value::Tensor(cell)) => self.convert_tensor_elements(
+                &cell,
+                source,
+                self.resolve_conversion_target(target),
+                &conversion.params,
+                conversion.recovery.as_ref(),
+                &[],
+                span,
+            ),
+            (ShapedFamily::Vector, Value::Vector(cell)) => {
+                let items = convert(cell.borrow().clone())?;
+                Ok(Value::Vector(Rc::new(RefCell::new(items))))
+            }
+            (ShapedFamily::Matrix, Value::Matrix(cell)) => {
+                let MatrixValue {
+                    rows,
+                    columns,
+                    data,
+                } = cell.borrow().clone();
+                let data = convert(data)?;
+                Ok(Value::Matrix(Rc::new(RefCell::new(MatrixValue {
+                    rows,
+                    columns,
+                    data,
+                }))))
+            }
+            _ => Err(RunnerError::internal(
+                span,
+                "shaped conversion source carrier mismatch",
+            )),
+        }
+    }
+
     /// Convert a byte source to a tensor using already evaluated runtime extents.
     ///
     /// `shape` is the second runtime operand decoded by `runtime.rs`, not a shape inferred from
@@ -461,6 +532,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         source_ty,
                         target_ty,
                         params,
+                        None,
                         struct_defaults,
                         span,
                     )
@@ -524,17 +596,15 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         };
         let src_elem = self.resolve_conversion_target(*src_elem);
         let dst_elem = self.resolve_conversion_target(*dst_elem);
-        if src_elem == dst_elem {
-            return false;
-        }
-        !params.is_empty()
-            || matches!(
-                self.types.get(src_elem),
-                Type::Primitive(Primitive::Float)
-                    | Type::SizedNumeric(Primitive::Float, _)
-                    | Type::PolicyFloat(_, _)
-                    | Type::RangedFloat { .. }
-            )
+        src_elem != dst_elem
+            && (!params.is_empty()
+                || matches!(
+                    self.types.get(src_elem),
+                    Type::Primitive(Primitive::Float)
+                        | Type::SizedNumeric(Primitive::Float, _)
+                        | Type::PolicyFloat(_, _)
+                        | Type::RangedFloat { .. }
+                ))
     }
 
     /// Elementwise convert a dense tensor to a new dense tensor with `target_ty`'s element type,
@@ -545,6 +615,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         source_ty: TypeId,
         target_ty: TypeId,
         params: &[Symbol],
+        recovery: Option<&MirOperand>,
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
@@ -586,7 +657,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 src_elem,
                 dst_elem,
                 params,
-                None,
+                recovery,
                 struct_defaults,
                 span,
             )?);

@@ -542,8 +542,6 @@ impl TypeChecker<'_> {
                 ty
             }
             HirExpressionKind::ShapedConversion(conversion) => {
-                let errors_before = self.errors.len();
-                self.shaped_checked.push(conversion.operator_span);
                 let source_ty = self.check_expr(&mut conversion.source);
                 let parts = self.validate_shaped_operands(
                     source_ty,
@@ -569,9 +567,13 @@ impl TypeChecker<'_> {
                     self.check_expr(recovery);
                 }
                 if parts.is_some()
-                    && !self.errors[errors_before..]
-                        .iter()
-                        .any(|error| error.is_error() && error.diagnostic_id != Some(radix_diagnostics::DiagnosticId::ShapedConversionExecutionUnsupported))
+                    && (Self::shaped_default_is_not_a_read(&conversion.recovery)
+                        || self.unsupported_shaped_device_cast(
+                            source_ty,
+                            conversion.target_element,
+                            &conversion.params,
+                            conversion.recovery.is_some(),
+                        ))
                 {
                     self.error_id(
                         SemanticErrorKind::TypeMismatch,
@@ -582,8 +584,6 @@ impl TypeChecker<'_> {
                 parts.map_or(self.error_type, |(_, _, result)| result)
             }
             HirExpressionKind::ShapedConversionAssign(assignment) => {
-                let errors_before = self.errors.len();
-                self.shaped_checked.push(assignment.operator_span);
                 self.invalidate_assignment_target(&assignment.target);
                 let target_ty = self.check_lvalue(&mut assignment.target);
                 let rejected_copy = self.reject_copy_into_value(&assignment.source);
@@ -624,9 +624,15 @@ impl TypeChecker<'_> {
                     self.check_expr(recovery);
                 }
                 if parts.is_some()
-                    && !self.errors[errors_before..]
-                        .iter()
-                        .any(|error| error.is_error() && error.diagnostic_id != Some(radix_diagnostics::DiagnosticId::ShapedConversionExecutionUnsupported))
+                    && (Self::shaped_default_is_not_a_read(&assignment.recovery)
+                        || parts.is_some_and(|(_, element, _)| {
+                            self.unsupported_shaped_device_cast(
+                                source_ty,
+                                element,
+                                &assignment.params,
+                                assignment.recovery.is_some(),
+                            )
+                        }))
                 {
                     self.error_id(
                         SemanticErrorKind::TypeMismatch,
@@ -1177,5 +1183,36 @@ impl TypeChecker<'_> {
         };
         expr.ty = Some(target_ty);
         Some(target_ty)
+    }
+
+    /// Whether a shaped cast's `⊥` default is not a read-only value (a literal or a
+    /// named place). Such a default is evaluated once, before any element converts, so
+    /// an index, an operator or a call inside it is refused: it could fail or run even
+    /// when every element converts.
+    fn shaped_default_is_not_a_read(recovery: &Option<Box<HirExpression>>) -> bool {
+        recovery
+            .as_deref()
+            .is_some_and(|default| !radix_hir::visit::expr_is_eager_safe_read(default))
+    }
+
+    fn unsupported_shaped_device_cast(
+        &self,
+        source: TypeId,
+        target: TypeId,
+        params: &[Symbol],
+        has_default: bool,
+    ) -> bool {
+        use radix_types::shaped_conversion::{ShapedFamily, lane_float, parts};
+        self.body.posture.is_device_function()
+            && !self.body.posture.is_air_function()
+            && !(self.body.posture.is_nucleum_entry()
+                && params.is_empty()
+                && !has_default
+                && lane_float(self.types, target)
+                && parts(self.types, self.resolve_inferred_type(source)).is_some_and(
+                    |(family, element, _)| {
+                        family == ShapedFamily::Tensor && lane_float(self.types, element)
+                    },
+                ))
     }
 }

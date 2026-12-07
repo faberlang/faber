@@ -6,7 +6,7 @@
 
 use super::super::{FunctionScope, Validator};
 use crate::list_tensor_conversion::validate_list_to_tensor_source;
-use crate::{MirConstant, MirConversion, MirOperand, MirRuntimeCall, MirType};
+use crate::{MirConstant, MirConversion, MirConversionFlavor, MirOperand, MirRuntimeCall, MirType};
 use radix_lexer::Span;
 use radix_types::{Primitive, Type};
 
@@ -66,13 +66,19 @@ impl Validator<'_, '_> {
         // MIR integer constants carry plain `number` / `number<u64>` types rather
         // than the destination's width. Recheck literal fit before treating this
         // loss of target typing as a recovery-value mismatch.
+        let landing = if conversion.flavor == MirConversionFlavor::Shaped {
+            self.validate_shaped_cast(conversion, call, span)
+                .unwrap_or(conversion.target_ty)
+        } else {
+            conversion.target_ty
+        };
         if let Some(recovery) = &conversion.recovery
             && let Some(recovery_ty) = self.validate_operand(scope, recovery, span)
         {
             self.require_assignable_or_fitting_constant(
                 recovery,
                 recovery_ty,
-                conversion.target_ty,
+                landing,
                 span,
                 "conversion recovery type mismatch",
             );
@@ -194,6 +200,59 @@ impl Validator<'_, '_> {
     /// recovery operand is present, not that recovery has executed. Such calls are exempt here:
     /// generic conversion may need to carry a fallback value that a direct collection call cannot.
     /// Ineligible pairs are left to the other conversion checks, not rejected by this helper.
+    fn validate_shaped_cast(
+        &mut self,
+        conversion: &MirConversion,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) -> Option<MirType> {
+        if call.args.len() != 1
+            || conversion.store.is_some()
+            || conversion.recovery_block.is_some()
+            || !conversion.struct_defaults.is_empty()
+        {
+            self.error(span, "invalid shaped conversion operands or metadata");
+        }
+        let (source, from, target, to) = match (
+            self.type_kind(conversion.source_ty),
+            self.type_kind(conversion.target_ty),
+        ) {
+            (Type::Tensor(src, from), Type::Tensor(dst, to))
+            | (Type::Vector(src, from), Type::Vector(dst, to))
+            | (Type::Matrix(src, from), Type::Matrix(dst, to)) => (*src, *from, *dst, *to),
+            _ => {
+                self.error(span, "shaped conversion changes aggregate family");
+                return None;
+            }
+        };
+        let types = self.context.types.as_table();
+        if !radix_types::shaped_conversion::same_shape(types, from, to) {
+            self.error(span, "shaped conversion changes shape");
+        }
+        if ![source, target].into_iter().all(|id| {
+            matches!(
+                types.get(types.peel_access_marker(id).1),
+                Type::Primitive(
+                    Primitive::Int
+                        | Primitive::Float
+                        | Primitive::Decimal
+                        | Primitive::Signed
+                        | Primitive::Unsigned
+                ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+                    | Type::ModularWord(_)
+                    | Type::SaturatingWord(_)
+                    | Type::PolicyFloat(..)
+                    | Type::RangedFloat { .. }
+                    | Type::RangedInt { .. }
+                    | Type::WitnessRangedInt { .. }
+                    | Type::Param(_)
+            )
+        }) {
+            self.error(span, "shaped conversion requires numeric elements");
+        }
+        Some(MirType::semantic(target))
+    }
+
     pub(crate) fn validate_runtime_conversion_route(
         &mut self,
         source_ty: MirType,

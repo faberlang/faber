@@ -2,28 +2,21 @@
 
 use crate::test_support::{analyze_source_la, lex_latin};
 use crate::{PassConfig, SemanticResult};
-use radix_diagnostics::{DiagnosticId, Span};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::{HirExpressionKind, HirStatementKind};
 use radix_syntax::{DepthExceeded, Expr, ExprKind, MAX_VISIT_DEPTH, Visitor, walk_expr};
 
 const REFUSAL: DiagnosticId = DiagnosticId::ShapedConversionExecutionUnsupported;
 
-fn assert_refusals(source: &str, result: &SemanticResult) {
-    let expected: Vec<_> = source
-        .char_indices()
-        .filter(|(_, ch)| matches!(ch, '↠' | '↞'))
-        .map(|(start, ch)| Span::new(start as u32, (start + ch.len_utf8()) as u32))
-        .collect();
-    assert!(!expected.is_empty());
-    let mut actual: Vec<_> = result
-        .diagnostics
-        .iter()
-        .filter(|diag| diag.diagnostic_id == Some(REFUSAL))
-        .map(|diag| diag.span)
-        .collect();
-    actual.sort_by_key(|span| span.start);
-    assert_eq!(actual, expected, "{:?}", result.diagnostics);
-    assert!(!result.success());
+fn assert_no_refusal(result: &SemanticResult) {
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.diagnostic_id == Some(REFUSAL)),
+        "{:?}",
+        result.diagnostics
+    );
 }
 
 #[test]
@@ -141,7 +134,7 @@ fn shaped_conversion_exit_sweep_covers_both_early_returns() {
         let source =
             format!("{prefix}\nincipit {{\n    varia f32 dest ← 0\n    dest ↞ (1 ↠ f32)\n}}");
         let result = analyze_source_la(&source).result;
-        assert_refusals(&source, &result);
+        assert_no_refusal(&result);
         assert!(result.hir.is_none());
         assert!(
             result
@@ -165,11 +158,7 @@ fn shaped_conversion_exit_sweep_covers_pruned_subtrees() {
         .iter()
         .filter(|d| d.diagnostic_id == Some(REFUSAL))
         .collect();
-    assert_eq!(refusals.len(), 1, "{:?}", result.diagnostics);
-    assert_eq!(
-        &source[refusals[0].span.start as usize..refusals[0].span.end as usize],
-        "↠"
-    );
+    assert!(refusals.is_empty(), "{:?}", result.diagnostics);
     assert!(
         result
             .diagnostics
@@ -223,7 +212,7 @@ fn shaped_conversion_ledger_survives_beyond_syntax_visitor_depth() {
                 &PassConfig::for_target(radix_target::Target::HirRust),
                 &mut parsed.interner,
             );
-            assert_refusals(&source, &result);
+            assert_no_refusal(&result);
             assert!(result.hir.is_none());
         })
         .unwrap()
@@ -232,19 +221,17 @@ fn shaped_conversion_ledger_survives_beyond_syntax_visitor_depth() {
 }
 
 #[test]
-fn shaped_conversion_corpus_cases_have_only_the_execution_refusal() {
+fn shaped_conversion_accepted_corpus_cases_have_no_errors() {
     for case in [
-        include_str!("../../../corpus/behavior/shaped-conversio/postfix-refused/main.fab"),
-        include_str!("../../../corpus/behavior/shaped-conversio/assign-refused/main.fab"),
+        include_str!("../../../corpus/behavior/shaped-conversio/postfix-accepts/main.fab"),
+        include_str!("../../../corpus/behavior/shaped-conversio/assign-accepts/main.fab"),
+        include_str!("../../../corpus/behavior/shaped-conversio/policy-and-chain-accepts/main.fab"),
     ] {
         let (_, source) = case.split_once("+++ faber\n").unwrap();
         let result = analyze_source_la(source).result;
-        assert_refusals(source, &result);
+        assert_no_refusal(&result);
         assert!(
-            result
-                .diagnostics
-                .iter()
-                .all(|diag| !diag.is_error() || diag.diagnostic_id == Some(REFUSAL)),
+            result.diagnostics.iter().all(|diag| !diag.is_error()),
             "{:?}",
             result.diagnostics
         );
@@ -286,7 +273,7 @@ fn shaped_conversion_admits_each_family_and_preserves_shape() {
             format!("functio probe({source} x) → {dest} {{ redde x ↠ f32 }}"),
             format!("functio probe({source} x) → {dest} {{ sit {dest} y ↞ x\n redde y }}"),
         ] {
-            assert_eq!(shaped_errors(&body), [REFUSAL], "{body}");
+            assert_eq!(shaped_errors(&body), [], "{body}");
         }
     }
 }
@@ -317,22 +304,27 @@ fn shaped_conversion_rejects_mismatched_family_and_shape_before_execution() {
 #[test]
 fn shaped_conversion_checks_scalar_tails_before_execution() {
     for (tail, expected) in [
-        ("via trunc ⊥ 0", REFUSAL),
-        ("via trunc", DiagnosticId::FailableConversionRequiresHandler),
-        ("⊥ 0", DiagnosticId::FloatToIntegerRequiresRounding),
+        // An eager default admits the narrowing; the scalar rows own every other tail.
+        ("via trunc ⊥ 0", None::<DiagnosticId>),
+        (
+            "via trunc",
+            Some(DiagnosticId::FailableConversionRequiresHandler),
+        ),
+        ("⊥ 0", Some(DiagnosticId::FloatToIntegerRequiresRounding)),
         (
             "via trunc ⊥ \"bad\"",
-            DiagnosticId::ConversionRecoveryTypeMismatch,
+            Some(DiagnosticId::ConversionRecoveryTypeMismatch),
         ),
     ] {
         let source = format!(
             "functio probe(vector<f32, [4]> x) → vector<i32, [4]> {{ redde x ↠ i32 {tail} }}"
         );
         let errors = shaped_errors(&source);
-        assert!(errors.contains(&expected), "{source}: {errors:?}");
-        if expected != REFUSAL {
-            assert!(!errors.contains(&REFUSAL), "{source}: {errors:?}");
+        match expected {
+            Some(expected) => assert!(errors.contains(&expected), "{source}: {errors:?}"),
+            None => assert!(errors.is_empty(), "{source}: {errors:?}"),
         }
+        assert!(!errors.contains(&REFUSAL), "{source}: {errors:?}");
     }
 }
 
@@ -343,7 +335,7 @@ fn shaped_conversion_symbolic_shapes_and_policy_targets() {
         "functio probe<magnitudo N>(tensor<i32, [N, 2]> x) → tensor<f32, [N, 2]> { sit tensor<f32, [N, 2]> y ↞ x\n redde y }",
         "functio probe(vector<i32, [4]> x) → vector<saturatus<i8>, [4]> { redde x ↠ saturatus<i8> }",
     ] {
-        assert_eq!(shaped_errors(source), [REFUSAL], "{source}");
+        assert_eq!(shaped_errors(source), [], "{source}");
     }
     let source = "functio probe<magnitudo N, magnitudo M>(tensor<i32, [N]> x) { sit tensor<f32, [M]> y ↞ x }";
     assert!(shaped_errors(source).contains(&DiagnosticId::ShapedConversionShapeMismatch));
@@ -371,39 +363,67 @@ fn shaped_conversion_new_corpus_cases_have_expected_errors() {
     for (case, expected) in [
         (
             include_str!("../../../corpus/behavior/shaped-conversio/tensor-admission/main.fab"),
-            REFUSAL,
+            None::<DiagnosticId>,
         ),
         (
             include_str!("../../../corpus/behavior/shaped-conversio/matrix-admission/main.fab"),
-            REFUSAL,
+            None::<DiagnosticId>,
         ),
         (
             include_str!("../../../corpus/behavior/shaped-conversio/invalid-operand/main.fab"),
-            DiagnosticId::ShapedConversionOperandInvalid,
+            Some(DiagnosticId::ShapedConversionOperandInvalid),
         ),
         (
             include_str!("../../../corpus/behavior/shaped-conversio/family-mismatch/main.fab"),
-            DiagnosticId::ShapedConversionFamilyMismatch,
+            Some(DiagnosticId::ShapedConversionFamilyMismatch),
         ),
         (
             include_str!("../../../corpus/behavior/shaped-conversio/shape-mismatch/main.fab"),
-            DiagnosticId::ShapedConversionShapeMismatch,
+            Some(DiagnosticId::ShapedConversionShapeMismatch),
         ),
         (
             include_str!("../../../corpus/behavior/shaped-conversio/rounding-required/main.fab"),
-            DiagnosticId::FloatToIntegerRequiresRounding,
+            Some(DiagnosticId::FloatToIntegerRequiresRounding),
+        ),
+        (
+            include_str!("../../../corpus/behavior/shaped-conversio/default-accepts/main.fab"),
+            None::<DiagnosticId>,
         ),
         (
             include_str!("../../../corpus/behavior/shaped-conversio/default-mismatch/main.fab"),
-            DiagnosticId::ConversionRecoveryTypeMismatch,
+            Some(DiagnosticId::ConversionRecoveryTypeMismatch),
+        ),
+        (
+            include_str!("../../../corpus/behavior/shaped-conversio/default-call-refused/main.fab"),
+            Some(REFUSAL),
+        ),
+        (
+            include_str!(
+                "../../../corpus/behavior/shaped-conversio/default-index-refused/main.fab"
+            ),
+            Some(REFUSAL),
         ),
     ] {
-        let source = case.split_once("+++ faber\n").unwrap().1;
+        // A behavior case's `+++ text` oracle is not Faber source.
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("+++ text")
+            .next()
+            .unwrap();
         let errors = shaped_errors(source);
-        assert!(errors.contains(&expected), "{source}: {errors:?}");
-        if expected != REFUSAL {
-            assert!(!errors.contains(&REFUSAL), "{source}: {errors:?}");
+        match expected {
+            Some(expected) => assert!(errors.contains(&expected), "{source}: {errors:?}"),
+            None => assert!(errors.is_empty(), "{source}: {errors:?}"),
         }
+        // A read-only `⊥` default (a literal or a named place) on a host shaped cast
+        // executes; a calling or indexing default is still refused by name.
+        assert_eq!(
+            errors.contains(&REFUSAL),
+            source.contains("needs(") || source.contains("spares["),
+            "{source}: {errors:?}"
+        );
     }
 }
 
@@ -422,46 +442,56 @@ fn shaped_conversion_requires_known_tensor_rank() {
 fn shaped_conversion_nested_admitted_operators_each_get_a_gate() {
     let source = "functio probe(vector<i32, [4]> x) → vector<f32, [4]> { redde (x ↠ f32) ↠ f32 }";
     let errors = shaped_errors(source);
-    assert_eq!(errors, [REFUSAL, REFUSAL], "{errors:?}");
+    assert_eq!(errors, [], "{errors:?}");
 }
 
 #[test]
 fn shaped_conversion_assignment_checks_tails() {
     for (tail, expected) in [
-        ("via trunc ⊥ 0", REFUSAL),
-        ("via trunc", DiagnosticId::FailableConversionRequiresHandler),
-        ("⊥ 0", DiagnosticId::FloatToIntegerRequiresRounding),
+        // An eager default admits the narrowing; the scalar rows own every other tail.
+        ("via trunc ⊥ 0", None::<DiagnosticId>),
+        (
+            "via trunc",
+            Some(DiagnosticId::FailableConversionRequiresHandler),
+        ),
+        ("⊥ 0", Some(DiagnosticId::FloatToIntegerRequiresRounding)),
         (
             "via trunc ⊥ \"bad\"",
-            DiagnosticId::ConversionRecoveryTypeMismatch,
+            Some(DiagnosticId::ConversionRecoveryTypeMismatch),
         ),
     ] {
         let source =
             format!("functio probe(vector<f32, [4]> x) {{ sit vector<i32, [4]> y ↞ x {tail} }}");
         let errors = shaped_errors(&source);
-        assert!(errors.contains(&expected), "{source}: {errors:?}");
-        if expected != REFUSAL {
-            assert!(!errors.contains(&REFUSAL), "{source}: {errors:?}");
+        match expected {
+            Some(expected) => assert!(errors.contains(&expected), "{source}: {errors:?}"),
+            None => assert!(errors.is_empty(), "{source}: {errors:?}"),
         }
+        assert!(!errors.contains(&REFUSAL), "{source}: {errors:?}");
     }
 }
 
 #[test]
 fn shaped_conversion_numeric_policies_use_scalar_rows() {
     for (expression, expected) in [
-        ("x ↠ saturatus<i8>", REFUSAL),
+        ("x ↠ saturatus<i8>", None::<DiagnosticId>),
         (
             "x ↠ saturatus<i8> ⊥ 0",
-            DiagnosticId::WordConversionRecoveryUnsupported,
+            Some(DiagnosticId::WordConversionRecoveryUnsupported),
         ),
-        ("x ↠ f32 via trunc", DiagnosticId::ConversionViaUnknownHint),
+        (
+            "x ↠ f32 via trunc",
+            Some(DiagnosticId::ConversionViaUnknownHint),
+        ),
     ] {
         let source = format!("functio probe(vector<i32, [4]> x) {{ sit _ y ← {expression} }}");
         let errors = shaped_errors(&source);
-        assert!(errors.contains(&expected), "{source}: {errors:?}");
-        if expected != REFUSAL {
-            assert!(!errors.contains(&REFUSAL), "{source}: {errors:?}");
+        match expected {
+            Some(expected) => assert!(errors.contains(&expected), "{source}: {errors:?}"),
+            None => assert!(errors.is_empty(), "{source}: {errors:?}"),
         }
+        // The scalar row owns the default's admission; the shaped refusal plays no part.
+        assert!(!errors.contains(&REFUSAL), "{source}: {errors:?}");
     }
 }
 
@@ -557,4 +587,61 @@ fn shaped_conversion_assignment_requires_concrete_destination() {
         "{errors:?}"
     );
     assert!(!errors.contains(&REFUSAL), "{errors:?}");
+}
+
+#[test]
+fn scalar_arrow_refuses_same_family_element_conversions_and_names_the_shaped_arrows() {
+    let arrow = DiagnosticId::MatrixConversionRequiresShapedArrow;
+    for source in [
+        "functio probe(tensor<i32, [2, 3]> x) → tensor<i64, [2, 3]> { redde x ↦ tensor<i64, [2, 3]> }",
+        "functio probe(tensor<i32, [2, 3]> x, tensor<i64, [2, 3]> y) { varia tensor<i64, [2, 3]> z ← y\n z ↤ x }",
+        "functio probe(vector<u32, [4]> x) → vector<f32, [4]> { redde x ↦ vector<f32, [4]> }",
+        "functio probe(vector<u32, [4]> x, vector<f32, [4]> y) { varia vector<f32, [4]> z ← y\n z ↤ x }",
+        "functio probe(matrix<i32, [2, 2]> x) → matrix<f32, [2, 2]> { redde x ↦ matrix<f32, [2, 2]> }",
+    ] {
+        let errors = shaped_errors(source);
+        assert!(errors.contains(&arrow), "{source}: {errors:?}");
+        assert!(!errors.contains(&REFUSAL), "{source}: {errors:?}");
+    }
+    for source in [
+        "functio probe(tensor<i32, [2, 3]> x) → tensor<i32, [2, 3]> { redde x ↦ tensor<i32, [2, 3]> }",
+        "functio probe(vector<u32, [4]> x) → vector<u32, [4]> { redde x ↦ vector<u32, [4]> }",
+        "functio probe(matrix<i32, [2, 2]> x) { sit matrix<i32, [2, 2]> y ↤ x }",
+        "functio probe(vector<u32, [4]> x) { sit vector<u32, [4]> y ↤ x }",
+        "functio probe(tensor<i32, [2, 3]> x) { sit tensor<i32, [2, 3]> y ↤ x }",
+    ] {
+        assert!(shaped_errors(source).contains(&arrow), "{source}");
+    }
+    // Unequal shapes and cross-family bridges keep their own rows.
+    for (source, expected) in [
+        (
+            "functio probe(tensor<i32, [2, 3]> x) → tensor<f32, [3, 2]> { redde x ↦ tensor<f32, [3, 2]> }",
+            Some(DiagnosticId::TensorShapeMismatch),
+        ),
+        (
+            "functio probe(tensor<i32, [4]> x) → vector<i32, [4]> { redde x ↦ vector<i32, [4]> }",
+            None,
+        ),
+        (
+            "functio probe(vector<i32, [4]> x) → tensor<i32, [4]> { redde x ↦ tensor<i32, [4]> }",
+            None,
+        ),
+    ] {
+        let errors = shaped_errors(source);
+        assert!(!errors.contains(&arrow), "{source}: {errors:?}");
+        if let Some(expected) = expected {
+            assert!(errors.contains(&expected), "{source}: {errors:?}");
+        }
+    }
+}
+
+#[test]
+fn shaped_conversion_in_a_kernel_body_stays_refused_by_name() {
+    for body in [
+        "nucleum widen(tensor<i32, [4]> src) → tensor<f32, [4]> { redde src ↠ f32 }",
+        "nucleum widen(tensor<i32, [4]> src) { sit tensor<f32, [4]> dest ↞ src }",
+    ] {
+        let errors = shaped_errors(body);
+        assert_eq!(errors, vec![REFUSAL], "{body}");
+    }
 }

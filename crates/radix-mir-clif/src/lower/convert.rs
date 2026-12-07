@@ -4226,6 +4226,9 @@ impl FunctionLower<'_, '_> {
             return Ok((value, None));
         }
         if let (Num::Int(from), Num::Int(to)) = (plan.source, plan.target) {
+            if conversion.flavor == radix_mir::MirConversionFlavor::Shaped {
+                return self.shaped_int_to_int(from, to, value);
+            }
             return self.int_to_int(from, to, value);
         }
         let source = plan.source.bare_float();
@@ -5290,10 +5293,7 @@ impl FunctionLower<'_, '_> {
                 };
                 (
                     value,
-                    Some((
-                        failed,
-                        Failure::conversion("OutOfRange", "numerus", "numerus"),
-                    )),
+                    Some((failed, Self::integer_conversion_range_failure())),
                 )
             }
             IntPolicy::Saturate => {
@@ -5326,6 +5326,65 @@ impl FunctionLower<'_, '_> {
                 }
             }
         })
+    }
+
+    /// Tensor and register cells carry the full `u64` bit pattern even where
+    /// scalar slots use an exact (wide) integer. Do not read that pattern as
+    /// a signed value when checking or clamping it.
+    fn shaped_int_to_int(
+        &mut self,
+        from: IntKind,
+        to: IntKind,
+        value: Value,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        let unsigned = from.width == NumericWidth::U64 && !from.ranged;
+        if to.width == NumericWidth::U64 && !to.ranged {
+            if unsigned || from.low >= 0 || to.policy == IntPolicy::Wrap {
+                return Ok((value, None));
+            }
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let negative = self.builder.ins().icmp(IntCC::SignedLessThan, value, zero);
+            if to.policy == IntPolicy::Saturate {
+                return Ok((self.builder.ins().select(negative, zero, value), None));
+            }
+            return Ok((
+                value,
+                Some((negative, Self::integer_conversion_range_failure())),
+            ));
+        }
+        if !unsigned {
+            return self.int_to_int(from, to, value);
+        }
+        if to.policy == IntPolicy::Wrap {
+            if to.ranged {
+                return Err(Decline::new("unsigned 64-bit cast to a wrapping interval"));
+            }
+            return self.int_to_int(from, to, value);
+        }
+        let high = self.builder.ins().iconst(types::I64, to.high.max(0));
+        let above = if to.high < 0 {
+            self.builder.ins().iconst(types::I8, 1)
+        } else {
+            self.builder
+                .ins()
+                .icmp(IntCC::UnsignedGreaterThan, value, high)
+        };
+        let low = self.builder.ins().iconst(types::I64, to.low.max(0));
+        let below = self.builder.ins().icmp(IntCC::UnsignedLessThan, value, low);
+        if to.policy == IntPolicy::Saturate {
+            let lower = self.builder.ins().select(below, low, value);
+            let high = self.builder.ins().iconst(types::I64, to.high);
+            return Ok((self.builder.ins().select(above, high, lower), None));
+        }
+        let failed = self.builder.ins().bor(below, above);
+        Ok((
+            value,
+            Some((failed, Self::integer_conversion_range_failure())),
+        ))
+    }
+
+    fn integer_conversion_range_failure() -> Failure {
+        Failure::conversion("OutOfRange", "numerus", "numerus")
     }
 
     /// A destination-typed float-to-integer store: round with the conversion's hint, then

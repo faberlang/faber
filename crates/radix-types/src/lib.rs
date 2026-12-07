@@ -70,6 +70,7 @@ mod schema;
 mod schema_subset;
 /// Internal reference contract for fused shaped comparisons.
 pub mod shaped_compare;
+pub mod shaped_conversion;
 /// Strongly connected components of declaration graphs keyed by definition identity.
 pub mod type_graph;
 mod types;

@@ -180,6 +180,28 @@ pub fn conversion_source(from: &TensorElementSpec, to: &TensorElementSpec) -> St
     )
 }
 
+/// Build an illustrative Faber `incipit` fixture for one ordered element pair as a
+/// shaped conversion `a ↠ <to>`.
+///
+/// A float source narrowing to an integer names `trunc`, the per-element policy the
+/// retired same-shape `↦` pair applied; every other pair carries no `via` tail. This
+/// is fixture text only: admission belongs to the scalar conversion rows typecheck
+/// applies to each element, not to this catalog.
+pub fn shaped_conversion_source(from: &TensorElementSpec, to: &TensorElementSpec) -> String {
+    let via = if from.prim == Primitive::Float && to.prim == Primitive::Int {
+        " via trunc"
+    } else {
+        ""
+    };
+    // Reuse the scalar-arrow fixture's frame so this file owns one Latin frame literal.
+    conversion_source(from, to)
+        .replacen(" ↦ tensor<", " ↠ ", 1)
+        .replace(
+            &format!(" {}, []>", to.faber),
+            &format!("{}{}", to.faber, via),
+        )
+}
+
 /// Count the Cartesian product of `SPECS`, including identity pairs, in catalog order.
 ///
 /// Returns `(allowed, rejected, converts)`, where `allowed + rejected == SPECS.len().pow(2)`

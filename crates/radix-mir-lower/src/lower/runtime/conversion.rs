@@ -38,13 +38,79 @@ impl FunctionBuilder<'_> {
         let source_type_id = source_ty.semantic_id();
         // A conversion assignment expression has the type of its destination expression,
         // which can carry a mutable access marker. The conversion itself produces the
-        // destination's value type, supplied by assignment-place lowering.
-        let ty = if matches!(expr.kind, HirExpressionKind::ConversionAssign { .. }) {
+        // destination's value type, supplied by assignment-place lowering. The shaped `↞`
+        // assignment shares that destination-typed rule.
+        let ty = if matches!(
+            expr.kind,
+            HirExpressionKind::ConversionAssign { .. } | HirExpressionKind::ShapedConversionAssign { .. }
+        ) {
             MirType::semantic(target)
         } else {
             self.expr_ty(expr)?
         };
         let target = self.materialized_conversio_target(target, ty);
+        if matches!(
+            expr.kind,
+            HirExpressionKind::ShapedConversion(_) | HirExpressionKind::ShapedConversionAssign(_)
+        ) {
+            let operand = self.lower_expr_value(source)?;
+            let (operand, recovery) = if let Some(recovery) = recovery {
+                // Capture the source before evaluating the default, including paths
+                // and projections whose storage the default could rebind.
+                let operand = self.assign_temp(MirValueKind::Operand(operand), source_ty, source.span);
+                // Only a read-only default (a literal or a named place) may be evaluated
+                // up front: an index, an operator or a call could fail or run before any
+                // element converts, so it is refused instead of being evaluated eagerly.
+                if !radix_hir::visit::expr_is_eager_safe_read(recovery) {
+                    self.errors
+                        .push(MirError::unsupported(expr.span, "shaped conversion default must be eager"));
+                    return None;
+                }
+                let default = self.lower_expr_value(recovery)?;
+                (operand, Some(default))
+            } else {
+                (operand, None)
+            };
+            let span = expr.span;
+            if recovery.is_none() && !self.is_device_lowering() {
+                if let Some(trap) = self.take_innermost_trap() {
+                    let error_ty = self.conversio_capture_error_ty(&trap, span)?;
+                    let (helper, _) = self.push_conversio_helper(
+                        MirConversionFlavor::Shaped,
+                        &[source_ty],
+                        target,
+                        params,
+                        ty,
+                        error_ty,
+                        &[],
+                        span,
+                    )?;
+                    return Some(self.lower_failable_call(
+                        MirCallee::Function(helper),
+                        vec![operand],
+                        ty,
+                        error_ty,
+                        None,
+                        span,
+                    ));
+                }
+                if let Some(handler) = self.scopes.handlers.last().cloned() {
+                    return self.lower_handled_conversio(HandledConversio {
+                        flavor: MirConversionFlavor::Shaped,
+                        source: operand,
+                        shape: None,
+                        source_ty,
+                        target,
+                        params,
+                        return_ty: ty,
+                        struct_defaults: Vec::new(),
+                        handler,
+                        span,
+                    });
+                }
+            }
+            return Some(self.emit_shaped_conversion(operand, source_ty, ty, params, recovery, span));
+        }
         if let Some(site) = implicit.as_ref()
             && matches!(source.kind, HirExpressionKind::Reduction { .. })
             && let (Type::Option(src), Type::Option(dst)) =
@@ -258,8 +324,16 @@ impl FunctionBuilder<'_> {
             let param_tys: Vec<MirType> = std::iter::once(conversion_source_ty)
                 .chain(shape.as_ref().map(|(_, ty)| *ty))
                 .collect();
-            let (helper, default_args) =
-                self.push_conversio_helper(&param_tys, target, params, ty, error_ty, &struct_defaults, expr.span)?;
+            let (helper, default_args) = self.push_conversio_helper(
+                MirConversionFlavor::Runtime,
+                &param_tys,
+                target,
+                params,
+                ty,
+                error_ty,
+                &struct_defaults,
+                expr.span,
+            )?;
             let args: Vec<MirOperand> = std::iter::once(source)
                 .chain(shape.map(|(operand, _)| operand))
                 .chain(default_args)
@@ -277,6 +351,7 @@ impl FunctionBuilder<'_> {
             })
         {
             return self.lower_handled_conversio(HandledConversio {
+                flavor: MirConversionFlavor::Runtime,
                 source,
                 shape,
                 source_ty: conversion_source_ty,
@@ -299,8 +374,16 @@ impl FunctionBuilder<'_> {
                 .chain(shape.as_ref().map(|(_, ty)| *ty))
                 .collect();
             let value_ty = MirType::semantic(self.types.primitive(Primitive::Value));
-            let (helper, default_args) =
-                self.push_conversio_helper(&param_tys, target, params, ty, value_ty, &struct_defaults, expr.span)?;
+            let (helper, default_args) = self.push_conversio_helper(
+                MirConversionFlavor::Runtime,
+                &param_tys,
+                target,
+                params,
+                ty,
+                value_ty,
+                &struct_defaults,
+                expr.span,
+            )?;
             let args: Vec<MirOperand> = std::iter::once(source)
                 .chain(shape.map(|(operand, _)| operand))
                 .chain(default_args)
@@ -1032,7 +1115,7 @@ impl FunctionBuilder<'_> {
         recovery: &HirExpression,
         span: Span,
     ) -> Option<(MirOperand, Option<(MirBlockId, MirBlockId)>)> {
-        if !recovery_contains_call(recovery) {
+        if !radix_hir::visit::expr_contains_call(recovery) {
             return Some((self.lower_expr_value(recovery)?, None));
         }
         let Some(main_block) = self.storage.frontier.current() else {
@@ -1050,6 +1133,32 @@ impl FunctionBuilder<'_> {
         };
         self.switch_to(main_block);
         Some((operand, Some((recovery_entry, tail_block))))
+    }
+
+    fn emit_shaped_conversion(
+        &mut self,
+        operand: MirOperand,
+        source_ty: MirType,
+        target_ty: MirType,
+        params: &[Symbol],
+        recovery: Option<MirOperand>,
+        span: Span,
+    ) -> MirOperand {
+        self.runtime_call_value(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Shaped,
+                source_ty,
+                target_ty,
+                params: params.to_vec(),
+                recovery,
+                recovery_block: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![operand],
+            target_ty,
+            span,
+        )
     }
 
     /// Connect normal and recovery tails to one join, copying the fallback into a temp destination.
@@ -1363,8 +1472,18 @@ impl FunctionBuilder<'_> {
     /// this route does not select an innermost trap or declared error conversion. Success selects
     /// a fresh block and yields temp/unit; missing default field types diagnose and return `None`.
     pub(super) fn lower_handled_conversio(&mut self, request: HandledConversio<'_>) -> Option<MirOperand> {
-        let HandledConversio { source, shape, source_ty, target, params, return_ty, struct_defaults, handler, span } =
-            request;
+        let HandledConversio {
+            flavor,
+            source,
+            shape,
+            source_ty,
+            target,
+            params,
+            return_ty,
+            struct_defaults,
+            handler,
+            span,
+        } = request;
         // A conversion helper cannot return a mixed union: its failure payload must
         // first be produced as a member and injected into the handler slot. Until
         // that edge exists, refuse rather than emit a helper that traps on failure.
@@ -1382,6 +1501,7 @@ impl FunctionBuilder<'_> {
             .chain(shape.map(|(operand, _)| operand))
             .collect();
         let (callee, default_args) = self.push_conversio_helper(
+            flavor,
             &param_tys,
             target,
             params,
@@ -1426,6 +1546,7 @@ impl FunctionBuilder<'_> {
     /// Panics on a cache miss if `param_tys` is empty; callers must supply a source type.
     pub(super) fn push_conversio_helper(
         &mut self,
+        flavor: MirConversionFlavor,
         param_tys: &[MirType],
         target: TypeId,
         params: &[Symbol],
@@ -1466,6 +1587,7 @@ impl FunctionBuilder<'_> {
             .flat_map(|defaults| defaults.fields.iter().map(|field| field.value.clone()))
             .collect();
         let key = SyntheticHelperKey::Conversion {
+            flavor,
             params: helper_param_tys.clone(),
             target,
             conversion_params: params.to_vec(),
@@ -1531,7 +1653,7 @@ impl FunctionBuilder<'_> {
             Some(MirPlace::temp(destination)),
             MirIntrinsic::Convert(MirConversion {
                 store: None,
-                flavor: MirConversionFlavor::Runtime,
+                flavor,
                 source_ty,
                 target_ty: MirType::semantic(target),
                 params: params.to_vec(),

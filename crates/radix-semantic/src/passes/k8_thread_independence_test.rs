@@ -636,12 +636,12 @@ fn transformed_view_neighbor_rejected() {
 
 #[test]
 fn tensor_source_conversion_keeps_unknown_decline() {
-    // A tensor source shares its buffer across the conversion, so the
-    // result is not fresh and the unknown-identity decline stands.
+    // A cross-family representation bridge is not a freshness proof.
     rejected(
         r"incipit {
     varia tensor<numerus, [4]> lanes ← vacua
-    varia tensor<numerus, [4]> copy ← lanes ↦ tensor<numerus, [4]>
+    sit sparsa<numerus, [4]> sparse ← lanes ↦ sparsa<numerus, [4]>
+    varia tensor<numerus, [4]> copy ← sparse ↦ tensor<numerus, [4]>
     itera ex lanes apud [i] filum lane sit value {
         copy[i] ← value
     }

@@ -3630,6 +3630,10 @@ mod residency_test;
 mod dense_test;
 
 #[cfg(test)]
+#[path = "shaped_conversion_test.rs"]
+mod shaped_conversion_test;
+
+#[cfg(test)]
 #[path = "value_dense_test.rs"]
 mod value_dense_test;
 

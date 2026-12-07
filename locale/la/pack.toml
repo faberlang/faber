@@ -5851,8 +5851,8 @@ message = "`{conversio}` ex `{lista}` ad `{vector}` latitudinem `{vector}` litte
 help = "utere latitudine vectoris litterali; capacitas listae finitae ei congruere debet"
 
 [diagnostics.E1389]
-message = "conversio elementorum matricis eiusdem figurae sagittam figuratam requirit"
-help = "utere `↠` aut `↞` ad conversionem elementorum matricis"
+message = "conversio elementorum eiusdem figurae sagittam figuratam requirit"
+help = "utere `↠` aut `↞` ad conversionem elementorum figurae"
 
 [diagnostics.E1390]
 message = "figurae matricum in conversione differunt"
@@ -5971,8 +5971,8 @@ message = "destinatio materializationis `{sermo}` non sustinetur; exspectata `{v
 help = "utere destinatione canalis sustentata, ut `{valor}`, `{lista}<T>`, aut typo scalari"
 
 [diagnostics.E1419]
-message = "conversio per figuram nondum exsecutionem sustinet"
-help = "remove conversionem per figuram; `↠` et `↞` nondum exsequi possunt"
+message = "conversio per figuram hic non sustinetur"
+help = "remove conversionem per figuram aut eam alio loco scribe"
 
 [diagnostics.E1420]
 message = "argumentum magnitudinis negativum"

@@ -27,7 +27,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use radix_hir::HirCallArg;
-use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_mir::lane_op::stored_lane;
 use radix_semantic::IndexExpr;
 use radix_semantic::lista_tensor_conversio::{
@@ -187,6 +186,7 @@ pub(super) enum SyntheticHelperKey {
     },
     /// Runtime conversion isolated behind a function error channel.
     Conversion {
+        flavor: MirConversionFlavor,
         /// ABI types: source, optional runtime shape, then flattened declared defaults; not empty.
         params: Vec<MirType>,
         /// Semantic conversion target, distinct from a nullable result carrier.
@@ -283,29 +283,9 @@ pub(super) enum SyntheticHelperKey {
     },
 }
 
-/// Call-deferral heuristic for conversion fallbacks, not a general effect analysis.
-/// Other forms do not set the flag, though their children are visited.
-fn recovery_contains_call(recovery: &HirExpression) -> bool {
-    // Keep walking nested expressions, including arguments and closure bodies.
-    struct CallScan {
-        // Sticky once any explicit call form is visited.
-        found: bool,
-    }
-    impl HirVisitor for CallScan {
-        fn visit_expr(&mut self, expr: &HirExpression) {
-            if matches!(&expr.kind, HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..)) {
-                self.found = true;
-            }
-            walk_expr(self, expr);
-        }
-    }
-    let mut scan = CallScan { found: false };
-    scan.visit_expr(recovery);
-    scan.found
-}
-
 /// Already evaluated operands and the selected handler for a runtime conversion helper.
 struct HandledConversio<'a> {
+    flavor: MirConversionFlavor,
     /// Source operand, lowered before any helper call.
     source: MirOperand,
     /// Byte-to-tensor shape and its type; `None` omits the second operand/parameter.
@@ -1304,6 +1284,7 @@ impl FunctionBuilder<'_> {
             let hint_sym = self.context.diagnostics.rounding_hints[hint_index];
             let textus = MirType::semantic(self.types.primitive(Primitive::String));
             let (helper, _) = self.push_conversio_helper(
+                MirConversionFlavor::Runtime,
                 &[receiver_ty],
                 call_ty.semantic_id(),
                 &[hint_sym],
@@ -2551,6 +2532,10 @@ mod byte_slice_view_pipeline_test;
 #[cfg(test)]
 #[path = "coalesce_reference_pipeline_test.rs"]
 mod coalesce_reference_pipeline_test;
+
+#[cfg(test)]
+#[path = "shaped_conversion_test.rs"]
+mod shaped_conversion_test;
 
 #[cfg(test)]
 #[path = "extremum_width_test.rs"]

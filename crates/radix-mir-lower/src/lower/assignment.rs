@@ -73,12 +73,35 @@ impl FunctionBuilder<'_> {
         // `a ↤ x via R`: `expr` is the `↤` node, so the `via` hint travels exactly as the explicit
         // `x ↦ T via R` conversion's params.
         let params: &[Symbol] = match &expr.kind {
-            HirExpressionKind::ConversionAssign { params, .. } => params,
+            HirExpressionKind::ConversionAssign { params, .. }
+            | HirExpressionKind::ShapedConversionAssign(radix_hir::HirShapedConversionAssign { params, .. }) => params,
             _ => &[],
         };
         let converted = self.lower_conversio(source, ty.semantic_id(), params, recovery, None, expr)?;
         self.assign(destination, converted, ty, span);
         Some(())
+    }
+
+    /// `place ↞ src via … ⊥ d`: resolve the place once, convert the source into the place's
+    /// own element type, and store. The `via` hint and fallback travel exactly as `↤`'s do.
+    pub(super) fn lower_shaped_conversion_assign(
+        &mut self,
+        assignment: &radix_hir::HirShapedConversionAssign,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let fallback_ty = self.expr_ty(&assignment.source)?;
+        let (place, ty, writebacks) = self.lower_assignment_place_writeback(&assignment.target, fallback_ty)?;
+        let converted = self.lower_conversio(
+            &assignment.source,
+            ty.semantic_id(),
+            &assignment.params,
+            assignment.recovery.as_deref(),
+            None,
+            expr,
+        )?;
+        self.assign(place.clone(), converted, ty, expr.span);
+        self.flush_element_writebacks(writebacks, expr.span);
+        Some(MirOperand::Place(place))
     }
 
     /// Host coordinate tensor stores use `TensorSet`; `None` also means this special path did not

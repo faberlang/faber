@@ -6166,8 +6166,8 @@ message = "{lista} to vector {conversio} requires a literal vector width"
 help = "use a literal vector width; a bounded list's capacity must match it"
 
 [diagnostics.E1389]
-message = "same-shape matrix element conversion requires a shaped arrow"
-help = "use `↠` or `↞` for an elementwise matrix conversion"
+message = "same-shape aggregate conversion requires a shaped arrow"
+help = "use `↠` or `↞` for an elementwise tensor, vector or matrix conversion"
 
 [diagnostics.E1390]
 message = "matrix shapes differ in conversion"
@@ -6286,8 +6286,8 @@ message = "{sermo} materialization target is not supported; expected {vacuum}, {
 help = "use a supported channel target, such as `{valor}`, `{lista}<T>`, or a scalar type"
 
 [diagnostics.E1419]
-message = "shaped conversion execution is not supported yet"
-help = "remove the shaped conversion; `↠` and `↞` cannot execute yet"
+message = "this shaped conversion is not supported in this context"
+help = "remove the shaped conversion or move it to a supported context"
 
 [diagnostics.E1420]
 message = "negative size argument"

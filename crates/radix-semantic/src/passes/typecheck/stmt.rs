@@ -1247,7 +1247,6 @@ const fn is_store_value_refusal(id: Option<radix_diagnostics::DiagnosticId>) -> 
                 | DiagnosticId::AxisReductionOutOfRange
                 | DiagnosticId::AxisReductionRankUnsupported
                 | DiagnosticId::AxisReductionRepeated
-                | DiagnosticId::ShapedConversionExecutionUnsupported
         )
     )
 }

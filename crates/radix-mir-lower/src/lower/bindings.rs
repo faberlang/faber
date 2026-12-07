@@ -147,7 +147,13 @@ impl FunctionBuilder<'_> {
                 None
             };
             let result = (|| {
-                if let HirExpressionKind::ConversionAssign { source, recovery, .. } = &init.kind {
+                if let HirExpressionKind::ConversionAssign { source, recovery, .. }
+                | HirExpressionKind::ShapedConversionAssign(radix_hir::HirShapedConversionAssign {
+                    source,
+                    recovery,
+                    ..
+                }) = &init.kind
+                {
                     // The conversion target is this new binding, not a resolvable self-reference;
                     // convert into its slot.
                     self.lower_conversio_assign_to_destination(
@@ -239,7 +245,13 @@ impl FunctionBuilder<'_> {
                 None
             };
             let result = (|| {
-                if let HirExpressionKind::ConversionAssign { source, recovery, .. } = &init.kind {
+                if let HirExpressionKind::ConversionAssign { source, recovery, .. }
+                | HirExpressionKind::ShapedConversionAssign(radix_hir::HirShapedConversionAssign {
+                    source,
+                    recovery,
+                    ..
+                }) = &init.kind
+                {
                     self.lower_conversio_assign_to_destination(
                         source,
                         recovery.as_deref(),

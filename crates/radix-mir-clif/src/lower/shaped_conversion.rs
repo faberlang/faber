@@ -1,0 +1,147 @@
+//! Host materialization of a MIR shaped cast. The loop is over logical cells,
+//! not physical storage, so a view and a contiguous input have the same result.
+
+use radix_mir::MirConversionFlavor;
+use radix_types::shaped_conversion::{ShapedFamily, parts};
+
+use super::{
+    BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion, MirOperand,
+    MirPlace, MirType, Rep, TypeTable, abi,
+    convert::{Plan, numeric_conversion},
+    packed_tensor_kind_code, rep_of, tensor_kind_code, types,
+};
+
+struct CastPlan {
+    family: ShapedFamily,
+    source: MirType,
+    target: MirType,
+    from: Rep,
+    to: Rep,
+    scalar: Plan,
+    kind: Option<i64>,
+}
+
+fn plan(table: &TypeTable, conversion: &MirConversion) -> Option<CastPlan> {
+    if conversion.flavor != MirConversionFlavor::Shaped {
+        return None;
+    }
+    let (family, from, _) = parts(table, conversion.source_ty.semantic_id())?;
+    let (target_family, to, _) = parts(table, conversion.target_ty.semantic_id())?;
+    if family != target_family {
+        return None;
+    }
+    let source = MirType::semantic(from);
+    let target = MirType::semantic(to);
+    let (from_rep, to_rep) = (rep_of(table, source).ok()?, rep_of(table, target).ok()?);
+    if ![from_rep, to_rep]
+        .into_iter()
+        .all(|rep| matches!(rep, Rep::Int | Rep::Float | Rep::Dec))
+    {
+        return None;
+    }
+    Some(CastPlan {
+        family,
+        source,
+        target,
+        from: from_rep,
+        to: to_rep,
+        scalar: numeric_conversion(table, from, to)?,
+        kind: if family == ShapedFamily::Tensor {
+            Some(tensor_kind_code(table, to).or_else(|| packed_tensor_kind_code(table, to))?)
+        } else {
+            None
+        },
+    })
+}
+
+pub(crate) fn supported(table: &TypeTable, conversion: &MirConversion) -> bool {
+    plan(table, conversion).is_some()
+}
+
+impl FunctionLower<'_, '_> {
+    pub(super) fn shaped_convert(
+        &mut self,
+        destination: Option<&MirPlace>,
+        conversion: &MirConversion,
+        operand: &MirOperand,
+    ) -> Lowered<()> {
+        let Some(plan) = plan(self.state.input.types, conversion) else {
+            return Err(Decline::new(
+                "unsupported host shaped conversion element types",
+            ));
+        };
+        let (source, rep) = self.scalar(operand)?;
+        let (length_symbol, read_symbol) = match (plan.family, rep) {
+            (ShapedFamily::Tensor, Rep::Tensor) => {
+                (&abi::device::TENSOR_LENGTH, &abi::device::TENSOR_INDEX)
+            }
+            (ShapedFamily::Vector | ShapedFamily::Matrix, Rep::List) => {
+                (&abi::LIST_LEN, &abi::LIST_GET)
+            }
+            _ => return Err(Decline::new("shaped conversion source representation")),
+        };
+        let length = self
+            .call_runtime(length_symbol, &[source])?
+            .expect("cell count");
+        let result = self.call_runtime(&abi::LIST_NEW, &[])?.expect("cell list");
+        let raw_decimal = plan.kind.is_some() && plan.to == Rep::Dec;
+        let tag = if raw_decimal {
+            self.builder.ins().iconst(types::I32, abi::TAG_INT)
+        } else {
+            self.cell_tag_value(plan.to, plan.target)?
+        };
+        let mut scalar = conversion.clone();
+        scalar.source_ty = plan.source;
+        scalar.target_ty = plan.target;
+        let cell = self
+            .builder
+            .declare_var(plan.to.cl_type().expect("numeric cell type"));
+        let header = self.builder.create_block();
+        let body = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.append_block_param(header, types::I64);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.builder.ins().jump(header, &[BlockArg::Value(zero)]);
+        self.builder.switch_to_block(header);
+        let index = self.builder.block_params(header)[0];
+        let more = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, index, length);
+        self.builder.ins().brif(more, body, &[], done, &[]);
+        self.builder.switch_to_block(body);
+        let bits = self
+            .call_runtime(read_symbol, &[source, index])?
+            .expect("source cell");
+        let value = if plan.kind.is_some() && plan.from == Rep::Dec {
+            self.decimal_cell_from_raw(bits, plan.source.semantic_id())?
+        } else {
+            self.element_value(bits, plan.from)
+        };
+        self.numeric_convert(plan.scalar, &scalar, value, cell, false)?;
+        let value = self.builder.use_var(cell);
+        let bits = if raw_decimal {
+            self.decimal_cell_raw(value, plan.target.semantic_id(), "shaped conversion cell")?
+        } else {
+            self.element_bits_unpinned(value, plan.to)?
+        };
+        self.call_runtime(&abi::LIST_PUSH, &[result, tag, bits])?;
+        let next = self.builder.ins().iadd_imm_s(index, 1);
+        self.builder.ins().jump(header, &[BlockArg::Value(next)]);
+        self.builder.switch_to_block(done);
+        if let Some(kind) = plan.kind {
+            let shape = self
+                .call_runtime(&abi::device::TENSOR_SHAPE, &[source])?
+                .expect("tensor shape");
+            let kind = self.builder.ins().iconst(types::I64, kind);
+            let zero_tag = self.builder.ins().iconst(types::I32, 0);
+            let value = self.call_runtime(
+                &abi::device::TENSOR_FROM_FLAT,
+                &[result, shape, kind, zero_tag, zero, zero_tag],
+            )?;
+            self.finish_collection(destination, (value, Rep::Tensor))
+        } else {
+            self.finish_collection(destination, (Some(result), Rep::List))
+        }
+    }
+}

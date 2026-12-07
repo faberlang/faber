@@ -774,6 +774,7 @@ fn conversion_flavor(flavor: MirConversionFlavor) -> &'static str {
         MirConversionFlavor::Cast => "cast",
         MirConversionFlavor::Runtime => "runtime",
         MirConversionFlavor::Proven => "proven",
+        MirConversionFlavor::Shaped => "shaped",
     }
 }
 

@@ -616,25 +616,6 @@ impl TypeChecker<'_> {
                         }
                         Some(target_resolved)
                     }
-                    Type::Vector(target_elem, target_width) => {
-                        let target_count = crate::literal_vector_width(target_width, self.types);
-                        if target_count != Some(count) {
-                            self.invalid_conversion(
-                                radix_diagnostics::DiagnosticId::RegisterBridgeWidthMismatch,
-                                span,
-                            );
-                            return Some(self.error_type);
-                        }
-                        if self.register_bridge_element_allowed(elem, target_elem) {
-                            Some(target_resolved)
-                        } else {
-                            self.invalid_conversion(
-                                radix_diagnostics::DiagnosticId::RegisterBridgeElementUnsupported,
-                                span,
-                            );
-                            Some(self.error_type)
-                        }
-                    }
                     _ => None,
                 }
             }
@@ -665,18 +646,6 @@ impl TypeChecker<'_> {
             },
             _ => None,
         }
-    }
-
-    /// Bridge element set: numeric scalar → numeric scalar (number/float).
-    fn register_bridge_element_allowed(&self, elem: TypeId, target_elem: TypeId) -> bool {
-        let numeric = |ty: TypeId| {
-            matches!(
-                self.types.get(self.resolve_inferred_type(ty)),
-                Type::Primitive(Primitive::Int | Primitive::Float)
-                    | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
-            )
-        };
-        numeric(elem) && numeric(target_elem)
     }
 
     /// Reject primitive `↦` pairs with no single obvious meaning (byte

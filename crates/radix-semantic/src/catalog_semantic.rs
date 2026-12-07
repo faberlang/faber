@@ -803,13 +803,13 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("remove the `⊥` default; this ordo conversion cannot fail".to_owned())
         }
         "matrix_conversion_requires_shaped_arrow" => {
-            Some("use `↠` or `↞` for an elementwise matrix conversion".to_owned())
+            Some("use `↠` or `↞` for an elementwise tensor, vector or matrix conversion".to_owned())
         }
         "matrix_conversion_shape_mismatch" => {
             Some("reshape explicitly before converting".to_owned())
         }
         "shaped_conversion_execution_unsupported" => {
-            Some("remove the shaped conversion; `↠` and `↞` cannot execute yet".to_owned())
+            Some("remove the shaped conversion or move it to a supported context".to_owned())
         }
         "conversio_assign_route_unsupported" => {
             Some("write `target ← source ↦ T` instead of `↤` for this conversion".to_owned())
