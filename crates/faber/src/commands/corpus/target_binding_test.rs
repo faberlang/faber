@@ -54,18 +54,28 @@ fn source_build_binding_makes_other_corpus_targets_not_applicable() {
     );
 }
 
+// The equal-length lockstep reduction case carries no source build binding: it
+// runs on the CLIF lane and on every admitted source target, and a target
+// that cannot walk it refuses by name rather than being scoped out.
 #[test]
-fn shortest_walk_lockstep_case_runs_only_on_its_cobol_binding() {
-    let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/behavior/implied-range/lockstep-reductions-use-shortest-walk/main.fab");
-    let cpu = single_case(&input, "clif-jit").unwrap_or_else(|error| panic!("load case: {error}"));
-    assert!(matches!(cpu.target.outcome, Outcome::NotApplicable));
-    assert_eq!(
-        cpu.target.reason.as_deref(),
-        Some("case declares build target `cobol`, not `clif-jit`")
+fn equal_length_lockstep_reduction_case_is_target_neutral() {
+    let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../corpus/behavior/implied-range/lockstep-reductions-walk-equal-lengths/main.fab",
     );
-    let cobol = single_case(&input, "cobol").unwrap_or_else(|error| panic!("load case: {error}"));
-    assert!(matches!(cobol.target.outcome, Outcome::Pass));
+    let text = fs::read_to_string(&input).expect("read the lockstep reduction case");
+    assert!(
+        !text.contains("[build]"),
+        "the case must not bind itself to one source target"
+    );
+    for target in ["clif-jit", "c"] {
+        let case = single_case(&input, target)
+            .unwrap_or_else(|error| panic!("load {target} case: {error}"));
+        assert!(
+            matches!(case.target.outcome, Outcome::Pass),
+            "{target}: {:?}",
+            case.target.reason
+        );
+    }
 }
 
 #[test]

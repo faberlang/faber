@@ -256,8 +256,13 @@ fn lockstep_list_pipeline_retains_length_preflight() {
 
 #[test]
 fn lockstep_carried_aligned_corpus_lowers_through_pipeline() {
-    let source = include_str!("../../../../corpus/behavior/lockstep/dynamic-range-shortest/main.fab");
-    with_lowered_case_mode_and_interner(body(source), "en", false, true, |validated, interner| {
+    let source = include_str!("../../../../corpus/behavior/lockstep/dynamic-range-equal-lengths/main.fab");
+    // The single-module lowering harness has no Norma import resolver.
+    let source = body(source)
+        .replace("import from \"norma:console\"\n\n", "")
+        .replace("console.out ⇇ ", "print ")
+        .replace("\\n\"(", "\"(");
+    with_lowered_case_mode_and_interner(&source, "en", false, true, |validated, interner| {
         radix_mir_clif::emit_object(validated, interner).expect("CLIF emits carried aligned ranges");
     });
 }

@@ -1352,7 +1352,7 @@ impl FunctionBuilder<'_> {
         }
 
         // The checker rejects unequal literal extents. Defend this invariant
-        // here as well rather than silently lowering a shortest-source walk.
+        // here as well rather than silently lowering an unequal-length walk.
         let Some(lengths) = axes
             .iter()
             .map(|axis| axis.length)

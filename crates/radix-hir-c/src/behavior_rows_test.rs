@@ -305,12 +305,19 @@ fn range_lockstep_conversion_stops_before_the_term_on_c() {
     assert!(String::from_utf8_lossy(&run.stderr).contains("integer conversion out of range"));
 }
 
+/// An unproven dynamic length beside a converted binder is admitted on C:
+/// the walk compares both lengths before the body and traps when they differ.
 #[test]
-fn range_lockstep_conversion_refuses_unproven_lengths_on_c() {
+fn range_lockstep_conversion_traps_unproven_mismatch_before_the_term_on_c() {
     let source = row_source("reduction", "range-lockstep-conversion-unproven-c");
-    let result = crate::test_support::compile_c("range-lockstep-conversion-unproven-c", &source);
-    assert!(result.output.is_none());
-    assert!(result.diagnostics.iter().any(|d| d.code == Some("E0925")));
+    let run = run_c_output(&program("range-lockstep-conversion-unproven-c", &source));
+    assert_eq!(run.status.code(), Some(70));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "before\n");
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length"),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
 
 #[test]

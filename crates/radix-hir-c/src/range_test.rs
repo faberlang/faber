@@ -540,17 +540,23 @@ fn lockstep_range_lengths_trap_after_ordered_entries() {
     );
 }
 
-/// Run the checked-in statement walks verbatim; the carried-reduction tail
-/// still requires a static length proof on C.
+/// Run the checked-in statement walks; the carried-reduction tail still
+/// requires a static length proof on C.
 #[test]
-fn lockstep_dynamic_range_shortest_corpus_statements() {
+fn lockstep_dynamic_range_corpus_statements_walk_equal_lengths() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/behavior/lockstep/dynamic-range-shortest/main.fab");
-    let corpus = std::fs::read_to_string(path).unwrap();
+        .join("../../corpus/behavior/lockstep/dynamic-range-equal-lengths/main.fab");
+    // The single-unit C harness does not resolve Norma imports. Keep the
+    // same output and range source by using print for the console writes.
+    let corpus = std::fs::read_to_string(path)
+        .unwrap()
+        .replace("import from \"norma:console\"\n\n", "")
+        .replace("console.out ⇇ ", "print ")
+        .replace("\\n\"(", "\"(");
     let (statements, tail) = corpus.split_once("    let int folded ← reduce").unwrap();
-    assert!(tail.contains("print folded\n}"));
+    assert!(tail.contains("print \"§\"(folded)\n}"));
     let (full_main, _) = corpus.split_once("\n+++ faber test\n").unwrap();
-    let full = crate::test_support::compile_c("dynamic-range-shortest.fab", full_main);
+    let full = crate::test_support::compile_c("dynamic-range-equal-lengths.fab", full_main);
     assert!(full.output.is_none());
     assert!(
         full.diagnostics.iter().any(|d| { d.code == Some("E0925") }),
@@ -562,10 +568,35 @@ fn lockstep_dynamic_range_shortest_corpus_statements() {
     let source = format!("{statements}}}\n");
     assert_eq!(
         crate::test_support::run_c_code(&crate::test_support::program(
-            "dynamic-range-shortest.fab",
+            "dynamic-range-equal-lengths.fab",
             &source
         )),
         expected
+    );
+}
+
+/// The target-neutral reduction case runs its equal-length walks on C: each
+/// lockstep holds one shared length, so no mismatch trap fires and the empty
+/// pair folds to the coalesced fallback.
+#[test]
+fn lockstep_reduction_equal_lengths_case_prints_its_oracle_on_c() {
+    let corpus = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../corpus/behavior/implied-range/lockstep-reductions-walk-equal-lengths/main.fab",
+    ))
+    .unwrap();
+    let (source, oracle) = corpus.split_once("+++ text stdout\n").unwrap();
+    let run = crate::test_support::run_c_output(&crate::test_support::program(
+        "lockstep-reductions-walk-equal-lengths.fab",
+        source,
+    ));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim_end(),
+        oracle.trim_end()
     );
 }
 
