@@ -56,10 +56,9 @@ impl TypeChecker<'_> {
     /// A root `Intervallum` enables `allow_intervallum_step` for the duration of
     /// expression checking; other roots delegate without changing that flag.
     /// Range loops and bracket windows use this to keep a dynamic step in HIR
-    /// rather than require it in the stored type. The flag applies throughout that
-    /// recursive check, not just to the root's stride; a non-interval root preserves
-    /// whatever context is already active. The previous flag is restored on normal
-    /// return. Child type annotations, inference changes, and diagnostics are retained;
+    /// rather than require it in the stored type. Children of the root are checked
+    /// as stored values; a non-interval root preserves the active context. The
+    /// previous flag is restored on normal return. Child type annotations, inference changes, and diagnostics are retained;
     /// the caller must not treat the returned default-stride type as the actual step.
     pub fn check_expr_allowing_direct_intervallum_step(
         &mut self,
@@ -231,10 +230,33 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
         span: radix_lexer::Span,
     ) -> TypeId {
-        // Consume root loop-head admission immediately so nested intervals in
-        // `start`, `end`, or `step` of either finite or unbounded loop heads
-        // are checked as ordinary runtime range values.
-        let allow_unbounded = self.intervallum_mode.consume_root_unbounded();
+        let root_mode = self.intervallum_mode.enter_stored();
+        let result = self.check_intervallum_expr_root(
+            start,
+            end,
+            step,
+            implied_start,
+            kind,
+            expected,
+            span,
+            root_mode,
+        );
+        self.intervallum_mode.restore(root_mode);
+        result
+    }
+
+    fn check_intervallum_expr_root(
+        &mut self,
+        start: &mut HirExpression,
+        end: &mut HirExpression,
+        step: &mut Option<Box<HirExpression>>,
+        implied_start: bool,
+        kind: radix_hir::HirRangeKind,
+        expected: Option<TypeId>,
+        span: radix_lexer::Span,
+        root_mode: IntervallumMode,
+    ) -> TypeId {
+        let allow_unbounded = matches!(root_mode, IntervallumMode::DirectUnboundedLoopHead);
         if radix_hir::unbounded_range_direction(end).is_some() {
             return self.check_unbounded_intervallum_expr(
                 start,
@@ -300,9 +322,7 @@ impl TypeChecker<'_> {
                     step_expr.span,
                 );
             }
-            if !self
-                .intervallum_mode
-                .defers_nonpositive_step_to_entry(implied_start)
+            if !root_mode.defers_nonpositive_step_to_entry(implied_start)
                 && constant_step_is_not_positive(step_expr)
             {
                 self.error_id(
@@ -313,6 +333,9 @@ impl TypeChecker<'_> {
             }
         }
 
+        // Child checking is complete. Root type construction and joins must see
+        // the original direct-consumer permissions, not the children's mode.
+        self.intervallum_mode.restore(root_mode);
         // Admit and constrain both endpoints before joining: a range estimate is
         // not permission to accept an otherwise unsupported bound representation.
         self.require_intervallum_bound(start_ty, start.span);

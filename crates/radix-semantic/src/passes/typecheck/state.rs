@@ -581,21 +581,14 @@ impl IntervallumMode {
         std::mem::replace(self, Self::DirectUnboundedLoopHead)
     }
 
-    /// Consume root unbounded `±∞` admission so nested intervals inside `start`,
-    /// `end`, or `step` are checked as ordinary bounded intervals while preserving
-    /// direct-step admission.
-    pub(crate) fn consume_root_unbounded(&mut self) -> bool {
-        match *self {
-            Self::DirectUnboundedLoopHead => {
-                *self = Self::DirectStep;
-                true
-            }
-            Self::Stored | Self::DirectStep | Self::DirectWalkSource => false,
-        }
+    /// Check a root interval's children as stored values, returning its permissions.
+    pub(crate) fn enter_stored(&mut self) -> Self {
+        std::mem::replace(self, Self::Stored)
     }
 
     /// Restore a mode previously returned by [`Self::enter_direct_step`],
-    /// [`Self::enter_walk_source`], or [`Self::enter_unbounded_loop_head`].
+    /// [`Self::enter_walk_source`], [`Self::enter_unbounded_loop_head`], or
+    /// [`Self::enter_stored`].
     pub(crate) fn restore(&mut self, previous: Self) {
         *self = previous;
     }

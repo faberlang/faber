@@ -928,7 +928,7 @@ fn intervallum_mode_nested_consumption_bfs_model_check() {
             assert!(model.mode.allows_direct_step());
         }
 
-        for op in 0u8..4 {
+        for op in 0u8..5 {
             let mut mode = model.mode;
             let mut saved = model.saved.clone();
             match op {
@@ -952,13 +952,21 @@ fn intervallum_mode_nested_consumption_bfs_model_check() {
                     saved.push(prev);
                 }
                 2 => {
-                    let was_unbounded = mode.allows_unbounded();
-                    let was_step = mode.allows_direct_step();
-                    let consumed = mode.consume_root_unbounded();
-                    assert_eq!(consumed, was_unbounded);
-                    assert!(!mode.allows_unbounded());
-                    // Direct-step admission is preserved when root unbounded is consumed.
-                    assert_eq!(mode.allows_direct_step(), was_step);
+                    if saved.len() >= 3 {
+                        continue;
+                    }
+                    let prev = mode.enter_walk_source();
+                    assert!(mode.allows_direct_step());
+                    assert_eq!(mode.allows_unbounded(), prev.allows_unbounded());
+                    saved.push(prev);
+                }
+                3 => {
+                    if saved.len() >= 3 {
+                        continue;
+                    }
+                    let prev = mode.enter_stored();
+                    assert_eq!(mode, IntervallumMode::Stored);
+                    saved.push(prev);
                 }
                 _ => {
                     if let Some(prev) = saved.pop() {

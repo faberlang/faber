@@ -30,7 +30,7 @@ fn explicit_reduction_literal_nonpositive_steps_reach_the_entry_trap() {
     // A range reduction source is a direct walk: a literal nonpositive step
     // is deferred to the consumer's `RangeStep` entry trap instead of the
     // static rejection, so the classification below the checker can see it.
-    for step in ["0", "-2"] {
+    for step in ["0", "-2", "(1 - 1)"] {
         let source = format!(
             "incipit {{\n    nota reducta via summa ex 0 ‥ 3 per {step} sit i {{ redde i }}\n}}\n"
         );
@@ -138,4 +138,34 @@ fn decimal_step_reject_corpus_reaches_semantic_analysis() {
         source,
         radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric011,
     );
+}
+
+#[test]
+fn nested_stored_steps_in_direct_walk_operands_are_rejected() {
+    use radix_diagnostics::DiagnosticId::IntervalValueStepUnsupported;
+    let prefix = "functio take(intervallum<numerus> r) → numerus { redde 1 }\n";
+    for head in [
+        "itera ab take(0 ‥ 3 per 0) ‥ 5 sit i { nota i }",
+        "itera ab 0 ‥ take(0 ‥ 3 per 0) sit i { nota i }",
+        "itera ab 0 ‥ 5 per take(0 ‥ 3 per 0) sit i { nota i }",
+        "itera ab take(0 ‥ 3 per 0) ‥ ∞ sit i { nota i }",
+        "itera ab 0 ‥ ∞ per take(0 ‥ 3 per 0) sit i { nota i }",
+        "nota reducta via summa ex take(0 ‥ 3 per 0) ‥ 5 sit i { redde i }",
+        "nota reducta via summa ex 0 ‥ take(0 ‥ 3 per 0) sit i { redde i }",
+        "nota reducta via summa ex 0 ‥ 5 per take(0 ‥ 3 per 0) sit i { redde i }",
+        "itera ab 0 ‥ 5, ab take(0 ‥ 3 per 0) ‥ 5 sit i, j { nota j }",
+        "itera ab 0 ‥ 5, ab 0 ‥ take(0 ‥ 3 per 0) sit i, j { nota j }",
+        "itera ab 0 ‥ 5, ab 0 ‥ 5 per take(0 ‥ 3 per 0) sit i, j { nota j }",
+        "itera ab 0 ‥ 5 cum take(0 ‥ 3 per 0) ‥ 5 sit i cum j { nota j }",
+        "itera ab 0 ‥ 5 cum 0 ‥ take(0 ‥ 3 per 0) sit i cum j { nota j }",
+        "itera ab 0 ‥ 5 cum 0 ‥ 5 per take(0 ‥ 3 per 0) sit i cum j { nota j }",
+        "nota reducta via summa ex 0 ‥ 5 cum take(0 ‥ 3 per 0) ‥ 5 sit i cum j { redde i }",
+        "nota reducta via summa ex 0 ‥ 5 cum 0 ‥ take(0 ‥ 3 per 0) sit i cum j { redde i }",
+        "nota reducta via summa ex 0 ‥ 5 cum 0 ‥ 5 per take(0 ‥ 3 per 0) sit i cum j { redde i }",
+    ] {
+        assert_rejects_with_id_la(
+            &format!("{prefix}incipit {{ {head} }}"),
+            IntervalValueStepUnsupported,
+        );
+    }
 }
