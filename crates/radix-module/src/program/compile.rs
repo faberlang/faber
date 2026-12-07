@@ -1963,6 +1963,7 @@ fn provider_unit_for_target_inner(
         kernel_eligibility,
         shape_obligations,
         mut diagnostics,
+        local_constant_facts,
         provider_units: nested,
         ..
     } = unit;
@@ -1981,6 +1982,7 @@ fn provider_unit_for_target_inner(
         shape_obligations,
         diagnostics,
         nested,
+        local_constant_facts,
     })))
 }
 

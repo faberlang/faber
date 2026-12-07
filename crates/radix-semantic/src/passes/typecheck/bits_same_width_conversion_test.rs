@@ -170,6 +170,7 @@ fn decimal_d64_exact_width_bits_bitcasts_accept_and_mismatched_widths_refuse() {
         &mut ok_fixture.result.radix_lanes,
         &mut ok_fixture.result.types,
         &mut ok_fixture.interner,
+        &ok_fixture.result.local_constant_facts,
     )
     .expect("d64 <-> b64 generic instantiation must specialize cleanly");
 
@@ -188,6 +189,7 @@ fn decimal_d64_exact_width_bits_bitcasts_accept_and_mismatched_widths_refuse() {
         &mut bad_fixture.result.radix_lanes,
         &mut bad_fixture.result.types,
         &mut bad_fixture.interner,
+        &bad_fixture.result.local_constant_facts,
     )
     .expect_err("d64 -> b32 generic instantiation must be refused");
     assert!(

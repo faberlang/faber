@@ -11,20 +11,24 @@
 //! 3. Applies the concrete compile-time store rule to every new instance.
 
 use super::air_specialize::{
-    AirSpecializationReport, SpecializationSelector, specialize_requested_with_selector,
+    AirSpecializationReport, AirSpecializationRequest, SpecializationSelector,
+    specialize_requested_with_selector,
 };
 pub use super::operator_policy_validate::validate_specialized_operator_policies;
 use crate::{
     RadixLaneMetadata, Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type,
     TypeParamConstraint, TypeTable,
 };
-use handroll::FxHashSet;
+use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_stmt};
 use radix_hir::{
-    DefId, HirExpression, HirExpressionKind, HirFunction, HirId, HirModule, HirStatement,
-    HirStatementKind,
+    DefId, HirConst, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind,
+    HirLocal, HirModule, HirStatement, HirStatementKind, HirStatic,
 };
 use radix_lexer::{Interner, Span};
+use std::collections::VecDeque;
+
+use super::local_constants::LocalConstantFact;
 
 use radix_diagnostics::DiagnosticId;
 
@@ -66,15 +70,17 @@ fn fixed_bit_width(types: &TypeTable, ty: radix_types::TypeId) -> Option<u32> {
 /// # Errors
 ///
 /// Returns `SEM011 numeric_param_cross_module_unspecialized` diagnostics for every cross-module
-/// call to an exported float-generic function in `hir`.
+/// call to an exported float-generic function in `hir`, or the witness-time faults of the
+/// owning unit's deferred local constants.
 pub fn specialize(
     hir: &mut HirModule,
     resolver: &Resolver,
     lanes: &mut RadixLaneMetadata,
     types: &mut TypeTable,
     interner: &mut Interner,
+    facts: &[LocalConstantFact],
 ) -> Result<AirSpecializationReport, Vec<SemanticError>> {
-    specialize_with_kernels(hir, resolver, lanes, types, interner, false)
+    specialize_with_kernels(hir, resolver, lanes, types, interner, false, facts)
 }
 
 /// Refuses cross-module numeric-generic calls and specializes same-module numeric-generic
@@ -84,7 +90,8 @@ pub fn specialize(
 /// # Errors
 ///
 /// Returns `SEM011 numeric_param_cross_module_unspecialized` diagnostics for cross-module calls,
-/// or instance store/bits range diagnostics on concrete clones.
+/// instance store/bits range diagnostics on concrete clones, or the witness-time faults of
+/// the owning unit's deferred local constants.
 pub fn specialize_with_kernels(
     hir: &mut HirModule,
     resolver: &Resolver,
@@ -92,6 +99,7 @@ pub fn specialize_with_kernels(
     types: &mut TypeTable,
     interner: &mut Interner,
     include_kernels: bool,
+    facts: &[LocalConstantFact],
 ) -> Result<AirSpecializationReport, Vec<SemanticError>> {
     specialize_with_options(
         hir,
@@ -102,6 +110,7 @@ pub fn specialize_with_kernels(
         include_kernels,
         true,
         true,
+        facts,
     )
 }
 
@@ -116,7 +125,8 @@ pub fn specialize_with_kernels(
 /// # Errors
 ///
 /// Returns `SEM011 numeric_param_cross_module_unspecialized` diagnostics for cross-module calls
-/// when `refuse_cross_module` is `true`, or instance store/bits range diagnostics on clones.
+/// when `refuse_cross_module` is `true`, instance store/bits range diagnostics on clones, or
+/// the witness-time faults of the owning unit's deferred local constants.
 #[allow(clippy::too_many_arguments)]
 pub fn specialize_with_options(
     hir: &mut HirModule,
@@ -127,6 +137,7 @@ pub fn specialize_with_options(
     include_kernels: bool,
     refuse_cross_module: bool,
     remove_unused_templates: bool,
+    facts: &[LocalConstantFact],
 ) -> Result<AirSpecializationReport, Vec<SemanticError>> {
     specialize_with_options_and_locale(
         hir,
@@ -138,17 +149,25 @@ pub fn specialize_with_options(
         refuse_cross_module,
         remove_unused_templates,
         None,
+        facts,
     )
 }
 
 /// Like [`specialize_with_options`], accepting the reader locale pack so localized
 /// conversion policy bindings resolve and canonicalize against the active surface.
 ///
+/// `facts` are the local-constant admission facts of the owning unit
+/// (`local_constants::check` on the same HIR, presentation, types and resolver).
+/// Every deferred width-dependent local in a new instance is re-evaluated with its
+/// witness here, so an instance with a faulty or unfolded initializer is never
+/// published; every specialization entry point routes through this gate.
+///
 /// # Errors
 ///
 /// Returns cross-module numeric-generic refusals, instance store/bits range diagnostics,
-/// or `SEM016 conversio_via_policy_param_mismatch` when a specialized conversion `via`
-/// policy binding is rejected by the real conversion checker's template verdicts.
+/// `SEM016 conversio_via_policy_param_mismatch` when a specialized conversion `via`
+/// policy binding is rejected by the real conversion checker's template verdicts, or
+/// the witness-time semantic diagnostics of the re-evaluated locals.
 #[allow(clippy::too_many_arguments)]
 pub fn specialize_with_options_and_locale(
     hir: &mut HirModule,
@@ -160,6 +179,7 @@ pub fn specialize_with_options_and_locale(
     refuse_cross_module: bool,
     remove_unused_templates: bool,
     locale_pack: Option<&crate::LocalePack>,
+    facts: &[LocalConstantFact],
 ) -> Result<AirSpecializationReport, Vec<SemanticError>> {
     if refuse_cross_module {
         let errors = collect_cross_module_calls(hir, resolver, types, interner);
@@ -172,33 +192,96 @@ pub fn specialize_with_options_and_locale(
     } else {
         SpecializationSelector::NumericHost
     };
-    let report = specialize_requested_with_selector(
+    materialize_checked(
         hir,
         lanes,
         types,
         interner,
+        resolver,
+        locale_pack,
+        facts,
         &[],
         selector,
         remove_unused_templates,
-    );
-    let mut errors = check_instance_constant_stores(hir, &report, types, interner);
-    errors.extend(validate_specialized_conversion_policies(
-        hir,
-        &report,
-        types,
-        interner,
-        locale_pack,
-    ));
-    errors.extend(validate_specialized_operator_policies(
-        hir,
-        &report,
-        types,
-        interner,
-        locale_pack,
-    ));
-    if !errors.is_empty() {
-        return Err(errors);
+    )
+}
+
+/// Materialize same-unit calls and explicit package requests with the owning
+/// unit's constant obligations. Run policy checks before folding the expressions
+/// they inspect. With witness obligations, worklist clones and call rewrites
+/// are staged until every concrete instance has passed validation.
+///
+/// # Errors
+/// Returns the original semantic faults when a concrete witness is invalid.
+#[allow(clippy::too_many_arguments)]
+pub fn materialize_checked(
+    hir: &mut HirModule,
+    lanes: &mut RadixLaneMetadata,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: &Resolver,
+    locale_pack: Option<&crate::LocalePack>,
+    facts: &[LocalConstantFact],
+    requests: &[AirSpecializationRequest],
+    selector: SpecializationSelector,
+    remove_unused_templates: bool,
+) -> Result<AirSpecializationReport, Vec<SemanticError>> {
+    let materialize = |hir: &mut HirModule,
+                       lanes: &mut RadixLaneMetadata,
+                       types: &mut TypeTable,
+                       interner: &mut Interner| {
+        let mut report = specialize_requested_with_selector(
+            hir,
+            lanes,
+            types,
+            interner,
+            requests,
+            selector,
+            remove_unused_templates,
+        );
+        let mut errors = if selector == SpecializationSelector::AirLane {
+            report.unmatched_policy_dispatch_errors()
+        } else {
+            check_instance_constant_stores(hir, &report, types, interner)
+        };
+        errors.extend(validate_specialized_conversion_policies(
+            hir,
+            &report,
+            types,
+            interner,
+            locale_pack,
+        ));
+        errors.extend(validate_specialized_operator_policies(
+            hir,
+            &report,
+            types,
+            interner,
+            locale_pack,
+        ));
+        if errors.is_empty() {
+            errors.extend(check_instance_local_constants(
+                hir,
+                &mut report,
+                types,
+                interner,
+                resolver,
+                facts,
+            ));
+        }
+        if errors.is_empty() {
+            Ok(report)
+        } else {
+            Err(errors)
+        }
+    };
+    if facts.is_empty() {
+        return materialize(hir, lanes, types, interner);
     }
+    let mut staged_hir = hir.clone();
+    let mut staged_lanes = lanes.clone();
+    let report = materialize(&mut staged_hir, &mut staged_lanes, types, interner)?;
+    *hir = staged_hir;
+    *lanes = staged_lanes;
     Ok(report)
 }
 
@@ -328,6 +411,199 @@ pub fn check_instance_constant_stores(
         }
     }
     visitor.errors
+}
+
+/// Re-evaluate the width-dependent local constants of each new instance.
+///
+/// WHY: admission defers a marked local whose arithmetic or store check needs
+/// a concrete width witness (`I.MAX + 1`, or a copy of one). The instance's
+/// members are now literals, so the dependency closure of every deferred root
+/// is evaluated in the owning module's constant environment (its folded module
+/// constants and resolver-carried imports) with the ordinary `statics` rules.
+/// Witness-time overflow, division by zero, and store-policy faults keep the
+/// evaluator's diagnostics and spans; a successful closure replaces its roots
+/// in the clone with literals whose new node IDs start above the live module.
+fn check_instance_local_constants(
+    hir: &mut HirModule,
+    report: &mut AirSpecializationReport,
+    types: &TypeTable,
+    interner: &mut Interner,
+    resolver: &Resolver,
+    facts: &[LocalConstantFact],
+) -> Vec<SemanticError> {
+    if facts.is_empty() {
+        return Vec::new();
+    }
+    let mut errors = Vec::new();
+    for (key, instance) in &report.instance_defs {
+        let roots: Vec<DefId> = facts
+            .iter()
+            .filter(|fact| fact.owner == key.template && fact.deferred)
+            .map(|fact| fact.local)
+            .collect();
+        if roots.is_empty() {
+            continue;
+        }
+        // Dependency closure: a local-to-local path is a dependency even when
+        // the initializer holds no member node.
+        let mut involved: Vec<DefId> = Vec::new();
+        let mut queue: VecDeque<DefId> = roots.into_iter().collect();
+        while let Some(def_id) = queue.pop_front() {
+            if involved.contains(&def_id) {
+                continue;
+            }
+            involved.push(def_id);
+            if let Some(fact) = facts
+                .iter()
+                .find(|fact| fact.owner == key.template && fact.local == def_id)
+            {
+                queue.extend(fact.dependencies.iter().copied());
+            }
+        }
+        if let Err(found) = fold_instance_locals(
+            hir,
+            *instance,
+            &involved,
+            types,
+            interner,
+            resolver,
+            &mut report.next_hir_id,
+        ) {
+            errors.extend(found);
+        }
+    }
+    errors
+}
+
+fn fold_instance_locals(
+    hir: &mut HirModule,
+    instance: DefId,
+    involved: &[DefId],
+    types: &TypeTable,
+    interner: &mut Interner,
+    resolver: &Resolver,
+    next_hir: &mut u32,
+) -> Result<(), Vec<SemanticError>> {
+    let Some(item_idx) = hir.items.iter().position(|item| item.def_id == instance) else {
+        return Ok(());
+    };
+    let radix_hir::HirItemKind::Function(function) = &hir.items[item_idx].kind else {
+        return Ok(());
+    };
+    let locals = InstanceLocals {
+        involved,
+        found: Vec::new(),
+    }
+    .collect(function);
+    if locals.is_empty() {
+        return Ok(());
+    }
+    let mut scratch = HirModule {
+        items: hir
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(&item.kind, HirItemKind::Constant(konst) if konst.statica.is_some())
+            })
+            .cloned()
+            .collect(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    // Synthetic item IDs are scratch-only; published literal children use the
+    // same allocator as specialization, seeded above all live clones.
+    let mut required = FxHashSet::default();
+    for (idx, local) in locals.iter().enumerate() {
+        let (Some(init), Some(ty)) = (&local.init, local.ty) else {
+            continue;
+        };
+        required.insert(local.def_id);
+        scratch.items.push(HirItem {
+            id: HirId(*next_hir + idx as u32),
+            def_id: local.def_id,
+            annotations: Vec::new(),
+            span: init.span,
+            kind: HirItemKind::Constant(HirConst {
+                name: local.name,
+                ty: Some(ty),
+                value: init.clone(),
+                mutable: false,
+                is_await: false,
+                statica: Some(HirStatic {
+                    authored: None,
+                    size_decl: false,
+                }),
+            }),
+        });
+    }
+    let (errors, _) = crate::passes::statics::fold_local_constants(
+        &mut scratch,
+        types,
+        interner,
+        resolver,
+        None,
+        Some(&required),
+        Some(next_hir),
+    );
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let folded: FxHashMap<DefId, HirExpression> = scratch
+        .items
+        .into_iter()
+        .filter_map(|item| match item.kind {
+            HirItemKind::Constant(konst)
+                if required.contains(&item.def_id)
+                    && konst.statica.as_ref().is_some_and(|s| s.authored.is_some()) =>
+            {
+                Some((item.def_id, konst.value))
+            }
+            _ => None,
+        })
+        .collect();
+    if folded.is_empty() {
+        return Ok(());
+    }
+    let radix_hir::HirItemKind::Function(function) = &mut hir.items[item_idx].kind else {
+        return Ok(());
+    };
+    struct Replace<'a> {
+        folded: &'a FxHashMap<DefId, HirExpression>,
+    }
+    impl HirVisitorMut for Replace<'_> {
+        fn visit_local_mut(&mut self, local: &mut HirLocal) {
+            if let Some(init) = self.folded.get(&local.def_id) {
+                local.init = Some(init.clone());
+            }
+            radix_hir::visit::walk_local_mut(self, local);
+        }
+    }
+    Replace { folded: &folded }.visit_function_mut(function);
+    Ok(())
+}
+
+/// Owned copies of the instance's involved marked locals.
+struct InstanceLocals<'a> {
+    involved: &'a [DefId],
+    found: Vec<HirLocal>,
+}
+
+impl InstanceLocals<'_> {
+    fn collect(mut self, function: &HirFunction) -> Vec<HirLocal> {
+        self.visit_function(function);
+        self.found
+    }
+}
+
+impl HirVisitor for InstanceLocals<'_> {
+    fn visit_local(&mut self, local: &HirLocal) {
+        if self.involved.contains(&local.def_id) {
+            self.found.push(local.clone());
+        }
+        radix_hir::visit::walk_local(self, local);
+    }
 }
 
 struct InstanceConstantStoreChecker<'a> {

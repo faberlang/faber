@@ -131,6 +131,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
         gpu_builtins: Vec::new(),
         capability_provenance: FunctionProvenanceTableWire::default(),
         provider_units: BTreeMap::new(),
+        local_constant_facts: Vec::new(),
         shape_obligations: crate::artifact::ShapeObligationTableWire::default(),
         contract_roles: crate::artifact::ContractRolesWire::default(),
         kernel_requirements: crate::artifact::KernelRequirementsWire::default(),

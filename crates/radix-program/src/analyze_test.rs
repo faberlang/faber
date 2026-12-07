@@ -1385,7 +1385,6 @@ fn package_numeric_gate_preserves_manifest_stage_helper_rounding() {
             &radix_module::semantic::passes::air_specialize::AirSpecializationReport::default(),
             radix_types::DeviceMode::Explicit,
             false,
-            None,
             &mut errors,
         );
         assert!(errors.is_empty(), "{errors:?}");

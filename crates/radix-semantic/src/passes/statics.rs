@@ -216,7 +216,7 @@ pub fn reject_top_level_bindings(hir: &HirModule, interner: &Interner) -> Vec<Se
 /// exhaustion may panic in overflow-checked builds or wrap otherwise. Callers
 /// must leave ID headroom even when no replacement ultimately needs a child.
 pub fn fold(hir: &mut HirModule, types: &TypeTable, interner: &mut Interner) -> Vec<SemanticError> {
-    fold_inner(hir, types, interner, None, false, None)
+    fold_inner(hir, types, interner, None, false, None, None, None).0
 }
 
 /// Fold module constants with imported scalar values from installed interfaces.
@@ -244,24 +244,44 @@ pub fn fold_with_imports(
     interner: &mut Interner,
     resolver: &Resolver,
 ) -> Vec<SemanticError> {
-    fold_inner(hir, types, interner, Some(resolver), false, None)
-}
-
-/// Validate local constants while preserving width-parameter members symbolically.
-pub(crate) fn fold_local_constants(
-    hir: &mut HirModule,
-    types: &TypeTable,
-    interner: &mut Interner,
-    resolver: &Resolver,
-    width_params: &FxHashSet<DefId>,
-) -> Vec<SemanticError> {
     fold_inner(
         hir,
         types,
         interner,
         Some(resolver),
         false,
-        Some(width_params),
+        None,
+        None,
+        None,
+    )
+    .0
+}
+
+/// Validate local constants while preserving width-parameter members symbolically.
+///
+/// Returns the reportable diagnostics and, separately, the marked locals whose
+/// initializer can only be checked against a concrete width witness: those are
+/// quiet at admission and must be re-evaluated when their template is
+/// specialized. Concrete instance evaluation supplies its required scalar
+/// locals and the module's fresh-node cursor for any published literal children.
+pub(super) fn fold_local_constants(
+    hir: &mut HirModule,
+    types: &TypeTable,
+    interner: &mut Interner,
+    resolver: &Resolver,
+    width_params: Option<&super::local_constants::WidthParams>,
+    required_scalars: Option<&FxHashSet<DefId>>,
+    next_id: Option<&mut u32>,
+) -> (Vec<SemanticError>, Vec<DefId>) {
+    fold_inner(
+        hir,
+        types,
+        interner,
+        Some(resolver),
+        false,
+        width_params,
+        required_scalars,
+        next_id,
     )
 }
 
@@ -283,7 +303,10 @@ pub fn fold_with_imports_preserving_field_defaults(
         Some(resolver),
         preserve_field_defaults,
         None,
+        None,
+        None,
     )
+    .0
 }
 
 /// Extract the interface payload of a typed, normally already-folded initializer.
@@ -320,6 +343,8 @@ pub fn export_value(
         state: FxHashMap::default(),
         allow_nonfinite_float: false,
         width_params: None,
+        width_owner: None,
+        concrete_local_fold: false,
     };
     let allow_nonfinite = declared.is_some_and(|ty| evaluator.is_policy_float(ty));
     evaluator.allow_nonfinite_float = allow_nonfinite;
@@ -342,7 +367,7 @@ fn scalar_value(value: Value) -> Option<InterfaceConstValue> {
         Value::Float(v) => Some(InterfaceConstValue::Float(v)),
         Value::Bool(b) => Some(InterfaceConstValue::Bool(b)),
         Value::Text(text) => Some(InterfaceConstValue::Text(text)),
-        Value::Opaque | Value::Symbolic(_) => None,
+        Value::Opaque | Value::Symbolic(..) => None,
     }
 }
 
@@ -385,8 +410,10 @@ fn fold_inner(
     interner: &mut Interner,
     imports: Option<&Resolver>,
     preserve_field_defaults: bool,
-    width_params: Option<&FxHashSet<DefId>>,
-) -> Vec<SemanticError> {
+    width_params: Option<&super::local_constants::WidthParams>,
+    required_scalars: Option<&FxHashSet<DefId>>,
+    next_id: Option<&mut u32>,
+) -> (Vec<SemanticError>, Vec<DefId>) {
     // Snapshotting lets dependency evaluation remain independent of source order
     // and prevents a rewritten initializer from changing another evaluation.
     let mut inits = FxHashMap::default();
@@ -407,7 +434,7 @@ fn fold_inner(
         }
     }
     if order.is_empty() && !has_field_defaults {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
 
     let mut evaluator = Evaluator {
@@ -417,16 +444,30 @@ fn fold_inner(
         state: FxHashMap::default(),
         allow_nonfinite_float: false,
         width_params,
+        width_owner: None,
+        concrete_local_fold: required_scalars.is_some(),
     };
     // Keep a source-order list alongside the lookup map: DFS may evaluate a
     // later declaration first, but diagnostic ordering must not depend on the
     // hash map or on which dependent happened to reach a faulty initializer.
     let mut errors = Vec::new();
+    let mut unresolved = None;
     for def_id in &order {
-        if let Err(fault) = evaluator.eval_static(*def_id, interner)
-            && fault.issue != ISSUE_DEPENDENCY
-            && fault.issue != ISSUE_DEFERRED
-        {
+        let result = evaluator.eval_static(*def_id, interner);
+        let required_scalar = required_scalars.is_some_and(|required| required.contains(def_id));
+        let fault = match result {
+            Ok(Value::Opaque | Value::Symbolic(..)) if required_scalar => Some(Fault::at(
+                ISSUE_NOT_CONSTANT,
+                evaluator.inits[def_id].1.span,
+            )),
+            Err(fault) if required_scalar && fault.is_quiet() => {
+                unresolved.get_or_insert((*def_id, fault.span));
+                None
+            }
+            Err(fault) if !fault.is_quiet() => Some(fault),
+            _ => None,
+        };
+        if let Some(fault) = fault {
             let name = evaluator.inits[def_id].0;
             let kind = if fault.issue == ISSUE_CYCLE {
                 SemanticErrorKind::CircularDependency
@@ -439,8 +480,31 @@ fn fold_inner(
             );
         }
     }
-    if !errors.is_empty() {
-        return errors;
+    if errors.is_empty()
+        && let Some((def, span)) = unresolved
+    {
+        errors.push(
+            SemanticError::from_id(
+                ISSUE_NOT_CONSTANT,
+                SemanticErrorKind::StaticInitializerInvalid,
+                span,
+            )
+            .with_arg("name", interner.resolve(evaluator.inits[&def].0)),
+        );
+    }
+    let deferred = order
+        .iter()
+        .copied()
+        .filter(|def| {
+            width_params.is_some_and(|params| params.owner(*def).is_some())
+                && matches!(
+                    evaluator.state.get(def),
+                    Some(State::Done(Ok(Value::Symbolic(..))))
+                )
+        })
+        .collect::<Vec<_>>();
+    if !errors.is_empty() || !deferred.is_empty() {
+        return (errors, deferred);
     }
 
     // Evaluate constant expressions in class field defaults and class `const`
@@ -567,7 +631,7 @@ fn fold_inner(
         }
     }
     if !errors.is_empty() {
-        return errors;
+        return (errors, deferred);
     }
 
     // Reuse every cached result, including quiet failures. Empty `inits` is safe
@@ -581,8 +645,13 @@ fn fold_inner(
             state,
             allow_nonfinite_float: false,
             width_params,
+            width_owner: None,
+            concrete_local_fold: required_scalars.is_some(),
         },
-        next_id: max_hir_id(hir) + 1,
+        next_id: next_id
+            .as_deref()
+            .copied()
+            .unwrap_or_else(|| max_hir_id(hir) + 1),
     };
     for item in &mut hir.items {
         let HirItemKind::Constant(konst) = &mut item.kind else {
@@ -592,7 +661,12 @@ fn fold_inner(
             continue;
         };
         let authored = konst.value.clone();
-        if rewriter.rewrite_root(&mut konst.value, konst.ty, interner) {
+        if rewriter.rewrite_root(
+            &mut konst.value,
+            konst.ty,
+            interner,
+            required_scalars.is_some_and(|ids| ids.contains(&item.def_id)),
+        ) {
             statica.authored = Some(Box::new(authored));
         }
     }
@@ -611,7 +685,10 @@ fn fold_inner(
             }
         }
     }
-    Vec::new()
+    if let Some(next_id) = next_id {
+        *next_id = rewriter.next_id;
+    }
+    (Vec::new(), deferred)
 }
 
 /// Peel an outer implicit store conversion on a class field default so the
@@ -717,7 +794,7 @@ enum Value {
     /// `nihil`, a JSON/regex/ascii/bytes literal, or a decimal-width value.
     Opaque,
     /// A checked numeric parameter member awaiting specialization.
-    Symbolic(TypeId),
+    Symbolic(ScalarKind, TypeId),
 }
 
 /// Internal failure transported until the owning constant supplies its name.
@@ -733,6 +810,12 @@ impl Fault {
     /// Attach a diagnostic ID to its expression without emitting a diagnostic yet.
     fn at(issue: DiagnosticId, span: Span) -> Self {
         Self { issue, span }
+    }
+
+    /// Whether the fault is a quiet marker: a failed dependency carries its own
+    /// diagnostic elsewhere, and a deferred initializer waits for its witness.
+    fn is_quiet(&self) -> bool {
+        self.issue == ISSUE_DEPENDENCY || self.issue == ISSUE_DEFERRED
     }
 }
 
@@ -779,7 +862,38 @@ struct Evaluator<'a> {
     /// enclosing policy float slot (`fit_slot`) can clamp `±∞` or reject `NaN`.
     allow_nonfinite_float: bool,
     /// Numeric type parameter identities admitted by the local-constant pass.
-    width_params: Option<&'a FxHashSet<DefId>>,
+    width_params: Option<&'a super::local_constants::WidthParams>,
+    width_owner: Option<DefId>,
+    concrete_local_fold: bool,
+}
+
+/// Scalar carriers available in the static evaluator. A sample identifies which
+/// operator dispatch will apply after substitution, not the expression's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScalarKind {
+    Int,
+    Float,
+    Bool,
+}
+
+impl Value {
+    fn sample(&self) -> Self {
+        match self {
+            Self::Int(_) | Self::Symbolic(ScalarKind::Int, _) => Self::Int(1),
+            Self::Float(_) | Self::Symbolic(ScalarKind::Float, _) => Self::Float(1.0),
+            Self::Bool(_) | Self::Symbolic(ScalarKind::Bool, _) => Self::Bool(true),
+            other => other.clone(),
+        }
+    }
+}
+
+fn scalar_family(family: radix_syntax::NumericParamKind) -> Option<ScalarKind> {
+    use radix_syntax::NumericParamKind;
+    match family {
+        NumericParamKind::Signed | NumericParamKind::Unsigned => Some(ScalarKind::Int),
+        NumericParamKind::Float => Some(ScalarKind::Float),
+        _ => None,
+    }
 }
 
 impl Evaluator<'_> {
@@ -804,10 +918,13 @@ impl Evaluator<'_> {
         let declared = self.inits.get(&def_id).and_then(|entry| entry.2);
         self.state.insert(def_id, State::InProgress);
         let prev_nonfinite = self.allow_nonfinite_float;
+        let previous_owner = self.width_owner;
+        self.width_owner = self.width_params.and_then(|params| params.owner(def_id));
         self.allow_nonfinite_float = declared.is_some_and(|ty| self.is_policy_float(ty));
         let eval_res = self.eval(&init, interner);
         self.allow_nonfinite_float = prev_nonfinite;
         let result = eval_res.and_then(|value| self.fit_slot(value, declared, init.span));
+        self.width_owner = previous_owner;
         // Cache the owner's original fault before any reference maps it to a
         // quiet dependency fault. Otherwise a forward dependent could consume
         // the only reportable error before the outer item-order loop sees it.
@@ -886,13 +1003,35 @@ impl Evaluator<'_> {
     /// `None` or an unclassified type adds no check; other value kinds pass
     /// through. Expression intermediates use `fit`'s wider bounds instead.
     fn fit_slot(&self, value: Value, declared: Option<TypeId>, span: Span) -> Result<Value, Fault> {
-        // A symbolic member can only be stored in its unresolved parameter slot.
-        // Policy and concrete slots require a witness-specific store check.
-        if let Value::Symbolic(source_ty) = value
-            && !declared
-                .is_some_and(|ty| ty == source_ty && matches!(self.types.get(ty), Type::Param(_)))
-        {
-            return Err(Fault::at(ISSUE_NOT_CONSTANT, span));
+        if let Value::Symbolic(_, source_ty) = value {
+            if self.width_owner.is_some() {
+                return self.symbolic(declared, span);
+            }
+            // Outside a materializable template, preserve admission for
+            // direct members and their copies only (no new witness-time work).
+            return if declared == Some(source_ty)
+                && matches!(self.types.get(source_ty), Type::Param(_))
+            {
+                Ok(value)
+            } else {
+                Err(Fault::at(ISSUE_NOT_CONSTANT, span))
+            };
+        }
+        if let Some(family) = self.param_family(declared) {
+            use radix_syntax::NumericParamKind;
+            // Values outside the range shared by all admitted widths have a
+            // witness-specific store, even when the arithmetic itself is known.
+            let needs_width = match (&value, family) {
+                (Value::Int(v), NumericParamKind::Signed) => !(-2..=1).contains(v),
+                (Value::Int(v), NumericParamKind::Unsigned) => !(0..=1).contains(v),
+                (Value::Float(v), NumericParamKind::Float) => {
+                    v.is_finite() && v.abs() > radix_types::FloatFormat::F16.max_finite()
+                }
+                _ => false,
+            };
+            if needs_width {
+                return self.symbolic(declared, span);
+            }
         }
         match (value, self.class(declared)) {
             (Value::Int(v), Some(Class::Int { policy, lo, hi })) => match policy {
@@ -921,6 +1060,33 @@ impl Evaluator<'_> {
             },
             (value, _) => Ok(value),
         }
+    }
+
+    fn param_family(&self, ty: Option<TypeId>) -> Option<radix_syntax::NumericParamKind> {
+        let mut ty = ty?;
+        let name = loop {
+            match self.types.get(self.types.peel_access_marker(ty).1) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Param(name) => break *name,
+                _ => return None,
+            }
+        };
+        self.width_params?.family(self.width_owner?, name)
+    }
+
+    fn scalar(&self, ty: Option<TypeId>) -> Option<ScalarKind> {
+        match self.class(ty) {
+            Some(Class::Int { .. }) => Some(ScalarKind::Int),
+            Some(Class::Float { .. }) => Some(ScalarKind::Float),
+            Some(Class::Bool) => Some(ScalarKind::Bool),
+            _ => self.param_family(ty).and_then(scalar_family),
+        }
+    }
+
+    fn symbolic(&self, ty: Option<TypeId>, span: Span) -> Result<Value, Fault> {
+        ty.zip(self.scalar(ty))
+            .map(|(ty, kind)| Value::Symbolic(kind, ty))
+            .ok_or(Fault::at(ISSUE_NOT_CONSTANT, span))
     }
 
     /// Peel aliases to identify supported scalar carriers, bounds, and store policies.
@@ -1083,9 +1249,16 @@ impl Evaluator<'_> {
                     })?
             }
             HirExpressionKind::Field(object, member) => {
-                if matches!(object.kind, HirExpressionKind::Path(def) if self.width_params.is_some_and(|params| params.contains(&def)))
+                if let HirExpressionKind::Path(def) = object.kind
+                    && let Some(kind) = self
+                        .width_params
+                        .and_then(|params| params.member_family(def))
+                        .and_then(scalar_family)
                 {
-                    Value::Symbolic(expr.ty.ok_or(Fault::at(ISSUE_NOT_CONSTANT, expr.span))?)
+                    Value::Symbolic(
+                        kind,
+                        expr.ty.ok_or(Fault::at(ISSUE_NOT_CONSTANT, expr.span))?,
+                    )
                 } else {
                     self.imported_value(object, *member)
                         .ok_or(Fault::at(ISSUE_NOT_CONSTANT, expr.span))?
@@ -1126,18 +1299,69 @@ impl Evaluator<'_> {
             HirExpressionKind::Widen { operand, .. } => self.eval(operand, interner)?,
             HirExpressionKind::Unary(op, operand) => {
                 let operand = self.eval(operand, interner)?;
+                if matches!(operand, Value::Symbolic(..)) {
+                    if self.width_owner.is_some() && unary(*op, operand.sample()).is_some() {
+                        return self.symbolic(expr.ty, expr.span);
+                    }
+                    return Err(Fault::at(ISSUE_NOT_CONSTANT, expr.span));
+                }
                 unary(*op, operand).ok_or(Fault::at(ISSUE_NOT_CONSTANT, expr.span))?
             }
             HirExpressionKind::Binary(op, lhs, rhs) => {
-                let lhs = self.eval(lhs, interner)?;
-                let rhs = self.eval(rhs, interner)?;
+                let left = self.eval(lhs, interner);
+                // A quiet dependency on the left must not mask an independently
+                // invalid operand on the right during template admission.
+                let right = match &left {
+                    Err(fault) if self.width_owner.is_none() || !fault.is_quiet() => return left,
+                    _ => self.eval(rhs, interner),
+                };
+                let (lhs, rhs) = match (left, right) {
+                    (Ok(lhs), Ok(rhs)) => (lhs, rhs),
+                    // A width witness alone cannot evaluate a comptime value.
+                    (Ok(Value::Symbolic(..)), Err(fault))
+                    | (Err(fault), Ok(Value::Symbolic(..)))
+                        if fault.is_quiet() =>
+                    {
+                        return Err(Fault::at(ISSUE_NOT_CONSTANT, expr.span));
+                    }
+                    (_, Err(fault)) if !fault.is_quiet() => return Err(fault),
+                    (Err(fault), _) | (_, Err(fault)) => return Err(fault),
+                };
+                if matches!(lhs, Value::Symbolic(..)) || matches!(rhs, Value::Symbolic(..)) {
+                    if self.width_owner.is_none() {
+                        return Err(Fault::at(ISSUE_NOT_CONSTANT, expr.span));
+                    }
+                    let left_sample = lhs.sample();
+                    let right_sample = rhs.sample();
+                    // Check the actual dispatch, not a list of operators that
+                    // happens to include another numeric family's operations.
+                    binary(*op, left_sample.clone(), right_sample.clone(), expr.span)?;
+                    if matches!((left_sample, right_sample), (Value::Int(_), Value::Int(_))) {
+                        if matches!(op, HirBinOp::Div | HirBinOp::Mod) && rhs == Value::Int(0) {
+                            return Err(Fault::at(ISSUE_DIVISION_BY_ZERO, expr.span));
+                        }
+                        if matches!(op, HirBinOp::Shl | HirBinOp::Shr)
+                            && matches!(rhs, Value::Int(v) if v < 0)
+                        {
+                            return Err(Fault::at(ISSUE_OVERFLOW, expr.span));
+                        }
+                    }
+                    if !self.allow_nonfinite_float
+                        && self.scalar(expr.ty) == Some(ScalarKind::Float)
+                        && matches!(op, HirBinOp::Div | HirBinOp::TrueDiv)
+                        && matches!(rhs, Value::Float(v) if v == 0.0)
+                    {
+                        return Err(Fault::at(ISSUE_OVERFLOW, expr.span));
+                    }
+                    return self.symbolic(expr.ty, expr.span);
+                }
                 binary(*op, lhs, rhs, expr.span)?
             }
             HirExpressionKind::Array(elements) => {
                 for element in elements {
                     match element {
                         HirArrayElement::Expr(inner) => {
-                            if matches!(self.eval(inner, interner)?, Value::Symbolic(_)) {
+                            if matches!(self.eval(inner, interner)?, Value::Symbolic(..)) {
                                 return Err(Fault::at(ISSUE_NOT_CONSTANT, inner.span));
                             }
                         }
@@ -1153,7 +1377,7 @@ impl Evaluator<'_> {
             }
             HirExpressionKind::Tuple(elements, ..) => {
                 for inner in elements {
-                    if matches!(self.eval(inner, interner)?, Value::Symbolic(_)) {
+                    if matches!(self.eval(inner, interner)?, Value::Symbolic(..)) {
                         return Err(Fault::at(ISSUE_NOT_CONSTANT, inner.span));
                     }
                 }
@@ -1162,13 +1386,13 @@ impl Evaluator<'_> {
             HirExpressionKind::Ascribe {
                 source, entries, ..
             } => {
-                if matches!(self.eval(source, interner)?, Value::Symbolic(_)) {
+                if matches!(self.eval(source, interner)?, Value::Symbolic(..)) {
                     return Err(Fault::at(ISSUE_NOT_CONSTANT, source.span));
                 }
                 for field in entries.iter().flatten() {
                     match (&field.key, &field.value) {
                         (HirObjectKey::Ident(_) | HirObjectKey::String(_), Some(value)) => {
-                            if matches!(self.eval(value, interner)?, Value::Symbolic(_)) {
+                            if matches!(self.eval(value, interner)?, Value::Symbolic(..)) {
                                 return Err(Fault::at(ISSUE_NOT_CONSTANT, value.span));
                             }
                         }
@@ -1215,25 +1439,23 @@ impl Evaluator<'_> {
         literal: &HirLiteral,
         interner: &Interner,
     ) -> Value {
-        let class = self.class(expr.ty);
+        let scalar = self.scalar(expr.ty);
         match literal {
-            HirLiteral::Int(v) => match class {
-                Some(Class::Float { .. }) => {
-                    Value::Float(radix_types::Magnus::from_u64(*v).to_f64())
-                }
-                Some(Class::Int { .. }) => Value::Int(i128::from(*v)),
+            HirLiteral::Int(v) => match scalar {
+                Some(ScalarKind::Float) => Value::Float(radix_types::Magnus::from_u64(*v).to_f64()),
+                Some(ScalarKind::Int) => Value::Int(i128::from(*v)),
                 _ => Value::Opaque,
             },
-            HirLiteral::Infinity => match class {
-                Some(Class::Float { .. }) => Value::Float(f64::INFINITY),
+            HirLiteral::Infinity => match scalar {
+                Some(ScalarKind::Float) => Value::Float(f64::INFINITY),
                 _ => Value::Opaque,
             },
-            HirLiteral::NaN => match class {
-                Some(Class::Float { .. }) => Value::Float(f64::NAN),
+            HirLiteral::NaN => match scalar {
+                Some(ScalarKind::Float) => Value::Float(f64::NAN),
                 _ => Value::Opaque,
             },
-            HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. } => match class {
-                Some(Class::Float { .. }) => Value::Float(*v),
+            HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. } => match scalar {
+                Some(ScalarKind::Float) => Value::Float(*v),
                 _ => Value::Opaque,
             },
             HirLiteral::Bool(b) => Value::Bool(*b),
@@ -1249,8 +1471,8 @@ impl Evaluator<'_> {
     /// Unclassified numeric values become opaque; this is not general type
     /// compatibility checking or per-operation rounding to a narrow float width.
     fn fit(&self, value: Value, expr: &HirExpression) -> Result<Value, Fault> {
-        match (value, self.class(expr.ty)) {
-            (Value::Int(v), Some(Class::Int { .. })) => {
+        match (value, self.scalar(expr.ty)) {
+            (Value::Int(v), Some(ScalarKind::Int)) => {
                 // Wider intermediates allow cancellation before the declared
                 // store is checked by `fit_slot`, without unbounded arithmetic.
                 if v < i128::from(i64::MIN) || v > i128::from(u64::MAX) {
@@ -1259,12 +1481,18 @@ impl Evaluator<'_> {
                     Ok(Value::Int(v))
                 }
             }
-            (Value::Int(v), Some(Class::Float { .. })) => {
+            (Value::Int(v), Some(ScalarKind::Float)) => {
                 Ok(Value::Float(radix_types::Magnus::from_i128(v).to_f64()))
             }
-            (Value::Float(v), Some(Class::Float { .. }))
-                if !v.is_finite()
-                    && !self.allow_nonfinite_float
+            (Value::Float(v), Some(ScalarKind::Float))
+                if !self.allow_nonfinite_float
+                    && (!v.is_finite()
+                        || (self.concrete_local_fold
+                            && expr
+                                .ty
+                                .and_then(|ty| radix_types::effective_width(self.types, ty))
+                                .and_then(radix_types::NumericWidth::float_format)
+                                .is_some_and(|format| !format.round_f64(v).is_finite())))
                     && !matches!(
                         expr.kind,
                         HirExpressionKind::Literal(HirLiteral::Float(_))
@@ -1278,6 +1506,9 @@ impl Evaluator<'_> {
             // A numeric value on a node whose type does not fold (a decimal
             // width, a modular word) is not evaluated further.
             (Value::Int(_) | Value::Float(_), None) => Ok(Value::Opaque),
+            (Value::Symbolic(..), _) if self.width_owner.is_some() => {
+                self.symbolic(expr.ty, expr.span)
+            }
             (value, _) => Ok(value),
         }
     }
@@ -1439,6 +1670,7 @@ impl Rewriter<'_> {
         expr: &mut HirExpression,
         declared: Option<TypeId>,
         interner: &mut Interner,
+        required_scalar: bool,
     ) -> bool {
         let prev_nonfinite = self.evaluator.allow_nonfinite_float;
         self.evaluator.allow_nonfinite_float =
@@ -1449,8 +1681,8 @@ impl Rewriter<'_> {
         else {
             return false;
         };
-        if value != Value::Opaque && !matches!(value, Value::Symbolic(_)) {
-            if value == Value::Int(i128::from(i64::MIN)) {
+        if value != Value::Opaque && !matches!(value, Value::Symbolic(..)) {
+            if !required_scalar && value == Value::Int(i128::from(i64::MIN)) {
                 return false;
             }
             if is_literal_form(expr) && literal_matches_value(expr, &value) {
@@ -1471,7 +1703,7 @@ impl Rewriter<'_> {
         let Ok(value) = self.evaluator.eval(expr, interner) else {
             return false;
         };
-        if value != Value::Opaque && !matches!(value, Value::Symbolic(_)) {
+        if value != Value::Opaque && !matches!(value, Value::Symbolic(..)) {
             // Keep the existing expression for a computed signed minimum;
             // this materialization path deliberately avoids constructing its
             // unsigned magnitude as the child of a new negative literal.
@@ -1583,7 +1815,7 @@ impl Rewriter<'_> {
             }
             Value::Bool(b) => literal(HirLiteral::Bool(b), original.id),
             Value::Text(text) => literal(HirLiteral::String(interner.intern(&text)), original.id),
-            Value::Opaque | Value::Symbolic(_) => original.clone(),
+            Value::Opaque | Value::Symbolic(..) => original.clone(),
         }
     }
 }

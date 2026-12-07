@@ -165,28 +165,38 @@ fn width_constant_invalid_member_diagnostic() {
 
 #[test]
 fn width_constant_nonfinite_constants_and_copies() {
-    let source = "const f32 a = f32.NAN\nconst f32 b = a\nconst f32 c = f32.INFINITY\nconst f32 d = c\nconst f32 e = f32.NEG_INFINITY\nconst f32 f = e\nmain {}";
-    let fixture = analyze(source, "en");
-    assert!(fixture.success(), "{:?}", fixture.diagnostics);
-    for item in &fixture.hir.as_ref().unwrap().items {
-        if let radix_hir::HirItemKind::Constant(konst) = &item.kind {
-            let expected = match fixture.interner.resolve(konst.name) {
-                "a" | "b" => f64::NAN.to_bits(),
-                "c" | "d" => f64::INFINITY.to_bits(),
-                "e" | "f" => f64::NEG_INFINITY.to_bits(),
-                _ => continue,
-            };
-            let Some(crate::file_interface::InterfaceConstValue::Float(value)) =
-                crate::passes::statics::export_value(
-                    &konst.value,
-                    konst.ty,
-                    &fixture.types,
-                    &fixture.interner,
-                )
-            else {
-                panic!("missing exported float")
-            };
-            assert_eq!(value.to_bits(), expected);
+    for (locale, source) in [
+        (
+            "en",
+            "const f32 a = f32.NAN\nconst f32 b = a\nconst f32 c = f32.INFINITY\nconst f32 d = c\nconst f32 e = f32.NEG_INFINITY\nconst f32 f = e\nmain {}",
+        ),
+        (
+            "la",
+            "fixum f32 a = f32.NAN\nfixum f32 b = a\nfixum f32 c = f32.INFINITY\nfixum f32 d = c\nfixum f32 e = f32.NEG_INFINITY\nfixum f32 f = e\nincipit {}",
+        ),
+    ] {
+        let fixture = analyze(source, locale);
+        assert!(fixture.success(), "{:?}", fixture.diagnostics);
+        for item in &fixture.hir.as_ref().unwrap().items {
+            if let radix_hir::HirItemKind::Constant(konst) = &item.kind {
+                let expected = match fixture.interner.resolve(konst.name) {
+                    "a" | "b" => f64::NAN.to_bits(),
+                    "c" | "d" => f64::INFINITY.to_bits(),
+                    "e" | "f" => f64::NEG_INFINITY.to_bits(),
+                    _ => continue,
+                };
+                let Some(crate::file_interface::InterfaceConstValue::Float(value)) =
+                    crate::passes::statics::export_value(
+                        &konst.value,
+                        konst.ty,
+                        &fixture.types,
+                        &fixture.interner,
+                    )
+                else {
+                    panic!("missing exported float")
+                };
+                assert_eq!(value.to_bits(), expected, "{locale}");
+            }
         }
     }
 }
@@ -227,6 +237,7 @@ fn width_constant_generic_local_specializes() {
             &mut lanes,
             &mut types,
             &mut interner,
+            &fixture.local_constant_facts,
         )
         .unwrap();
         let instance = report
@@ -270,6 +281,42 @@ fn width_constant_generic_local_does_not_admit_runtime_values() {
     );
 }
 
+/// A deferred left operand must not hide a runtime read on the right: admission
+/// evaluates both operands, and the runtime read keeps its own fault and span.
+#[test]
+fn width_constant_deferred_left_operand_does_not_hide_runtime_read() {
+    for (locale, source) in [
+        (
+            "en",
+            "fn bad<signed I>(I x) → I { const I n = I.MAX - I.MAX\n const I m = n + x\n return m }\nmain {}",
+        ),
+        (
+            "la",
+            "functio bad<signatus I>(I x) → I { fixum I n = I.MAX - I.MAX\n fixum I m = n + x\n redde m }\nincipit {}",
+        ),
+    ] {
+        let fixture = analyze(source, locale);
+        let error = fixture
+            .diagnostics
+            .iter()
+            .find(|e| e.diagnostic_id == Some(DiagnosticId::ConstantInitializerNotConstant))
+            .unwrap_or_else(|| panic!("{locale}: {:#?}", fixture.diagnostics));
+        assert_eq!(
+            &source[error.span.start as usize..error.span.end as usize],
+            "x",
+            "{locale}: the runtime operand is named"
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "name" && a.value == "m"),
+            "{locale}: the reading local is named: {:?}",
+            error.args
+        );
+    }
+}
+
 #[test]
 fn width_constant_generic_float_local_specialized_values() {
     for locale in ["en", "la"] {
@@ -305,6 +352,7 @@ fn width_constant_generic_float_local_specialized_values() {
                     &mut lanes,
                     &mut types,
                     &mut interner,
+                    &fixture.local_constant_facts,
                 )
                 .unwrap();
                 let instance = report
@@ -376,6 +424,7 @@ fn width_constant_generic_unsigned_local_specialized_values() {
                 &mut lanes,
                 &mut types,
                 &mut interner,
+                &fixture.local_constant_facts,
             )
             .unwrap();
             let instance = report.instance_defs.first().unwrap().1;
@@ -411,5 +460,61 @@ fn width_constant_nonfinite_checked_store_is_not_admitted() {
     ] {
         let fixture = analyze(source, "en");
         assert!(fixture.is_err(), "checked store accepted: {source}");
+    }
+}
+
+#[test]
+fn width_constant_alias_endpoints_export_bilingual() {
+    use crate::file_interface::InterfaceConstValue;
+    for (locale, source) in [
+        (
+            "en",
+            "const int low = int.MIN\nconst float high = float.MAX\nmain {}",
+        ),
+        (
+            "la",
+            "fixum numerus low = numerus.MIN\nfixum fractus high = fractus.MAX\nincipit {}",
+        ),
+    ] {
+        let fixture = analyze(source, locale);
+        assert!(fixture.success(), "{locale}: {:?}", fixture.diagnostics);
+        let values: Vec<_> = fixture
+            .hir
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .filter_map(|item| {
+                let radix_hir::HirItemKind::Constant(constant) = &item.kind else {
+                    return None;
+                };
+                Some((
+                    constant
+                        .ty
+                        .and_then(|ty| radix_types::effective_width(&fixture.types, ty))
+                        .unwrap(),
+                    crate::passes::statics::export_value(
+                        &constant.value,
+                        constant.ty,
+                        &fixture.types,
+                        &fixture.interner,
+                    )
+                    .unwrap(),
+                ))
+            })
+            .collect();
+        assert_eq!(
+            values,
+            [
+                (
+                    radix_types::NumericWidth::I64,
+                    InterfaceConstValue::Int(i128::from(i64::MIN))
+                ),
+                (
+                    radix_types::NumericWidth::F64,
+                    InterfaceConstValue::Float(f64::MAX)
+                ),
+            ]
+        );
     }
 }

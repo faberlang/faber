@@ -4357,7 +4357,114 @@ pub(crate) fn validate_referential_integrity(
                 }
             }
             validate_kernel_eligibility(&provider.hir, &provider.kernel_eligibility, &checks)?;
+            validate_local_constant_facts(&provider.hir, &provider.local_constant_facts)?;
             validate_nested_providers(&provider.nested)?;
+        }
+        Ok(())
+    }
+
+    /// Validate the identities and dependency edges of each carried template closure.
+    fn validate_local_constant_facts(
+        hir: &radix_hir::HirModule,
+        facts: &[crate::artifact::LocalConstantFactWire],
+    ) -> Result<(), HirArtifactError> {
+        use radix_hir::visit::HirVisitor;
+        use radix_hir::{HirExpression, HirExpressionKind, HirItemKind, HirTypeParamConstraint};
+        use radix_types::DefId;
+        if facts.is_empty() {
+            return Ok(());
+        }
+        let malformed = |detail: String| HirArtifactError::MalformedSnapshot {
+            kind: "local constant facts",
+            detail,
+        };
+        #[derive(Default)]
+        struct Reads(FxHashSet<DefId>);
+        impl HirVisitor for Reads {
+            fn visit_expr(&mut self, expr: &HirExpression) {
+                if let HirExpressionKind::Path(def) = expr.kind {
+                    self.0.insert(def);
+                }
+                radix_hir::visit::walk_expr(self, expr);
+            }
+        }
+        #[derive(Default)]
+        struct Initialized(FxHashMap<DefId, FxHashSet<DefId>>);
+        impl HirVisitor for Initialized {
+            fn visit_local(&mut self, local: &radix_hir::HirLocal) {
+                if let Some(init) = &local.init
+                    && local.ty.is_some()
+                {
+                    let mut reads = Reads::default();
+                    reads.visit_expr(init);
+                    self.0.insert(local.def_id, reads.0);
+                }
+                radix_hir::visit::walk_local(self, local);
+            }
+        }
+        let owners: FxHashSet<_> = facts.iter().map(|fact| fact.owner).collect();
+        let mut initialized = FxHashMap::default();
+        for item in &hir.items {
+            if owners.contains(&item.def_id)
+                && let HirItemKind::Function(function) = &item.kind
+                && function.type_params.iter().any(|param| {
+                    matches!(
+                        param.constraint,
+                        HirTypeParamConstraint::Signed
+                            | HirTypeParamConstraint::Unsigned
+                            | HirTypeParamConstraint::Float
+                    )
+                })
+            {
+                let mut locals = Initialized::default();
+                locals.visit_function(function);
+                initialized.insert(item.def_id, locals.0);
+            }
+        }
+        let mut marked = FxHashMap::default();
+        for fact in facts {
+            if marked.insert(fact.local, fact.owner).is_some() {
+                return Err(malformed(format!(
+                    "duplicate local DefId({})",
+                    fact.local.0
+                )));
+            }
+            if !initialized
+                .get(&fact.owner)
+                .is_some_and(|locals| locals.contains_key(&fact.local))
+            {
+                return Err(malformed(format!(
+                    "local DefId({}) is not an initialized local of template DefId({})",
+                    fact.local.0, fact.owner.0,
+                )));
+            }
+        }
+        for fact in facts {
+            let reads = &initialized[&fact.owner][&fact.local];
+            let mut listed = FxHashSet::default();
+            for dependency in &fact.dependencies {
+                if marked.get(dependency) != Some(&fact.owner) {
+                    return Err(malformed(format!(
+                        "dependency DefId({}) is not a marked local of owner DefId({})",
+                        dependency.0, fact.owner.0,
+                    )));
+                }
+                if !reads.contains(dependency) || !listed.insert(*dependency) {
+                    return Err(malformed(format!(
+                        "spurious or duplicate dependency of local DefId({})",
+                        fact.local.0
+                    )));
+                }
+            }
+            if reads
+                .iter()
+                .any(|def| marked.get(def) == Some(&fact.owner) && !listed.contains(def))
+            {
+                return Err(malformed(format!(
+                    "missing dependency of local DefId({})",
+                    fact.local.0
+                )));
+            }
         }
         Ok(())
     }
@@ -4930,6 +5037,7 @@ pub(crate) fn validate_referential_integrity(
     }
     validate_ordo_order_rows(edge_policies, &checks)?;
     validate_word_route_rows(edge_policies, &checks)?;
+    validate_local_constant_facts(&artifact.hir, &artifact.local_constant_facts)?;
     validate_nested_providers(&artifact.provider_units)?;
 
     // Presentation matching follows type-chain validation because authored

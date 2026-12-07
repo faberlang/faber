@@ -61,8 +61,10 @@ use radix_module::hir::{HirExpression, HirExpressionKind, HirItem, HirItemKind, 
 use radix_module::semantic::RadixLane;
 use radix_module::semantic::passes::air_specialize::{
     AirInstanceKey, AirSpecializationRequest, SpecializationSelector, has_only_size_params,
-    instance_key, specialize_requested_with_selector,
+    instance_key,
 };
+
+use radix_module::semantic::passes::numeric_specialize::materialize_checked;
 
 /// Which template family a discovered cross-module generic call targets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -413,18 +415,31 @@ fn plan_sibling_target_instances(
         return;
     }
 
-    // One specialization run for the whole target: the semantic pass clones
-    // each requested template once per distinct witness vector and reports
-    // the concrete def for each key.
-    let report = specialize_requested_with_selector(
+    // Gate the owning unit's instances before exposing any package link.
+    let locale_pack = target.locale_pack.as_ref().or(config.locale_pack.as_ref());
+    let report = match materialize_checked(
         &mut target.analysis.hir,
         &mut target.analysis.radix_lanes,
         &mut target.analysis.types,
         &mut target.analysis.interner,
+        &target.analysis.resolver,
+        locale_pack,
+        &target.analysis.local_constant_facts,
         &requests,
         selector,
         false,
-    );
+    ) {
+        Ok(report) => report,
+        Err(found) => {
+            let file = target_path.display().to_string();
+            errors.extend(
+                found
+                    .iter()
+                    .map(|error| Diagnostic::from_semantic_error(&file, "", error)),
+            );
+            return;
+        }
+    };
     let instance_by_key = report
         .instance_defs
         .iter()
@@ -454,26 +469,20 @@ fn plan_sibling_target_instances(
         return;
     }
 
-    let locale_pack = target.locale_pack.as_ref().or(config.locale_pack.as_ref());
     match kind {
-        TemplateKind::Air => {
-            run_concrete_gates(
-                target_path,
-                &mut target.analysis,
-                &report,
-                locale_pack,
-                errors,
-            );
-        }
+        TemplateKind::Air => run_air_concrete_gates(target_path, &mut target.analysis, errors),
         TemplateKind::NumericHost | TemplateKind::SizeOnly => run_numeric_concrete_gates(
             target_path,
             &mut target.analysis,
             &report,
             config.device_mode,
             config.keep_authored_constants,
-            locale_pack,
             errors,
         ),
+    }
+
+    if !errors.is_empty() {
+        return;
     }
 
     let residual_sizes: HashMap<DefId, bool> = report
@@ -538,39 +547,12 @@ fn plan_sibling_target_instances(
 /// so purity sees the expanded concrete body; purity is still attempted if unroll reports
 /// errors. Both passes can mutate HIR/metadata, and findings append without rollback.
 /// Diagnostic conversion uses the target path but no source-text payload.
-fn run_concrete_gates(
+fn run_air_concrete_gates(
     target_path: &Path,
     analysis: &mut radix_module::driver::AnalyzedModule,
-    report: &radix_module::semantic::passes::air_specialize::AirSpecializationReport,
-    locale_pack: Option<&radix_module::locale::LocalePack>,
     errors: &mut Vec<Diagnostic>,
 ) {
     let file = target_path.display().to_string();
-    for error in report.unmatched_policy_dispatch_errors() {
-        errors.push(Diagnostic::from_semantic_error(&file, "", &error));
-    }
-    for error in
-        radix_module::semantic::passes::numeric_specialize::validate_specialized_conversion_policies(
-            &mut analysis.hir,
-            report,
-            &analysis.types,
-            &mut analysis.interner,
-            locale_pack,
-        )
-    {
-        errors.push(Diagnostic::from_semantic_error(&file, "", &error));
-    }
-    for error in
-        radix_module::semantic::passes::numeric_specialize::validate_specialized_operator_policies(
-            &mut analysis.hir,
-            report,
-            &mut analysis.types,
-            &analysis.interner,
-            locale_pack,
-        )
-    {
-        errors.push(Diagnostic::from_semantic_error(&file, "", &error));
-    }
     if let Err(instance_errors) = radix_module::semantic::passes::air_unroll::unroll_with_resolver(
         &mut analysis.hir,
         &mut analysis.presentation,
@@ -1007,28 +989,43 @@ fn plan_instances_in_library_analysis(
         };
     }
 
-    let report = specialize_requested_with_selector(
+    let locale_pack = library_locale_pack.or(config.locale_pack.as_ref());
+    let report = match materialize_checked(
         &mut analysis.hir,
         &mut analysis.radix_lanes,
         &mut analysis.types,
         &mut analysis.interner,
+        &analysis.resolver,
+        locale_pack,
+        &analysis.local_constant_facts,
         &requests,
         selector,
         false,
-    );
-
-    let locale_pack = library_locale_pack.or(config.locale_pack.as_ref());
-    match kind {
-        TemplateKind::Air => {
-            run_concrete_gates(target_path, analysis, &report, locale_pack, semantic_errors)
+    ) {
+        Ok(report) => report,
+        Err(found) => {
+            let file = target_path.display().to_string();
+            semantic_errors.extend(
+                found
+                    .iter()
+                    .map(|error| Diagnostic::from_semantic_error(&file, "", error)),
+            );
+            return LibraryInstancePlan {
+                instance_by_key: HashMap::new(),
+                companions: HashMap::new(),
+                residual_sizes: HashMap::new(),
+                planned_calls,
+            };
         }
+    };
+    match kind {
+        TemplateKind::Air => run_air_concrete_gates(target_path, analysis, semantic_errors),
         TemplateKind::NumericHost | TemplateKind::SizeOnly => run_numeric_concrete_gates(
             target_path,
             analysis,
             &report,
             config.device_mode,
             config.keep_authored_constants,
-            locale_pack,
             semantic_errors,
         ),
     }

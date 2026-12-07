@@ -411,53 +411,17 @@ pub(crate) fn rehome_bindings_for_target(
         .collect()
 }
 
-/// Run the concrete post-specialization gates for newly materialized numeric-generic instances:
-/// store/bits range rules, kernel legality (propagating eligible helpers from templates), host
-/// float literal folding + widening, and function-fact refresh.
+/// Check kernel legality and refresh host floating-point lowering and function facts
+/// after the shared semantic materialization gate has accepted the instances.
 pub(crate) fn run_numeric_concrete_gates(
     target_path: &Path,
     analysis: &mut AnalyzedModule,
     report: &AirSpecializationReport,
     device_mode: DeviceMode,
     keep_authored_constants: bool,
-    locale_pack: Option<&radix_module::locale::LocalePack>,
     errors: &mut Vec<Diagnostic>,
 ) {
     let file = target_path.display().to_string();
-    let mut store_errors =
-        radix_module::semantic::passes::numeric_specialize::check_instance_constant_stores(
-            &analysis.hir,
-            report,
-            &analysis.types,
-            &analysis.interner,
-        );
-    store_errors.extend(
-        radix_module::semantic::passes::numeric_specialize::validate_specialized_conversion_policies(
-            &mut analysis.hir,
-            report,
-            &analysis.types,
-            &mut analysis.interner,
-            locale_pack,
-        ),
-    );
-    store_errors.extend(
-        radix_module::semantic::passes::numeric_specialize::validate_specialized_operator_policies(
-            &mut analysis.hir,
-            report,
-            &mut analysis.types,
-            &analysis.interner,
-            locale_pack,
-        ),
-    );
-    if !store_errors.is_empty() {
-        errors.extend(
-            store_errors
-                .iter()
-                .map(|error| Diagnostic::from_semantic_error(&file, "", error)),
-        );
-        return;
-    }
-
     let mut helpers = if device_mode.infers_local_kernel_helpers() {
         analysis.kernel_eligibility.eligible_helpers()
     } else {

@@ -44,7 +44,6 @@ fn a_host_only_proven_helper_widens_on_the_package_path() {
         &AirSpecializationReport::default(),
         DeviceMode::Explicit,
         false,
-        None,
         &mut errors,
     );
     assert!(

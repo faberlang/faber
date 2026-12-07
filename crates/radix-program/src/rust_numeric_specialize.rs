@@ -14,7 +14,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
+use radix_module::DiagnosticConvert;
 use radix_module::diagnostics::Diagnostic;
+
 use radix_module::driver::AnalyzedModule;
 use radix_module::hir::visit::{
     HirVisitor, HirVisitorMut, walk_block, walk_expr, walk_expr_mut, walk_item, walk_item_mut,
@@ -26,7 +28,7 @@ use radix_module::hir::{
 use radix_module::lexer::{Interner, Span, Symbol};
 use radix_module::semantic::passes::air_specialize::{
     AirInstanceKey, AirSpecializationRequest, SpecializationSelector, instance_key,
-    remove_unused_numeric_templates_in_module, specialize_requested_with_selector,
+    remove_unused_numeric_templates_in_module,
 };
 use radix_types::{DeviceMode, ResolvedGenericCall, TypeId, TypeTableSnapshot};
 
@@ -1055,25 +1057,46 @@ fn materialize_in_analysis(
         };
     }
 
-    let report = specialize_requested_with_selector(
+    let report = match radix_module::semantic::passes::numeric_specialize::materialize_checked(
         &mut analysis.hir,
         &mut analysis.radix_lanes,
         &mut analysis.types,
         &mut analysis.interner,
+        &analysis.resolver,
+        locale_pack,
+        &analysis.local_constant_facts,
         &requests,
         SpecializationSelector::NumericAll,
         false,
-    );
-
+    ) {
+        Ok(report) => report,
+        Err(found) => {
+            let file = target_path.display().to_string();
+            errors.extend(
+                found
+                    .iter()
+                    .map(|error| Diagnostic::from_semantic_error(&file, "", error)),
+            );
+            return MaterializedInstances {
+                keys,
+                by_key: HashMap::new(),
+            };
+        }
+    };
     run_numeric_concrete_gates(
         target_path,
         analysis,
         &report,
         device_mode,
         keep_authored_constants,
-        locale_pack,
         errors,
     );
+    if !errors.is_empty() {
+        return MaterializedInstances {
+            keys,
+            by_key: HashMap::new(),
+        };
+    }
 
     let mut by_key = HashMap::new();
     for (key, def_id) in report.instance_defs {

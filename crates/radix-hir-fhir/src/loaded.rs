@@ -39,6 +39,8 @@ pub struct UnitMetadata {
     pub hir: radix_hir::HirModule,
     /// Carried presentation.
     pub presentation: radix_hir::HirPresentation,
+    /// Witness-dependent local obligations of this unit.
+    pub local_constant_facts: Vec<crate::LocalConstantFactWire>,
     /// Carried cli program.
     pub cli_program: Option<crate::CliProgramWire>,
     /// Carried radix lanes.
@@ -107,6 +109,8 @@ pub struct LoadedProvider {
     pub kernel_eligibility: crate::KernelEligibilityWire,
     /// Nested carried providers.
     pub nested: BTreeMap<String, LoadedProviderEntry>,
+    /// Marked local-constant admission facts in the provider's own arenas.
+    pub local_constant_facts: Vec<crate::LocalConstantFactWire>,
 }
 
 /// Decode and reconstruct an S-expression unit, optionally preceded by `+++ sexp hir`.
@@ -139,6 +143,7 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         portable_policy: _,
         hir,
         presentation,
+        local_constant_facts,
         cli_program,
         radix_lanes,
         resolver,
@@ -186,6 +191,7 @@ pub fn reconstruct(artifact: HirArtifact) -> Result<LoadedUnit, HirArtifactError
         source_identity,
         hir,
         presentation,
+        local_constant_facts,
         cli_program,
         radix_lanes,
         resolver,
@@ -322,6 +328,7 @@ fn providers(
                         shape_obligations,
                         radix_lanes,
                         kernel_eligibility,
+                        local_constant_facts,
                     } = *artifact;
                     let types = rebuild_types(
                         types,
@@ -343,6 +350,7 @@ fn providers(
                         radix_lanes,
                         kernel_eligibility,
                         nested,
+                        local_constant_facts,
                     }))
                 }
             };

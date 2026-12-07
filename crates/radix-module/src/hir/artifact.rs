@@ -438,6 +438,7 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
     // Provider imports must use the carried analyses, not fresh disk reads that could silently
     // bind a different provider version than the one checked for this unit.
     unit.provider_units = provider_units;
+    unit.local_constant_facts = local_constant_facts_live(artifact.local_constant_facts);
     unit.callable_discipline = map_callable_discipline(artifact.callable_discipline);
     unit.discard_binding_exprs = artifact.discard_binding_exprs;
     unit.deprecations = artifact.deprecations;
@@ -647,6 +648,20 @@ fn map_radix_lanes(entries: Vec<radix_hir_fhir::RadixLaneEntryWire>) -> crate::s
     }))
 }
 
+fn local_constant_facts_live(
+    facts: Vec<radix_hir_fhir::LocalConstantFactWire>,
+) -> Vec<crate::semantic::passes::local_constants::LocalConstantFact> {
+    facts
+        .into_iter()
+        .map(|fact| crate::semantic::passes::local_constants::LocalConstantFact {
+            owner: fact.owner,
+            local: fact.local,
+            dependencies: fact.dependencies,
+            deferred: fact.deferred,
+        })
+        .collect()
+}
+
 /// Rebuild nested provider analyses in fresh `Arc<Mutex<_>>` containers without source access.
 ///
 /// Failed carriage entries keep their messages rather than becoming missing imports. Unit entries
@@ -677,6 +692,7 @@ fn provider_units_live(
                         radix_lanes,
                         kernel_eligibility,
                         nested,
+                        local_constant_facts,
                     } = *unit;
                     let mut resolver = Resolver::from_snapshot(artifact.resolver);
                     resolver.restore_artifact_nominals(&artifact.hir, &types);
@@ -691,6 +707,9 @@ fn provider_units_live(
                         kernel_eligibility: map_kernel_eligibility(kernel_eligibility),
                         diagnostics: Vec::new(),
                         nested: provider_units_live(nested),
+                        // The wire carries no presentation, so the admission facts
+                        // recorded by the provider's own analysis travel with it.
+                        local_constant_facts: local_constant_facts_live(local_constant_facts),
                     })))
                 }
             };

@@ -182,6 +182,7 @@ fn clone_provider_graph(
                                 shape_obligations: unit.shape_obligations.clone(),
                                 diagnostics: unit.diagnostics.clone(),
                                 nested: ProviderUnitView::default(),
+                                local_constant_facts: unit.local_constant_facts.clone(),
                             },
                             unit.nested.clone(),
                         )

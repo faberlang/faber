@@ -18,9 +18,10 @@ use crate::{
     KernelEligibilityWire, KernelExtentConditionWire, KernelNumericPolicyWire, KernelPrimitiveWire,
     KernelRangeExprWire, KernelRequirementFailureWire, KernelRequirementWire,
     KernelRequirementsWire, KernelTargetRequirementWire, KernelTargetWire, KernelTrappingStoreWire,
-    KernelValueRangeWire, KernelWidthRequirementWire, NominalKind, ProviderCarriageEntryWire,
-    ProviderUnitWire, RadixBackwardWire, RadixLaneEntryWire, RadixLaneWire, ResolvedUseKeyWire,
-    ResolvedUseKindWire, ResolvedUseWire, SCHEMA_VERSION, SourceIdentity,
+    KernelValueRangeWire, KernelWidthRequirementWire, LocalConstantFactWire, NominalKind,
+    ProviderCarriageEntryWire, ProviderUnitWire, RadixBackwardWire, RadixLaneEntryWire,
+    RadixLaneWire, ResolvedUseKeyWire, ResolvedUseKindWire, ResolvedUseWire, SCHEMA_VERSION,
+    SourceIdentity,
 };
 use radix_hir::{
     HirAuthoredTypeUse, HirAxisMethod, HirAxisSugar, HirBindingPresentation, HirBlock, HirBlockEnd,
@@ -110,6 +111,7 @@ fn encode_artifact(artifact: &HirArtifact, interner: &Interner) -> Result<Sexp, 
             node("portable-policy", [text(&artifact.portable_policy)]),
             encode_discipline(&artifact.callable_discipline, interner)?,
             encode_conversion_policy_verdicts(&artifact.conversion_policy_verdicts),
+            local_constant_facts(&artifact.local_constant_facts)?,
         ],
     ))
 }
@@ -140,7 +142,7 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
             expected,
         });
     }
-    let args = children(v, "artifact", 29)?;
+    let args = children(v, "artifact", 30)?;
     let source_identity = read_source_identity(&args[1])?;
     let interner = {
         let (tag, strings) = index_tag(&args[2])?;
@@ -225,6 +227,7 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
         gpu_builtins,
         capability_provenance,
         provider_units,
+        local_constant_facts: read_local_constant_facts(&args[29])?,
         shape_obligations,
         contract_roles,
         kernel_requirements,

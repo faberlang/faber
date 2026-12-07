@@ -491,6 +491,7 @@ functio catena(f32 a, f32 b) → f32 { redde a + b - a }\n";
                     super::evaluate_praefixum_for_importers(&mut neutral, &cfg, "provider.fab", &source)
                         .expect("evaluate for importer");
                 }
+                let local_constant_facts = neutral.local_constant_facts.clone();
                 let provider = ProviderUnit {
                     hir: neutral.hir,
                     types: neutral.types,
@@ -502,6 +503,7 @@ functio catena(f32 a, f32 b) → f32 { redde a + b - a }\n";
                     shape_obligations: neutral.shape_obligations,
                     diagnostics: neutral.diagnostics,
                     nested: neutral.provider_units,
+                    local_constant_facts,
                 };
                 let mut root = analyze(Target::HirFhir, "incipit {}\n").unwrap();
                 root.provider_units
@@ -600,6 +602,7 @@ incipit { sit f32 a ← 1.0\n nota host(a, a)\n fac idonea { nota via(a, a) } }\
     let cfg = config(Target::MirClif).with_device_mode(radix_types::DeviceMode::Eligible);
     let direct = analyze_source(&Session::new(cfg.clone()), "provider.fab", source, AnalyzeRequest::default()).unwrap();
     let neutral = analyze(Target::HirFhir, source).unwrap();
+    let local_constant_facts = neutral.local_constant_facts.clone();
     let provider = ProviderUnit {
         hir: neutral.hir,
         types: neutral.types,
@@ -611,6 +614,7 @@ incipit { sit f32 a ← 1.0\n nota host(a, a)\n fac idonea { nota via(a, a) } }\
         shape_obligations: neutral.shape_obligations,
         diagnostics: neutral.diagnostics,
         nested: neutral.provider_units,
+        local_constant_facts,
     };
     let mut root = analyze(Target::HirFhir, "incipit {}\n").unwrap();
     root.provider_units
@@ -627,4 +631,130 @@ incipit { sit f32 a ← 1.0\n nota host(a, a)\n fac idonea { nota via(a, a) } }\
         assert_eq!(expected, vec![width; 2]);
         assert_eq!(widths(&provider.hir, &provider.types, &provider.interner, name), expected);
     }
+}
+
+#[test]
+fn width_constant_carried_provider_checks_deferred_locals_before_emission() {
+    use crate::driver::{CarriedProviderUnit, ProviderUnit};
+    use radix_diagnostics::DiagnosticId;
+    use radix_hir::visit::HirVisitor;
+    use std::sync::{Arc, Mutex};
+
+    /// Carry the provider through the artifact wire a consumer loads, so its
+    /// admission facts must survive the round trip rather than stay in memory.
+    fn carried(neutral: AnalyzedModule) -> CarriedProviderUnit {
+        let facts = neutral.local_constant_facts.clone();
+        let mut root = analyze(Target::HirFhir, "incipit {}\n").expect("consumer analyzes");
+        root.provider_units.insert(
+            "provider",
+            CarriedProviderUnit::Unit(Arc::new(Mutex::new(ProviderUnit {
+                hir: neutral.hir,
+                types: neutral.types,
+                interner: neutral.interner,
+                resolver: neutral.resolver,
+                tensor_edge_policies: neutral.tensor_edge_policies,
+                radix_lanes: neutral.radix_lanes,
+                kernel_eligibility: neutral.kernel_eligibility,
+                shape_obligations: neutral.shape_obligations,
+                diagnostics: neutral.diagnostics,
+                nested: neutral.provider_units,
+                local_constant_facts: facts.clone(),
+            }))),
+        );
+        let mut root = loaded(&root);
+        let handle = root.provider_units.units.remove("provider").unwrap();
+        let provider = handle.lock_unit().expect("carried unit");
+        assert_eq!(provider.local_constant_facts, facts, "the facts survive the wire");
+        drop(provider);
+        handle
+    }
+
+    // The provider's own host function calls its generic helper, whose local
+    // waits for the `i32` witness: qualification of the carried provider must
+    // refuse the overflowing instance before anything is emitted.
+    let overflow = [
+        DiagnosticId::ConstantArithmeticOverflow,
+        DiagnosticId::StoreConstantOutOfRange,
+    ];
+    for (initializer, fault) in [
+        ("fixum I n = I.MAX + 1\n", &overflow[..]),
+        (
+            "fixum I z = I.MAX - I.MAX\n fixum I n = I.MAX / z\n",
+            &[DiagnosticId::ConstantDivisionByZero][..],
+        ),
+    ] {
+        let source = format!(
+            "functio auxilium<signatus I>(I x) → I {{ {initializer} redde n }}\n\
+             functio hospes() → i32 {{ redde auxilium<i32>(0) }}\n"
+        );
+        for target in [Target::HirRust, Target::MirClif] {
+            // Each target sees the same neutral provider through the wire.
+            let neutral = analyze(Target::HirFhir, &source).expect("provider analyzes");
+            let handle = carried(neutral);
+            let mut provider = handle.lock_unit_mut().expect("carried unit");
+            let errors =
+                super::qualify_provider_unit_for_target(&mut provider, &config(target.clone()), "provider.fab", false)
+                    .unwrap_err();
+            let error = errors
+                .iter()
+                .find(|error| error.diagnostic_id.is_some_and(|id| fault.contains(&id)))
+                .unwrap_or_else(|| panic!("{target:?}: {fault:?} in {errors:?}"));
+            let span = error.span.expect("fault span");
+            let text = &source[span.start as usize..span.end as usize];
+            assert!(text.contains("I.MAX"), "{target:?}: the fault names the initializer: {text}");
+        }
+    }
+
+    // A sound deferred chain qualifies, and the instance carries the folded values.
+    let source = "functio auxilium<signatus I>(I x) → I { fixum I n = I.MAX\n fixum I m = n - n\n fixum I p = m + 1\n redde p }\n\
+                  functio hospes() → i32 { redde auxilium<i32>(0) }\n";
+    let neutral = analyze(Target::HirFhir, source).expect("provider analyzes");
+    let handle = carried(neutral);
+    let mut provider = handle.lock_unit_mut().expect("carried unit");
+    super::qualify_provider_unit_for_target(&mut provider, &config(Target::HirRust), "provider.fab", false)
+        .expect("sound deferred locals qualify");
+    let instance = provider
+        .hir
+        .items
+        .iter()
+        .find(|item| {
+            matches!(&item.kind, radix_hir::HirItemKind::Function(f)
+                if provider.interner.resolve(f.name).starts_with("auxilium__"))
+        })
+        .expect("specialized helper");
+    struct Inits(Vec<i128>);
+    impl HirVisitor for Inits {
+        fn visit_local(&mut self, local: &radix_hir::HirLocal) {
+            if let Some(init) = &local.init
+                && let radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(v)) = &init.kind
+            {
+                self.0.push(i128::from(*v));
+            }
+            radix_hir::visit::walk_local(self, local);
+        }
+    }
+    let mut inits = Inits(Vec::new());
+    if let radix_hir::HirItemKind::Function(function) = &instance.kind {
+        inits.visit_function(function);
+    }
+    assert_eq!(inits.0, [i128::from(i32::MAX), 0, 1]);
+}
+
+#[test]
+fn width_constant_fhir_root_preserves_witness_gate_and_refuses_before_retargeting() {
+    use radix_diagnostics::DiagnosticId;
+    let source = "functio bad<signatus I>(I x) → I {\n    fixum I z = I.MAX - I.MAX\n    fixum I n = I.MAX / z\n    redde n\n}\nincipit { nota bad<i32>(0) }\n";
+    let neutral = analyze(Target::HirFhir, source).expect("symbolic template analyzes");
+    let mut unit = loaded(&neutral);
+    assert_eq!(unit.local_constant_facts, neutral.local_constant_facts);
+    assert!(!unit.local_constant_facts.is_empty());
+    let before = unit.hir.clone();
+    let errors = super::qualify_for_target(&mut unit, &config(Target::HirRust), "loaded.fab", "")
+        .expect_err("the witness rejects division by zero");
+    let fault = errors
+        .iter()
+        .find(|error| error.diagnostic_id == Some(DiagnosticId::ConstantDivisionByZero))
+        .unwrap_or_else(|| panic!("{errors:?}"));
+    assert_eq!(fault.file, "loaded.fab");
+    assert_eq!(unit.hir, before, "failed materialization must not retarget the call");
 }

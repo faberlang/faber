@@ -1000,7 +1000,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 154 adds the lockstep walk's thread-lane directive.
 // Version 155 carries the authored collective thread directive on reductions and scans.
 /// Version 156 adds the parenthesized-call presentation mark.
-pub const SCHEMA_VERSION: u32 = 156;
+/// Version 157 carries witness-dependent local constant facts for the unit and its providers.
+pub const SCHEMA_VERSION: u32 = 157;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1554,6 +1555,30 @@ pub struct ProviderUnitWire {
 
     /// Provider's own import-path-to-carried-module map; empty means no nested carried imports.
     pub nested: BTreeMap<String, ProviderCarriageEntryWire>,
+
+    /// Marked local constants the provider's own analysis admitted, so a
+    /// specialization inside the provider re-checks its width-dependent locals
+    /// with the instance's witness. Each fact names initialized locals of one
+    /// function in the provider's own arenas; an empty vector records no facts.
+    pub local_constant_facts: Vec<LocalConstantFactWire>,
+}
+
+/// Admission fact for one local in a witness-dependent constant closure.
+///
+/// Identities belong to the owning unit: `owner` is the template function,
+/// `local` the marked binding, and
+/// `dependencies` the marked locals of the same owner its initializer reads.
+/// `deferred` marks an initializer that waits for a concrete width witness.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalConstantFactWire {
+    /// Enclosing function definition.
+    pub owner: DefId,
+    /// The marked local.
+    pub local: DefId,
+    /// Marked locals of the same owner read directly by the initializer.
+    pub dependencies: Vec<DefId>,
+    /// Whether the initializer waits for a concrete width witness.
+    pub deferred: bool,
 }
 
 /// Successful provider snapshot or retained failure, keyed externally by import-path spelling.
@@ -1680,6 +1705,9 @@ pub struct HirArtifact {
     /// Import-path-keyed provider snapshots or failure markers; empty means no provider imports are
     /// carried.
     pub provider_units: BTreeMap<String, ProviderCarriageEntryWire>,
+
+    /// The unit’s own witness-dependent local constant obligations.
+    pub local_constant_facts: Vec<LocalConstantFactWire>,
 
     /// Runtime boundary equations, size witnesses, and proven index accesses from analysis.
     pub shape_obligations: ShapeObligationTableWire,

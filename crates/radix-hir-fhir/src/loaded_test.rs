@@ -27,7 +27,42 @@ fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
         ty: Some(radix_types::TypeId(0)),
         span: Default::default(),
     };
+    function.type_params.push(radix_hir::HirTypeParam {
+        def_id: radix_types::DefId(radix_types::USER_DEF_ID_BASE + 5),
+        name: radix_lexer::Symbol(0),
+        kind: radix_syntax::GenericParamKind::Type,
+        span: Default::default(),
+        constraint: radix_hir::HirTypeParamConstraint::Signed,
+        default: None,
+        domain: None,
+    });
+    // Two initialized locals the carried admission facts may name.
+    let local = radix_types::DefId(radix_types::USER_DEF_ID_BASE + 2);
+    let other = radix_types::DefId(radix_types::USER_DEF_ID_BASE + 3);
+    let local_stmt = |id, def_id| radix_hir::HirStatement {
+        id: radix_hir::HirId(id),
+        kind: radix_hir::HirStatementKind::Local(radix_hir::HirLocal {
+            def_id,
+            name: radix_lexer::Symbol(0),
+            ty: Some(radix_types::TypeId(0)),
+            init: Some(expr(
+                id + 4,
+                if def_id == local {
+                    radix_hir::HirExpressionKind::Path(other)
+                } else {
+                    radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(1))
+                },
+            )),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: Default::default(),
+    };
     function.body = Some(radix_hir::HirBlock {
+        statements: vec![local_stmt(3, local), local_stmt(4, other)],
         expr: Some(Box::new(expr(
             1,
             radix_hir::HirExpressionKind::Conversion {
@@ -65,6 +100,20 @@ fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
         }],
         kernel_eligibility: artifact.kernel_eligibility.clone(),
         nested,
+        local_constant_facts: vec![
+            crate::LocalConstantFactWire {
+                owner: id,
+                local,
+                dependencies: vec![other],
+                deferred: true,
+            },
+            crate::LocalConstantFactWire {
+                owner: id,
+                local: other,
+                dependencies: vec![],
+                deferred: false,
+            },
+        ],
     };
     // Reject the old schema before inspecting its truncated provider layout.
     let mut old = artifact.clone();
@@ -79,7 +128,7 @@ fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
         use handroll::sexp::Sexp;
         let Sexp::List(items) = value else { return 0 };
         if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "unit") {
-            assert_eq!(items.len(), 12);
+            assert_eq!(items.len(), 13);
             items.truncate(9);
             return 1;
         }
@@ -98,6 +147,10 @@ fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
         "provider".to_owned(),
         old.provider_units.remove("provider").unwrap(),
     );
+    let ProviderCarriageEntryWire::Unit(carried) = &artifact.provider_units["provider"] else {
+        panic!("provider")
+    };
+    let facts = carried.local_constant_facts.clone();
     let text = crate::encode_sexp(&artifact).expect("encode sexp");
     for loaded in [
         load_sexp(&text).expect("load text"),
@@ -113,6 +166,7 @@ fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
             crate::RadixLaneWire::Air
         ));
         assert_eq!(provider.kernel_eligibility, artifact.kernel_eligibility);
+        assert_eq!(provider.local_constant_facts, facts);
         assert_eq!(provider.types.snapshot(), provider_types.snapshot());
         assert_eq!(provider.types.first_wide_int(), Some(width));
         assert_eq!(provider.types.first_authored_wide_int(), None);
@@ -144,6 +198,52 @@ fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
             })
         ));
     }
+
+    // A carried admission fact must name an initialized local of its owner, and
+    // each dependency a marked local of the same owner; other identities refuse.
+    let fact = |local, dependencies| crate::LocalConstantFactWire {
+        owner: id,
+        local,
+        dependencies,
+        deferred: true,
+    };
+    for (rows, detail) in [
+        (
+            vec![fact(
+                radix_types::DefId(radix_types::USER_DEF_ID_BASE + 4),
+                vec![],
+            )],
+            "not an initialized local",
+        ),
+        (
+            vec![fact(local, vec![]), fact(local, vec![])],
+            "duplicate local",
+        ),
+        (vec![fact(local, vec![other])], "not a marked local"),
+        (
+            vec![fact(local, vec![]), fact(other, vec![])],
+            "missing dependency",
+        ),
+    ] {
+        let mut invalid = artifact.clone();
+        let ProviderCarriageEntryWire::Unit(provider) =
+            invalid.provider_units.get_mut("provider").unwrap()
+        else {
+            panic!("provider")
+        };
+        provider.local_constant_facts = rows;
+        let Err(error) = crate::decode_sexp(&crate::encode_sexp(&invalid).unwrap()) else {
+            panic!("invalid local constant facts must be refused")
+        };
+        assert!(
+            matches!(
+                &error,
+                HirArtifactError::MalformedSnapshot { kind: "local constant facts", detail: found }
+                    if found.contains(detail)
+            ),
+            "{error:?}"
+        );
+    }
 }
 
 #[test]
@@ -162,6 +262,7 @@ fn loaded_rejects_duplicate_provider_symbols() {
         radix_lanes: artifact.radix_lanes.clone(),
         kernel_eligibility: artifact.kernel_eligibility.clone(),
         nested: BTreeMap::new(),
+        local_constant_facts: Vec::new(),
     };
     artifact.provider_units.insert(
         "provider".into(),
@@ -198,6 +299,7 @@ fn loaded_provider_rejects_invalid_lane_and_helper_proofs() {
         radix_lanes: vec![],
         kernel_eligibility: artifact.kernel_eligibility.clone(),
         nested: BTreeMap::new(),
+        local_constant_facts: Vec::new(),
     };
     artifact.provider_units.insert(
         "provider".into(),

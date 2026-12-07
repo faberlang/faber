@@ -205,10 +205,66 @@ pub(super) fn provider_carriage(v: &ProviderCarriageEntryWire) -> Result<Sexp, H
                     radix_lanes(&unit.radix_lanes, &unit_interner)?,
                     kernel_eligibility(&unit.kernel_eligibility)?,
                     encode_conversion_policy_verdicts(&unit.conversion_policy_verdicts),
+                    local_constant_facts(&unit.local_constant_facts)?,
                 ],
             ))
         }
     }
+}
+
+/// Marked local-constant admission facts, one row per fact with its owner,
+/// local, dependencies, and deferred mark.
+pub(super) fn local_constant_facts(
+    facts: &[LocalConstantFactWire],
+) -> Result<Sexp, HirArtifactError> {
+    Ok(node(
+        "local-constant-facts",
+        facts
+            .iter()
+            .map(|fact| {
+                Ok(node(
+                    "fact",
+                    [
+                        encode_def_id(fact.owner)?,
+                        encode_def_id(fact.local)?,
+                        node(
+                            "dependencies",
+                            fact.dependencies
+                                .iter()
+                                .map(|dependency| encode_def_id(*dependency))
+                                .collect::<Result<Vec<_>, _>>()?,
+                        ),
+                        bool_atom(fact.deferred),
+                    ],
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    ))
+}
+
+pub(super) fn read_local_constant_facts(
+    v: &Sexp,
+) -> Result<Vec<LocalConstantFactWire>, HirArtifactError> {
+    let (tag, rest) = index_tag(v)?;
+    if tag != "local-constant-facts" {
+        return Err(invalid("expected local-constant-facts node"));
+    }
+    rest.iter()
+        .map(|row| {
+            let entry = children(row, "fact", 4)?;
+            let (deps_tag, deps) = index_tag(&entry[2])?;
+            if deps_tag != "dependencies" {
+                return Err(invalid("expected dependencies node"));
+            }
+            let dependencies = deps.iter().map(decode_def_id).collect::<Result<_, _>>()?;
+            Ok(LocalConstantFactWire {
+                owner: decode_def_id(&entry[0])?,
+                local: decode_def_id(&entry[1])?,
+                dependencies,
+                deferred: read_bool(&entry[3])?,
+            })
+        })
+        .collect()
 }
 
 pub(super) fn read_provider_carriage(
@@ -217,7 +273,7 @@ pub(super) fn read_provider_carriage(
     let (tag, rest) = index_tag(v)?;
     let expected = match tag {
         "failed" => 1,
-        "unit" => 11,
+        "unit" => 12,
         _ => return Err(invalid("unknown node variant")),
     };
     if rest.len() != expected {
@@ -228,7 +284,7 @@ pub(super) fn read_provider_carriage(
             message: read_text(&rest[0])?,
         },
         "unit" => {
-            let args = children(v, "unit", 11)?;
+            let args = children(v, "unit", 12)?;
             let interner = {
                 let (tag, strings) = index_tag(&args[3])?;
                 if tag != "interner" {
@@ -269,6 +325,7 @@ pub(super) fn read_provider_carriage(
                 radix_lanes: read_radix_lanes(&args[8], &mut live_interner)?,
                 kernel_eligibility: read_kernel_eligibility(&args[9])?,
                 nested,
+                local_constant_facts: read_local_constant_facts(&args[11])?,
             }))
         }
         _ => return Err(invalid("unknown provider carriage entry")),

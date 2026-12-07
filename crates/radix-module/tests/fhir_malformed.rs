@@ -222,6 +222,7 @@ fn provider(artifact: &HirArtifact) -> ProviderUnitWire {
         radix_lanes: artifact.radix_lanes.clone(),
         kernel_eligibility: artifact.kernel_eligibility.clone(),
         nested: BTreeMap::new(),
+        local_constant_facts: Vec::new(),
     }
 }
 

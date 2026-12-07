@@ -1305,3 +1305,215 @@ fn lockstep_kernel_reference_cpu_jit() {
     )
     .unwrap_or_else(|errors| panic!("lockstep kernel: {errors:?}"));
 }
+
+const WIDTH_LOCALS_PROVIDER: &str = r#"@ public
+fn span<signed I>(I x) → I {
+    const I limit = I.MAX
+    const I zero = limit - limit
+    const I one = zero + 1
+    return one
+}
+"#;
+
+const WIDTH_LOCALS_FAULTY_PROVIDER: &str = r#"@ public
+fn bad<signed I>(I x) → I {
+    const I n = I.MAX + 1
+    return n
+}
+"#;
+
+fn width_locals_main(callee: &str) -> String {
+    format!(
+        r#"import from "./limits" limits
+
+main {{
+    print limits.{callee}<i32>(0)
+}}
+"#
+    )
+}
+
+fn witness_fault(errors: &[radix_module::diagnostics::Diagnostic], callee: &str) {
+    let error = errors
+        .iter()
+        .find(|d| {
+            matches!(
+                d.diagnostic_id,
+                Some(DiagnosticId::ConstantArithmeticOverflow)
+                    | Some(DiagnosticId::StoreConstantOutOfRange)
+            )
+        })
+        .unwrap_or_else(|| panic!("{callee}: witness fault in {errors:?}"));
+    assert!(
+        error.file.ends_with("limits.fab"),
+        "{callee}: the provider's initializer is named: {error:?}"
+    );
+    assert!(
+        error.span.is_some(),
+        "{callee}: the fault keeps its span: {error:?}"
+    );
+}
+
+/// A package-requested instance is emitted with its witness-substituted member,
+/// and an overflowing initializer refuses before emission or lowering.
+#[test]
+fn width_constant_package_requested_instance_emits_in_rust() {
+    let dir = test_temp_dir("width-constant-requested-rust");
+    write_package(
+        dir.as_ref(),
+        "width-constant-requested-rust",
+        &[
+            ("limits.fab", WIDTH_LOCALS_PROVIDER),
+            ("main.fab", &width_locals_main("span")),
+        ],
+    );
+    let code = compile_rust_package_source(dir.as_ref());
+    assert!(
+        code.contains("fn span__i32("),
+        "instance in emitted Rust:\n{code}"
+    );
+    assert!(
+        code.contains("2147483647"),
+        "the member folded with the i32 witness:\n{code}"
+    );
+    assert!(
+        !code.contains(".MAX"),
+        "no symbolic member reaches Rust:\n{code}"
+    );
+}
+
+#[test]
+fn width_constant_package_requested_instance_refuses_witness_fault_before_rust_emission() {
+    let dir = test_temp_dir("width-constant-requested-rust-fault");
+    write_package(
+        dir.as_ref(),
+        "width-constant-requested-rust-fault",
+        &[
+            ("limits.fab", WIDTH_LOCALS_FAULTY_PROVIDER),
+            ("main.fab", &width_locals_main("bad")),
+        ],
+    );
+    let seams = test_analysis_seams();
+    let config = Config::default().with_target(rust_target());
+    // Analysis admits the deferred local quietly: the fault belongs to the instance.
+    let package =
+        analyze_package(&config, dir.as_ref(), &seams).expect("analysis defers the local");
+    let resolver = package.library_resolver.clone();
+    let result = compile_package_rust(package, &resolver, None, seams.locale_loader, None);
+    assert!(
+        result.compile_result.output.is_none(),
+        "the overflowing instance must not be emitted"
+    );
+    witness_fault(&result.compile_result.diagnostics, "limits.bad");
+}
+
+#[test]
+fn width_constant_package_requested_instance_refuses_witness_fault_before_mir() {
+    let dir = test_temp_dir("width-constant-requested-mir-fault");
+    let entry = write_package(
+        dir.as_ref(),
+        "width-constant-requested-mir-fault",
+        &[
+            ("limits.fab", WIDTH_LOCALS_FAULTY_PROVIDER),
+            ("main.fab", &width_locals_main("bad")),
+        ],
+    );
+    let errors = with_interpreted_lowered_package_mir(
+        &Config::default().with_target(Target::MirClif),
+        &entry,
+        &test_mir_seams(),
+        |_| (),
+    )
+    .err()
+    .expect("the overflowing instance must not lower");
+    witness_fault(&errors, "limits.bad");
+
+    fs::write(entry.with_file_name("limits.fab"), WIDTH_LOCALS_PROVIDER).unwrap();
+    fs::write(&entry, width_locals_main("span")).unwrap();
+    with_interpreted_lowered_package_mir(
+        &Config::default().with_target(Target::MirClif),
+        &entry,
+        &test_mir_seams(),
+        |_| (),
+    )
+    .unwrap_or_else(|errors| panic!("valid numeric host instance did not lower: {errors:?}"));
+}
+
+#[test]
+fn width_constant_package_requested_air_sibling_keeps_witness_diagnostic() {
+    let dir = test_temp_dir("width-constant-air-sibling");
+    let provider = "@ public\n@ radix lane \"air\"\nfn bad<signed I>(I x) → I {\n    const I z = I.MAX - I.MAX\n    const I n = I.MAX / z\n    return n\n}\n";
+    let entry = write_package(
+        dir.as_ref(),
+        "width-constant-air-sibling",
+        &[
+            ("limits.fab", provider),
+            ("main.fab", &width_locals_main("bad")),
+        ],
+    );
+    let errors = with_interpreted_lowered_package_mir(
+        &Config::default().with_target(Target::MirClif),
+        &entry,
+        &test_mir_seams(),
+        |_| (),
+    )
+    .expect_err("the AIR instance must not be linked");
+    let error = errors
+        .iter()
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::ConstantDivisionByZero))
+        .unwrap_or_else(|| panic!("{errors:?}"));
+    let span = error.span.expect("provider initializer span");
+    assert_eq!(
+        &provider[span.start as usize..span.end as usize],
+        "I.MAX / z"
+    );
+    assert!(error.file.ends_with("limits.fab"), "{error:?}");
+
+    fs::write(
+        entry.with_file_name("limits.fab"),
+        provider.replace("I.MAX / z", "z + 1"),
+    )
+    .unwrap();
+    with_interpreted_lowered_package_mir(
+        &Config::default().with_target(Target::MirClif),
+        &entry,
+        &test_mir_seams(),
+        |lowered| {
+            use radix_mir::{MirConstant, MirOperand, MirStatementKind, MirValueKind};
+            let functions = &lowered.validated.program().functions;
+            assert!(functions.iter().any(|function| function.blocks.iter().any(|block| {
+                block.statements.iter().any(|stmt| matches!(&stmt.kind,
+                    MirStatementKind::Assign { value, .. }
+                    if matches!(value.kind, MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1))))))
+            })), "the requested AIR initializer must lower as a folded literal");
+        },
+    ).unwrap_or_else(|errors| panic!("valid AIR instance did not lower: {errors:?}"));
+}
+
+#[test]
+fn width_constant_package_owner_module_and_imported_constants_feed_witness() {
+    let dir = test_temp_dir("width-constant-owner-environment");
+    let provider = r#"import from "./offsets" offsets
+const int offset = 1
+@ public
+fn owner_values<signed I>(I x) → bool {
+    const bool limits = I.MAX ≻ I.MIN
+    const bool result = limits and (offset ≡ 1) and (offsets.STEPS ≡ 2)
+    return result
+}
+"#;
+    write_package(
+        dir.as_ref(),
+        "width-constant-owner-environment",
+        &[
+            ("offsets.fab", "@ public\nconst int STEPS = 2\n"),
+            ("limits.fab", provider),
+            (
+                "main.fab",
+                "import from \"./limits\" limits\nconst int offset = 4\nmain { assert limits.owner_values<i32>(0) }\n",
+            ),
+        ],
+    );
+    let output = compile_rust_package_source(dir.as_ref());
+    assert!(output.contains("let l_result: bool = true"), "{output}");
+}

@@ -88,6 +88,7 @@ incipit {
         &mut lanes,
         &mut types,
         &mut interner,
+        &fixture.local_constant_facts,
     )
     .expect("numeric_specialize succeeds");
 
@@ -139,6 +140,7 @@ incipit {
         &mut lanes,
         &mut types,
         &mut interner,
+        &fixture.local_constant_facts,
     )
     .expect("numeric_specialize succeeds");
 
@@ -177,6 +179,7 @@ incipit {
         &mut lanes,
         &mut types,
         &mut interner,
+        &fixture.local_constant_facts,
     )
     .expect("numeric_specialize succeeds");
 
@@ -239,6 +242,7 @@ incipit {
         &mut lanes,
         &mut types,
         &mut interner,
+        &fixture.local_constant_facts,
     )
     .expect("numeric_specialize succeeds");
 
@@ -337,6 +341,7 @@ incipit {
         &mut lanes,
         &mut types,
         &mut interner,
+        &fixture.local_constant_facts,
     )
     .expect_err("cross-module call must be refused");
 
@@ -377,6 +382,7 @@ incipit {
         &mut lanes,
         &mut types,
         &mut interner,
+        &fixture.local_constant_facts,
     )
     .expect_err("cross-module selective import call must be refused");
 
@@ -425,6 +431,7 @@ incipit {
         &mut lanes,
         &mut types,
         &mut interner,
+        &fixture.local_constant_facts,
     )
     .expect("numeric_specialize succeeds");
 
@@ -531,6 +538,7 @@ functio caller(verba[8] a, verba[2] b) → vacuum {
         &mut lanes,
         &mut types,
         &mut interner,
+        &fixture.local_constant_facts,
     )
     .expect("specialize");
     assert_eq!(report.instance_defs.len(), 2);
@@ -570,6 +578,7 @@ functio caller(verba[4] a) → u32 {
         &mut lanes,
         &mut types,
         &mut interner,
+        &fixture.local_constant_facts,
     )
     .expect_err("verba[4] -> u32 must fail at specialization");
     assert!(
@@ -608,6 +617,7 @@ functio caller(de paginae[1] a, de paginae[4] b) → verba[32] {
         &mut lanes,
         &mut types,
         &mut interner,
+        &fixture.local_constant_facts,
     )
     .expect("specialize");
     assert_eq!(report.instance_defs.len(), 2);
@@ -653,6 +663,7 @@ functio caller(de paginae[2] a) → lista<verba[32], magnitudo 32> {
         &mut lanes,
         &mut types,
         &mut interner,
+        &fixture.local_constant_facts,
     )
     .expect_err("paginae[2] -> list<verba[32], size 32> must fail at specialization");
     assert!(
@@ -722,6 +733,7 @@ incipit {
         true,
         false,
         false,
+        &fixture.local_constant_facts,
     )
     .expect("numeric_specialize succeeds");
 
@@ -797,6 +809,7 @@ functio caller({actual} x) → lista<MyBits, magnitudo {capacity}> {{
             &mut fixture.radix_lanes.clone(),
             &mut fixture.types.clone(),
             &mut fixture.interner.clone(),
+            &fixture.local_constant_facts,
         );
         if mismatch {
             let errors = result.expect_err(&source);
@@ -841,6 +854,7 @@ functio caller({actual} x) {{
             &mut fixture.radix_lanes.clone(),
             &mut fixture.types.clone(),
             &mut fixture.interner.clone(),
+            &fixture.local_constant_facts,
         );
         if mismatch {
             let errors = result.expect_err(&source);
@@ -906,6 +920,7 @@ functio caller(lista<OtherBits, magnitudo {capacity}> x) → {actual} {{
             &mut fixture.radix_lanes.clone(),
             &mut fixture.types.clone(),
             &mut fixture.interner.clone(),
+            &fixture.local_constant_facts,
         );
         if mismatch {
             let errors = result.expect_err(&source);
@@ -1037,6 +1052,7 @@ functio caller({actual} x) → lista<MyBits, magnitudo {capacity}> {{
             &mut fixture.radix_lanes.clone(),
             &mut fixture.types.clone(),
             &mut fixture.interner.clone(),
+            &fixture.local_constant_facts,
         );
         assert!(result.is_ok(), "{source}: {result:?}");
     }
@@ -1217,6 +1233,7 @@ incipit {
             &mut fixture.radix_lanes.clone(),
             &mut fixture.types.clone(),
             &mut fixture.interner.clone(),
+            &fixture.local_constant_facts,
         );
         if let Some(hint) = expected_rejected_hint {
             let errors = result.expect_err(label);
@@ -1369,6 +1386,7 @@ fn conversion_policy_param_corpus_sources_specialize_in_both_locales() {
             false,
             true,
             Some(&pack),
+            &fixture.local_constant_facts,
         );
         if rejects {
             let errors = result.expect_err(locale);
@@ -1646,6 +1664,7 @@ incipit {
             &mut fixture.radix_lanes.clone(),
             &mut fixture.types.clone(),
             &mut fixture.interner.clone(),
+            &fixture.local_constant_facts,
         );
         if let Some(id) = expected_id {
             let errors = result.expect_err(label);
@@ -1688,6 +1707,7 @@ fn operator_policy_corpus_specializes_in_en() {
         false,
         true,
         Some(&pack),
+        &fixture.local_constant_facts,
     );
     assert!(result.is_ok(), "{result:?}");
 }
@@ -1876,6 +1896,7 @@ main {
             false,
             true,
             Some(&en_pack),
+            &fixture.local_constant_facts,
         );
         if let Some(id) = expected_id {
             let errors = result.expect_err(label);
@@ -1956,6 +1977,7 @@ main {
             false,
             true,
             Some(&en_pack),
+            &fixture.local_constant_facts,
         )
         .expect_err(label);
         assert!(
@@ -2048,6 +2070,7 @@ main {
             false,
             true,
             Some(&en_pack),
+            &fixture.local_constant_facts,
         )
         .expect_err(label);
         assert!(
@@ -2092,6 +2115,7 @@ main {
         false,
         true,
         Some(&en_pack),
+        &fixture.local_constant_facts,
     );
     assert!(result.is_ok(), "boundary specialization failed: {result:?}");
 }
@@ -2175,6 +2199,7 @@ fn assert_word_list_row_verdict(
         true,
         true,
         Some(&en_pack),
+        &forwarded.local_constant_facts,
     );
     match (expected, result) {
         (Ok(()), Ok(_)) => {}
@@ -2372,6 +2397,7 @@ fn word_param_corpus_case_specializes_clean_on_the_clif_target() {
         true,
         true,
         Some(&en_pack),
+        &fixture.local_constant_facts,
     );
     assert!(
         result.is_ok(),

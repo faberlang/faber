@@ -1266,3 +1266,48 @@ fn wrapper(int x) → int ⇥ GradusError {
     return nn.linear_carrier(x)
 }
 "#;
+
+#[test]
+fn width_constant_package_requested_air_library_keeps_witness_diagnostic() {
+    let dir = crate::test_support::test_temp_dir("width-constant-air-library");
+    let provider = r#"+++
+locale = "en"
++++
+@ public
+@ radix lane "air"
+fn bad<signed I>(I x) → I {
+    const I z = I.MAX - I.MAX
+    const I n = I.MAX / z
+    return n
+}
+"#;
+    let main = r#"+++
+locale = "en"
++++
+import from "widthlib:lib" limits
+main { print limits.bad<i32>(0) }
+"#;
+    let entry = write_library_package(dir.path(), "widthlib", provider, main);
+    let config = Config::default()
+        .with_target(radix_module::codegen::Target::MirClif)
+        .with_library_home(dir.join("libhome"));
+    let errors = super::with_interpreted_lowered_package_mir(
+        &config,
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |_| (),
+    )
+    .expect_err("the library AIR instance must not be linked");
+    let error = errors
+        .iter()
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::ConstantDivisionByZero))
+        .unwrap_or_else(|| panic!("{errors:?}"));
+    assert!(error.file.ends_with("lib.fab"), "{error:?}");
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "name" && arg.value == "n")
+    );
+    assert!(error.span.is_some());
+}

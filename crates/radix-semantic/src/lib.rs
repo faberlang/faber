@@ -398,6 +398,8 @@ pub struct SemanticResult {
     /// rewrites and carried to the driver. Empty sentinel presentation when
     /// HIR is absent; semantic analyses otherwise stay trivia-blind.
     pub presentation: HirPresentation,
+    /// Witness-dependent local constant obligations, keyed by template identity.
+    pub local_constant_facts: Vec<passes::local_constants::LocalConstantFact>,
     /// Type/index arena for every type and shape ID in this result, including
     /// partial entries on failure. Owning the arena does not prove typing succeeded.
     pub types: TypeTable,
@@ -1114,6 +1116,9 @@ pub fn analyze_with_cli(
     // initializers before later passes or backends consume them. Ordinary
     // top-level stores are rejected instead of becoming implicit runtime state.
     diagnostics.extend(passes::statics::reject_top_level_bindings(&hir, interner));
+    // Marked locals deferred to a width witness are re-checked per instance
+    // when concrete generic instances are materialized below.
+    let mut local_constant_facts: Vec<passes::local_constants::LocalConstantFact> = Vec::new();
     if !diagnostics.iter().any(SemanticError::is_error) {
         diagnostics.extend(
             passes::statics::fold_with_imports_preserving_field_defaults(
@@ -1127,13 +1132,15 @@ pub fn analyze_with_cli(
         // Local constants share the evaluator so they obey the same static
         // expression policy as module constants.
         if !diagnostics.iter().any(SemanticError::is_error) {
-            diagnostics.extend(passes::local_constants::check(
+            let admission = passes::local_constants::check(
                 &hir,
                 &lowered.presentation,
                 &types,
                 interner,
                 &resolver,
-            ));
+            );
+            diagnostics.extend(admission.errors);
+            local_constant_facts = admission.facts;
         }
         // Check transitive purity and static cycles before the driver can
         // evaluate `praefixum` bodies through the MIR runner.
@@ -1198,27 +1205,20 @@ pub fn analyze_with_cli(
                 | Target::MirScena
         )
     {
-        let air_report =
-            passes::air_specialize::specialize(&mut hir, &mut radix_lanes, &mut types, interner);
-        diagnostics.extend(air_report.unmatched_policy_dispatch_errors());
-        diagnostics.extend(
-            passes::numeric_specialize::validate_specialized_conversion_policies(
-                &mut hir,
-                &air_report,
-                &types,
-                interner,
-                config.locale_pack.as_ref(),
-            ),
-        );
-        diagnostics.extend(
-            passes::numeric_specialize::validate_specialized_operator_policies(
-                &mut hir,
-                &air_report,
-                &mut types,
-                interner,
-                config.locale_pack.as_ref(),
-            ),
-        );
+        if let Err(errors) = passes::numeric_specialize::materialize_checked(
+            &mut hir,
+            &mut radix_lanes,
+            &mut types,
+            interner,
+            &resolver,
+            config.locale_pack.as_ref(),
+            &local_constant_facts,
+            &[],
+            passes::air_specialize::SpecializationSelector::AirLane,
+            false,
+        ) {
+            diagnostics.extend(errors);
+        }
     }
 
     // Named unroll + AIR purity: concrete-N `itera ab` → straight line, before
@@ -1385,6 +1385,7 @@ pub fn analyze_with_cli(
         access_facts: Some(access_facts),
         region_facts,
         presentation: lowered.presentation,
+        local_constant_facts,
         types,
         radix_lanes,
         annotation_contracts,
@@ -1458,6 +1459,7 @@ pub(crate) fn early_semantic_result(
         access_facts: None,
         region_facts,
         presentation: empty_presentation(),
+        local_constant_facts: Vec::new(),
         types,
         radix_lanes,
         annotation_contracts,

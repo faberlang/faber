@@ -122,6 +122,7 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
         gpu_builtins: Vec::new(),
         capability_provenance: FunctionProvenanceTableWire::default(),
         provider_units: std::collections::BTreeMap::new(),
+        local_constant_facts: Vec::new(),
         shape_obligations: radix_hir_fhir::ShapeObligationTableWire::default(),
         contract_roles: radix_hir_fhir::ContractRolesWire::default(),
         kernel_requirements: Default::default(),

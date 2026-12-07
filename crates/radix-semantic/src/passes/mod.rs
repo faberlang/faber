@@ -496,6 +496,10 @@ mod ledger_gate_test;
 mod local_constants_test;
 
 #[cfg(test)]
+#[path = "width_constant_locals_test.rs"]
+mod width_constant_locals_test;
+
+#[cfg(test)]
 #[path = "module_constant_test.rs"]
 mod module_constant_test;
 

@@ -90,6 +90,8 @@ pub struct AirSpecializationReport {
     /// non-empty list indicates an invalid specialization request or broken invariant;
     /// callers must surface a structured refusal rather than lowering an untouched dispatch.
     pub unmatched_policy_dispatches: Vec<Span>,
+    // Concrete scalar folds share the worklist’s node allocation cursor.
+    pub(super) next_hir_id: u32,
 }
 
 impl AirSpecializationReport {
@@ -585,6 +587,7 @@ fn specialize_with_requests(
         remove_unused_numeric_templates(hir, &templates);
     }
 
+    report.next_hir_id = ids.next_hir_id;
     report
 }
 

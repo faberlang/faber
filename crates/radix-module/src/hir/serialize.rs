@@ -105,6 +105,7 @@ pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
             .collect(),
         capability_provenance: provenance_table_to_wire(&unit.provenance),
         provider_units: provider_units_wire(&unit.provider_units),
+        local_constant_facts: local_constant_facts_wire(&unit.local_constant_facts),
         shape_obligations: shape_obligations_wire(&unit.shape_obligations),
         contract_roles: contract_roles_wire(&unit.types),
         kernel_requirements: kernel_requirements_wire(&unit.kernel_requirements),
@@ -705,6 +706,7 @@ fn provider_units_wire(
                         radix_lanes: radix_lanes_wire(&provider.radix_lanes),
                         kernel_eligibility: kernel_eligibility_wire(&provider.kernel_eligibility),
                         nested: provider_units_wire(&provider.nested),
+                        local_constant_facts: local_constant_facts_wire(&provider.local_constant_facts),
                     }))
                 }
             };
@@ -958,6 +960,21 @@ fn cli_program_wire(p: &crate::cli::CliProgram) -> CliProgramWire {
 #[cfg(test)]
 #[path = "serialize_test.rs"]
 mod tests;
+
+/// Carry each marked local's admission fact with its own definition identities.
+fn local_constant_facts_wire(
+    facts: &[crate::semantic::passes::local_constants::LocalConstantFact],
+) -> Vec<radix_hir_fhir::LocalConstantFactWire> {
+    facts
+        .iter()
+        .map(|fact| radix_hir_fhir::LocalConstantFactWire {
+            owner: fact.owner,
+            local: fact.local,
+            dependencies: fact.dependencies.clone(),
+            deferred: fact.deferred,
+        })
+        .collect()
+}
 
 /// Carry eligibility status, dependencies, and structured refusal reasons sorted by function ID.
 /// Diagnostic reasons keep code, issue, span, and arguments, never localized rendered text.

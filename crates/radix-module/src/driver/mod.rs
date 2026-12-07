@@ -263,6 +263,10 @@ pub struct ProviderUnit {
     /// Carried units for the provider's own nested namespace imports.
     /// An empty view supplies no nested providers; emission does not discover them.
     pub nested: ProviderUnitView,
+    /// Admission facts for the provider's marked local constants, so a
+    /// specialization inside the provider re-checks its width-dependent locals
+    /// with the instance's witness before the instance is published.
+    pub local_constant_facts: Vec<semantic::passes::local_constants::LocalConstantFact>,
 }
 
 /// A shared provider analysis or a retained failure for HIR emission.
@@ -1957,6 +1961,9 @@ pub struct AnalyzedModule {
     /// stay trivia-blind by construction.
     pub presentation: HirPresentation,
 
+    /// Witness-dependent local constant obligations from this analysis.
+    pub local_constant_facts: Vec<semantic::passes::local_constants::LocalConstantFact>,
+
     /// Semantic discard-binding identities from the same lowering that produced
     /// `presentation`: initializer-expression ids of authored name-hole
     /// declarations (`sit T ? ← expr`), in authored order. Code-emission
@@ -2073,6 +2080,7 @@ impl AnalyzedModule {
             provider.diagnostics.clone(),
         );
         unit.shape_obligations = provider.shape_obligations.clone();
+        unit.local_constant_facts = provider.local_constant_facts.clone();
         unit.provider_units = provider.nested.clone();
         unit.display_tokens = display_tokens;
         unit
@@ -2174,6 +2182,7 @@ impl AnalyzedModule {
             interner,
             types,
             shape_obligations: semantic::ShapeObligationTable::default(),
+            local_constant_facts: Vec::new(),
             dead_call_defaults: Vec::new(),
             kernel_requirements: semantic::passes::kernel_requirements::KernelRequirementsReport::default(),
             kernel_eligibility,
@@ -4135,6 +4144,7 @@ fn analyzed_unit_from_semantic(
             .map(|discard| discard.expr_id)
             .collect(),
         presentation: semantic_result.presentation,
+        local_constant_facts: semantic_result.local_constant_facts,
         embedded_inputs: Vec::new(),
         display_tokens,
         scoped_policies: semantic_result.scoped_policies,

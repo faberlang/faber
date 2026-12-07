@@ -172,6 +172,7 @@ fn emitter_package_retains_provider_carriage_and_unit_local_call_ids() {
         radix_lanes: artifact.radix_lanes.clone(),
         kernel_eligibility: artifact.kernel_eligibility.clone(),
         nested: BTreeMap::new(),
+        local_constant_facts: Vec::new(),
     };
     artifact.provider_units.insert(
         "norma:io".into(),

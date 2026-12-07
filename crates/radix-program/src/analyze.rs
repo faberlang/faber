@@ -1532,6 +1532,7 @@ fn carried_provider_unit_from_evaluated(analysis: AnalyzedModule) -> CarriedProv
         kernel_eligibility,
         shape_obligations,
         mut diagnostics,
+        local_constant_facts,
         provider_units,
         ..
     } = analysis;
@@ -1547,6 +1548,7 @@ fn carried_provider_unit_from_evaluated(analysis: AnalyzedModule) -> CarriedProv
         shape_obligations,
         diagnostics,
         nested: provider_units,
+        local_constant_facts,
     })))
 }
 

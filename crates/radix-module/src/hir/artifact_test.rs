@@ -190,6 +190,7 @@ fn minimal_test_artifact() -> HirArtifact {
         gpu_builtins: Vec::new(),
         capability_provenance: radix_hir_fhir::FunctionProvenanceTableWire::default(),
         provider_units: BTreeMap::new(),
+        local_constant_facts: Vec::new(),
         shape_obligations: radix_hir_fhir::ShapeObligationTableWire::default(),
         contract_roles: radix_hir_fhir::ContractRolesWire::default(),
         kernel_requirements: radix_hir_fhir::KernelRequirementsWire::default(),
@@ -1977,6 +1978,7 @@ fn build_artifact_from_unit(unit: &AnalyzedModule) -> HirArtifact {
             .collect(),
         capability_provenance: crate::hir::serialize::from_analyzed(unit, "x", "x").capability_provenance,
         provider_units: crate::hir::serialize::from_analyzed(unit, "x", "x").provider_units,
+        local_constant_facts: crate::hir::serialize::from_analyzed(unit, "x", "x").local_constant_facts,
         shape_obligations: crate::hir::serialize::from_analyzed(unit, "x", "x").shape_obligations,
         contract_roles: crate::hir::serialize::from_analyzed(unit, "x", "x").contract_roles,
         kernel_requirements: crate::hir::serialize::from_analyzed(unit, "x", "x").kernel_requirements,
@@ -2491,6 +2493,7 @@ fn tensor_edge_policy_facts_survive_fhir_round_trip() {
                 kernel_eligibility: unit.kernel_eligibility.clone(),
                 diagnostics: Vec::new(),
                 nested: crate::driver::ProviderUnitView::default(),
+                local_constant_facts: Vec::new(),
             },
         ))),
     );

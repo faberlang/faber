@@ -130,6 +130,9 @@ struct QualifyUnit<'a> {
     kernel_eligibility: &'a crate::semantic::passes::kernel_eligibility::KernelEligibilityReport,
     tensor_edge_policies: &'a radix_hir::TensorEdgePolicyTable,
     graphics_stage_roots: &'a mut handroll::FxHashSet<radix_hir::DefId>,
+    /// Marked-local admission facts of this unit; a carried provider brings the
+    /// facts computed from its own analysis before the wire dropped presentation.
+    local_constant_facts: &'a [crate::semantic::passes::local_constants::LocalConstantFact],
 }
 
 /// Shared target-qualification pipeline used by both top-level analyzed units
@@ -210,6 +213,7 @@ fn qualify_unit_pipeline(
             refuse_cross_module,
             remove_unused_templates,
             config.locale_pack.as_ref(),
+            unit.local_constant_facts,
         )
         .map_err(|errors| {
             errors
@@ -527,6 +531,7 @@ pub fn qualify_for_target(
             kernel_eligibility: &unit.kernel_eligibility,
             tensor_edge_policies: &unit.tensor_edge_policies,
             graphics_stage_roots: &mut unit.graphics_stage_roots,
+            local_constant_facts: &unit.local_constant_facts,
         },
         config,
         name,
@@ -595,6 +600,7 @@ fn qualify_provider_unit_for_target(
             kernel_eligibility,
             tensor_edge_policies: &provider.tensor_edge_policies,
             graphics_stage_roots: &mut graphics_stage_roots,
+            local_constant_facts: &provider.local_constant_facts,
         },
         config,
         name,
