@@ -33,7 +33,7 @@ fn while_observes_an_import_value() {
 importa python "math" m
 
 incipit {
-    dum m.flag {
+    itera ∞ dum m.flag {
         rumpe
     }
 }

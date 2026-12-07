@@ -30,7 +30,7 @@ locale = "la"
 #   • letting the recovery arm return a different type than the guarded arm —
 #     recovery resolves to the outer expression's type (a mismatch is a
 #     checked error, not a silent coercion)
-#   • expecting the loop forms to recover per iteration — `dum`/`itera`
+#   • expecting the loop forms to recover per iteration — `itera`
 #     `cape` stays out of AIR under the loop-spectrum ruling (see
 #     receptio-decline.fab); this exemplum uses no loops
 #

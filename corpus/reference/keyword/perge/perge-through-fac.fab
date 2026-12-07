@@ -26,7 +26,7 @@ locale = "en"
 #
 # Common mistakes:
 #   • Expecting `perge` to restart the `fac` block — a `fac` block has no
-#     iterations; only `fac … dum` repeats.
+#     iterations; the enclosing `itera` repeats.
 #   • `perge` in a `fac` with no enclosing loop in the same function is SEM031.
 #
 # See also: rumpe, fac, cape

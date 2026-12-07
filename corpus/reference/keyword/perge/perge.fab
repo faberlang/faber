@@ -22,9 +22,9 @@ locale = "en"
 #   • Nested loops — In nested loops, `perge` applies to the innermost loop.
 #
 # Common mistakes:
-#   • Using `perge` outside a loop — `perge` is only valid inside `dum` or `itera` (SEM031).
+#   • Using `perge` outside a loop — `perge` is only valid inside `itera` (SEM031).
 #
-# See also: rumpe, dum
+# See also: rumpe, itera
 # =============================================================================
 
 # Continue (perge) in loops

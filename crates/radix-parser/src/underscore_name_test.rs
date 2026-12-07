@@ -104,7 +104,7 @@ fn underscore_is_refused_in_a_declaration_name() {
 #[test]
 fn underscore_is_refused_in_a_catch_binding() {
     assert_parse_error_matches_la(
-        "dum 0 < 1 { tacet } cape _ { tacet }",
+        "itera ∞ dum verum { tacet } cape _ { tacet }",
         ParseExpectation::Id(radix_diagnostics::DiagnosticId::UnderscoreNameRefused),
     );
 }

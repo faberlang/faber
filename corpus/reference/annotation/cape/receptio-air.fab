@@ -31,7 +31,7 @@ check_only = true
 #     self-resolved slice: it admits alone and inside a handler region
 #
 # Common mistakes:
-#   • attaching `cape` to a `dum`/`itera` loop and expecting admission —
+#   • attaching `cape` to a `itera` loop and expecting admission —
 #     the whole-loop handler stays out under the loop-spectrum ruling
 #     (see receptio-decline.fab)
 #   • throwing from inside the catch arm — that is a rethrow, Tier 2, and

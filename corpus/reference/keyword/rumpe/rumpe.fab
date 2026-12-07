@@ -18,20 +18,20 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Loop control flow — `rumpe` exits the innermost `dum` or `itera` loop
+#   • Loop control flow — `rumpe` exits the innermost `itera` loop
 #     immediately
 #   • In nested loops, only the innermost loop is broken; outer loops continue
-#     executing
+#     executing. A nested `fac` is breakable and stops `rumpe` first.
 #
 # Common mistakes:
-#   • Using `rumpe` outside a breakable block — `dum`, `itera`, `fac`, `meus`, or `tuus` (SEM030).
+#   • Using `rumpe` outside a breakable block — `itera`, `fac`, `meus`, or `tuus` (SEM030).
 #
-# See also: perge, dum
+# See also: perge, itera
 # =============================================================================
 
 # Break (rumpe) in loops
 #
-# rumpe   -- exit innermost dum/itera immediately
+# rumpe   -- exit innermost itera immediately
 #
 # GRAMMAR:
 #   breakStmt :← 'rumpe'

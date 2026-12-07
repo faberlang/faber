@@ -1465,7 +1465,7 @@ fn pure_capture_loop_carried_aliases() {
             .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
         "{errors:?}"
     );
-    let nested = source.replace("second.value ↑", "while true { second.value ↑ }");
+    let nested = source.replace("second.value ↑", "for ∞ while true { second.value ↑ }");
     let errors = analyze(&nested);
     assert!(
         errors
@@ -1921,7 +1921,7 @@ fn pure_local_wrapper_uses_imported_receiver_summary() {
 fn do_block_purity_and_readonly_scopes() {
     for source in [
         "incipit { fac purus { scribe 1 } }",
-        "incipit { fac purus { scribe 1 } dum falsum }",
+        "incipit { itera ∞ { fac purus { scribe 1 } rumpe } }",
         "incipit { fac purus { fac immutata { scribe 1 } } }",
     ] {
         assert_diagnostic_la(source, DiagnosticId::PureHostEffectForbidden);
@@ -1951,7 +1951,7 @@ fn do_block_readonly_nested_restores_outer_snapshot() {
         DiagnosticId::ReadonlyMutationForbidden,
     );
     assert_diagnostic_la(
-        "incipit { varia numerus x ← 1 fac immutata { x ↑ } dum falsum }",
+        "incipit { varia numerus x ← 1 itera ∞ { fac immutata { x ↑ } rumpe } }",
         DiagnosticId::ReadonlyMutationForbidden,
     );
     assert_ok_la("incipit { fac purus { tacet } cape err { scribe 1 } }");

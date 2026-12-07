@@ -95,7 +95,7 @@ fn a_while_loop_with_a_mutable_index_records_no_default() {
     let source = "functio rev(lista<numerus> xs) → lista<numerus> {\n\
                   varia numerus i ← xs.longitudo()\n\
                   varia lista<numerus> out ← []\n\
-                  dum i ≻ 0 {\n\
+                  itera ∞ dum i ≻ 0 {\n\
                       i ← i - 1\n\
                       out ← out + (xs.sectio(i, i + 1) ⊥ [])\n\
                   }\n\

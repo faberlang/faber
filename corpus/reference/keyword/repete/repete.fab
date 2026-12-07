@@ -26,7 +26,7 @@ check_only = true
 #
 # Common mistakes:
 #   • Treating `repete` as retry-until-pass — all N runs must pass.
-#   • Confusing `repete` (test repetition modifier) with `itera` (loop iterator) or `fac`/`dum` (loop constructs).
+#   • Confusing `repete` (test repetition modifier) with `itera` (loop iterator) or `fac` (a breakable block).
 #
 # See also: fragilis
 # =============================================================================

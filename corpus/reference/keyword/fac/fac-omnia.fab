@@ -28,9 +28,8 @@ locale = "la"
 #   • expecting the marker to alter ordinary host control flow or catch fatal
 #     device faults — it changes runner/device delivery of recoverable kernel
 #     errors in a handled block, not host `iace`/`throw` behavior
-#   • assuming `fac omnia { … } dum cond` is rejected — it is legal; deferred
-#     errors are delivered per iteration when an owning handled block exists
-#     (see fac-omnia-dum)
+#   • expecting a `fac` block to repeat — put it inside `itera` for
+#     per-iteration recovery (see fac-omnia-dum-continue)
 #
 # See also: fac, cape, omnia
 # =============================================================================

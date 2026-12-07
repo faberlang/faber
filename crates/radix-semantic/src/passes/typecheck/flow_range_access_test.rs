@@ -336,7 +336,7 @@ fn a_provably_out_of_range_slice_keeps_the_handler() {
 fn a_while_walk_with_only_the_upper_bound_keeps_the_handler() {
     rejected(&int_fn(
         "lista<numerus> xs",
-        "    varia numerus i ← 0\n    dum i ≺ xs.longitudo() {\n        n ← n + xs.sectio(i, i + 1).longitudo()\n        i ← i + 1\n    }",
+        "    varia numerus i ← 0\n    itera ∞ dum i ≺ xs.longitudo() {\n        n ← n + xs.sectio(i, i + 1).longitudo()\n        i ← i + 1\n    }",
     ));
 }
 

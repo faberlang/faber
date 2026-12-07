@@ -18,7 +18,7 @@ check_only = true
 # This exemplum intentionally fails to compile: `xs.append(x)` changes the
 # shape of the list that the loop is walking. Methods are checked; a bracket
 # store is the unchecked "developer knows best" form. For a worklist, use a
-# queue with `while`.
+# queue with `for ∞ while`.
 main {
     mut list<int> xs ← [1, 2, 3]
 

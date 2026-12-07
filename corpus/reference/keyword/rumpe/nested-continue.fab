@@ -17,14 +17,14 @@ locale = "en"
 #
 # What this teaches:
 #   • `rumpe` (break) and `perge` (continue) act on the innermost loop only
-#   • The same rule holds in a `dum` loop and in an `itera` for-range loop
+#   • The same rule holds for unbounded and range-based `itera` loops
 #   • `perge` skips the rest of the body; a nested loop does not escape with it
 #
 # Common mistakes:
 #   • Expecting `rumpe` to exit both nested loops
 #   • Expecting `perge` to skip the outer loop's tail
 #
-# See also: perge, dum, itera
+# See also: perge, itera
 # =============================================================================
 
 main {

@@ -22,7 +22,7 @@ locale = "en"
 #   • A body is a lexical block, `then` plus a statement, or `∴` plus a value.
 #
 # Common mistakes:
-#   • `∴` also introduces valued-return bodies for `si`, `dum`, and `casu`; `ergo` takes a full statement, so the joints are not generally interchangeable
+#   • `∴` also introduces valued-return bodies for `si` and `casu`; `ergo` takes a full statement, so the joints are not generally interchangeable
 #
 # See also: ∴, functio, fac, cape, cede
 # =============================================================================

@@ -266,17 +266,23 @@ fn analyzed_region(source: &str) -> borrow_region::RegionFacts {
 
 #[derive(Default)]
 struct ControlShapes {
-    dum: Option<(HirId, Vec<radix_hir::HirId>)>,
+    guarded: Option<(HirId, HirId, Vec<radix_hir::HirId>)>,
     infinite_loop: Option<(HirId, Vec<radix_hir::HirId>)>,
 }
 
 impl HirVisitor for ControlShapes {
     fn visit_expr(&mut self, expression: &HirExpression) {
         match &expression.kind {
-            HirExpressionKind::While(condition, body) => {
-                self.dum = Some((condition.id, statement_ids(body)));
+            HirExpressionKind::For {
+                guard: Some(guard),
+                body,
+                ..
+            } => {
+                self.guarded = Some((expression.id, guard.cond.id, statement_ids(body)));
             }
-            HirExpressionKind::Loop(body) => {
+            HirExpressionKind::For {
+                guard: None, body, ..
+            } => {
                 self.infinite_loop = Some((expression.id, statement_ids(body)));
             }
             _ => {}
@@ -388,7 +394,7 @@ fn while_cfg_has_condition_body_back_edge_and_exit() {
     let source = r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
-    dum xs.longitudo() ≺ 5 {
+    itera ∞ dum xs.longitudo() ≺ 5 {
         varia in lista<numerus> view ← xs
         nota view.longitudo()
         xs.appende(4)
@@ -399,14 +405,15 @@ incipit {
     let hir = result.hir.as_ref().expect("HIR");
     let mut shapes = ControlShapes::default();
     shapes.visit_program(hir);
-    let (condition_id, body_ids) = shapes.dum.expect("dum shape");
+    let (loop_id, condition_id, body_ids) = shapes.guarded.expect("guarded iteration shape");
     let facts = borrow_region::analyze(
         hir,
         &result.types,
         result.access_facts.as_ref().expect("access facts"),
     )
-    .expect("dum CFG");
+    .expect("guarded iteration CFG");
     let cfg = facts.cfg();
+    let header = cfg.node_for_hir_id(loop_id).expect("loop header");
     let condition = cfg.node_for_hir_id(condition_id).expect("condition node");
     let first_body = cfg.node_for_hir_id(body_ids[0]).expect("body entry");
     let last_body = cfg
@@ -415,15 +422,15 @@ incipit {
 
     assert!(
         cfg.successors(condition)
-            .any(|edge| edge.to == first_body && edge.kind == CfgEdgeKind::BranchTrue)
+            .any(|edge| edge.to == first_body && edge.kind == CfgEdgeKind::Next)
     );
     assert!(
         cfg.successors(last_body)
-            .any(|edge| edge.to == condition && edge.kind == CfgEdgeKind::LoopBack)
+            .any(|edge| edge.to == header && edge.kind == CfgEdgeKind::LoopBack)
     );
     assert!(
         cfg.successors(condition)
-            .any(|edge| edge.kind == CfgEdgeKind::BranchFalse)
+            .any(|edge| edge.kind == CfgEdgeKind::LoopExit)
     );
 }
 
@@ -432,12 +439,12 @@ fn loop_cfg_has_back_edge_and_break_exit() {
     let source = r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
-    fac {
+    itera ∞ {
         varia in lista<numerus> view ← xs
         nota view.longitudo()
         xs.appende(4)
-        rumpe
-    } dum verum
+        si xs.longitudo() ≻ 0 { rumpe }
+    }
 }
 ";
     let result = analyze_source_la(source);
@@ -456,7 +463,7 @@ incipit {
     let first_body = cfg.node_for_hir_id(body_ids[0]).expect("body entry");
     assert!(
         cfg.successors(header)
-            .any(|edge| edge.to == first_body && edge.kind == CfgEdgeKind::Next)
+            .any(|edge| edge.to == first_body && edge.kind == CfgEdgeKind::BranchTrue)
     );
     assert!(
         cfg.edges()
@@ -481,7 +488,7 @@ fn region_solver_converges_on_both_cyclic_shapes() {
         r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
-    dum xs.longitudo() ≺ 5 {
+    itera ∞ dum xs.longitudo() ≺ 5 {
         varia in lista<numerus> view ← xs
         nota view.longitudo()
         xs.appende(4)
@@ -493,12 +500,12 @@ incipit {
         r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
-    fac {
+    itera ∞ {
         varia in lista<numerus> view ← xs
         nota view.longitudo()
         xs.appende(4)
-        rumpe
-    } dum verum
+        si xs.longitudo() ≻ 0 { rumpe }
+    }
 }
 ",
     );
@@ -729,27 +736,24 @@ incipit { }
     ));
 }
 
-// ── Ruling R3: `perge` in `fac … dum` lands on the condition test ──────────
+// ── `perge` through `fac` returns to the guarded iteration ──────────
 
-/// Collect the `perge` statement ids and the synthesized `dum` test condition
-/// of the (single) `fac … dum` loop in the program.
+/// Collect the `perge` statement ids and the iteration header and guard.
 #[derive(Default)]
-struct FacDumShape {
+struct GuardedLoopShape {
     perges: Vec<HirId>,
+    header: Option<HirId>,
     test_condition: Option<HirId>,
 }
 
-impl HirVisitor for FacDumShape {
+impl HirVisitor for GuardedLoopShape {
     fn visit_expr(&mut self, expression: &HirExpression) {
-        if let HirExpressionKind::Loop(body) = &expression.kind {
-            let (_, test, _) = body.fac_dum_parts().expect("fac … dum loop parts");
-            let radix_hir::HirStatementKind::Expr(test) = &test.kind else {
-                unreachable!("fac_dum_parts returns an expression test");
-            };
-            let HirExpressionKind::If { cond, .. } = &test.kind else {
-                unreachable!("fac_dum_parts returns a si test");
-            };
-            self.test_condition = Some(cond.id);
+        if let HirExpressionKind::For {
+            guard: Some(guard), ..
+        } = &expression.kind
+        {
+            self.header = Some(expression.id);
+            self.test_condition = Some(guard.cond.id);
         }
         walk_expr(self, expression);
     }
@@ -765,7 +769,7 @@ impl HirVisitor for FacDumShape {
 fn assert_continue_edges_target_while_test(source: &str) {
     let result = analyze_source_la(source);
     let hir = result.hir.as_ref().expect("HIR");
-    let mut shape = FacDumShape::default();
+    let mut shape = GuardedLoopShape::default();
     shape.visit_program(hir);
     assert!(!shape.perges.is_empty(), "fixture must contain perge");
     let facts = borrow_region::analyze(
@@ -773,11 +777,18 @@ fn assert_continue_edges_target_while_test(source: &str) {
         &result.types,
         result.access_facts.as_ref().expect("access facts"),
     )
-    .expect("fac … dum CFG");
+    .expect("guarded iteration CFG");
     let cfg = facts.cfg();
     let test = cfg
         .node_for_hir_id(shape.test_condition.expect("dum test"))
         .expect("dum test condition node");
+    let header = cfg
+        .node_for_hir_id(shape.header.expect("iteration header"))
+        .expect("header node");
+    assert!(
+        cfg.successors(header)
+            .any(|edge| edge.to == test && edge.kind == CfgEdgeKind::BranchTrue)
+    );
     for perge in shape.perges {
         let perge = cfg.node_for_hir_id(perge).expect("perge node");
         let targets: Vec<_> = cfg
@@ -787,8 +798,8 @@ fn assert_continue_edges_target_while_test(source: &str) {
             .collect();
         assert_eq!(
             targets,
-            vec![test],
-            "perge must continue to the dum condition test (ruling R3)"
+            vec![header],
+            "perge must continue to the header that evaluates the guard"
         );
     }
 }
@@ -799,13 +810,17 @@ fn try_while_continue_edge_targets_condition_test() {
         r"
 incipit {
     varia numerus n ← 0
-    fac {
-        n ← n + 1
-        si n ≺ 3 {
-            perge
+    varia bivalens first ← verum
+    itera ∞ dum first aut n ≺ 5 {
+        first ← falsum
+        fac {
+            n ← n + 1
+            si n ≺ 3 {
+                perge
+            }
+            nota n
         }
-        nota n
-    } dum n ≺ 5
+    }
 }
 ",
     );
@@ -817,15 +832,19 @@ fn try_while_continue_through_bare_try_block_targets_condition_test() {
         r"
 incipit {
     varia numerus n ← 0
-    fac {
-        n ← n + 1
+    varia bivalens first ← verum
+    itera ∞ dum first aut n ≺ 5 {
+        first ← falsum
         fac {
-            si n ≺ 3 {
-                perge
+            n ← n + 1
+            fac {
+                si n ≺ 3 {
+                    perge
+                }
             }
+            nota n
         }
-        nota n
-    } dum n ≺ 5
+    }
 }
 ",
     );

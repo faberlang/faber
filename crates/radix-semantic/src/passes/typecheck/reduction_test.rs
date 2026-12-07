@@ -758,7 +758,7 @@ fn optional_range_extremum_store_accepts_rust_return() {
 fn reduction_term_nested_loop_still_forbids_break() {
     use crate::test_support::assert_rejects_with_id_la;
     assert_rejects_with_id_la(
-        "incipit { nota reducta via summa usque 1 sit k { dum verum { rumpe } redde k } }",
+        "incipit { nota reducta via summa usque 1 sit k { itera ∞ dum verum { rumpe } redde k } }",
         radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak,
     );
 }
@@ -767,10 +767,10 @@ fn reduction_term_nested_loop_still_forbids_break() {
 fn reduction_loop_writes_distinguish_local_and_captured_roots() {
     use crate::test_support::{assert_accepts_la, assert_rejects_with_id_la};
     assert_accepts_la(
-        "functio f() → numerus { redde reducta via summa usque 1 sit k { dum falsum { varia numerus x ← 0\n x ← 1 }\n redde k } }",
+        "functio f() → numerus { redde reducta via summa usque 1 sit k { itera ∞ dum falsum { varia numerus x ← 0\n x ← 1 }\n redde k } }",
     );
     assert_rejects_with_id_la(
-        "functio f() → numerus { varia numerus x ← 0\n redde reducta via summa usque 1 sit k { dum falsum { x ← 1 }\n redde k } }",
+        "functio f() → numerus { varia numerus x ← 0\n redde reducta via summa usque 1 sit k { itera ∞ dum falsum { x ← 1 }\n redde k } }",
         radix_diagnostics::DiagnosticId::ReductionBodyEffect,
     );
 }
@@ -816,7 +816,7 @@ functio valid(tensor<f32, [2, 3, 4]> t) → tensor<f32, [2, 4]> {
 fn reduction_loop_return_contributes_to_outer_return_count() {
     use crate::test_support::assert_rejects_with_id_la;
     assert_rejects_with_id_la(
-        "functio f() → numerus { redde reducta via summa usque 1 sit k { dum falsum { redde k }\n redde k } }",
+        "functio f() → numerus { redde reducta via summa usque 1 sit k { itera ∞ dum falsum { redde k }\n redde k } }",
         radix_diagnostics::DiagnosticId::ReductionBodyRequiresSingleReturn,
     );
 }

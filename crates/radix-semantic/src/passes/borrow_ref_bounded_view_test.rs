@@ -1202,7 +1202,7 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
                 bind_cur.clone(),
                 bind_v.clone(),
                 "mut int i ← 0".to_owned(),
-                "while i ≺ 2 {".to_owned(),
+                "for ∞ while i ≺ 2 {".to_owned(),
                 "    v ← cur".to_owned(),
                 "    cur ← other".to_owned(),
                 "    i ← i + 1".to_owned(),
@@ -1225,7 +1225,7 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
                 bind_cur.clone(),
                 bind_v.clone(),
                 "mut int i ← 0".to_owned(),
-                "while i ≺ 2 {".to_owned(),
+                "for ∞ while i ≺ 2 {".to_owned(),
                 "    v ← cur".to_owned(),
                 "    cur ← other".to_owned(),
                 "    i ← i + 1".to_owned(),
@@ -1248,7 +1248,7 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
                 bind_cur,
                 bind_v,
                 "mut int i ← 0".to_owned(),
-                "while i ≺ 2 {".to_owned(),
+                "for ∞ while i ≺ 2 {".to_owned(),
                 "    v ← cur".to_owned(),
                 "    cur ← other".to_owned(),
                 "    i ← i + 1".to_owned(),
@@ -1749,7 +1749,7 @@ fn conditional_bounded_ref_escape_and_move_are_refused() {
 
 #[test]
 fn conditional_repoint_inherits_view_roots_across_loop_iterations() {
-    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> first ← a\n    ref list<int, size 4> second ← other\n    ref list<int, size 4> cur ← first\n    mut int i ← 0\n    while i ≺ 2 {\n        cur ← true ✓ first ✗ second\n        i ← i + 1\n    }\n    other[0] ← 9\n    print cur[0]\n}";
+    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> first ← a\n    ref list<int, size 4> second ← other\n    ref list<int, size 4> cur ← first\n    mut int i ← 0\n    for ∞ while i ≺ 2 {\n        cur ← true ✓ first ✗ second\n        i ← i + 1\n    }\n    other[0] ← 9\n    print cur[0]\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
@@ -1829,7 +1829,7 @@ fn conditional_bounded_ref_with_temporary_blocks_move_and_return() {
 
 #[test]
 fn conditional_repoint_with_temporary_in_loop_tracks_source() {
-    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> b ← a\n    mut int i ← 0\n    while i ≺ 2 {\n        b ← true ✓ other ✗ [3]\n        i ← i + 1\n    }\n    other[0] ← 9\n    print b[0]\n}";
+    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> other ← [2]\n    ref list<int, size 4> b ← a\n    mut int i ← 0\n    for ∞ while i ≺ 2 {\n        b ← true ✓ other ✗ [3]\n        i ← i + 1\n    }\n    other[0] ← 9\n    print b[0]\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
@@ -1892,7 +1892,7 @@ fn mixed_parameter_and_temporary_view_cannot_escape() {
         "ref list<int, size 4> b ← true ✓ [2] ✗ a\n    ref list<int, size 4> c ← b\n    return c",
         "ref list<int, size 4> b ← a\n    b ← true ✓ a ✗ [2]\n    return b",
         "ref list<int, size 4> b ← a\n    b ← [2]\n    return b",
-        "ref list<int, size 4> b ← a\n    ref list<int, size 4> c ← a\n    mut int i ← 0\n    while i ≺ 2 {\n        c ← b\n        b ← true ✓ a ✗ [2]\n        i ← i + 1\n    }\n    return c",
+        "ref list<int, size 4> b ← a\n    ref list<int, size 4> c ← a\n    mut int i ← 0\n    for ∞ while i ≺ 2 {\n        c ← b\n        b ← true ✓ a ✗ [2]\n        i ← i + 1\n    }\n    return c",
     ] {
         let source = format!(
             "fn identity(list<int, size 4> a) → ref list<int, size 4> {{\n    {body}\n}}\nmain {{}}\n"
@@ -2004,7 +2004,7 @@ fn returned_bounded_view_repoint_tracks_all_call_sources() {
 
 #[test]
 fn returned_bounded_view_tracks_loop_carried_call_sources() {
-    let source = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    ref list<int, size 4> v ← true ✓ a ✗ b\n    return v\n}\nmain {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> cur ← a\n    ref list<int, size 4> v ← a\n    mut int i ← 0\n    while i ≺ 2 {\n        v ← cur\n        cur ← choose(a, b)\n        i ← i + 1\n    }\n    b[0] ← 9\n    print v[0]\n}";
+    let source = "fn choose(ref list<int, size 4> a, ref list<int, size 4> b) → ref list<int, size 4> {\n    ref list<int, size 4> v ← true ✓ a ✗ b\n    return v\n}\nmain {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> cur ← a\n    ref list<int, size 4> v ← a\n    mut int i ← 0\n    for ∞ while i ≺ 2 {\n        v ← cur\n        cur ← choose(a, b)\n        i ← i + 1\n    }\n    b[0] ← 9\n    print v[0]\n}";
     let found = error_diagnostics(source);
     assert!(
         found.contains(&("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
@@ -2728,7 +2728,7 @@ fn bounded_view_is_live_when_a_condition_precedes_its_last_use() {
     let prefix = "fn change(mut list<int, [4]> a) → bool {\n a[0] ← 9\n return true\n}\nmain {\n mut list<int, [4]> a ← [1]\n ref list<int, [4]> view ← a\n let list<int> items ← [1, 2]\n";
     for header in [
         "if change(mut a)",
-        "while change(mut a)",
+        "for ∞ while change(mut a)",
         "for from items let item if change(mut a)",
     ] {
         let live = format!("{prefix} {header} {{\n  print view[0]\n }}\n}}");

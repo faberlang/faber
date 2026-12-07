@@ -19,7 +19,7 @@ locale = "en"
 #     (or `mut`) local over an optional is legal when the non-none member is
 #     a reference type (genus, collection, text). `ref` over a scalar — plain
 #     or optional — is still refused (SEM008 scalar_access_marker).
-#   • narrowing — `while cur not is none` narrows `cur` to its non-none core
+#   • narrowing — `for ∞ while cur not is none` narrows `cur` to its non-none core
 #     inside the body, so `cur.value` needs no `?.`. The narrowing runs from
 #     the test to the first re-point: after `cur ← cur.next` the name is the
 #     full optional again until the next test.

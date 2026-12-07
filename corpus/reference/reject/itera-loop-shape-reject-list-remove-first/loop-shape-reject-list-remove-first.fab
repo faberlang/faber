@@ -19,7 +19,7 @@ check_only = true
 # element out of the list that the loop is walking, so the loop would walk a
 # shape that no longer matches the shape it started with. Methods are checked;
 # a bracket store is the unchecked "developer knows best" form. Drain a list
-# with `while` plus `xs.remove_first()` when a worklist is what is meant.
+# with `for ∞ while` plus `xs.remove_first()` when a worklist is what is meant.
 main {
     mut list<int> xs ← [1, 2]
 

@@ -1402,7 +1402,7 @@ functio mala() → numerus { redde applica(auxilium) }
 fn do_block_static_scope() {
     for source in [
         "incipit { fac generis { sit textus s ← \"salve\" } }",
-        "incipit { fac generis { sit textus s ← \"salve\" } dum falsum }",
+        "incipit { itera ∞ { fac generis { sit textus s ← \"salve\" } rumpe } }",
         "incipit { fac generis { fac purus { sit textus s ← \"salve\" } } }",
     ] {
         assert_has_only_id_la(source, DiagnosticId::StaticAllocationForbidden);

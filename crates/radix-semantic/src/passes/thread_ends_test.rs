@@ -182,7 +182,7 @@ fn thread_return_in_a_closure_outside_any_lane_is_refused_as_outside() {
 
 #[test]
 fn thread_return_at_any_depth_of_its_lane_is_refused_by_name_while_lowering_is_pending() {
-    let result = analyze_source_la(&lane("varia i32 n ← 0\n dum n ≺ 4 { redde filum }"));
+    let result = analyze_source_la(&lane("varia i32 n ← 0\n itera ∞ dum n ≺ 4 { redde filum }"));
     assert!(result.diagnostics.iter().any(|diagnostic| {
         diagnostic.is_error()
             && diagnostic.kind == crate::SemanticErrorKind::TypeMismatch

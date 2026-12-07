@@ -50,7 +50,7 @@ fn ascii_less_than_is_rejected_in_if() {
 #[test]
 fn ascii_greater_than_is_rejected_in_while() {
     assert_eq!(
-        retired("incipit { dum a > b { nulla } }"),
+        retired("incipit { itera ∞ dum a > b { nulla } }"),
         vec![pair(">", "≻")],
         "ascii `>` in a while condition"
     );

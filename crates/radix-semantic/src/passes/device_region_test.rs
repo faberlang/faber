@@ -143,15 +143,20 @@ kernel floor_method<size N>(tensor<f32, [N]> qs, mut tensor<f32, [N]> out) → v
 }
 
 #[test]
-fn a_do_device_while_tail_keeps_host_control() {
-    // The `while` condition is host control and sits outside the region, so a
+fn a_do_device_inside_guarded_iteration_keeps_host_control() {
+    // The iteration guard is host control and sits outside the region, so a
     // device read in it is not a region refusal.
     let unit = analyze(&region_program(
-        "    do device {\n        bump(z, mut t, 1)\n    } while t[[0]] ≺ 3.0",
+        "    mut bool first ← true\n    for ∞ while first or t[[0]] ≺ 3.0 {\n        first ← false\n        do device {\n            bump(z, mut t, 1)\n        }\n    }",
     ));
     assert!(
+        unit.is_ok(),
+        "host-controlled iteration must analyze: {:?}",
+        unit.diagnostics
+    );
+    assert!(
         !diagnostic_ids(&unit).contains(&DiagnosticId::KernelRegionDeviceReadNotBuilt),
-        "the tail condition is host control, got: {:?}",
+        "the guard condition is host control, got: {:?}",
         unit.diagnostics
     );
 }
@@ -320,7 +325,7 @@ main {
     mut int middle ← 0
     mut int latest ← 0
     do device {
-        while state ≺ 1 {
+        for ∞ while state ≺ 1 {
             state ← middle
             middle ← latest
             write_scalar(mut latest)

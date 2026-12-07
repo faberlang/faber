@@ -18,7 +18,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Compact consequents — `ergo` follows `si`, `sin`, `secus`, or `dum` heads with a single consequent statement.
+#   • Compact consequents — `ergo` follows `si`, `sin`, `secus`, or `itera` heads with a single consequent statement.
 #   • `∴ <expr>` means `ergo redde <expr>` in body slots; bare void returns use `ergo redde`.
 #   • Guard-return pattern — `si <cond> ergo redde <value>` is a concise guard clause.
 #

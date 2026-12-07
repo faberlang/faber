@@ -1835,13 +1835,17 @@ fn try_while_condition_reached_by_continue_is_not_unreachable() {
     let source = r"
 incipit {
     varia numerus n ← 0
-    fac {
-        n ← n + 1
-        si n ≺ 3 {
-            perge
+    varia bivalens first ← verum
+    itera ∞ dum first aut n ≺ 10 {
+        first ← falsum
+        fac {
+            n ← n + 1
+            si n ≺ 3 {
+                perge
+            }
         }
         rumpe
-    } dum n ≺ 10
+    }
 }
 ";
     assert_eq!(unreachable_count(source), 0);
@@ -1852,15 +1856,19 @@ fn try_while_condition_reached_by_continue_through_bare_try_is_not_unreachable()
     let source = r"
 incipit {
     varia numerus n ← 0
-    fac {
-        n ← n + 1
+    varia bivalens first ← verum
+    itera ∞ dum first aut n ≺ 10 {
+        first ← falsum
         fac {
-            si n ≺ 3 {
-                perge
+            n ← n + 1
+            fac {
+                si n ≺ 3 {
+                    perge
+                }
             }
         }
         rumpe
-    } dum n ≺ 10
+    }
 }
 ";
     assert_eq!(unreachable_count(source), 0);

@@ -19,7 +19,7 @@ check_only = true
 # out of the map that the loop is walking, so the loop would walk a shape
 # that no longer matches the shape it started with. A method that changes
 # the iterated collection's shape or order is refused at check time.
-# Methods are checked; drain a map with `while` plus `m.delete(k)` when a
+# Methods are checked; drain a map with `for ∞ while` plus `m.delete(k)` when a
 # worklist is what is meant.
 main {
     mut map<string, int> m ← empty

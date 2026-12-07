@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "jump"
 canonical = false
 summary = "compile error when rumpe has no enclosing breakable block"
-related = ["fac", "dum"]
+related = ["fac", "itera"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "E1509"
@@ -22,13 +22,13 @@ check_only = true
 #
 # What this teaches:
 #   • Compile-time error — `rumpe` is only valid inside a breakable block
-#     (`dum`, `fac`); this file intentionally fails semantic analysis
+#     (`itera`, `fac`); this file intentionally fails semantic analysis
 #   • Serves as a negative test case for the compiler error path
 #
 # Common mistakes:
 #   • TODO: placing `rumpe` outside any loop or breakable context
 #
-# See also: fac, dum
+# See also: fac, itera
 # =============================================================================
 
 # expected: rumpe outside breakable block

@@ -1906,10 +1906,14 @@ functio exemplo() → numerus {
 fn accepts_continue_inside_try_body() {
     let source = r"
 functio exemplo(bivalens condicio) → numerus {
-    fac {
-        perge
-        redde 0
-    } dum condicio
+    varia bivalens first ← verum
+    itera ∞ dum first aut condicio {
+        first ← falsum
+        fac {
+            perge
+            redde 0
+        }
+    }
     redde 1
 }
 ";
@@ -1933,7 +1937,7 @@ functio exemplo(bivalens condicio) → numerus {
     let result = resolve::resolve(&program, &mut resolver, &interner, &mut types);
     assert!(
         result.is_ok(),
-        "perge inside fac…dum should resolve: {result:?}"
+        "perge inside fac within itera should resolve: {result:?}"
     );
 }
 

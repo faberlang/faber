@@ -8,7 +8,7 @@ canonical = true
 summary = "Introduces a compact statement consequent."
 syntax = "<head> ergo <statement>"
 aliases = ["ergo", "therefore"]
-related = ["si", "dum", "clausura", "redde", "tacet", "ergo"]
+related = ["si", "itera", "clausura", "redde", "tacet", "ergo"]
 locale = "en"
 
 +++ faber
@@ -25,7 +25,7 @@ locale = "en"
 # Common mistakes:
 #   • TODO: using `ergo` with a block instead of a single statement
 #
-# See also: si, dum, clausura, redde, tacet
+# See also: si, itera, clausura, redde, tacet
 # =============================================================================
 
 # Si with ergo redde syntax
