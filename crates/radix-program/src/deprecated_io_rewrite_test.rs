@@ -11,6 +11,147 @@ use radix_module::semantic::deprecated_io::CONSOLE;
 use crate::analyze::analyze_package;
 use crate::test_support::{test_analysis_seams, test_temp_dir};
 
+const MIGRATED_CONSOLE_CASES: &[&str] = &[
+    "behavior/deprecated-io/console-output-keeps-runtime-stderr-clean/main.fab",
+    "behavior/textus/runner-runs-mone-to-stderr-buffer/main.fab",
+    "behavior/route-serve/dic-writes-stdout-and-mone-writes-stderr/main.fab",
+    "behavior/conversio-assign/runner-runs-conversio-assign-corpus-fixture/main.fab",
+    "behavior/conversio-runtime/runner-runs-instans-conversio-fixture/main.fab",
+    "behavior/conversio-runtime/runner-runs-octeti-conversio-fixture/main.fab",
+    "behavior/conversio-runtime/runner-runs-octeti-unify-fixture/main.fab",
+    "behavior/conversio-runtime/runner-runs-radix-conversio-fixture/main.fab",
+    "behavior/failable-call/runner-handles-direct-conversio-inside-fac-cape/main.fab",
+    "behavior/failable-call/runner-keeps-inline-conversio-recovery-local/main.fab",
+    "behavior/failable-call/runner-propagates-failable-runtime-conversio-through-try-call/main.fab",
+    "behavior/failable-call/runner-runs-try-call-fac-cape-fixture/main.fab",
+    "behavior/fractus/runner-runs-fractus-approximata-fixture/main.fab",
+    "behavior/fractus/runner-runs-fractus-math-fixture/main.fab",
+    "behavior/lista/runner-appends-octeti-byte-in-place/main.fab",
+    "behavior/lista/runner-longitudo-of-empty-lista-is-zero/main.fab",
+    "behavior/lista/runner-sums-empty-numerus-lista/main.fab",
+    "behavior/nota/runner-runs-nota-multi-arg-collections-fixture/main.fab",
+    "behavior/register-lane/runner-divides-register-pairs-and-takes-their-extrema-lane-by-lane/main.fab",
+    "behavior/register-lane/runner-evaluates-both-sides-of-register-logic-and-select/main.fab",
+    "behavior/register-lane/runner-lifts-comparisons-logic-and-select-over-registers-lane-by-lane/main.fab",
+    "behavior/register-lane/runner-lifts-integer-matrix-arithmetic-with-scalar-semantics/main.fab",
+    "behavior/register-lane/runner-lifts-integer-vector-arithmetic-with-scalar-semantics/main.fab",
+    "behavior/register-lane/runner-lifts-unary-math-over-matrix-cells/main.fab",
+    "behavior/register-lane/runner-runs-glyph-matrix-matmul-product/main.fab",
+    "behavior/register-lane/runner-runs-glyph-vector-cross-product/main.fab",
+    "behavior/register-lane/runner-runs-glyph-vector-dot-product/main.fab",
+    "behavior/register-lane/runner-runs-glyph-vector-hadamard-product/main.fab",
+    "behavior/register-lane/runner-runs-glyph-vector-outer-product/main.fab",
+    "behavior/register-lane/runner-runs-matrix-applica-known-product/main.fab",
+    "behavior/register-lane/runner-runs-matrix-lift-scalar-fixture/main.fab",
+    "behavior/register-lane/runner-runs-matrix-matmul-identity-product/main.fab",
+    "behavior/register-lane/runner-runs-matrix4-transform-chain-matches-cpu/main.fab",
+    "behavior/register-lane/runner-runs-the-method-twins-of-the-register-lift/main.fab",
+    "behavior/register-lane/runner-runs-vector-lift-scalar-fixture/main.fab",
+    "behavior/register-lane/scalar-select-lanes/main.fab",
+    "behavior/tabula/runner-runs-tabula-methodi-accessus-fixture/main.fab",
+    "behavior/trapped/trapped-capta-reads-returned-and-thrown-payloads/main.fab",
+    "behavior/trapped/trapped-explicit-iace-initializes-the-thrown-variant/main.fab",
+    "behavior/vector-matrix/matrix-inversa-2x2-applies-the-known-inverse/main.fab",
+    "behavior/vector-matrix/matrix4-affine-inversa-restores-the-local-point/main.fab",
+    "behavior/vector-matrix/vector-norma-and-normalizata-match-hand-computation/main.fab",
+    "reference/case/line/all-three-sections.fab",
+];
+
+#[test]
+fn migrated_console_output_case_has_no_legacy_io_warning() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let config = Config::default().with_library_home(root.join("lib"));
+    for case in MIGRATED_CONSOLE_CASES {
+        let entry = root.join("corpus").join(case);
+        let package = analyze_package(&config, &entry, &test_analysis_seams())
+            .unwrap_or_else(|diagnostics| panic!("{case}: {diagnostics:?}"));
+        assert!(
+            !package.diagnostics.iter().any(
+                |diagnostic| diagnostic.diagnostic_id() == Some(DiagnosticId::IoFormDeprecated)
+            ),
+            "{case}: {:?}",
+            package.diagnostics
+        );
+    }
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn migrated_console_cases_keep_jit_streams() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    if let Ok(case) = std::env::var("FABER_MIGRATED_CONSOLE_CASE") {
+        let entry = root.join(&case);
+        let config = clif_config().with_library_home(root.join("../lib"));
+        run_clif_package(&config, &entry);
+        return;
+    }
+    for case in MIGRATED_CONSOLE_CASES {
+        let source = fs::read_to_string(root.join(case)).unwrap();
+        let expected_out = source
+            .split_once("+++ text stdout\n")
+            .unwrap()
+            .1
+            .split("+++ ")
+            .next()
+            .unwrap();
+        let expected_err = source
+            .split_once("+++ text stderr\n")
+            .unwrap()
+            .1
+            .split("+++ ")
+            .next()
+            .unwrap();
+        let stdin = source
+            .split_once("+++ text stdin\n")
+            .map(|(_, rest)| rest.split("+++ ").next().unwrap())
+            .unwrap_or("");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "deprecated_io_rewrite_test::migrated_console_cases_keep_jit_streams",
+                "--nocapture",
+            ])
+            .env("FABER_MIGRATED_CONSOLE_CASE", case)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        if !stdin.trim().is_empty() {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(format!("{}\n", stdin.trim()).as_bytes())
+                .unwrap();
+        } else {
+            drop(child.stdin.take());
+        }
+        let output = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{case}: {stdout}\n{stderr}");
+        let runtime = stdout
+            .split_once("-- package runtime start --\n")
+            .unwrap()
+            .1
+            .split_once("-- package runtime end --\n")
+            .unwrap()
+            .0;
+        assert_eq!(
+            radix_module::driver::normalize_section_text(runtime),
+            radix_module::driver::normalize_section_text(expected_out),
+            "{case} stdout"
+        );
+        assert_eq!(
+            radix_module::driver::normalize_section_text(&stderr),
+            radix_module::driver::normalize_section_text(expected_err),
+            "{case} stderr"
+        );
+    }
+}
+
 #[test]
 fn deprecated_io_rewrite_package_binding_is_private_and_demand_driven() {
     let dir = test_temp_dir("compat-console-contract");
