@@ -796,3 +796,116 @@ fn carried_reduce_device_record_single_range_clamps_dynamic_empty_count() {
         matches!(positive.terminator.as_ref().map(|term| &term.kind), Some(MirTerminatorKind::Goto(done)) if done == else_block)
     );
 }
+
+#[test]
+fn carried_reduce_plain_range_marker_clamps_dynamic_count() {
+    for device in [false, true] {
+        let fixture = new_fixture(scalar_state);
+        let limit = DefId(884);
+        let mut source = range_source(&fixture, 833, admitted(0));
+        let HirExpressionKind::Range { end, .. } = &mut source.kind else {
+            unreachable!()
+        };
+        **end = path(end.id.0, limit, fixture.numerus);
+        let expr = carried_with(&fixture, source, next_body(&fixture));
+        let mut builder = if device {
+            device_builder(&fixture)
+        } else {
+            let mut builder = FunctionBuilder::new(&fixture.types);
+            let entry = builder.fresh_block(Span::default());
+            builder.switch_to(entry);
+            builder
+        };
+        builder.add_param(limit, Symbol(885), fixture.numerus, HirParamMode::Owned, Span::default());
+        let limit = MirPlace::local(builder.bindings[&limit].local);
+        builder.lower_carried_reduce_expr(&expr).unwrap();
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        let count = MirPlace::local(builder.scopes.carried_ranges[0].bound);
+        let endpoint_stores: Vec<_> = builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|stmt| {
+                let MirStatementKind::Assign { place, value } = &stmt.kind else {
+                    return None;
+                };
+                matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(source)) if *source == limit)
+                    .then_some(place)
+            })
+            .collect();
+        assert_eq!(endpoint_stores.len(), 1, "endpoint evaluated once");
+        let endpoint = endpoint_stores[0];
+        assert_ne!(&count, endpoint);
+        assert!(
+            builder
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .any(|stmt| matches!(&stmt.kind,
+            MirStatementKind::Assign { value, .. } if matches!(&value.kind,
+                MirValueKind::Binary { op: MirBinOp::Lt, rhs: MirOperand::Place(source), .. } if source == endpoint))),
+            "inline loop still compares against the evaluated endpoint"
+        );
+        let setup = builder
+            .blocks
+            .iter()
+            .find(|block| {
+                block.statements.iter().any(|stmt| {
+                    matches!(&stmt.kind,
+            MirStatementKind::Assign { place, value } if *place == count && matches!(value.kind,
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0)))))
+                })
+            })
+            .unwrap();
+        let Some(MirTerminatorKind::Branch { condition, then_block, else_block }) =
+            setup.terminator.as_ref().map(|term| &term.kind)
+        else {
+            panic!("expected count branch")
+        };
+        assert!(setup.statements.iter().any(|stmt| matches!(&stmt.kind, MirStatementKind::Assign { place, value }
+            if matches!(condition, MirOperand::Temp(temp) if *place == MirPlace::temp(*temp)) && matches!(&value.kind,
+                MirValueKind::Binary { op: MirBinOp::Gt, lhs: MirOperand::Place(source), rhs: MirOperand::Constant(MirConstant::Int(0)) } if source == endpoint))));
+        let positive = &builder.blocks[then_block.0 as usize];
+        assert!(positive.statements.iter().any(|stmt| matches!(&stmt.kind, MirStatementKind::Assign { place, value }
+            if *place == count && matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(source)) if source == endpoint))));
+        assert!(
+            matches!(positive.terminator.as_ref().map(|term| &term.kind), Some(MirTerminatorKind::Goto(done)) if done == else_block)
+        );
+        // Evaluate the emitted clamp instructions for both sides of its branch.
+        for (end, expected) in [(-5, 0), (0, 0), (7, 7)] {
+            let mut value = None;
+            let mut condition_value = None;
+            for stmt in &setup.statements {
+                if let MirStatementKind::Assign { place, value: assigned } = &stmt.kind {
+                    if *place == count {
+                        if let MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(n))) = assigned.kind {
+                            value = Some(n);
+                        }
+                    }
+                    if matches!(condition, MirOperand::Temp(temp) if *place == MirPlace::temp(*temp)) {
+                        if let MirValueKind::Binary {
+                            op: MirBinOp::Gt,
+                            rhs: MirOperand::Constant(MirConstant::Int(n)),
+                            ..
+                        } = &assigned.kind
+                        {
+                            condition_value = Some(end > *n);
+                        }
+                    }
+                }
+            }
+            if condition_value.expect("comparison assigned") {
+                for stmt in &positive.statements {
+                    if let MirStatementKind::Assign { place, value: assigned } = &stmt.kind {
+                        if *place == count
+                            && matches!(&assigned.kind, MirValueKind::Operand(MirOperand::Place(source)) if source == endpoint)
+                        {
+                            value = Some(end);
+                        }
+                    }
+                }
+            }
+            assert_eq!(value, Some(expected), "endpoint {end}");
+        }
+    }
+}

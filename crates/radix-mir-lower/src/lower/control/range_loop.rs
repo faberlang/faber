@@ -136,7 +136,7 @@ impl FunctionBuilder<'_> {
         let carried_head = carried_frame.is_some();
         // The inline loop still compares against the endpoint. A resident step needs a
         // count: a negative implied-start endpoint means an empty walk, not a negative count.
-        let carried_bound = if carried_frame.is_some_and(|frame| self.is_device_carried_record(frame.state_ty))
+        let carried_bound = if carried_head
             && range.implied_start
             && matches!(range.kind, HirRangeKind::Exclusive)
             && range.step.is_none()
