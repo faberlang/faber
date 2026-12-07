@@ -178,6 +178,9 @@ mod register_shape_finalize_test;
 #[path = "shape_obligations_test.rs"]
 mod shape_obligations_test;
 #[cfg(test)]
+#[path = "sincos_scope_test.rs"]
+mod sincos_scope_test;
+#[cfg(test)]
 #[path = "slot_lift_test.rs"]
 mod slot_lift_test;
 #[cfg(test)]

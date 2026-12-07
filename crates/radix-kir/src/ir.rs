@@ -1019,6 +1019,39 @@ fn store_alignment_default() -> AlignFact {
     AlignFact::Element
 }
 
+/// Adjacent sine/cosine bindings of one local, in either order.
+/// Restricting the input to a local avoids duplicating observable loads.
+pub fn adjacent_sincos(first: &Stmt, second: &Stmt) -> Option<(VarId, VarId, VarId, bool)> {
+    let (
+        Stmt::Let {
+            var: a,
+            value: Expr::Math { func: fa, args: aa },
+        },
+        Stmt::Let {
+            var: b,
+            value: Expr::Math { func: fb, args: ab },
+        },
+    ) = (first, second)
+    else {
+        return None;
+    };
+    let sine_first = match (fa, fb) {
+        (MathFn::Sin, MathFn::Cos) => true,
+        (MathFn::Cos, MathFn::Sin) => false,
+        _ => return None,
+    };
+    if a == b || aa.len() != 1 || aa != ab {
+        return None;
+    }
+    let Expr::Var(input) = aa[0] else {
+        return None;
+    };
+    if input == *a || input == *b {
+        return None;
+    }
+    Some((*a, *b, input, sine_first))
+}
+
 /// A statement.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Stmt {
