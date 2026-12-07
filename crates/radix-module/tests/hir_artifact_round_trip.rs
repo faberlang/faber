@@ -308,8 +308,8 @@ fn hir_artifact_round_trip_all() {
 /// paths that move statements out of an authored block must preserve the
 /// block's `end` on the receiving block.
 ///
-/// Regression: the `fac … dum` loop wrap and `proba`
-/// test-body splicing dropped `HirBlock::end` while `block_end_for` still
+/// Regression: iteration bodies and `proba` test-body splicing must retain
+/// `HirBlock::end` while `block_end_for` still
 /// recorded the end, leaving the sidecar with more entries than the tree.
 #[test]
 fn structural_end_count_parity_across_splicing_paths() {
@@ -331,12 +331,14 @@ fn structural_end_count_parity_across_splicing_paths() {
     let config = Config::default().with_latin_locale().with_dev_locale_root();
     let session = Session::new(config);
 
-    // Exercises the splicing paths: fac…dum wrap, proba body.
+    // Exercise an iteration body and the proba body splicing path.
     let source = r#"
 functio fac_dum(numerus n) → numerus {
-    fac {
-        nota n
-    } dum n ≻ 0
+    varia bivalens first ← verum
+    itera ∞ dum first aut n ≻ 0 {
+        first ← falsum
+        fac { nota n }
+    }
     redde n
 }
 

@@ -155,7 +155,7 @@ fn source_catching_conditional_refuses_escaping_break() {
     let source = r#"
 fn risky() → int ⇥ string { return 1 }
 main {
-    while true {
+    for ∞ while true {
         if true {
             risky()
             { break }
