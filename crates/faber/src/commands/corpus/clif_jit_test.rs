@@ -417,12 +417,25 @@ fn check_only_entryless_case_uses_the_lowering_standard() {
 fn entryless_jit_reject_oracle_reports_accepted_compilation() {
     let dir = tempfile::tempdir().expect("tempdir");
     let faber = fake_faber(dir.path(), "entryless");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/conversio-matrix");
-    for name in [
-        "list-b8-to-list-float-via-le-rejects",
-        "list-float-to-list-b64-rejects",
+    // Sources the checker accepts under an entryless unit, each carrying a reject oracle.
+    for (name, body) in [
+        (
+            "list-b8-to-list-float-via-le",
+            "fn cast(list<b8> xs) → list<float> {\n    return xs ↦ list<float> via le\n}\n",
+        ),
+        (
+            "list-float-to-list-b64",
+            "fn cast(list<float> xs) → list<b64> {\n    return xs ↦ list<b64>\n}\n",
+        ),
     ] {
-        let input = root.join(name).join("main.fab");
+        let case_dir = dir.path().join(name);
+        fs::create_dir_all(&case_dir).expect("case dir");
+        let input = case_dir.join("main.fab");
+        fs::write(
+            &input,
+            format!("+++ toml\nlocale = \"en\"\ndiagnostics = [\"E1347\"]\n\n+++ faber\n{body}"),
+        )
+        .expect("write source");
         let case = super::super::single_case(&input, "clif-jit")
             .ok()
             .expect("fixture loads");

@@ -6,7 +6,8 @@
 //! ASCII-typed arguments of the text predicates, `split` and `replace` take the
 //! same seam: bare `ascii` and `ascii<1>` widen implicitly to `textus` (the
 //! checker's rule) and are retyped at lowering; `ascii<N>` with `N > 1` is
-//! refused at check as `argument_type_mismatch`, never reaching MIR validation.
+//! refused at check as `BoundedAsciiRequiresExplicitTextConversion` (E0846),
+//! never reaching MIR validation.
 
 use crate::codegen::Target;
 use crate::diagnostics::DiagnosticId;
@@ -59,5 +60,66 @@ fn bounded_ascii_argument_over_one_is_refused_at_check() {
                     == Some(DiagnosticId::BoundedAsciiRequiresExplicitTextConversion)),
             "{call}: {diagnostics:?}"
         );
+    }
+}
+
+/// Frontend check diagnostics for a whole corpus fixture, header included, under the
+/// locale its frontmatter declares.
+fn fixture_rejection(fixture: &str) -> Vec<crate::diagnostics::Diagnostic> {
+    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
+    let Err(diagnostics) = analyze_source(&session, "bounded-cord.fab", fixture, AnalyzeRequest::default()) else {
+        panic!("{fixture}: must be refused at check");
+    };
+    diagnostics
+}
+
+/// The corpus cases
+/// `bounded-cord-methods/bounded-ascii-argument-wider-than-one-is-refused-by-{ends-with,replace,split,starts-with}`
+/// declare E0846. Each exact fixture is refused by that diagnostic alone, once per
+/// ASCII argument: the dedicated conversion refusal, never the argument mismatch it suppresses.
+#[test]
+fn bounded_ascii_argument_fixtures_report_the_declared_conversion_refusal() {
+    for ((method, refusals), fixture) in [
+        (
+            ("ends_with", 1),
+            include_str!(
+                "../../../../corpus/behavior/bounded-cord-methods/bounded-ascii-argument-wider-than-one-is-refused-by-ends-with/main.fab"
+            ),
+        ),
+        (
+            ("replace", 2),
+            include_str!(
+                "../../../../corpus/behavior/bounded-cord-methods/bounded-ascii-argument-wider-than-one-is-refused-by-replace/main.fab"
+            ),
+        ),
+        (
+            ("split", 1),
+            include_str!(
+                "../../../../corpus/behavior/bounded-cord-methods/bounded-ascii-argument-wider-than-one-is-refused-by-split/main.fab"
+            ),
+        ),
+        (
+            ("starts_with", 1),
+            include_str!(
+                "../../../../corpus/behavior/bounded-cord-methods/bounded-ascii-argument-wider-than-one-is-refused-by-starts-with/main.fab"
+            ),
+        ),
+    ] {
+        let declared = DiagnosticId::BoundedAsciiRequiresExplicitTextConversion.code();
+        assert!(
+            fixture.contains(&format!("diagnostics = [\"{declared}\"]")),
+            "{method}: the case declares {declared}"
+        );
+        let diagnostics = fixture_rejection(fixture);
+        let codes: Vec<_> = diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.is_error())
+            .map(|diagnostic| {
+                diagnostic
+                    .diagnostic_id
+                    .map_or_else(|| diagnostic.code.unwrap_or("?").to_owned(), |id| id.code().to_owned())
+            })
+            .collect();
+        assert_eq!(codes, vec![declared; refusals], "{method}: {diagnostics:?}");
     }
 }

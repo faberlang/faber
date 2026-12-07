@@ -215,3 +215,29 @@ fn a_two_word_scalar_to_bytes_still_requires_a_via_clause() {
         "functio f(verba[2] a) → lista<b8> { redde a ↦ lista<b8> via le }",
     );
 }
+
+/// The corpus cases `conversio-matrix/list-b8-to-list-float-via-le-accepts` and
+/// `conversio-matrix/list-float-to-list-b64-accepts` are `check_only` accept cases: each exact
+/// source passes the checker under the `en` pack its frontmatter declares, with no error.
+#[test]
+fn float_list_conversion_corpus_fixtures_are_accepted_under_the_en_pack() {
+    for fixture in [
+        include_str!(
+            "../../../../../corpus/behavior/conversio-matrix/list-b8-to-list-float-via-le-accepts/main.fab"
+        ),
+        include_str!(
+            "../../../../../corpus/behavior/conversio-matrix/list-float-to-list-b64-accepts/main.fab"
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").expect("faber section").1;
+        let mut config = crate::PassConfig::for_target(crate::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .expect("load en pack"),
+        );
+        let result = test_support::analyze_source_with_config(source, config);
+        assert!(result.success(), "{source}: {:?}", result.diagnostics);
+    }
+}

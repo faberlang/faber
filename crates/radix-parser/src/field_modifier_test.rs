@@ -432,6 +432,37 @@ fn colon_typed_params_and_fields_diagnose_and_recover() {
     );
 }
 
+/// The corpus fixture `colon-field-separator/genus-field-colon-init-rejected` marks its field, so
+/// the refusal is the colon after the name: nothing else is reported, the `:` is blamed, and
+/// the same field with `=` is a default.
+#[test]
+fn marked_field_with_colon_initializer_is_refused_at_the_colon() {
+    let source = include_str!(
+        "../../../corpus/behavior/colon-field-separator/genus-field-colon-init-rejected/main.fab"
+    )
+    .split_once("+++ faber\n")
+    .unwrap()
+    .1;
+    let parsed = parse_program_la(source);
+    let ids: Vec<_> = parsed
+        .errors
+        .iter()
+        .filter_map(|err| err.diagnostic_id)
+        .collect();
+    assert_eq!(ids, vec![radix_diagnostics::DiagnosticId::ExpectedTypeName]);
+    assert_eq!(
+        parsed.errors[0].span,
+        crate::test_support::span_for(source, ":"),
+        "the colon is the refused token"
+    );
+    assert!(
+        parse_program_la(&source.replace(':', "="))
+            .errors
+            .is_empty(),
+        "the same field with `=` is an accepted default"
+    );
+}
+
 #[test]
 fn non_const_field_arrow_default_diagnoses_and_recovers() {
     let source = "genus Cursor {\n    varia numerus pos ← 0\n    sit textus src\n}";

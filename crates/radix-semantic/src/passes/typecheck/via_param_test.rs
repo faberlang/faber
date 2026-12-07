@@ -229,3 +229,37 @@ functio scan_concrete_prima<via V>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
         DiagnosticId::ScanOperatorUnsupported,
     );
 }
+
+/// The corpus case `scan/scan-rejects-unsupported-operator-names-and-missing-required-clauses-1`
+/// declares E1052: under its `la` pack `argmax` is no operator word, so the parser admits it as a
+/// policy parameter, and this pass refuses it because the enclosing function declares none.
+#[test]
+fn scan_corpus_fixture_with_an_undeclared_operator_word_reports_scan_unknown_operator() {
+    let fixture = include_str!(
+        "../../../../../corpus/behavior/scan/scan-rejects-unsupported-operator-names-and-missing-required-clauses-1/main.fab"
+    );
+    let source = fixture.split_once("+++ faber\n").expect("faber section").1;
+    let parsed = radix_parser::parse(crate::test_support::lex_latin(source));
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+
+    let diagnostics = analyze_and_get_diagnostics_la(source);
+    let codes: Vec<_> = diagnostics
+        .iter()
+        .filter(|err| err.is_error())
+        .map(|err| {
+            err.diagnostic_id
+                .map_or_else(|| "?".to_owned(), |id| id.to_string())
+        })
+        .collect();
+    assert_eq!(codes, vec!["E1052"], "{diagnostics:?}");
+    assert_eq!(
+        diagnostics[0].diagnostic_id,
+        Some(DiagnosticId::ScanUnknownOperator)
+    );
+    let word = source.find("argmax").expect("operator word") as u32;
+    assert_eq!(
+        diagnostics[0].span,
+        radix_lexer::Span::new(word, word + "argmax".len() as u32),
+        "the operator word is blamed"
+    );
+}

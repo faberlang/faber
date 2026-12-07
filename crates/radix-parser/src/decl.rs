@@ -4332,7 +4332,8 @@ impl Parser {
     /// Omitted type, names, description, and default remain `None`; `global` defaults to false.
     /// Repeated value modifiers overwrite earlier values here. `is_flag` is derived only from an
     /// explicit plain `bivalens` type, not inferred from a default. The loop admits `typus` even
-    /// though that word normally terminates annotation arguments as a declaration introducer.
+    /// though that word normally terminates annotation arguments as a declaration introducer,
+    /// but only while the word and its type stay on the annotation's own line.
     /// Unrecognized same-line modifiers return `invalid_modifier`; schema policy is deferred.
     fn parse_option_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         let binding = self.parse_ident()?;
@@ -4343,7 +4344,7 @@ impl Parser {
         let mut global = false;
         let mut default = None;
 
-        while self.is_annotation_arg() || self.check_keyword_ident(TokenKind::Typus) {
+        while self.is_annotation_arg() || self.on_line_type_modifier() {
             self.seal_annotation_enum_word(&[
                 radix_lexer::KeywordId::Brevis,
                 radix_lexer::KeywordId::Longum,
@@ -4359,6 +4360,15 @@ impl Parser {
                 self.seal_annotation_value_word()?;
                 long = Some(self.parse_string()?);
             } else if self.eat_annotation_ident(TokenKind::Typus) {
+                // The payload keeps the annotation's line. A line break or EOF before
+                // it leaves the modifier without its type name; a declaration or block
+                // on the next line is never read as that payload.
+                if self.raw_newline_before_next_word() || self.is_at_end() {
+                    return Err(Self::expected_issue_error(
+                        DiagnosticId::ExpectedIdentifier,
+                        self.current_span(),
+                    ));
+                }
                 ty = Some(self.parse_type()?);
             } else if self.eat_annotation_ident(TokenKind::Descriptio) {
                 self.seal_annotation_value_word()?;
@@ -5359,6 +5369,15 @@ impl Parser {
             || self.check_keyword_ident(TokenKind::Sit)
             || self.check_keyword_ident(TokenKind::Typus)
             || self.check_keyword_ident(TokenKind::Varia)
+    }
+
+    /// Whether the `typus` option modifier stands on the annotation's own line.
+    ///
+    /// The generic argument boundary stops at that word because it normally opens a
+    /// declaration, so the option loop admits it only while no raw newline separates the
+    /// word from the annotation already read.
+    fn on_line_type_modifier(&self) -> bool {
+        !self.raw_newline_before_next_word() && self.check_keyword_ident(TokenKind::Typus)
     }
 
     /// Whether the next token may extend an unbraced annotation's same-physical-line argument run.

@@ -6,7 +6,9 @@
 //! its own refusal without rejecting `T ?` in a name slot. Tests identify
 //! diagnostics by issue and args, never by message text.
 
-use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse_ok_la};
+use crate::test_support::{
+    ParseExpectation, assert_parse_error_matches_la, parse_ok_la, parse_program_la,
+};
 use radix_syntax::{AwaitBindingForm, BindingPattern, StmtKind};
 
 #[test]
@@ -43,6 +45,33 @@ fn compile_time_local_name_hole_is_refused_by_name() {
         "fixum numerus ? = 3",
         ParseExpectation::Id(radix_diagnostics::DiagnosticId::NameHoleWritableRefused),
     );
+}
+
+/// The corpus fixtures `name-hole-with-explicit-access-or-constant-mode-is-refused-by-name-{fixum-constant,local-varia}`
+/// carry the dedicated refusal, not the identifier expectation their unmodified heads once raised.
+#[test]
+fn writable_and_constant_name_hole_fixtures_report_the_dedicated_refusal() {
+    for fixture in [
+        include_str!(
+            "../../../corpus/behavior/binding-name/name-hole-with-explicit-access-or-constant-mode-is-refused-by-name-fixum-constant/main.fab"
+        ),
+        include_str!(
+            "../../../corpus/behavior/binding-name/name-hole-with-explicit-access-or-constant-mode-is-refused-by-name-local-varia/main.fab"
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let result = parse_program_la(source);
+        let ids: Vec<_> = result
+            .errors
+            .iter()
+            .filter_map(|err| err.diagnostic_id)
+            .collect();
+        assert_eq!(
+            ids,
+            vec![radix_diagnostics::DiagnosticId::NameHoleWritableRefused],
+            "{source}"
+        );
+    }
 }
 
 #[test]
