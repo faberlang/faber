@@ -171,11 +171,14 @@ impl RefFlowModel {
         let old_fg = self.flow_guards.len();
         let old_fs = self.flow_symbolic.len();
         let old_le = self.let_exprs.len();
+        let removed_pinned = self.pinned_lets.remove(&var).is_some();
+        self.let_exprs.remove(&var);
         self.flow_guards.retain(|(_, deps)| !deps.contains(&var));
         self.flow_symbolic.retain(|(_, deps)| !deps.contains(&var));
         self.let_exprs.retain(|_, expr| !proof_mentions(expr, var));
         let changed = self.flow_guards.len() != old_fg
             || self.flow_symbolic.len() != old_fs
+            || removed_pinned
             || self.let_exprs.len() != old_le;
         if changed {
             self.clear_cache();
@@ -618,7 +621,7 @@ fn run_flow_bfs(actions: &[FlowAction], vars: &[u8], exprs: &[ProofExpr]) -> usi
 
 #[test]
 fn bfs_proves_flow_state_invalidation_no_revival_and_cache_coherence() {
-    const ACTIONS: [FlowAction; 9] = [
+    const ACTIONS: [FlowAction; 10] = [
         FlowAction::PushFlowGuard {
             var: 0,
             dep: 0,
@@ -646,6 +649,7 @@ fn bfs_proves_flow_state_invalidation_no_revival_and_cache_coherence() {
             iv: (Some(0), Some(9)),
         },
         FlowAction::InvalidateVar(0),
+        FlowAction::InvalidateVar(1),
         FlowAction::RecordAssign {
             var: 0,
             iv: (Some(100), Some(100)),

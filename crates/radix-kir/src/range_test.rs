@@ -528,6 +528,9 @@ fn a_clamp_bounds_a_value_that_has_no_bound_of_its_own() {
     let clamped = min_of(i64_lit(31), max_of(i64_lit(0), wide.clone()));
     assert_eq!(facts.range(&clamped), (Some(0), Some(31)));
     assert!(facts.proven_in(&clamped, 0, 31));
+    // The boundary is reached by the other arm, not the strict branch.
+    assert_eq!(facts.range(&min_of(wide.clone(), i64_lit(31))).1, Some(31));
+    assert_eq!(facts.range(&max_of(wide.clone(), i64_lit(0))).0, Some(0));
 
     // One side alone leaves the other end unknown.
     let mut facts = Facts::analyze(&Block::new(), &params(), None);

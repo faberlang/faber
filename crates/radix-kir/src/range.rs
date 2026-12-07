@@ -1158,8 +1158,21 @@ impl Facts {
     }
 
     fn select_range(&mut self, cond: &Expr, then: &Expr, otherwise: &Expr) -> Interval {
-        let (a, b) = (self.range(then), self.range(otherwise));
-        match clamp(cond, then, otherwise) {
+        // Min/max use both unconditional operand bounds below; branch-local
+        // bounds are only valid when joining the selected arms.
+        let kind = clamp(cond, then, otherwise);
+        let (a, b) = if kind.is_some() {
+            (self.range(then), self.range(otherwise))
+        } else {
+            let mark = self.push_flow_guard(cond, true);
+            let a = self.range(then);
+            self.pop_guards(mark);
+            let mark = self.push_flow_guard(cond, false);
+            let b = self.range(otherwise);
+            self.pop_guards(mark);
+            (a, b)
+        };
+        match kind {
             // A minimum is below both arms: bounded above by either arm's top,
             // below by the lower of the two bottoms.
             Some(Clamp::Min) => (

@@ -430,8 +430,8 @@ where
         self.finalize_pinned_let(var, interval, strict_uppers, preserve_cache);
     }
 
-    /// Invalidate all flow-sensitive guards mentioning `var`, and transition any
-    /// live pinned `let` whose expression mentions `var` to [`PinnedLetExpr::Invalidated`].
+    /// Invalidate flow guards mentioning `var`, discard a binding overwritten
+    /// at `var`, and invalidate pinned expressions that depend on it.
     pub(crate) fn invalidate_var<F>(&mut self, var: V, mentions_var: F) -> bool
     where
         F: Fn(&E, V) -> bool,
@@ -442,6 +442,7 @@ where
         self.flow
             .symbolic
             .retain(|entry| !entry.deps.contains(&var));
+        let removed_pinned = self.flow.pinned_lets.remove(&var).is_some();
         let mut invalidated_let = false;
         for pinned in self.flow.pinned_lets.values_mut() {
             let should_invalidate = match &pinned.expr {
@@ -455,6 +456,7 @@ where
         }
         let changed = self.flow.guards.len() != old_flow_guards
             || self.flow.symbolic.len() != old_flow_symbolic
+            || removed_pinned
             || invalidated_let;
         if changed {
             self.cache.clear();

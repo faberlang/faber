@@ -1156,13 +1156,18 @@ fn prune_block(
             }
             Stmt::Assign { var, value } => {
                 let known_bool = truth(&value, facts, &live, flow_bools);
-                // Only record compile-time constant assignments in `prune_block`
-                // so constant loop-direction checks (e.g. `v = 0; if v <= 3`)
-                // fold away without pruning dynamic runtime-index bounds checks.
+                // Keep constant assignment intervals, and pin copies so a
+                // copied loop predicate can guard its branch until invalidated.
+                // Do not otherwise infer dynamic assignment intervals here.
                 if matches!(facts.range(&value), (Some(lo), Some(hi)) if lo == hi) {
                     facts.record_flow_assign(var, &value);
                 } else {
                     facts.invalidate_flow_var(var);
+                    // A copied predicate can still dominate the following branch.
+                    // Pin it at this assignment; later writes invalidate its dependencies.
+                    if matches!(&value, Expr::Var(source) if *source != var) {
+                        facts.pin_let(var, &value);
+                    }
                 }
                 if let Some(known) = known_bool {
                     flow_bools.insert(var, known);
@@ -2029,11 +2034,31 @@ fn narrow_expr(
             Box::new(narrow_expr(*a, facts, params, vars)),
             Box::new(narrow_expr(*b, facts, params, vars)),
         ),
-        Expr::Compare(op, a, b) => Expr::Compare(
-            op,
-            Box::new(narrow_expr(*a, facts, params, vars)),
-            Box::new(narrow_expr(*b, facts, params, vars)),
-        ),
+        Expr::Compare(op, a, b) => {
+            let mut a = narrow_expr(*a, facts, params, vars);
+            let mut b = narrow_expr(*b, facts, params, vars);
+            let a_ty = infer_scalar(&a, params, vars);
+            let b_ty = infer_scalar(&b, params, vars);
+            let signed = |ty| matches!(ty, Some(ScalarType::I32 | ScalarType::I64));
+            let unsigned = |value| Expr::Convert {
+                value: Box::new(value),
+                to: ScalarType::U64,
+                policy: StorePolicy::Plain,
+                rounding: Rounding::NearestEven,
+            };
+            if a_ty == Some(ScalarType::U64)
+                && signed(b_ty)
+                && facts.range(&b).0.is_some_and(|lo| lo >= 0)
+            {
+                b = unsigned(b);
+            } else if b_ty == Some(ScalarType::U64)
+                && signed(a_ty)
+                && facts.range(&a).0.is_some_and(|lo| lo >= 0)
+            {
+                a = unsigned(a);
+            }
+            Expr::Compare(op, Box::new(a), Box::new(b))
+        }
         Expr::Fma(a, b, c) => Expr::Fma(
             Box::new(narrow_expr(*a, facts, params, vars)),
             Box::new(narrow_expr(*b, facts, params, vars)),
