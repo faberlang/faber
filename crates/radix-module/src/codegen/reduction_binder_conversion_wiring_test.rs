@@ -39,6 +39,7 @@ fn latin_session(target: Target) -> Session {
     )
 }
 
+#[cfg(feature = "hir-swift")]
 fn assert_named_refusal(err: &crate::codegen::CodegenError) {
     assert!(
         err.args
@@ -91,37 +92,43 @@ fn fhir_analysis_bypasses_the_converted_reduction_gate() {
 
 #[cfg(feature = "hir-swift")]
 #[test]
-fn swift_package_entries_refuse_converted_reductions_by_name() {
+fn swift_package_entries_handle_converted_reductions() {
     use crate::codegen::{
         SwiftPackageMemberNeeds, generate_swift_package_entry_from_analyzed,
         generate_swift_package_member_from_analyzed,
     };
     use std::collections::HashMap;
 
-    let analysis = analyze_source(
-        &session(Target::HirSwift),
-        "converted.fab",
-        CONVERTED_FILTER_SOURCE,
-        AnalyzeRequest::default(),
-    )
-    .expect("analyze converted reduction for Swift");
-
-    let member = generate_swift_package_member_from_analyzed(
-        &analysis,
-        &analysis.hir,
-        "Converted",
-        &HashMap::new(),
-        &SwiftPackageMemberNeeds::default(),
-    )
-    .expect_err("package member must refuse the converted reduction");
-    assert_named_refusal(&member);
-
-    let entry = generate_swift_package_entry_from_analyzed(
-        &analysis,
-        &analysis.hir,
-        &HashMap::new(),
-        &SwiftPackageMemberNeeds::default(),
-    )
-    .expect_err("package entry must refuse the converted reduction");
-    assert_named_refusal(&entry);
+    for (op, supported) in [("sum", true), ("product", false)] {
+        let source = CONVERTED_FILTER_SOURCE
+            .replace(
+                "print total(a)",
+                "let f32 answer ← reduce via sum from a let x ↦ f32 if x ≻ 2.0 ∴ x\n    print answer",
+            )
+            .replace("via sum", &format!("via {op}"));
+        let analysis = analyze_source(&session(Target::HirSwift), "converted.fab", &source, AnalyzeRequest::default())
+            .expect("analyze converted reduction for Swift");
+        let member = generate_swift_package_member_from_analyzed(
+            &analysis,
+            &analysis.hir,
+            "Converted",
+            &HashMap::new(),
+            &SwiftPackageMemberNeeds::default(),
+        );
+        let entry = generate_swift_package_entry_from_analyzed(
+            &analysis,
+            &analysis.hir,
+            &HashMap::new(),
+            &SwiftPackageMemberNeeds::default(),
+        );
+        if supported {
+            for output in [member, entry] {
+                let output = output.expect("package emits the converted sum");
+                assert!(output.code.contains("Float(") && output.code.contains("{ continue }"));
+            }
+        } else {
+            assert_named_refusal(&member.expect_err("member must refuse the converted product"));
+            assert_named_refusal(&entry.expect_err("entry must refuse the converted product"));
+        }
+    }
 }

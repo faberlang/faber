@@ -3,8 +3,8 @@
 //! Source targets that execute a reduction binder-conversion prelude before the
 //! filter and body admit the HIR representation. Targets without that lowering
 //! refuse it by name here instead of emitting the raw element under the authored
-//! binder's name. Rust, Go, C, Fortran, and Pascal own their behavior in their
-//! emitters; non-source targets serialize or lower the representation directly.
+//! binder's name. Emitters with partial support own their remaining refusals;
+//! non-source targets serialize or lower the representation directly.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -29,10 +29,7 @@ pub fn reduction_binder_conversion_target_unsupported(target: Target) -> Codegen
 #[must_use]
 pub fn reduction_binder_conversion_target_unsupported_named(target: &str) -> CodegenError {
     CodegenError::not_yet(
-        format!(
-            "reduction binder conversion is not supported on the {target} target: \
-             this target has no reduction binder-conversion prelude emitter"
-        ),
+        format!("this form of reduction binder conversion is not supported on the {target} target"),
         vec![
             DiagnosticArg::new("issue", ISSUE),
             DiagnosticArg::new("target", target.to_owned()),

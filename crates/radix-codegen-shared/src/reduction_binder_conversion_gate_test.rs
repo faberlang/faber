@@ -100,25 +100,25 @@ fn assert_refused(target: Target, carried: Carried) {
 
 #[test]
 fn gate_refuses_unimplemented_source_emitters_for_every_conversion_shape() {
-    for target in [Target::HirSwift, Target::HirPython] {
-        for carried in [
-            Carried::Prelude,
-            Carried::RawBinding,
-            Carried::LockstepRawBinding,
-            Carried::PreludeWithFilter,
-        ] {
-            assert_refused(target, carried);
-        }
-        assert!(
-            reject_reduction_binder_conversion(&module_with_reduction(None), target).is_ok(),
-            "plain reduction must pass the gate for {target:?}"
-        );
+    let target = Target::HirPython;
+    for carried in [
+        Carried::Prelude,
+        Carried::RawBinding,
+        Carried::LockstepRawBinding,
+        Carried::PreludeWithFilter,
+    ] {
+        assert_refused(target, carried);
     }
+    assert!(
+        reject_reduction_binder_conversion(&module_with_reduction(None), target).is_ok(),
+        "plain reduction must pass the gate for {target:?}"
+    );
 }
 
 #[test]
 fn gate_admits_executing_and_non_source_targets() {
     for target in [
+        Target::HirSwift,
         Target::HirTypeScript,
         Target::HirRust,
         Target::HirGo,
