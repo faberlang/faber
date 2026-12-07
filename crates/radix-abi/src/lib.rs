@@ -265,6 +265,8 @@ abi_string_family! {
         // change the signature or error policy of an ordinary conversion.
         SYMBOL_TEXT_PARSE_INTEGER = "__faber_rt_v1_text_parse_integer",
         SYMBOL_TEXT_PARSE_FLOAT = "__faber_rt_v1_text_parse_float",
+        // (text handle, part) -> i64: part 0 is the carrier, part 1 is
+        // status (0 success, 1 invalid spelling, 2 out of range).
         SYMBOL_TEXT_PARSE_D64 = "__faber_rt_v1_text_parse_d64",
         SYMBOL_FLOAT_TO_D64 = "__faber_rt_v1_float_to_d64",
         SYMBOL_TEXT_PARSE_INTEGER_OR = "__faber_rt_v1_text_parse_integer_or",
