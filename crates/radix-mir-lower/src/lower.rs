@@ -492,6 +492,8 @@ pub struct MirLoweringOptions {
     /// Use runtime-filled field temporaries instead of parsed or descriptor values. The caller's
     /// adapter must initialize those temporaries before record construction.
     pub cli_adapter_active: bool,
+    /// Record type, private provider name and descriptor for native process CLI initialization.
+    pub native_cli_record: Option<(TypeId, Symbol, Symbol)>,
     /// Caller-resolved stage bindings, consulted when HIR flags yield no stage. Keys are function
     /// definitions; no stage spelling is parsed by this module.
     pub stage_bindings: Arc<FxHashMap<DefId, MirKernelShaderStage>>,
@@ -2776,6 +2778,7 @@ impl<'a> MirLowerer<'a> {
             parsed_record_fields_by_type: Arc::clone(&self.options.cli_parsed_record_fields_by_type),
             record_fields_by_type: Arc::clone(&self.options.cli_record_fields_by_type),
             adapter_mode: CliAdapterMode::from_active(self.options.cli_adapter_active),
+            native_record: self.options.native_cli_record,
         };
         let tensor_edges = TensorEdgeLoweringContext {
             policies: Arc::clone(&body_ctx.tensor_edge_policies),
@@ -3549,6 +3552,7 @@ pub(in crate::lower) struct CliLoweringContext {
     /// local.
     pub(in crate::lower) record_fields_by_type: Arc<FxHashMap<TypeId, Vec<MirRuntimeRecordField>>>,
     pub(in crate::lower) adapter_mode: CliAdapterMode,
+    pub(in crate::lower) native_record: Option<(TypeId, Symbol, Symbol)>,
 }
 
 /// Semantic maps and runtime symbols read by a function builder.

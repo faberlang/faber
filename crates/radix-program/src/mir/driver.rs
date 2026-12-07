@@ -671,7 +671,7 @@ fn prepare_package_mir<R>(
     {
         return Err(package.diagnostics);
     }
-    if cli_mode != CliPlanningMode::Check && consumer == PackageMirConsumer::Interpreted {
+    if cli_mode == CliPlanningMode::Parsed && consumer == PackageMirConsumer::Interpreted {
         // The external-target route lends MIR to inspection probes. Actual
         // external artifact builders enforce their target at the owning emit
         // seam; inspection retains the caller's existing CLI-planning rules.
@@ -897,12 +897,21 @@ fn prepare_unit_links(
     Ok(links)
 }
 
-/// Prepare reconstructed FHIR analysis using envelope-local import links and parsed CLI arguments.
+/// CLI planning at the carried-graph entry point.
+pub(crate) enum CarriedCli<'a> {
+    Check,
+    Parsed(&'a [String]),
+    #[cfg(feature = "mir-clif")]
+    NativeProcess,
+}
+
+/// Prepare reconstructed FHIR analysis using envelope-local import links and the selected CLI mode.
 /// The caller supplies coherent analyzed nodes and caller-path/binding-to-target-path links.
 /// Does not reanalyze source or resolve an effective execution target through seams; the shared
 /// pipeline still qualifies neutral analysis, links, lowers, and validates before `run`.
 ///
-/// Device configuration is empty because no source manifest is consulted on this route.
+/// Check-only planning does not consume arguments; native process planning binds them in the emitted
+/// binary instead. Device configuration is empty because no source manifest is consulted.
 /// Library-cache construction still uses `seams`; `Some(loaded_links)` selects explicit local
 /// linking rather than filesystem import discovery, even when the table is empty. The caller must
 /// supply all required edges and target nodes: the linker skips absent entries rather than
@@ -915,18 +924,24 @@ pub(crate) fn with_prepared_package_mir_from_loaded<R>(
     config: &Config,
     package: AnalyzedProgram,
     loaded_links: &BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
-    argumenta: &[String],
+    cli: CarriedCli<'_>,
     seams: &MirSeams,
     run: impl for<'a> FnOnce(&PreparedPackageMir<'a>, &LoweredMirUnit<'a>) -> Result<R, Vec<Diagnostic>>,
 ) -> Result<R, Vec<Diagnostic>> {
     // Envelope paths need not exist on disk. Without a source manifest there is no device
     // request to project, so do not synthesize device inputs or consult ambient package files.
+    let (cli_mode, argumenta) = match cli {
+        CarriedCli::Check => (CliPlanningMode::Check, &[][..]),
+        CarriedCli::Parsed(arguments) => (CliPlanningMode::Parsed, arguments),
+        #[cfg(feature = "mir-clif")]
+        CarriedCli::NativeProcess => (CliPlanningMode::NativeProcess, &[][..]),
+    };
     prepare_package_mir(
         package,
         PackageMirPreparation {
             config,
             argumenta,
-            cli_mode: CliPlanningMode::Parsed,
+            cli_mode,
             consumer: PackageMirConsumer::Interpreted,
             loaded_links: Some(loaded_links),
             analysis_library_cache: None,

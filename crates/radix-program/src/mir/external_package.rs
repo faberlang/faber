@@ -216,6 +216,7 @@ pub(super) fn capture_units(
             params,
             &air,
             range_guard,
+            None,
         )?;
         captured.insert(
             path.clone(),

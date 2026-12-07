@@ -109,7 +109,7 @@ fn compile_jit(
             &config,
             &input_path,
             &crate::package::mir::faber_mir_seams(),
-            program_args,
+            Some(program_args),
         )
     };
     match result.output {

@@ -241,4 +241,6 @@ mod bounded_param_pkg001_test;
 mod c_test;
 
 #[cfg(test)]
+mod deprecated_io_native_route_test;
+#[cfg(test)]
 mod deprecated_io_rewrite_test;

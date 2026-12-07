@@ -3,7 +3,7 @@
 
 use super::{
     FunctionBuilder, HirBlock, HirStatementKind, LocalBinding, MirAggregateFields, MirAggregateItem, MirAggregateKind,
-    MirError, MirIntrinsic, MirLocalDecl, MirLocalId, MirNamedOperand, MirOperand, MirPlace, MirProvider,
+    MirConstant, MirError, MirIntrinsic, MirLocalDecl, MirLocalId, MirNamedOperand, MirOperand, MirPlace, MirProvider,
     MirProviderKind, MirRuntimeRecordField, MirRuntimeRecordValue, MirType, Primitive, Span, Symbol, Type, TypeId,
 };
 
@@ -100,6 +100,22 @@ impl FunctionBuilder<'_> {
     /// CLI record sources, in priority order: adapter temps, parsed runtime fields, descriptor
     /// defaults.
     pub(super) fn lower_cli_record_initializer(&mut self, id: MirLocalId, ty: TypeId, mir_ty: MirType, span: Span) {
+        if let Some((record_ty, name, descriptor)) = self.context.cli.native_record
+            && record_ty == ty
+        {
+            self.runtime_call_to_place(
+                Some(MirPlace::local(id)),
+                MirIntrinsic::Provider(MirProvider {
+                    kind: MirProviderKind::Kernel(radix_mir::KernelModule::Process),
+                    module: Vec::new(),
+                    name,
+                }),
+                vec![MirOperand::Constant(MirConstant::String(descriptor))],
+                mir_ty,
+                span,
+            );
+            return;
+        }
         let fields = if self.context.cli.adapter_mode.is_active() {
             // The record reads runtime-filled temps; the emitted adapter seeds them from the typed
             // value table.

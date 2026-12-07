@@ -516,9 +516,41 @@ pub(super) fn local_namespace_call_targets(
         imported_function_params: links.imported_function_params,
         next_synthetic: links.next_synthetic,
         libraries: links.libraries,
+        carried_console_libraries: carried_console_libraries(package, loaded_links),
         method_targets: links.method_targets,
         imported_device_routes: links.imported_device_routes,
     })
+}
+
+/// Find the carried library closure from compiler-owned console edges. Keep authored
+/// package roots as roots even if a carried dependency also refers to one.
+fn carried_console_libraries(
+    package: &AnalyzedProgram,
+    loaded_links: Option<&BTreeMap<PathBuf, BTreeMap<String, PathBuf>>>,
+) -> HashSet<PathBuf> {
+    use radix_module::semantic::deprecated_io::CONSOLE;
+    let Some(edges) = loaded_links else {
+        return HashSet::new();
+    };
+    let roots: HashSet<_> = package
+        .roots
+        .iter()
+        .filter_map(|id| package.nodes.get(id).map(|node| &node.path))
+        .collect();
+    let mut pending = edges
+        .values()
+        .filter_map(|bindings| bindings.get(CONSOLE))
+        .collect::<Vec<_>>();
+    let mut libraries = HashSet::new();
+    while let Some(path) = pending.pop() {
+        if !roots.contains(path)
+            && libraries.insert(path.clone())
+            && let Some(bindings) = edges.get(path)
+        {
+            pending.extend(bindings.values());
+        }
+    }
+    libraries
 }
 
 /// Register direct package imports, retaining the distinction between local bodies and providers.

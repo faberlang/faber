@@ -1,30 +1,37 @@
 //! Link a prepared single-file unit only when it uses the reserved console.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use radix_module::driver::{AnalyzeRequest, Config, Session};
 use radix_module::semantic::deprecated_io::CONSOLE;
-use radix_module::{ClifEngine, CompileResult, Diagnostic, Output};
+#[cfg(feature = "mir-clif")]
+use radix_module::{ClifEngine, Output};
+use radix_module::{CompileResult, Diagnostic};
 
 use crate::analyze::analyze_carried::{CarriedExpandCtx, expand_carried_provider_nodes};
 use crate::analyze::{AnalyzedProgram, AnalyzedProgramNode, ModuleId};
 use crate::discovery::PackageSpec;
+#[cfg(feature = "mir-clif")]
 use crate::mir::MirSeams;
 
-/// Compile a file using the single-module import contract. If compatibility I/O
-/// needs linking, lend the already analyzed unit and its carried graph to the
-/// same MIR linker as loaded packages. Do not rediscover a source package or
-/// consult a package manifest to select roots, including for `--no-package`.
-pub fn compile_file_clif(
+type CarriedLinks = BTreeMap<PathBuf, BTreeMap<String, PathBuf>>;
+
+/// Prepare the ordinary single-file contract, then use its carried graph if the
+/// compatibility forms need linking. Do not discover an ambient source package
+/// or resolve the provider a second time in the target-specific route.
+pub(crate) fn compile_file_with_console(
     config: &Config,
     input: &Path,
-    seams: &MirSeams,
-    arguments: &[String],
+    link: impl FnOnce(AnalyzedProgram, &CarriedLinks) -> CompileResult,
 ) -> CompileResult {
     let source = match std::fs::read_to_string(input) {
         Ok(source) => source,
-        Err(error) => return failure(vec![Diagnostic::io_error(input, &error)]),
+        Err(error) => {
+            return failure(vec![Diagnostic::io_error(input, &error).with_bridged_id(
+                radix_module::diagnostics::DiagnosticId::SourceReadFailed,
+            )]);
+        }
     };
     let session = Session::new(config.clone());
     let prepared = match radix_module::program::prepare_program_module(input, &source, &session) {
@@ -127,45 +134,67 @@ pub fn compile_file_clif(
             locale_pack: package.locale_pack.clone(),
         },
     );
-    match crate::mir::driver::with_prepared_package_mir_from_loaded(
-        config,
-        package,
-        &edges,
-        arguments,
-        seams,
-        |prepared, lowered| {
-            if let Some(diagnostic) = super::clif_leaf_gate(lowered, &input) {
-                return Err(vec![diagnostic]);
-            }
-            let output = match &config.clif_engine {
-                ClifEngine::Jit(runtime) => radix_mir_clif::emit_jit(
-                    &lowered.validated,
-                    &lowered.interner,
-                    &runtime.symbols(),
-                )
-                .map(|program| Output::ClifJit(radix_module::ClifJitOutput { program })),
-                ClifEngine::Object => radix_mir_clif::emit_object_with_cli_help(
-                    &lowered.validated,
-                    &lowered.interner,
-                    &radix_mir_clif::capability::DeviceRoute::default(),
-                    prepared.native_help.clone(),
-                )
-                .map(|object| {
-                    Output::ClifObject(radix_module::ClifObjectOutput {
-                        bytes: object.bytes,
-                    })
-                }),
-            }
-            .map_err(|error| vec![super::clif_refusal_diagnostic(&input, error)])?;
-            Ok(CompileResult {
-                output: Some(output),
-                diagnostics: prepared.analysis_diagnostics.clone(),
-            })
-        },
-    ) {
-        Ok(result) => result,
-        Err(diagnostics) => failure(diagnostics),
-    }
+    link(package, &edges)
+}
+
+/// Compile a file with the normal module contract, linking synthesized console I/O when needed.
+///
+/// JIT runs parse supplied `arguments` before lowering. Native objects validate the CLI
+/// descriptor at compile time and bind the argument record from process argv at launch.
+#[cfg(feature = "mir-clif")]
+pub fn compile_file_clif(
+    config: &Config,
+    input: &Path,
+    seams: &MirSeams,
+    arguments: Option<&[String]>,
+) -> CompileResult {
+    use crate::mir::driver::CarriedCli;
+
+    let cli = match &config.clif_engine {
+        ClifEngine::Object => CarriedCli::NativeProcess,
+        ClifEngine::Jit(_) => arguments.map_or(CarriedCli::Check, CarriedCli::Parsed),
+    };
+    compile_file_with_console(config, input, |package, edges| {
+        match crate::mir::driver::with_prepared_package_mir_from_loaded(
+            config,
+            package,
+            edges,
+            cli,
+            seams,
+            |prepared, lowered| {
+                if let Some(diagnostic) = super::clif_leaf_gate(lowered, input) {
+                    return Err(vec![diagnostic]);
+                }
+                let output = match &config.clif_engine {
+                    ClifEngine::Jit(runtime) => radix_mir_clif::emit_jit(
+                        &lowered.validated,
+                        &lowered.interner,
+                        &runtime.symbols(),
+                    )
+                    .map(|program| Output::ClifJit(radix_module::ClifJitOutput { program })),
+                    ClifEngine::Object => radix_mir_clif::emit_object_with_cli_help(
+                        &lowered.validated,
+                        &lowered.interner,
+                        &radix_mir_clif::capability::DeviceRoute::default(),
+                        prepared.native_help.clone(),
+                    )
+                    .map(|object| {
+                        Output::ClifObject(radix_module::ClifObjectOutput {
+                            bytes: object.bytes,
+                        })
+                    }),
+                }
+                .map_err(|error| vec![super::clif_refusal_diagnostic(input, error)])?;
+                Ok(CompileResult {
+                    output: Some(output),
+                    diagnostics: prepared.analysis_diagnostics.clone(),
+                })
+            },
+        ) {
+            Ok(result) => result,
+            Err(diagnostics) => failure(diagnostics),
+        }
+    })
 }
 
 fn failure(diagnostics: Vec<Diagnostic>) -> CompileResult {

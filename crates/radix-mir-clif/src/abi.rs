@@ -1263,6 +1263,13 @@ pub const CLI_HELP: RuntimeSymbol = RuntimeSymbol {
     ret: Some(I32),
 };
 
+/// Parse native process argv from a checked descriptor (bytes, length) -> argument record.
+pub const CLI_ENTRY_RECORD: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_cli_entry_record",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+
 /// Parse a text as an integer in a radix from 2 through 36 and range-check it against
 /// `[low, high]`: (text, radix, low, high) -> value. The outcome is read
 /// from [`PARSE_STATUS`] (0 ok, 1 malformed, 2 out of range); failure returns a zero placeholder.
@@ -4158,6 +4165,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     RECORD_IS_NAMED,
     SET_DISPLAY_TOKENS,
     CLI_HELP,
+    CLI_ENTRY_RECORD,
     DEC_STORED,
     DEC_STORED_SCALED,
     DEC_INT,

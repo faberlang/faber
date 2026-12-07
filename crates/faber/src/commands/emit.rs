@@ -304,7 +304,25 @@ pub(super) fn compile_regular_single_file_emit(
     let host_worker_count = threads
         .and_then(std::num::NonZeroU32::new)
         .map(radix::module::driver::HostWorkerCount::Fixed);
-    let mut result = if let Some(host_worker_count) = host_worker_count {
+    let linked = effective_input
+        .first()
+        .filter(|input| !input.is_empty() && input.as_str() != "-")
+        .map(Path::new)
+        .filter(|input| !command.package && !radix::services::should_treat_as_package(input))
+        .and_then(|input| {
+            let mut config = locale_base
+                .clone()
+                .with_target(command.target)
+                .with_output_mode(command.output_mode)
+                .with_module_name(command.module_name.clone());
+            if let Some(pack) = code_pack {
+                config = config.with_locale_pack(pack.clone());
+            }
+            faber_cli::package::standalone_linked_compile_result(&config, input)
+        });
+    let mut result = if let Some(linked) = linked {
+        linked
+    } else if let Some(host_worker_count) = host_worker_count {
         radix::services::compile_cli_input_with_host_workers(
             effective_input,
             command.package,

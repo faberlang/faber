@@ -10,7 +10,7 @@
 //! later pack edits or a request to change runtime equality or parsing.
 
 /// Shared runtime definitions; each re-exported module owns its own contract.
-pub use radix_runtime_contract::{display, display_tokens, frame, instans, sparsa, tensor, trap};
+pub use radix_runtime_contract::{clif_cli, display, display_tokens, frame, instans, sparsa, tensor, trap};
 
 use crate::locale::LocalePack;
 use display_tokens::DisplayTokens;

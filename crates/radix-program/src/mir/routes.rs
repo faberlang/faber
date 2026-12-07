@@ -296,7 +296,7 @@ pub fn run_package_mir_from_loaded<H: Host + ?Sized>(
         config,
         package,
         loaded_links,
-        &argumenta,
+        super::driver::CarriedCli::Parsed(&argumenta),
         seams,
         |prepared, lowered| {
             let image = fmir_package_image_from_lowered(

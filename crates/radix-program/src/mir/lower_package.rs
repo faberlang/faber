@@ -154,6 +154,33 @@ pub(in crate::mir) enum PackageUnitOutput<'a> {
     Portable(ExternalMirPackage),
 }
 
+fn stage_library_unit(
+    lowered: LoweredMirUnit<'_>,
+    template_tokens: &mut HashMap<
+        DefId,
+        radix_module::runtime_contract::display_tokens::DisplayTokens,
+    >,
+) -> LibraryMirParts {
+    record_template_display_tokens(
+        template_tokens,
+        &lowered.generic_templates,
+        &lowered.display_tokens,
+    );
+    let (program, mut validation) = lowered.validated.into_parts();
+    let carried_ranges = std::mem::take(&mut validation.carried_ranges);
+    LibraryMirParts {
+        program,
+        display_tokens: validation.display_tokens.clone(),
+        environments: lowered.closure_environments,
+        templates: lowered.generic_templates,
+        generic_params: lowered.generic_params,
+        tensor_edge_policy_metadata: lowered.tensor_edge_policy_metadata,
+        device_function_metadata: lowered.device_function_metadata,
+        monomorphizations: lowered.monomorphizations,
+        carried_ranges,
+    }
+}
+
 pub(in crate::mir) fn lower_package_units_with_mode<'a>(
     package: &'a mut AnalyzedProgram,
     entry_id: &ModuleId,
@@ -459,6 +486,14 @@ pub(in crate::mir) fn lower_package_units_with_mode<'a>(
         .map(PackageUnitOutput::Portable);
     }
 
+    let mut library_parts: Vec<LibraryMirParts> = Vec::new();
+    // Display tokens of the file that defines each generic template, keyed by
+    // the template's source DefId (stable across id shifts and pruning).
+    let mut template_tokens: HashMap<
+        DefId,
+        radix_module::runtime_contract::display_tokens::DisplayTokens,
+    > = HashMap::new();
+
     for unit in others.values_mut() {
         let unit_path = unit.path.clone();
         let imported_function_params = sibling_imported_function_params
@@ -555,6 +590,7 @@ pub(in crate::mir) fn lower_package_units_with_mode<'a>(
             &imported_function_params,
             &sibling_imported_air,
             Default::default(),
+            None,
         )?;
         // Use the post-lowering interner: synthesized runtime/diagnostic text, such as format
         // templates and length-mismatch messages, need not exist in the analyzed interner.
@@ -736,24 +772,18 @@ pub(in crate::mir) fn lower_package_units_with_mode<'a>(
             &source_interner,
             &entry.analysis.interner,
         );
-        pending.push(PendingUnit {
-            lowered,
-            dispatch_function,
-        });
+        if dispatch_function.is_none() && links.carried_console_libraries.contains(&unit_path) {
+            library_parts.push(stage_library_unit(lowered, &mut template_tokens));
+        } else {
+            pending.push(PendingUnit {
+                lowered,
+                dispatch_function,
+            });
+        }
     }
 
-    // Lower linked library modules before the entry lowers, so their symbols
-    // and types can be remapped into the entry's tables without aliasing the
-    // merged program. The lowered library programs are owned (functions +
-    // closure environments); the validation token is rebuilt on the merged
-    // program below.
-    let mut library_parts: Vec<LibraryMirParts> = Vec::new();
-    // Display tokens of the file that defines each generic template, keyed by
-    // the template's source DefId (stable across id shifts and pruning).
-    let mut template_tokens: HashMap<
-        DefId,
-        radix_module::runtime_contract::display_tokens::DisplayTokens,
-    > = HashMap::new();
+    // Lower linked library modules before the entry, so names and types can be
+    // remapped into its tables before composing the validated program.
     for library in &links.libraries {
         let mut diagnostics = Vec::new();
         // Read the library's own file interface before its cache entry is
@@ -1054,24 +1084,7 @@ pub(in crate::mir) fn lower_package_units_with_mode<'a>(
                         return;
                     }
                     extra_validation.merge(&validation);
-                    let (library_program, mut library_context) = lowered.validated.into_parts();
-                    let carried_ranges = std::mem::take(&mut library_context.carried_ranges);
-                    record_template_display_tokens(
-                        &mut template_tokens,
-                        &lowered.generic_templates,
-                        &lowered.display_tokens,
-                    );
-                    library_parts.push(LibraryMirParts {
-                        program: library_program,
-                        display_tokens: library_context.display_tokens.clone(),
-                        environments: lowered.closure_environments,
-                        templates: lowered.generic_templates,
-                        generic_params: lowered.generic_params,
-                        tensor_edge_policy_metadata: lowered.tensor_edge_policy_metadata,
-                        device_function_metadata: lowered.device_function_metadata,
-                        monomorphizations: lowered.monomorphizations,
-                        carried_ranges,
-                    });
+                    library_parts.push(stage_library_unit(lowered, &mut template_tokens));
                 };
                 lower_step();
                 crate::mir::air_specialize::restore_numeric_host_templates(
@@ -1145,6 +1158,7 @@ pub(in crate::mir) fn lower_package_units_with_mode<'a>(
         &entry_imported_function_params,
         &entry_imported_air,
         Default::default(),
+        cli_plan.native_cli_record,
     )?;
     if !entry_method_rewrites.is_empty() {
         merged = rewrite_lowered_program_sources(

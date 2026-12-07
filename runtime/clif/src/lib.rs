@@ -17,6 +17,7 @@
 
 mod arena;
 mod arena_region;
+mod cli_entry;
 pub use arena::Arena;
 mod dec;
 /// The decimal tensor-cell carrier, which the device bridge applies to flat-list cells.

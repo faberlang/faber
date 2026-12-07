@@ -52,10 +52,10 @@ pub fn to_cli_ir(program: &CliProgram) -> cli_ir::CliProgram {
 
 /// The `--help` text a native process entry carries, rendered by the one shared help renderer.
 ///
-/// A native executable has no argument parser: the entry only recognizes a help request and
-/// prints this text. That is exact for a single-command root, whose help does not depend on the
-/// arguments. A subcommand program's help depends on the command named on the command line, so it
-/// carries none and returns `None`, as does a program that is not a CLI.
+/// A native process entry can print this text for a help request before binding arguments.
+/// That is exact for a single-command root, whose help does not depend on argv. A subcommand
+/// program's help depends on the selected command, so it carries none and returns `None`, as
+/// does a program that is not a CLI.
 pub fn native_entry_help(program: &CliProgram) -> Option<String> {
     if program.mode != CliMode::SingleCommand {
         return None;

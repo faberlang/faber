@@ -48,6 +48,7 @@ pub(crate) mod link;
 pub(crate) mod lower;
 /// Source-backed artifact metadata, trusted output paths, and filesystem writes.
 pub(crate) mod manifest;
+mod native_cli;
 #[cfg(feature = "mir-clif")]
 /// Linked scratch-function execution for deferred imported compile-time initializers.
 pub(crate) mod praefixum_link;
@@ -482,6 +483,7 @@ struct CliPackagePlan {
     /// The entry's generated `--help` text for a native process entry, rendered by the shared
     /// help renderer; absent when the entry is not a single-command CLI.
     native_help: Option<String>,
+    native_cli_record: Option<(TypeId, Symbol, Symbol)>,
 }
 
 /// Select when CLI values become concrete, without conflating checking with empty runtime argv.
@@ -492,6 +494,8 @@ enum CliPlanningMode {
     /// `faber check --lower`: plan a single-command root entry without
     /// argumenta, since the argv is a runtime question.
     Check,
+    /// Validate the descriptor at compile time, but parse argv in the emitted process.
+    NativeProcess,
 }
 
 /// Selected command source and identity adjustments needed for the entry-side dispatch call.
@@ -554,6 +558,9 @@ struct PackageMirLinks {
     /// alongside package units; its exported functions (including `@ radix
     /// backward` companions) are reachable through synthetic definition ids.
     libraries: Vec<LibraryLinkTarget>,
+    /// Carried console provider units link as siblings for identity, but are library bodies for
+    /// reachability: unused exports such as the byte reader must not reach the emitter.
+    carried_console_libraries: HashSet<PathBuf>,
     /// Linked const data-member member references: `(caller path, import
     /// DefId, member name) → synthetic def id`. The entry rewrite turns a
     /// `Field(Path(namespace), member)` value reference into `Path(synthetic)`

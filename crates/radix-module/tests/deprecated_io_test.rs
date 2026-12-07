@@ -40,7 +40,7 @@ fn assert_failed_write(rewritten: bool) {
             ));
         let seams = faber_cli::package::mir::faber_mir_seams();
         let result = if rewritten {
-            radix_program::emit::compile_file_clif(&config, Path::new(&entry), &seams, &[])
+            radix_program::emit::compile_file_clif(&config, Path::new(&entry), &seams, Some(&[]))
         } else {
             radix_program::emit::compile_package_clif(&config, Path::new(&entry), &seams)
         };
@@ -143,7 +143,7 @@ fn deprecated_io_rewrite_manifestless_bytes() {
             &config,
             Path::new(&path),
             &faber_cli::package::mir::faber_mir_seams(),
-            &[],
+            Some(&[]),
         );
         assert!(result.success(), "{:?}", result.diagnostics);
         assert!(

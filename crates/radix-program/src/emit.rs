@@ -1119,8 +1119,8 @@ mod tests;
 #[path = "elementary_math_refusal_test.rs"]
 mod elementary_math_refusal_test;
 
-#[cfg(feature = "mir-clif")]
+#[cfg(feature = "package-mir")]
 #[path = "emit_deprecated_io.rs"]
-mod emit_deprecated_io;
+pub(crate) mod emit_deprecated_io;
 #[cfg(feature = "mir-clif")]
 pub use emit_deprecated_io::compile_file_clif;

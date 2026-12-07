@@ -8,8 +8,8 @@
 
 use crate as root;
 use crate::{
-    bits_words, complex, dec, dynamic, format_rt, inf, ins, interval, list, map, numeric, pages,
-    producer, regex_rt, sermo, tensor, text, values, wide_limbs,
+    bits_words, cli_entry, complex, dec, dynamic, format_rt, inf, ins, interval, list, map,
+    numeric, pages, producer, regex_rt, sermo, tensor, text, values, wide_limbs,
 };
 
 macro_rules! sym {
@@ -218,6 +218,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(map, __faber_clif_v1_set_algebra),
         sym!(root, __faber_clif_v1_set_display_tokens),
         sym!(root, __faber_clif_v1_cli_help),
+        sym!(cli_entry, __faber_clif_v1_cli_entry_record),
         sym!(map, __faber_clif_v1_set_subset),
         sym!(text, __faber_clif_v1_text_chars),
         sym!(text, __faber_clif_v1_text_cmp),

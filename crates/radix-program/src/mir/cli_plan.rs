@@ -4,9 +4,9 @@
 //! lives in `cli_values`, and MIR construction in `lower`.
 //!
 //! The `driver` supplies a qualified, error-free analyzed program and a planning mode: parse
-//! supplied arguments or build check-only placeholders. Results contain record fields keyed by
-//! source path and analysis-local `TypeId`, optional command dispatch/type rewrites, and an
-//! optional constant exit code. Field symbols and types belong to the owning analysis until the
+//! supplied arguments, build check-only placeholders, or bind a checked native process descriptor.
+//! Results contain record fields keyed by source path and analysis-local `TypeId`, optional command
+//! dispatch/type rewrites, and an optional constant exit code. Field symbols and types belong to the owning analysis until the
 //! package lowerer remaps them.
 //!
 //! Cross-analysis imports require matching source type/resolver/interner data and target-owned
@@ -100,8 +100,9 @@ fn program_entry_id(package: &AnalyzedProgram) -> Option<ModuleId> {
 ///
 /// `package` must have passed analysis diagnostics and target qualification in `driver`.
 /// `argumenta` is already acquired by the caller and is used only in parsed mode. Check mode
-/// creates typed stand-ins without choosing a subcommand. No entry or no entry CLI metadata yields a
-/// default plan.
+/// creates typed stand-ins without choosing a subcommand. Native process mode validates the root
+/// declaration but leaves binding and exit evaluation to runtime. No entry or no entry CLI
+/// metadata yields a default plan.
 ///
 /// Record types and symbols remain local to their path's analysis; cross-module dispatch also
 /// carries rewrites into the entry analysis. Interners/types may be extended even on failure.
@@ -136,18 +137,27 @@ pub(super) fn plan_cli_package(
             let Some(entry_node) = package.nodes.get_mut(&entry_id) else {
                 return Ok(plan);
             };
-            let planned = if mode == CliPlanningMode::Check {
+            let planned = if mode != CliPlanningMode::Parsed {
                 plan_cli_root_entry_check(entry_node, &cli_program, &mut diagnostics)
             } else {
                 plan_cli_root_entry(entry_node, &cli_program, argumenta, &mut diagnostics)
             };
             if let Some((records, exit_code)) = planned {
-                plan.exit_code = exit_code;
-                plan.entry_records.insert(entry_node.path.clone(), records);
+                if mode == CliPlanningMode::NativeProcess {
+                    plan.native_cli_record = super::native_cli::plan(entry_node, &cli_program);
+                } else {
+                    plan.exit_code = exit_code;
+                    plan.entry_records.insert(entry_node.path.clone(), records);
+                }
             }
         }
         CliMode::Subcommand => {
-            if mode == CliPlanningMode::Check {
+            if mode == CliPlanningMode::NativeProcess {
+                diagnostics.push(not_yet_cli_diagnostic(
+                    &package.spec.entry,
+                    "native Clif CLI subcommand dispatch",
+                ));
+            } else if mode == CliPlanningMode::Check {
                 if let Some(entry_records) =
                     plan_cli_subcommand_check(package, &cli_program, &mut diagnostics)
                 {

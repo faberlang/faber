@@ -238,6 +238,203 @@ fn deprecated_io_rewrite_runs_loaded_package() {
     run_clif_package(&config, &entry);
 }
 
+#[cfg(feature = "mir-clif")]
+#[test]
+fn deprecated_io_rewrite_standalone_clif_object_links_console() {
+    let dir = test_temp_dir("compat-console-clif-object");
+    let entry = dir.join("main.fab");
+    fs::write(&entry, "main { write \"no newline\" }\n").unwrap();
+    let config = Config::default()
+        .with_target(Target::MirClif)
+        .with_dev_locale_root()
+        .with_library_home(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+    let result = faber_cli::package::standalone_linked_compile_result(&config, &entry).unwrap();
+    let Some(radix_module::Output::ClifObject(object)) = result.output else {
+        panic!("single-file Clif object emission: {:?}", result.diagnostics);
+    };
+    assert!(!object.bytes.is_empty());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.diagnostic_id() == Some(DiagnosticId::IoFormDeprecated))
+    );
+    fs::remove_file(&entry).unwrap();
+    let missing = faber_cli::package::standalone_linked_compile_result(&config, &entry).unwrap();
+    assert!(missing.output.is_none());
+    assert_eq!(
+        missing.diagnostics[0].diagnostic_id(),
+        Some(DiagnosticId::SourceReadFailed)
+    );
+}
+
+/// Compile without argv, then link and run the actual object with different argv vectors.
+/// JIT still parses the caller's arguments before emission.
+#[cfg(feature = "mir-clif")]
+#[test]
+fn deprecated_io_rewrite_standalone_object_binds_runtime_operands() {
+    let dir = test_temp_dir("compat-console-required-operand");
+    let entry = dir.join("main.fab");
+    fs::write(
+        &entry,
+        r#"@ cli "tool"
+@ option name short "n" long "name" type string
+@ option { binding = code, long = "code", type = int, coalesce = 0 }
+@ operand string input
+@ operand rest int counts
+main args args exit args.code {
+  print args.input
+  print args.name coalesce "none"
+  print args.counts
+}
+"#,
+    )
+    .unwrap();
+    let object_config = Config::default()
+        .with_target(Target::MirClif)
+        .with_dev_locale_root()
+        .with_library_home(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+    let result =
+        faber_cli::package::standalone_linked_compile_result(&object_config, &entry).unwrap();
+    let Some(radix_module::Output::ClifObject(object)) = result.output else {
+        panic!("required-operand object emission: {:?}", result.diagnostics);
+    };
+    assert!(!object.bytes.is_empty());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.diagnostic_id() == Some(DiagnosticId::IoFormDeprecated))
+    );
+
+    let executable = link_native_clif_test_object(&dir, &object.bytes);
+    let run = |args: &[&str]| {
+        std::process::Command::new(&executable)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (args, stdout, status) in [
+        (&["Ada"][..], "Ada\nnone\n[]\n", 0),
+        (
+            &["--name=λ:猫", "--code=7", "--", "-Grace", "-3", "2"],
+            "-Grace\nλ:猫\n[-3, 2]\n",
+            7,
+        ),
+        (&["Lin", "-n", "last", "1"], "Lin\nlast\n[1]\n", 0),
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(status), "{args:?}: {output:?}");
+        assert_eq!(output.stdout, stdout.as_bytes(), "{args:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+    let missing_native = run(&[]);
+    assert!(!missing_native.status.success(), "{missing_native:?}");
+    assert!(missing_native.stdout.is_empty(), "{missing_native:?}");
+    assert!(
+        String::from_utf8_lossy(&missing_native.stderr)
+            .contains("missing required CLI operand input")
+    );
+    for (args, diagnostic) in [
+        (&["Ada", "--code", "bad"][..], "invalid CLI value"),
+        (&["Ada", "--unknown"], "unknown CLI option"),
+        (&["Ada", "--name"], "missing value for CLI option"),
+    ] {
+        let output = run(args);
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "{args:?}: {output:?}"
+        );
+    }
+    let help = run(&["--help"]);
+    assert!(help.status.success(), "{help:?}");
+    assert!(
+        String::from_utf8_lossy(&help.stdout).contains("--name"),
+        "{help:?}"
+    );
+    assert!(help.stderr.is_empty(), "{help:?}");
+
+    let seams = crate::test_support::test_mir_seams();
+    let jit = clif_config();
+    let missing = crate::emit::compile_file_clif(&jit, &entry, &seams, Some(&[]));
+    assert!(
+        missing.output.is_none(),
+        "missing operand compiled: {:?}",
+        missing.diagnostics
+    );
+    assert!(
+        missing.diagnostics.iter().any(|diag| diag.diagnostic_id()
+            == Some(DiagnosticId::PackageMirCliSurfaceUnsupported)
+            && diag
+                .args
+                .iter()
+                .any(|arg| arg.name == "operand" && arg.value == "input")),
+        "{:?}",
+        missing.diagnostics
+    );
+    let supplied = crate::emit::compile_file_clif(&jit, &entry, &seams, Some(&["Ada".to_owned()]));
+    assert!(
+        matches!(supplied.output, Some(radix_module::Output::ClifJit(_))),
+        "supplied operand: {:?}",
+        supplied.diagnostics
+    );
+}
+
+/// Link only: Cargo already built the matching runtime staticlib as a dependency of this test.
+#[cfg(feature = "mir-clif")]
+pub(crate) fn link_native_clif_test_object(
+    dir: &std::path::Path,
+    bytes: &[u8],
+) -> std::path::PathBuf {
+    let object = dir.join("native.o");
+    let executable = dir.join("native");
+    fs::write(&object, bytes).unwrap();
+    let test = std::env::current_exe().unwrap();
+    let archive = fs::read_dir(test.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("libfaber_rt_clif-") && name.ends_with(".a")
+        })
+        .max_by_key(|entry| {
+            entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .unwrap()
+        })
+        .unwrap_or_else(|| panic!("missing Cargo-built CLIF runtime archive next to {test:?}"))
+        .path();
+    let flags: &[&str] = if cfg!(target_os = "macos") {
+        &[
+            "-Wl,-dead_strip",
+            "-framework",
+            "Security",
+            "-framework",
+            "CoreFoundation",
+        ]
+    } else {
+        &["-Wl,--gc-sections", "-lm", "-ldl", "-lpthread"]
+    };
+    let link = std::process::Command::new("cc")
+        .arg(object)
+        .arg(&archive)
+        .args(flags)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        link.status.success(),
+        "link with {archive:?}: {}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+    executable
+}
+
 #[cfg(feature = "mir-wasm")]
 #[test]
 fn deprecated_io_rewrite_wasm_links_console_provider() {
@@ -249,9 +446,48 @@ fn deprecated_io_rewrite_wasm_links_console_provider() {
     )
     .unwrap();
     let config = Config::default().with_target(Target::MirWasm);
+    let seams = crate::test_support::test_mir_seams();
+    let result = crate::wasm::compile_file_wasm_text(&config, &entry, &seams);
+    let Some(radix_module::Output::WasmText(output)) = result.output else {
+        panic!(
+            "single-file Wasm console emission: {:?}",
+            result.diagnostics
+        );
+    };
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|diag| diag.diagnostic_id() == Some(DiagnosticId::IoFormDeprecated))
+            .count(),
+        3
+    );
+    assert!(!output.code.contains("faber_external"), "{}", output.code);
+    assert!(
+        !output.code.contains("read_bytes"),
+        "unused console export was retained"
+    );
+    assert!(output.code.contains("(call $__faber_rt_v1_fatal_opaque "));
+    for (member, count) in [("read_line", 1), ("sink", 2)] {
+        let functions: Vec<_> = output
+            .code
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix("(func $"))
+            .filter_map(|declaration| declaration.split_whitespace().next())
+            .filter(|name| name.contains(member))
+            .collect();
+        assert_eq!(functions.len(), count, "{member}: {}", output.code);
+        for function in functions {
+            assert!(
+                output.code.contains(&format!("(call ${function}")),
+                "{function}: {}",
+                output.code
+            );
+        }
+    }
     let package = analyze_package(&config, &entry, &test_analysis_seams()).unwrap();
     crate::mir::with_check_lowered_package_mir_from_graph(
-        &config, package, &crate::test_support::test_mir_seams(), |unit| {
+        &config, package, &seams, |unit| {
             use radix_mir::{MirIntrinsic, MirStatementKind, MirTerminatorKind};
             let functions = &unit.validated.program().functions;
             let named = |name| functions.iter().filter(|function| {

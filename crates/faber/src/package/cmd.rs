@@ -353,6 +353,10 @@ pub fn cmd_build(
         package_compile_result(&config, context.input_path, context.target, &[])
     } else {
         let compiler = radix::module::Compiler::new(config.clone());
+        let compile_path = |path: &Path| {
+            standalone_linked_compile_result(&config, path)
+                .unwrap_or_else(|| compiler.compile(path))
+        };
         match stdin_source.as_deref() {
             Some(source) => compiler.compile_str("<stdin>", source),
             None if setup.no_package => {
@@ -371,7 +375,7 @@ pub fn cmd_build(
                             fail_with_diagnostic(&diag);
                         }
                     };
-                let mut compiled = compiler.compile(&staged);
+                let mut compiled = compile_path(&staged);
                 super::remap_staged_diagnostic_paths(
                     &mut compiled.diagnostics,
                     &staged,
@@ -380,7 +384,7 @@ pub fn cmd_build(
                 drop(scratch);
                 compiled
             }
-            None => compiler.compile(context.input_path),
+            None => compile_path(context.input_path),
         }
     };
 
@@ -2738,15 +2742,48 @@ pub(super) fn package_compile_result(
             &super::mir::faber_mir_seams(),
         );
     }
-    #[cfg(feature = "mir-wasm")]
-    if target == Target::MirWasm {
-        return radix::program::emit::compile_package_wasm(
-            config,
-            input_path,
-            &super::mir::faber_mir_seams(),
-        );
+    if let Some(result) = compile_wasm_result(config, input_path, target, true) {
+        return result;
     }
     radix::program::emit::compile_package(config, input_path, &super::faber_emission_seams())
+}
+
+/// Compile a path-backed standalone MIR target that may need the carried console graph.
+/// Inputs without synthesized I/O still use the ordinary module emitter. Object emission has
+/// no argument vector: the linked CLI entry validates its descriptor during compilation and
+/// binds required operands from process arguments when the emitted program runs.
+pub fn standalone_linked_compile_result(
+    config: &radix::module::Config,
+    input: &Path,
+) -> Option<CompileResult> {
+    #[cfg(feature = "mir-clif")]
+    if config.target == Target::MirClif {
+        return Some(radix::program::emit::compile_file_clif(
+            config,
+            input,
+            &super::mir::faber_mir_seams(),
+            None,
+        ));
+    }
+    compile_wasm_result(config, input, config.target, false)
+}
+
+fn compile_wasm_result(
+    _config: &radix::module::Config,
+    _input: &Path,
+    _target: Target,
+    _package: bool,
+) -> Option<CompileResult> {
+    #[cfg(feature = "mir-wasm")]
+    if _target == Target::MirWasm {
+        let seams = super::mir::faber_mir_seams();
+        return Some(if _package {
+            radix::program::emit::compile_package_wasm(_config, _input, &seams)
+        } else {
+            radix::program::wasm::compile_file_wasm_text(_config, _input, &seams)
+        });
+    }
+    None
 }
 
 /// Compile a lone `.fab` file that imports sibling modules through the

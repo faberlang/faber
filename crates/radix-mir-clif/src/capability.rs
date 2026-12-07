@@ -2155,8 +2155,14 @@ impl MirVisitor for ClifCapability<'_> {
         let process_argv = matches!(&call.intrinsic, MirIntrinsic::Provider(provider)
             if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
                 && self.interner.is_some_and(|interner| interner.resolve(provider.name) == "argv"));
+        let native_cli = self.object_runtime
+            && matches!(&call.intrinsic, MirIntrinsic::Provider(provider)
+            if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
+                && provider.module.is_empty()
+                && self.interner.is_some_and(|interner| interner.resolve(provider.name) == radix_runtime_contract::clif_cli::RECORD_PROVIDER));
         if let MirIntrinsic::Provider(provider) = &call.intrinsic
             && !process_argv
+            && !native_cli
         {
             let shape = match self.interner {
                 Some(interner) => {
@@ -2168,7 +2174,7 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        if process_argv {
+        if process_argv || native_cli {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }

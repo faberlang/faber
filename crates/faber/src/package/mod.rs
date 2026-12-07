@@ -219,7 +219,7 @@ pub use cmd::{
 /// Package compilation and process-level diagnostic reporting owned by `cmd`.
 pub use cmd::{
     compile_package_input, compile_package_metal_text, fail_compilation, fail_with_diagnostic,
-    report_diagnostics_and_exit_mode,
+    report_diagnostics_and_exit_mode, standalone_linked_compile_result,
 };
 #[cfg(feature = "hir-go")]
 /// Generated Go program execution owned by `go_build::go_program`.

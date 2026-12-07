@@ -1843,6 +1843,30 @@ impl FunctionLower<'_, '_> {
             }
             MirIntrinsic::Provider(provider)
                 if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
+                    && provider.module.is_empty()
+                    && self.state.input.interner.resolve(provider.name)
+                        == radix_runtime_contract::clif_cli::RECORD_PROVIDER =>
+            {
+                let ([MirOperand::Constant(MirConstant::String(descriptor))], Some(destination)) =
+                    (call.args.as_slice(), destination)
+                else {
+                    return Err(Decline::new("native CLI descriptor shape"));
+                };
+                let text = self.state.input.interner.resolve(*descriptor);
+                let data = self.state.string_data(text.as_bytes())?;
+                let global = self
+                    .state
+                    .module
+                    .declare_data_in_func(data, self.builder.func);
+                let pointer = self.builder.ins().symbol_value(self.state.pointer, global);
+                let length = i64::try_from(text.len())
+                    .map_err(|_| Decline::new("native CLI descriptor length"))?;
+                let length = self.builder.ins().iconst(types::I64, length);
+                let record = self.call_runtime(&abi::CLI_ENTRY_RECORD, &[pointer, length])?;
+                self.define_result(destination, record, Rep::Record)
+            }
+            MirIntrinsic::Provider(provider)
+                if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)
                     && self.state.input.interner.resolve(provider.name) == "argv" =>
             {
                 let Some(destination) = destination else {

@@ -40,6 +40,8 @@
 /// places, with no separate exponent.
 pub const D64_SCALE: i64 = 100_000_000;
 
+/// Native Clif entry argument descriptor.
+pub mod clif_cli;
 /// C-layout ABI shape declarations shared by the Cranelift leaf route.
 pub mod clif_shapes;
 /// Pure decimal carrier square-root math shared by compiler and runtime crates.

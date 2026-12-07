@@ -2654,6 +2654,7 @@ pub(super) fn lower_unit<'a>(
         imported_function_params,
         &[],
         Default::default(),
+        None,
     )
 }
 
@@ -2668,6 +2669,7 @@ pub(super) fn lower_unit_with_air_imports<'a>(
     >,
     imported_air: &[super::air_backward::ImportedAirFunction],
     range_guard_i64_edges: radix_mir_lower::lower::RangeGuardI64Edges,
+    native_cli_record: Option<(TypeId, Symbol, Symbol)>,
 ) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
     let bundle = super::air_backward::prepare_with_imports(&mut unit.analysis, imported_air)
         .map_err(|message| vec![mir_lowering_diag(&unit.path, message)])?;
@@ -2676,6 +2678,7 @@ pub(super) fn lower_unit_with_air_imports<'a>(
         kernel_lowering,
         infer_kernel_helpers,
         range_guard_i64_edges,
+        native_cli_record,
         air_forward_bodies: super::air_backward::forward_bodies(bundle.as_ref()),
         imported_function_params: std::sync::Arc::new(
             imported_function_params
