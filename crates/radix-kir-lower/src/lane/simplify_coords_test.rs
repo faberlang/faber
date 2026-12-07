@@ -347,3 +347,77 @@ fn lane_coordinates_hoisted_within_their_enclosing_guard() {
         "{result:#?}"
     );
 }
+
+#[test]
+fn masked_lane_binding_moves_out_of_loop_without_moving_varying_work() {
+    use radix_kir::build::{KernelBuilder, ProgramBuilder};
+    use radix_kir::printer::Printer;
+    use radix_kir::{KernelTier, Target};
+    use radix_kir_oracle::{Buffer, Memory};
+    use radix_kir_ptx::PtxPrinter;
+
+    let coord = VarId(130);
+    let counter = VarId(131);
+    let varying = VarId(132);
+    let launch = Launch::linear(Size::lit(LANE_WORKGROUP), Size::lit(2));
+    for end in [0, 3] {
+        let body = vec![Stmt::For {
+            var: counter,
+            from: int(0),
+            to: int(end),
+            step: Size::lit(1),
+            law: None,
+            body: vec![
+                Stmt::Let {
+                    var: coord,
+                    value: Expr::arith(ArithOp::BitAnd, to_i64(lane()), int(15)),
+                },
+                Stmt::Let {
+                    var: varying,
+                    value: Expr::arith(ArithOp::Add, Expr::Var(coord), Expr::Var(counter)),
+                },
+                store("b2", to_i64(lane()), Expr::Var(varying)),
+            ],
+        }];
+        let optimized = simplify(body.clone(), &params(), Some(&launch));
+        assert!(
+            matches!(&optimized[0], Stmt::Let { var, .. } if *var == coord),
+            "{optimized:#?}"
+        );
+        let Stmt::For { body: inner, .. } = &optimized[1] else {
+            panic!("{optimized:#?}")
+        };
+        assert!(read_vars(inner).contains(&counter));
+        let target = Target::nvptx_sm80();
+        let build = |body: Block| {
+            let mut k = KernelBuilder::new("masked_lane");
+            for p in params() {
+                k.param(p);
+            }
+            for stmt in body {
+                k.push(stmt);
+            }
+            let mut p = ProgramBuilder::new("masked_lane", &target, KernelTier::Unsafe);
+            p.stage(k.finish(), launch.clone());
+            p.build()
+        };
+        let execute = |body| {
+            let mut memory = Memory::new().with_buffer("b2", Buffer::zeroed(ScalarType::I64, 64));
+            radix_kir_oracle::run(&build(body), &mut memory).unwrap();
+            (0..64)
+                .map(|i| memory.buffer("b2").unwrap().read(i).unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(execute(body), execute(optimized.clone()));
+        let text = PtxPrinter::nvptx()
+            .print(&build(optimized), &target)
+            .unwrap()
+            .artifact
+            .text()
+            .unwrap()
+            .to_owned();
+        let (before, after) = text.split_once("setp.lt.s64").unwrap();
+        assert!(before.contains("and.b64"), "{text}");
+        assert!(!after.contains("and.b64"), "{text}");
+    }
+}

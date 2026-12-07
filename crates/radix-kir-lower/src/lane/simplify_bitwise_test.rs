@@ -294,3 +294,114 @@ fn ptx_keeps_check_after_guarded_variable_changes() {
         .to_owned();
     assert!(text.contains("mul.hi.s64"), "{text}");
 }
+
+#[test]
+fn u32_recovery_checks_only_survive_without_mask_proof() {
+    use radix_kir_oracle::{Buffer, Memory, Value};
+    use radix_kir_ptx::PtxPrinter;
+    for masked in [true, false] {
+        let target = Target::nvptx_sm80();
+        let mut k = KernelBuilder::new("u32_recovery");
+        let input = k.scalar("input", ScalarType::I64);
+        let out = k.buffer("out", ScalarType::U32, Access::Write);
+        let value = if masked {
+            Expr::arith(ArithOp::BitAnd, input, expr::lit_int(ScalarType::I64, 15))
+        } else {
+            input
+        };
+        let int = |v| expr::lit_int(ScalarType::I64, v);
+        let outside = Expr::arith(
+            ArithOp::Or,
+            Expr::compare(CompareOp::Lt, value.clone(), int(0)),
+            Expr::compare(CompareOp::Gt, value.clone(), int(u32::MAX.into())),
+        );
+        k.store(
+            out.at(expr::lit_u32(0)),
+            expr::convert(expr::select(outside, int(0), value), ScalarType::U32),
+        );
+        let mut kernel = k.finish();
+        kernel.body = simplify(kernel.body, &kernel.params, None);
+        let mut p = ProgramBuilder::new("u32_recovery", &target, KernelTier::Unsafe);
+        p.stage(kernel, Launch::linear(Size::lit(1), Size::lit(1)));
+        let program = p.build();
+        let printed = PtxPrinter::nvptx().print(&program, &target).unwrap();
+        let text = printed.artifact.text().unwrap();
+        assert_eq!(text.contains("setp.gt.s64"), !masked, "{text}");
+        assert_eq!(text.contains("selp."), !masked, "{text}");
+        for input in [-1, 7, i128::from(u32::MAX), i128::from(u32::MAX) + 1] {
+            let mut memory = Memory::new()
+                .with_scalar("input", Value::Int(input))
+                .with_buffer("out", Buffer::zeroed(ScalarType::U32, 1));
+            let execution = radix_kir_oracle::run(&program, &mut memory).unwrap();
+            assert!(execution.fault.is_none());
+            let expected = if masked {
+                input & 15
+            } else if (0..=i128::from(u32::MAX)).contains(&input) {
+                input
+            } else {
+                0
+            };
+            assert_eq!(
+                memory.buffer("out").unwrap().read(0).unwrap(),
+                Value::Int(expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn loop_index_overflow_guard_requires_a_bound() {
+    use radix_kir_oracle::{Buffer, Memory, Value};
+    use radix_kir_ptx::PtxPrinter;
+    for bounded in [true, false] {
+        let target = Target::nvptx_sm80();
+        let mut k = KernelBuilder::new("index_guard");
+        let raw = expr::convert(k.scalar("raw", ScalarType::I32), ScalarType::I64);
+        let out = k.buffer("out", ScalarType::I64, Access::Write);
+        let base = if bounded {
+            Expr::arith(ArithOp::BitAnd, raw, expr::lit_int(ScalarType::I64, 127))
+        } else {
+            raw
+        };
+        k.for_range(
+            expr::lit_int(ScalarType::I64, 0),
+            expr::lit_int(ScalarType::I64, 4),
+            Size::lit(1),
+            |k, i| {
+                let sum = Expr::arith(ArithOp::Add, base, i);
+                let int = |v| expr::lit_int(ScalarType::I64, v);
+                let outside = Expr::arith(
+                    ArithOp::Or,
+                    Expr::compare(CompareOp::Lt, sum.clone(), int(i32::MIN.into())),
+                    Expr::compare(CompareOp::Gt, sum.clone(), int(i32::MAX.into())),
+                );
+                k.if_then(outside, |k| {
+                    k.fault(radix_kir::FAULT_FATAL_ARITHMETIC, None)
+                });
+                k.store(out.at(expr::lit_u32(0)), sum);
+            },
+        );
+        let mut kernel = k.finish();
+        kernel.body = simplify(kernel.body, &kernel.params, None);
+        let mut p = ProgramBuilder::new("index_guard", &target, KernelTier::Unsafe);
+        p.stage(kernel, Launch::linear(Size::lit(1), Size::lit(1)));
+        let program = p.build();
+        let printed = PtxPrinter::nvptx().print(&program, &target).unwrap();
+        let text = printed.artifact.text().unwrap();
+        assert_eq!(
+            text.contains("atom.acquire.gpu.global.cas.b64"),
+            !bounded,
+            "{text}"
+        );
+        for raw in [0, i32::MAX as i128] {
+            let mut memory = Memory::new()
+                .with_scalar("raw", Value::Int(raw))
+                .with_buffer("out", Buffer::zeroed(ScalarType::I64, 1));
+            let execution = radix_kir_oracle::run(&program, &mut memory).unwrap();
+            assert_eq!(
+                execution.fault.is_some(),
+                !bounded && raw == i32::MAX as i128
+            );
+        }
+    }
+}

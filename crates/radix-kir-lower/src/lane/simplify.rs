@@ -265,7 +265,7 @@ fn total_lane_expr(expr: &Expr, facts: &mut Facts) -> bool {
                 ScalarType::I32 | ScalarType::U32 | ScalarType::I64 | ScalarType::U64
             ) && total_lane_expr(value, facts)
         }
-        Expr::Arith(ArithOp::Add | ArithOp::Mul, a, b) => {
+        Expr::Arith(ArithOp::Add | ArithOp::Mul | ArithOp::BitAnd, a, b) => {
             total_lane_expr(a, facts) && total_lane_expr(b, facts)
         }
         Expr::Arith(ArithOp::Div | ArithOp::Rem, a, b) => {
@@ -370,7 +370,8 @@ fn hoist_lane_block(
                     if let Stmt::Let { var: v, value } = &stmt {
                         if counts.get(v) == Some(&1) && *v != var {
                             if let Some(expanded) = expand_lane_expr(value, &loop_env) {
-                                if matches!(&expanded, Expr::Arith(ArithOp::Div | ArithOp::Rem, a, _) if has_lane_coordinate(a))
+                                if has_arithmetic(&expanded)
+                                    && has_lane_coordinate(&expanded)
                                     && total_lane_expr(&expanded, facts)
                                 {
                                     let moved = Stmt::Let {
@@ -468,12 +469,10 @@ impl Subst {
         self.open.insert(var);
         let value = rewrite_expr(value, self);
         self.open.remove(&var);
-        let coordinate_division = matches!(&value,
-            Expr::Arith(ArithOp::Div | ArithOp::Rem, a, b)
-                if has_lane_coordinate(a) && matches!(b.as_ref(), Expr::Const(Constant::Int { value, .. }) if *value > 0));
+        let coordinate_arithmetic = has_arithmetic(&value) && has_lane_coordinate(&value);
         let usable = (integer_expr(&value) || boolean_expr(&value))
             && !reads_var(&value, var)
-            && !(self.keep_invariant.contains(&var) && coordinate_division);
+            && !(self.keep_invariant.contains(&var) && coordinate_arithmetic);
         let value = usable.then_some(value);
         self.memo.insert(var, value.clone());
         value
