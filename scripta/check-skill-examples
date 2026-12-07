@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 FENCE = re.compile(r"^(?P<indent>\s{0,3})(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
+TEST_SECTION = re.compile(r"^\+\+\+\s+faber\s+test\b", re.MULTILINE)
 
 SELF_TEST_FIXTURES = (
     (
@@ -145,19 +146,47 @@ def contract_for(info: str) -> Contract:
     return Contract(ok=True, skipped=False, detail="must pass", file=staged_file)
 
 
-def check_block(faber: str, directory: Path, line: int, info: str, source: str) -> Outcome:
-    """Write one block out and judge `faber check` against its contract."""
+def block_path(directory: Path, line: int, contract: Contract) -> Path:
+    if contract.file is not None:
+        return directory / contract.file
+    return directory / f"block-{line}.fab"
+
+
+def is_test_block(path: Path, source: str) -> bool:
+    return path.suffix == ".proba" or TEST_SECTION.search(source) is not None
+
+
+def run_block_tests(faber: str, path: Path) -> tuple[bool, str]:
+    test_result = subprocess.run(
+        [faber, "test", str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    test_output = test_result.stdout + test_result.stderr
+    if test_result.returncode != 0:
+        return (False, f"test exited {test_result.returncode}: {first_line(test_output)}")
+    return (True, "passed (check + test)")
+
+
+def check_block(
+    faber: str,
+    directory: Path,
+    line: int,
+    info: str,
+    source: str,
+    *,
+    run_tests: bool = True,
+) -> Outcome:
+    """Write one block out and judge `faber check` (and optional `faber test`) against its contract."""
     contract = contract_for(info)
     if contract.skipped:
         return Outcome(contract=contract, passed=True, detail="skipped")
     if not contract.valid:
         return Outcome(contract=contract, passed=False, detail=contract.detail)
 
-    if contract.file is not None:
-        path = directory / contract.file
-        path.parent.mkdir(parents=True, exist_ok=True)
-    else:
-        path = directory / f"block-{line}.fab"
+    path = block_path(directory, line, contract)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(source, encoding="utf-8")
     result = subprocess.run(
         [faber, "check", str(path)],
@@ -168,13 +197,16 @@ def check_block(faber: str, directory: Path, line: int, info: str, source: str) 
     output = result.stdout + result.stderr
 
     if contract.ok:
-        if result.returncode == 0:
-            return Outcome(contract=contract, passed=True, detail="passed")
-        return Outcome(
-            contract=contract,
-            passed=False,
-            detail=f"check exited {result.returncode}: {first_line(output)}",
-        )
+        if result.returncode != 0:
+            return Outcome(
+                contract=contract,
+                passed=False,
+                detail=f"check exited {result.returncode}: {first_line(output)}",
+            )
+        if run_tests and is_test_block(path, source):
+            passed, detail = run_block_tests(faber, path)
+            return Outcome(contract=contract, passed=passed, detail=detail)
+        return Outcome(contract=contract, passed=True, detail="passed")
 
     code = contract.detail[len("reject=") :]
     if result.returncode == 0:
@@ -208,17 +240,38 @@ def check_file(faber: str, path: Path, directory: Path) -> tuple[int, int]:
         return (0, 1)
     checked = 0
     failed = 0
+    staged_outcomes: list[tuple[Block, Path, Outcome]] = []
     for block in extract_blocks(text):
-        outcome = check_block(faber, directory, block.line, block.info, block.source)
+        outcome = check_block(
+            faber, directory, block.line, block.info, block.source, run_tests=False
+        )
         checked += 1
+        staged_path = block_path(directory, block.line, outcome.contract)
+        staged_outcomes.append((block, staged_path, outcome))
+
+    for block, staged_path, outcome in staged_outcomes:
         if outcome.contract.skipped:
             print(f"{path}:{block.line}: SKIP fab fragment")
             continue
-        if outcome.passed:
-            print(f"{path}:{block.line}: PASS {outcome.detail}")
+        final_outcome = outcome
+        if (
+            outcome.passed
+            and outcome.contract.ok
+            and is_test_block(staged_path, block.source)
+        ):
+            previous = staged_path.read_text(encoding="utf-8") if staged_path.exists() else None
+            try:
+                staged_path.write_text(block.source, encoding="utf-8")
+                passed, detail = run_block_tests(faber, staged_path)
+            finally:
+                if previous is not None:
+                    staged_path.write_text(previous, encoding="utf-8")
+            final_outcome = Outcome(contract=outcome.contract, passed=passed, detail=detail)
+        if final_outcome.passed:
+            print(f"{path}:{block.line}: PASS {final_outcome.detail}")
         else:
             failed += 1
-            print(f"{path}:{block.line}: FAIL {outcome.detail}")
+            print(f"{path}:{block.line}: FAIL {final_outcome.detail}")
     return (checked, failed)
 
 

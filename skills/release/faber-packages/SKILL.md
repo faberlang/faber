@@ -26,10 +26,16 @@ For a dynamic non-zero exit code (such as CLI argument or I/O errors), call
 fixed exit code can also be written on the header (`main args args exit 1 { ... }`).
 
 Write `test "description" { assert condition }` in a `+++ faber test` section
-beside the program or in a test-only `.fab` file (prefer test sections for new
-tests). This two-file package exports `parse_port` from `src/port.fab`, imports
-it in `src/main.fab`, handles `main args` and dynamic `exit_process(1)`, and
-tests both success and failable errors:
+beside the program or in a `.proba` / test-only `.fab` file (prefer test
+sections for new tests). Test sections (`+++ faber test`) and `.proba` files
+are compiled as **separate test modules**: they do **not** inherit imports or
+private declarations from the `+++ faber` section above them. Mark any tested
+declaration `@ public` and put its `import` *inside* `+++ faber test` (or in
+`src/main.proba`, e.g. `import from "./main" let { helper }`).
+
+This two-file package exports `parse_port` from `src/port.fab`, imports it in
+`src/main.fab`, handles `main args` and dynamic `exit_process(1)`, and imports
+it again inside `+++ faber test` to test both success and failable errors:
 
 `src/port.fab`:
 
@@ -70,6 +76,8 @@ main args args {
 }
 
 +++ faber test
+import from "./port" let { parse_port }
+
 test "parses valid port" {
     assert parse_port("8080") ⊥ 0 ≡ 8080
 }
