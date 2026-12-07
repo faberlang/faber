@@ -186,6 +186,9 @@ pub(super) fn cmd_run(args: &RunArgs) {
         .ok()
         .and_then(|(_, pack)| pack),
     );
+    // Single-file preparation resolves the implicit console through the module resolver,
+    // including during diagnostic-policy analysis, even without authored imports.
+    super::configure_embedded_library_fallback_if_needed(true);
     let effective_diagnostic_policy =
         enforce_run_diagnostic_policy(&input_path, args, &diagnostic_policy, diagnostic_mode);
     #[cfg(not(feature = "mir-clif"))]

@@ -801,3 +801,76 @@ fn deprecated_io_rewrite_rust_package_console_module_does_not_replace_sibling() 
         );
     }
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn deprecated_io_reference_cases_compile_single_file() {
+    const CHILD: &str = "FABER_REFERENCE_CONSOLE_CASE";
+    const START: &str = "-- reference output start --\n";
+    const END: &str = "-- reference output end --\n";
+    if let Some(path) = std::env::var_os(CHILD) {
+        let result = crate::emit::compile_file_clif(
+            &clif_config(),
+            std::path::Path::new(&path),
+            &crate::test_support::test_mir_seams(),
+            Some(&[]),
+        );
+        let Some(radix_module::Output::ClifJit(image)) = result.output else {
+            panic!("{:?}", result.diagnostics);
+        };
+        use std::io::Write;
+        print!("{START}");
+        std::io::stdout().flush().unwrap();
+        let mut status = None;
+        // SAFETY: the registered runtime supplies the arena for the compiled image.
+        unsafe {
+            (radix_module::installed_clif_host_ops()
+                .unwrap()
+                .run_with_arena)(Vec::new(), &mut |arena| {
+                status = Some((image.program.incipit())(arena.cast_mut()))
+            });
+        }
+        assert_eq!(status, Some(0));
+        print!("{END}");
+        return;
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
+    let dir = test_temp_dir("compat-console-reference");
+    for case in [
+        "concept/range-head-sugar-en/nested-reduction.fab",
+        "keyword/ex/objectum.fab",
+        "keyword/fac/fac-discipline-la.fab",
+        "keyword/fac/fac-discipline.fab",
+        "keyword/fac/fac-omnia-dum-continue.fab",
+        "keyword/idonea/eligible-la.fab",
+        "keyword/idonea/eligible.fab",
+    ] {
+        let source = fs::read_to_string(root.join(case)).unwrap();
+        let (_, expected) = source.split_once("+++ text stdout\n").unwrap();
+        let path = dir.join("main.fab");
+        fs::write(&path, &source).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "deprecated_io_rewrite_test::deprecated_io_reference_cases_compile_single_file",
+                "--nocapture",
+            ])
+            .env(CHILD, &path)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            output.status.success(),
+            "{case}: {stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual = stdout
+            .split_once(START)
+            .unwrap()
+            .1
+            .split_once(END)
+            .unwrap()
+            .0;
+        assert_eq!(actual, expected, "{case}");
+    }
+}

@@ -2198,3 +2198,6 @@ main {
         }
     }
 }
+
+#[path = "run_embedded_library_test.rs"]
+mod embedded_library_test;
