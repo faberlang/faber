@@ -70,9 +70,9 @@ class Forma {
 }
 
 class Plenus {
-    mut int signum
     mut string nomen
     mut string epistula
+    mut int signum
     mut string munus
 }
 
@@ -135,7 +135,7 @@ main {
 
     # --- Rest pattern with ceteri ---
 
-    let Plenus plenus ← Plenus { signum ← 1, nomen ← "Gaius", epistula ← "g@roma.com", munus ← "admin" }
+    let Plenus plenus ← Plenus { nomen ← "Gaius", epistula ← "g@roma.com", signum ← 1, munus ← "admin" }
     let {signum, rest reliqua} ← plenus
     print signum
     print reliqua

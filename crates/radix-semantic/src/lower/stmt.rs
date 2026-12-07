@@ -858,8 +858,8 @@ impl Lowerer<'_> {
     /// substituted with the applied type arguments.
     ///
     /// On success, source field names listed in `fields` are excluded regardless
-    /// of alias names. Remaining fields are sorted by symbol ID, interned as a
-    /// record type, and initialized by projections in an untyped `Verte` node.
+    /// of alias names. Remaining nominal fields retain declaration order and
+    /// are initialized by projections in an untyped `Verte` node.
     /// Even an empty remainder constructs an empty record rather than asking the
     /// caller to fall back to the whole subject. Field visibility is checked by
     /// the ordinary typechecker on each synthesized projection.
@@ -874,9 +874,6 @@ impl Lowerer<'_> {
         let mut remaining = self.destructure_source_fields(source_ty)?;
         let excluded: Vec<_> = fields.iter().map(|field| field.name.name).collect();
         remaining.retain(|(name, _)| !excluded.contains(name));
-        // Fix constructor order independently of hash-map iteration. Symbol IDs
-        // give a stable order within this interner, not a cross-module identity.
-        remaining.sort_by_key(|(name, _)| name.0);
         let target = self.types.record(remaining.iter().copied());
         let mut entries = Vec::with_capacity(remaining.len());
         for (name, _) in remaining {
@@ -960,7 +957,12 @@ impl Lowerer<'_> {
                     applied_args = Some(args);
                     current = base;
                 }
-                crate::Type::Record(fields) => return Some(fields.into_iter().collect()),
+                crate::Type::Record(fields) => {
+                    // Structural type identity does not retain construction order.
+                    let mut fields: Vec<_> = fields.into_iter().collect();
+                    fields.sort_by_key(|(name, _)| name.0);
+                    return Some(fields);
+                }
                 crate::Type::Struct(def_id) => {
                     let shape = self.destructure_struct_shape(def_id)?;
                     let substitutions: handroll::FxHashMap<_, _> = applied_args

@@ -434,3 +434,60 @@ fn awaited_holes_keep_await_checks() {
         );
     }
 }
+
+#[test]
+fn genus_rest_keeps_declaration_order_not_interning_order() {
+    let unit = test_support::analyze_ok_la(
+        "genus Aliud { varia numerus ultimum\n varia numerus medium }\ngenus Plenum { varia numerus primum\n varia numerus medium\n varia numerus ultimum\n varia numerus remotum }\nincipit { sit Plenum p ← Plenum { primum = 1, medium = 2, ultimum = 3, remotum = 4 }\n sit {medium, ceteri r} ← p\n nota r }\n",
+    );
+    let locals = entry_locals(&unit);
+    let rest = local(&unit, &locals, "r");
+    let Some(HirExpression {
+        kind:
+            HirExpressionKind::Ascribe {
+                entries: Some(entries),
+                ..
+            },
+        ..
+    }) = &rest.init
+    else {
+        panic!("expected record constructor: {:?}", rest.init);
+    };
+    let names: Vec<_> = entries
+        .iter()
+        .map(|entry| match entry.key {
+            radix_hir::HirObjectKey::Ident(name) => unit.interner.resolve(name),
+            _ => panic!("expected field name"),
+        })
+        .collect();
+    assert_eq!(names, ["primum", "ultimum", "remotum"]);
+}
+
+#[test]
+fn returned_aliased_genus_rest_keeps_declaration_order() {
+    let unit = test_support::analyze_ok_la(
+        "genus Aliud { varia numerus ultimum\n varia numerus medium }\ngenus Plenum { varia numerus primum\n varia numerus medium\n varia numerus ultimum }\ntypus Alia = Plenum\nfunctio fac() → Alia { redde Plenum { primum = 1, medium = 2, ultimum = 3 } }\nincipit { ex fac() sit medium, ceteri r\n nota r }\n",
+    );
+    assert_eq!(entry_call_count(&unit), 1);
+    let locals = entry_locals(&unit);
+    let rest = local(&unit, &locals, "r");
+    let Some(HirExpression {
+        kind:
+            HirExpressionKind::Ascribe {
+                entries: Some(entries),
+                ..
+            },
+        ..
+    }) = &rest.init
+    else {
+        panic!("expected record constructor: {:?}", rest.init)
+    };
+    let names: Vec<_> = entries
+        .iter()
+        .map(|entry| match entry.key {
+            radix_hir::HirObjectKey::Ident(name) => unit.interner.resolve(name),
+            _ => panic!("expected field name"),
+        })
+        .collect();
+    assert_eq!(names, ["primum", "ultimum"]);
+}
