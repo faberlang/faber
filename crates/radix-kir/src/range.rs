@@ -225,6 +225,30 @@ impl Facts {
         facts
     }
 
+    /// Whether this variable has only literal initial values and exact guarded
+    /// increments. Its full interval must still be checked against its type.
+    pub(crate) fn is_literal_guarded_counter(&self, var: VarId) -> bool {
+        if self.defs.is_opaque(var) {
+            return false;
+        }
+        let (values, counters, guarded) = self.defs.cloned_parts(var);
+        !values.is_empty()
+            && counters.is_empty()
+            && !guarded.is_empty()
+            && values
+                .iter()
+                .all(|v| matches!(v, Expr::Const(crate::ir::Constant::Int { .. })))
+            && guarded
+                .iter()
+                .all(|(limit, _)| matches!(limit, Expr::Const(crate::ir::Constant::Int { .. })))
+    }
+
+    /// The full counter interval, before intersecting a branch guard on the
+    /// counter itself. This includes the final increment past the guard.
+    pub(crate) fn counter_base_range(&mut self, var: VarId) -> Interval {
+        self.variable_range(var)
+    }
+
     /// Facts for an expression with no surrounding body: the syntactic proofs
     /// (a literal, a guarded select), with every variable unbounded.
     pub fn standalone() -> Self {

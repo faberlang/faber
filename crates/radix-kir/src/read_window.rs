@@ -204,29 +204,88 @@ fn visit_block(
         }
         match stmt {
             Stmt::Let { var, value } => {
+                facts.pin_let(*var, value);
                 aliases.insert(*var, value.clone());
             }
-            Stmt::Assign { var, value } if single.contains(var) => {
-                aliases.insert(*var, value.clone());
+            Stmt::Assign { var, value } => {
+                facts.invalidate_flow_var(*var);
+                invalidate_aliases(aliases, &[*var]);
+                if single.contains(var) {
+                    aliases.insert(*var, value.clone());
+                }
+            }
+            Stmt::Atomic {
+                result: Some(var), ..
+            } => {
+                facts.invalidate_flow_var(*var);
+                invalidate_aliases(aliases, &[*var]);
             }
             Stmt::If {
+                cond,
                 then_block,
                 else_block,
-                ..
             } => {
                 let saved = aliases.clone();
+                let snapshot = facts.snapshot_flow();
+                let mark = facts.push_flow_guard(cond, true);
                 visit_block(stage, then_block, aliases, single, facts, accum);
+                facts.pop_guards(mark);
+                facts.restore_flow(snapshot);
                 *aliases = saved.clone();
+                let snapshot = facts.snapshot_flow();
+                let mark = facts.push_flow_guard(cond, false);
                 visit_block(stage, else_block, aliases, single, facts, accum);
+                facts.pop_guards(mark);
+                facts.restore_flow(snapshot);
+                facts.invalidate_assigned_in(then_block);
+                facts.invalidate_assigned_in(else_block);
                 *aliases = saved;
+                let assigned = Facts::assigned_in_arms(then_block, else_block);
+                invalidate_aliases(aliases, &assigned.into_iter().collect::<Vec<_>>());
             }
             Stmt::For { body, .. } | Stmt::Loop { body } => {
+                if let Stmt::For { var, .. } = stmt {
+                    facts.invalidate_flow_var(*var);
+                    invalidate_aliases(aliases, &[*var]);
+                }
+                facts.invalidate_assigned_in(body);
+                let assigned = Facts::assigned_in_arms(body, &[]);
+                invalidate_aliases(aliases, &assigned.into_iter().collect::<Vec<_>>());
                 let saved = aliases.clone();
                 visit_block(stage, body, aliases, single, facts, accum);
                 *aliases = saved;
             }
             _ => {}
         }
+    }
+}
+
+// An alias captures a value, not a live reference to its mutable inputs.
+fn invalidate_aliases(
+    aliases: &mut HashMap<crate::ir::VarId, Expr>,
+    assigned: &[crate::ir::VarId],
+) {
+    let mut invalid: std::collections::HashSet<_> = assigned.iter().copied().collect();
+    loop {
+        let mut removed = Vec::new();
+        aliases.retain(|var, value| {
+            let mut depends = invalid.contains(var);
+            crate::walk::for_each_expr(value, &mut |expr| {
+                if let Expr::Var(id) = expr
+                    && invalid.contains(id)
+                {
+                    depends = true;
+                }
+            });
+            if depends {
+                removed.push(*var);
+            }
+            !depends
+        });
+        if removed.is_empty() {
+            break;
+        }
+        invalid.extend(removed);
     }
 }
 
@@ -425,6 +484,36 @@ fn has_tiled_division(
     }
 }
 
+fn declared_type(block: &Block, id: crate::ir::VarId) -> Option<crate::types::ScalarType> {
+    use crate::types::Type;
+    for stmt in block {
+        match stmt {
+            Stmt::Var {
+                var,
+                ty: Type::Scalar(ty),
+            } if *var == id => return Some(*ty),
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                if let Some(ty) =
+                    declared_type(then_block, id).or_else(|| declared_type(else_block, id))
+                {
+                    return Some(ty);
+                }
+            }
+            Stmt::For { body, .. } | Stmt::Loop { body } => {
+                if let Some(ty) = declared_type(body, id) {
+                    return Some(ty);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 // Arithmetic types are inherited from the left operand in well-typed KIR.
 fn integer_type(
     expr: &Expr,
@@ -443,6 +532,7 @@ fn integer_type(
             Some(*ty)
         }
         Expr::Arith(_, a, _) => integer_type(a, stage, aliases),
+        Expr::Var(id) => declared_type(&stage.kernel()?.body, *id),
         Expr::ScalarOf(name) => stage.params().iter().find_map(|p| match p {
             Param::Scalar {
                 name: n,
@@ -520,6 +610,9 @@ fn offset_no_wrap(
         Expr::Convert {
             value, to, policy, ..
         } => {
+            if matches!(policy.kind(), crate::ir::StorePolicyKind::Wrapping) {
+                return false;
+            }
             if !offset_no_wrap(value, stage, aliases, facts) {
                 return false;
             }
@@ -531,6 +624,10 @@ fn offset_no_wrap(
                 return matches!((lo, hi), (Some(lo), Some(hi)) if lo >= min && hi <= max);
             }
             true
+        }
+        Expr::Var(id) if facts.is_literal_guarded_counter(*id) => {
+            let (lo, hi) = facts.counter_base_range(*id);
+            matches!((lo, hi), (Some(lo), Some(hi)) if lo <= hi && fits_type(expr, lo, hi, stage, aliases))
         }
         Expr::Const(_) | Expr::ScalarOf(_) => true,
         _ => false,
@@ -595,7 +692,29 @@ fn decompose_tiled(
             let Some(k) = literal(factor) else {
                 continue;
             };
-            let divisor = match resolve_alias(quotient, aliases) {
+            // Only peel conversions which preserve every value of the source type.
+            let mut quotient = resolve_alias(quotient, aliases);
+            while let Expr::Convert {
+                value,
+                to,
+                policy: StorePolicy::Plain,
+                ..
+            } = quotient
+            {
+                let Some((src_min, src_max)) =
+                    integer_type(value, stage, aliases).and_then(crate::semantics::integer_range)
+                else {
+                    break;
+                };
+                let Some((dst_min, dst_max)) = crate::semantics::integer_range(*to) else {
+                    break;
+                };
+                if src_min < dst_min || src_max > dst_max {
+                    break;
+                }
+                quotient = resolve_alias(value, aliases);
+            }
+            let divisor = match quotient {
                 Expr::Arith(ArithOp::Div, lane, d) if tiled_lane(lane, stage, aliases) => {
                     literal(d)
                 }
