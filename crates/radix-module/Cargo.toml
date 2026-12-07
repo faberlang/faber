@@ -8,11 +8,6 @@ license = "MIT OR Apache-2.0"
 # beside it as a module), so the crate is linked once for all of them.
 autotests = false
 
-[lints.rust]
-# Keep mir-evm known locally; changing the frozen export-wide check-cfg list
-# would alter every previously exported root manifest.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mir-evm"))'] }
-
 [lints.clippy]
 # Group first at lower priority so per-lint allows below win package-wide.
 pedantic = { level = "deny", priority = -1 }
@@ -33,9 +28,6 @@ radix-codegen-shared = { path = "../radix-codegen-shared" }
 radix-target = { path = "../radix-target" }
 radix-intrinsics = { path = "../radix-intrinsics" }
 radix-semantic = { path = "../radix-semantic" }
-# Consumerless leaves, gated out of default builds (U7, removal-delivery-spec).
-# Novelty Pascal leaf: default-off, NOT in full-targets.
-# Novelty Fortran leaf: default-off, NOT in full-targets.
 # Novelty C leaf: default-off, NOT in full-targets.
 radix-hir-c = { path = "../radix-hir-c", optional = true }
 radix-hir-faber = { path = "../radix-hir-faber", optional = true }
@@ -69,7 +61,6 @@ tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
 radix-program = { path = "../radix-program", default-features = false, features = [] }
-naga = { version = "30.0.2", features = ["wgsl-in"] }
 tempfile = "3"
 # Build-time `praefixum` evaluation runs the lowered MIR on the Cranelift JIT in this process,
 # which needs the runtime's symbols and host calls. The product supplies those host calls, so

@@ -6,12 +6,10 @@
 //! gates which paths can claim native support.
 
 use super::*;
-use crate::codegen::Target;
 use crate::mir::{
-    InferenceBlockerKind, InferenceBlockerStatus, TensorPlacementFacet, TensorPlacementStatus, TensorSystemsTarget,
-    TensorSystemsTargetStatus, inference_blocker_rows, tensor_placement_policy_rows, tensor_systems_target_rows,
+    InferenceBlockerKind, InferenceBlockerStatus, TensorPlacementFacet, TensorPlacementStatus, inference_blocker_rows,
+    tensor_placement_policy_rows,
 };
-use crate::services::{TargetCommandSurface, target_capabilities_for_surface};
 
 #[test]
 fn readiness_matrix_covers_rank2_and_reductions_across_requested_paths() {
@@ -34,30 +32,6 @@ fn readiness_matrix_covers_rank2_and_reductions_across_requested_paths() {
             );
         }
     }
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_rows_match_native_systems_checked_debt() {
-    for family in [
-        TensorOperationFloorFamily::Rank2MatMul,
-        TensorOperationFloorFamily::Reductions,
-    ] {
-        let row = row_for(family, Rank2ReductionReadinessPath::WgslText);
-        assert_eq!(row.status, Rank2ReductionReadinessStatus::NativeSystemsCheckedDebt);
-
-        assert!(tensor_systems_target_rows().iter().any(|target_row| {
-            target_row.family == family
-                && target_row.target == TensorSystemsTarget::NativeSystemsRemainder
-                && target_row.status == TensorSystemsTargetStatus::CheckedDebt
-        }));
-        assert!(row.gap.contains("rank-1"));
-    }
-
-    let capabilities = target_capabilities_for_surface(TargetCommandSurface::Radix, Target::MirWgsl);
-    assert!(capabilities.build);
-    assert!(!capabilities.run);
-    assert!(!capabilities.package);
 }
 
 #[test]

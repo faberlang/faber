@@ -153,11 +153,3 @@ fn unannotated_class_methods_keep_their_normal_source_shape() {
     };
     assert!(output.code.contains("self.double(a)"));
 }
-
-#[cfg(feature = "mir-evm")]
-#[test]
-fn contract_entries_lower_through_resolved_methods() {
-    let result = compile(CONTRACT, Target::MirEvm);
-    assert!(result.success(), "{:?}", result.diagnostics);
-    assert!(matches!(result.output, Some(Output::Evm(_))));
-}

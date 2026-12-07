@@ -157,9 +157,6 @@ impl CompileResult {
 /// constructing a public carrier manually establishes neither. Consumers choose file delivery,
 /// external validation, linking, or execution outside this enum.
 pub enum Output {
-    /// Experimental EVM deployment and runtime bytecode.
-    #[cfg(feature = "mir-evm")]
-    Evm(EvmOutput),
     /// Rust source; downstream build and runtime delivery remain separate steps.
     Rust(RustOutput),
 
@@ -174,21 +171,6 @@ pub enum Output {
 
     /// Python backend output.
     Python(PythonOutput),
-
-    /// Haskell backend output.
-    Haskell(HaskellOutput),
-
-    /// Novelty Free Pascal backend output (default-off `hir-pascal` feature).
-    #[cfg(feature = "hir-pascal")]
-    Pascal(PascalOutput),
-
-    /// Novelty `GnuCOBOL` free-format output emitted from checked HIR.
-    #[cfg(feature = "hir-cobol")]
-    Cobol(CobolOutput),
-
-    /// Novelty Fortran backend output (default-off `hir-fortran` feature).
-    #[cfg(feature = "hir-fortran")]
-    Fortran(FortranOutput),
 
     /// Novelty C backend output (default-off `hir-c` feature).
     #[cfg(feature = "hir-c")]
@@ -221,26 +203,9 @@ pub enum Output {
     #[cfg(feature = "air-stablehlo")]
     AirStableHlo(AirStableHloOutput),
 
-    /// Experimental WGSL compute-shader source emitted from validated MIR.
-    #[cfg(feature = "mir-wgsl")]
-    WgslText(WgslTextOutput),
-
     /// Experimental Racket s-expression output emitted from validated MIR.
     #[cfg(feature = "mir-sexp")]
     Sexp(SexpOutput),
-
-    /// Novelty classic line-numbered BASIC listing emitted from validated MIR.
-    #[cfg(feature = "mir-basic")]
-    Basic(BasicOutput),
-}
-
-/// Experimental Shanghai deployment and runtime bytecode for admitted entry shapes.
-#[cfg(feature = "mir-evm")]
-pub struct EvmOutput {
-    /// Deployment bytecode that returns the runtime.
-    pub init: Vec<u8>,
-    /// Runtime bytecode for inspection and independent host verification.
-    pub runtime: Vec<u8>,
 }
 
 /// Owned Rust source artifact; no Rust compiler has been invoked.
@@ -273,37 +238,10 @@ pub struct PythonOutput {
     pub code: String,
 }
 
-/// Novelty Fortran backend output.
-#[cfg(feature = "hir-fortran")]
-pub struct FortranOutput {
-    /// Complete generated Fortran 2008 program.
-    pub code: String,
-}
-
 /// Novelty C backend output.
 #[cfg(feature = "hir-c")]
 pub struct COutput {
     /// Generated C translation unit; runtime headers and required compiler extensions are external.
-    pub code: String,
-}
-
-/// Haskell backend output.
-pub struct HaskellOutput {
-    /// Complete generated Haskell source.
-    pub code: String,
-}
-
-/// Novelty Free Pascal backend output.
-#[cfg(feature = "hir-pascal")]
-pub struct PascalOutput {
-    /// Complete generated Free Pascal program.
-    pub code: String,
-}
-
-/// Novelty COBOL backend output.
-#[cfg(feature = "hir-cobol")]
-pub struct CobolOutput {
-    /// Complete generated `GnuCOBOL` free-format source.
     pub code: String,
 }
 
@@ -383,27 +321,10 @@ pub struct AirStableHloOutput {
     pub code: String,
 }
 
-/// Experimental WGSL compute-shader source output.
-#[cfg(feature = "mir-wgsl")]
-pub struct WgslTextOutput {
-    /// Complete generated WGSL source.
-    pub code: String,
-    /// Emitted ABI/layout reflection when attached; `None` is valid for annotated-stage output.
-    /// It does not mean that reflection should be inferred from source or that launch is ready.
-    pub reflection: Option<crate::mir::MirGpuReflection>,
-}
-
 /// Experimental Racket s-expression output.
 #[cfg(feature = "mir-sexp")]
 pub struct SexpOutput {
     /// Complete generated Racket source.
-    pub code: String,
-}
-
-/// Novelty BASIC listing output.
-#[cfg(feature = "mir-basic")]
-pub struct BasicOutput {
-    /// Complete generated line-numbered BASIC listing.
     pub code: String,
 }
 

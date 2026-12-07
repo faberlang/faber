@@ -30,9 +30,6 @@
 /// [`Compiler::compile`](crate::Compiler::compile) reads a file and uses the discovery helpers
 /// in [`crate::program`]. Both return diagnostics instead of output on compilation errors.
 pub mod module {
-    /// Deployment/runtime bytecode carrier from [`radix_module`], exposed with `mir-evm`.
-    #[cfg(feature = "mir-evm")]
-    pub use radix_module::EvmOutput;
     /// Device-feature lowering and AIR APIs owned by `radix_module::air`.
     /// Their presence does not establish support for a particular device execution route.
     #[cfg(feature = "device")]
@@ -58,8 +55,8 @@ pub mod module {
     pub use radix_module::{
         CapLevel, CompileResult, Compiler, Config, DeviceMode, Diagnostic, DiagnosticLevel,
         DiagnosticPolicy, DiagnosticRule, DiagnosticSelector, Edition, FaberOutput, GoOutput,
-        HaskellOutput, Output, ProviderDiagnosticSummary, PythonOutput, RustOutput, Session,
-        SwiftOutput, Target, TypeScriptOutput, apply_diagnostic_policy, cap_provider_diagnostics,
+        Output, ProviderDiagnosticSummary, PythonOutput, RustOutput, Session, SwiftOutput, Target,
+        TypeScriptOutput, apply_diagnostic_policy, cap_provider_diagnostics,
         future_incompat_dependency_note, is_known_diagnostic_code, is_known_diagnostic_selector,
     };
     /// Cranelift object/JIT selection, JIT image ownership, and runtime symbol bindings from

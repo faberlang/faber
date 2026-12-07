@@ -77,26 +77,6 @@ functio add(modulus<u32> x, modulus<u32> y) → modulus<u32> {
     }
 }
 
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_emits_u32_modular_word_kernels() {
-    // K15 implements the 32-bit modular word on the device leaves, so the
-    // old modular-word rejection no longer applies to `modulus<u32>`.
-    let source = r"
-@ nucleum
-@ publica
-functio wordAdd(modulus<u32> value) → modulus<u32> {
-    redde value + 1
-}
-";
-    let result = test_support::compile_for_target_and_get_result_la(source, Target::MirWgsl);
-    assert!(
-        result.success(),
-        "WGSL modulus<u32> kernel diagnostics: {:?}",
-        result.diagnostics
-    );
-}
-
 #[cfg(all(feature = "hir-go", feature = "mir-wasm"))]
 #[test]
 fn go_and_wasm_accept_every_modular_width() {
@@ -112,38 +92,6 @@ fn go_and_wasm_accept_every_modular_width() {
             assert!(
                 result.success(),
                 "{target:?} modulus<{width}> now emits: {:?}",
-                result.diagnostics
-            );
-        }
-    }
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_rejects_unimplemented_modular_widths_with_stable_issue() {
-    // After the kernel-profile widening (need, 2026-10-16), the
-    // sub-32-bit modular words (modulus<u8>/modulus<u16>, Wrapping policy)
-    // are gate-admitted on the device leaves and fail later at the emitter
-    // carrier seam. Ruling 2026-10-28 admits u64 at check as well: it is a
-    // per-target capability fact, and WGSL refuses it by name in its
-    // requirement row (never a check diagnostic).
-    const WIDTHS: [&str; 1] = ["u64"];
-    for width in WIDTHS {
-        let source = format!(
-            "@ nucleum\n@ publica\nfunctio wordAdd(modulus<{width}> value) → modulus<{width}> {{\n    redde value + 1\n}}\n"
-        );
-        for (target, expected_id) in [(
-            Target::MirWgsl,
-            crate::diagnostics::DiagnosticId::KernelTargetRequirementsNotMet,
-        )] {
-            let result = test_support::compile_for_target_and_get_result_la(&source, target);
-            assert!(!result.success(), "{target:?} unexpectedly accepted a modulus<{width}> kernel");
-            assert!(
-                result
-                    .diagnostics
-                    .iter()
-                    .any(|diagnostic| diagnostic.diagnostic_id == Some(expected_id)),
-                "{target:?} modulus<{width}> diagnostics: {:?}",
                 result.diagnostics
             );
         }

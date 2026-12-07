@@ -275,16 +275,10 @@ fn build_target_accepts_the_cli_vocabulary() {
         ("go", Target::HirGo),
         ("swift", Target::HirSwift),
         ("python", Target::HirPython),
-        ("haskell", Target::HirHaskell),
         ("faber", Target::HirFaber),
         ("wasm-text", Target::MirWasm),
         ("metal-text", Target::MirMetal),
-        ("wgsl-text", Target::MirWgsl),
         ("sexp", Target::MirSexp),
-        ("basic", Target::MirBasic),
-        ("pascal", Target::HirPascal),
-        ("cobol", Target::HirCobol),
-        ("fortran", Target::HirFortran),
         ("c", Target::HirC),
     ] {
         assert_eq!(

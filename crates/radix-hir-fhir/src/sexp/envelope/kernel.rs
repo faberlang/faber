@@ -215,7 +215,6 @@ pub(super) fn kernel_target_requirement(
     let target = match v.target {
         KernelTargetWire::MirAmd => "mir-amd",
         KernelTargetWire::MirMetal => "mir-metal",
-        KernelTargetWire::MirWgsl => "mir-wgsl",
     };
     Ok(node(
         "report",
@@ -308,7 +307,6 @@ pub(super) fn read_kernel_target_requirement(
     let target = match target.as_str() {
         "mir-amd" => KernelTargetWire::MirAmd,
         "mir-metal" => KernelTargetWire::MirMetal,
-        "mir-wgsl" => KernelTargetWire::MirWgsl,
         _ => return Err(invalid("unknown kernel target")),
     };
     let callees = {

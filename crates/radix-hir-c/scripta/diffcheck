@@ -186,8 +186,8 @@ for mode in --decimal-align-overflow --decimal-power-overflow; do
   fi
 done
 echo "ok   runtime (decimal alignment overflow traps by name)"
-(cd "$radix" && cargo build -q -p faber --features mir-basic,hir-pascal,hir-cobol,hir-fortran,hir-c 2>"$work/cargo.err") || {
-  echo "FAIL: could not build faber with the novelty features" >&2
+(cd "$radix" && cargo build -q -p faber --features hir-c 2>"$work/cargo.err") || {
+  echo "FAIL: could not build faber with hir-c" >&2
   tail -n 30 "$work/cargo.err" >&2
   exit 1
 }

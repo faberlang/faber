@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 /// Mirrors [`Target::DEVICE_TARGETS`]. `check` emits all three rows regardless
 /// of compiled-in backend features or available hardware; membership is not
 /// an availability check. Internal target-index lookups require this order.
-pub const DEVICE_TARGETS: [Target; 3] = Target::DEVICE_TARGETS;
+pub const DEVICE_TARGETS: [Target; 2] = Target::DEVICE_TARGETS;
 
 /// Full analysis result for the kernels and device regions of one source
 /// module: one [`KernelRequirement`] per kernel function or kernel method, in

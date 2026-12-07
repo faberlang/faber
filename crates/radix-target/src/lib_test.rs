@@ -12,10 +12,6 @@ fn universe_spelling(target: Target) -> &'static str {
         Target::HirGo => "go",
         Target::HirSwift => "swift",
         Target::HirPython => "python",
-        Target::HirHaskell => "haskell",
-        Target::HirPascal => "pascal",
-        Target::HirCobol => "cobol",
-        Target::HirFortran => "fortran",
         Target::HirC => "c",
         Target::HirFaber => "faber",
         Target::HirFhir => "fhir",
@@ -23,11 +19,8 @@ fn universe_spelling(target: Target) -> &'static str {
         Target::MirClif => "clif",
         Target::MirAmd => "amd",
         Target::MirMetal => "metal-text",
-        Target::MirWgsl => "wgsl-text",
         Target::AirStableHlo => "stablehlo",
         Target::MirSexp => "sexp",
-        Target::MirBasic => "basic",
-        Target::MirEvm => "evm",
         Target::MirScena => "scena",
     }
 }
@@ -46,10 +39,6 @@ fn all_is_exactly_the_variant_set() {
         "go",
         "swift",
         "python",
-        "haskell",
-        "pascal",
-        "cobol",
-        "fortran",
         "c",
         "faber",
         "fhir",
@@ -57,11 +46,8 @@ fn all_is_exactly_the_variant_set() {
         "clif",
         "amd",
         "metal-text",
-        "wgsl-text",
         "stablehlo",
         "sexp",
-        "basic",
-        "evm",
         "scena",
     ]
     .into();
@@ -137,14 +123,11 @@ fn availability_spellings_cover_every_target() {
     }
 }
 
-/// The device backend list is exactly AMD, Metal, WGSL in that order:
+/// The device backend list is exactly AMD, Metal in that order:
 /// kernel requirement reports are indexed by it, so order is load-bearing.
 #[test]
-fn device_targets_are_the_three_device_backends() {
-    assert_eq!(
-        Target::DEVICE_TARGETS,
-        [Target::MirAmd, Target::MirMetal, Target::MirWgsl]
-    );
+fn device_targets_are_the_two_device_backends() {
+    assert_eq!(Target::DEVICE_TARGETS, [Target::MirAmd, Target::MirMetal]);
     for target in Target::ALL {
         let expected = Target::DEVICE_TARGETS.contains(target);
         assert_eq!(
@@ -182,12 +165,12 @@ fn wide_kernel_values_are_metal_only() {
     }
 }
 
-/// Wrapping kernel integers are a Metal and WGSL capability; AMD is not a
+/// Wrapping kernel integers are a Metal capability; AMD is not a
 /// wrapping backend even though it is a device target.
 #[test]
-fn wrapping_kernel_integers_are_metal_and_wgsl_only() {
+fn wrapping_kernel_integers_are_metal_only() {
     for target in Target::ALL {
-        let expected = matches!(target, Target::MirMetal | Target::MirWgsl);
+        let expected = matches!(target, Target::MirMetal);
         assert_eq!(
             target.supports_wrapping_kernel_integers(),
             expected,
@@ -397,32 +380,11 @@ fn ranged_float_lowering_admits_faber_rust_go_and_clif_and_refuses_interpreter()
 }
 
 #[test]
-fn evm_is_an_opt_in_emit_only_target() {
-    assert_eq!(Target::from_spelling("evm"), Some(Target::MirEvm));
-    assert_eq!(Target::MirEvm.required_feature(), Some("mir-evm"));
-    assert_eq!(Target::MirEvm.is_available(), cfg!(feature = "mir-evm"));
-    assert_eq!(Target::MirEvm.availability_spellings(), &["evm"]);
-    assert!(!Target::MirEvm.is_source_language());
-    assert!(!Target::MirEvm.lowers_cli_entry());
-    assert!(!Target::MirEvm.is_device_target());
-    assert_eq!(Target::MirEvm.supported_leaves(), &[]);
-}
-
-#[test]
 fn mir_backed_classification_covers_target_domain() {
     for &target in Target::ALL {
         let expected = matches!(
             universe_spelling(target),
-            "stepper"
-                | "wasm-text"
-                | "clif"
-                | "amd"
-                | "metal-text"
-                | "wgsl-text"
-                | "sexp"
-                | "basic"
-                | "evm"
-                | "scena"
+            "stepper" | "wasm-text" | "clif" | "amd" | "metal-text" | "sexp" | "scena"
         );
         assert_eq!(target.is_mir_backed(), expected, "{target:?}");
     }
@@ -447,10 +409,7 @@ fn optional_range_extremum_store_is_target_scoped() {
     for target in Target::ALL {
         assert_eq!(
             target.supports_optional_range_extremum_store(),
-            matches!(
-                target,
-                Target::MirClif | Target::HirRust | Target::HirPascal
-            ),
+            matches!(target, Target::MirClif | Target::HirRust),
             "{target:?}"
         );
     }

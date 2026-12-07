@@ -3255,11 +3255,9 @@ fn tensor_sum(tf32[4] x) → f32 {
 "#;
     for target in [
         Target::HirPython,
-        Target::HirHaskell,
         Target::MirWasm,
         Target::MirClif,
         Target::MirMetal,
-        Target::MirWgsl,
         Target::MirSexp,
     ] {
         load_en_unit_for(source, target)

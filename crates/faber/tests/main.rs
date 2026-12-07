@@ -40,10 +40,6 @@ mod emit_fhir_without_feature_test;
 mod emit_integration_test;
 mod emit_kir_integration_test;
 mod emit_ptx_text_test;
-#[cfg(feature = "mir-wgsl")]
-mod emit_wgsl_bindings_test;
-#[cfg(feature = "mir-wgsl")]
-mod emit_wgsl_stage_contracts_test;
 mod emitter_cuda_cli_test;
 mod emitter_plugin_integration_test;
 mod emitter_route_integration_test;
@@ -94,7 +90,6 @@ mod rust_self_output_lane_test;
 mod shell_cli_test;
 mod sigpipe_test;
 mod target_gate_message_test;
-#[cfg(feature = "mir-wgsl")]
 mod tensor_lift_jit_test;
 #[cfg(feature = "interpreter")]
 mod trap_text_parity_test;

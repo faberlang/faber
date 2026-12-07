@@ -29,7 +29,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use radix::module::codegen::Target;
 use radix::module::diagnostics::{Diagnostic, DiagnosticPhase};
 use radix::module::hir::HirItemKind;
 
@@ -344,7 +343,7 @@ fn verify_library_bindings_with_probe_mode(
 
 /// Recognize WGSL through target spelling policy rather than a local string list.
 fn is_wgsl_target(target: &str) -> bool {
-    Target::from_spelling(target) == Some(Target::MirWgsl)
+    target == "wgsl-text"
 }
 
 /// Collect exported struct and enum routes as `provider:module.Name` keys.

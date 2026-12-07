@@ -182,7 +182,6 @@ fn test_executed_lane_target(
             | Target::MirWasm
             | Target::MirClif
             | Target::MirMetal
-            | Target::MirWgsl
             | Target::MirSexp
             | Target::MirScena
     ) {

@@ -12,21 +12,9 @@
 use radix_module::SexpOutput;
 #[cfg(feature = "mir-wasm")]
 use radix_module::WasmTextOutput;
-#[cfg(feature = "mir-wgsl")]
-use radix_module::WgslTextOutput;
-#[cfg(any(
-    feature = "mir-metal",
-    feature = "mir-wasm",
-    feature = "mir-wgsl",
-    feature = "mir-sexp"
-))]
+#[cfg(any(feature = "mir-metal", feature = "mir-wasm", feature = "mir-sexp"))]
 use radix_module::driver::{Config, ModuleCompileRequest, Session, compile};
-#[cfg(any(
-    feature = "mir-metal",
-    feature = "mir-wasm",
-    feature = "mir-wgsl",
-    feature = "mir-sexp"
-))]
+#[cfg(any(feature = "mir-metal", feature = "mir-wasm", feature = "mir-sexp"))]
 use radix_module::{Output, Target};
 
 /// Simple Faber program: a function that adds two integers.
@@ -76,73 +64,6 @@ fn wasm_wide_add_refuses_without_a_carrier() {
 #[test]
 fn sexp_wide_add_refuses_without_a_carrier() {
     assert_wide_add_refused(Target::MirSexp, "MirSexp");
-}
-
-/// A Faber kernel function for GPU backends (requires @ kernel annotation).
-/// GPU kernels need either a single buffer parameter, or named input*/output* parameters.
-#[cfg(any(feature = "mir-wgsl", feature = "mir-metal"))]
-const KERNEL_SOURCE: &str = r"
-@ nucleum
-@ publica
-functio add_one(f32 x) → f32 {
-    redde x + 1.0
-}
-";
-
-// ── WGSL backend (lane: mir-wgsl) ────────────────────────────────────────
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_emits_nonempty_output() {
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirWgsl)
-            .with_latin_locale(),
-    );
-    let result = compile(&session, "smoke.fab", KERNEL_SOURCE, ModuleCompileRequest::default());
-    assert!(result.success(), "compile failed: {:?}", result.diagnostics);
-
-    let Output::WgslText(WgslTextOutput { code, .. }) = result.output.expect("WGSL output missing") else {
-        panic!("expected WgslText output");
-    };
-    assert!(!code.is_empty(), "WGSL text output is empty");
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_contains_fn_declaration() {
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirWgsl)
-            .with_latin_locale(),
-    );
-    let result = compile(&session, "smoke.fab", KERNEL_SOURCE, ModuleCompileRequest::default());
-    assert!(result.success(), "compile failed: {:?}", result.diagnostics);
-
-    let Output::WgslText(WgslTextOutput { code, .. }) = result.output.expect("WGSL output missing") else {
-        panic!("expected WgslText output");
-    };
-    assert!(
-        code.contains("fn "),
-        "WGSL output should contain a function declaration:\n{code}"
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_includes_reflection() {
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirWgsl)
-            .with_latin_locale(),
-    );
-    let result = compile(&session, "smoke.fab", KERNEL_SOURCE, ModuleCompileRequest::default());
-    assert!(result.success(), "compile failed: {:?}", result.diagnostics);
-
-    let Output::WgslText(WgslTextOutput { reflection, .. }) = result.output.expect("WGSL output missing") else {
-        panic!("expected WgslText output");
-    };
-    assert!(reflection.is_some(), "WGSL output should include a GPU reflection sidecar");
 }
 
 // ── Wasm backend (lane: mir-wasm) ────────────────────────────────────────

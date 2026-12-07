@@ -507,6 +507,17 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
+/// Normalize legacy retired builtin spellings to their canonical external plugin target name.
+///
+/// The retired in-tree `wgsl-text` spelling routes to the external `faber-emit-wgsl` plugin,
+/// whose capabilities descriptor declares `"target": "wgsl"`.
+pub(crate) fn canonical_external_target(name: &str) -> &str {
+    match name {
+        "wgsl-text" => "wgsl",
+        other => other,
+    }
+}
+
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -520,6 +531,7 @@ pub(crate) fn discover(name: &str) -> Result<PathBuf, String> {
 }
 
 fn discover_in(name: &str, dirs: &[PathBuf]) -> Result<PathBuf, String> {
+    let name = canonical_external_target(name);
     if !valid_name(name) {
         return Err(format!("invalid external target name `{name}`"));
     }
@@ -635,7 +647,7 @@ pub(crate) fn capabilities(path: &Path, expected_target: &str) -> Result<Capabil
         )
     })?;
     caps.validate()?;
-    caps.check_target(expected_target)?;
+    caps.check_target(canonical_external_target(expected_target))?;
     caps.check_profiles()?;
     Ok(caps)
 }
@@ -983,6 +995,7 @@ fn emit_with_mode(
     tier_available: fn(Tier) -> bool,
     prepare: &PrepareTier<'_>,
 ) -> Result<(), Failure> {
+    let target = canonical_external_target(target);
     let path = discover(target)
         .map_err(|message| Failure::new(faber_cli::exit_status::UNAVAILABLE, message))?;
     let caps = capabilities(&path, target)?;

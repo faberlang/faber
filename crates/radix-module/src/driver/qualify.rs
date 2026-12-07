@@ -307,16 +307,6 @@ fn qualify_unit_pipeline(
     }
     // Retain resolved roots for package gates which re-run widening after specialization.
     unit.graphics_stage_roots.clear();
-    #[cfg(feature = "mir-wgsl")]
-    if let Ok(stages) = crate::driver::target_bindings::wgsl_stage_bindings(
-        &config.target_bindings,
-        unit.hir,
-        unit.resolver,
-        unit.interner,
-    ) {
-        unit.graphics_stage_roots
-            .extend(stages.stages.keys().copied());
-    }
     // Authored-form emission keeps a target-native import's binding: the target word is
     // part of the authored source re-emitted verbatim. Compiling targets still refuse a
     // mismatching import below and keep the lockstep refusal after it.

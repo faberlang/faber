@@ -470,12 +470,6 @@ fn resolve_build_setup(command: &radix::services::BuildCommand, no_package: bool
         );
         crate::exit_status::exit_usage();
     }
-    if target == Target::MirEvm {
-        eprintln!(
-            "error: evm is an experimental single-file emit target; use faber emit --target evm, not build"
-        );
-        crate::exit_status::exit_usage();
-    }
     let host_worker_count = if emitted_host_target(target) {
         let workers = if no_package {
             command.threads.and_then(std::num::NonZeroU32::new)
@@ -2582,12 +2576,6 @@ pub fn cmd_emit_package(
     diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
     kernel: KernelPolicy,
 ) {
-    if command.target == Target::MirEvm {
-        eprintln!(
-            "error: evm supports experimental single-file emit only; package emit is unsupported"
-        );
-        crate::exit_status::exit_usage();
-    }
     // `.fab` metal-text emits take the package lane's merged
     // consumer, mirroring the build branch — radix-program::emit has no
     // MirMetal artifact plan and reports the input as unsupported.

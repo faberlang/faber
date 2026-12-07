@@ -37,8 +37,6 @@ mod lower;
 #[cfg(feature = "device")]
 pub(crate) use lower::expand_deferred_vector_ops;
 // Feature gates control API availability, independently of per-program target admission.
-#[cfg(feature = "mir-basic")]
-mod basic_text;
 #[cfg(feature = "mir-coverage")]
 mod coverage;
 #[cfg(feature = "interpreter")]
@@ -47,8 +45,6 @@ mod runner;
 mod sexp_text;
 #[cfg(feature = "mir-wasm")]
 mod wasm_text;
-#[cfg(feature = "mir-wgsl")]
-mod wgsl_text;
 
 #[cfg(test)]
 #[path = "test_support.rs"]
@@ -181,13 +177,7 @@ mod literal_row_guard_test;
 #[path = "f16_const_lut_print_test.rs"]
 mod f16_const_lut_print_test;
 
-#[cfg(all(
-    test,
-    feature = "mir-sexp",
-    feature = "mir-wasm",
-    feature = "mir-metal",
-    feature = "mir-wgsl"
-))]
+#[cfg(all(test, feature = "mir-sexp", feature = "mir-wasm", feature = "mir-metal"))]
 #[path = "device_block_erase_test.rs"]
 mod device_block_erase_test;
 
@@ -287,9 +277,6 @@ pub use radix_mir::{
     device_entry_roles_from_hir, device_roles_from_hir,
 };
 // Imported source roles and source-less synthetic-kernel facts use explicit metadata carriers.
-/// BASIC text emission and refusal API exposed by the feature-gated text adapter.
-#[cfg(feature = "mir-basic")]
-pub use basic_text::{MirBasicError, emit_basic_text};
 /// Generic witness map shared by the lowerer and driver integration.
 pub(crate) use radix_mir::MirGenericBindings;
 /// Imported-entry role merging and explicit synthetic-device metadata from `radix_mir::device`.
@@ -399,14 +386,6 @@ pub use sexp_text::{
 /// Single-module and package-aware WAT emission exposed by the feature-gated adapter.
 #[cfg(feature = "mir-wasm")]
 pub use wasm_text::{MirWasmTextProbeError, emit_wasm_text_probe, emit_wasm_text_probe_package_aware};
-/// WGSL source, reflection, and chain descriptors from the text adapter.
-#[cfg(feature = "mir-wgsl")]
-pub use wgsl_text::{
-    BindGroupEntry, InterKernelBufferIdentity, KernelChainDescriptor, KernelDescriptor, MirWgslTextProbeError,
-    MirWgslTextProbeOutput, StorageBufferDecl, WGSL_UNBOUND_CALL_ISSUE, WgslAnnotatedStage, WgslBoundCallTable,
-    WgslCalleeKey, WgslFieldBuiltins, emit_chain_descriptor, emit_wgsl_annotated_stages,
-    emit_wgsl_text_probe_with_device_roles, emit_wgsl_text_probe_with_reflection_and_device_roles,
-};
 
 /// Handler-message projection spelling shared with MIR lowering and consumers.
 pub use radix_mir::HANDLER_MESSAGE_FIELD;

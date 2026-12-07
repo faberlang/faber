@@ -119,7 +119,7 @@ fn rust_emits_the_runner_only_list_forms() {
 #[cfg(feature = "hir-swift")]
 #[test]
 fn swift_and_haskell_never_emit_the_runner_only_list_forms() {
-    for target in [Target::HirSwift, Target::HirHaskell] {
+    for target in [Target::HirSwift] {
         for body in RUNNER_ONLY {
             let session = Session::new(
                 Config::default()

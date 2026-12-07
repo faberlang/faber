@@ -91,27 +91,3 @@ fn rust_target_is_gated_without_feature() {
 fn rust_target_is_compiled_in_with_feature() {
     assert!(require_target_compiled_in(Target::HirRust).is_ok());
 }
-
-#[test]
-fn experimental_target_help_differs_from_release_target_help() {
-    let experimental_help = super::target_refusal_help(Target::HirPascal);
-    let release_help = super::target_refusal_help(Target::HirGo);
-    assert_ne!(experimental_help, release_help);
-}
-
-#[test]
-fn evm_feature_gate_reports_the_experimental_feature() {
-    assert_eq!(
-        target_compiled_in(Target::MirEvm),
-        cfg!(feature = "mir-evm")
-    );
-    if !cfg!(feature = "mir-evm") {
-        let error = require_target_compiled_in(Target::MirEvm).expect_err("EVM is opt-in");
-        assert_eq!(
-            error.diagnostic_id,
-            Some(DiagnosticId::TargetNotInThisBuild)
-        );
-        assert_eq!(arg(&error, "feature"), Some("mir-evm"));
-        assert_eq!(arg(&error, "target"), Some("evm"));
-    }
-}

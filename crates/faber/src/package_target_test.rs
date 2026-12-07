@@ -7,7 +7,7 @@ fn use_package_compiler_keeps_rust_and_metal_fab_on_package_path() {
     assert!(use_package_compiler(Target::MirScena, fab, false));
     assert!(use_package_compiler(Target::HirFhir, fab, false));
     assert!(use_package_compiler(Target::MirMetal, fab, false));
-    assert!(!use_package_compiler(Target::MirWgsl, fab, false));
+    assert!(!use_package_compiler(Target::MirSexp, fab, false));
     assert!(!use_package_compiler(Target::HirTypeScript, fab, false));
     // A plain lone file (here: no such file on disk, so no import to declare)
     // keeps the single-file `clif` and `c` routes; only an import-declaring
@@ -344,7 +344,7 @@ importa ex "./auxilium" auxilium
 fn use_package_compiler_from_args_honors_force_package_for_probe_targets() {
     let input = vec!["main.fab".to_owned()];
     assert!(use_package_compiler_from_args(
-        Target::MirWgsl,
+        Target::MirSexp,
         &input,
         true
     ));
@@ -682,9 +682,9 @@ entry = "main.fab"
     )
     .expect("manifest");
     fs::write(dir.join("src/main.fab"), "main { }\n").expect("entry");
-    // Wasm is now a supported package target (U6-D); wgsl stays a rejected
+    // Wasm is now a supported package target (U6-D); sexp stays a rejected
     // package target for the fail-closed seam.
-    let result = compile_with_faber_seams(&Config::default().with_target(Target::MirWgsl), &dir);
+    let result = compile_with_faber_seams(&Config::default().with_target(Target::MirSexp), &dir);
     assert!(!result.success());
     assert!(result.diagnostics.iter().any(|d| {
         diagnostic_has_id(d, DiagnosticId::PackageTargetUnsupported)

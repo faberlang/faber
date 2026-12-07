@@ -14,13 +14,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Leaf emitter crates whose sources must stay presentation-free.
-const EMITTER_CRATES: [&str; 11] = [
+const EMITTER_CRATES: [&str; 7] = [
     "radix-hir-c",
-    "radix-hir-cobol",
-    "radix-hir-fortran",
     "radix-hir-go",
-    "radix-hir-haskell",
-    "radix-hir-pascal",
     "radix-hir-python",
     "radix-hir-rust",
     "radix-hir-swift",

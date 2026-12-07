@@ -850,7 +850,3 @@ fn scalar_layout_from_code(code: u64) -> Option<(MirScalarLayout, u16)> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "shader_contract_test.rs"]
-mod tests;

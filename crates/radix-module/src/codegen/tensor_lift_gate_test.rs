@@ -48,15 +48,6 @@ fn reject_tensor_lift_gate_module(expression: HirExpression) -> HirModule {
 }
 
 #[cfg(feature = "hir-ts")]
-fn issue_of(error: &CodegenError) -> Option<&str> {
-    error
-        .args
-        .iter()
-        .find(|arg| arg.name == "issue")
-        .map(|arg| arg.value.as_str())
-}
-
-#[cfg(feature = "hir-ts")]
 #[test]
 fn shared_gate_defers_tensor_policy_to_owned_emitters_and_keeps_others_gated() {
     let mut types = TypeTable::new();
@@ -92,9 +83,6 @@ fn shared_gate_defers_tensor_policy_to_owned_emitters_and_keeps_others_gated() {
         .expect("the C emitter owns its shaped-lift policy");
     reject_tensor_lift_with_emitter_policy(&hir, &types, &interner, Target::HirSwift, |_| true)
         .expect("the Swift emitter owns its shaped-lift policy");
-    let error = reject_tensor_lift(&hir, &types, &interner, Target::HirHaskell)
-        .expect_err("the shared gate still decides for other source emitters");
-    assert_eq!(issue_of(&error), Some(TENSOR_ISSUE));
 }
 
 fn diagnostics(target: Target, body: &str) -> Vec<crate::Diagnostic> {
@@ -226,7 +214,7 @@ fn rust_emits_the_lifted_forms() {
 #[test]
 fn swift_emits_owned_tensor_lifts_haskell_refuses_rest() {
     for (index, body) in LIFTED.iter().enumerate() {
-        for target in [Target::HirSwift, Target::HirHaskell] {
+        for target in [Target::HirSwift] {
             let session = Session::new(
                 Config::default()
                     .with_latin_locale()
@@ -319,7 +307,7 @@ fn rust_emits_whole_tensor_equality() {
 #[cfg(feature = "hir-swift")]
 #[test]
 fn swift_and_haskell_never_emit_whole_tensor_equality() {
-    for target in [Target::HirSwift, Target::HirHaskell] {
+    for target in [Target::HirSwift] {
         for body in WHOLE_EQUALITY {
             let session = Session::new(
                 Config::default()

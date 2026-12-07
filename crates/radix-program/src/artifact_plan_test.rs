@@ -143,7 +143,6 @@ fn plan_package_go_and_ts_are_supported_seams() {
     let ts = plan_package(&package, Target::HirTypeScript);
     #[cfg(feature = "hir-python")]
     let python = plan_package(&package, Target::HirPython);
-    let haskell = plan_package(&package, Target::HirHaskell);
     assert!(go.supported);
     assert_eq!(go.target, "go");
     assert!(ts.supported);
@@ -153,18 +152,6 @@ fn plan_package_go_and_ts_are_supported_seams() {
         assert!(python.supported);
         assert_eq!(python.target, "python");
     }
-    // Haskell declines through the plan gate: its codegen rejects imports by
-    // name, so sibling units cannot assemble (the rejection names the cause).
-    assert!(!haskell.supported);
-    assert_eq!(haskell.target, "haskell");
-    assert!(
-        haskell
-            .rejection
-            .as_deref()
-            .is_some_and(|why| why.contains("haskell_target_import_identity_missing")),
-        "haskell rejection must name the by-name cause: {:?}",
-        haskell.rejection
-    );
 }
 
 #[test]
@@ -312,7 +299,7 @@ entry = "main.fab"
 #[test]
 fn plan_or_reject_fails_closed_for_unsupported_targets() {
     let package = empty_package("/tmp/g4-plan-reject");
-    let err = plan_or_reject(&package, Target::MirWgsl).expect_err("wgsl package unsupported");
+    let err = plan_or_reject(&package, Target::HirFaber).expect_err("faber package unsupported");
     assert_eq!(
         err.diagnostic_id,
         Some(DiagnosticId::PackageTargetUnsupported)

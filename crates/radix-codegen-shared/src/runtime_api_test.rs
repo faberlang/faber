@@ -106,8 +106,8 @@ fn a_multiword_type_name_is_unchanged_by_camel_casing() {
 fn a_target_without_a_runtime_has_no_spelling() {
     let row = item(Namespace::Exact, "div", RuntimeKind::Fn);
     assert_eq!(
-        spell(Target::HirHaskell, &row),
-        Err(SpellError::NoRuntime(Target::HirHaskell))
+        spell(Target::MirSexp, &row),
+        Err(SpellError::NoRuntime(Target::MirSexp))
     );
 }
 
@@ -206,7 +206,7 @@ fn reserved_names_for_rust_and_go_are_the_package_names() {
     assert_eq!(reserved_names(Target::HirRust, &synthetic()), ["faber"]);
     assert_eq!(reserved_names(Target::HirGo, &synthetic()), ["rt"]);
     assert_eq!(
-        reserved_names(Target::HirHaskell, &synthetic()),
+        reserved_names(Target::MirSexp, &synthetic()),
         Vec::<String>::new()
     );
 }

@@ -13,47 +13,13 @@ use crate::codegen::Target;
 use crate::hir::visit::{HirVisitor, walk_expr};
 use crate::hir::{HirBlock, HirExpression, HirExpressionKind, HirModule, HirStatementKind};
 use crate::semantic::{SemanticError, SemanticErrorKind};
-use radix_types::{NumericWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
+use radix_types::{Primitive, Type, TypeId, TypeTable};
 
 /// Visitor that reports the first reduction carrying lockstep sources no lowering accepts.
 struct LockstepScan<'a> {
     target: Target,
     types: &'a TypeTable,
     found: Option<SemanticError>,
-}
-
-fn cobol_integer_cell(types: &TypeTable, ty: TypeId) -> bool {
-    match types.get(ty) {
-        Type::Primitive(Primitive::Int) => true,
-        Type::SizedNumeric(Primitive::Int, width) => *width != NumericWidth::D64,
-        Type::SaturatingWord(_) => true,
-        Type::ModularWord(width) => !matches!(width, NumericWidth::I64 | NumericWidth::U64 | NumericWidth::D64),
-        Type::Alias(_, inner)
-        | Type::Ref(SemanticMutability::Immutable | SemanticMutability::Own | SemanticMutability::Copy, inner) => {
-            cobol_integer_cell(types, *inner)
-        }
-        _ => false,
-    }
-}
-
-fn cobol_trapping_integer_cell(types: &TypeTable, ty: TypeId) -> bool {
-    match types.get(ty) {
-        Type::Primitive(Primitive::Int) => true,
-        Type::SizedNumeric(Primitive::Int, width) => *width != NumericWidth::D64,
-        Type::Alias(_, inner)
-        | Type::Ref(SemanticMutability::Immutable | SemanticMutability::Own | SemanticMutability::Copy, inner) => {
-            cobol_trapping_integer_cell(types, *inner)
-        }
-        _ => false,
-    }
-}
-
-fn range_source(types: &TypeTable, expr: &HirExpression) -> bool {
-    let Some(ty) = expr.ty else { return false };
-    let Type::Range(bound, _) = types.get(ty) else {
-        return false;
-    };
-    cobol_integer_cell(types, *bound)
 }
 
 // Range lockstep cursors and their exact length checks require integer members.
@@ -75,25 +41,6 @@ fn ts_integer_range(types: &TypeTable, expr: &HirExpression) -> bool {
 fn single_term(body: &HirBlock) -> bool {
     matches!((body.statements.as_slice(), body.expr.as_deref()), ([], Some(_)))
         || matches!((body.statements.as_slice(), body.expr.as_deref()), ([statement], None) if matches!(statement.kind, HirStatementKind::Return(Some(_))))
-}
-
-fn cobol_result_supported(types: &TypeTable, op: radix_hir::HirReductionOp, ty: TypeId) -> bool {
-    if let Type::Alias(_, inner) = types.get(ty) {
-        return cobol_result_supported(types, op, *inner);
-    }
-    if matches!(op, radix_hir::HirReductionOp::All | radix_hir::HirReductionOp::Any) {
-        return matches!(types.get(ty), Type::Primitive(Primitive::Bool));
-    }
-    if matches!(types.get(ty), Type::Primitive(Primitive::Bool)) {
-        return false;
-    }
-    if let Type::Option(payload) = types.get(ty) {
-        return matches!(
-            op,
-            radix_hir::HirReductionOp::Max | radix_hir::HirReductionOp::Min | radix_hir::HirReductionOp::First
-        ) && cobol_trapping_integer_cell(types, *payload);
-    }
-    cobol_integer_cell(types, ty)
 }
 
 impl HirVisitor for LockstepScan<'_> {
@@ -264,53 +211,6 @@ impl HirVisitor for LockstepScan<'_> {
                                 | radix_hir::HirReductionOp::Any
                                 | radix_hir::HirReductionOp::First
                         )
-                }
-                Target::HirHaskell => {
-                    binding.is_some()
-                        && body.is_some()
-                        && coordinates.is_empty()
-                        && walk_coordinates.is_empty()
-                        && group.is_none()
-                        && !*filum
-                        && range_kinds
-                }
-                Target::HirCobol => {
-                    let cobol_shape = binding.is_some()
-                        && body.as_ref().is_some_and(single_term)
-                        && coordinates.is_empty()
-                        && walk_coordinates.is_empty()
-                        && group.is_none()
-                        && !*filum
-                        && filter.is_none()
-                        && !*mutable
-                        && range_kinds
-                        && range_source(self.types, source)
-                        && lockstep
-                            .iter()
-                            .all(|joined| range_source(self.types, &joined.source));
-                    let result_supported = expr
-                        .ty
-                        .is_some_and(|ty| cobol_result_supported(self.types, *op, ty));
-                    let op_supported = matches!(
-                        op,
-                        radix_hir::HirReductionOp::Sum
-                            | radix_hir::HirReductionOp::Product
-                            | radix_hir::HirReductionOp::Count
-                            | radix_hir::HirReductionOp::All
-                            | radix_hir::HirReductionOp::Any
-                            | radix_hir::HirReductionOp::Max
-                            | radix_hir::HirReductionOp::Min
-                            | radix_hir::HirReductionOp::First
-                    );
-                    cobol_shape
-                        && op_supported
-                        && result_supported
-                        && !(matches!(
-                            op,
-                            radix_hir::HirReductionOp::Max
-                                | radix_hir::HirReductionOp::Min
-                                | radix_hir::HirReductionOp::First
-                        ) && identity.is_some())
                 }
                 Target::HirGo => {
                     // The Go walk folds range-led heads over the shared

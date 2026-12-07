@@ -1376,20 +1376,12 @@ fn check_target_refusals_with_routing(
     kernel: package::KernelPolicy,
     no_package: bool,
 ) {
-    use radix::module::codegen::{OutputMode, Target};
+    use radix::module::codegen::OutputMode;
     // A target this build lacks is refused before any routing, from the same
     // single decision point `faber build` refuses it at (target_gate), so the
     // backend-gated routes below only ever run their feature-on path.
     if !package::target_gate::target_compiled_in(target) {
         package::target_gate::exit_target_not_in_this_build(target);
-    }
-    // `faber build` refuses evm before any routing: it is a single-file emit
-    // target, and check refuses for the same reason with the same words.
-    if target == Target::MirEvm {
-        eprintln!(
-            "error: evm is an experimental single-file emit target; use faber emit --target evm, not build"
-        );
-        exit_status::exit_usage();
     }
     let result = if !no_package
         && package::use_package_compiler_from_args(target, &command.input, command.package)

@@ -181,19 +181,6 @@ fn the_swift_backend_lowers_the_inf_value_flow_fixture() {
     assert_accepts(&result.diagnostics);
 }
 
-/// Haskell carries `inf` as native arbitrary-precision `Integer`.
-#[cfg(feature = "hir-haskell")]
-#[test]
-fn the_haskell_backend_carries_inf() {
-    for source in [
-        "functio divide(inf a, inf b) → inf { redde a / b }\nincipit { nota divide(-7, 2) }\n",
-        INF_BIG_LITERAL,
-    ] {
-        let result = compile_for_target_and_get_result_la(source, Target::HirHaskell);
-        assert_accepts(&result.diagnostics);
-    }
-}
-
 /// The Rust backend carries `inf` as `faber::Magnus` (inf U6r).
 #[cfg(feature = "hir-rust")]
 #[test]

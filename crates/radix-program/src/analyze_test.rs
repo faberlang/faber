@@ -538,7 +538,7 @@ fn add<size M, size N>(tensor<f32, [M, N]> a, tensor<f32, [M, N]> b) → tensor<
     .expect("write math");
 
     let program = analyze_package(
-        &Config::default().with_target(radix_module::Target::MirWgsl),
+        &Config::default().with_target(radix_module::Target::MirMetal),
         &dir,
         &test_seams(),
     )
@@ -602,7 +602,7 @@ fn add<size M, size N>(tensor<f32, [M, N]> a, tensor<f32, [M, N]> b) → tensor<
     .expect("write math");
 
     let Err(diagnostics) = analyze_package(
-        &Config::default().with_target(radix_module::Target::MirWgsl),
+        &Config::default().with_target(radix_module::Target::MirMetal),
         &dir,
         &test_seams(),
     ) else {
@@ -1329,7 +1329,6 @@ fn discarded_console_out_text_warns_with_real_norma_console() {
     }
 }
 
-#[cfg(feature = "mir-wgsl")]
 #[test]
 fn package_numeric_gate_preserves_manifest_stage_helper_rounding() {
     use radix_module::hir::visit::HirVisitor;
@@ -1337,7 +1336,7 @@ fn package_numeric_gate_preserves_manifest_stage_helper_rounding() {
     let dir = temp_root("numeric-stage-demand");
     let lib = dir.join("triga");
     fs::create_dir_all(lib.join("src")).unwrap();
-    fs::write(lib.join("faber.toml"), "[package]\nname = \"triga\"\n[library]\nprovider = \"triga\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"wgsl-text\", \"rust\"]\n").unwrap();
+    fs::write(lib.join("faber.toml"), "[package]\nname = \"triga\"\n[library]\nprovider = \"triga\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n").unwrap();
     fs::write(
         lib.join("src/shader.fab"),
         "+++\nlocale = \"en\"\n+++\n@ public\n@ annotation { target = fn }\nclass Vertex {}\n",

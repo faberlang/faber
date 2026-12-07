@@ -46,23 +46,17 @@ const GPU_REFLECTION_SCHEMA_VERSION: u32 = 1;
 ///
 /// Propagates `serde_json::Error` if serialization fails; no partial JSON string is returned.
 pub fn output_reflection_json(output: &crate::Output) -> Result<Option<String>, serde_json::Error> {
-    #[cfg(not(any(feature = "mir-metal", feature = "mir-wgsl")))]
+    #[cfg(not(feature = "mir-metal"))]
     {
         drop(output);
         Ok(None)
     }
-    #[cfg(any(feature = "mir-metal", feature = "mir-wgsl"))]
+    #[cfg(feature = "mir-metal")]
     {
         // The output variant identifies the emitter; reflected provenance alone cannot select it.
         let (target, reflection) = match output {
-            #[cfg(feature = "mir-metal")]
             crate::Output::MetalText(out) => match out.reflection.as_ref() {
                 Some(reflection) => ("metal-text", reflection),
-                None => return Ok(None),
-            },
-            #[cfg(feature = "mir-wgsl")]
-            crate::Output::WgslText(out) => match out.reflection.as_ref() {
-                Some(reflection) => ("wgsl-text", reflection),
                 None => return Ok(None),
             },
             _ => return Ok(None),

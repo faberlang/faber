@@ -36,7 +36,6 @@ fn emit(target: Target) -> String {
         crate::Output::TypeScript(out) => out.code,
         crate::Output::Swift(out) => out.code,
         crate::Output::Python(out) => out.code,
-        crate::Output::Haskell(out) => out.code,
         crate::Output::Faber(out) => out.code,
         _ => panic!("unexpected output for {target}"),
     }
@@ -77,11 +76,6 @@ fn swift_omits_a_bodiless_unstable_function() {
 #[test]
 fn python_omits_a_bodiless_unstable_function() {
     assert_omits_declarations(Target::HirPython);
-}
-
-#[test]
-fn haskell_omits_a_bodiless_unstable_function() {
-    assert_omits_declarations(Target::HirHaskell);
 }
 
 #[test]
@@ -142,7 +136,6 @@ fn emit_class(target: Target) -> String {
         crate::Output::TypeScript(out) => out.code,
         crate::Output::Swift(out) => out.code,
         crate::Output::Python(out) => out.code,
-        crate::Output::Haskell(out) => out.code,
         crate::Output::Faber(out) => out.code,
         _ => panic!("unexpected output for {target}"),
     }
@@ -183,11 +176,6 @@ fn swift_omits_a_bodiless_unstable_method() {
 #[test]
 fn python_omits_a_bodiless_unstable_method() {
     assert_omits_method_declaration(Target::HirPython);
-}
-
-#[test]
-fn haskell_omits_a_bodiless_unstable_method() {
-    assert_omits_method_declaration(Target::HirHaskell);
 }
 
 #[test]

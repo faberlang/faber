@@ -74,7 +74,7 @@ fn peeled_body(source: &str) -> &str {
 #[test]
 fn uninstantiated_generic_annotation_fails_check_with_named_orphan_issue() {
     let result = analyze_source(
-        &test_session(Target::MirWgsl),
+        &test_session(Target::MirMetal),
         "orphan-generic.fab",
         ORPHAN_GENERIC,
         AnalyzeRequest::default(),
@@ -96,7 +96,7 @@ fn uninstantiated_generic_annotation_fails_check_with_named_orphan_issue() {
 #[test]
 fn orphan_diagnostic_points_at_the_annotation_with_definition_secondary_span() {
     let result = analyze_source(
-        &test_session(Target::MirWgsl),
+        &test_session(Target::MirMetal),
         "orphan-generic.fab",
         ORPHAN_GENERIC,
         AnalyzeRequest::default(),
@@ -123,7 +123,7 @@ fn orphan_diagnostic_points_at_the_annotation_with_definition_secondary_span() {
 #[test]
 fn concrete_local_generic_stays_green_at_check() {
     let result = analyze_source(
-        &test_session(Target::MirWgsl),
+        &test_session(Target::MirMetal),
         "concrete-generic.fab",
         CONCRETE_LOCAL_GENERIC,
         AnalyzeRequest::default(),
@@ -203,7 +203,7 @@ fn orphan_issue_count(diagnostics: &[crate::diagnostics::Diagnostic]) -> usize {
 #[test]
 fn public_template_admission_suppresses_orphan_without_side_effects() {
     let result = analyze_source_with_kernel_template_admissions(
-        &test_session(Target::MirWgsl),
+        &test_session(Target::MirMetal),
         "pkg-template.fab",
         ORPHAN_GENERIC,
         AnalyzeRequest::default(),
@@ -228,7 +228,7 @@ fn public_template_admission_suppresses_orphan_without_side_effects() {
 #[test]
 fn internal_tier_export_is_not_admitted() {
     let result = analyze_source_with_kernel_template_admissions(
-        &test_session(Target::MirWgsl),
+        &test_session(Target::MirMetal),
         "pkg-template-interna.fab",
         ORPHAN_GENERIC,
         AnalyzeRequest::default(),
@@ -246,7 +246,7 @@ fn internal_tier_export_is_not_admitted() {
 #[test]
 fn method_sharing_an_exported_name_stays_orphan() {
     let standalone = analyze_source(
-        &test_session(Target::MirWgsl),
+        &test_session(Target::MirMetal),
         "method-collision.fab",
         METHOD_COLLISION,
         AnalyzeRequest::default(),
@@ -258,7 +258,7 @@ fn method_sharing_an_exported_name_stays_orphan() {
     );
 
     let admitted = analyze_source_with_kernel_template_admissions(
-        &test_session(Target::MirWgsl),
+        &test_session(Target::MirMetal),
         "method-collision.fab",
         METHOD_COLLISION,
         AnalyzeRequest::default(),

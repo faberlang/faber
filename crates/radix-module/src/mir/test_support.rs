@@ -19,8 +19,6 @@
 //! descriptions without allocating GPU resources. Callers own validation, target classification,
 //! and assertions about launch or binding behavior; ABI descriptions alone do not validate a body.
 
-#[cfg(feature = "mir-wgsl")]
-use crate::WgslTextOutput;
 use crate::codegen::Target;
 use crate::diagnostics::Diagnostic;
 use crate::driver::ModuleCompileRequest;
@@ -109,26 +107,6 @@ pub fn compile_target_text_expect_failure(target: Target, name: &str, source: &s
     diagnostic_facts_message(&result.diagnostics)
 }
 
-/// Compile as `wgsl.fab` in a Latin-reader session and retain WGSL code and reflection.
-///
-/// # Errors
-///
-/// Returns joined diagnostic facts if matching output is missing; this can be an empty string.
-#[cfg(feature = "mir-wgsl")]
-pub fn compile_wgsl_text_output(source: &str) -> Result<WgslTextOutput, String> {
-    compile_target_typed_output(Target::MirWgsl, "wgsl.fab", source)
-}
-
-/// Compile as `wgsl.fab` and keep only the WGSL code, discarding reflection.
-///
-/// # Errors
-///
-/// Returns joined diagnostic facts if matching output is missing; this can be an empty string.
-#[cfg(feature = "mir-wgsl")]
-pub fn compile_wgsl_text(source: &str) -> Result<String, String> {
-    compile_wgsl_text_output(source).map(|output| output.code)
-}
-
 /// Compile as `wasm.fab` in a Latin-reader session and require WAT output, without encoding it.
 ///
 /// # Panics
@@ -149,50 +127,12 @@ pub fn compile_wasm_text_error(source: &str) -> String {
     compile_target_text_expect_failure(Target::MirWasm, "wasm.fab", source)
 }
 
-/// Preserve reflection by extracting a typed target output rather than only its text.
-/// A wrong or missing variant is an error even when there are no diagnostic facts to report.
-/// Like text-only extraction, this deliberately does not call `CompileResult::success`; callers
-/// that need a diagnostic-free compile must use `compile_target_result` and assert it separately.
-#[cfg(feature = "mir-wgsl")]
-fn compile_target_typed_output<T>(target: Target, name: &str, source: &str) -> Result<T, String>
-where
-    T: TargetTextOutput,
-{
-    let result = compile_target_result(target, name, source);
-    match T::from_output(result.output) {
-        Some(output) => Ok(output),
-        None => Err(diagnostic_facts_message(&result.diagnostics)),
-    }
-}
-
 /// Extract only a feature-enabled variant matching `target`; `None` includes unsupported targets.
 fn target_code(target: Target, output: Option<Output>) -> Option<String> {
     match (target, output?) {
-        #[cfg(feature = "mir-wgsl")]
-        (Target::MirWgsl, Output::WgslText(output)) => Some(output.code),
         #[cfg(feature = "mir-wasm")]
         (Target::MirWasm, Output::WasmText(output)) => Some(output.code),
         _ => None,
-    }
-}
-
-/// Narrow variant conversion used to keep typed reflection in shader probe tests.
-///
-/// Implementations only unwrap an output carrier; they neither require present reflection nor
-/// check its consistency with the emitted source.
-#[cfg(feature = "mir-wgsl")]
-trait TargetTextOutput: Sized {
-    /// Consume the matching variant; `None` denotes absent output or a different output family.
-    fn from_output(output: Option<Output>) -> Option<Self>;
-}
-
-#[cfg(feature = "mir-wgsl")]
-impl TargetTextOutput for WgslTextOutput {
-    fn from_output(output: Option<Output>) -> Option<Self> {
-        match output? {
-            Output::WgslText(output) => Some(output),
-            _ => None,
-        }
     }
 }
 

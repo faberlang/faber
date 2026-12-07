@@ -194,7 +194,7 @@ fn rust_emits_register_logic_and_select() {
 #[cfg(feature = "hir-swift")]
 #[test]
 fn swift_and_haskell_refuse_logic_select_while_python_emits() {
-    for target in [Target::HirSwift, Target::HirHaskell] {
+    for target in [Target::HirSwift] {
         for (body, _) in MASKED {
             let (_, emitted) = masked_diagnostics(target, body);
             assert!(!emitted, "{target:?} `{body}` emitted code");
@@ -279,14 +279,6 @@ fn shared_gate_defers_register_policy_to_typescript_but_keeps_other_targets_gate
 
     reject_tensor_lift(&hir, &types, &interner, Target::HirTypeScript)
         .expect("the TypeScript emitter owns its register-lift policy");
-    let error = reject_tensor_lift(&hir, &types, &interner, Target::HirHaskell)
-        .expect_err("the shared gate still decides for other source emitters");
-    let issue = error
-        .args
-        .iter()
-        .find(|arg| arg.name == "issue")
-        .map(|arg| arg.value.as_str());
-    assert_eq!(issue, Some(VECTOR_ISSUE));
 }
 
 /// Go owns vector comparisons and boolean logic/select, while matrix
@@ -335,7 +327,7 @@ fn rust_emits_the_lifted_register_forms() {
 #[cfg(feature = "hir-swift")]
 #[test]
 fn swift_and_haskell_refuse_unowned_lifts_while_python_emits() {
-    for target in [Target::HirSwift, Target::HirHaskell, Target::HirPython] {
+    for target in [Target::HirSwift, Target::HirPython] {
         for body in LIFTED.iter().chain(LIFTED_MATRIX) {
             let session = Session::new(
                 Config::default()

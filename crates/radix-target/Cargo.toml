@@ -8,11 +8,6 @@ license = "MIT OR Apache-2.0"
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }
 
-# Keep this crate's mir-evm cfg known without changing the frozen export-wide
-# check-cfg list, which would rewrite every already-published commit.
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mir-evm"))'] }
-
 [dependencies]
 # Intentionally empty: target identity is a std-only contract. Consumers
 # forward their own hir-*/mir-* features here so `is_available` reflects

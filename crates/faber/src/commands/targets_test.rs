@@ -8,17 +8,9 @@ fn small_compiled() -> BTreeSet<&'static str> {
     ["hir-rust"].into_iter().collect()
 }
 
-/// Features of the experimental, default-off novelty targets (EVM, BASIC,
-/// Pascal, COBOL, Fortran). They are outside `full-targets`, so the
-/// full-targets test build lists their rows as `available=no` unless requested.
+/// Features of default-off targets outside `full-targets`.
 #[cfg(all(feature = "full-targets", feature = "hir-rust"))]
-const EXPERIMENTAL_DEFAULT_OFF: [&str; 5] = [
-    "mir-evm",
-    "mir-basic",
-    "hir-pascal",
-    "hir-cobol",
-    "hir-fortran",
-];
+const EXPERIMENTAL_DEFAULT_OFF: [&str; 0] = [];
 
 #[cfg(feature = "hir-rust")]
 fn row<'a>(rows: &'a [TargetRow], name: &str) -> &'a TargetRow {

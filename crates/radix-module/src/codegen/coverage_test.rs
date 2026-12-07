@@ -122,7 +122,6 @@ fn from_target_maps_application_targets() {
 fn from_target_excludes_mir_targets() {
     assert_eq!(from_target(crate::codegen::Target::MirWasm), None);
     assert_eq!(from_target(crate::codegen::Target::MirMetal), None);
-    assert_eq!(from_target(crate::codegen::Target::MirWgsl), None);
     assert_eq!(from_target(crate::codegen::Target::MirSexp), None);
 }
 

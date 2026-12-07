@@ -28,7 +28,6 @@ fn complex_gate_admits_supported_targets_and_refuses_others() {
         Target::HirSwift,
         Target::HirC,
         Target::MirWasm,
-        Target::MirWgsl,
     ] {
         let err = reject_complex_type(&types, refused)
             .expect_err(&format!("{refused:?} should refuse cf32"));

@@ -1137,8 +1137,6 @@ pub enum KernelTargetWire {
     MirAmd,
     /// Metal device target.
     MirMetal,
-    /// WGSL device target.
-    MirWgsl,
 }
 
 /// Numeric family of a kernel carrier-width requirement.

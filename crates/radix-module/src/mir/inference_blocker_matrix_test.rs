@@ -57,7 +57,7 @@ fn target_surface_blocker_matches_sqrt_runtime_capabilities() {
     let row = row_for(InferenceBlockerKind::TargetSurface);
     assert_eq!(row.status, InferenceBlockerStatus::NoRuntimeClaim);
 
-    for target in [Target::MirMetal, Target::MirWgsl] {
+    for target in [Target::MirMetal] {
         let capabilities = target_capabilities_for_surface(TargetCommandSurface::Radix, target);
         assert!(capabilities.check);
         assert!(!capabilities.run, "{target:?} must not claim radix-run inference support");

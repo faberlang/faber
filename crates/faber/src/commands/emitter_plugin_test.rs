@@ -398,6 +398,50 @@ fn discovery_reads_path_and_lists_plugins() {
 
 #[cfg(unix)]
 #[test]
+fn legacy_wgsl_text_spelling_normalizes_to_wgsl_plugin() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let descriptor = caps_json(
+        "wgsl",
+        &schema_fixture(r#"{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#),
+        r#","kir_target":"wgsl""#,
+    );
+    install_mock_plugin(dir.path(), "wgsl", &descriptor);
+    let dirs = [dir.path().to_path_buf()];
+    let found = discover_in("wgsl-text", &dirs).expect("wgsl-text resolves to faber-emit-wgsl");
+    assert_eq!(found, dir.path().join("faber-emit-wgsl"));
+    let err = discover_in("wgsl-text", &[]).unwrap_err();
+    assert!(
+        err.contains("faber-emit-wgsl"),
+        "missing-plugin diagnostic should name faber-emit-wgsl: {err}"
+    );
+    let received = dir.path().join("received.fab");
+    let output = dir.path().join("out.wgsl");
+    let prepared = with_mock_env(dir.path(), &received, None, |stdin| {
+        let caps = capabilities(&found, "wgsl-text").expect("wgsl-text accepts target `wgsl`");
+        assert_eq!(caps.target, "wgsl");
+        emit_with(
+            "wgsl-text",
+            "input.fab",
+            stdin,
+            Some(&output),
+            &|tier, request| {
+                assert_eq!(tier, Tier::Kir);
+                assert_eq!(request.kir_profile, Some("wgsl"));
+                Ok("+++ sexp kir\n(program)\n".to_owned())
+            },
+        )
+        .expect("emit_with routes legacy wgsl-text to faber-emit-wgsl");
+        std::fs::read_to_string(&received).expect("plugin received document")
+    });
+    assert!(prepared.contains("+++ sexp kir"));
+    assert_eq!(
+        std::fs::read_to_string(&output).expect("plugin output"),
+        "emit ok\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn discovery_skips_non_executables_and_respects_directory_precedence() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
@@ -875,6 +919,38 @@ fn odin_external_plugin_receives_sexp_hir_and_returns_output() {
         Some(refusal),
     )
     .expect_err("odin refusal must fail emit");
+    assert!(error.contains("plugin refusal"), "{error}");
+}
+
+#[test]
+fn basic_is_routed_to_external_emitter_plugin() {
+    assert!(!is_builtin_target("basic"));
+}
+
+#[cfg(unix)]
+#[test]
+fn basic_external_plugin_receives_hybrid_hir_mir_and_returns_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let descriptor = schema_fixture(
+        r#"{"protocol_version":1,"target":"basic","description":"Pure-Faber Commodore 64 BASIC V2 emitter plugin","output_extension":"bas","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["hir","mir"],"schema_versions":{"hir":HIR_SCHEMA_FIXTURE,"mir":MIR_SCHEMA_FIXTURE},"mir_options":{"range_guard_i64_edges":false}}"#,
+    );
+    let received = run_mock_emit(dir.path(), "basic", &descriptor, &canned_prepare, None)
+        .expect("basic external emit should succeed");
+    assert!(received.contains("+++ sexp hir"), "{received}");
+    assert!(received.contains("(hir body)"), "{received}");
+    assert!(received.contains("+++ sexp mir"), "{received}");
+    assert!(received.contains("(mir body)"), "{received}");
+
+    let refusal_dir = tempfile::tempdir().unwrap();
+    let refusal = r#"{"kind":"refusal","category":"unsupported","issue":"mir_basic_unsupported","target":"basic","shape":"recursion (CYCLE -> CYCLE)","message":"unsupported on target basic: recursion (CYCLE -> CYCLE)"}"#;
+    let error = run_mock_emit(
+        refusal_dir.path(),
+        "basic",
+        &descriptor,
+        &canned_prepare,
+        Some(refusal),
+    )
+    .expect_err("basic refusal must fail emit");
     assert!(error.contains("plugin refusal"), "{error}");
 }
 

@@ -190,6 +190,7 @@ fn report_locale_diagnostic(diagnostic: &radix::module::diagnostics::Diagnostic)
 /// diagnostics rather than use a partially loaded map as a successful configuration. Empty roots
 /// yield empty results. The same overwrite rule applies independently to function, type, and
 /// annotation bindings; duplicate keys are not diagnosed here.
+#[cfg(test)]
 pub(super) fn merge_library_target_bindings(
     roots: &std::collections::BTreeSet<std::path::PathBuf>,
     target_spelling: &str,
@@ -217,30 +218,12 @@ pub(super) fn merge_library_target_bindings(
 /// The scan includes `interface_path` itself; callers normally supply a file, so its containing
 /// directory is the first useful candidate. Returns `None` if no candidate contains `faber.toml`.
 /// This checks presence only, without manifest validation or path canonicalization.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn library_root_of_interface(interface_path: &Path) -> Option<std::path::PathBuf> {
     interface_path
         .ancestors()
         .find(|ancestor| ancestor.join("faber.toml").is_file())
         .map(Path::to_path_buf)
-}
-
-/// Every library package root reachable through an analyzed program's
-/// expanded library imports, deduped by directory. Imports whose interface
-/// path has no manifest ancestor are skipped. Walks all analyzed nodes, not just the entry, and
-/// returns lexical path identities without canonicalizing filesystem aliases.
-pub(super) fn library_package_roots(
-    package: &radix::program::analyze::AnalyzedProgram,
-) -> std::collections::BTreeSet<std::path::PathBuf> {
-    let mut roots = std::collections::BTreeSet::new();
-    for node in package.nodes.values() {
-        for import in &node.expanded_library_imports {
-            if let Some(root) = library_root_of_interface(&import.module.interface_path) {
-                roots.insert(root);
-            }
-        }
-    }
-    roots
 }
 
 /// Install the library `[target.<spelling>]` bindings on the retry's Config.
@@ -256,56 +239,10 @@ pub(super) fn library_package_roots(
 /// targets this performs no binding reads and returns the configuration unchanged.
 pub(super) fn config_with_library_bindings(
     config: radix::module::driver::Config,
-    target: Target,
-    package: &radix::program::analyze::AnalyzedProgram,
+    _target: Target,
+    _package: &radix::program::analyze::AnalyzedProgram,
 ) -> Result<radix::module::driver::Config, Vec<radix::module::diagnostics::Diagnostic>> {
-    if target != Target::MirWgsl {
-        return Ok(config);
-    }
-    let roots = library_package_roots(package);
-    let (bindings, diagnostics) = merge_library_target_bindings(&roots, &target.to_string());
-    if diagnostics.is_empty() {
-        Ok(config.with_target_bindings(bindings))
-    } else {
-        Err(diagnostics)
-    }
-}
-
-/// Single-file `wgsl-text` emit: each imported library's `[target.wgsl-text]`
-/// bindings (read by Faber, opaque to the compiler) are merged and installed.
-/// Binding-load diagnostics are collected outside the service callback because it returns only
-/// maps. Any such diagnostic clears the compiled output, preventing partial bindings from escaping.
-fn compile_wgsl_with_library_bindings(
-    command: &EmitCommand,
-    input: &[String],
-    code_pack: Option<&radix::module::locale::LocalePack>,
-    locale_base: &radix::module::driver::Config,
-) -> radix::CompileResult {
-    let target_spelling = command.target.to_string();
-    // The service callback can return bindings but not load failures. Keep failures out-of-band
-    // until it returns, then discard any artifact produced using an incomplete binding map.
-    let load_errors = std::cell::RefCell::new(Vec::new());
-    let resolve = |roots: &std::collections::BTreeSet<std::path::PathBuf>| {
-        let (merged, diagnostics) = merge_library_target_bindings(roots, &target_spelling);
-        load_errors.borrow_mut().extend(diagnostics);
-        merged
-    };
-    let mut result = radix::services::compile_cli_input_with_library_bindings(
-        input,
-        command.package,
-        command.target,
-        code_pack,
-        command.output_mode,
-        command.module_name.as_deref(),
-        &resolve,
-        Some(locale_base),
-    );
-    let errors = load_errors.into_inner();
-    if !errors.is_empty() {
-        result.output = None;
-        result.diagnostics.extend(errors);
-    }
-    result
+    Ok(config)
 }
 
 /// Compile the normal single-file emitter, including the import-analysis retry used by `emit`.
@@ -367,9 +304,7 @@ pub(super) fn compile_regular_single_file_emit(
     let host_worker_count = threads
         .and_then(std::num::NonZeroU32::new)
         .map(radix::module::driver::HostWorkerCount::Fixed);
-    let mut result = if command.target == radix::module::codegen::Target::MirWgsl {
-        compile_wgsl_with_library_bindings(command, effective_input, code_pack, locale_base)
-    } else if let Some(host_worker_count) = host_worker_count {
+    let mut result = if let Some(host_worker_count) = host_worker_count {
         radix::services::compile_cli_input_with_host_workers(
             effective_input,
             command.package,
@@ -452,10 +387,6 @@ pub fn cmd_emit_with_locale(
     kernel: faber_cli::package::KernelPolicy,
     no_package: bool,
 ) {
-    if command.target == radix::Target::MirEvm && (format || linter) {
-        eprintln!("error: evm emits binary bytecode; format and linter options are unsupported");
-        faber_cli::exit_status::exit_usage();
-    }
     if command.package {
         eprintln!("error: package emit must use the package compiler route");
         faber_cli::exit_status::exit_usage();
@@ -674,16 +605,6 @@ pub fn cmd_emit_with_locale(
         return;
     }
 
-    #[cfg(feature = "mir-evm")]
-    if let radix::Output::Evm(out) = output {
-        use std::io::Write;
-        if let Err(error) = std::io::stdout().lock().write_all(&out.init) {
-            eprintln!("error: failed to write EVM deployment bytecode: {error}");
-            faber_cli::exit_status::exit_cant_create();
-        }
-        return;
-    }
-
     let code = faber_cli::postprocess::postprocess_code(
         radix::services::output_code(output),
         command.target,
@@ -784,7 +705,7 @@ fn retry_input_path(input: &[String]) -> Option<&Path> {
 /// entry identity/node also returns no output with the package diagnostics. On emission success or
 /// failure, package diagnostics are appended to those from `compile_analyzed`. The initial
 /// single-file result is not retained by this operation.
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-rust"))]
 pub(super) fn emit_through_package_analysis(
     retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,

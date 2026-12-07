@@ -1090,7 +1090,7 @@ fn carried_dispatch_runs_the_shared_lockstep_length_proof() {
 
     // Targets without a carried-range guard still require a static proof.
     let mut types = TypeTable::new();
-    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirFortran);
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirC);
     let number = checker.number_type();
     checker.push_scope();
     checker.insert_binding_with_scalar(BINDER, number, false, false);

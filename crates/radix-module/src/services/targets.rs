@@ -20,26 +20,19 @@
 /// interpreter and retired FMIR CLI targets are not source-emission rows. The service test
 /// `discoverable_targets_equal_universe_minus_hidden` pins those exclusions against the
 /// target universe so a new variant cannot silently disappear from discovery.
-const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 20] = [
+const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 13] = [
     crate::codegen::Target::HirRust,
     crate::codegen::Target::HirFaber,
     crate::codegen::Target::HirFhir,
     crate::codegen::Target::HirGo,
     crate::codegen::Target::HirSwift,
     crate::codegen::Target::HirPython,
-    crate::codegen::Target::HirHaskell,
-    crate::codegen::Target::HirPascal,
-    crate::codegen::Target::HirCobol,
-    crate::codegen::Target::HirFortran,
     crate::codegen::Target::HirC,
     crate::codegen::Target::MirWasm,
     crate::codegen::Target::MirClif,
     crate::codegen::Target::MirMetal,
-    crate::codegen::Target::MirWgsl,
     crate::codegen::Target::AirStableHlo,
     crate::codegen::Target::MirSexp,
-    crate::codegen::Target::MirBasic,
-    crate::codegen::Target::MirEvm,
     crate::codegen::Target::HirTypeScript,
 ];
 
@@ -102,20 +95,13 @@ pub fn target_extension(target: crate::codegen::Target) -> &'static str {
         crate::codegen::Target::HirGo => "go",
         crate::codegen::Target::HirSwift => "swift",
         crate::codegen::Target::HirPython => "py",
-        crate::codegen::Target::HirHaskell => "hs",
-        crate::codegen::Target::HirPascal => "pas",
-        crate::codegen::Target::HirCobol => "cob",
-        crate::codegen::Target::HirFortran => "f90",
         crate::codegen::Target::HirC => "c",
         crate::codegen::Target::MirWasm => "wat",
         crate::codegen::Target::MirAmd => "ll",
         crate::codegen::Target::MirClif => "o",
         crate::codegen::Target::MirMetal => "metal",
-        crate::codegen::Target::MirWgsl => "wgsl",
         crate::codegen::Target::AirStableHlo => "mlir",
         crate::codegen::Target::MirSexp => "rkt",
-        crate::codegen::Target::MirBasic => "bas",
-        crate::codegen::Target::MirEvm => "evm",
         crate::codegen::Target::MirScena => "scena",
         crate::codegen::Target::HirFhir => "fhir",
     }
@@ -218,34 +204,12 @@ fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
         crate::codegen::Target::HirGo
         | crate::codegen::Target::HirSwift
         | crate::codegen::Target::HirPython
-        | crate::codegen::Target::HirHaskell
         | crate::codegen::Target::HirTypeScript => TargetCapabilities {
             check: true,
             build: true,
             run: false,
             package: false,
             note: "file emission supported; package compilation not yet supported",
-        },
-        crate::codegen::Target::HirPascal => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "novelty HIR-backed Free Pascal program (scalar subset: int, float, bool, control flow, calls, print; fail-closed); default-off `hir-pascal` feature",
-        },
-        crate::codegen::Target::HirCobol => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "novelty GnuCOBOL 3.2 free-format emit (integer scalars, structured control flow, functions, print; fail-closed); default-off `hir-cobol` feature",
-        },
-        crate::codegen::Target::HirFortran => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "novelty HIR-backed Fortran 2008 program (scalar subset plus rank-1 fixed-shape tensors; fail-closed); default-off `hir-fortran` feature",
         },
         crate::codegen::Target::HirC => TargetCapabilities {
             check: true,
@@ -289,33 +253,12 @@ fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             package: false,
             note: "AIR-backed StableHLO MLIR (fail-closed subset); not an executable or package runtime",
         },
-        crate::codegen::Target::MirWgsl => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "supported MIR-backed WGSL compute shader source (fail-closed device-safe subset); external naga validate; not GPU launch or package runtime",
-        },
         crate::codegen::Target::MirSexp => TargetCapabilities {
             check: true,
             build: true,
             run: false,
             package: false,
             note: "supported MIR-backed Racket validation target (fail-closed subset); run via external racket; not a package runtime",
-        },
-        crate::codegen::Target::MirEvm => TargetCapabilities {
-            check: true,
-            build: false,
-            run: false,
-            package: false,
-            note: "experimental Shanghai contracts with static scalar ABI; emit only; no storage or external calls; default-off mir-evm",
-        },
-        crate::codegen::Target::MirBasic => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "novelty MIR-backed classic line-numbered BASIC listing (Commodore 64 BASIC V2 compatible scalar subset; fail-closed); default-off `mir-basic` feature",
         },
         crate::codegen::Target::MirScena => TargetCapabilities {
             check: true,

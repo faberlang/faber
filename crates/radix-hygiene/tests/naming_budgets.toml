@@ -1,10 +1,10 @@
-mixed_pair_identifiers = 125
+mixed_pair_identifiers = 123
 # The export omits private backend and generator trees, so these identifiers are
 # intentionally absent there while the private-workspace ceiling remains intact.
 mixed_pair_identifiers_public_floor = 84
 # The LLVM runtime carries the byte-identical Magnus twin, including its pre-existing `signum`
 # declaration; that adds one rowless-Latin identifier to the repository-wide Rust scan.
-rowless_latin_identifiers = 208
+rowless_latin_identifiers = 206
 rowless_latin_identifiers_public_floor = 142
 # Reviewed short-stem `ad` debt: locale/en/pack.toml lines 2172, 2173,
 # 3883, 3891, 6892, 6940. Line 6892 is the English acronym AD, a counted
@@ -24,7 +24,7 @@ en_explain_strings = 0
 # counted zone_latin_boundary_literals files.
 # Lowered by 3 when directional-view method dispatch keyed catalog-backed
 # methods on `IntrinsicId` instead of raw Latin spellings.
-zone_latin_string_literals = 1245
+zone_latin_string_literals = 1200
 # Public export budget remains 719; the changed emitter crates are private.
 zone_latin_string_literals_public = 719
 # Seam 2: Latin words embedded inside otherwise-English string literals in
@@ -44,8 +44,8 @@ zone_latin_string_literals_public = 719
 # Lowered by 2 with the dead native lane chunk builder: the genus field
 # refusals it carried left with it.
 # Two explicit legacy serde tags, `Solum` and `Sermo`, preserve wire compatibility.
-# Lowered by 7 when private `crates/radix-hir-odin` moved out to `faber-emit-odin`.
-zone_latin_literal_fragments = 3188
+# Lowered when private Wave-1 emitter crates moved out to `faber-emit`.
+zone_latin_literal_fragments = 3089
 # Exact count on the exported tree, measured with the same test.
 zone_latin_literal_fragments_public = 1843
 # Seam 2: production `pub enum` definitions across English Zone crates

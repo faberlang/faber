@@ -117,7 +117,7 @@ main {}
             zero.failures
         );
     }
-    let overflow = target_row(&fixture, "overflow", Target::MirWgsl);
+    let overflow = target_row(&fixture, "overflow", Target::MirAmd);
     assert!(
         overflow.failures.iter().any(|f| matches!(
             f,

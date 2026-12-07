@@ -714,7 +714,7 @@ fn carried_lockstep_length_checks() {
                 diagnostics.iter().all(|error| !error.is_error()),
                 "{diagnostics:?}"
             );
-            let mut config = crate::PassConfig::for_target(radix_target::Target::HirFortran);
+            let mut config = crate::PassConfig::for_target(radix_target::Target::HirC);
             config.locale_pack = Some(
                 crate::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
                     .unwrap(),

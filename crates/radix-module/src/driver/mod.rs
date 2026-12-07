@@ -65,8 +65,6 @@ mod target_policy;
 mod air_backward;
 #[cfg(feature = "air-stablehlo")]
 mod stablehlo_output;
-#[cfg(feature = "mir-wgsl")]
-mod wgsl_output;
 #[cfg(feature = "device")]
 use air_backward::AirBackwardPrimal;
 #[cfg(all(test, feature = "device"))]
@@ -75,8 +73,6 @@ use air_backward::rewrite_air_backward_calls;
 pub use air_backward::{
     AirBackwardBundle, apply_air_backward_bundle, prepare_air_backward_bundle, prepare_air_backward_bundle_with_imports,
 };
-#[cfg(feature = "mir-wgsl")]
-use wgsl_output::generate_wgsl_text_output;
 
 /// Analyzed-application views and package import identities owned by `crate::semantic`.
 pub use crate::semantic::{AnalyzedModuleApplicationView, PackageImportIdentities};
@@ -905,11 +901,8 @@ impl From<codegen::CodegenError> for SpannedCodegenError {
 #[cfg(any(
     not(feature = "mir-metal"),
     not(feature = "mir-sexp"),
-    not(feature = "mir-basic"),
     not(feature = "mir-wasm"),
-    not(feature = "mir-wgsl"),
     not(feature = "air-stablehlo"),
-    not(feature = "mir-evm"),
     not(feature = "mir-clif")
 ))]
 /// Name a missing target feature instead of selecting a fallback emitter.
@@ -1063,7 +1056,7 @@ fn generate_output(
     module_name: Option<&str>,
     no_fuse: bool,
     device_mode: DeviceMode,
-    target_bindings: &TargetBindings,
+    _target_bindings: &TargetBindings,
     host_worker_count: Option<HostWorkerCount>,
     #[cfg(feature = "mir-clif")] clif_engine: &crate::ClifEngine,
 ) -> Result<crate::Output, SpannedCodegenError> {
@@ -1096,10 +1089,6 @@ fn generate_output(
         Target::AirStableHlo => stablehlo_output::generate(analysis, module_name),
         #[cfg(not(feature = "air-stablehlo"))]
         Target::AirStableHlo => Err(unavailable_target_spanned(Target::AirStableHlo)),
-        #[cfg(feature = "mir-evm")]
-        Target::MirEvm => generate_evm_output(analysis, no_fuse, device_mode),
-        #[cfg(not(feature = "mir-evm"))]
-        Target::MirEvm => Err(unavailable_target_spanned(Target::MirEvm)),
         Target::MirStepper => Err(codegen::CodegenError {
             message: "stepper is the core interpreter target; run through the MIR stepper, not codegen emit".to_owned(),
             args: vec![
@@ -1146,14 +1135,6 @@ fn generate_output(
         .into()),
         #[cfg(not(feature = "mir-metal"))]
         Target::MirMetal => Err(unavailable_target_spanned(Target::MirMetal)),
-        #[cfg(feature = "mir-wgsl")]
-        Target::MirWgsl => {
-            reject_kernel_target_requirements(analysis, "WGSL text", Target::MirWgsl)?;
-            reject_saturating_word_target(analysis, "WGSL text")?;
-            generate_wgsl_text_output(analysis, no_fuse, device_mode, target_bindings)
-        }
-        #[cfg(not(feature = "mir-wgsl"))]
-        Target::MirWgsl => Err(unavailable_target_spanned(Target::MirWgsl)),
         #[cfg(feature = "mir-sexp")]
         Target::MirSexp => {
             // D11.6 ss5: Racket integers are exact; word results reduce or
@@ -1162,10 +1143,6 @@ fn generate_output(
         }
         #[cfg(not(feature = "mir-sexp"))]
         Target::MirSexp => Err(unavailable_target_spanned(Target::MirSexp)),
-        #[cfg(feature = "mir-basic")]
-        Target::MirBasic => generate_basic_output(analysis, no_fuse, device_mode),
-        #[cfg(not(feature = "mir-basic"))]
-        Target::MirBasic => Err(unavailable_target_spanned(Target::MirBasic)),
         Target::MirScena => Err(codegen::CodegenError {
             message: "scena package artifacts must be built through `faber build --target scena`".to_owned(),
             args: vec![
@@ -1188,10 +1165,6 @@ fn generate_output(
         Target::HirRust
         | Target::HirFaber
         | Target::HirSwift
-        | Target::HirHaskell
-        | Target::HirPascal
-        | Target::HirCobol
-        | Target::HirFortran
         | Target::HirC
         | Target::HirTypeScript
         | Target::HirGo
@@ -1207,111 +1180,6 @@ fn generate_output(
     }
 }
 
-/// Require an admitted semantic requirement row for every top-level or method kernel.
-///
-/// Missing rows fail closed. Conditional extent requirements remain admitted
-/// here because only the launch boundary can evaluate runtime extents. A width
-/// refusal is rendered by name (`` `f64` value at bytes 32..41 ``) rather than
-/// as a bare debug dump, and the first width refusal's span becomes the error's
-/// span so downstream reporting can locate it; the refusal stays per target and
-/// never narrows the width.
-fn reject_kernel_target_requirements(
-    analysis: &AnalyzedModule,
-    target_name: &str,
-    target: Target,
-) -> Result<(), SpannedCodegenError> {
-    // Kernel numerics are admitted only when the same typed-HIR snapshot
-    // carries a positive per-target requirement row. Unsupported widths and
-    // unproved stores stay closed here; conditional extent rows remain
-    // admitted for the launch boundary to evaluate.
-    for item in &analysis.hir.items {
-        let mut kernels = Vec::new();
-        match &item.kind {
-            HirItemKind::Function(function) if function.is_kernel => {
-                kernels.push((item.def_id, function.name));
-            }
-            HirItemKind::Struct(strukt) => {
-                kernels.extend(
-                    strukt
-                        .methods
-                        .iter()
-                        .filter(|method| method.func.is_kernel)
-                        .map(|method| (method.def_id, method.func.name)),
-                );
-            }
-            _ => {}
-        }
-        for (def_id, name) in kernels {
-            let Some(requirement) = analysis.kernel_requirements.target(def_id, target) else {
-                return Err(codegen::CodegenError {
-                    message: format!(
-                        "kernel `{}` has no inferred device requirements for {target_name}",
-                        analysis.interner.resolve(name)
-                    ),
-                    args: vec![
-                        DiagnosticArg::new("issue", "kernel_requirements_missing"),
-                        DiagnosticArg::new("target", target_name),
-                    ],
-                }
-                .into());
-            };
-            if !requirement.admitted {
-                use semantic::passes::kernel_requirements::KernelRequirementFailure;
-                let mut width_refusals = Vec::new();
-                let mut first_span = None;
-                for failure in &requirement.failures {
-                    if let KernelRequirementFailure::UnsupportedFloatWidth { span, width }
-                    | KernelRequirementFailure::UnsupportedIntegerWidth { span, width } = failure
-                    {
-                        width_refusals.push(format!(
-                            "`{}` value at bytes {}..{}",
-                            width.faber_marker(),
-                            span.start,
-                            span.end
-                        ));
-                        first_span.get_or_insert(*span);
-                    }
-                }
-                let detail = if width_refusals.is_empty() {
-                    format!("{:?}", requirement.failures)
-                } else {
-                    format!("{} (no native lane for that width on this target)", width_refusals.join(", "))
-                };
-                let message = format!(
-                    "kernel `{}` is not admitted for {target_name}: {detail}",
-                    analysis.interner.resolve(name),
-                );
-                return Err(SpannedCodegenError {
-                    message,
-                    args: vec![
-                        DiagnosticArg::new("issue", "kernel_target_requirements_not_met"),
-                        DiagnosticArg::new("target", target_name),
-                        DiagnosticArg::new("kernel", analysis.interner.resolve(name)),
-                        DiagnosticArg::new("detail", detail),
-                    ],
-                    span: first_span,
-                });
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Refuse saturating-word types on routes without a clamping implementation.
-///
-/// Scans the analyzed arena, not just reachable HIR; the first width supplies
-/// the error message. Absence of such types leaves the route admitted.
-fn reject_saturating_word_target(analysis: &AnalyzedModule, target_name: &str) -> Result<(), codegen::CodegenError> {
-    if let Some(width) = analysis.types.first_saturating_word_width() {
-        let marker = width.faber_marker();
-        return Err(codegen::not_yet(
-            format!("saturatus<{marker}> is not supported by the {target_name} target"),
-            "saturating_word_target_unsupported",
-        ));
-    }
-    Ok(())
-}
-
 /// Prepare symbols, lower validated MIR, and return text without assembling a binary.
 #[cfg(feature = "mir-wasm")]
 fn generate_wasm_text_output(
@@ -1323,83 +1191,6 @@ fn generate_wasm_text_output(
     let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
     let code = crate::mir::emit_wasm_text_probe(&mir.validated, &mir.interner).map_err(wasm_text_codegen_error)?;
     Ok(crate::Output::WasmText(crate::WasmTextOutput { code }))
-}
-
-/// Translate one package-lowering registration row into its
-/// target-admission fact. The launch decision comes from the registration's
-/// carried v2 contract alone (role, visibility, body channel) — never from
-/// symbol spelling, emitted text, or a fallback carrier.
-#[cfg(feature = "mir-core")]
-fn imported_target_entry_fact(
-    registration: &crate::mir::ImportedDeviceRegistration,
-) -> radix_mir::device::MirImportedEntryFact {
-    use crate::file_interface::{InterfaceDeviceRole, InterfaceDeviceVisibility};
-    let contract = &registration.route.contract;
-    let role = radix_mir::MirDeviceRole::Kernel;
-    radix_mir::device::MirImportedEntryFact {
-        source: registration.key.source,
-        function: registration.function,
-        role,
-        launchable: contract.role == InterfaceDeviceRole::Kernel
-            && contract.visibility == InterfaceDeviceVisibility::Public
-            && contract.is_composable(),
-    }
-}
-
-/// Merge the concrete imported registrations
-/// carried by the lowered unit into the local entry-role map. Only public,
-/// composable Kernel registrations admit their template sources as launch
-/// entries; private helpers and Fragment roles stay composition-only; an
-/// unresolvable registration fails closed before any emitter runs. With no
-/// registrations (the single-unit route) the local map passes through
-/// unchanged.
-#[cfg(feature = "mir-core")]
-fn merged_target_entry_roles(
-    local: handroll::FxHashMap<crate::hir::DefId, crate::mir::MirDeviceRole>,
-    lowered: &crate::mir::LoweredMirUnit<'_>,
-) -> Result<handroll::FxHashMap<crate::hir::DefId, crate::mir::MirDeviceRole>, radix_mir::device::MirImportedEntryError>
-{
-    if lowered.imported_device_registrations.is_empty() {
-        return Ok(local);
-    }
-    let facts = lowered
-        .imported_device_registrations
-        .iter()
-        .map(imported_target_entry_fact)
-        .collect::<Vec<_>>();
-    radix_mir::device::merge_imported_entry_roles(local, &facts, lowered.validated.program())
-}
-
-/// Spanned carrier for an imported-entry merge failure (the `issue` diagnostic arg
-/// keeps the machine-readable identity, e.g. `imported_device_instance_unresolved`).
-#[cfg(feature = "mir-core")]
-fn imported_entry_error_spanned(error: &radix_mir::device::MirImportedEntryError) -> SpannedCodegenError {
-    SpannedCodegenError { message: error.message(), args: vec![DiagnosticArg::new("issue", error.issue())], span: None }
-}
-
-/// Resolve contract metadata before lowering, then return deployment and runtime bytes.
-///
-/// Uses contract-aware emission only when metadata is present; any lowering or
-/// subset refusal returns no artifact, and no chain execution occurs here.
-#[cfg(feature = "mir-evm")]
-fn generate_evm_output(
-    analysis: &mut AnalyzedModule,
-    no_fuse: bool,
-    device_mode: DeviceMode,
-) -> Result<crate::Output, SpannedCodegenError> {
-    let metadata = evm_contract::resolve_metadata(analysis)?;
-    prepare_mir_lowering_interner(analysis);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
-    let contract = evm_contract::lower_metadata(metadata, &mir.validated)?;
-    let artifact = match contract {
-        Some(contract) => radix_mir_evm::emit_evm_contract(&mir.validated, &mir.interner, &contract),
-        None => radix_mir_evm::emit_evm(&mir.validated, &mir.interner),
-    }
-    .map_err(evm_contract::backend_error)?;
-    Ok(crate::Output::Evm(crate::EvmOutput {
-        init: artifact.init,
-        runtime: artifact.runtime,
-    }))
 }
 
 #[cfg(feature = "mir-clif")]
@@ -1583,38 +1374,6 @@ fn generate_sexp_cli_output(
         }
     })?;
     Ok(crate::Output::Sexp(crate::SexpOutput { code }))
-}
-
-/// Lower for BASIC's scalar carrier and return text, omitting unrepresentable i64 edge guards.
-#[cfg(feature = "mir-basic")]
-fn generate_basic_output(
-    analysis: &mut AnalyzedModule,
-    no_fuse: bool,
-    device_mode: DeviceMode,
-) -> Result<crate::Output, SpannedCodegenError> {
-    prepare_mir_lowering_interner(analysis);
-    // BASIC's scalar is a Commodore float with a 32-bit mantissa: it cannot
-    // hold the `i64` edge constants of the default `numerus` walk's
-    // increment guard (the emitter refuses them by name), and its float add
-    // never traps, so the walk lowers without that guard. Sized-width
-    // edges (`i32`, …) still guard: they fit their own carrier.
-    let mir = lower_mir_with_options_for_target(
-        analysis,
-        no_fuse,
-        crate::mir::MirLoweringOptions {
-            range_guard_i64_edges: crate::mir::RangeGuardI64Edges::Omit,
-            infer_kernel_helpers: device_mode.infers_local_kernel_helpers(),
-            ..crate::mir::MirLoweringOptions::default()
-        },
-    )?;
-    let code = crate::mir::emit_basic_text(&mir.validated, &mir.interner).map_err(|error| codegen::CodegenError {
-        message: error.message,
-        args: vec![
-            DiagnosticArg::new("category", error.category),
-            DiagnosticArg::new("shape", error.shape),
-        ],
-    })?;
-    Ok(crate::Output::Basic(crate::BasicOutput { code }))
 }
 
 /// Keep the cloned interner used by target emitters in lockstep with MIR-only
@@ -3841,18 +3600,11 @@ fn collect_target_policy_diagnostics(target: Target, program: &Program, name: &s
         | Target::MirMetal
         | Target::MirScena
         | Target::MirSexp
-        | Target::MirEvm
-        | Target::MirBasic
         | Target::HirSwift
         | Target::HirPython
-        | Target::HirHaskell
-        | Target::HirPascal
-        | Target::HirCobol
-        | Target::HirFortran
         | Target::HirC
         | Target::HirTypeScript
         | Target::MirWasm
-        | Target::MirWgsl
         | Target::AirStableHlo => {}
     }
 }
@@ -4653,11 +4405,6 @@ mod metal_coordinate_gate_tests;
 #[cfg(test)]
 #[path = "compile_analyzed_test.rs"]
 mod compile_analyzed_tests;
-
-#[cfg(test)]
-#[cfg(feature = "mir-wgsl")]
-#[path = "wgsl_stage_annotation_test.rs"]
-mod wgsl_stage_annotation_tests;
 
 #[cfg(test)]
 #[path = "codegen_analysis_test.rs"]

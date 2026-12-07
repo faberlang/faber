@@ -8,11 +8,6 @@ license = "MIT OR Apache-2.0"
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }
 
-# Keep mir-evm known locally; adding it to the frozen export-wide list would
-# rewrite the root manifest in every previously exported commit.
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mir-evm"))'] }
-
 [dependencies]
 radix-kir = { path = "../radix-kir", optional = true }
 radix-module = { path = "../radix-module", default-features = false }

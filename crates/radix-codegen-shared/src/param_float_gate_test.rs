@@ -31,7 +31,6 @@ fn param_float_gate_admits_format_aware_targets_and_refuses_source_emitters() {
         Target::HirSwift,
         Target::HirC,
         Target::MirWasm,
-        Target::MirWgsl,
     ] {
         let err = reject_param_float_type(&types, refused)
             .expect_err(&format!("{refused:?} should refuse float[4, 3]"));

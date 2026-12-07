@@ -247,7 +247,7 @@ fn a_data_dependent_while_is_target_specific() {
     let cpu = analyze_for_target(&source, Target::MirStepper);
     assert!(cpu.is_ok(), "CPU-device diagnostics: {:?}", cpu.diagnostics);
 
-    let gpu = analyze_for_target(&source, Target::MirWgsl);
+    let gpu = analyze_for_target(&source, Target::MirMetal);
     assert!(
         diagnostic_ids(&gpu).contains(&DiagnosticId::KernelLoopControlNotBuilt),
         "expected target-specific loop-control refusal, got: {:?}",

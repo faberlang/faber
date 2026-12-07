@@ -3,7 +3,7 @@
 //! kernel emits on every MIR text target without the markers leaking into the
 //! text or refusing the program.
 
-use super::test_support::{compile_target_result, compile_target_text_or_panic, compile_wgsl_text};
+use super::test_support::{compile_target_result, compile_target_text_or_panic};
 use crate::codegen::Target;
 
 /// A scalar `⇥ string` kernel and a `do all` caller: the unit declares a `⇥`
@@ -89,12 +89,9 @@ fn wasm_erases_the_markers_and_keeps_the_handler() {
 /// marker intrinsic.
 #[test]
 fn device_text_targets_never_refuse_on_a_marker() {
-    for target in [Target::MirWgsl] {
+    for target in [Target::MirMetal] {
         let result = compile_target_result(target, "markers.fab", &en(TENSOR));
         let facts = super::test_support::diagnostic_facts_message(&result.diagnostics);
         assert_no_markers(&facts);
-    }
-    if let Err(message) = compile_wgsl_text(&en(TENSOR)) {
-        assert_no_markers(&message);
     }
 }

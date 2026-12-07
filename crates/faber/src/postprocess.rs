@@ -64,14 +64,13 @@ pub fn postprocess_code(mut code: String, target: Target, format: bool, linter: 
 /// Write an emitted artifact, applying Faber-owned post-processing for text
 /// outputs when requested.
 ///
-/// With the `mir-evm` feature, EVM deployment bytecode is written verbatim:
-/// no formatter or linter applies to machine bytes. Terminates the process
-/// (`exit_cant_create`) when the artifact's directories cannot be created or
-/// the file cannot be written. Broken-pipe writes are ignored. Existing files are overwritten
-/// without an atomic replacement or rollback guarantee.
+/// Terminates the process (`exit_cant_create`) when the artifact's directories
+/// cannot be created or the file cannot be written. Broken-pipe writes are
+/// ignored. Existing files are overwritten without an atomic replacement or
+/// rollback guarantee.
 ///
-/// `target` selects tools and must agree with `output`; no agreement check is made. Apart from
-/// the EVM byte path, conversion uses `radix::services::output_code`. In particular, Cranelift
+/// `target` selects tools and must agree with `output`; no agreement check is made.
+/// Conversion uses `radix::services::output_code`. In particular, Cranelift
 /// object/JIT outputs convert to empty text, so callers must handle those payloads elsewhere.
 /// Parent directories are created before postprocessing, even if a later tool attempt fails;
 /// with both rewrite flags false no external formatter/linter is invoked.
@@ -83,11 +82,6 @@ pub fn write_output_artifact(
     linter: bool,
 ) {
     ensure_artifact_parent(path);
-    #[cfg(feature = "mir-evm")]
-    if let Output::Evm(out) = output {
-        write_artifact_contents(path, out.init);
-        return;
-    }
 
     let code = postprocess_code(radix::services::output_code(output), target, format, linter);
     write_artifact_contents(path, code);
@@ -501,21 +495,14 @@ pub fn format_generated_code(target: Target, code: &str) -> Result<String, Strin
         Target::HirFaber
         | Target::HirSwift
         | Target::HirPython
-        | Target::HirHaskell
-        | Target::HirPascal
-        | Target::HirCobol
-        | Target::HirFortran
         | Target::HirC
         | Target::HirFhir
         | Target::MirStepper
         | Target::MirWasm
         | Target::MirClif
         | Target::MirMetal
-        | Target::MirWgsl
         | Target::AirStableHlo
         | Target::MirSexp
-        | Target::MirEvm
-        | Target::MirBasic
         | Target::MirScena
         | Target::MirAmd => Ok(code.to_string()),
         Target::HirTypeScript => format_typescript_code(code),
@@ -543,21 +530,14 @@ pub fn lint_generated_code(target: Target, code: &str) -> Result<String, String>
         | Target::HirGo
         | Target::HirSwift
         | Target::HirPython
-        | Target::HirHaskell
-        | Target::HirPascal
-        | Target::HirCobol
-        | Target::HirFortran
         | Target::HirC
         | Target::HirFhir
         | Target::MirStepper
         | Target::MirWasm
         | Target::MirClif
         | Target::MirMetal
-        | Target::MirWgsl
         | Target::AirStableHlo
         | Target::MirSexp
-        | Target::MirEvm
-        | Target::MirBasic
         | Target::MirScena
         | Target::MirAmd => Ok(code.to_string()),
         Target::HirTypeScript => lint_typescript_code(code),

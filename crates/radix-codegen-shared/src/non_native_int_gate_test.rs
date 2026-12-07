@@ -22,7 +22,6 @@ fn admits_non_native_int_on_faber_fhir_rust_and_mir_execution_and_rejects_other_
         Target::HirSwift,
         Target::HirPython,
         Target::HirC,
-        Target::HirHaskell,
         Target::MirWasm,
     ] {
         let err = reject_non_native_int_type(&types, target)
@@ -110,7 +109,6 @@ fn wide_int_gate_admits_host_all_and_rust_up_to_128_and_refuses_other_targets() 
         Target::HirSwift,
         Target::HirPython,
         Target::HirC,
-        Target::HirHaskell,
         Target::MirWasm,
     ] {
         let err = reject_non_native_int_type(&i128_types, refused)
@@ -157,7 +155,7 @@ fn native_only_refuses_inferred_wide_intermediates() {
     ] {
         let mut types = TypeTable::new();
         let _ = types.inferred_int(width);
-        for target in [Target::MirWgsl, Target::HirHaskell] {
+        for target in [Target::MirWasm, Target::MirSexp] {
             let err = reject_wide_int_type(&types, target)
                 .expect_err("wide intermediate needs a carrier");
             assert!(err.args.iter().any(|arg| arg.name == "issue"
@@ -189,10 +187,7 @@ fn authored_wide_marker_takes_precedence_over_inferred_width() {
 fn checked_carrier_text_emitters_admit_inferred_wide_and_refuse_authored_wide() {
     for target in [
         Target::HirC,
-        Target::HirCobol,
         Target::HirGo,
-        Target::HirFortran,
-        Target::HirPascal,
         Target::HirPython,
         Target::HirSwift,
         Target::HirTypeScript,
@@ -239,32 +234,7 @@ fn rust_wide_gate_prefers_authored_over_inferred_marker() {
 }
 
 #[test]
-fn inferred_over_128_refused_only_on_three_carrier_targets_after_authored() {
-    let targets = [Target::HirFortran, Target::HirCobol, Target::HirPascal];
-    for target in targets {
-        let mut types = TypeTable::new();
-        types.inferred_int(NumericWidth::SignedBits(128));
-        assert!(reject_wide_int_type(&types, target).is_ok());
-        types.inferred_int(NumericWidth::SignedBits(256));
-        let err = reject_wide_int_type(&types, target).unwrap_err();
-        assert!(
-            err.args
-                .iter()
-                .any(|a| a.name == "type" && a.value == "i256")
-        );
-        assert!(
-            err.args
-                .iter()
-                .any(|a| a.name == "target" && a.value == format!("{target:?}"))
-        );
-        types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(128));
-        let err = reject_wide_int_type(&types, target).unwrap_err();
-        assert!(
-            err.args
-                .iter()
-                .any(|a| a.name == "type" && a.value == "u128")
-        );
-    }
+fn checked_carrier_text_emitters_admit_inferred_over_128() {
     let mut types = TypeTable::new();
     types.inferred_int(NumericWidth::SignedBits(256));
     for target in [
@@ -276,67 +246,4 @@ fn inferred_over_128_refused_only_on_three_carrier_targets_after_authored() {
     ] {
         assert!(reject_wide_int_type(&types, target).is_ok(), "{target:?}");
     }
-}
-
-#[test]
-fn exact_signed_inferred_admission_keeps_packed_and_unsigned_refusals() {
-    use radix_target::IntWidthAdmission;
-    for target in [Target::HirFortran, Target::HirCobol, Target::HirPascal] {
-        assert_eq!(
-            target.int_width_admission(),
-            IntWidthAdmission::NativeAndExactInferred128
-        );
-        let mut types = TypeTable::new();
-        types.inferred_int(NumericWidth::SignedBits(128));
-        assert!(reject_non_native_int_type(&types, target).is_ok());
-        let restored = TypeTable::from_snapshot(types.snapshot()).expect("restore types");
-        assert!(reject_wide_int_type(&restored, target).is_err());
-        types.inferred_int(NumericWidth::UnsignedBits(128));
-        let error = reject_wide_int_type(&types, target).unwrap_err();
-        assert!(
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "type" && arg.value == "u128")
-        );
-        types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(42));
-        let error = reject_non_native_int_type(&types, target).unwrap_err();
-        assert!(error.args.iter().any(|arg| arg.name == "issue"
-            && arg.value == "non_native_int_width_target_unsupported_not_yet"));
-    }
-    assert_eq!(
-        Target::HirC.int_width_admission(),
-        IntWidthAdmission::NativeAndInferredWide
-    );
-}
-
-#[test]
-fn evm_checked_carrier_admits_inferred_wide_intermediates_and_refuses_authored_slots() {
-    use radix_target::IntWidthAdmission;
-    // Every host `int` operation infers an exact wide result; the EVM word
-    // carrier lowers it, so the differential ABI fixture must not refuse.
-    assert_eq!(
-        Target::MirEvm.int_width_admission(),
-        IntWidthAdmission::NativeAndInferredWide
-    );
-    let mut types = TypeTable::new();
-    types.inferred_int(NumericWidth::SignedBits(128));
-    types.inferred_int(NumericWidth::UnsignedBits(128));
-    assert!(reject_wide_int_type(&types, Target::MirEvm).is_ok());
-    // An authored wide slot still has no EVM carrier.
-    types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128));
-    let error = reject_non_native_int_type(&types, Target::MirEvm).unwrap_err();
-    assert!(
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue"
-                && arg.value == "wide_int_width_target_unsupported_not_yet")
-    );
-    assert!(
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "type" && arg.value == "i128")
-    );
 }

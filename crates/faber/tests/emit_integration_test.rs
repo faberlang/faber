@@ -127,23 +127,6 @@ entry = "main.fab"
     package
 }
 
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn emit_wgsl_text_on_single_fab_file_succeeds() {
-    let kernel = corpus_root().join("reference/kernel/vector/kernel.fab");
-    let (stdout, stderr, ok) = run_faber_emit(&[
-        "emit",
-        "-t",
-        "wgsl-text",
-        kernel.to_str().expect("kernel path"),
-    ]);
-    assert!(ok, "faber emit -t wgsl-text failed: {stderr}");
-    assert!(
-        stdout.contains("fn scala"),
-        "expected WGSL entry function in output:\n{stdout}"
-    );
-}
-
 /// A private kernel no host function launches is not a device entry, so the
 /// Metal device program builds no kernels. The text artifact refuses by name
 /// instead of printing an empty library that silently omits the kernel.
@@ -299,60 +282,6 @@ fn run_faber_in(dir: &Path, args: &[&str]) -> (String, String, bool) {
     let status = child.wait().expect("wait");
 
     (stdout, stderr, status.success())
-}
-
-/// A single-file Latin WGSL kernel declaring its reader locale in frontmatter
-/// (`@ nucleum` device entry).
-#[cfg(feature = "mir-wgsl")]
-const LA_FRONTMATTER_HADAMARD: &str = "+++\nlocale = \"la\"\n+++\n\n@ nucleum\n@ publica\nfunctio hadamard(tf32[256] sinistra, tf32[256] dextera) → tf32[256] {\n    redde sinistra ⊙ dextera\n}\n";
-
-/// The WGSL emit route passes the same frontmatter-locale test: it forwards
-/// the locale base through `compile_wgsl_with_library_bindings`, and a Latin
-/// kernel source emits its Latin entry name instead of failing the parse.
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn emit_wgsl_text_single_file_reads_frontmatter_locale() {
-    let dir = temp_dir("emit-wgsl-text-locale");
-    let kernel = dir.join("kernel.fab");
-    fs::write(&kernel, LA_FRONTMATTER_HADAMARD).expect("write Latin kernel");
-
-    let (stdout, stderr, ok) = run_faber_in(
-        &dir,
-        &[
-            "emit",
-            "-t",
-            "wgsl-text",
-            kernel.to_str().expect("kernel path"),
-        ],
-    );
-
-    assert!(
-        ok,
-        "faber emit -t wgsl-text must read the Latin frontmatter file: {stderr}"
-    );
-    assert!(
-        stdout.contains("hadamard"),
-        "the emitted WGSL must name the Latin kernel:\n{stdout}"
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn emit_reflection_prints_wgsl_sidecar_json() {
-    let kernel = corpus_root().join("reference/kernel/vector/kernel.fab");
-    let (stdout, stderr, ok) = run_faber_emit(&[
-        "emit",
-        "--reflection",
-        "-t",
-        "wgsl-text",
-        kernel.to_str().expect("kernel path"),
-    ]);
-    assert!(ok, "faber emit --reflection failed: {stderr}");
-    assert!(
-        stdout.contains(r#""target": "wgsl-text""#),
-        "expected GPU reflection JSON:\n{stdout}"
-    );
-    assert!(stdout.contains(r#""entry_name": "scala""#), "{stdout}");
 }
 
 #[cfg(feature = "hir-faber")]

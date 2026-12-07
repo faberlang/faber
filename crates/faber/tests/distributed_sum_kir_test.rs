@@ -112,7 +112,7 @@ fn declared_distributed_sum_direct_and_tail_lower_across_targets() {
         ("metal", cfg!(feature = "mir-metal")),
         ("nvptx-sm80", cfg!(feature = "kir-ptx")),
         ("amdgcn-gfx942", cfg!(feature = "kir-amdgcn")),
-        ("wgsl", cfg!(feature = "mir-wgsl")),
+        ("wgsl", false),
         ("cranelift", cfg!(feature = "mir-clif")),
     ] {
         let section = target_section(&stdout, target);
@@ -195,7 +195,7 @@ fn original_summa_cells_lower_and_print_across_targets() {
             ("metal", cfg!(feature = "mir-metal")),
             ("nvptx-sm80", cfg!(feature = "kir-ptx")),
             ("amdgcn-gfx942", cfg!(feature = "kir-amdgcn")),
-            ("wgsl", cfg!(feature = "mir-wgsl")),
+            ("wgsl", false),
             ("cranelift", cfg!(feature = "mir-clif")),
         ] {
             let section = target_section(&stdout, target);

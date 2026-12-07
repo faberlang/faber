@@ -446,7 +446,6 @@ fn kernel_target_wire(target: crate::codegen::Target) -> Option<KernelTargetWire
     match target {
         crate::codegen::Target::MirAmd => Some(KernelTargetWire::MirAmd),
         crate::codegen::Target::MirMetal => Some(KernelTargetWire::MirMetal),
-        crate::codegen::Target::MirWgsl => Some(KernelTargetWire::MirWgsl),
         _ => None,
     }
 }

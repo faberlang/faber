@@ -31,7 +31,7 @@ fn hidden_helper(tf32[256] a, tf32[256] b) → tf32[256] {
 
 fn analyzed_pair() -> (crate::driver::AnalyzedModule, radix_hir::DefId, radix_hir::DefId) {
     let analysis = analyze_source(
-        &test_session(Target::MirWgsl),
+        &test_session(Target::MirMetal),
         "entry-pair.fab",
         PUBLIC_PRIVATE_PAIR,
         AnalyzeRequest::default(),

@@ -145,11 +145,6 @@ kir = ["dep:radix-kir", "dep:radix-kir-lower"]
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }
 
-# Keep mir-evm known locally without changing the frozen export-wide list,
-# which would rewrite every previously exported root manifest.
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mir-evm"))'] }
-
 # Compiler pipeline dependencies for the route execution regression on every host.
 [target.'cfg(all())'.dev-dependencies]
 radix-hir = { path = "../radix-hir" }

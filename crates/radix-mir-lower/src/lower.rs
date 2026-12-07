@@ -890,7 +890,6 @@ fn attach_backend_refusals(
             let backend = match report.target {
                 Target::MirAmd => MirDeviceBackend::Amd,
                 Target::MirMetal => MirDeviceBackend::Metal,
-                Target::MirWgsl => MirDeviceBackend::Wgsl,
                 _ => continue,
             };
             refused = refused.with(backend);

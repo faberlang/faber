@@ -784,19 +784,12 @@ fn package_build_route_selects_each_package_backend_and_defers_every_other_targe
         (Target::MirStepper, None),
         (Target::HirRust, None),
         (Target::HirSwift, None),
-        (Target::HirHaskell, None),
-        (Target::HirPascal, None),
-        (Target::HirCobol, None),
-        (Target::HirFortran, None),
         (Target::HirFaber, None),
         (Target::MirClif, None),
         (Target::MirAmd, None),
-        (Target::MirWgsl, None),
         (Target::MirSexp, None),
-        (Target::MirBasic, None),
-        (Target::MirEvm, None),
     ];
-    assert_eq!(table.len(), 22, "every target identity has a route row");
+    assert_eq!(table.len(), 15, "every target identity has a route row");
     for (target, expected) in table {
         assert_eq!(
             package_build_route(true, target),
@@ -858,26 +851,6 @@ fn output_build_route_selects_dedicated_outputs_and_emits_every_other_target() {
             OutputBuildRoute::EmittedFile,
         ),
         (
-            Target::HirHaskell,
-            OutputBuildRoute::EmittedFile,
-            OutputBuildRoute::EmittedFile,
-        ),
-        (
-            Target::HirPascal,
-            OutputBuildRoute::EmittedFile,
-            OutputBuildRoute::EmittedFile,
-        ),
-        (
-            Target::HirCobol,
-            OutputBuildRoute::EmittedFile,
-            OutputBuildRoute::EmittedFile,
-        ),
-        (
-            Target::HirFortran,
-            OutputBuildRoute::EmittedFile,
-            OutputBuildRoute::EmittedFile,
-        ),
-        (
             Target::HirC,
             OutputBuildRoute::EmittedFile,
             OutputBuildRoute::EmittedFile,
@@ -908,27 +881,12 @@ fn output_build_route_selects_dedicated_outputs_and_emits_every_other_target() {
             OutputBuildRoute::EmittedFile,
         ),
         (
-            Target::MirWgsl,
-            OutputBuildRoute::EmittedFile,
-            OutputBuildRoute::EmittedFile,
-        ),
-        (
             Target::MirSexp,
             OutputBuildRoute::EmittedFile,
             OutputBuildRoute::EmittedFile,
         ),
-        (
-            Target::MirBasic,
-            OutputBuildRoute::EmittedFile,
-            OutputBuildRoute::EmittedFile,
-        ),
-        (
-            Target::MirEvm,
-            OutputBuildRoute::EmittedFile,
-            OutputBuildRoute::EmittedFile,
-        ),
     ];
-    assert_eq!(table.len(), 22, "every target identity has a route row");
+    assert_eq!(table.len(), 15, "every target identity has a route row");
     for (target, package, single_file) in table {
         assert_eq!(
             output_build_route(true, target),

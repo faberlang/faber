@@ -1697,9 +1697,7 @@ const ROOTS: &[(&str, &[&str], bool)] = &[
 // inside their template strings.
 const TRAP_LITERAL_ROOTS: &[(&str, &[&str], bool)] = &[
     ("crates/radix-hir-c/src", &["rs"], true),
-    ("crates/radix-hir-fortran/src", &["rs"], true),
     ("crates/radix-hir-go/src", &["rs"], true),
-    ("crates/radix-hir-haskell/src", &["rs"], true),
     ("crates/radix-hir-python/src", &["rs", "py"], true),
     ("crates/radix-hir-rust/src", &["rs"], true),
     ("crates/radix-hir-swift/src", &["rs"], true),
@@ -1726,22 +1724,6 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
         "crates/radix-hir-c/src/list.rs",
         "if ({from_cell} < 0 || {end_cell} < 0) {{ faber_trap(\"expected non-negative integer index\"); }} if (!({from_cell} <= {guard_end} && {guard_end} <= {len_cell})) {{ char faber_reason[128]; (void)snprintf(faber_reason, sizeof faber_reason, \"list range %\" PRId64 \"‥%\" PRId64 \" outside 0‥%\" PRId64, {from_cell}, {guard_end}, {len_cell}); faber_trap(faber_reason); }} ",
         "non",
-    ),
-    // crates/radix-hir-fortran/src/helpers.rs
-    (
-        "crates/radix-hir-fortran/src/helpers.rs",
-        "if (i < 0_wk) call faber_fail('expected non-negative integer index')\n        if (i >= int(size(a), wk)) call faber_fail('array index out of bounds')",
-        "non",
-    ),
-    (
-        "crates/radix-hir-fortran/src/helpers.rs",
-        "\n    ! A store into a sized integer slot: the value must lie in [lo, hi].\n    function faber_fit(x, lo, hi, name) result(r)\n        integer(wk), intent(in) :: x\n        integer(int64), intent(in) :: lo, hi\n        character(len=*), intent(in) :: name\n        integer(int64) :: r\n        character(len=48) :: shown\n        if (x < int(lo, wk) .or. x > int(hi, wk)) then\n            write(shown, '(I0)') x\n            call faber_fail(trim(shown)//' does not fit in `'//name//'`')\n        end if\n        r = int(x, int64)\n    end function faber_fit\n",
-        "in",
-    ),
-    (
-        "crates/radix-hir-fortran/src/helpers.rs",
-        "\n    ! A store into an i64 slot: the value must fit.\n    function faber_i64(x) result(r)\n        integer(wk), intent(in) :: x\n        integer(int64) :: r\n        character(len=48) :: shown\n        if (x < -9223372036854775807_wk - 1_wk .or. x > 9223372036854775807_wk) then\n            write(shown, '(I0)') x\n            call faber_fail(trim(shown)//' does not fit in `i64`')\n        end if\n        r = int(x, int64)\n    end function faber_i64\n",
-        "in",
     ),
     // crates/radix-hir-go/src/expr/access.rs
     (

@@ -489,7 +489,7 @@ entry = "main.fab"
     fs::write(dir.join("src/main.fab"), "main { }\n").expect("write entry");
 
     let unsupported = compile_package(
-        &Config::default().with_target(Target::MirWgsl),
+        &Config::default().with_target(Target::HirFaber),
         &dir,
         &test_seams(),
     );
@@ -628,52 +628,6 @@ entry = "main.fab"
     );
 }
 
-#[cfg(feature = "hir-haskell")]
-#[test]
-fn compile_package_haskell_declines_by_name() {
-    // The haskell target declines a package by name: its codegen rejects
-    // imports by name today
-    // (`haskell_target_import_identity_missing`), so sibling units cannot
-    // assemble. The plan-gate rejection names the target and that cause —
-    // never the removed `package_target_assembly_pending`.
-    let dir = temp_dir("haskell-declines");
-    fs::create_dir_all(dir.join("src")).expect("create src");
-    fs::write(
-        dir.join("faber.toml"),
-        r#"
-[package]
-name = "haskell-declines"
-
-[paths]
-source = "src"
-entry = "main.fab"
-"#,
-    )
-    .expect("write manifest");
-    fs::write(dir.join("src/main.fab"), "main { }\n").expect("write entry");
-
-    let declined = compile_package(
-        &Config::default().with_target(Target::HirHaskell),
-        &dir,
-        &test_seams(),
-    );
-    assert!(
-        declined.diagnostics.iter().any(|diag| {
-            diag.diagnostic_id == Some(DiagnosticId::PackageTargetUnsupported)
-                && diag
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "target" && arg.value == "haskell")
-        }),
-        "expected haskell to decline by name through the plan gate, got {:?}",
-        declined
-            .diagnostics
-            .iter()
-            .map(|diag| (diag.diagnostic_id, diag.issue(), &diag.args))
-            .collect::<Vec<_>>()
-    );
-}
-
 // The sweep needs the dispatch-completing stand-ins above, which exist only
 // where the Go / TypeScript seam fields do.
 #[cfg(any(feature = "hir-go", feature = "hir-ts"))]
@@ -699,11 +653,9 @@ entry = "main.fab"
     let targets = [
         Target::HirGo,
         Target::HirTypeScript,
-        Target::HirHaskell,
         Target::HirC,
         Target::HirSwift,
         Target::MirSexp,
-        Target::MirWgsl,
     ];
     for target in targets {
         let result = compile_package(

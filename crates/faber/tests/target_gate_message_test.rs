@@ -6,10 +6,10 @@
 //! build user could not tell what to do. The gate exits must name the target,
 //! say the refusal is about this build, and point at `faber targets`.
 //!
-//! Runs on the public tree: `pascal` is a default-off Cargo feature in every
+//! Runs on the public tree: `c` is a default-off Cargo feature in every
 //! public configuration, so the gate always refuses it here.
 
-#![cfg(not(feature = "hir-pascal"))]
+#![cfg(not(feature = "hir-c"))]
 
 use std::fs;
 use std::process::{Command, Output};
@@ -47,7 +47,7 @@ fn assert_refusal_carries_text(output: &Output, stderr: &str) {
         "refusal must keep the structured identity, got:\n{stderr}"
     );
     assert!(
-        stderr.contains("target `pascal` is not compiled into this faber build"),
+        stderr.contains("target `c` is not compiled into this faber build"),
         "refusal must name the target and this build, got:\n{stderr}"
     );
     assert!(
@@ -58,14 +58,14 @@ fn assert_refusal_carries_text(output: &Output, stderr: &str) {
 
 #[test]
 fn gated_build_refusal_carries_message_and_help() {
-    let output = run_faber(&["build", "--target", "pascal"]);
+    let output = run_faber(&["build", "--target", "c"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_refusal_carries_text(&output, &stderr);
 }
 
 #[test]
 fn gated_emit_refusal_carries_message_and_help() {
-    let output = run_faber(&["emit", "-t", "pascal"]);
+    let output = run_faber(&["emit", "-t", "c"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_refusal_carries_text(&output, &stderr);
 }

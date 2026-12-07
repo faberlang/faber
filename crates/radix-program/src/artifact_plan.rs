@@ -279,15 +279,6 @@ pub fn plan_package(package: &AnalyzedProgram, target: Target) -> ArtifactPlan {
             Some("package artifact planning requires the `hir-python` feature".to_owned()),
             None,
         ),
-        Target::HirHaskell => {
-            // A path layout alone cannot make sibling imports link. Reject
-            // here because this target's import-identity support is missing.
-            (
-                false,
-                Some("the haskell target has no package assembly: haskell codegen rejects imports by name (haskell_target_import_identity_missing), so sibling units cannot link".to_owned()),
-                None,
-            )
-        }
         Target::HirFaber => (
             false,
             Some("package artifact planning does not emit Faber re-source packages yet".to_owned()),

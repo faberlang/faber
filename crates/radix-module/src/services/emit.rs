@@ -51,20 +51,11 @@ pub fn build_output_path(
 #[must_use]
 pub fn output_code(output: crate::Output) -> String {
     match output {
-        #[cfg(feature = "mir-evm")]
-        crate::Output::Evm(out) => handroll::hex(&out.init),
         crate::Output::Rust(out) => out.code,
         crate::Output::TypeScript(out) => out.code,
         crate::Output::Go(out) => out.code,
         crate::Output::Swift(out) => out.code,
         crate::Output::Python(out) => out.code,
-        crate::Output::Haskell(out) => out.code,
-        #[cfg(feature = "hir-pascal")]
-        crate::Output::Pascal(out) => out.code,
-        #[cfg(feature = "hir-cobol")]
-        crate::Output::Cobol(out) => out.code,
-        #[cfg(feature = "hir-fortran")]
-        crate::Output::Fortran(out) => out.code,
         #[cfg(feature = "hir-c")]
         crate::Output::C(out) => out.code,
         crate::Output::Faber(out) => out.code,
@@ -76,11 +67,7 @@ pub fn output_code(output: crate::Output) -> String {
         crate::Output::MetalText(out) => out.code,
         #[cfg(feature = "air-stablehlo")]
         crate::Output::AirStableHlo(output) => output.code,
-        #[cfg(feature = "mir-wgsl")]
-        crate::Output::WgslText(out) => out.code,
         #[cfg(feature = "mir-sexp")]
         crate::Output::Sexp(out) => out.code,
-        #[cfg(feature = "mir-basic")]
-        crate::Output::Basic(out) => out.code,
     }
 }

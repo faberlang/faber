@@ -168,21 +168,3 @@ incipit {
         result.diagnostics
     );
 }
-
-#[test]
-fn unsupported_targets_reject_the_assertion_by_name() {
-    // The Python leaf lowers the assertion (a `_faber_nonnull` guard), so only
-    // the targets with no lowering remain here.
-    for (target, issue) in [(Target::HirHaskell, "haskell_target_unsupported_not_yet")] {
-        let result = compile(target);
-        assert!(!result.success(), "{target} must not accept `!.`");
-        assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|d| format!("{d:?}").contains(issue)),
-            "{target}: {:?}",
-            result.diagnostics
-        );
-    }
-}

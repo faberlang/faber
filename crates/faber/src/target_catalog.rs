@@ -42,19 +42,6 @@ pub enum FaberCliTarget {
     #[value(name = "python")]
     HirPython,
 
-    /// Haskell backend.
-    #[value(name = "haskell")]
-    HirHaskell,
-
-    /// Novelty Free Pascal program (default-off `hir-pascal` feature).
-    #[value(name = "pascal", alias = "pas")]
-    HirPascal,
-    /// Novelty GnuCOBOL 3.2 free-format source (default-off `hir-cobol` feature).
-    #[value(name = "cobol", alias = "cob")]
-    HirCobol,
-    /// Novelty Fortran 2008 program (default-off `hir-fortran` feature).
-    #[value(name = "fortran", alias = "f90")]
-    HirFortran,
     /// C source emission through the HIR backend (default-off `hir-c` feature).
     #[value(name = "c")]
     HirC,
@@ -73,24 +60,12 @@ pub enum FaberCliTarget {
     #[value(name = "ptx-text")]
     PtxText,
 
-    /// Experimental MIR-backed WGSL compute-shader source probe.
-    #[value(name = "wgsl-text", alias = "wgsl")]
-    MirWgsl,
-
     #[value(name = "stablehlo", alias = "tpu", alias = "xla")]
     AirStableHlo,
 
     /// Experimental MIR-backed Racket s-expression probe.
     #[value(name = "sexp", alias = "racket", alias = "lisp")]
     MirSexp,
-
-    /// Novelty MIR-backed classic line-numbered BASIC listing (default-off `mir-basic` feature).
-    #[value(name = "basic", alias = "bas")]
-    MirBasic,
-
-    /// Experimental EVM deployment bytecode (default-off mir-evm feature).
-    #[value(name = "evm")]
-    MirEvm,
 
     /// Swift backend.
     #[value(name = "swift")]
@@ -174,18 +149,11 @@ impl FaberCliTarget {
             FaberCliTarget::HirTypeScript => Target::HirTypeScript,
             FaberCliTarget::HirGo => Target::HirGo,
             FaberCliTarget::HirPython => Target::HirPython,
-            FaberCliTarget::HirHaskell => Target::HirHaskell,
-            FaberCliTarget::HirPascal => Target::HirPascal,
-            FaberCliTarget::HirCobol => Target::HirCobol,
-            FaberCliTarget::HirFortran => Target::HirFortran,
             FaberCliTarget::HirC => Target::HirC,
             FaberCliTarget::MirWasm => Target::MirWasm,
             FaberCliTarget::MirMetal => Target::MirMetal,
             FaberCliTarget::AirStableHlo => Target::AirStableHlo,
-            FaberCliTarget::MirWgsl => Target::MirWgsl,
             FaberCliTarget::MirSexp => Target::MirSexp,
-            FaberCliTarget::MirBasic => Target::MirBasic,
-            FaberCliTarget::MirEvm => Target::MirEvm,
             FaberCliTarget::HirSwift => Target::HirSwift,
             FaberCliTarget::HirDocument | FaberCliTarget::HirFhir => Target::HirFhir,
             FaberCliTarget::MirClif | FaberCliTarget::ClifJit => Target::MirClif,
@@ -314,18 +282,6 @@ pub fn compiled_features() -> BTreeSet<&'static str> {
     if cfg!(feature = "hir-python") {
         compiled.insert("hir-python");
     }
-    if cfg!(feature = "hir-haskell") {
-        compiled.insert("hir-haskell");
-    }
-    if cfg!(feature = "hir-pascal") {
-        compiled.insert("hir-pascal");
-    }
-    if cfg!(feature = "hir-cobol") {
-        compiled.insert("hir-cobol");
-    }
-    if cfg!(feature = "hir-fortran") {
-        compiled.insert("hir-fortran");
-    }
     if cfg!(feature = "hir-c") {
         compiled.insert("hir-c");
     }
@@ -334,9 +290,6 @@ pub fn compiled_features() -> BTreeSet<&'static str> {
     }
     if cfg!(feature = "mir-wasm") {
         compiled.insert("mir-wasm");
-    }
-    if cfg!(feature = "mir-evm") {
-        compiled.insert("mir-evm");
     }
     if cfg!(feature = "mir-clif") {
         compiled.insert("mir-clif");
@@ -347,14 +300,8 @@ pub fn compiled_features() -> BTreeSet<&'static str> {
     if cfg!(feature = "air-stablehlo") {
         compiled.insert("air-stablehlo");
     }
-    if cfg!(feature = "mir-wgsl") {
-        compiled.insert("mir-wgsl");
-    }
     if cfg!(feature = "mir-sexp") {
         compiled.insert("mir-sexp");
-    }
-    if cfg!(feature = "mir-basic") {
-        compiled.insert("mir-basic");
     }
     if cfg!(feature = "hir-ts") {
         compiled.insert("hir-ts");

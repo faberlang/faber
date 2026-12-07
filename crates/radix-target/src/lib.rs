@@ -61,18 +61,6 @@ pub enum Target {
     /// Python source from analyzed HIR (`python`).
     HirPython,
 
-    /// Haskell source from analyzed HIR (`haskell`).
-    HirHaskell,
-
-    /// Free Pascal source from analyzed HIR (`pascal`).
-    /// The `hir-pascal` feature is outside the consumer `full-targets` sets.
-    HirPascal,
-    /// `GnuCOBOL` free-format source from analyzed HIR (`cobol`).
-    /// The `hir-cobol` feature is outside the consumer `full-targets` sets.
-    HirCobol,
-    /// Fortran 2008 source from analyzed HIR (`fortran`).
-    /// The `hir-fortran` feature is outside the consumer `full-targets` sets.
-    HirFortran,
     /// C translation unit from analyzed HIR (`c`), with unsupported constructs rejected by name.
     /// The default-off `hir-c` feature is outside the consumer `full-targets` sets.
     HirC,
@@ -106,22 +94,11 @@ pub enum Target {
     /// Metal Shading Language source from lowered MIR (`metal-text`), subject to kernel admission.
     MirMetal,
 
-    /// WGSL compute-shader source from lowered MIR (`wgsl-text`), subject to kernel admission.
-    MirWgsl,
-
     /// StableHLO MLIR text from AIR.
     AirStableHlo,
 
     /// Racket source from lowered MIR (`sexp`), used as a validation target for a supported subset.
     MirSexp,
-
-    /// Classic line-numbered BASIC listing from lowered MIR (`basic`).
-    /// The `mir-basic` feature is outside the consumer `full-targets` sets.
-    MirBasic,
-
-    /// Experimental Shanghai EVM deployment bytecode (`evm`), available through single-file emit.
-    /// The `mir-evm` feature is opt-in; product build/check workflows refuse this route.
-    MirEvm,
 
     /// Legacy source-backed package artifact (`scena`), ungated in this crate.
     /// Its builder prepares package MIR, but stores source metadata and recompiles when run;
@@ -202,10 +179,6 @@ impl Target {
             Target::HirGo => "go",
             Target::HirSwift => "swift",
             Target::HirPython => "python",
-            Target::HirHaskell => "haskell",
-            Target::HirPascal => "pascal",
-            Target::HirCobol => "cobol",
-            Target::HirFortran => "fortran",
             Target::HirC => "c",
             Target::HirFaber => "faber",
             Target::HirFhir => "fhir",
@@ -213,11 +186,8 @@ impl Target {
             Target::MirClif => "clif",
             Target::MirAmd => "amd",
             Target::MirMetal => "metal-text",
-            Target::MirWgsl => "wgsl-text",
             Target::AirStableHlo => "stablehlo",
             Target::MirSexp => "sexp",
-            Target::MirBasic => "basic",
-            Target::MirEvm => "evm",
             Target::MirScena => "scena",
         }
     }
@@ -265,7 +235,7 @@ impl Target {
     /// Whether optional range extrema can land their exact payload at an integer store.
     #[must_use]
     pub const fn supports_optional_range_extremum_store(self) -> bool {
-        matches!(self, Self::MirClif | Self::HirRust | Self::HirPascal)
+        matches!(self, Self::MirClif | Self::HirRust)
     }
 
     /// Whether this target executes a reduction binder-conversion prelude, or owns
@@ -278,12 +248,7 @@ impl Target {
     pub fn handles_reduction_binder_conversion(self) -> bool {
         matches!(
             self,
-            Self::HirRust
-                | Self::HirGo
-                | Self::HirC
-                | Self::HirFortran
-                | Self::HirPascal
-                | Self::HirTypeScript
+            Self::HirRust | Self::HirGo | Self::HirC | Self::HirTypeScript
         )
     }
 
@@ -311,11 +276,7 @@ impl Target {
     /// Whether ordinary range lockstep heads check lengths before walking.
     #[must_use]
     pub const fn guards_range_lockstep(self) -> bool {
-        self.is_mir_backed()
-            || matches!(
-                self,
-                Self::HirRust | Self::HirFortran | Self::HirPascal | Self::HirC
-            )
+        self.is_mir_backed() || matches!(self, Self::HirRust | Self::HirC)
     }
 
     /// Whether this target belongs to the source-language set allowed in native imports.
@@ -332,10 +293,6 @@ impl Target {
                 | Target::HirGo
                 | Target::HirSwift
                 | Target::HirPython
-                | Target::HirHaskell
-                | Target::HirPascal
-                | Target::HirCobol
-                | Target::HirFortran
                 | Target::HirC
         )
     }
@@ -398,21 +355,14 @@ impl Target {
             Target::HirGo => &["go"],
             Target::HirSwift => &["swift"],
             Target::HirPython => &["python"],
-            Target::HirHaskell => &["haskell"],
-            Target::HirPascal => &["pascal", "pas"],
-            Target::HirCobol => &["cobol", "cob"],
-            Target::HirFortran => &["fortran", "f90"],
             Target::HirC => &["c"],
             Target::HirFhir => &["fhir"],
             Target::MirWasm => &["wasm", "wasm-text", "wat"],
             Target::MirClif => &["clif", "cranelift"],
             Target::MirMetal => &["metal", "metal-text"],
             Target::MirAmd => &["amd"],
-            Target::MirWgsl => &["wgsl", "wgsl-text"],
             Target::AirStableHlo => &["stablehlo", "tpu", "xla"],
             Target::MirSexp => &["sexp", "racket", "lisp", "rkt"],
-            Target::MirBasic => &["basic", "bas"],
-            Target::MirEvm => &["evm"],
             Target::MirScena => &["scena"],
         }
     }
@@ -431,10 +381,6 @@ impl Target {
         Target::HirGo,
         Target::HirSwift,
         Target::HirPython,
-        Target::HirHaskell,
-        Target::HirPascal,
-        Target::HirCobol,
-        Target::HirFortran,
         Target::HirC,
         Target::HirFaber,
         Target::HirFhir,
@@ -442,20 +388,17 @@ impl Target {
         Target::MirClif,
         Target::MirAmd,
         Target::MirMetal,
-        Target::MirWgsl,
         Target::AirStableHlo,
         Target::MirSexp,
-        Target::MirBasic,
-        Target::MirEvm,
         Target::MirScena,
     ];
 
-    /// Device policy targets in kernel-requirement report order: AMD, Metal, WGSL.
+    /// Device policy targets in kernel-requirement report order: AMD, Metal.
     ///
     /// Semantic reports use this order to align per-target rows. Reordering requires coordinated
     /// report-consumer changes; entries remain present even without their backend features.
     /// Membership does not establish a working emitter or a device available for execution.
-    pub const DEVICE_TARGETS: [Self; 3] = [Self::MirAmd, Self::MirMetal, Self::MirWgsl];
+    pub const DEVICE_TARGETS: [Self; 2] = [Self::MirAmd, Self::MirMetal];
 
     /// Whether this target is a MIR identity, independent of availability or emit support.
     #[must_use]
@@ -467,10 +410,7 @@ impl Target {
                 | Self::MirClif
                 | Self::MirAmd
                 | Self::MirMetal
-                | Self::MirWgsl
                 | Self::MirSexp
-                | Self::MirBasic
-                | Self::MirEvm
                 | Self::MirScena
         )
     }
@@ -485,12 +425,12 @@ impl Target {
 
     /// Whether kernel admission allows wrapping integer policies for this target.
     ///
-    /// True only for Metal and WGSL. The semantic kernel-requirement pass combines this policy
+    /// True only for Metal. The semantic kernel-requirement pass combines this policy
     /// flag with separate width checks; it is not permission for every width or proof that an
     /// individual kernel can be emitted. The answer does not depend on compiled-in availability.
     #[must_use]
     pub fn supports_wrapping_kernel_integers(self) -> bool {
-        matches!(self, Self::MirMetal | Self::MirWgsl)
+        matches!(self, Self::MirMetal)
     }
 
     /// Whether kernel lowering checks an unproved implicit integer store on device.
@@ -594,26 +534,12 @@ impl Target {
             Self::MirMetal => IntWidthAdmission::PackedAndNative,
             // Text emitters that lower host integer arithmetic in checked native
             // carriers admit inferred wide intermediates; authored wide slots refuse.
-            // The EVM emitter is one of them: its word arithmetic keeps the shared
-            // intermediate cap in the checked carrier, so an exact `i128` interval
-            // still lowers there while an authored wide slot has no carrier.
-            Self::HirTypeScript
-            | Self::HirGo
-            | Self::HirSwift
-            | Self::HirPython
-            | Self::HirC
-            | Self::MirEvm => IntWidthAdmission::NativeAndInferredWide,
-            Self::HirCobol | Self::HirFortran | Self::HirPascal => {
-                IntWidthAdmission::NativeAndExactInferred128
+            Self::HirTypeScript | Self::HirGo | Self::HirSwift | Self::HirPython | Self::HirC => {
+                IntWidthAdmission::NativeAndInferredWide
             }
-            Self::HirHaskell
-            | Self::MirWasm
-            | Self::MirAmd
-            | Self::MirWgsl
-            | Self::AirStableHlo
-            | Self::MirSexp
-            | Self::MirBasic
-            | Self::MirScena => IntWidthAdmission::NativeOnly,
+            Self::MirWasm | Self::MirAmd | Self::AirStableHlo | Self::MirSexp | Self::MirScena => {
+                IntWidthAdmission::NativeOnly
+            }
         }
     }
 
@@ -679,19 +605,12 @@ impl Target {
             Target::HirGo => Some("hir-go"),
             Target::HirSwift => Some("hir-swift"),
             Target::HirPython => Some("hir-python"),
-            Target::HirHaskell => Some("hir-haskell"),
-            Target::HirPascal => Some("hir-pascal"),
-            Target::HirCobol => Some("hir-cobol"),
-            Target::HirFortran => Some("hir-fortran"),
             Target::HirC => Some("hir-c"),
             Target::HirFaber => Some("hir-faber"),
             Target::HirFhir => Some("hir-fhir"),
             Target::MirMetal => Some("mir-metal"),
             Target::MirSexp => Some("mir-sexp"),
-            Target::MirBasic => Some("mir-basic"),
-            Target::MirEvm => Some("mir-evm"),
             Target::MirWasm => Some("mir-wasm"),
-            Target::MirWgsl => Some("mir-wgsl"),
             Target::AirStableHlo => Some("air-stablehlo"),
             Target::MirClif => Some("mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
@@ -720,24 +639,17 @@ impl Target {
             Target::HirGo => cfg!(feature = "hir-go"),
             Target::HirSwift => cfg!(feature = "hir-swift"),
             Target::HirPython => cfg!(feature = "hir-python"),
-            Target::HirHaskell => cfg!(feature = "hir-haskell"),
-            Target::HirPascal => cfg!(feature = "hir-pascal"),
-            Target::HirCobol => cfg!(feature = "hir-cobol"),
-            Target::HirFortran => cfg!(feature = "hir-fortran"),
             Target::HirC => cfg!(feature = "hir-c"),
             Target::HirFaber => cfg!(feature = "hir-faber"),
             Target::HirFhir => cfg!(feature = "hir-fhir"),
             Target::MirMetal => cfg!(feature = "mir-metal"),
             Target::MirSexp => cfg!(feature = "mir-sexp"),
-            Target::MirBasic => cfg!(feature = "mir-basic"),
-            Target::MirEvm => cfg!(feature = "mir-evm"),
             Target::MirAmd => {
                 // The MIR-to-AMDGPU emitter leaf is deleted (an AMD launch goes
                 // only through KIR), so no feature marker backs this row.
                 false
             }
             Target::MirWasm => cfg!(feature = "mir-wasm"),
-            Target::MirWgsl => cfg!(feature = "mir-wgsl"),
             Target::AirStableHlo => cfg!(feature = "air-stablehlo"),
             Target::MirClif => cfg!(feature = "mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
@@ -765,18 +677,11 @@ impl Target {
             | Target::HirSwift
             | Target::HirC => true,
             Target::MirStepper
-            | Target::HirHaskell
-            | Target::HirPascal
-            | Target::HirCobol
-            | Target::HirFortran
             | Target::HirFaber
             | Target::HirFhir
             | Target::MirAmd
             | Target::MirMetal
-            | Target::MirWgsl
             | Target::AirStableHlo
-            | Target::MirEvm
-            | Target::MirBasic
             | Target::MirScena => false,
             // These backends emit their own CLI argument/dispatch surface around module code.
         }
@@ -859,18 +764,11 @@ impl Target {
             ],
             Target::HirSwift
             | Target::HirPython
-            | Target::HirHaskell
-            | Target::HirPascal
-            | Target::HirCobol
-            | Target::HirFortran
             | Target::HirC
             | Target::MirAmd
             | Target::MirMetal
-            | Target::MirWgsl
             | Target::AirStableHlo
             | Target::MirSexp
-            | Target::MirEvm
-            | Target::MirBasic
             | Target::MirScena => &[],
         }
     }

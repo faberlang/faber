@@ -102,7 +102,7 @@ fn now(tensor<f32, [24]> clock) → f32 {
         None,
         None,
     );
-    let now = target_row(&fixture, "now", Target::MirWgsl);
+    let now = target_row(&fixture, "now", Target::MirAmd);
     assert!(
         now.failures.iter().any(|failure| matches!(
             failure,
@@ -128,7 +128,7 @@ fn now(tensor<f32, [24]> clock) → f32 {
         Some(crate::file_interface::InterfaceConstValue::Int(0)),
         Some(crate::file_interface::InterfaceConstValue::Int(1)),
     );
-    let now = target_row(&fixture, "now", Target::MirWgsl);
+    let now = target_row(&fixture, "now", Target::MirAmd);
     assert!(
         !now.failures.iter().any(|failure| matches!(
             failure,
@@ -159,7 +159,7 @@ fn bad(tensor<f32, [8]> x, int j) → f32 {
 ",
     );
 
-    let pick = target_row(&fixture, "pick", Target::MirWgsl);
+    let pick = target_row(&fixture, "pick", Target::MirAmd);
     assert!(pick.admitted, "{:?}", pick.failures);
     assert_eq!(
         pick.failures,
@@ -168,7 +168,7 @@ fn bad(tensor<f32, [8]> x, int j) → f32 {
 
     // A 64-bit index is a kernel value now, but the address it forms is not
     // proven to fit the device index path.
-    let bad = target_row(&fixture, "bad", Target::MirWgsl);
+    let bad = target_row(&fixture, "bad", Target::MirAmd);
     assert!(
         bad.failures.iter().any(|failure| matches!(
             failure,
@@ -192,7 +192,7 @@ fn wrapping_sum(wrapping<i32> left, wrapping<i32> right) → wrapping<i32> {
     );
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
 
-    for target in [Target::MirMetal, Target::MirWgsl] {
+    for target in [Target::MirMetal] {
         let report = target_row(&fixture, "wrapping_sum", target);
         assert!(report.admitted, "{target:?}: {:?}", report.failures);
         assert_eq!(
@@ -258,7 +258,7 @@ main {}
         ("bf", crate::NumericWidth::BF16),
     ];
     for (name, width) in exact_widths {
-        for target in [Target::MirMetal, Target::MirWgsl] {
+        for target in [Target::MirMetal] {
             let report = target_row(&fixture, name, target);
             assert!(
                 report.admitted,
@@ -484,7 +484,7 @@ functio caller(f32 value) → f32 {
         let metal = target_row(&fixture, name, Target::MirMetal);
         assert!(metal.admitted, "{name}: {:?}", metal.failures);
     }
-    for target in [Target::MirWgsl, Target::MirAmd] {
+    for target in [Target::MirAmd] {
         let helper = target_row(&fixture, "wide_helper", target);
         assert!(!helper.admitted);
         assert!(helper.failures.iter().any(|failure| matches!(
@@ -655,7 +655,7 @@ functio relu(f32 value) → f32 {
     );
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
 
-    for target in [Target::MirMetal, Target::MirWgsl] {
+    for target in [Target::MirMetal] {
         let report = target_row(&fixture, "relu", target);
         assert!(report.admitted, "{target:?}: {:?}", report.failures);
     }
@@ -768,7 +768,7 @@ fn productum(f32 x) → f32 {
     );
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
 
-    for target in [Target::MirMetal, Target::MirWgsl] {
+    for target in [Target::MirMetal] {
         let report = target_row(&fixture, "productum", target);
         assert!(report.admitted, "{target:?}: {:?}", report.failures);
     }
@@ -1027,7 +1027,7 @@ main {
     );
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
     for name in ["row_argmax", "gather"] {
-        for target in [Target::MirMetal, Target::MirWgsl] {
+        for target in [Target::MirMetal] {
             let report = target_row(&fixture, name, target);
             assert!(
                 report.admitted,
@@ -1062,7 +1062,7 @@ main {}
         fixture.diagnostics,
         fixture.kernel_requirements.kernels
     );
-    for target in [Target::MirMetal, Target::MirWgsl] {
+    for target in [Target::MirMetal] {
         let report = target_row(&fixture, "idx", target);
         assert!(report.admitted, "{target:?}: {:?}", report.failures);
         assert!(
@@ -1155,7 +1155,7 @@ fn assert_wide_width_is_a_capability_fact(
         metal.widths.iter().any(|row| row.width == width),
         "{name}: missing a {width:?} widths row"
     );
-    for target in [Target::MirWgsl, Target::MirAmd] {
+    for target in [Target::MirAmd] {
         let row = target_row(fixture, name, target);
         assert!(!row.admitted, "{target:?} admitted {name}");
         assert!(
@@ -1231,7 +1231,7 @@ main {}
         "the only Metal blocker is the saturating deferral every width has: {:?}",
         metal.failures
     );
-    let wgsl = target_row(&fixture, "k", Target::MirWgsl);
+    let wgsl = target_row(&fixture, "k", Target::MirAmd);
     assert!(wgsl.failures.iter().any(|failure| matches!(
         failure,
         KernelRequirementFailure::UnsupportedIntegerWidth {
@@ -1567,7 +1567,7 @@ main {}
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
     let metal = target_row(&fixture, "sum", Target::MirMetal);
     assert!(metal.admitted, "{:?}", metal.failures);
-    for target in [Target::MirWgsl, Target::MirAmd] {
+    for target in [Target::MirAmd] {
         let row = target_row(&fixture, "sum", target);
         assert!(!row.admitted, "{target:?} admitted a 64-bit lane");
     }
@@ -1679,7 +1679,7 @@ main {}
     let metal = target_row(&fixture, "gather_dyn_i32", Target::MirMetal);
     assert!(metal.admitted, "Metal: {:?}", metal.failures);
     assert!(metal.failures.is_empty(), "Metal: {:?}", metal.failures);
-    for target in [Target::MirAmd, Target::MirWgsl] {
+    for target in [Target::MirAmd] {
         let row = target_row(&fixture, "gather_dyn_i32", target);
         assert!(
             row.failures.iter().any(|failure| matches!(
@@ -1822,7 +1822,7 @@ fn bad(i32 x) → i32 {
             .any(|store| store.width == NumericWidth::I32),
         "{bad:?}"
     );
-    let wgsl = target_row(&fixture, "bad", Target::MirWgsl);
+    let wgsl = target_row(&fixture, "bad", Target::MirAmd);
     assert!(wgsl.failures.iter().any(|failure| matches!(
         failure,
         KernelRequirementFailure::UnsupportedIntegerWidth { .. }
@@ -1882,7 +1882,7 @@ fn control_kernel(i32 j, i32 k) → i32 {
 ",
     );
 
-    let proven = target_row(&fixture, "mod_kernel", Target::MirWgsl);
+    let proven = target_row(&fixture, "mod_kernel", Target::MirAmd);
     assert!(proven.admitted, "{:?}", proven.failures);
     assert!(proven.failures.is_empty(), "{:?}", proven.failures);
     assert_eq!(proven.extent_conditions.len(), 1, "{proven:?}");
@@ -1897,7 +1897,7 @@ fn control_kernel(i32 j, i32 k) → i32 {
         "{condition:?}"
     );
 
-    let control = target_row(&fixture, "control_kernel", Target::MirWgsl);
+    let control = target_row(&fixture, "control_kernel", Target::MirAmd);
     assert!(!control.admitted);
     assert!(
         control.failures.iter().any(|failure| matches!(
@@ -1928,7 +1928,7 @@ fn control_kernel(i32 j, i32 k) → i32 {
 ",
     );
 
-    let proven = target_row(&fixture, "div_kernel", Target::MirWgsl);
+    let proven = target_row(&fixture, "div_kernel", Target::MirAmd);
     assert!(proven.admitted, "{:?}", proven.failures);
     assert!(proven.failures.is_empty(), "{:?}", proven.failures);
     assert_eq!(proven.extent_conditions.len(), 1, "{proven:?}");
@@ -1943,7 +1943,7 @@ fn control_kernel(i32 j, i32 k) → i32 {
         "{condition:?}"
     );
 
-    let control = target_row(&fixture, "control_kernel", Target::MirWgsl);
+    let control = target_row(&fixture, "control_kernel", Target::MirAmd);
     assert!(!control.admitted);
     assert!(
         control.failures.iter().any(|failure| matches!(
@@ -1989,7 +1989,7 @@ fn base_of<size H>(tensor<f32, [H]> dom, mut tensor<i32, [H]> out, i32 group) �
 main {}
 ",
     );
-    let row = target_row(&fixture, "base_of", Target::MirWgsl);
+    let row = target_row(&fixture, "base_of", Target::MirAmd);
     for failure in &row.failures {
         assert!(
             !matches!(
@@ -2025,9 +2025,9 @@ fn caller(tensor<f32, [24]> clock) → vector<f32, size 3> {
 }
 ",
     );
-    let helper = target_row(&fixture, "helper", Target::MirWgsl);
+    let helper = target_row(&fixture, "helper", Target::MirAmd);
     assert!(helper.admitted, "{:?}", helper.failures);
-    let caller = target_row(&fixture, "caller", Target::MirWgsl);
+    let caller = target_row(&fixture, "caller", Target::MirAmd);
     assert!(caller.admitted, "{:?}", caller.failures);
 
     let dynamic = analyze_en(
@@ -2044,7 +2044,7 @@ fn caller(tensor<f32, [24]> clock, i32 base) → vector<f32, size 3> {
 }
 ",
     );
-    let helper = target_row(&dynamic, "helper", Target::MirWgsl);
+    let helper = target_row(&dynamic, "helper", Target::MirAmd);
     assert!(!helper.admitted, "{:?}", helper.failures);
     assert!(
         helper.failures.iter().any(|failure| matches!(
@@ -2076,9 +2076,9 @@ fn caller(tensor<f32, [24]> clock) → vector<f32, size 3> {
         Some(crate::file_interface::InterfaceConstValue::Int(0)),
         Some(crate::file_interface::InterfaceConstValue::Int(1)),
     );
-    let helper = target_row(&fixture, "helper", Target::MirWgsl);
+    let helper = target_row(&fixture, "helper", Target::MirAmd);
     assert!(helper.admitted, "{:?}", helper.failures);
-    let caller = target_row(&fixture, "caller", Target::MirWgsl);
+    let caller = target_row(&fixture, "caller", Target::MirAmd);
     assert!(caller.admitted, "{:?}", caller.failures);
 
     let unfolded = analyze_en_with_params(
@@ -2099,7 +2099,7 @@ fn caller(tensor<f32, [24]> clock) → vector<f32, size 3> {
         None,
         None,
     );
-    let helper = target_row(&unfolded, "helper", Target::MirWgsl);
+    let helper = target_row(&unfolded, "helper", Target::MirAmd);
     assert!(!helper.admitted, "{:?}", helper.failures);
     assert!(
         helper.failures.iter().any(|failure| matches!(
@@ -2129,9 +2129,9 @@ fn caller(tensor<f32, [24]> clock) → vector<f32, size 3> {
 }
 ",
     );
-    let helper = target_row(&fixture, "helper", Target::MirWgsl);
+    let helper = target_row(&fixture, "helper", Target::MirAmd);
     assert!(helper.admitted, "{:?}", helper.failures);
-    let caller = target_row(&fixture, "caller", Target::MirWgsl);
+    let caller = target_row(&fixture, "caller", Target::MirAmd);
     assert!(caller.admitted, "{:?}", caller.failures);
 }
 
@@ -2161,7 +2161,7 @@ fn caller_frac(tensor<f32, [24]> clock) → vector<f32, size 3> {
         Some(crate::file_interface::InterfaceConstValue::Int(0)),
         Some(crate::file_interface::InterfaceConstValue::Int(1)),
     );
-    let helper = target_row(&fixture, "helper", Target::MirWgsl);
+    let helper = target_row(&fixture, "helper", Target::MirAmd);
     assert!(
         helper.admitted,
         "distinct constant tuples merge into one admitted row: {:?}",
@@ -2196,7 +2196,7 @@ fn merge_seeded_target_report_intersects_failures_and_unions_requirements() {
         width: NumericWidth::I32,
     };
     let conservative = KernelTargetRequirement {
-        target: Target::MirWgsl,
+        target: Target::MirAmd,
         admitted: true,
         recursive: false,
         callees: vec![DefId(11)],
@@ -2206,7 +2206,7 @@ fn merge_seeded_target_report_intersects_failures_and_unions_requirements() {
         failures: vec![KernelRequirementFailure::DivideByZeroPossible { span }],
     };
     let seed_a = KernelTargetRequirement {
-        target: Target::MirWgsl,
+        target: Target::MirAmd,
         admitted: false,
         recursive: false,
         callees: vec![DefId(21)],
@@ -2219,7 +2219,7 @@ fn merge_seeded_target_report_intersects_failures_and_unions_requirements() {
         ],
     };
     let seed_b = KernelTargetRequirement {
-        target: Target::MirWgsl,
+        target: Target::MirAmd,
         admitted: false,
         recursive: false,
         callees: Vec::new(),
@@ -2231,7 +2231,7 @@ fn merge_seeded_target_report_intersects_failures_and_unions_requirements() {
 
     let merged = merge_seeded_target_report(&conservative, &[seed_a, seed_b]);
 
-    assert_eq!(merged.target, Target::MirWgsl);
+    assert_eq!(merged.target, Target::MirAmd);
     assert!(!merged.recursive);
     assert_eq!(merged.failures.len(), 1, "{:?}", merged.failures);
     assert!(matches!(
@@ -2317,7 +2317,7 @@ fn caller_b(tensor<f32, [24]> clock) → f32 {
 }
 ",
     );
-    let helper = target_row(&fixture, "helper", Target::MirWgsl);
+    let helper = target_row(&fixture, "helper", Target::MirAmd);
     assert!(
         !helper.admitted,
         "both specialized intermediate ranges exceed the envelope: {:?}",
@@ -2351,10 +2351,10 @@ fn caller_al(tensor<f32, [24]> clock) → vector<f32, size 3> {
 }
 ",
     );
-    let helper = target_row(&fixture, "helper", Target::MirWgsl);
+    let helper = target_row(&fixture, "helper", Target::MirAmd);
     assert!(helper.admitted, "{:?}", helper.failures);
     for caller in ["caller_om", "caller_al"] {
-        let row = target_row(&fixture, caller, Target::MirWgsl);
+        let row = target_row(&fixture, caller, Target::MirAmd);
         assert!(row.admitted, "{caller}: {:?}", row.failures);
     }
 }
@@ -2381,7 +2381,7 @@ fn caller_dynamic(tensor<f32, [24]> clock, i32 base) → vector<f32, size 3> {
 }
 ",
     );
-    let helper = target_row(&fixture, "helper", Target::MirWgsl);
+    let helper = target_row(&fixture, "helper", Target::MirAmd);
     assert!(!helper.admitted, "{:?}", helper.failures);
     assert!(
         helper.failures.iter().any(|failure| matches!(
@@ -2415,7 +2415,7 @@ main {}
 ",
     );
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
-    let row = target_row(&fixture, "edges", Target::MirWgsl);
+    let row = target_row(&fixture, "edges", Target::MirAmd);
     assert!(
         row.admitted,
         "a size read is no 64-bit value, so even a 32-bit target admits it: {:?}",
@@ -2460,7 +2460,7 @@ main {}
         "the stepped range and tensor indexes are proven: {:?}",
         fixture.diagnostics
     );
-    for target in [Target::MirWgsl, Target::MirMetal] {
+    for target in [Target::MirMetal] {
         let report = target_row(&fixture, "part_f2", target);
         assert!(report.admitted, "{target:?}: {:?}", report.failures);
         assert!(
@@ -2722,7 +2722,7 @@ main {}
         "the end-past-tensor index retains WARN033: {:?}",
         fixture.diagnostics
     );
-    for target in [Target::MirWgsl, Target::MirMetal] {
+    for target in [Target::MirMetal] {
         let divisor = target_row(&fixture, "bad_divisor", target);
         assert!(
             divisor.failures.iter().any(|failure| matches!(
@@ -3251,7 +3251,7 @@ fn size_generic_lane_hash_proves_its_thread_lane_extent() {
         "the size-generic lane extent and the wrapping-word shifts are proven: {:?}",
         fixture.diagnostics
     );
-    for target in [Target::MirWgsl, Target::MirMetal] {
+    for target in [Target::MirMetal] {
         let row = target_row(&fixture, "stages", target);
         assert!(row.admitted, "{target:?}: {:?}", row.failures);
         assert!(

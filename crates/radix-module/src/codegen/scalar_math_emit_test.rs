@@ -21,7 +21,7 @@ fn compile(target: Target, source: &str) -> crate::CompileResult {
     Compiler::new(Config::default().with_latin_locale().with_target(target)).compile_str("scalar_math.fab", source)
 }
 
-#[cfg(any(feature = "hir-swift", feature = "hir-haskell"))]
+#[cfg(feature = "hir-swift")]
 fn failure_diagnostics(target: Target, source: &str) -> Vec<crate::Diagnostic> {
     let result = compile(target, source);
     assert!(result.output.is_none(), "expected fail-closed for {target:?}");
@@ -106,21 +106,6 @@ fn swift_lowers_every_function_to_the_foundation_free_function() {
             );
             assert!(out.code.contains("import Foundation"), "{}", out.code);
         }
-    }
-}
-
-#[cfg(feature = "hir-haskell")]
-#[test]
-fn haskell_fails_closed_for_every_function() {
-    for function in radix_types::MirMathFunction::SCALAR {
-        // Bare `float` so the Haskell leaf reaches the call: it rejects a sized
-        // numeric in the signature before any body.
-        let diagnostics = failure_diagnostics(Target::HirHaskell, &source(function.latin_name(), "fractus"));
-        assert!(
-            has_codegen_not_yet(&diagnostics, "haskell_target_scalar_math_unsupported_not_yet"),
-            "Haskell {}: {diagnostics:?}",
-            function.name()
-        );
     }
 }
 

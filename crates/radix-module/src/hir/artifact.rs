@@ -522,7 +522,6 @@ fn map_kernel_requirements(
                         target: match report.target {
                             radix_hir_fhir::KernelTargetWire::MirAmd => crate::codegen::Target::MirAmd,
                             radix_hir_fhir::KernelTargetWire::MirMetal => crate::codegen::Target::MirMetal,
-                            radix_hir_fhir::KernelTargetWire::MirWgsl => crate::codegen::Target::MirWgsl,
                         },
                         admitted: report.admitted,
                         recursive: report.recursive,

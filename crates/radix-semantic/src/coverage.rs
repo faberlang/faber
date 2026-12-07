@@ -88,20 +88,13 @@ pub fn from_target(target: Target) -> Option<HirCoverageTarget> {
         Target::MirStepper
         | Target::HirSwift
         | Target::HirPython
-        | Target::HirHaskell
-        | Target::HirPascal
-        | Target::HirCobol
-        | Target::HirFortran
         | Target::HirC
         | Target::MirWasm
         | Target::MirClif
         | Target::MirAmd
         | Target::MirMetal
-        | Target::MirWgsl
         | Target::AirStableHlo
         | Target::MirSexp
-        | Target::MirEvm
-        | Target::MirBasic
         | Target::MirScena
         | Target::HirFhir => None,
         Target::HirRust => Some(HirCoverageTarget::Rust),

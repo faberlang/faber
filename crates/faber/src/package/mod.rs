@@ -405,9 +405,7 @@ fn is_mir_backed_target(target: Target) -> bool {
             | Target::MirWasm
             | Target::MirClif
             | Target::MirMetal
-            | Target::MirWgsl
             | Target::MirSexp
-            | Target::MirBasic
             | Target::MirScena
     )
 }

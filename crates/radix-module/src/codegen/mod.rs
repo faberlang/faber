@@ -35,23 +35,14 @@ pub use radix_semantic::coverage;
 pub mod c;
 /// Conversion from analyzed CLI programs to the neutral emitter-facing CLI model.
 pub mod cli_ir;
-#[cfg(feature = "hir-cobol")]
-/// COBOL source-emitter facade, compiled only with `hir-cobol`.
-pub mod cobol;
 /// Structural conversion-coverage classifier; separate from production target admission.
 pub mod conversio_coverage;
 #[cfg(feature = "hir-faber")]
 /// Faber re-emission facade, including locale and presentation adapters.
 pub mod faber;
-#[cfg(feature = "hir-fortran")]
-/// Fortran source-emitter facade, compiled only with `hir-fortran`.
-pub mod fortran;
 #[cfg(feature = "hir-go")]
 /// Go source-emitter facade and CLI-specific module adapters.
 pub mod go;
-#[cfg(feature = "hir-haskell")]
-/// Haskell source-emitter facade, compiled only with `hir-haskell`.
-pub mod haskell;
 /// Shared generated-name helpers; target declaration catalogs remain with each emitter.
 pub(crate) mod hygiene;
 /// Read-only analyzed-fact and carried-provider contracts for HIR source emission.
@@ -59,9 +50,6 @@ pub mod input;
 mod names;
 /// Feature-gated structural import/helper/runtime requirement collectors.
 pub mod needs;
-#[cfg(feature = "hir-pascal")]
-/// Free Pascal source-emitter facade, compiled only with `hir-pascal`.
-pub mod pascal;
 #[cfg(feature = "hir-python")]
 /// Python source-emitter facade and compiler integration tests.
 pub mod python;
@@ -157,21 +145,9 @@ mod scalar_math_emit_test;
 
 // The failable-facts conversion under test is gated to the non-rust backends
 // that call it, so its tests carry the same feature gate.
-#[cfg(all(
-    test,
-    any(
-        feature = "hir-go",
-        feature = "hir-ts",
-        feature = "hir-swift",
-        feature = "hir-haskell"
-    )
-))]
+#[cfg(all(test, any(feature = "hir-go", feature = "hir-ts", feature = "hir-swift")))]
 #[path = "failable_facts_test.rs"]
 mod failable_facts_test;
-
-#[cfg(all(test, feature = "hir-haskell"))]
-#[path = "haskell_emit_test.rs"]
-mod haskell_emit_test;
 
 #[cfg(all(
     test,
@@ -274,8 +250,7 @@ mod unhandled_call_main_emit_test;
     feature = "hir-ts",
     feature = "hir-faber",
     feature = "hir-swift",
-    feature = "hir-python",
-    feature = "hir-haskell"
+    feature = "hir-python"
 ))]
 #[path = "non_null_method_call_emit_test.rs"]
 mod non_null_method_call_emit_test;
@@ -287,8 +262,7 @@ mod non_null_method_call_emit_test;
     feature = "hir-ts",
     feature = "hir-faber",
     feature = "hir-swift",
-    feature = "hir-python",
-    feature = "hir-haskell"
+    feature = "hir-python"
 ))]
 #[path = "nondum_function_emit_test.rs"]
 mod nondum_function_emit_test;
@@ -387,8 +361,7 @@ fn mir_backed_requires_driver() -> CodegenError {
     feature = "hir-go",
     feature = "hir-ts",
     feature = "hir-swift",
-    feature = "hir-python",
-    feature = "hir-haskell"
+    feature = "hir-python"
 ))]
 fn failable_facts(facts: &crate::semantic::FunctionFactTable) -> radix_hir::FailableFacts {
     let mut err_tys = handroll::FxHashMap::default();
@@ -589,10 +562,6 @@ pub fn generate_from_analyzed_with_host(
         Target::HirGo => generate_go_from_analyzed(analysis, hir, module_name, host_worker_count),
         Target::HirSwift => generate_swift_from_analyzed(analysis, hir, output_mode, module_name, host_worker_count),
         Target::HirPython => generate_python_from_analyzed(analysis, hir, host_worker_count),
-        Target::HirHaskell => generate_haskell_from_analyzed(analysis, hir),
-        Target::HirPascal => generate_pascal_from_analyzed(analysis, hir),
-        Target::HirCobol => generate_cobol_from_analyzed(analysis, hir),
-        Target::HirFortran => generate_fortran_from_analyzed(analysis, hir),
         Target::HirC => generate_c_from_analyzed(analysis, hir, host_worker_count),
         #[cfg(feature = "hir-faber")]
         Target::HirFaber => faber::generate_from_analyzed(analysis, surface),
@@ -604,11 +573,8 @@ pub fn generate_from_analyzed_with_host(
         | Target::MirClif
         | Target::MirAmd
         | Target::MirMetal
-        | Target::MirWgsl
         | Target::AirStableHlo
         | Target::MirSexp
-        | Target::MirEvm
-        | Target::MirBasic
         | Target::MirScena => Err(mir_backed_requires_driver()),
     }
 }
@@ -715,8 +681,7 @@ fn generate_rust_from_analyzed(
     feature = "hir-ts",
     feature = "hir-go",
     feature = "hir-swift",
-    feature = "hir-python",
-    feature = "hir-haskell"
+    feature = "hir-python"
 ))]
 pub(crate) fn display_tokens_for_module(analysis: &dyn CodegenAnalysis) -> radix_codegen_shared::names::DisplayTokens {
     analysis.display_tokens().clone()
@@ -728,8 +693,7 @@ pub(crate) fn display_tokens_for_module(analysis: &dyn CodegenAnalysis) -> radix
     feature = "hir-ts",
     feature = "hir-go",
     feature = "hir-swift",
-    feature = "hir-python",
-    feature = "hir-haskell"
+    feature = "hir-python"
 ))]
 #[path = "display_tokens_test.rs"]
 mod display_tokens_test;
@@ -2586,91 +2550,6 @@ fn generate_python_from_analyzed(
     _host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirPython))
-}
-
-/// Supply module display tokens and wrap the COBOL leaf's source carrier.
-#[cfg(feature = "hir-cobol")]
-fn generate_cobol_from_analyzed(
-    analysis: &dyn CodegenAnalysis,
-    hir: &HirModule,
-) -> Result<crate::Output, CodegenError> {
-    let mut r#gen = cobol::CobolCodegen::new(hir, analysis.interner());
-    r#gen.set_display_tokens(analysis.display_tokens().clone());
-    let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
-    Ok(crate::Output::Cobol(crate::CobolOutput { code: output.code }))
-}
-
-/// Preserve the dispatch signature in builds without this emitter; always reject.
-#[cfg(not(feature = "hir-cobol"))]
-fn generate_cobol_from_analyzed(
-    _analysis: &dyn CodegenAnalysis,
-    _hir: &HirModule,
-) -> Result<crate::Output, CodegenError> {
-    Err(unavailable_target_error(Target::HirCobol))
-}
-
-/// Supply analyzed function effects and display tokens to the Haskell leaf.
-#[cfg(feature = "hir-haskell")]
-fn generate_haskell_from_analyzed(
-    analysis: &dyn CodegenAnalysis,
-    hir: &HirModule,
-) -> Result<crate::Output, CodegenError> {
-    let mut r#gen = haskell::HaskellCodegen::new(hir, analysis.interner());
-    r#gen.set_display_tokens(display_tokens_for_module(analysis));
-    r#gen.set_failable_facts(&failable_facts(analysis.function_facts()));
-    let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
-    Ok(crate::Output::Haskell(crate::HaskellOutput { code: output.code }))
-}
-
-/// Preserve the dispatch signature in builds without this emitter; always reject.
-#[cfg(not(feature = "hir-haskell"))]
-fn generate_haskell_from_analyzed(
-    _analysis: &dyn CodegenAnalysis,
-    _hir: &HirModule,
-) -> Result<crate::Output, CodegenError> {
-    Err(unavailable_target_error(Target::HirHaskell))
-}
-
-/// Supply module display tokens and wrap the Free Pascal leaf's source carrier.
-#[cfg(feature = "hir-pascal")]
-fn generate_pascal_from_analyzed(
-    analysis: &dyn CodegenAnalysis,
-    hir: &HirModule,
-) -> Result<crate::Output, CodegenError> {
-    let mut r#gen = pascal::PascalCodegen::new(hir, analysis.interner());
-    r#gen.set_display_tokens(analysis.display_tokens().clone());
-    let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
-    Ok(crate::Output::Pascal(crate::PascalOutput { code: output.code }))
-}
-
-/// Preserve the dispatch signature in builds without this emitter; always reject.
-#[cfg(not(feature = "hir-pascal"))]
-fn generate_pascal_from_analyzed(
-    _analysis: &dyn CodegenAnalysis,
-    _hir: &HirModule,
-) -> Result<crate::Output, CodegenError> {
-    Err(unavailable_target_error(Target::HirPascal))
-}
-
-/// Supply module display tokens and wrap the Fortran leaf's source carrier.
-#[cfg(feature = "hir-fortran")]
-fn generate_fortran_from_analyzed(
-    analysis: &dyn CodegenAnalysis,
-    hir: &HirModule,
-) -> Result<crate::Output, CodegenError> {
-    let mut r#gen = fortran::FortranCodegen::new(hir, analysis.interner());
-    r#gen.set_display_tokens(analysis.display_tokens().clone());
-    let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
-    Ok(crate::Output::Fortran(crate::FortranOutput { code: output.code }))
-}
-
-/// Preserve the dispatch signature in builds without this emitter; always reject.
-#[cfg(not(feature = "hir-fortran"))]
-fn generate_fortran_from_analyzed(
-    _analysis: &dyn CodegenAnalysis,
-    _hir: &HirModule,
-) -> Result<crate::Output, CodegenError> {
-    Err(unavailable_target_error(Target::HirFortran))
 }
 
 /// Supply module display tokens and wrap the C leaf's translation-unit source.
