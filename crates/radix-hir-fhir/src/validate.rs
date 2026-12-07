@@ -1,6 +1,6 @@
 //! In-memory integrity checks for decoded analyzed-HIR snapshots, before live reconstruction.
 //!
-//! The postcard unit decoder and the `MessagePack` codecs supply a borrowed [`HirArtifact`]
+//! The postcard and S-expression unit decoders supply a borrowed [`HirArtifact`]
 //! plus its type/interner lengths after wire-header checks and payload deserialization. This
 //! module checks HIR, type/index snapshots, resolver exports, semantic side tables, carried
 //! providers, and selected presentation records together. Byte decoding, schema/shape

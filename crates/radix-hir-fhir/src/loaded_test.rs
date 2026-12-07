@@ -135,11 +135,6 @@ fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
         load(&bytes).expect("load bytes"),
         load_sexp(&text).expect("load text"),
         load_sexp(&format!("+++ sexp hir\r\n{text}")).expect("load section"),
-        reconstruct(
-            crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&artifact).unwrap())
-                .expect("decode MessagePack"),
-        )
-        .expect("load MessagePack"),
     ] {
         let LoadedProviderEntry::Unit(provider) = &loaded.provider_units["provider"] else {
             panic!("provider")

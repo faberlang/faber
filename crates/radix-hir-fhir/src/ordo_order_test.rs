@@ -8,7 +8,6 @@
 use crate::artifact::{HirArtifact, OrdoOrderComparisonWire};
 use crate::decode::{decode, encode};
 use crate::error::HirArtifactError;
-use crate::msgpack::{decode_msgpack, encode_msgpack};
 use crate::test_support::stub_artifact;
 use radix_hir::{
     HirBinOp, HirBlock, HirEnum, HirExpression, HirExpressionKind, HirId, HirItem, HirItemKind,
@@ -126,18 +125,6 @@ fn ordo_order_rows_survive_the_postcard_round_trip() {
         "the rows keep declaration order and their declared discriminants, negative included"
     );
     assert_eq!(decoded, original);
-}
-
-#[test]
-fn ordo_order_rows_survive_the_msgpack_round_trip() {
-    let original = ordo_comparison_artifact();
-    let bytes = encode_msgpack(&original).expect("encode ordo comparison artifact");
-    let decoded = decode_msgpack(&bytes).expect("decode ordo comparison artifact");
-
-    assert_eq!(
-        decoded.tensor_edge_policies.ordo_order,
-        original.tensor_edge_policies.ordo_order
-    );
 }
 
 #[test]

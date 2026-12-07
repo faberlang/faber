@@ -71,9 +71,8 @@ fn the_wire_schema_version_covers_authored_affine_range_bounds() {
 }
 
 #[test]
-fn a_ranged_type_round_trips_through_the_msgpack_envelope() {
-    // The envelope has no 128-bit integer: the ends of a range travel as two
-    // 64-bit halves, including a u64 range past `i64::MAX` and a negative end.
+fn a_ranged_type_round_trips_through_the_unit_codec() {
+    // Preserve a u64 range past `i64::MAX` and a negative endpoint.
     let mut types = TypeTable::new();
     let high = types.ranged_int(
         IntPolicy::Saturating,
@@ -90,8 +89,8 @@ fn a_ranged_type_round_trips_through_the_msgpack_envelope() {
     let mut artifact = stub_artifact();
     artifact.types = types.snapshot();
 
-    let bytes = crate::msgpack::encode_msgpack(&artifact).expect("msgpack encode");
-    let decoded = crate::msgpack::decode_msgpack(&bytes).expect("msgpack decode");
+    let bytes = crate::encode(&artifact).expect("unit encode");
+    let decoded = crate::decode(&bytes).expect("unit decode");
     let restored = TypeTable::from_snapshot(decoded.types).expect("restore the type table");
     assert_eq!(
         restored.ranged_int_parts(high),

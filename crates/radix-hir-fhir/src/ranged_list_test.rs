@@ -39,15 +39,15 @@ fn a_length_range_round_trips_with_element_and_ends() {
 }
 
 #[test]
-fn a_length_range_round_trips_through_the_msgpack_envelope() {
+fn a_length_range_round_trips_through_the_unit_codec() {
     let mut types = TypeTable::new();
     let int = types.primitive(Primitive::Int);
     let huge = types.ranged_array(int, 1, Some(u64::MAX));
     let mut artifact = stub_artifact();
     artifact.types = types.snapshot();
 
-    let bytes = crate::msgpack::encode_msgpack(&artifact).expect("msgpack encode");
-    let decoded = crate::msgpack::decode_msgpack(&bytes).expect("msgpack decode");
+    let bytes = crate::encode(&artifact).expect("unit encode");
+    let decoded = crate::decode(&bytes).expect("unit decode");
     let restored = TypeTable::from_snapshot(decoded.types).expect("restore the type table");
     assert!(matches!(
         restored.get(huge),

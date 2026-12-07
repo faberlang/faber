@@ -54,13 +54,10 @@ fn artifact_with(domain: u32) -> HirArtifact {
 }
 
 #[test]
-fn lockstep_thread_mode_and_domain_round_trip_in_postcard_and_msgpack() {
+fn lockstep_thread_mode_and_domain_round_trip_in_postcard() {
     let artifact = artifact_with(7);
     let bytes = crate::decode::encode(&artifact).expect("encode threaded lockstep");
     let decoded = crate::decode::decode(&bytes).expect("decode threaded lockstep");
-    assert_eq!(decoded.hir.items, artifact.hir.items);
-    let bytes = crate::msgpack::encode_msgpack(&artifact).expect("msgpack-encode");
-    let decoded = crate::msgpack::decode_msgpack(&bytes).expect("msgpack-decode");
     assert_eq!(decoded.hir.items, artifact.hir.items);
 }
 

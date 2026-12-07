@@ -1,12 +1,10 @@
-//! Tests for `crate::hir::package`: package build/load round-trips,
-//! determinism, and fail-closed loading.
+//! Tests for loaded units and device metadata collection.
 
 use super::*;
 use crate::codegen::{Target, generate_from_analyzed};
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::locale::{KeywordSurface, latin_locale_pack};
 use crate::mir::MirLoweringOptions;
-use radix_hir_fhir::encode_package_msgpack;
 
 fn analyze(name: &str, source: &str) -> AnalyzedModule {
     analyze_with(name, source, Config::default().with_latin_locale())
@@ -17,304 +15,34 @@ fn analyze_with(name: &str, source: &str, config: Config) -> AnalyzedModule {
     analyze_source(&session, name, source, AnalyzeRequest::default()).expect("analyze test source")
 }
 
-fn input<'a>(relative_path: &'a str, is_entry: bool, analysis: &'a AnalyzedModule) -> PackageUnitInput<'a> {
-    PackageUnitInput {
-        relative_path: relative_path.to_owned(),
-        module_segments: vec![relative_path.to_owned()],
-        is_entry,
-        export_names: vec!["greet".to_owned()],
-        local_links: vec![],
-        library_imports: vec![],
-        content_hash: format!("sha256:{relative_path}"),
-        analysis,
-    }
-}
-
-fn sample_source(name: &str) -> String {
-    format!("incipit {{\n    nota \"{name}\"\n}}\n")
-}
-
-fn sample_dependencies() -> Vec<PackageDependencyWire> {
-    vec![PackageDependencyWire {
-        name: "norma".to_owned(),
-        version: "1.0.0".to_owned(),
-        lock_identity: "path:/tmp/norma".to_owned(),
-        checksum: None,
-    }]
-}
-
-#[cfg(feature = "hir-rust")]
 #[test]
-fn package_round_trip_two_modules() {
-    let main = analyze("main.fab", &sample_source("salve"));
-    let aux = analyze("aux.fab", &sample_source("vale"));
-    let pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
-        "main.fab",
-        None,
-        vec![input("aux.fab", false, &aux), input("main.fab", true, &main)],
-        sample_dependencies(),
-    )
-    .expect("build package");
-    let bytes = encode_package_msgpack(&pkg).expect("encode package");
-
-    let loaded = load_package(&bytes).expect("load package");
-    assert_eq!(loaded.identity.name, "exemplum");
-    assert_eq!(loaded.entry_path, "main.fab");
-    assert_eq!(loaded.modules.len(), 2);
-    assert_eq!(loaded.dependencies.len(), 1);
-
-    let entry = loaded
-        .modules
-        .iter()
-        .find(|module| module.is_entry)
-        .expect("entry module");
-    assert_eq!(entry.relative_path, "main.fab");
-
-    // Loaded units must codegen identically to the originals (per-unit
-    // source → fhir → target == source → target).
-    let latin = latin_locale_pack();
-    let surface = KeywordSurface::new(&latin);
-    for (loaded_module, original) in loaded.modules.iter().zip([&aux, &main]) {
-        let loaded_output =
-            generate_from_analyzed(Target::HirRust, &loaded_module.unit, &surface).expect("loaded codegen");
-        let original_output = generate_from_analyzed(Target::HirRust, original, &surface).expect("original codegen");
-        assert_eq!(output_code(&loaded_output), output_code(&original_output));
-    }
-}
-
-/// Extract the code string from a codegen [`crate::Output`] (Rust lane).
-fn output_code(output: &crate::Output) -> &str {
-    match output {
-        crate::Output::Rust(o) => &o.code,
-        _ => panic!("unexpected non-Rust output variant in package test"),
-    }
-}
-
-#[test]
-fn loaded_package_preserves_links_and_faber_output() {
-    let main = analyze(
+fn sexp_loaded_unit_preserves_faber_output() {
+    let original = analyze(
         "main.fab",
         r#"
-discretio Event { Click { numerus x }, Quit }
 @ publica
 functio computa(numerus x) → numerus {
     si x ≻ 10 { redde x * 2 }
     redde x + 1
 }
-incipit {
-    sit Event event ← finge Click { x = 7 }
-    discerne event {
-        casu Click sit x { nota computa(x) }
-        casu Quit { nota "quit" }
-    }
-}
+incipit { nota computa(7) }
 "#,
     );
-    let aux = analyze(
-        "aux.fab",
-        r"
-@ publica
-functio auxilia(numerus x) → numerus {
-    sit numerus duplum ← x * 2
-    redde duplum + 1
-}
-",
-    );
-    let mut main_input = input("main.fab", true, &main);
-    main_input.export_names = vec!["computa".to_owned()];
-    main_input.local_links = vec![LocalLinkWire { binding: "aux".to_owned(), target: "aux.fab".to_owned() }];
-    main_input.library_imports = vec![LibraryImportWire {
-        binding: "mathesis".to_owned(),
-        package: "norma".to_owned(),
-        module: vec!["mathesis".to_owned()],
-    }];
-    let mut aux_input = input("aux.fab", false, &aux);
-    aux_input.export_names = vec!["auxilia".to_owned()];
-    let pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
-        "main.fab",
-        None,
-        vec![aux_input, main_input],
-        sample_dependencies(),
-    )
-    .expect("build package");
-    let loaded = load_package(&encode_package_msgpack(&pkg).expect("encode")).expect("load");
-    assert_eq!(loaded.identity, pkg.identity);
-    assert_eq!(loaded.entry_path, pkg.entry_path);
-    assert_eq!(loaded.entry_frontmatter, pkg.entry_frontmatter);
-    assert_eq!(loaded.dependencies, pkg.dependencies);
-    assert_eq!(loaded.modules.len(), 2);
+    let artifact = crate::hir::serialize::from_analyzed(&original, "hash", "main.fab");
+    let text = radix_hir_fhir::encode_sexp(&artifact).expect("encode");
+    let loaded = crate::hir::artifact::load_fhir_sexp(&text).expect("load");
     let latin = latin_locale_pack();
     let surface = KeywordSurface::new(&latin);
-    for (module, original) in loaded.modules.iter().zip([&aux, &main]) {
-        let record = pkg
-            .modules
-            .iter()
-            .find(|record| record.path == module.relative_path)
-            .expect("record");
-        assert_eq!(module.module_segments, record.module_segments);
-        assert_eq!(module.is_entry, record.is_entry);
-        assert_eq!(module.export_names, record.export_names);
-        assert_eq!(module.local_links, record.local_links);
-        assert_eq!(module.library_imports, record.library_imports);
-        let original_output = generate_from_analyzed(Target::HirFaber, original, &surface).expect("original emit");
-        let loaded_output = generate_from_analyzed(Target::HirFaber, &module.unit, &surface).expect("loaded emit");
-        let (crate::Output::Faber(original_output), crate::Output::Faber(loaded_output)) =
-            (original_output, loaded_output)
-        else {
-            panic!("expected Faber output");
-        };
-        assert!(!loaded_output.code.is_empty());
-        assert_eq!(loaded_output.code, original_output.code);
-    }
-}
-
-#[test]
-fn package_build_is_deterministic_across_input_order() {
-    let main = analyze("main.fab", &sample_source("salve"));
-    let aux = analyze("aux.fab", &sample_source("vale"));
-
-    let build = |modules: Vec<PackageUnitInput<'_>>| {
-        build_package(
-            PackageIdentityWire {
-                name: "exemplum".to_owned(),
-                version: "1.0.0".to_owned(),
-                edition: "balbus".to_owned(),
-            },
-            "main.fab",
-            None,
-            modules,
-            sample_dependencies(),
-        )
-        .expect("build package")
+    let original_output = generate_from_analyzed(Target::HirFaber, &original, &surface).expect("original emit");
+    let loaded_output = generate_from_analyzed(Target::HirFaber, &loaded, &surface).expect("loaded emit");
+    let (crate::Output::Faber(original_output), crate::Output::Faber(loaded_output)) = (original_output, loaded_output)
+    else {
+        panic!("expected Faber output")
     };
-
-    let forward = encode_package_msgpack(&build(vec![input("aux.fab", false, &aux), input("main.fab", true, &main)]))
-        .expect("encode forward");
-
-    let reversed = encode_package_msgpack(&build(vec![input("main.fab", true, &main), input("aux.fab", false, &aux)]))
-        .expect("encode reversed");
-
-    assert_eq!(forward, reversed, "input order must not affect package bytes");
+    assert!(!loaded_output.code.is_empty());
+    assert_eq!(loaded_output.code, original_output.code);
 }
 
-#[test]
-fn package_load_from_disk_round_trip() {
-    let unit = analyze("main.fab", &sample_source("salve"));
-    let pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
-        "main.fab",
-        None,
-        vec![input("main.fab", true, &unit)],
-        vec![],
-    )
-    .expect("build package");
-    let bytes = encode_package_msgpack(&pkg).expect("encode package");
-
-    // Write and read back from disk: the loader must not need the source or
-    // any in-memory analysis state (source-independent re-entry).
-    let path = std::env::temp_dir().join(format!("radix-fhir-package-test-{}.fhirpkg", std::process::id()));
-    std::fs::write(&path, &bytes).expect("write package artifact");
-    let from_disk = std::fs::read(&path).expect("read package artifact");
-    let _ = std::fs::remove_file(&path);
-
-    let loaded = load_package(&from_disk).expect("load package from disk");
-    assert_eq!(loaded.modules.len(), 1);
-    assert!(loaded.modules[0].is_entry);
-}
-
-#[test]
-fn package_load_rejects_tampered_unit_payload() {
-    let unit = analyze("main.fab", &sample_source("salve"));
-    let pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
-        "main.fab",
-        None,
-        vec![input("main.fab", true, &unit)],
-        vec![],
-    )
-    .expect("build package");
-    let mut bytes = encode_package_msgpack(&pkg).expect("encode package");
-    // Flip a byte in the unit payload region (past the version prefix + a
-    // couple of fields). Any decode outcome must be a structured error —
-    // never a panic, never a silently truncated package.
-    let mid = bytes.len() / 2;
-    bytes[mid] ^= 0xff;
-    assert!(load_package(&bytes).is_err(), "tampered unit payload must fail closed");
-}
-
-#[test]
-fn load_package_rejects_legacy_postcard_fail_closed() {
-    // FPF-5: the v1 postcard envelope is retired. The product loader reads
-    // only the v2 MessagePack wire and rejects postcard bytes with the named
-    // legacy error naming the ratchet — no fallback decode, no dual writer.
-    let unit = analyze("main.fab", &sample_source("salve"));
-    let mut pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
-        "main.fab",
-        None,
-        vec![input("main.fab", true, &unit)],
-        vec![],
-    )
-    .expect("build package");
-    pkg.package_schema_version = 1;
-    let legacy_bytes = postcard::to_allocvec(&pkg).expect("encode legacy postcard package");
-
-    match load_package(&legacy_bytes) {
-        Err(FhirPackageError::LegacyPostcardPackage { found, expected }) => {
-            assert_eq!(found, 1);
-            assert_eq!(expected, 2);
-            let text = FhirPackageError::LegacyPostcardPackage { found, expected }.to_string();
-            assert!(text.contains("legacy"), "the rejection must name the legacy wire: {text}");
-            assert!(text.contains("v2"), "the rejection must name the ratchet target: {text}");
-        }
-        Err(other) => panic!("expected the named legacy rejection, got {other:?}"),
-        Ok(loaded) => panic!("legacy postcard bytes must not load, got {} modules", loaded.modules.len()),
-    }
-}
-
-#[test]
-fn package_entry_flag_is_single_and_matches_entry_path() {
-    let main = analyze("main.fab", &sample_source("salve"));
-    let aux = analyze("aux.fab", &sample_source("vale"));
-    let pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
-        "main.fab",
-        None,
-        vec![input("aux.fab", false, &aux), input("main.fab", true, &main)],
-        vec![],
-    )
-    .expect("build package");
-    let loaded = load_package(&encode_package_msgpack(&pkg).expect("encode package")).expect("load package");
-    let flagged = loaded
-        .modules
-        .iter()
-        .filter(|module| module.is_entry)
-        .collect::<Vec<_>>();
-    assert_eq!(flagged.len(), 1);
-    assert_eq!(flagged[0].relative_path, loaded.entry_path);
-}
-
-#[test]
-fn package_dependencies_survive_round_trip() {
-    let unit = analyze("main.fab", &sample_source("salve"));
-    let pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
-        "main.fab",
-        None,
-        vec![input("main.fab", true, &unit)],
-        sample_dependencies(),
-    )
-    .expect("build package");
-    let loaded = load_package(&encode_package_msgpack(&pkg).expect("encode package")).expect("load package");
-    assert_eq!(loaded.dependencies.len(), 1);
-    assert_eq!(loaded.dependencies[0].name, "norma");
-    assert_eq!(loaded.dependencies[0].lock_identity, "path:/tmp/norma");
-}
-
-/// Device source: a plain helper, a public `@ nucleum` entry, and a private
-/// `@ nucleum` helper — visibility is the launch surface.
 fn kernel_source() -> &'static str {
     r"
 @ nucleum
@@ -333,19 +61,6 @@ functio secret(f32 x) → f32 {
     redde x
 }
 "
-}
-
-fn kernel_input<'a>(relative_path: &'a str, analysis: &'a AnalyzedModule) -> PackageUnitInput<'a> {
-    PackageUnitInput {
-        relative_path: relative_path.to_owned(),
-        module_segments: vec![relative_path.to_owned()],
-        is_entry: true,
-        export_names: vec!["helper".to_owned(), "k".to_owned()],
-        local_links: vec![],
-        library_imports: vec![],
-        content_hash: format!("sha256:{relative_path}"),
-        analysis,
-    }
 }
 
 fn kernel_item<'a>(metadata: &'a NucleumProgramMetadata, name: &str) -> &'a NucleumItemMetadata {
@@ -403,38 +118,7 @@ fn kernel_metadata_records_device_body_identity() {
 }
 
 #[test]
-fn kernel_package_round_trip_preserves_visibility_roles() {
-    let unit = analyze("device.fab", kernel_source());
-    let pkg = build_package(
-        PackageIdentityWire { name: "nucleum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
-        "device.fab",
-        None,
-        vec![kernel_input("device.fab", &unit)],
-        vec![],
-    )
-    .expect("build package");
-    let loaded = load_package(&encode_package_msgpack(&pkg).expect("encode")).expect("load");
-    assert_eq!(loaded.nucleum.dispatch_and_reflection_names(), vec!["k".to_owned()]);
-    assert_eq!(
-        loaded.nucleum.omitted_target_symbol_names(),
-        vec!["helper".to_owned(), "secret".to_owned()]
-    );
-    assert_eq!(kernel_item(&loaded.nucleum, "k").visibility, NucleumVisibility::Public);
-    assert_eq!(kernel_item(&loaded.nucleum, "secret").visibility, NucleumVisibility::Private);
-    for name in ["k", "secret"] {
-        let body = kernel_item(&loaded.nucleum, name)
-            .body
-            .as_ref()
-            .expect("body survives package round trip");
-        assert!(
-            body.effect_summary.is_empty(),
-            "{name} must not acquire device effects on the wire"
-        );
-    }
-}
-
-#[test]
-fn package_build_rejects_signature_only_public_kernel() {
+fn metadata_rejects_signature_only_public_kernel() {
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -447,19 +131,9 @@ fn package_build_rejects_signature_only_public_kernel() {
         AnalyzeRequest::default(),
     )
     .expect("bodyless kernel declaration analyzes");
-    let result = build_package(
-        PackageIdentityWire { name: "nucleum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
-        "iface.fab",
-        None,
-        vec![kernel_input("iface.fab", &unit)],
-        vec![],
-    );
-    assert!(matches!(
-        result,
-        Err(FhirPackageError::MalformedUnit { module, detail })
-            if module == "iface.fab"
-                && detail == "signature-only nucleum device function `helper` cannot be imported"
-    ));
+    let result = merge_nucleum_units([(&unit, "iface.fab")].into_iter());
+    assert!(matches!(result, Err(NucleumPackageError::SignatureOnlyImport { module, name })
+        if module == "iface.fab" && name == "helper"));
 }
 
 #[test]
@@ -662,7 +336,7 @@ functio g(f32 x) → f32 {
 }
 ",
     );
-    let metadata = nucleum_metadata_from_unit_inputs(&[kernel_input("a.fab", &a), kernel_input("b.fab", &b)])
+    let metadata = merge_nucleum_units([(&a, "a.fab"), (&b, "b.fab")].into_iter())
         .expect("same-named functions of different modules are not a call cycle");
     assert_eq!(metadata.items.len(), 4);
 }

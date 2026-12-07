@@ -10,8 +10,7 @@
 //! These functions operate only on memory, with no source reads, diagnostics, or tool
 //! execution. The returned snapshot still needs live-arena reconstruction in
 //! `crate::loaded`, which can reject further structural problems.
-//! The separately versioned package codecs are exposed through `crate::package` and
-//! the crate-root `MessagePack` entry points.
+//! Bundle manifest validation is exposed separately through `crate::package`.
 
 use crate::artifact::{HirArtifact, SCHEMA_VERSION};
 use crate::error::HirArtifactError;

@@ -63,9 +63,7 @@ fn shaped_conversion_round_trips_with_glyphs_and_tails_in_each_codec() {
     let unit = unit();
     let postcard = decode(&encode(&unit).unwrap()).unwrap();
     let text = decode_sexp(&encode_sexp(&unit).unwrap()).unwrap();
-    let msgpack =
-        crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&unit).unwrap()).unwrap();
-    for decoded in [postcard, text, msgpack] {
+    for decoded in [postcard, text] {
         assert_eq!(decoded.schema_version, SCHEMA_VERSION);
         assert_eq!(decoded.hir.entry, unit.hir.entry);
     }

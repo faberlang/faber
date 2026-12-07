@@ -19,11 +19,6 @@
 //! rules; neither an eligibility row nor a target report certifies runtime permission or launch
 //! success.
 //!
-//! Package envelopes have an independent schema: [`encode_package_msgpack`] and
-//! [`decode_package_msgpack`] implement the live named-field `MessagePack` format.
-//! Package structure and errors live in
-//! [`package`], separately from the unit contract.
-//!
 //! This crate works on in-memory data, returning structured errors rather than emitting
 //! diagnostics, reading source files, launching tools, or executing programs. Snapshot
 //! assembly belongs to `radix-module/src/hir/serialize.rs`; [`loaded`] reconstructs
@@ -55,11 +50,7 @@ pub use callable_discipline::{CallableDisciplineKeyWire, CallableDisciplineWire}
 pub use conversion_policy::conversion_policy_verdicts;
 mod decode;
 mod error;
-mod msgpack;
-/// Independently versioned package envelope and metadata.
-///
-/// The live named-field format uses [`encode_package_msgpack`] and [`decode_package_msgpack`];
-/// package-envelope acceptance remains distinct from unit reconstruction and compiler admission.
+/// Bundle manifest and package metadata.
 pub mod package;
 /// Canonical S-expression primitives for portable HIR values.
 pub mod sexp;
@@ -73,6 +64,8 @@ mod await_variant_test;
 mod axis_sugar_variant_test;
 #[cfg(test)]
 mod commune_emit_test;
+#[cfg(test)]
+mod discard_test;
 #[cfg(test)]
 mod implied_range_test;
 #[cfg(test)]
@@ -105,15 +98,11 @@ pub use artifact::*;
 pub use decode::{decode, encode};
 /// Structured unit decode, integrity, and reconstruction failures.
 pub use error::HirArtifactError;
+/// Package metadata, defined in [`package`].
+pub use package::{
+    BUNDLE_SCHEMA_VERSION, BundleManifest, BundleModule, FhirPackageError, LibraryImportWire,
+    LocalLinkWire, PackageDependencyWire, PackageIdentityWire, validate_bundle_manifest,
+};
 /// Derived serialized-shape fingerprint implemented in `shape.rs`; see [`wire_shape_hash`]
 /// for its cache, reflection-failure fallback, and coverage limits.
 pub use shape::wire_shape_hash;
-// The MessagePack package codecs are the live package wire.
-/// Live named-field `MessagePack` package codec, implemented in `msgpack.rs`.
-pub use msgpack::{MsgpackError, decode_package_msgpack, encode_package_msgpack};
-/// Package metadata, defined in [`package`].
-pub use package::{
-    BUNDLE_SCHEMA_VERSION, BundleManifest, BundleModule, FhirPackage, FhirPackageError,
-    FhirPackageModule, LibraryImportWire, LocalLinkWire, PACKAGE_SCHEMA_VERSION,
-    PackageDependencyWire, PackageIdentityWire, validate_bundle_manifest,
-};

@@ -71,29 +71,18 @@ fn folded_step() -> HirExpression {
     }
 }
 
-/// The decoded fact after both wire codecs re-derive it; the two must agree.
+/// The decoded fact after the wire boundary re-derives it.
 fn decoded_fact(artifact: &crate::artifact::HirArtifact) -> HirRangeStepFact {
     let bytes = encode(artifact).expect("encode postcard");
-    let postcard = decode(&bytes).expect("decode postcard");
-    let msgpack = crate::msgpack::decode_msgpack(
-        &crate::msgpack::encode_msgpack(artifact).expect("encode msgpack"),
-    )
-    .expect("decode msgpack");
-    let facts: Vec<HirRangeStepFact> = [&postcard, &msgpack]
-        .into_iter()
-        .map(|artifact| {
-            let HirItemKind::Function(function) = &artifact.hir.items[0].kind else {
-                panic!("stub artifact item must be a function");
-            };
-            let range = function.body.as_ref().unwrap().expr.as_ref().unwrap();
-            let HirExpressionKind::Range { step_fact, .. } = &range.kind else {
-                panic!("expected interval");
-            };
-            *step_fact
-        })
-        .collect();
-    assert_eq!(facts[0], facts[1], "postcard and msgpack must agree");
-    facts[0]
+    let artifact = decode(&bytes).expect("decode postcard");
+    let HirItemKind::Function(function) = &artifact.hir.items[0].kind else {
+        panic!("stub artifact item must be a function");
+    };
+    let range = function.body.as_ref().unwrap().expr.as_ref().unwrap();
+    let HirExpressionKind::Range { step_fact, .. } = &range.kind else {
+        panic!("expected interval");
+    };
+    *step_fact
 }
 
 #[test]

@@ -1398,14 +1398,6 @@ fn authored_types_v9_round_trip_preserves_nested_forms() {
         decoded.presentation.authored_types,
         artifact.presentation.authored_types
     );
-
-    let msgpack = crate::msgpack::encode_msgpack(&artifact).expect("encode msgpack artifact");
-    let decoded_msgpack =
-        crate::msgpack::decode_msgpack(&msgpack).expect("decode msgpack artifact");
-    assert_eq!(
-        decoded_msgpack.presentation.authored_types,
-        artifact.presentation.authored_types
-    );
 }
 
 fn short_b8_array_artifact() -> crate::artifact::HirArtifact {

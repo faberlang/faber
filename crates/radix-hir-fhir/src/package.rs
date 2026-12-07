@@ -7,31 +7,10 @@
 //! persistence live in `radix-program/src/fhir.rs`. Consumers still apply their own HIR admission
 //! and MIR lowering/linking checks after reconstruction.
 //!
-//! [`FhirPackage`] holds postcard unit bytes in memory. The live package codecs,
-//! [`crate::encode_package_msgpack`] and [`crate::decode_package_msgpack`], translate those bytes
-//! to and from nested named `MessagePack` values.
-//! Package and unit schema versions are independent gates.
-//!
-//! Producers supply package-relative canonical paths and coherent module metadata. Decoding checks
-//! unit integrity and matching source-hash strings, strict module/dependency/link order, one
-//! flagged entry matching `entry_path`, and local-link target membership. It does not normalize
-//! paths, parse frontmatter, verify source bytes, or acquire dependencies. Identity, module
-//! segments, exports, and library-import coordinates are carried without semantic checks. Ordering
-//! uses Rust string comparison on stored keys, not path collation or a topological dependency
-//! order. Local cycles, self-links, and modules unreachable from the entry are not rejected here.
-//!
-//! Encoders preserve supplied order rather than repairing it. Decode failures return
-//! [`FhirPackageError`] without a partial package. All operations are in memory: no source reads,
-//! filesystem discovery, external processes, diagnostic emission, or frontend passes occur here.
+//! Bundle manifests contain package coordinates and per-module metadata. Validation checks
+//! edition, ordering, entry membership, and local links without reading files or unit contents.
 
 use serde::{Deserialize, Serialize};
-
-/// Version accepted by the live `MessagePack` package decoder, independent of [`crate::artifact::SCHEMA_VERSION`].
-///
-/// Version 2 identifies the named-map envelope. Writers must stamp this value themselves;
-/// serialization does not replace a caller-supplied version. The live decoder rejects other
-/// envelope versions and classifies recognized legacy prefixes separately.
-pub const PACKAGE_SCHEMA_VERSION: u32 = 2;
 
 // ---------------------------------------------------------------------------
 // Wire types
@@ -145,97 +124,6 @@ pub struct LocalLinkWire {
     pub target: String,
 }
 
-/// One module's portable metadata and serialized analyzed-HIR artifact.
-///
-/// The producer must keep path, segments, exports, imports, and unit data coherent. Decoding
-/// validates the unit and the checks described on [`FhirPackage`], not every metadata relationship.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FhirPackageModule {
-    /// Canonical package-root-relative path, such as `src/main.fab`; the module ordering key.
-    /// Decoding compares strings but does not enforce relativity or normalize separators/segments.
-    /// It also does not compare this key with the unit's `source_identity.relative_path`.
-    pub path: String,
-    /// Logical module-name segments, such as `["main"]`; not rederived from `path` on decode. An
-    /// empty vector is preserved for the caller to interpret.
-    pub module_segments: Vec<String>,
-    /// Whether this is the entry module. Exactly one module must be flagged and match `entry_path`.
-    /// This does not require an executable entry block in the embedded HIR.
-    pub is_entry: bool,
-    /// Public export names for package assembly without source access; empty means none recorded.
-    /// Producers sort/deduplicate these names; decoding does not check order or agreement with HIR.
-    pub export_names: Vec<String>,
-    /// Explicit local imports, strictly sorted and unique by binding; empty means no recorded
-    /// links.
-    pub local_links: Vec<LocalLinkWire>,
-    /// Library coordinates used by this module; empty means none recorded. The builder sorts these
-    /// records, but decoding does not validate their order or resolution.
-    pub library_imports: Vec<LibraryImportWire>,
-    /// Producer's SHA-256 hex of the original source bytes, compared literally with the unit's
-    /// `source_identity.content_hash`. Neither the hex syntax nor the original bytes are checked
-    /// here.
-    pub source_hash: String,
-    /// Manifest copy of the unit schema version, checked separately for module-attributed errors.
-    pub unit_schema_version: u32,
-    /// Postcard-encoded [`crate::artifact::HirArtifact`] with its own version, shape hash, and companion tables.
-    /// The live `MessagePack` package wire embeds a named value instead, converting at codec
-    /// boundaries. Empty bytes cannot decode as a unit; there is no absent-unit sentinel.
-    pub unit: Vec<u8>,
-}
-
-/// Owned package envelope used by both package codecs.
-///
-/// Valid decoded packages have strictly increasing module paths and dependency names, one flagged
-/// entry matching `entry_path`, and strictly increasing local bindings with existing module
-/// targets. Each unit has passed its version, wire-shape, and referential-integrity gates, and its
-/// content-hash string agrees with the module record. These checks do not reestablish semantic
-/// analysis or prove that a backend can execute the package. Public construction alone establishes
-/// none of these facts. Derived serde deserialization alone also bypasses the gates: load wire
-/// bytes through the package codec entry points rather than treating `Deserialize` as validation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FhirPackage {
-    /// Envelope version: [`PACKAGE_SCHEMA_VERSION`] for `MessagePack`. First positional field in postcard;
-    /// emitted first as a named key in `MessagePack`, whose decoder looks it up by name.
-    pub package_schema_version: u32,
-    /// Manifest coordinates, preserved without manifest validation.
-    pub identity: PackageIdentityWire,
-    /// Exact path of the single module flagged as the entry; no path normalization occurs here.
-    pub entry_path: String,
-    /// Entry frontmatter as TOML text for the caller to parse. `None` means no frontmatter was
-    /// recorded; `Some("")` is distinct and preserved. This crate has no TOML parser.
-    pub entry_frontmatter: Option<String>,
-    /// Module records, strictly sorted by `path` and unique. Empty tables fail the entry check.
-    pub modules: Vec<FhirPackageModule>,
-    /// Dependency records, strictly sorted by `name` and unique; an empty list is permitted.
-    pub dependencies: Vec<PackageDependencyWire>,
-}
-
-impl From<&FhirPackage> for BundleManifest {
-    fn from(pkg: &FhirPackage) -> Self {
-        Self {
-            bundle_schema_version: BUNDLE_SCHEMA_VERSION,
-            identity: pkg.identity.clone(),
-            entry_path: pkg.entry_path.clone(),
-            entry_frontmatter: pkg.entry_frontmatter.clone(),
-            dependencies: pkg.dependencies.clone(),
-            modules: pkg
-                .modules
-                .iter()
-                .map(|module| BundleModule {
-                    path: module.path.clone(),
-                    module_segments: module.module_segments.clone(),
-                    is_entry: module.is_entry,
-                    export_names: module.export_names.clone(),
-                    local_links: module.local_links.clone(),
-                    library_imports: module.library_imports.clone(),
-                    source_hash: module.source_hash.clone(),
-                    freshness_stamp: None,
-                    unit_schema_version: module.unit_schema_version,
-                })
-                .collect(),
-        }
-    }
-}
-
 /// Validate bundle identity, ordering, entry, dependency and link invariants.
 ///
 /// This does not check unit schemas, paths, source hashes or unit contents.
@@ -282,54 +170,13 @@ pub(crate) fn validate_manifest_tables(pkg: &BundleManifest) -> Result<(), FhirP
 // FhirPackageError
 // ---------------------------------------------------------------------------
 
-/// Package codec, integrity, and downstream dependency failures.
-///
-/// Decoders return the first encountered failure rather than a partial package or diagnostics. Only
-/// `Malformed` exposes an underlying error through `std::error::Error::source`; other detail
-/// strings and module coordinates are carried directly. Dependency acquisition itself is not done
-/// by this crate, though its callers share this error surface.
+/// Manifest and downstream dependency validation failures.
 #[derive(Debug)]
 pub enum FhirPackageError {
-    /// A postcard serialization or decoding failure; the wrapped error is also the error source.
-    /// The legacy envelope decoder uses this for malformed input, while package assembly can use
-    /// it for unit serialization failures.
-    Malformed(postcard::Error),
-    /// `MessagePack` syntax/shape failure, or another codec error reduced to detail text.
-    MalformedMsgpack(String),
-    /// Input ended before the envelope could be consumed.
-    TruncatedPackage,
-    /// Envelope version mismatch.
+    /// Bundle schema version mismatch.
     ///
-    /// `found` is the input version and `expected` is the selected decoder's accepted version;
-    /// oversized `MessagePack` values are reported as `u32::MAX`.
+    /// `found` is the input version and `expected` is the supported bundle version.
     UnsupportedPackageSchemaVersion { found: u32, expected: u32 },
-    /// The live decoder recognized an integer prefix with following bytes as a legacy envelope. No
-    /// fallback postcard decoding occurs; the package must be rebuilt for the live format.
-    LegacyPostcardPackage {
-        /// Version inferred from the rejected prefix, not proof of a fully decoded legacy envelope.
-        found: u32,
-        /// Live `MessagePack` package version accepted by this reader.
-        expected: u32,
-    },
-    /// An embedded unit's manifest version or nested header version is unsupported.
-    UnsupportedUnitSchemaVersion {
-        /// Package-relative module path used to attribute the failure.
-        module: String,
-        /// Rejected version; oversized `MessagePack` values are represented by `u32::MAX`.
-        found: u32,
-        /// Unit schema version accepted by this reader.
-        expected: u32,
-    },
-    /// A nested `MessagePack` unit has a different derived wire shape despite an accepted version.
-    /// The legacy postcard decoder instead wraps unit shape errors in `MalformedUnit`.
-    UnsupportedUnitWireShape {
-        /// Module path whose nested unit failed the shape gate.
-        module: String,
-        /// Shape hash recorded in the nested unit.
-        found: u64,
-        /// Shape hash derived by this reader.
-        expected: u64,
-    },
     /// Embedded-unit decode or integrity failure.
     ///
     /// `module` identifies the unit by its stored module path. `detail` is the original error's
@@ -347,15 +194,6 @@ pub enum FhirPackageError {
     /// Unavailable dependency coordinate, also used here for adjacent duplicate dependency names.
     /// `name` and `version` identify the first duplicate row or the downstream missing artifact.
     MissingDependencyArtifact { name: String, version: String },
-    /// Module and unit disagree on the recorded source hash; no source bytes are read to check it.
-    MismatchedContentHash {
-        /// Module path whose two hash strings differ.
-        module: String,
-        /// Hash string declared by the module record.
-        expected: String,
-        /// Hash string in the embedded unit's source identity.
-        actual: String,
-    },
     /// A record list decreases by its ordering key; `what` identifies `"module table"`,
     /// `"dependencies"`, or `"local links"`. Equal adjacent keys use the duplicate-specific errors.
     Unsorted { what: &'static str },
@@ -371,37 +209,9 @@ pub enum FhirPackageError {
 impl std::fmt::Display for FhirPackageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Malformed(inner) => write!(f, "malformed FHIR package: {inner}"),
-            Self::MalformedMsgpack(detail) => {
-                write!(f, "malformed MessagePack FHIR package: {detail}")
-            }
-            Self::TruncatedPackage => write!(f, "truncated FHIR package: unexpected end of data"),
             Self::UnsupportedPackageSchemaVersion { found, expected } => write!(
                 f,
                 "unsupported FHIR package schema version {found} (expected {expected})"
-            ),
-            Self::LegacyPostcardPackage { found, expected } => write!(
-                f,
-                "legacy postcard-encoded FHIR package (schema v{found}) is no longer readable; \
-                 the live wire is MessagePack package schema v{expected} (ratcheted in FPF-5); \
-                 rebuild the package"
-            ),
-            Self::UnsupportedUnitSchemaVersion {
-                module,
-                found,
-                expected,
-            } => write!(
-                f,
-                "unsupported unit schema version {found} in module `{module}` (expected {expected})"
-            ),
-            Self::UnsupportedUnitWireShape {
-                module,
-                found,
-                expected,
-            } => write!(
-                f,
-                "unit in module `{module}` has wire shape {found:#018x} but this build reads {expected:#018x} \
-                 (a serialized type changed without a schema version bump); rebuild the package"
             ),
             Self::MalformedUnit { module, detail } => {
                 write!(f, "malformed unit `{module}` in FHIR package: {detail}")
@@ -422,14 +232,6 @@ impl std::fmt::Display for FhirPackageError {
                     "FHIR package dependency `{name}@{version}` is not available"
                 )
             }
-            Self::MismatchedContentHash {
-                module,
-                expected,
-                actual,
-            } => write!(
-                f,
-                "FHIR package module `{module}` source hash mismatch (expected {expected}, artifact has {actual})"
-            ),
             Self::Unsorted { what } => {
                 write!(f, "FHIR package {what} is not in canonical sorted order")
             }
@@ -441,43 +243,7 @@ impl std::fmt::Display for FhirPackageError {
     }
 }
 
-impl std::error::Error for FhirPackageError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Malformed(inner) => Some(inner),
-            _ => None,
-        }
-    }
-}
-
-impl From<crate::msgpack::MsgpackError> for FhirPackageError {
-    /// Preserve package errors and version/truncation categories at the loader boundary. Other
-    /// codec failures lose their original structure and become `MalformedMsgpack` text.
-    fn from(error: crate::msgpack::MsgpackError) -> Self {
-        match error {
-            crate::msgpack::MsgpackError::InvalidPackage(inner) => inner,
-            crate::msgpack::MsgpackError::UnsupportedPackageSchemaVersion { found, expected } => {
-                Self::UnsupportedPackageSchemaVersion { found, expected }
-            }
-            crate::msgpack::MsgpackError::Truncated => Self::TruncatedPackage,
-            crate::msgpack::MsgpackError::Decode(detail)
-            | crate::msgpack::MsgpackError::Encode(detail) => Self::MalformedMsgpack(detail),
-            crate::msgpack::MsgpackError::Invalid(inner) => {
-                Self::MalformedMsgpack(inner.to_string())
-            }
-            crate::msgpack::MsgpackError::UnsupportedSchemaVersion { found, expected } => {
-                Self::MalformedMsgpack(format!(
-                    "unsupported msgpack unit schema version {found} (expected {expected})"
-                ))
-            }
-            crate::msgpack::MsgpackError::UnsupportedWireShape { found, expected } => {
-                Self::MalformedMsgpack(format!(
-                    "unsupported msgpack unit wire shape {found:#018x} (expected {expected:#018x})"
-                ))
-            }
-        }
-    }
-}
+impl std::error::Error for FhirPackageError {}
 
 // ---------------------------------------------------------------------------
 // Package-level validation

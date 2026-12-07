@@ -51,12 +51,6 @@ fn carried_intermediate_ids_round_trip_and_reject_dangling_sites() {
         decoded.kernel_requirements.kernels[0].carried_intermediates,
         sites
     );
-    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
-    let decoded = crate::msgpack::decode_msgpack(&bytes).expect("msgpack validates carried sites");
-    assert_eq!(
-        decoded.kernel_requirements.kernels[0].carried_intermediates,
-        sites
-    );
 
     // An in-range hole is not a HIR identity, even when it is below an existing ID.
     artifact.kernel_requirements.kernels[0].carried_intermediates = vec![HirId(2)];
@@ -69,8 +63,6 @@ fn carried_intermediate_ids_round_trip_and_reject_dangling_sites() {
             ..
         })
     ));
-    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
-    assert!(crate::msgpack::decode_msgpack(&bytes).is_err());
 }
 
 #[test]
@@ -113,10 +105,6 @@ fn generic_call_ids_round_trip_and_reject_dangling_sites() {
         Some(HirId(3)),
         "the call identity survives the round trip"
     );
-    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
-    let decoded =
-        crate::msgpack::decode_msgpack(&bytes).expect("msgpack validates generic call ids");
-    assert_eq!(decoded.resolved_generic_calls[0].call_id, Some(HirId(3)));
 
     // An in-range hole is not a HIR identity, even when it is below an existing ID.
     artifact.resolved_generic_calls[0].call_id = Some(HirId(2));
@@ -129,24 +117,9 @@ fn generic_call_ids_round_trip_and_reject_dangling_sites() {
             ..
         })
     ));
-    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
-    assert!(crate::msgpack::decode_msgpack(&bytes).is_err());
 
     // No identity is permitted for producers that cannot supply a call node.
     artifact.resolved_generic_calls[0].call_id = None;
-    let bytes = crate::encode(&artifact).unwrap();
-    assert_eq!(
-        crate::decode(&bytes).unwrap().resolved_generic_calls[0].call_id,
-        None
-    );
-    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
-    assert_eq!(
-        crate::msgpack::decode_msgpack(&bytes)
-            .unwrap()
-            .resolved_generic_calls[0]
-            .call_id,
-        None
-    );
 }
 
 #[test]
@@ -180,9 +153,6 @@ fn block_discipline_round_trips_through_fhir() {
         let bytes = crate::encode(&artifact).expect("encode");
         let decoded = crate::decode(&bytes).expect("decode");
         assert_eq!(decoded.schema_version, SCHEMA_VERSION);
-        assert_eq!(decoded.hir, artifact.hir);
-        let bytes = crate::msgpack::encode_msgpack(&artifact).expect("msgpack encode");
-        let decoded = crate::msgpack::decode_msgpack(&bytes).expect("msgpack decode");
         assert_eq!(decoded.hir, artifact.hir);
     }
 }
@@ -718,12 +688,6 @@ fn reduction_prelude_witness_covers_round_trips_and_malformed_wire() {
             decoded.presentation.reduction_preludes,
             artifact.presentation.reduction_preludes
         );
-        let msgpack = crate::msgpack::encode_msgpack(&artifact).expect("msgpack encode");
-        let decoded = crate::msgpack::decode_msgpack(&msgpack).expect("msgpack decode");
-        assert_eq!(
-            decoded.presentation.reduction_preludes,
-            artifact.presentation.reduction_preludes
-        );
     }
 
     // Old-schema artifacts are refused rather than reinterpreted.
@@ -1114,12 +1078,6 @@ fn lockstep_reduction_prelude_witnesses_validate_per_binder_pairs() {
             decoded.presentation.reduction_preludes,
             artifact.presentation.reduction_preludes
         );
-        let msgpack = crate::msgpack::encode_msgpack(&artifact).expect("msgpack encode");
-        let decoded = crate::msgpack::decode_msgpack(&msgpack).expect("msgpack decode");
-        assert_eq!(
-            decoded.presentation.reduction_preludes,
-            artifact.presentation.reduction_preludes
-        );
     }
 
     // Extra prelude local without extra raw_binding is refused even when primary is converted.
@@ -1219,7 +1177,7 @@ fn lockstep_reduction_prelude_witnesses_validate_per_binder_pairs() {
     ));
 }
 
-/// IL-3 FHIR inventory row: this crate owns binary postcard/MessagePack
+/// IL-3 FHIR inventory row: this crate owns binary postcard
 /// artifacts, not a JSON emitter. The binary artifact path preserves an IEEE
 /// non-finite carrier; any JSON-facing boundary must reject it explicitly
 /// rather than inherit a `null`/`0` coercion.
@@ -1521,21 +1479,12 @@ fn converted_binder_witness_codec_and_validation() {
     let bytes = crate::encode(&artifact).unwrap();
     let decoded = crate::decode(&bytes).unwrap();
     assert_eq!(decoded.presentation.loops.converted_binders, vec![witness]);
-    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
-    let decoded = crate::msgpack::decode_msgpack(&bytes).unwrap();
-    assert_eq!(decoded.presentation.loops.converted_binders, vec![witness]);
 
     let check = |bad: &HirArtifact, issue: &str| {
         let bytes = crate::encode(bad).unwrap();
         let error = crate::decode(&bytes).unwrap_err();
         assert!(
             matches!(error, crate::HirArtifactError::InvalidPresentation { issue: found, .. } if found == issue),
-            "{error:?}"
-        );
-        let bytes = crate::msgpack::encode_msgpack(bad).unwrap();
-        let error = crate::msgpack::decode_msgpack(&bytes).unwrap_err();
-        assert!(
-            matches!(error, crate::msgpack::MsgpackError::Invalid(crate::HirArtifactError::InvalidPresentation { issue: found, .. }) if found == issue),
             "{error:?}"
         );
     };

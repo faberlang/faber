@@ -74,11 +74,6 @@ fn callable_discipline_survives_all_unit_codecs() {
         crate::decode(&crate::encode(&artifact).unwrap()).unwrap(),
         artifact
     );
-    assert_eq!(
-        crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&artifact).unwrap())
-            .unwrap(),
-        artifact
-    );
 }
 
 #[test]
@@ -284,13 +279,6 @@ fn portable_policy_round_trips_sexp_and_binary_codecs() {
     let binary = crate::encode(&artifact).unwrap();
     assert_eq!(
         crate::decode(&binary).unwrap().portable_policy,
-        artifact.portable_policy
-    );
-    let msgpack = crate::msgpack::encode_msgpack(&artifact).unwrap();
-    assert_eq!(
-        crate::msgpack::decode_msgpack(&msgpack)
-            .unwrap()
-            .portable_policy,
         artifact.portable_policy
     );
 }
