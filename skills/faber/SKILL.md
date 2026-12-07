@@ -508,8 +508,8 @@ faber check --diagnostics-locale la <path>          # message language
 ```
 
 `--diagnostics-locale` applies to the default rendered diagnostics too.
-Embedded diagnostic locales: `ar`, `en`, `hi`, `la`, `th-TH`, `vi`,
-`zh-Hans`, `zh-Hant`, default `en`. The flag takes a locale *name*, not a
+Embedded diagnostic locales: `ar`, `de`, `en`, `es`, `fr`, `hi`, `la`, `pt-BR`,
+`ru`, `th-TH`, `vi`, `zh-Hans`, `zh-Hant`, default `en`. The flag takes a locale *name*, not a
 pack path. Build, run, test, emit, format, and convert also show message/help
 by default; each accepts `--no-diagnostics` for compact output.
 

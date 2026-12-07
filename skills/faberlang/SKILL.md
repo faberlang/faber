@@ -194,8 +194,9 @@ corpus runs, not this policy paragraph.
   only in the private development repository; their JSON is committed here from
   that measurement and the checker skips them. `corpus/reference/measurement/README.md` has
   the table.
-- Locale packs are `locale/<id>/pack.toml` for `ar`, `en`, `hi`, `la`, `th-TH`,
-  `vi`, `zh-Hans`, `zh-Hant`. `en` and `la` change together in one change; the
+- Locale packs are `locale/<id>/pack.toml` for `ar`, `de`, `en`, `es`, `fr`,
+  `hi`, `la`, `pt-BR`, `ru`, `th-TH`, `vi`, `zh-Hans`, `zh-Hant` (registered in
+  `locale/registry.toml`). `en` and `la` change together in one change; the
   other packs follow as proposals. Library member rows live beside the library
   (`lib/norma/locale/{en,la}`).
 - Norma is `lib/norma/src/`, with exempla in `lib/norma/exempla/`; its proof
