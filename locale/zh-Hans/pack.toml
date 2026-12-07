@@ -8459,3 +8459,7 @@ help = "请比较 `peek` 或 `pop` 的结果，而不是整个 heap"
 [diagnostics.E1879]
 message = "不能在不调用构造器的情况下使用带载荷的变体"
 help = "使用载荷值调用变体构造器"
+
+[diagnostics.E1880]
+message = "`{discretio}` 声明至少需要一个变体"
+help = "声明一个变体，或使用 `{numquam}` 表示不可居留类型"

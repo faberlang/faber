@@ -46,9 +46,10 @@ macro_rules! aggregate_probe {
 }
 
 /// A non-constructor source ascribed to a ledger is refused, never left
-/// silent for MIR. The ledger gate owns ledger ascriptions and replaces the
-/// shape guard's narrower diagnostic for that span, so the named refusal is
-/// `ledger_operation_not_implemented` (SEM010, E0938).
+/// silent for MIR. The aggregate shape guard refuses the ascription first;
+/// `replace_cascades` gives `verte_source_not_constructor` (SEM011, E1772)
+/// precedence over the ledger gate's wider `ledger_operation_not_implemented`
+/// (SEM010, E0938) for the same span.
 #[test]
 fn unsupported_probe_list_source_to_ledger_refuses() {
     let source = "incipit { sit lista<numerus> xs ← [1] sit _ x ← xs ∷ tabulae<textus, numerus> }";
@@ -64,11 +65,12 @@ fn unsupported_probe_list_source_to_ledger_refuses() {
         .filter(|d| d.is_error())
         .collect();
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(radix_semantic::semantic_spec(errors[0].kind).code, "SEM010");
+    assert_eq!(radix_semantic::semantic_spec(errors[0].kind).code, "SEM011");
     assert_eq!(
         errors[0].diagnostic_id,
-        Some(radix_diagnostics::DiagnosticId::LedgerOperationNotImplemented)
+        Some(radix_diagnostics::DiagnosticId::VerteSourceNotConstructor)
     );
+    assert_eq!(errors[0].issue(), Some("verte_source_not_constructor"));
 }
 
 /// An error-typed source stays silent for the aggregate shape guard: the
@@ -235,64 +237,25 @@ fn unsupported_probe_wrong_target_variant_call_is_refused() {
     assert!(!analysis.success(), "wrong-target variant call must refuse");
 }
 
-/// The semantic guard leaves `ignotum` sources silent by design, so an
-/// `ignotum` value ascribed to each aggregate target is a checked source that
-/// still reaches that target's MIR refusal. This proves the nine lower_verte
-/// sites are reachable, not internal, and the inventory records them that way.
+/// An entry-less ascription of a resolved `ignotum` value to an aggregate has
+/// no construction shape: no runtime value carries the target representation,
+/// so `check_verte` refuses it as `verte_source_not_constructor`. The nine
+/// `lower_verte` refusal sites are therefore unreachable from checked source
+/// and the inventory records them as `internal` under that guard.
 #[test]
-fn unsupported_probe_ignotum_sources_reach_aggregate_lowering() {
-    for (target, source, issue) in [
-        (
-            "record",
-            "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ ratio<g: numerus> }",
-            "unsupported_mir_lowering_record_construction_without_object_entries_before_aggregate_mir_lowering",
-        ),
-        (
-            "map",
-            "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ tabula<textus, numerus> }",
-            "unsupported_mir_lowering_map_construction_without_object_entries_before_aggregate_mir_lowering",
-        ),
-        (
-            "array",
-            "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ lista<numerus> }",
-            "unsupported_mir_lowering_array_construction_from_non_array_source_before_aggregate_mir_lowering",
-        ),
-        (
-            "vector",
-            "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ vector<f32, magnitudo 4> }",
-            "unsupported_mir_lowering_vector_construction_from_non_array_source_before_aggregate_mir_lowering",
-        ),
-        (
-            "set",
-            "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ copia<numerus> }",
-            "unsupported_mir_lowering_set_construction_from_non_array_source_before_aggregate_mir_lowering",
-        ),
-        (
-            "enum source",
-            "discretio Color { ruber } incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ Color }",
-            "unsupported_mir_lowering_enum_construction_from_non_variant_source_before_aggregate_mir_lowering",
-        ),
-        (
-            "enum call",
-            "discretio Color { ruber } functio f() → ignotum { redde 1 } incipit { sit _ x ← f() ∷ Color }",
-            "unsupported_mir_lowering_enum_construction_from_non_variant_call_before_aggregate_mir_lowering",
-        ),
-        (
-            "complex",
-            "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ complexus<f32> }",
-            "unsupported_mir_lowering_complex_construction_source_shape_unsupported_before_mir_lowering",
-        ),
-        (
-            "struct",
-            "genus Punctum { sit numerus g } incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ Punctum }",
-            "unsupported_mir_lowering_struct_construction_without_object_entries_before_aggregate_mir_lowering",
-        ),
+fn unsupported_probe_ignotum_sources_refuse_in_semantics() {
+    for source in [
+        "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ ratio<g: numerus> }",
+        "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ tabula<textus, numerus> }",
+        "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ lista<numerus> }",
+        "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ vector<f32, magnitudo 4> }",
+        "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ copia<numerus> }",
+        "discretio Color { ruber } incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ Color }",
+        "discretio Color { ruber } functio f() → ignotum { redde 1 } incipit { sit _ x ← f() ∷ Color }",
+        "incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ complexus<f32> }",
+        "genus Punctum { sit numerus g } incipit { sit ignotum raw ← 1 sit _ x ← raw ∷ Punctum }",
     ] {
-        let Err(errors) = lower_source(source) else {
-            panic!("{target}: expected a MIR refusal");
-        };
-        assert_eq!(errors.len(), 1, "{target}: {errors:?}");
-        assert_eq!(errors[0], issue, "{target}");
+        assert_semantic_aggregate_refusal(source);
     }
 }
 
@@ -456,31 +419,33 @@ fn payload_variant_paths() {
     );
 }
 
-/// This particular expression is refused by analysis (SEM001).
+/// The grammar requires at least one variant, so a variant-less `discretio`
+/// is refused at parse time and never reaches analysis or the MIR
+/// zero-value empty-enum fallback. `numquam` is the canonical uninhabited type.
 #[test]
-fn unsupported_probe_empty_discretio_refuses_in_semantics() {
-    let outcome = probe_source("discretio Vana {} incipit { sit Vana v ← Vana }");
-    let ProbeOutcome::Semantic(errors) = outcome else {
-        panic!("expected a semantic refusal, got {outcome:?}");
-    };
-    assert_eq!(errors, vec!["SEM001:<none>".to_owned()]);
+fn unsupported_probe_empty_discretio_refuses_at_parse() {
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
+    for source in [
+        "discretio Vana {} incipit { sit Vana v ← Vana }",
+        "discretio Vana {} incipit { varia Vana v }",
+    ] {
+        let parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+        assert!(
+            parsed
+                .errors
+                .iter()
+                .any(|error| { error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnionRequiresVariant) }),
+            "{source}: {:?}",
+            parsed.errors
+        );
+    }
 }
 
-/// An empty declaration is accepted, and a zero-initialized binding reaches
-/// the empty-enum MIR refusal even though the grammar calls for a variant.
+/// A one-variant declaration still zero-initializes through the real pipeline,
+/// so the empty-enum fallback is the only part that became unreachable.
 #[test]
-fn unsupported_probe_empty_discretio_reaches_zero_lowering() {
-    let outcome = probe_source("discretio Vana {} incipit { varia Vana v }");
-    let ProbeOutcome::Lowering(errors) = outcome else {
-        panic!("expected a MIR refusal, got {outcome:?}");
-    };
-    assert_eq!(
-        errors,
-        vec![
-            "unsupported_mir_lowering_enum_type_zero_init_before_mir_lowering_completed_enum_has_no_variants"
-                .to_owned()
-        ]
-    );
+fn unsupported_probe_single_variant_discretio_zero_lowers() {
+    assert_eq!(lower_source("discretio Color { ruber } incipit { varia Color v }"), Ok(()));
 }
 
 #[test]

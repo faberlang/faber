@@ -8424,3 +8424,7 @@ help = "compare os resultados de `peek` ou `pop` em vez de heaps inteiros"
 [diagnostics.E1879]
 message = "uma variante com dados não pode ser usada sem chamar o construtor"
 help = "chame o construtor da variante com os valores dos dados"
+
+[diagnostics.E1880]
+message = "uma declaração `{discretio}` exige pelo menos uma variante"
+help = "declare uma variante ou use `{numquam}` para o tipo inabitado"

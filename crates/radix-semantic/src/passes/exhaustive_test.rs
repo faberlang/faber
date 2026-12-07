@@ -712,8 +712,12 @@ fn program_with_variants(
     }
 }
 
+/// A variant-less enum can no longer be declared: `parse_union_decl` requires
+/// at least one variant (E1880:union_requires_variant), so this HIR shape only
+/// reaches analysis from non-source declarations. The exhaustiveness checker
+/// stays total for it: zero variants means zero arms, which is exhaustive.
 #[test]
-fn empty_enum_all_accepts_zero_arms() {
+fn variantless_enum_has_no_arms_to_match() {
     let mut types = TypeTable::new();
     let enum_def = DefId(1);
     let enum_ty = types.intern(Type::Enum(enum_def));

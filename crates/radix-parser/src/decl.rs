@@ -2775,7 +2775,7 @@ impl Parser {
     /// Grammar sketch:
     ///
     /// ```text
-    /// union-decl := `discretio` ident generic-params? '{' shared-prefix? variant-list? '}'
+    /// union-decl := `discretio` ident generic-params? '{' shared-prefix? variant-list '}'
     /// shared-prefix := annotation+ field-decl (annotation* field-decl)*
     /// variant-list := variant (',' variant)*
     /// variant := ident ('{' field* '}')?
@@ -2786,7 +2786,9 @@ impl Parser {
     /// member is tried as a field; failed speculation restores cursor, node IDs, and diagnostics
     /// before trying a variant. Once any variant is read, the shared-field region never reopens.
     /// Variants use commas, but their payload fields form declaration blocks and reject commas.
-    /// An empty payload vector means no payload fields; empty shared/variant lists are retained.
+    /// An empty payload vector means no payload fields; an empty shared-field list is retained.
+    /// The grammar requires at least one variant, so a body with none is refused by name rather
+    /// than retained as a variant-less union: `numquam` names the uninhabited type.
     /// Fields marked `@ commune` cannot be redeclared in a variant. Misplaced functions are
     /// consumed and diagnosed, not retained as union members; other failures propagate.
     fn parse_union_decl(&mut self) -> Result<StmtKind, ParseError> {
@@ -2795,7 +2797,9 @@ impl Parser {
         let type_params = self.parse_generic_params()?;
         self.reject_sum_type_implements()?;
 
-        self.expect_issue(&TokenKind::LBrace, DiagnosticId::UnionBodyStart)?;
+        let body_start = self
+            .expect_issue(&TokenKind::LBrace, DiagnosticId::UnionBodyStart)?
+            .span;
 
         let mut shared_fields = Vec::new();
         let mut variants = Vec::new();
@@ -2932,6 +2936,17 @@ impl Parser {
         }
 
         self.expect_issue(&TokenKind::RBrace, DiagnosticId::UnionBodyEnd)?;
+
+        // WHY: the grammar requires at least one variant, and `numquam` is the
+        // canonical uninhabited type. A variant-less union would be a second,
+        // accidental one that zero-initialization cannot construct.
+        if variants.is_empty() {
+            return Err(ParseError::from_id(
+                DiagnosticId::UnionRequiresVariant,
+                ParseErrorKind::DeclarationInvalid,
+                body_start.merge(self.previous_span()),
+            ));
+        }
 
         Ok(StmtKind::Union(UnionDecl {
             name,

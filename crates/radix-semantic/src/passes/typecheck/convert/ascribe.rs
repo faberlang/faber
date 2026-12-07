@@ -171,11 +171,13 @@ impl TypeChecker<'_> {
         // 2-tuple for a complex, or a value the target already has. Any other
         // definite-typed source would reach MIR lowering as an unsupported
         // aggregate shape, so refuse it here by name, after the valor refusal
-        // above (a valor source keeps `valor_verte_unsupported`). Error,
-        // inference-hole and `ignotum` sources stay silent: their own
-        // diagnostics or the ordinary ascription flow own them, and an
-        // ascription over a hole-carrying source is the statement that names
-        // the witness (`mk(1) ∷ lista<numerus>`). An
+        // above (a valor source keeps `valor_verte_unsupported`). Error and
+        // inference-hole sources stay silent: their own diagnostics or the
+        // ordinary ascription flow own them, and an ascription over a
+        // hole-carrying source is the statement that names the witness
+        // (`mk(1) ∷ lista<numerus>`). A resolved `ignotum` source is refused
+        // like any other non-construction source: no runtime value carries the
+        // aggregate representation, so lowering cannot convert it. An
         // array-family source ascribed to a map keeps the
         // `array_ascription_to_map` law in the target match below, and two
         // nominal types with a non-constructor source are the nominal proof
@@ -199,7 +201,7 @@ impl TypeChecker<'_> {
         ) || self.is_nominal_construction_target(effective_target);
         let source_definite = !matches!(
             self.types.get(source_resolved),
-            Type::Error | Type::Infer(_) | Type::Primitive(Primitive::Unknown)
+            Type::Error | Type::Infer(_)
         ) && !self.verte_type_has_inference_hole(source_resolved);
         let construction_shaped = self.source_is_variant_constructor(source)
             || matches!(

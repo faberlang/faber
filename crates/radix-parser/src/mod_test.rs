@@ -1469,13 +1469,13 @@ fn parses_discretio_union() {
 }
 
 #[test]
-fn parses_empty_discretio() {
-    let result = parse_ok_la("discretio Empty {}");
-    let program = result.program.as_ref().expect("program");
-    let StmtKind::Union(union_decl) = &program.statements[0].kind else {
-        panic!("expected union declaration");
-    };
-    assert!(union_decl.variants.is_empty());
+fn rejects_empty_discretio() {
+    // The grammar requires at least one variant; `numquam` names the
+    // uninhabited type, so a variant-less union has no representation.
+    assert_parse_error_id_la(
+        "discretio Empty {}",
+        radix_diagnostics::DiagnosticId::UnionRequiresVariant,
+    );
 }
 
 #[test]
