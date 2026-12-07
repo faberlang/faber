@@ -695,6 +695,52 @@ fn clif_package_build_lands_inside_the_package_target_dir() {
 
 #[cfg(feature = "mir-clif")]
 #[test]
+fn clif_package_build_with_explicit_out_dir_uses_manifest_package_name() {
+    let parent = test_temp_dir("clif-package-manifest-name");
+    let package = parent.join("workspace");
+    fs::create_dir_all(package.join("src")).expect("src");
+    fs::write(package.join("src/main.fab"), "main { }\n").expect("entry");
+    let manifest = package.join("faber.toml");
+    fs::write(
+        &manifest,
+        "[package]\nname = \"ledger\"\nversion = \"0.1.0\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[build]\nkind = \"bin\"\n",
+    )
+    .expect("manifest");
+
+    // Directory input with explicit `-o dist` uses `[package] name`, not `workspace`.
+    let (dir, stem) =
+        super::clif_link_destination(&package, std::path::Path::new("dist"), true, true)
+            .expect("explicit dir destination");
+    assert_eq!(dir, std::path::PathBuf::from("dist"));
+    assert_eq!(stem, "ledger");
+
+    // Manifest file input with explicit `-o dist` also uses `[package] name`, not `faber`.
+    let (dir, stem) =
+        super::clif_link_destination(&manifest, std::path::Path::new("dist"), true, true)
+            .expect("explicit manifest destination");
+    assert_eq!(dir, std::path::PathBuf::from("dist"));
+    assert_eq!(stem, "ledger");
+
+    // Source file inside a manifest-backed package also uses `[package] name`, not `main`.
+    let entry = package.join("src/main.fab");
+    let (dir, stem) =
+        super::clif_link_destination(&entry, std::path::Path::new("dist"), true, true)
+            .expect("explicit package source destination");
+    assert_eq!(dir, std::path::PathBuf::from("dist"));
+    assert_eq!(stem, "ledger");
+
+    // Manifestless single file with explicit `-o dist` keeps its own file stem.
+    let single = parent.join("tool.fab");
+    fs::write(&single, "main { }\n").expect("single-file source");
+    let (dir, stem) =
+        super::clif_link_destination(&single, std::path::Path::new("dist"), true, true)
+            .expect("single-file explicit destination");
+    assert_eq!(dir, std::path::PathBuf::from("dist"));
+    assert_eq!(stem, "tool");
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
 fn clif_package_build_from_parent_directory_writes_inside_the_package() {
     const ROOT: &str = "FABER_CLIF_PACKAGE_DEST_ROOT";
     let package = if let Some(root) = std::env::var_os(ROOT) {

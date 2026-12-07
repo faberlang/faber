@@ -107,13 +107,16 @@ pub(super) mod build_layout {
 }
 /// Choose where a native `clif` build writes its object and executable.
 ///
-/// A package-directory build with no explicit destination links inside the
-/// package's `target/faber/clif`, beside the object the artifact plan already
-/// declares, so a package directory named like its executable cannot collide
-/// with `./<name>` in the caller's directory. An explicit `--out-dir` is honored
-/// unchanged, and a single-file build keeps writing to `out_dir` under the
-/// input's file stem. Returns the linker directory and executable name; creates
-/// nothing.
+/// Any manifest-backed package build (directory, `faber.toml`, or a source file
+/// inside a package with an ancestor `faber.toml`) names its executable after
+/// the package layout (`[package] name`). With no explicit destination, a
+/// directory or manifest-file input links inside the package's
+/// `target/faber/clif`, beside the object the artifact plan already declares,
+/// so a package directory named like its executable cannot collide with
+/// `./<name>` in the caller's directory. An explicit `--out-dir` writes that
+/// same package executable name into `out_dir`. A manifestless single-file
+/// build keeps writing to `out_dir` under the input's file stem. Returns the
+/// linker directory and executable name; creates nothing.
 ///
 /// # Errors
 ///
@@ -127,12 +130,14 @@ fn clif_link_destination(
 ) -> Result<(PathBuf, String), Box<radix::module::Diagnostic>> {
     let package_directory_input = input_path.is_dir()
         || input_path.file_name().and_then(|name| name.to_str()) == Some(MANIFEST_FILE);
-    if is_package && !out_dir_explicit && package_directory_input {
+    if is_package && !build_layout::is_manifestless_single_file(input_path) {
         let layout = super::discover_build_layout(input_path)?;
-        return Ok((
-            layout.generated_crate_root.join("clif"),
-            layout.binary_name().to_owned(),
-        ));
+        let link_dir = if !out_dir_explicit && package_directory_input {
+            layout.generated_crate_root.join("clif")
+        } else {
+            out_dir.to_path_buf()
+        };
+        return Ok((link_dir, layout.binary_name().to_owned()));
     }
     let stem = input_path
         .file_stem()
