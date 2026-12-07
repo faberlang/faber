@@ -339,7 +339,7 @@ fn ranged_integer_and_list_lowering_is_admitted_on_clif_execution() {
     assert!(Target::MirClif.lowers_ranged_int());
     assert!(Target::HirGo.lowers_ranged_int());
     assert!(Target::HirC.lowers_ranged_int());
-    assert!(!Target::HirGo.lowers_ranged_list());
+    assert!(Target::HirGo.lowers_ranged_list());
     assert!(Target::MirClif.lowers_ranged_list());
     assert!(!Target::MirMetal.lowers_ranged_int());
     assert!(!Target::MirMetal.lowers_ranged_list());

@@ -606,13 +606,13 @@ impl Target {
 
     /// Whether shared emission gates admit list length refinements for this target.
     ///
-    /// Faber re-emission, Rust, the interpreter, and Cranelift JIT admit them. Length
+    /// Faber re-emission, Rust, Go, the interpreter, and Cranelift JIT admit them. Length
     /// refinements belong at construction and mutation boundaries; unsupported targets are gated
     /// to prevent erasing the range into a plain list. This lookup does not check a concrete
     /// length or guarantee that a given list operation can be emitted.
     #[must_use]
     pub fn lowers_ranged_list(self) -> bool {
-        self.is_faber_execution_target() || self == Self::MirClif
+        self.is_faber_execution_target() || matches!(self, Self::MirClif | Self::HirGo)
     }
 
     /// Return this crate's Cargo marker feature for a gated target.

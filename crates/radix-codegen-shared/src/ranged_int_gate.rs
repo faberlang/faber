@@ -166,7 +166,7 @@ pub fn reject_ranged_list_type(types: &TypeTable, target: Target) -> Result<(), 
     Err(CodegenError::not_yet(
         format!(
             "the list length range `list<T, size lo ‥ hi>` is not supported on the {target:?} target \
-             yet: only the Faber source emitter, the MIR runner, the Rust target and the Cranelift JIT accept it"
+             yet: only the Faber source emitter, the MIR runner, the Rust and Go targets, and the Cranelift JIT accept it"
         ),
         vec![
             DiagnosticArg::new("issue", LIST_ISSUE),

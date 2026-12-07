@@ -2,7 +2,7 @@ use super::*;
 use radix_types::{IndexExpr, IntPolicy, NumericWidth, Primitive, Type};
 
 #[test]
-fn clif_admits_the_range_carrier_for_ranged_lists() {
+fn clif_and_go_admit_the_range_carrier_for_ranged_lists() {
     let mut types = TypeTable::new();
     let element = types.primitive(Primitive::Int);
     types.intern(Type::RangedArray {
@@ -12,7 +12,8 @@ fn clif_admits_the_range_carrier_for_ranged_lists() {
     });
 
     assert!(reject_ranged_list_type(&types, Target::MirClif).is_ok());
-    assert!(reject_ranged_list_type(&types, Target::HirGo).is_err());
+    assert!(reject_ranged_list_type(&types, Target::HirGo).is_ok());
+    assert!(reject_ranged_list_type(&types, Target::HirTypeScript).is_err());
 }
 
 #[test]

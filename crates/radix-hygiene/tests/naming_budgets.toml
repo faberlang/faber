@@ -4,7 +4,7 @@ mixed_pair_identifiers = 123
 mixed_pair_identifiers_public_floor = 84
 # The LLVM runtime carries the byte-identical Magnus twin, including its pre-existing `signum`
 # declaration; that adds one rowless-Latin identifier to the repository-wide Rust scan.
-rowless_latin_identifiers = 206
+rowless_latin_identifiers = 205
 rowless_latin_identifiers_public_floor = 141
 # Reviewed short-stem `ad` debt: locale/en/pack.toml lines 2172, 2173,
 # 3883, 3891, 6892, 6940. Line 6892 is the English acronym AD, a counted
@@ -45,7 +45,7 @@ zone_latin_string_literals_public = 717
 # refusals it carried left with it.
 # Two explicit legacy serde tags, `Solum` and `Sermo`, preserve wire compatibility.
 # Lowered when private Wave-1 emitter crates moved out to `faber-emit`.
-zone_latin_literal_fragments = 3081
+zone_latin_literal_fragments = 3080
 # Exact count on the exported tree, measured with the same test.
 zone_latin_literal_fragments_public = 1834
 # Seam 2: production `pub enum` definitions across English Zone crates

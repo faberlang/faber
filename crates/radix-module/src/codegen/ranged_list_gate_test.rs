@@ -1,8 +1,7 @@
 //! Need: a list length range `lista<T, magnitudo lo‥hi>` is applied by the
-//! Rust target, the Faber source emitter and the MIR runner. Every other
-//! emitter would read the cell as a plain list and drop the range, so each
-//! rejects a module that names one with the named
-//! `ranged_list_target_unsupported` diagnostic before emission.
+//! Rust and Go targets, the Faber source emitter, the runner and Cranelift.
+//! Targets without that lowering report `ranged_list_target_unsupported`
+//! before emission rather than dropping the range.
 
 use crate::codegen::Target;
 use crate::diagnostics::DiagnosticId;
@@ -66,8 +65,8 @@ fn assert_admits_ranged_list(target: Target) {
 
 #[cfg(feature = "hir-go")]
 #[test]
-fn go_emitter_refuses_a_list_length_range() {
-    assert_refuses_ranged_list(Target::HirGo);
+fn go_emitter_keeps_a_list_length_range() {
+    assert_admits_ranged_list(Target::HirGo);
 }
 
 #[cfg(feature = "hir-ts")]

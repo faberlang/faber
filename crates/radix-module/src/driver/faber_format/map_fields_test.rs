@@ -25,20 +25,16 @@ functio copia(ratio<nomen: textus, quantitas: numerus> r) → ratio<nomen: textu
     assert!(formatted.contains("redde x"), "{formatted}");
 }
 
+#[cfg(feature = "hir-go")]
 #[test]
-fn map_fields_go_refuses_by_name() {
+fn map_fields_go_rebuilds_the_checked_fields() {
     let source = include_str!("../../../../../corpus/behavior/map-fields/identity-en/main.fab");
-    let session =
-        crate::driver::Session::new(crate::driver::Config::default().with_target(crate::codegen::Target::HirGo));
-    let result = crate::driver::compile(&session, "map-fields.fab", source, Default::default());
-    assert!(
-        result.diagnostics.iter().any(|d| {
-            d.diagnostic_id == Some(crate::diagnostics::DiagnosticId::CodegenUnsupportedNotYet)
-                && crate::test_support::diagnostic_arg_eq(d, "issue", "go_map_fields_unsupported_not_yet")
-        }),
-        "{:?}",
-        result.diagnostics
-    );
+    let result = crate::program::compile_cli_source("map-fields.fab", source, crate::codegen::Target::HirGo);
+    let Some(crate::Output::Go(output)) = result.output else {
+        panic!("{:?}", result.diagnostics);
+    };
+    assert!(output.code.contains("A: func() int"), "{}", output.code);
+    assert!(output.code.contains("B: func() int"), "{}", output.code);
 }
 
 #[test]
