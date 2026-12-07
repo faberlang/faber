@@ -1393,6 +1393,7 @@ dependencies = [
  "radix-types",
  "serde",
  "serde-reflection",
+ "serde_json",
 ]
 
 [[package]]

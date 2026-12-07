@@ -70,6 +70,7 @@ pub(super) fn prepare(
     mir_omit_edge_guard: Option<bool>,
     kir: Option<String>,
     build_output: Option<&Path>,
+    allow_entryless: bool,
 ) -> Result<tempfile::TempDir, Failure> {
     let input = faber_cli::package::absolutize_path(Path::new(input));
     // Analyze in the portable, target-neutral posture; backend qualification can
@@ -109,23 +110,42 @@ pub(super) fn prepare(
         }
     }
     let root = &package.spec.package_root;
-    let entry = package
-        .entry
-        .as_ref()
-        .ok_or_else(|| source_error("package has no entry module"))?;
-    let entry_node = package
-        .nodes
-        .get(entry)
-        .ok_or_else(|| source_error("package entry is missing"))?;
     let relative = |path: &Path| -> Result<String, Failure> {
         let path = path
             .strip_prefix(root)
             .map_err(|_| source_error("package module is outside the package root"))?;
-        path.to_str()
-            .map(str::to_owned)
-            .ok_or_else(|| source_error("package module path is not UTF-8"))
+        path.components()
+            .map(|component| match component {
+                std::path::Component::Normal(part) => part
+                    .to_str()
+                    .ok_or_else(|| source_error("package module path is not UTF-8")),
+                _ => Err(source_error("invalid package module path")),
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(|parts| parts.join("/"))
     };
-    let entry = relative(&entry_node.path)?;
+    let entry = match package.entry.as_ref() {
+        Some(entry) => Some(relative(
+            &package
+                .nodes
+                .get(entry)
+                .ok_or_else(|| source_error("package entry is missing"))?
+                .path,
+        )?),
+        None if allow_entryless
+            && package.spec.manifest_backed
+            && !package.spec.explicit_file_input =>
+        {
+            let manifest = faber_cli::package::read_manifest(&root.join("faber.toml")).map_err(
+                |diagnostic| source_error(radix::module::diagnostics::render_plain(&diagnostic)),
+            )?;
+            if manifest.build.kind != "lib" || manifest.paths.entry.is_some() {
+                return Err(source_error("package has no entry module"));
+            }
+            None
+        }
+        None => return Err(source_error("package has no entry module")),
+    };
     let manifest = if package.spec.manifest_backed {
         Some(
             std::fs::read_to_string(root.join("faber.toml"))
@@ -237,6 +257,9 @@ pub(super) fn prepare(
     if let Some(providers) = mir_providers {
         metadata["mir_providers"] = providers.into();
     }
+    let envelope: radix_hir_fhir::emitter_package::EmitterPackage =
+        serde_json::from_value(metadata.clone()).map_err(|e| source_error(e.to_string()))?;
+    envelope.validate().map_err(source_error)?;
     std::fs::write(temp.path().join("package.json"), metadata.to_string())
         .map_err(|e| transport_error("write", e))?;
     Ok(temp)

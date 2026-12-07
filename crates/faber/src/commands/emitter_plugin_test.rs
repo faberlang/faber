@@ -168,6 +168,8 @@ fn protocol_major_and_tier_schema_are_fail_closed() {
         output_extension: String::new(),
         supports_package: false,
         supports_build: true,
+        distinct_build_verb: false,
+        library_output_extension: None,
         supports_run: false,
         input_tiers: vec![TierRequest {
             tier: Tier::Hir,
@@ -245,6 +247,8 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
         output_extension: String::new(),
         supports_package: false,
         supports_build: false,
+        distinct_build_verb: false,
+        library_output_extension: None,
         supports_run: false,
         input_tiers: vec![TierRequest {
             tier: Tier::Hir,
@@ -670,6 +674,77 @@ fn windows_discovery_and_listing_accept_exe_suffix() {
             .iter()
             .any(|plugin| plugin.name == "windowsmock" && plugin.path == path)
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn distinct_build_verb_is_opt_in_and_refusal_does_not_publish() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.fab");
+    let output = dir.path().join("source.x");
+    let received = dir.path().join("received.fab");
+    std::fs::write(&source, "original").unwrap();
+    let tiers = schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#);
+    for (name, extra, expected) in [
+        ("legacy", "", "source"),
+        ("modern", r#", "distinct_build_verb":true"#, "artifact"),
+    ] {
+        let descriptor = caps_json(name, &tiers, extra);
+        std::fs::write(dir.path().join("caps.json"), descriptor).unwrap();
+        write_executable(
+            dir.path(),
+            &format!("faber-emit-{name}"),
+            "#!/bin/sh\ncase \"$1\" in\ncapabilities) cat \"$MOCK_CAPS\";;\nemit) cat > \"$MOCK_RECEIVED\"; printf source;;\nbuild) cat > \"$MOCK_RECEIVED\"; if [ -n \"$MOCK_REFUSE\" ]; then echo refusal >&2; exit 1; fi; printf artifact;;\nesac\n",
+        );
+        with_mock_env(dir.path(), &received, None, |_| {
+            emit_with_mode(
+                name,
+                source.to_str().unwrap(),
+                None,
+                None,
+                Some(dir.path()),
+                false,
+                None,
+                |_| true,
+                &canned_prepare,
+            )
+            .unwrap();
+        });
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), expected);
+        let document = std::fs::read_to_string(&received).unwrap();
+        assert!(document.contains("+++ sexp hir"));
+        if name == "modern" {
+            let emit_output = dir.path().join("emitted");
+            with_mock_env(dir.path(), &received, None, |_| {
+                emit_with(
+                    name,
+                    source.to_str().unwrap(),
+                    None,
+                    Some(&emit_output),
+                    &canned_prepare,
+                )
+                .unwrap();
+            });
+            assert_eq!(std::fs::read_to_string(emit_output).unwrap(), "source");
+            with_mock_env(dir.path(), &received, Some("yes"), |_| {
+                assert!(
+                    emit_with_mode(
+                        name,
+                        source.to_str().unwrap(),
+                        None,
+                        None,
+                        Some(dir.path()),
+                        false,
+                        None,
+                        |_| true,
+                        &canned_prepare
+                    )
+                    .is_err()
+                );
+            });
+            assert_eq!(std::fs::read_to_string(&output).unwrap(), "artifact");
+        }
+    }
 }
 
 #[cfg(unix)]

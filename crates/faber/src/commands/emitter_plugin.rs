@@ -119,6 +119,12 @@ pub(crate) struct Capabilities {
     pub supports_package: bool,
     #[serde(default)]
     pub supports_build: bool,
+    /// Opt in to receiving `build` instead of `emit` for artifact requests.
+    #[serde(default)]
+    pub distinct_build_verb: bool,
+    /// Opt in to entryless libraries and name their artifact extension.
+    #[serde(default)]
+    pub library_output_extension: Option<String>,
     #[serde(default)]
     pub supports_run: bool,
     pub input_tiers: Vec<TierRequest>,
@@ -188,6 +194,10 @@ struct RawCapabilities {
     #[serde(default)]
     supports_build: bool,
     #[serde(default)]
+    distinct_build_verb: bool,
+    #[serde(default)]
+    library_output_extension: Option<String>,
+    #[serde(default)]
     supports_run: bool,
     input_tiers: Vec<RawTierRequest>,
     #[serde(default, deserialize_with = "deserialize_unique_map")]
@@ -245,6 +255,8 @@ impl TryFrom<RawCapabilities> for Capabilities {
             output_extension: raw.output_extension,
             supports_package: raw.supports_package,
             supports_build: raw.supports_build,
+            distinct_build_verb: raw.distinct_build_verb,
+            library_output_extension: raw.library_output_extension,
             supports_run: raw.supports_run,
             input_tiers,
             host_float_widen: raw.host_float_widen,
@@ -254,18 +266,19 @@ impl TryFrom<RawCapabilities> for Capabilities {
     }
 }
 
+fn safe_extension(value: &str) -> Option<&str> {
+    let extension = value.strip_prefix('.').unwrap_or(value);
+    (value != "."
+        && extension
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+    .then_some(extension)
+}
+
 impl Capabilities {
     /// Whether the descriptor supplies a safe single-file build artifact extension.
     pub(crate) fn build_extension(&self) -> Option<&str> {
-        let extension = self
-            .output_extension
-            .strip_prefix('.')
-            .unwrap_or(&self.output_extension);
-        (self.output_extension != "."
-            && extension
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
-        .then_some(extension)
+        safe_extension(&self.output_extension)
     }
 
     pub(crate) fn supports_single_dispatch(&self) -> bool {
@@ -341,6 +354,15 @@ impl Capabilities {
         }
         if self.input_tiers.is_empty() {
             return Err("plugin advertises no input_tiers".to_owned());
+        }
+        if let Some(extension) = &self.library_output_extension {
+            if !self.supports_package
+                || !self.supports_build
+                || !self.distinct_build_verb
+                || safe_extension(extension).is_none_or(str::is_empty)
+            {
+                return Err("entryless library support requires a safe library_output_extension, package and distinct build support".to_owned());
+            }
         }
         self.check_route_schema(false)
             .or_else(|single_error| self.check_route_schema(true).map_err(|_| single_error))
@@ -1019,6 +1041,37 @@ fn emit_with_mode(
         } else {
             None
         };
+        let entryless_library = if let Some(spec) = &package_spec {
+            if spec.manifest_backed && !spec.explicit_file_input {
+                let manifest =
+                    faber_cli::package::read_manifest(&spec.package_root.join("faber.toml"))
+                        .map_err(|diagnostic| {
+                            Failure::new(
+                                faber_cli::exit_status::DATA_ERROR,
+                                radix::module::diagnostics::render_plain(&diagnostic),
+                            )
+                        })?;
+                manifest.build.kind == "lib" && manifest.paths.entry.is_none()
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let extension = if entryless_library {
+            caps.library_output_extension
+                .as_deref()
+                .and_then(safe_extension)
+                .filter(|extension| !extension.is_empty())
+                .ok_or_else(|| {
+                    Failure::new(
+                        faber_cli::exit_status::UNAVAILABLE,
+                        "plugin does not support entryless library builds",
+                    )
+                })?
+        } else {
+            extension
+        };
         let stem = match &package_spec {
             Some(spec) => spec.package_root.file_name(),
             None => input_path.file_stem(),
@@ -1074,6 +1127,7 @@ fn emit_with_mode(
             requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
             kir,
             build_output.as_deref(),
+            caps.library_output_extension.is_some(),
         )?)
     } else {
         None
@@ -1112,7 +1166,11 @@ fn emit_with_mode(
     };
 
     let mut command = Command::new(&path);
-    command.arg("emit");
+    let verb = radix_codegen_shared::emitter_operation::verb(
+        build_dir.is_some(),
+        caps.distinct_build_verb,
+    );
+    command.arg(verb);
     if let Some(transport) = &package_transport {
         command.arg(transport.path());
     }
@@ -1124,7 +1182,7 @@ fn emit_with_mode(
         .map_err(|error| {
             Failure::new(
                 faber_cli::exit_status::UNAVAILABLE,
-                format!("cannot run `{} emit`: {error}", path.display()),
+                format!("cannot run `{} {verb}`: {error}", path.display()),
             )
         })?;
     let plugin_stdout = child.stdout.take();
@@ -1150,7 +1208,7 @@ fn emit_with_mode(
     };
     let result = child
         .wait()
-        .map_err(|error| format!("cannot wait for `{}` emit: {error}", path.display()))?;
+        .map_err(|error| format!("cannot wait for `{}` {verb}: {error}", path.display()))?;
     let stdout = stdout_thread
         .join()
         .map_err(|_| "plugin stdout reader panicked".to_owned())?
@@ -1165,7 +1223,7 @@ fn emit_with_mode(
         return Err(Failure::new(
             child_failure_status(result),
             format!(
-                "`{} emit` failed with {result}{}",
+                "`{} {verb}` failed with {result}{}",
                 path.display(),
                 if refused { " (plugin refusal)" } else { "" }
             ),

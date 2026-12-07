@@ -1,0 +1,196 @@
+//! Validation of the external emitter's version 1 package envelope.
+//!
+//! This is an in-memory boundary: callers must also confine file access to the
+//! transport directory and load each HIR document with `loaded::load_sexp`.
+
+use serde::Deserialize;
+use std::collections::HashSet;
+use std::path::{Component, Path};
+
+/// The portable subprocess package metadata, independent of compiler analysis.
+#[derive(Debug, Deserialize)]
+pub struct EmitterPackage {
+    pub version: u32,
+    #[serde(deserialize_with = "required_option")]
+    pub manifest: Option<String>,
+    #[serde(deserialize_with = "required_option")]
+    pub entry: Option<String>,
+    pub modules: Vec<EmitterModule>,
+    #[serde(deserialize_with = "required_option")]
+    pub device: Option<String>,
+}
+
+/// A module identity and its local and external bindings.
+#[derive(Debug, Deserialize)]
+pub struct EmitterModule {
+    pub source: String,
+    pub segments: Vec<String>,
+    pub document: String,
+    pub imports: Vec<EmitterImport>,
+    pub providers: Vec<EmitterProvider>,
+}
+
+/// A local import edge, named in the source module's namespace.
+#[derive(Debug, Deserialize)]
+pub struct EmitterImport {
+    pub binding: String,
+    pub source: String,
+}
+
+/// Coordinates of an externally supplied module (not a filesystem path).
+#[derive(Debug, Deserialize)]
+pub struct EmitterProvider {
+    pub binding: String,
+    pub selective: bool,
+    pub provider: String,
+    pub module: Vec<String>,
+    pub visibility: String,
+}
+
+fn required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(deserializer)
+}
+
+fn safe_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains(['\\', ':', '\0'])
+        && !Path::new(path).is_absolute()
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && Path::new(part)
+                    .components()
+                    .all(|component| matches!(component, Component::Normal(_)))
+        })
+}
+
+impl EmitterPackage {
+    /// Check identities, document paths and local edges before opening documents.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version != 1 {
+            return Err("unsupported emitter package version".into());
+        }
+        let mut sources = HashSet::new();
+        let mut identities = HashSet::new();
+        let mut documents = HashSet::new();
+        for module in &self.modules {
+            if !safe_path(&module.source) || !safe_path(&module.document) {
+                return Err("invalid module path".into());
+            }
+            if module.segments.iter().any(String::is_empty) {
+                return Err("invalid module identity".into());
+            }
+            if !sources.insert(&module.source)
+                || !identities.insert(&module.segments)
+                || !documents.insert(&module.document)
+            {
+                return Err("duplicate module identity or document".into());
+            }
+        }
+        if let Some(entry) = &self.entry {
+            if !sources.contains(entry) {
+                return Err("entry does not name a module".into());
+            }
+        }
+        if let Some(device) = &self.device {
+            if !safe_path(device) || !documents.insert(device) {
+                return Err("invalid device document".into());
+            }
+        }
+        for module in &self.modules {
+            let mut bindings = HashSet::new();
+            for edge in &module.imports {
+                if edge.binding.is_empty()
+                    || !bindings.insert(&edge.binding)
+                    || !sources.contains(&edge.source)
+                {
+                    return Err("invalid local import".into());
+                }
+            }
+            // Expanded provider records can originate in different units, so
+            // their binding spellings do not share the host module's namespace.
+            for provider in &module.providers {
+                if provider.binding.is_empty()
+                    || provider.provider.is_empty()
+                    || provider.module.iter().any(String::is_empty)
+                    || !matches!(provider.visibility.as_str(), "public" | "private")
+                {
+                    return Err("invalid provider binding".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Load every HIR section independently after validating the envelope. The callback
+/// receives only validated relative document names; it must enforce filesystem
+/// confinement (including symlinks) if it reads from disk. Provider and target
+/// closure checks remain the consumer's responsibility. Retained provider failures
+/// are refused rather than silently treated as absent. Units are returned in
+/// envelope order; their source-identity paths may be basenames and are not
+/// suitable for inferring module identity.
+pub fn load_units(
+    package: &EmitterPackage,
+    mut read_document: impl FnMut(&str) -> Result<String, String>,
+) -> Result<Vec<crate::loaded::LoadedUnit>, String> {
+    package.validate()?;
+    package
+        .modules
+        .iter()
+        .map(|module| {
+            let document = read_document(&module.document)?;
+            let mut section = None;
+            let mut start = None;
+            let mut offset = 0;
+            for line in document.split_inclusive('\n') {
+                let header = line.trim_end_matches(['\r', '\n']);
+                if header.starts_with("+++ ") {
+                    if let Some(begin) = start.take() {
+                        if section.replace(&document[begin..offset]).is_some() {
+                            return Err("duplicate HIR section".into());
+                        }
+                    }
+                    if header == "+++ sexp hir" {
+                        start = Some(offset + line.len());
+                    }
+                }
+                offset += line.len();
+            }
+            if let Some(begin) = start {
+                if section.replace(&document[begin..]).is_some() {
+                    return Err("duplicate HIR section".into());
+                }
+            }
+            let hir = section.ok_or_else(|| "missing HIR section".to_owned())?;
+            let unit = crate::loaded::load_sexp(hir).map_err(|e| e.to_string())?;
+            reject_provider_failures(&unit.provider_units)?;
+            Ok(unit)
+        })
+        .collect()
+}
+
+fn reject_provider_failures(
+    providers: &std::collections::BTreeMap<String, crate::loaded::LoadedProviderEntry>,
+) -> Result<(), String> {
+    for (name, provider) in providers {
+        match provider {
+            crate::loaded::LoadedProviderEntry::Failed { message } => {
+                return Err(format!("provider `{name}` failed: {message}"));
+            }
+            crate::loaded::LoadedProviderEntry::Unit(unit) => {
+                reject_provider_failures(&unit.nested)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "emitter_package_test.rs"]
+mod tests;

@@ -22,6 +22,9 @@
 //! for analyzed input routing, `radix-hir-c` for a source consumer, and
 //! `radix-mir-lower` for the separate execution-shaped lowering boundary.
 
+/// External emitter protocol operation selection.
+pub mod emitter_operation;
+
 /// Authored raw-bits and conversion-shape admission checks.
 pub mod bits_gate;
 /// Breakable scope frames and pass-through continue bookkeeping.

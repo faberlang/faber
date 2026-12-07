@@ -37,6 +37,13 @@ fn hir_package_transport_preserves_modules_and_import_edges() {
     });
     let metadata: serde_json::Value =
         serde_json::from_slice(&std::fs::read(capture.join("package.json")).unwrap()).unwrap();
+    let envelope: radix_hir_fhir::emitter_package::EmitterPackage =
+        serde_json::from_value(metadata.clone()).unwrap();
+    let loaded = radix_hir_fhir::emitter_package::load_units(&envelope, |name| {
+        std::fs::read_to_string(capture.join(name)).map_err(|error| error.to_string())
+    })
+    .unwrap();
+    assert_eq!(loaded.len(), envelope.modules.len());
     assert_eq!(metadata["entry"], "main.fab");
     assert!(metadata["manifest"].as_str().unwrap().contains("[package]"));
     let modules = metadata["modules"].as_array().unwrap();
@@ -76,6 +83,7 @@ fn hybrid_package_transport_carries_real_device_document() {
         None,
         Some(kir),
         None,
+        false,
     )
     .unwrap();
     let metadata: serde_json::Value =
@@ -136,6 +144,7 @@ fn hir_package_retains_external_provider_coordinates_and_payload() {
         None,
         None,
         None,
+        false,
     )
     .unwrap();
     let metadata: serde_json::Value =
@@ -495,5 +504,62 @@ fn cli_operand_emits_nvptx_kir_to_external_cuda() {
     assert_eq!(
         radix_kir::program_codec::encode_programs(&received_programs).unwrap(),
         radix_kir::program_codec::encode_programs(&programs).unwrap()
+    );
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn entryless_library_requires_opt_in_and_uses_library_artifact_extension() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("library");
+    std::fs::create_dir_all(package.join("src")).unwrap();
+    std::fs::write(package.join("faber.toml"), "[package]\nname = \"sample\"\n[library]\nprovider = \"sample\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n").unwrap();
+    std::fs::write(package.join("src/kit.fab"), "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule kit\n@ public\nfn value() → int { return 1 }\n").unwrap();
+    let tiers = schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#);
+    let capture = dir.path().join("capture");
+    let output_dir = dir.path().join("out");
+    let received = dir.path().join("unused");
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in capabilities) cat \"$MOCK_CAPS\";; build) cp -R \"$2\" '{}' ; printf artifact;; *) exit 2;; esac\n",
+        capture.display()
+    );
+    write_executable(dir.path(), "faber-emit-libtest", &script);
+    for (extra, success) in [
+        (r#", "supports_package":true"#, false),
+        (
+            r#", "supports_package":true, "distinct_build_verb":true, "library_output_extension":"rlib""#,
+            true,
+        ),
+    ] {
+        std::fs::write(
+            dir.path().join("caps.json"),
+            caps_json("libtest", &tiers, extra),
+        )
+        .unwrap();
+        let result = with_mock_env(dir.path(), &received, None, |_| {
+            emit_with_mode(
+                "libtest",
+                package.to_str().unwrap(),
+                None,
+                None,
+                Some(&output_dir),
+                true,
+                None,
+                Tier::preparation_available,
+                &canned_prepare,
+            )
+        });
+        assert_eq!(result.is_ok(), success, "{result:?}");
+        if !success {
+            assert!(!output_dir.exists());
+        }
+    }
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(capture.join("package.json")).unwrap()).unwrap();
+    assert!(metadata["entry"].is_null());
+    assert_eq!(metadata["modules"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        std::fs::read(output_dir.join("library.rlib")).unwrap(),
+        b"artifact"
     );
 }

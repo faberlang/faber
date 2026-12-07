@@ -28,3 +28,6 @@ must_use_candidate = "allow"
 # nested helper fns and deliberately-enumerated match arms sharing traversal.
 # Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
 too_many_lines = "allow"
+
+[dev-dependencies]
+serde_json = "1"

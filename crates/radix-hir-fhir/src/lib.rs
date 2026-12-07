@@ -25,6 +25,9 @@
 //! `radix-program/src/fhir.rs`. Reconstruction can reject further structural errors;
 //! downstream HIR consumers and MIR lowering still apply their own admission checks.
 
+/// External emitter package envelope validation.
+pub mod emitter_package;
+
 /// Lean reconstruction of decoded units and provider arenas.
 pub mod loaded;
 mod step_fact;
