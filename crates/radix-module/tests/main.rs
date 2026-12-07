@@ -42,6 +42,7 @@ mod conversio_assign_backend_test;
 mod convert_test;
 #[cfg(any(feature = "hir-go", feature = "hir-python", feature = "hir-ts"))]
 mod decimal_power_trap_test;
+mod deprecated_io_test;
 mod faber_render_trivia;
 mod fhir_explicit_size_roundtrip;
 mod fhir_locale_roundtrip;
