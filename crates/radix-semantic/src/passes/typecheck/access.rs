@@ -158,7 +158,7 @@ impl TypeChecker<'_> {
     /// through. Mutating methods follow a separate call path.
     pub(super) fn check_place_write_modifiers(&mut self, target: &HirExpression) {
         let span = target.span;
-        let mut place = target;
+        let mut place = self.writable_window_receiver(target).unwrap_or(target);
         loop {
             match &place.kind {
                 HirExpressionKind::Field(object, name) => {
@@ -172,6 +172,13 @@ impl TypeChecker<'_> {
             }
         }
     }
+    pub(super) fn writable_window_receiver<'a>(
+        &self,
+        expr: &'a HirExpression,
+    ) -> Option<&'a HirExpression> {
+        super::super::tensor_window::writable_window_receiver(expr, self.types, self.interner?)
+    }
+
     /// Diagnose record writes and nominal field modifiers that forbid a store.
     ///
     /// Construction literals do not use this path. `Fixum` and `Const` fields
@@ -507,6 +514,28 @@ impl TypeChecker<'_> {
     /// syntax-specific slot/range handling belong to `tensor_index`, while
     /// `.accipe` is a separate method rule. An unresolved shape does not
     /// establish any scalar rank.
+    /// The ordinary expression read can return a window; place writes and
+    /// optional-chain segments still use the element-index rules.
+    fn check_leading_axis_window(&mut self, receiver: TypeId, index: TypeId) -> Option<TypeId> {
+        let Type::Tensor(elem, shape) = *self.types.get(receiver) else {
+            return None;
+        };
+        let index = self.resolve_inferred_type(index);
+        if !self.is_index_scalar(index) {
+            return None;
+        }
+        let shape = self.resolve_index(shape);
+        let crate::IndexExpr::Tuple(dims) = self.types.get_index(shape) else {
+            return None;
+        };
+        if dims.len() < 2 {
+            return None;
+        }
+        let tail = crate::IndexExpr::Tuple(dims[1..].to_vec());
+        let tail = self.types.intern_index(tail);
+        Some(self.types.tensor_with_shape(elem, tail))
+    }
+
     fn check_tensor_bracket_index(
         &mut self,
         elem: TypeId,
@@ -530,9 +559,8 @@ impl TypeChecker<'_> {
                 );
             }
         } else if self.is_index_scalar(resolved_idx) {
-            // A scalar addresses one axis, so a known rank must be one. Rank-N
-            // tensors require a coordinate list. An unresolved shape produces no
-            // rank diagnostic here; later enforcement for that case is not verified.
+            // This element-index path requires rank one for scalar coordinates.
+            // An unresolved shape does not produce a rank diagnostic here.
             if let Some(rank) = self.static_tensor_rank(shape)
                 && rank != 1
             {
@@ -1387,7 +1415,9 @@ impl TypeChecker<'_> {
             }
             None => self.check_expr_allowing_direct_intervallum_step(index),
         };
-        let result = self.check_index_from_type(obj_ty, idx_ty, object.span, index.span);
+        let result = self
+            .check_leading_axis_window(payload, idx_ty)
+            .unwrap_or_else(|| self.check_index_from_type(obj_ty, idx_ty, object.span, index.span));
         super::tensor_index::reject_static_bounded_index_oob(self, obj_ty, index);
         super::tensor_index::reject_tensor_leading_index_oob(self, obj_ty, index);
         super::tensor_index::warn_unproven_kernel_index(self, obj_ty, index);

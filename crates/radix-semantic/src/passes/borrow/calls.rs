@@ -160,7 +160,10 @@ impl BorrowChecker<'_> {
                 self.check_bounded_view_store(&arg.expr);
             }
         }
-        let language_call_borrows = !(rust_sim && self.policy.is_rust_lifetime());
+        let has_mut_window = args.iter().zip(params).any(|(arg, param)| {
+            self.dest_is_mut(param) && self.contiguous_window_root(&arg.expr).is_some()
+        });
+        let language_call_borrows = has_mut_window || !(rust_sim && self.policy.is_rust_lifetime());
         // Access-mode borrows must survive all arguments of this call, but not
         // the next statement. Only the legacy typed-callee path omits the call
         // scope and retains its argument borrows in the surrounding block.
@@ -278,10 +281,11 @@ impl BorrowChecker<'_> {
             if !self.stores_tensor_view(&arg.expr) {
                 continue;
             }
-            if params
-                .get(index)
-                .is_some_and(|param| self.dest_is_mut_or_own(param))
-            {
+            if params.get(index).is_some_and(|param| {
+                self.dest_is_mut_or_own(param)
+                    && !(self.dest_is_mut(param)
+                        && self.contiguous_window_root(&arg.expr).is_some())
+            }) {
                 self.error(
                     SemanticErrorKind::ModeMismatch,
                     ISSUE_TENSOR_VIEW_READ_ONLY,
@@ -316,7 +320,10 @@ impl BorrowChecker<'_> {
                 continue;
             }
             let mut other_storage = self.storage_of_roots(&self.tensor_view_origins(&other.expr));
-            if let Some(other_root) = Self::root_def_id(&other.expr) {
+            if let Some(other_root) = self
+                .mut_window_arg_root(&other.expr, params.get(other_index))
+                .or_else(|| Self::root_def_id(&other.expr))
+            {
                 other_storage.extend(self.storage_names(other_root));
             }
             if !view_storage.is_disjoint(&other_storage) {
@@ -334,22 +341,42 @@ impl BorrowChecker<'_> {
         for arg in args {
             self.seed_place_root(&arg.expr);
         }
-        let storages: Vec<Vec<PlaceKey>> = args
+        let window_roots: Vec<_> = args
             .iter()
-            .map(|arg| self.kernel_arg_storage(&arg.expr))
+            .enumerate()
+            .map(|(i, arg)| self.mut_window_arg_root(&arg.expr, params.get(i)))
+            .collect();
+        let storages: Vec<_> = args
+            .iter()
+            .zip(&window_roots)
+            .map(|(arg, &window)| {
+                if window.is_none() && self.stores_tensor_view(&arg.expr) {
+                    // Read-only views still use the view-argument check.
+                    return Vec::new();
+                }
+                self.kernel_arg_storage(&arg.expr, window)
+            })
             .collect();
         for (index, arg) in args.iter().enumerate() {
             if !params
                 .get(index)
                 .is_some_and(|param| self.dest_is_mut_or_own(param))
-                || self.stores_tensor_view(&arg.expr)
             {
                 continue;
             }
-            if let Some(other) = self.first_overlapping_kernel_arg(index, params, args, &storages) {
+            if let Some(other) = self.first_overlapping_kernel_arg(index, params, &storages) {
                 self.kernel_argument_overlap_error(&arg.expr, index, other);
             }
         }
+    }
+
+    fn mut_window_arg_root(
+        &self,
+        expr: &HirExpression,
+        param: Option<&ParamType>,
+    ) -> Option<DefId> {
+        param.filter(|param| self.dest_is_mut(param))?;
+        self.contiguous_window_root(expr)
     }
 
     /// First argument position overlapping writable kernel argument `index`, if any.
@@ -357,16 +384,13 @@ impl BorrowChecker<'_> {
         &self,
         index: usize,
         params: &[ParamType],
-        args: &[HirCallArg],
         storages: &[Vec<PlaceKey>],
     ) -> Option<usize> {
-        for other in 0..args.len() {
-            if other == index || self.stores_tensor_view(&args[other].expr) {
-                continue;
-            }
-            if !storages[index]
-                .iter()
-                .any(|a| storages[other].iter().any(|b| self.places_overlap(a, b)))
+        for (other, storage) in storages.iter().enumerate() {
+            if other == index
+                || !storages[index]
+                    .iter()
+                    .any(|a| storage.iter().any(|b| self.places_overlap(a, b)))
             {
                 continue;
             }
@@ -383,7 +407,13 @@ impl BorrowChecker<'_> {
     }
 
     /// Storage places one typed tensor/matrix or record argument can name.
-    fn kernel_arg_storage(&self, expr: &HirExpression) -> Vec<PlaceKey> {
+    fn kernel_arg_storage(&self, expr: &HirExpression, window: Option<DefId>) -> Vec<PlaceKey> {
+        if let Some(root) = window {
+            return self
+                .storage_places(&(root, Vec::new()))
+                .into_iter()
+                .collect();
+        }
         let record = expr.ty.and_then(|ty| self.record_def_id(ty));
         if !self.has_tensor_value_type(expr) && record.is_none() {
             return Vec::new();
@@ -440,10 +470,21 @@ impl BorrowChecker<'_> {
     /// Record parameter forwarding demand and reject read-only sources in
     /// incompatible destinations before acquisition or transfer is attempted.
     fn check_arg_use(&mut self, arg: &HirCallArg, param: &ParamType) {
-        if let Some(arg_def_id) = Self::root_def_id(&arg.expr) {
+        let window = self.mut_window_arg_root(&arg.expr, Some(param));
+        if let Some(arg_def_id) = window.or_else(|| Self::root_def_id(&arg.expr)) {
             self.check_rooted_arg_use(arg_def_id, arg.expr.span, param);
         }
-        if self.arg_is_ref_view(&arg.expr) && self.dest_is_mut_or_own(param) {
+        let receiver = window.and_then(|_| {
+            super::super::tensor_window::writable_window_receiver(
+                &arg.expr,
+                self.types,
+                self.interner,
+            )
+        });
+        if self.dest_is_mut_or_own(param)
+            && (self.arg_is_ref_view(&arg.expr)
+                || receiver.is_some_and(|expr| self.arg_is_ref_view(expr)))
+        {
             self.error(
                 SemanticErrorKind::ModeMismatch,
                 ISSUE_REF_TO_MUT_OR_OWN_POSITION,
@@ -616,7 +657,10 @@ impl BorrowChecker<'_> {
 
     /// Classify known non-writable arguments to a `mut` parameter.
     fn check_mut_argument_writable(&mut self, arg: &HirExpression, position: usize) {
-        let origin = if let Some(root) = Self::root_def_id(arg) {
+        let origin = if let Some(root) = self
+            .contiguous_window_root(arg)
+            .or_else(|| Self::root_def_id(arg))
+        {
             let covered = self.body.bindings.nonmut_tensor_origin(root).is_some()
                 || self.body.bindings.nonmut_agg_origin(root).is_some();
             let unwritable = self
@@ -661,8 +705,13 @@ impl BorrowChecker<'_> {
 
     /// `target ⇇ value`: copy the values of `value` into the existing storage of `target`.
     pub(super) fn check_copy_into(&mut self, target: &HirExpression, value: &HirExpression) {
-        let key = Self::place_key(target);
-        if !self.tensor_view_origins(target).is_empty() || self.is_tensor_view(target) {
+        let window = self.contiguous_window_root(target);
+        let key = window
+            .map(|root| (root, Vec::new()))
+            .or_else(|| Self::place_key(target));
+        if window.is_none()
+            && (!self.tensor_view_origins(target).is_empty() || self.is_tensor_view(target))
+        {
             self.error(
                 SemanticErrorKind::ModeMismatch,
                 ISSUE_COPY_INTO_TARGET_VIEW,
@@ -698,8 +747,15 @@ impl BorrowChecker<'_> {
                 target.span,
             );
         }
-        if self.body.bindings.has_flag(root, BindingFlags::REF_ROOT)
-            && self.body.bindings.param_usage(root).is_none()
+        if (self.body.bindings.has_flag(root, BindingFlags::REF_ROOT)
+            && self.body.bindings.param_usage(root).is_none())
+            || window.is_some()
+                && super::super::tensor_window::writable_window_receiver(
+                    target,
+                    self.types,
+                    self.interner,
+                )
+                .is_some_and(|receiver| self.arg_is_ref_view(receiver))
         {
             self.error(
                 SemanticErrorKind::AssignToImmutableBorrow,

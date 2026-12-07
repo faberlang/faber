@@ -5434,7 +5434,7 @@ help = "请使用 `data ↦ {tensor}<f32, [2, 2]>` 进行转换并给出完整�
 
 [diagnostics.E1285]
 message = "张量标量索引要求张量秩为 1"
-help = "对于 N 阶张量，请传入整数坐标构成的 {lista}，例如 grid[[row, column]]"
+help = "写入元素或访问矩阵时，请使用坐标列表，例如 `grid[[row, column]]`。直接可写窗口应使用定长切片，而不是裸范围。"
 
 [diagnostics.E1286]
 message = "形状占位符只能用于形状实参"
@@ -5447,10 +5447,6 @@ help = "再次移位前，请先使用 `{limes}<{clampa}>()` 解析边界视图�
 [diagnostics.E1288]
 message = "张量移位偏移量数量必须与张量秩匹配"
 help = "请为张量的每个轴提供一个整数偏移量"
-
-[diagnostics.E1289]
-message = "张量切片视图尚未支持降级"
-help = "在支持定长张量视图之前，请使用双参数张量切片"
 
 [diagnostics.E1290]
 message = "`tensor.structa_forma` 已被移除"
@@ -6489,8 +6485,8 @@ message = "'⇇' 左侧必须指定张量存储"
 help = "请使用局部张量、可变张量形参或可变局部变量上的张量字段作为目标"
 
 [diagnostics.E1554]
-message = "视图不能作为 '⇇' 的目标"
-help = "请写入拥有该存储的张量，而不是写入它的视图"
+message = "此视图不是可用于 `⇇` 的可写连续窗口"
+help = "请写入底层张量或其直接连续窗口；已保存的视图、非连续视图及双参数切片均不可作为写入目标"
 
 [diagnostics.E1555]
 message = "无法将 `{de}` 形参传递给 `{in}` 或 `{own}` 位置"

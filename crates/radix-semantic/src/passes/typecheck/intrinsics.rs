@@ -1043,6 +1043,7 @@ pub(super) fn check_intrinsic_method_call(
     if matches!(entry.mir_kind, IntrinsicMirKind::TensorSliceView) {
         return Some(check_tensor_slice_view(
             checker,
+            payload_ty,
             explicit_type_args,
             args,
             span,
@@ -1507,15 +1508,14 @@ fn collection_method_is_failable(receiver: &Type, method: Option<IntrinsicId>) -
     append || removal || heap_push
 }
 
-/// Check the tensor view's arguments before issuing its lowering refusal.
+/// Check a sized leading-axis window, preserving the receiver’s tail extents.
 fn check_tensor_slice_view(
     checker: &mut TypeChecker<'_>,
+    receiver_ty: TypeId,
     explicit_type_args: &[TypeId],
     args: &mut [HirCallArg],
     span: radix_lexer::Span,
 ) -> TypeId {
-    // Validate the offset even while the view itself is refused by lowering.
-    // Merely visiting the argument misses the intrinsic's integer contract.
     let number = checker.number_type();
     let params = vec![ParamType {
         ty: number,
@@ -1524,33 +1524,50 @@ fn check_tensor_slice_view(
         sponte: false,
     }];
     checker.check_known_method_args(args, params, checker.error_type, span);
-    if let Some(size_arg) = explicit_type_args.first().copied() {
-        if let Some(size) = checker.explicit_size_witness_index(size_arg) {
-            if !matches!(
-                checker.types.get_index(size),
-                IndexExpr::Literal(_) | IndexExpr::Param(_)
-            ) {
+    let Some(size_arg) = explicit_type_args.first().copied() else {
+        return checker.error_type; // The generic validator reports the missing witness.
+    };
+    let Some(size) = checker.explicit_size_witness_index(size_arg) else {
+        checker.invalid_operand_types_with_args(
+            radix_diagnostics::DiagnosticId::GenericTypeArgSort,
+            span,
+            &[
+                ("param", "N".to_owned()),
+                ("expected", "a size argument".to_owned()),
+            ],
+        );
+        return checker.error_type;
+    };
+    if !matches!(
+        checker.types.get_index(size),
+        IndexExpr::Literal(_) | IndexExpr::Param(_)
+    ) {
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::SliceViewSizeNotStatic,
+            span,
+        );
+        return checker.error_type;
+    }
+    if let Type::Tensor(elem, shape) = *checker.types.get(receiver_ty) {
+        let shape = checker.resolve_index(shape);
+        if let IndexExpr::Tuple(dims) = checker.types.get_index(shape)
+            && !dims.is_empty()
+        {
+            if checker.config.target != radix_target::Target::MirClif {
                 checker.invalid_operand_types(
-                    radix_diagnostics::DiagnosticId::SliceViewSizeNotStatic,
+                    radix_diagnostics::DiagnosticId::TensorSliceViewTargetUnsupported,
                     span,
                 );
                 return checker.error_type;
             }
-        } else {
-            checker.invalid_operand_types_with_args(
-                radix_diagnostics::DiagnosticId::GenericTypeArgSort,
-                span,
-                &[
-                    ("param", "N".to_owned()),
-                    ("expected", "a size argument".to_owned()),
-                ],
-            );
-            return checker.error_type;
+            let mut dims = dims.clone();
+            dims[0] = size;
+            let shape = checker.types.intern_index(IndexExpr::Tuple(dims));
+            return checker.types.tensor_with_shape(elem, shape);
         }
     }
-    // Never admit a view until every backend has a lowering or refusal.
     checker.invalid_operand_types(
-        radix_diagnostics::DiagnosticId::TensorSliceViewLoweringUnsupportedNotYet,
+        radix_diagnostics::DiagnosticId::TensorSliceViewRequiresStaticShape,
         span,
     );
     checker.error_type

@@ -5,6 +5,9 @@
 //! traversal and call-checking modules consume these predicates to enforce
 //! read-only views, non-escaping tensor views, and receiver write rules.
 
+use super::super::tensor_window::{
+    leading_axis_receiver, sized_slice_receiver, writable_window_receiver,
+};
 use super::BorrowChecker;
 use super::state::BindingFlags;
 use crate::{Primitive, Type, TypeId, TypeTable};
@@ -88,9 +91,60 @@ impl BorrowChecker<'_> {
         })
     }
 
+    /// A writable window must be directly on a named place, not on another
+    /// view (including a local that retained a view's backing roots).
+    pub(super) fn contiguous_window_root(&self, expr: &HirExpression) -> Option<DefId> {
+        let receiver = writable_window_receiver(expr, self.types, self.interner)?;
+        let root = self.window_receiver_root(receiver)?;
+        if self.body.aliases.tensor_view_roots.contains_key(&root)
+            || self.is_tensor_view(receiver)
+            || !self.tensor_view_origins(receiver).is_empty()
+        {
+            return None;
+        }
+        Some(root)
+    }
+
+    /// A projection of another container can name storage, but another
+    /// tensor bracket can already encode a strided view. Do not derive a
+    /// writable window through it or through an asserted call result.
+    fn window_receiver_root(&self, mut receiver: &HirExpression) -> Option<DefId> {
+        loop {
+            receiver = match &receiver.kind {
+                HirExpressionKind::Path(root) => return Some(*root),
+                HirExpressionKind::Field(base, _)
+                | HirExpressionKind::Deref(base)
+                | HirExpressionKind::NonNull(
+                    base,
+                    radix_hir::HirNonNullKind::Value | radix_hir::HirNonNullKind::Member(_),
+                ) => base,
+                HirExpressionKind::Index(base, _)
+                | HirExpressionKind::NonNull(base, radix_hir::HirNonNullKind::Index(_))
+                    if !base.ty.is_some_and(|ty| {
+                        crate::tensor_bracket::is_tensor_type(self.types, ty)
+                    }) =>
+                {
+                    base
+                }
+                _ => return None,
+            };
+        }
+    }
+
+    pub(super) fn value_window_receiver<'a>(
+        &self,
+        expr: &'a HirExpression,
+    ) -> Option<&'a HirExpression> {
+        leading_axis_receiver(expr, self.types)
+            .or_else(|| sized_slice_receiver(expr, self.types, self.interner))
+    }
+
     /// Whether this expression itself yields a borrowed tensor view. Element
     /// projections retain `tensor_view_origins`, but are not themselves views.
     pub(super) fn is_tensor_view(&self, expr: &HirExpression) -> bool {
+        if self.value_window_receiver(expr).is_some() {
+            return true;
+        }
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
                 self.body.aliases.tensor_view_roots.contains_key(def_id)
@@ -312,6 +366,9 @@ impl BorrowChecker<'_> {
     /// Ordinary paths have no origins unless entered in `tensor_view_roots`;
     /// an empty set also covers unrecognized expressions or unrooted receivers.
     pub(super) fn tensor_view_origins(&self, expr: &HirExpression) -> FxHashSet<DefId> {
+        if let Some(receiver) = self.value_window_receiver(expr) {
+            return self.view_receiver_origins(receiver);
+        }
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self
                 .body
@@ -372,14 +429,18 @@ impl BorrowChecker<'_> {
         method: Symbol,
         arity: usize,
     ) -> FxHashSet<DefId> {
-        let mut roots = FxHashSet::default();
-        let Some(name) = self.tensor_view_method(receiver, method, arity) else {
-            return roots;
-        };
-        if !Self::is_view_method(name) {
-            return roots;
+        if self
+            .tensor_view_method(receiver, method, arity)
+            .is_some_and(Self::is_view_method)
+        {
+            self.view_receiver_origins(receiver)
+        } else {
+            FxHashSet::default()
         }
-        roots = self.tensor_view_origins(receiver);
+    }
+
+    fn view_receiver_origins(&self, receiver: &HirExpression) -> FxHashSet<DefId> {
+        let mut roots = self.tensor_view_origins(receiver);
         if roots.is_empty()
             && let Some(root) = Self::root_def_id(receiver)
         {
@@ -410,6 +471,11 @@ impl BorrowChecker<'_> {
     /// Recover mutable-view access from the expression type or declared root
     /// when deciding whether an ownership destination is incompatible.
     pub(super) fn arg_is_mut_view(&self, expr: &HirExpression) -> bool {
+        if let Some(receiver) = self.value_window_receiver(expr)
+            && self.arg_is_mut_view(receiver)
+        {
+            return true;
+        }
         if expr.ty.is_some_and(|ty| self.types.is_mut_view(ty)) {
             return true;
         }

@@ -2969,7 +2969,11 @@ impl TypeChecker<'_> {
             return CopyIntoDecision::Checked(self.error_type);
         }
 
-        if let HirExpressionKind::Path(def_id) = &target.kind
+        let receiver = self.writable_window_receiver(target);
+        if receiver.is_some() {
+            self.check_place_write_modifiers(target);
+        }
+        if let HirExpressionKind::Path(def_id) = &receiver.unwrap_or(target).kind
             && self.lookup_binding(*def_id).is_none()
             && self.const_values.consts.contains_key(def_id)
         {

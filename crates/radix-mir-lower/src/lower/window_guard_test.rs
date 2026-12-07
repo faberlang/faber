@@ -311,3 +311,31 @@ fn window_kernel_composed_range_scalar_refuses_before_alias_lowering() {
         );
     }
 }
+
+#[test]
+fn tensor_windows_pass_analysis_before_named_mir_refusal() {
+    let value = include_str!("../../../../corpus/behavior/tensor/tensor-window-value-mir-refusal/main.fab");
+    let destination = include_str!("../../../../corpus/behavior/tensor/tensor-window-copy-mir-refusal/main.fab");
+    let body = super::super::return_shape_test::corpus_body;
+    let sized = body(value)
+        .replace("src[i]", "src.slice<size 1>(i)")
+        .replace("tf32[2] row", "tf32[1, 2] row")
+        .replace("row[0]", "row[[0, 0]]");
+    let mutable_argument = r"fn fill(mut tf32[2, 2] dst, tf32[2, 2] src) → void { dst ⇇ src }
+fn run(mut tf32[4] dst, tf32[2, 2] src) → void {
+    fill(mut dst.view<tf32[2, 2]>(), src)
+}
+main {}";
+    let read_issue = "unsupported_mir_lowering_tensor_slice_window_used_as_a_value_not_yet";
+    let write_issue = "unsupported_mir_lowering_tensor_slice_window_as_a_copy_into_target_not_yet";
+    for (source, issue) in [
+        (body(value), read_issue),
+        (&sized, read_issue),
+        (body(destination), write_issue),
+        (mutable_argument, write_issue),
+    ] {
+        let errors = super::super::return_shape_test::lower_source_in("en", source, &[])
+            .expect_err("MIR must refuse the admitted window");
+        assert!(errors.iter().any(|error| error.issue == issue), "{source}\n{errors:?}");
+    }
+}

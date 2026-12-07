@@ -10,14 +10,18 @@ use radix_semantic::{
 };
 use radix_target::Target;
 
-fn corpus_body(case: &str) -> &str {
+pub(super) fn corpus_body(case: &str) -> &str {
     case.split_once("+++ faber\n")
         .map(|(_, body)| body)
         .expect("behavior case has a Faber source section")
 }
 
 fn lower_source(source: &str, expected: &[&str]) -> Result<(), Vec<MirError>> {
-    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
+    lower_source_in("la", source, expected)
+}
+
+pub(super) fn lower_source_in(locale: &str, source: &str, expected: &[&str]) -> Result<(), Vec<MirError>> {
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("load locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
     let program = parsed.program.as_ref().expect("parsed source");

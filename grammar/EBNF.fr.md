@@ -3119,7 +3119,7 @@ operations are shaped to the complex operand’s component type.
 two values. They are pure arithmetic operators at the additive tier with `+`
 and `-`, left-associative: `a ⊔ b ⊓ c` is `(a ⊔ b) ⊓ c`.
 
-**Into (`⇇`):** `target ⇇ value` is the one into-operator, and the pair `(value, target)` decides what it does. When `target` is writable tensor storage, every value of `value` is copied into that existing storage, and the storage of `target` keeps its identity: `←` only ever rebinds a name, and `⇇` is the one way to write into a tensor that already exists (a `mut` parameter, a `var` local, a field of a writable root). `⇇` binds above assignment and below ternary, so every binary operator, postfix call, and conversion on the right finishes first: `output ⇇ (q ⋅ kt) ⊙ s` copies the whole product. The left side must be writable tensor storage: a `const` or a non-`mut` parameter is `copy_into_target_immutable`; a view is currently `copy_into_target_view`. The ruled contiguous-window form is not yet admitted: a leading-axis scalar index, sized tensor slice, or `view<_>()` of writable storage is to be a target rooted in that storage; strided views and two-argument slices remain `copy_into_target_view`. Same-root windows are conservatively aliases (`copy_into_alias`), and a value-position `view<_>()` remains a fresh value. Both sides have the same element type and shape. A static mismatch is a compile error (`copy_into_type_mismatch` for the element type, `incompatible_tensor_index` for the shape); extents known only at run time stop the program with `tensor copy into shape mismatch`, not a recoverable error value, and a generic shape compares in declared-symbol space. The right side may be any tensor expression, including a view, but it must not alias the left: a view of the target, the target itself, or a `←` alias of either is `copy_into_alias`. A host function may rebind a `mut` tensor parameter whole with a plain `←`; that is the ordinary rebind. Inside a kernel a parameter is a device buffer with no binding to rebind, so a plain `←` of a whole tensor into a `mut` tensor parameter is rejected there (`mut_tensor_param_rebind`) and `⇇` is the one write.
+**Into (`⇇`):** The `(value, target)` pair determines the operation. For tensors, `target ⇇ value` copies into existing storage without replacing it. It binds above assignment and below ternary: `output ⇇ (q ⋅ kt) ⊙ s` copies the whole product. The destination is a writable local, parameter or field, or an inline leading-axis index, sized slice or explicit `formata` (en `view`) on such storage. Immutable storage is `copy_into_target_immutable`; saved views, strided views and two-argument slices are `copy_into_target_view`. Inline windows also check as `mut` arguments of the window's shape. Source and destination must have equal element types and shapes (`copy_into_type_mismatch`, `incompatible_tensor_index`); symbolic shapes compare in declared-symbol space. A runtime mismatch traps. Direct and saved windows alias their whole backing root, including `←` aliases; overlapping copies are `copy_into_alias` even at different offsets. Value-position `view<_>()` remains fresh. These rules admit windows without implementing their lowering. Whole-tensor `←` rebinds a host parameter; it cannot rebind a kernel output buffer (`mut_tensor_param_rebind`).
 
 When `target` is a `Sink<T>` — a type that declares the sinking contract, or a list, set or channel send view that sinks — `target ⇇ item` adds one item to the sink, and is the trapping operator counterpart to `target.sink(item)` (not failure-preserving sugar: `target.sink(item)` checks and reports on `⇥ E`, while `target ⇇ item` traps on write failure; do not rewrite one into the other when failure handling matters). The item must be exactly the sink's element type `T`, with no implicit conversion, so after `import from "norma:console"`, `console.out ⇇ "§"(n)` and `console.err.sink("warning: §\n"(name))` are legal while `console.out ⇇ n` is not. A sink writes exactly what it is given; no sink adds a newline or any other framing. Writability is checked as for `target.sink(item)`: a `let` list cannot be mutated, while a module constant of a stateless sink is accepted; an `⇇` into a collection inside a loop over that same collection is `loop_collection_shape_change`, the same as `append`. A channel's send view implements `Sink<T>`, so `m ⇇ "ping"` is legal.
 
@@ -3552,17 +3552,16 @@ grid[[r, c]] ← v
 Element reads return `T` (no `coalescer` is needed); use the `accipe` method for a nullable
 read. Rank-1 tensors accept scalar integer
 indices that fit the tensor `i64` runtime boundary (`u64` is rejected).
-Rank-N tensors use a list-shaped index expression such as `[[r, c]]` or a
-bound `lista<integer>` value. `grid[r, c]` is not syntax; `memberSuffix` still
-contains exactly one `expression` between brackets.
+Rank-N element access uses a list-shaped index expression such as `[[r, c]]`
+or a bound `lista<integer>` value. `grid[r, c]` is not syntax; `memberSuffix`
+still contains exactly one `expression` between brackets.
 
-**Leading-axis tensor windows (ruled, not yet admitted).** For a rank-2 or
-higher `tensor<T, [d0, d1, …]>`, a scalar integer read `t[i]` is to have type
-`tensor<T, [d1, …]>` and denote the contiguous leading-axis window. Literal
-out-of-bounds indices remain `SEM011 index_provably_out_of_bounds`. This does
-not change matrices or scalar-index writes. Window borrows and mutable arguments are to resolve to the receiver root,
-so the ordinary `SEM052`/`SEM053` borrow and kernel overlap checks apply.
-The checker and lowering do not yet implement this form.
+**Leading-axis tensor windows.** A scalar integer read of `tensor<T, [d0, d1, …]>`
+yields a zero-copy `tensor<T, [d1, …]>` view, preserving symbolic extents.
+Literal out-of-bounds indices are still `E1167`. Matrices and ordinary `←`
+writes are unchanged. A view cannot escape and freezes its root until last
+use (`SEM052`/`SEM053`). MIR refuses unsupported window values (`E1848`)
+and destinations (`E1849`); Rust emits neither an element read nor a temporary write.
 
 For a `lista<b8>` byte string, bracket indexing is a byte or an exclusive window:
 
@@ -3666,14 +3665,12 @@ Sources are shaped tensors, matrices, or written ranges; lists keep their method
 
 **Checked list mutation.** `xs.insert(i, value)` (la `insere`) inserts into a mutable list at `0 ≤ i ≤ length`; `xs.swap(i, j)` (la `commuta`) exchanges two elements at `0 ≤ i, j < length`. A bad method index reports through the error channel and leaves the list unchanged. Receiver access is evaluated first, then arguments once from left to right; insertion evaluates its value even if its index is invalid. Bounded and maximum-capacity carriers remain refused. Rust and host MIR support unbounded list places rooted in a local with list/map-index or field projections and asserted local receivers. Other receiver shapes, some inserted-value conversions, and bounded carriers remain not yet supported.
 
-**Sized tensor window (ruled, not yet admitted).**
-`t.slice<size N>(off)` (la `t.sectio<magnitudo N>(off)`) is to have type
-`tensor<T, [N, d1, …]>` for a tensor of shape `[d0, d1, …]`. A missing
-size is `SEM011 slice_view_size_required`, and a run-time size is
-`SEM011 slice_view_size_not_static`. Only the MIR/Cranelift host target is to
-admit it; other targets are `SEM011 tensor_slice_view_target_unsupported`.
-The two-argument slice remains a copy, not a contiguous window. Admission and
-lowering of this tensor form are not yet implemented.
+**Sized tensor window.** `t.slice<size N>(off)` (la `t.sectio<magnitudo N>(off)`)
+borrows `tensor<T, [N, d1, …]>` from shape `[d0, d1, …]` at integer offset
+`off` on the leading axis, trapping on bounds failure. The size is literal or forwarded (`E1254` for runtime, `E1255` if
+missing). The receiver needs a resolved nonempty shape, possibly symbolic
+(`E1846`). Only MIR/Cranelift admits this syntax (`E1847` elsewhere); lowering
+is not implemented. The two-argument slice is unchanged.
 
 **Sized byte view.** `raw.slice<size N>(off)` (la `raw.sectio<magnitudo N>(off)`) on a `lista<b8>` receiver is a checked, read-only, source-bound zero-copy view of exactly `N` bytes starting at `off`. `N` must be a literal or a forwarded `size` parameter; a run-time size is refused (`SEM011` `slice_view_size_not_static`), a missing size is `SEM011` `slice_view_size_required`, and a non-byte receiver is `SEM011` `slice_view_requires_byte_list`. The result is a read-only `ref list<b8, [N]>` view: writing or moving `raw` while the view is live is refused by the ordinary view-borrow rules, and the view cannot escape its source. Failure is the `slice` alternate exit (`⇥` / `⊥`), with one overflow-safe bounds check `0 ≤ off ≤ len` and `N ≤ len - off`, where `len` is the receiver’s visible length. Nested views are checked against their parent’s visible length. A failure reports `slice_view_out_of_range off end len`, with `end` the saturating sum of `off` and `N`. The two-argument `slice(lo, hi)` / `sectio(lo, hi)` copy-out contract is unchanged. The Rust target emits a slice borrow of the receiver's bytes and the MIR/CLIF target uses a borrowed carrier over the same storage (no list allocation or copy); conversions compose directly, as in `raw.slice<size 4>(off) ↦ u32 via le`.
 

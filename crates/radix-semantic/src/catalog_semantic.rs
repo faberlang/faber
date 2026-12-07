@@ -399,6 +399,9 @@ pub fn semantic_help_for_id(
         return semantic_help(kind, args);
     }
     let issue = match id {
+        Some(radix_diagnostics::DiagnosticId::CopyIntoTargetView) => {
+            return Some("write into the backing tensor or an inline contiguous window; saved or non-contiguous views and two-argument slices are not writable targets".to_owned());
+        }
         Some(radix_diagnostics::DiagnosticId::TensorSliceViewRequiresStaticShape) => {
             Some("tensor_slice_view_requires_static_shape")
         }
@@ -1340,7 +1343,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         }
         "tensor_index_vector_integer_elements" => Some("use lista of supported integer index elements".to_owned()),
         "tensor_scalar_index_rank" => Some(
-            "use a scalar index only on rank-1 tensors; index a rank-2 value by a coordinate list such as m[[r, c]]"
+            "for element writes or matrix access, use a coordinate list such as m[[r, c]]; use a sized slice instead of a bare range for an inline writable window"
                 .to_owned(),
         ),
         "tensor_bracket_index_integer_or_lista" => Some("use an integer scalar or lista of integer indices".to_owned()),

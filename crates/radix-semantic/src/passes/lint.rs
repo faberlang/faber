@@ -940,7 +940,9 @@ impl<'a> LintContext<'a> {
 
     /// Attribute a projected write to its structural root, if recognizable.
     fn mark_place_mutated(&mut self, expr: &HirExpression) {
-        if let Some(def_id) = root_place_def_id(expr) {
+        let receiver =
+            super::tensor_window::writable_window_receiver(expr, self.types, self.interner);
+        if let Some(def_id) = root_place_def_id(receiver.unwrap_or(expr)) {
             self.mark_mutated(def_id);
         }
     }

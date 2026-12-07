@@ -5777,7 +5777,7 @@ help = "convert with `data ↦ tensor<f32, [2, 2]>`, giving the complete tensor 
 
 [diagnostics.E1285]
 message = "tensor scalar index requires rank 1"
-help = "for rank-N tensors, pass a {lista} of integer coordinates, such as grid[[row, column]]"
+help = "for element writes or matrix access, use a coordinate list such as `grid[[row, column]]`; instead of a bare range, use a sized slice for an inline writable window"
 
 [diagnostics.E1286]
 message = "a shape hole requires a shape argument"
@@ -5790,10 +5790,6 @@ help = "before another shift, resolve an edge view with `{limes}<{clampa}>()` or
 [diagnostics.E1288]
 message = "tensor shift offsets must match the tensor rank"
 help = "provide one integer offset for each tensor axis"
-
-[diagnostics.E1289]
-message = "tensor slice views are not lowered yet"
-help = "use the two-argument tensor slice until sized tensor views are supported"
 
 [diagnostics.E1290]
 message = "`tensor.structa_forma` was removed"
@@ -6832,8 +6828,8 @@ message = "the left side of '⇇' must name tensor storage"
 help = "use a local tensor, a mutable tensor parameter, or a tensor field on a mutable local as the target"
 
 [diagnostics.E1554]
-message = "a view cannot be the target of '⇇'"
-help = "write into the tensor that owns the storage, not into a view of it"
+message = "this view is not a writable contiguous window for `⇇`"
+help = "write into the backing tensor or an inline contiguous window of it; saved views, non-contiguous views, and two-argument slices are not writable targets"
 
 [diagnostics.E1555]
 message = "cannot pass `{de}` parameter to `{in}` or `{own}` position"

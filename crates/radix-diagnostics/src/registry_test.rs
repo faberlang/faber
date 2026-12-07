@@ -433,6 +433,8 @@ fn assoc_size_supply_invalid_round_trips_through_registry() {
 
 #[test]
 fn tensor_window_registry_and_envelope_refinement() {
+    assert!(is_retired_code("E1289"));
+    assert!(lookup_by_code("E1289").is_none());
     for (id, code) in [
         (DiagnosticId::TensorSliceViewRequiresStaticShape, "E1846"),
         (DiagnosticId::TensorSliceViewTargetUnsupported, "E1847"),
@@ -443,10 +445,6 @@ fn tensor_window_registry_and_envelope_refinement() {
         (
             DiagnosticId::UnsupportedMirLoweringTensorSliceWindowAsACopyIntoTargetNotYet,
             "E1849",
-        ),
-        (
-            DiagnosticId::TensorSliceViewLoweringUnsupportedNotYet,
-            "E1289",
         ),
     ] {
         assert_eq!(lookup_by_code(code).map(|entry| entry.id), Some(id));

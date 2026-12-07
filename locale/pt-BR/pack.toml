@@ -5624,7 +5624,7 @@ help = "converta com `data ↦ {tensor}<f32, [2, 2]>`, informando o tipo complet
 
 [diagnostics.E1285]
 message = "índice escalar de tensor exige posto 1"
-help = "para tensores de posto N, passe um {lista} de coordenadas inteiras, como grid[[row, column]]"
+help = "Para escrever elementos ou acessar matrizes, use uma lista de coordenadas como `grid[[row, column]]`. Para uma janela gravável direta, use uma fatia de tamanho fixo em vez de um intervalo isolado."
 
 [diagnostics.E1286]
 message = "uma lacuna de formato exige um argumento de formato"
@@ -5637,10 +5637,6 @@ help = "antes de outro deslocamento, resolva uma visualização de borda com `{l
 [diagnostics.E1288]
 message = "os deslocamentos de tensor devem corresponder ao posto do tensor"
 help = "forneça um deslocamento inteiro para cada eixo do tensor"
-
-[diagnostics.E1289]
-message = "visualizações de fatia de tensor ainda não são rebaixadas"
-help = "use a fatia de tensor de dois argumentos até que visualizações de tensor dimensionadas sejam suportadas"
 
 [diagnostics.E1290]
 message = "`tensor.structa_forma` foi removido"
@@ -6679,8 +6675,8 @@ message = "o lado esquerdo de '⇇' deve nomear um armazenamento de tensor"
 help = "use um tensor local, um parâmetro de tensor mutável ou um campo de tensor em uma variável local mutável como alvo"
 
 [diagnostics.E1554]
-message = "uma visão não pode ser o alvo de '⇇'"
-help = "escreva no tensor que possui o armazenamento, não em uma visão dele"
+message = "esta visão não é uma janela contígua gravável para `⇇`"
+help = "escreva no tensor de origem ou em uma janela contígua direta; visões salvas ou não contíguas e fatias de dois argumentos não são destinos graváveis"
 
 [diagnostics.E1555]
 message = "não é possível passar parâmetro `{de}` para posição `{in}` ou `{own}`"

@@ -5462,7 +5462,7 @@ help = "converte per `data ↦ {tensor}<f32, [2, 2]>`, typum tensoris completum 
 
 [diagnostics.E1285]
 message = "index scalaris tensoris gradum 1 requirit"
-help = "pro tensoribus gradus N, trade `{lista}` coordinatarum integrarum, ut `grid[[row, column]]`"
+help = "ad scribenda elementa vel accedendam matricem, utere lista coordinatarum ut `grid[[row, column]]`; pro intervallo nudo, adhibe sectionem magnitudine definita ad fenestram immediate scribendam"
 
 [diagnostics.E1286]
 message = "cavum figurae argumentum figurae requirit"
@@ -5475,10 +5475,6 @@ help = "ante alium motum, resolve visionem marginis per `{limes}<{clampa}>()` au
 [diagnostics.E1288]
 message = "translationes motus tensoris gradui tensoris congruere debent"
 help = "praebe unam translationem integram pro quoque axe tensoris"
-
-[diagnostics.E1289]
-message = "visiones sectionis tensoris nondum deprimuntur"
-help = "adhibe sectionem tensoris duorum argumentorum donec visiones tensoris magnitudine definitae sustinentur"
 
 [diagnostics.E1290]
 message = "`tensor.structa_forma` remota est"
@@ -6517,8 +6513,8 @@ message = "sinistra pars operatoris `⇇` repositum tensoris nominare debet"
 help = "tensorem localem, parametrum tensoris mutabile, aut campum tensoris in locali mutabili ut destinationem adhibe"
 
 [diagnostics.E1554]
-message = "visus destinatio operatoris `⇇` esse non potest"
-help = "in tensorem qui repositum possidet scribe, non in visum eius"
+message = "hic visus non est fenestra contigua scribenda per `⇇`"
+help = "scribe in tensore fonte vel fenestra eius contigua immediata; visus servati vel non contigui et sectiones duorum argumentorum non sunt destinationes scribendae"
 
 [diagnostics.E1555]
 message = "parametrum `{de}` in locum `{in}` aut `{own}` tradi non potest"

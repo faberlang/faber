@@ -5434,7 +5434,7 @@ help = "chuyển đổi bằng `data ↦ {tensor}<f32, [2, 2]>`, ghi đầy đ�
 
 [diagnostics.E1285]
 message = "chỉ số vô hướng cho tensor đòi hỏi hạng 1"
-help = "với tensor hạng N, hãy truyền một {lista} các tọa độ nguyên, chẳng hạn grid[[row, column]]"
+help = "Để ghi phần tử hoặc truy cập ma trận, dùng danh sách tọa độ như `grid[[row, column]]`. Với cửa sổ ghi trực tiếp, dùng lát cắt có kích thước thay cho khoảng trần."
 
 [diagnostics.E1286]
 message = "lỗ trống hình dạng đòi hỏi một đối số hình dạng"
@@ -5447,10 +5447,6 @@ help = "trước khi dịch tiếp, hãy xử lý khung nhìn biên bằng `{lim
 [diagnostics.E1288]
 message = "độ lệch dịch tensor phải khớp với hạng của tensor"
 help = "cung cấp một độ lệch nguyên cho mỗi trục của tensor"
-
-[diagnostics.E1289]
-message = "lát cắt tensor chưa được hạ cấp biên dịch"
-help = "dùng lát cắt tensor hai đối số cho đến khi lát cắt tensor có kích thước được hỗ trợ"
 
 [diagnostics.E1290]
 message = "`tensor.structa_forma` đã bị loại bỏ"
@@ -6489,8 +6485,8 @@ message = "vế trái của '⇇' phải chỉ định một vùng lưu trữ te
 help = "dùng một tensor cục bộ, tham số tensor khả biến hoặc trường tensor trên biến cục bộ khả biến làm đích"
 
 [diagnostics.E1554]
-message = "khung nhìn không thể làm đích của '⇇'"
-help = "hãy ghi vào tensor sở hữu vùng lưu trữ, không ghi vào khung nhìn của nó"
+message = "khung nhìn này không phải là cửa sổ liền kề có thể ghi bằng `⇇`"
+help = "ghi vào tensor gốc hoặc cửa sổ liền kề trực tiếp; khung nhìn đã lưu, khung nhìn không liền kề và lát cắt hai đối số không phải là đích ghi"
 
 [diagnostics.E1555]
 message = "không thể truyền tham số `{de}` vào vị trí `{in}` hoặc `{own}`"

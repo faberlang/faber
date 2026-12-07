@@ -6,9 +6,9 @@
 //! Callers must supply IDs from the accompanying type table, with acyclic aliases. Out-of-range
 //! type IDs panic through arena lookup.
 //!
-//! `passes::typecheck::access` validates index types and refuses scalar tensor indexes when
-//! rank is known and not one; `passes::typecheck::tensor_index` owns literal-bound and slice
-//! rules. Unknown rank is not resolved here. Nullable `accipe` calls are a separate operation.
+//! `passes::typecheck::access` validates index types and distinguishes scalar element
+//! places from leading-axis tensor reads; `passes::typecheck::tensor_index` owns literal-bound
+//! and slice rules. Unknown rank is not resolved here. Nullable `accipe` calls are a separate operation.
 //! MIR place lowering uses list recognition to pass coordinates unchanged or wrap a scalar
 //! once in a single-element list. These predicates do not make unchecked HIR safe to lower,
 //! rewrite expressions, execute bounds checks, or emit diagnostics or I/O.

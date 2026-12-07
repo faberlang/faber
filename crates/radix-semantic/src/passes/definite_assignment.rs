@@ -1065,7 +1065,12 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
             HirExpressionKind::CopyInto { target, value } => {
                 self.visit_expr(value);
                 self.visit_expr(target);
-                if let Some(def_id) = Self::root_def_id(target)
+                let receiver = super::tensor_window::writable_window_receiver(
+                    target,
+                    self.types,
+                    self.interner,
+                );
+                if let Some(def_id) = Self::root_def_id(receiver.unwrap_or(target))
                     && self.write_once.contains(&def_id)
                 {
                     self.error(

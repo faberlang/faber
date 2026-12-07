@@ -353,20 +353,22 @@ The copy-into rules, each a named diagnostic:
   run-time values are decided when the copy runs: a mismatch stops the program
   with `tensor copy into shape mismatch`. `⇇` has no error channel, so `⇥` and
   `do … catch` do not carry or catch it.
-- The target is writable tensor storage: a `mut` parameter, a `mut` local, a field of a writable
-  root; never a `let` or `const` (`E1501`), a view
-  (`E1554`), or a scalar/list/matrix/vector
-  (`E1180`; a value type is written by `←`). Contiguous
-  leading-axis tensor indices, sized tensor slices, and `view<_>()` of writable
-  storage are ruled as targets but not yet admitted; strided views and
-  two-argument slices remain rejected. Same-root windows alias. A value-position
-  `view<_>()` remains fresh.
+- The target is writable tensor storage: a `mut` parameter, a `mut` local,
+  a field of a writable root, or an inline contiguous window of such storage.
+  This admits scalar leading-axis tensor indices (rank ≥ 2), sized tensor
+  slices on MIR/Cranelift, and explicit `view<_>()` calls in `⇇` and `mut`
+  positions. A saved view, strided view, or two-argument slice is not a writable
+  window (`E1554` for `⇇`). A `let` or `const` is not writable (`E1501`), and
+  scalar/list/matrix/vector targets do not use tensor `⇇` (`E1180`). Same-root
+  windows alias, even at different offsets; a value-position `view<_>()`
+  remains fresh. Admission does not imply lowering: unsupported MIR window
+  reads/writes fail with `E1848`/`E1849`; the Rust emitter also fails closed.
 - The value may be a view but must not alias the target
   (`E1552`, `←` aliases count).
 - There is no value use (`E0864`), for either pair.
 - There is no chain (`a ⇇ b ⇇ c` is `E0393`), for either pair.
 - A whole-tensor `←` into a host `mut` tensor parameter is an ordinary rebind (`corpus/reference/operator/transfer/copy-into-rebind-host.fab`). Inside a kernel a `mut` tensor parameter is device storage and cannot be rebound whole (`E1561`, help names `⇇`); use `⇇` to write its existing storage (`corpus/reference/reject/transfer/copy-into-rebind-reject.fab`).
-- A `⇇` target is currently a place (tensor storage or a `Sink<T>` value); the ruled contiguous-window targets above are not yet admitted. Program output is `console.out ⇇ "§\n"(x)` after `import from "norma:console"`; `print` (la `nota`) is Faber 1.x compatibility syntax (`W0064`).
+- Program output is `console.out ⇇ "§\n"(x)` after `import from "norma:console"`; `print` (la `nota`) is Faber 1.x compatibility syntax (`W0064`).
 
 Execution paths: the MIR interpreter, Cranelift JIT, Rust (`Tensor::write_values`), and Metal/WGSL
 kernels (the value is computed straight into the output buffer) carry it. TypeScript and Python

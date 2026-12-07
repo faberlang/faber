@@ -126,9 +126,8 @@ fn package_mir_single_and_double_bracket_module_const_index_agree() {
     );
 }
 
-/// The rank rule is unchanged: one scalar index on a rank-2 tensor stays the
-/// named `tensor_scalar_index_rank` error, whether the scalar is a literal or
-/// an imported constant.
+/// An imported scalar index on a rank-two tensor now yields a row, not the
+/// scalar this function declares.
 #[test]
 fn package_mir_single_bracket_module_const_index_rank_two_is_named_error() {
     let dir = crate::test_support::test_temp_dir("const-index-rank2");
@@ -154,11 +153,11 @@ main {
         &crate::test_support::test_mir_seams(),
         &mut host,
     )
-    .expect_err("a scalar index on a rank-2 tensor must be rejected");
+    .expect_err("returning a rank-2 tensor row as a scalar must be rejected");
     assert!(
         error
             .iter()
-            .any(|diagnostic| diagnostic.code.as_deref() == Some("E1285")),
-        "expected the named rank diagnostic, got: {error:?}"
+            .any(|diagnostic| diagnostic.code.as_deref() == Some("E1040")),
+        "expected a return-type mismatch, got: {error:?}"
     );
 }

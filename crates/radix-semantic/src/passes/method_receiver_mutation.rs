@@ -199,6 +199,12 @@ impl SelfWriteScan<'_> {
         place_root(place).is_some_and(|root| root == self.self_def || self.aliases.contains(&root))
     }
 
+    fn writes_self_place(&self, place: &HirExpression) -> bool {
+        let receiver =
+            super::tensor_window::writable_window_receiver(place, self.types, self.interner);
+        self.rooted_at_self(receiver.unwrap_or(place))
+    }
+
     fn shares_storage(&self, ty: TypeId) -> bool {
         if self.types.is_exclusive_value(ty) || self.types.is_ref_view(ty) {
             return false;
@@ -315,7 +321,7 @@ impl HirVisitor for SelfWriteScan<'_> {
             HirExpressionKind::Call(_, _, args, _)
             | HirExpressionKind::MethodCall(_, _, _, args, _)
                 if args.iter().any(|arg| {
-                    arg.marker == Some(HirArgMarker::Mut) && self.rooted_at_self(&arg.expr)
+                    arg.marker == Some(HirArgMarker::Mut) && self.writes_self_place(&arg.expr)
                 }) =>
             {
                 self.found = true;
@@ -329,7 +335,7 @@ impl HirVisitor for SelfWriteScan<'_> {
                 self.found = true;
                 return;
             }
-            HirExpressionKind::CopyInto { target, .. } if self.rooted_at_self(target) => {
+            HirExpressionKind::CopyInto { target, .. } if self.writes_self_place(target) => {
                 self.found = true;
                 return;
             }

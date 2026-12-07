@@ -5624,7 +5624,7 @@ help = "mit `data ↦ {tensor}<f32, [2, 2]>` unter Angabe des vollständigen Ten
 
 [diagnostics.E1285]
 message = "skalarer Tensor-Index erfordert Rang 1"
-help = "für Tensoren vom Rang N eine {lista} aus Ganzzahl-Koordinaten übergeben, wie etwa grid[[row, column]]"
+help = "Zum Schreiben von Elementen oder zum Matrixzugriff eine Koordinatenliste wie `grid[[row, column]]` verwenden. Für ein direktes Schreibfenster einen Ausschnitt mit fester Größe statt eines bloßen Bereichs verwenden."
 
 [diagnostics.E1286]
 message = "ein Form-Platzhalter erfordert ein Form-Argument"
@@ -5637,10 +5637,6 @@ help = "vor einer weiteren Verschiebung eine Randansicht mit `{limes}<{clampa}>(
 [diagnostics.E1288]
 message = "Versätze der Tensor-Verschiebung müssen mit dem Tensor-Rang übereinstimmen"
 help = "einen Ganzzahl-Versatz für jede Tensor-Achse angeben"
-
-[diagnostics.E1289]
-message = "Tensor-Slice-Ansichten werden noch nicht abgesenkt"
-help = "das Tensor-Slice mit zwei Argumenten verwenden, bis Tensor-Ansichten mit fester Größe unterstützt werden"
 
 [diagnostics.E1290]
 message = "`tensor.structa_forma` wurde entfernt"
@@ -6679,8 +6675,8 @@ message = "die linke Seite von '⇇' muss einen Tensorspeicher benennen"
 help = "verwende einen lokalen Tensor, einen veränderlichen Tensor-Parameter oder ein Tensor-Feld einer veränderlichen lokalen Bindung als Ziel"
 
 [diagnostics.E1554]
-message = "eine View kann nicht das Ziel von '⇇' sein"
-help = "schreibe in den Tensor, dem der Speicher gehört, nicht in eine View darauf"
+message = "diese Ansicht ist kein beschreibbares zusammenhängendes Fenster für `⇇`"
+help = "in den zugrunde liegenden Tensor oder ein direktes zusammenhängendes Fenster schreiben; gespeicherte oder nicht zusammenhängende Ansichten und Ausschnitte mit zwei Argumenten sind nicht beschreibbar"
 
 [diagnostics.E1555]
 message = "ein `{de}`-Parameter kann nicht an eine `{in}`- oder `{own}`-Position übergeben werden"

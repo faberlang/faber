@@ -262,6 +262,10 @@ impl FunctionBuilder<'_> {
 
     /// Snapshot an explicit copy at argument evaluation, before later arguments run.
     pub(in crate::lower) fn lower_marked_call_arg(&mut self, arg: &HirCallArg) -> Option<MirOperand> {
+        if arg.marker == Some(radix_hir::HirArgMarker::Mut) && self.is_tensor_window(&arg.expr) {
+            self.refuse_tensor_window(arg.span, true);
+            return None;
+        }
         let value = self.lower_call_arg_value(&arg.expr)?;
         if arg.marker == Some(radix_hir::HirArgMarker::Copy) {
             let ty = self.expr_ty(&arg.expr)?;

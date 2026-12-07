@@ -69,6 +69,7 @@ pub mod borrow;
 pub mod borrow_region;
 /// Construct HIR control-flow locations and edges for region inference, not MIR.
 pub mod borrow_region_cfg;
+
 /// Infer and verify callable discipline marks (`generis` / `static`).
 pub mod callable_discipline;
 #[cfg(test)]
@@ -146,6 +147,7 @@ pub mod live_receive_cursor_escape;
 pub mod local_constants;
 /// Infer local receiver-writing methods for initialization checks and lint advice.
 mod method_receiver_mutation;
+mod tensor_window;
 
 pub use method_receiver_mutation::{
     MutatingMethods, collect as collect_receiver_mutations,
@@ -579,3 +581,6 @@ mod bounded_value_inventory_test;
 
 #[cfg(test)]
 mod promise_flow_test;
+
+#[cfg(test)]
+mod contiguous_window_test;

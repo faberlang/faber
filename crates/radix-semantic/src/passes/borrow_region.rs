@@ -1073,6 +1073,11 @@ fn is_tensor_view_expr(
     interner: &Interner,
     aliases: &FxHashMap<DefId, FxHashSet<DefId>>,
 ) -> bool {
+    if super::tensor_window::leading_axis_receiver(expression, types).is_some()
+        || super::tensor_window::sized_slice_receiver(expression, types, interner).is_some()
+    {
+        return true;
+    }
     match &expression.kind {
         HirExpressionKind::Path(def_id) => aliases.contains_key(def_id),
         HirExpressionKind::MethodCall(receiver, method, _, args, _) => receiver
@@ -1141,10 +1146,10 @@ fn tensor_view_roots(
 ) -> FxHashSet<DefId> {
     match &expression.kind {
         HirExpressionKind::Path(def_id) => aliases.get(def_id).cloned().unwrap_or_default(),
-        HirExpressionKind::MethodCall(receiver, _, _, _, _) => {
-            if !is_tensor_view_expr(expression, types, interner, aliases) {
-                return FxHashSet::default();
-            }
+        HirExpressionKind::MethodCall(receiver, _, _, _, _)
+        | HirExpressionKind::Index(receiver, _)
+            if is_tensor_view_expr(expression, types, interner, aliases) =>
+        {
             let mut roots = tensor_view_roots(receiver, types, interner, aliases);
             if roots.is_empty()
                 && let Some(root) = root_def_id(receiver)

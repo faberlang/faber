@@ -204,53 +204,73 @@ fn byte_slice_view_is_admitted_on_clif_and_refused_on_wasm_and_interpreter() {
 }
 
 #[test]
-fn tensor_slice_view_refuses_lowering_on_host_and_rust() {
-    let source = "fn window(tf32[4, 2] raw) → void {\n    let tf32[2, 2] result ← raw.slice<size 2>(1)\n}\nmain {}\n";
-    for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
-        let found = analyzed_on(target, source);
-        assert!(
-            found.iter().any(|d| {
-                *d == (
-                    "SEM011",
-                    Some(DiagnosticId::TensorSliceViewLoweringUnsupportedNotYet),
-                )
-            }),
-            "{target:?}: {found:?}"
+fn tensor_window_slice_preserves_the_symbolic_tail_on_clif() {
+    let source = "fn window<size D>(tf32[4, D] raw) → void {\n    let tf32[2, D] result ← raw.slice<size 2>(1)\n}\nmain {}\n";
+    let found = analyzed_on(radix_target::Target::MirClif, source);
+    assert!(found.is_empty(), "{found:?}");
+    let found = analyzed_on(radix_target::Target::HirRust, source);
+    assert!(
+        found.contains(&(
+            "SEM011",
+            Some(DiagnosticId::TensorSliceViewTargetUnsupported)
+        )),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn tensor_window_witness_errors_precede_the_target_gate() {
+    for (params, witness, expected) in [
+        (
+            "let size n ← 2",
+            "<size n>",
+            DiagnosticId::SliceViewSizeNotStatic,
+        ),
+        ("", "", DiagnosticId::SliceViewSizeRequired),
+        ("", "<f32>", DiagnosticId::GenericTypeArgSort),
+    ] {
+        let source = format!(
+            "fn window(tf32[4, 2] raw) → void {{\n    {params}\n    print raw.slice{witness}(1)\n}}\nmain {{}}\n"
         );
-        assert!(
-            !found
-                .iter()
-                .any(|d| d.1 == Some(DiagnosticId::SemanticArgumentTypeMismatch)),
-            "{target:?}: {found:?}"
-        );
+        for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
+            let found = analyzed_on(target, &source);
+            assert!(
+                found.contains(&("SEM011", Some(expected))),
+                "{target:?}: {found:?}"
+            );
+            assert!(
+                !found.iter().any(|d| matches!(
+                    d.1,
+                    Some(
+                        DiagnosticId::TensorSliceViewTargetUnsupported
+                            | DiagnosticId::TensorSliceViewRequiresStaticShape
+                    )
+                )),
+                "{target:?}: {found:?}"
+            );
+        }
     }
 }
 
 #[test]
-fn tensor_slice_view_refuses_runtime_and_missing_sizes_before_lowering() {
-    for (source, expected) in [
-        (
-            "fn window(tf32[4, 2] raw) → void {\n    let size n ← 2\n    print raw.slice<size n>(1)\n}\nmain {}\n",
-            ("SEM011", Some(DiagnosticId::SliceViewSizeNotStatic)),
-        ),
-        (
-            "fn window(tf32[4, 2] raw) → void {\n    print raw.slice(1)\n}\nmain {}\n",
-            ("SEM011", Some(DiagnosticId::SliceViewSizeRequired)),
-        ),
-    ] {
+fn tensor_window_slice_requires_a_resolved_nonempty_shape_before_the_target_gate() {
+    for shape in ["Shape", "[]"] {
+        let source = format!(
+            "fn window<size Shape>(tensor<f32, {shape}> raw) → void {{\n    print raw.slice<size 2>(1)\n}}\nmain {{}}\n"
+        );
         for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
-            let found = analyzed_on(target, source);
+            let found = analyzed_on(target, &source);
             assert!(
-                found.iter().any(|d| *d == expected),
+                found.contains(&(
+                    "SEM011",
+                    Some(DiagnosticId::TensorSliceViewRequiresStaticShape)
+                )),
                 "{target:?}: {found:?}"
             );
             assert!(
-                !found.iter().any(|d| {
-                    *d == (
-                        "SEM011",
-                        Some(DiagnosticId::TensorSliceViewLoweringUnsupportedNotYet),
-                    )
-                }),
+                !found
+                    .iter()
+                    .any(|d| d.1 == Some(DiagnosticId::TensorSliceViewTargetUnsupported)),
                 "{target:?}: {found:?}"
             );
         }

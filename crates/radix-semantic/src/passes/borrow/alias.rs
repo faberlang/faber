@@ -83,7 +83,13 @@ impl BorrowChecker<'_> {
                 }
             }
             HirExpressionKind::MethodCall(receiver, method, _, args, _)
-                if self.is_container_element_read_method(receiver, *method, args.len()) =>
+                if self.is_container_element_read_method(receiver, *method, args.len())
+                    || super::super::tensor_window::writable_window_receiver(
+                        expr,
+                        self.types,
+                        self.interner,
+                    )
+                    .is_some() =>
             {
                 self.check_projection_inputs(receiver);
                 for arg in args {
@@ -1002,6 +1008,15 @@ impl BorrowChecker<'_> {
     /// not on the argument's own binding: the borrow is registered against
     /// every storage place reachable from the argument (itself first).
     pub(super) fn borrow_arg_storage(&mut self, expr: &HirExpression, kind: BorrowKind) {
+        // A sized slice has no syntactic place of its own, but a direct
+        // ref argument must still lend the backing root for the whole call.
+        if (kind == BorrowKind::Mutable || self.value_window_receiver(expr).is_some())
+            && let Some(root) = self.contiguous_window_root(expr)
+        {
+            self.check_projection_inputs(expr);
+            self.borrow_arg_places(&(root, Vec::new()), kind, expr.span);
+            return;
+        }
         self.seed_place_root(expr);
         let element_storage = self
             .element_read_root_def_id(expr)
@@ -1203,7 +1218,8 @@ impl BorrowChecker<'_> {
             out.push(key);
             return;
         }
-        if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &value.kind
+        if self.value_window_receiver(value).is_none()
+            && let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &value.kind
             && self
                 .tensor_view_method(receiver, *method, args.len())
                 .is_some_and(Self::is_view_method)

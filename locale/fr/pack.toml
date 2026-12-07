@@ -5624,7 +5624,7 @@ help = "convertissez avec `data ↦ {tensor}<f32, [2, 2]>`, en indiquant le type
 
 [diagnostics.E1285]
 message = "l'indexation scalaire d'un tenseur requiert un rang 1"
-help = "pour les tenseurs de rang N, passez une {lista} de coordonnées entières, par exemple grid[[row, column]]"
+help = "Pour écrire des éléments ou accéder à une matrice, utilisez une liste de coordonnées telle que `grid[[row, column]]`. Pour une fenêtre inscriptible directe, utilisez une tranche de taille fixe plutôt qu’un intervalle seul."
 
 [diagnostics.E1286]
 message = "un trou de forme requiert un argument de forme"
@@ -5637,10 +5637,6 @@ help = "avant un autre décalage, résolvez une vue de bord avec `{limes}<{clamp
 [diagnostics.E1288]
 message = "le nombre de décalages du tenseur doit correspondre à son rang"
 help = "fournissez un décalage entier pour chaque axe du tenseur"
-
-[diagnostics.E1289]
-message = "les vues de tranche de tenseur ne sont pas encore abaissées"
-help = "utilisez la tranche de tenseur à deux arguments en attendant que les vues de tenseur dimensionnées soient prises en charge"
 
 [diagnostics.E1290]
 message = "`tensor.structa_forma` a été supprimé"
@@ -6679,8 +6675,8 @@ message = "le côté gauche de '⇇' doit désigner un stockage de tenseur"
 help = "utilisez un tenseur local, un paramètre tenseur mutable ou un champ tenseur sur une variable locale mutable comme cible"
 
 [diagnostics.E1554]
-message = "une vue ne peut pas être la cible de '⇇'"
-help = "écrivez dans le tenseur qui possède le stockage, et non dans une vue de celui-ci"
+message = "cette vue n’est pas une fenêtre contiguë inscriptible pour `⇇`"
+help = "écrivez dans le tenseur sous-jacent ou dans une fenêtre contiguë directe ; les vues conservées ou non contiguës et les tranches à deux arguments ne sont pas inscriptibles"
 
 [diagnostics.E1555]
 message = "impossible de passer un paramètre `{de}` à une position `{in}` ou `{own}`"

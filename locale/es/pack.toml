@@ -5624,7 +5624,7 @@ help = "convierte con `data ↦ {tensor}<f32, [2, 2]>`, indicando el tipo comple
 
 [diagnostics.E1285]
 message = "el índice escalar de tensor requiere rango 1"
-help = "para tensores de rango N, pasa una {lista} de coordenadas enteras, como grid[[row, column]]"
+help = "Para escribir elementos o acceder a matrices, use una lista de coordenadas como `grid[[row, column]]`. Para una ventana escribible directa, use un corte de tamaño fijo en lugar de un rango solo."
 
 [diagnostics.E1286]
 message = "un hueco de forma requiere un argumento de forma"
@@ -5637,10 +5637,6 @@ help = "antes de otro desplazamiento, resuelve una vista de borde con `{limes}<{
 [diagnostics.E1288]
 message = "los desplazamientos del tensor deben coincidir con el rango del tensor"
 help = "proporciona un desplazamiento entero para cada eje del tensor"
-
-[diagnostics.E1289]
-message = "las vistas de porción de tensor aún no se reducen"
-help = "usa la porción de tensor de dos argumentos hasta que se admitan vistas de tensor con tamaño"
 
 [diagnostics.E1290]
 message = "se eliminó `tensor.structa_forma`"
@@ -6679,8 +6675,8 @@ message = "el lado izquierdo de '⇇' debe nombrar almacenamiento de tensor"
 help = "usa un tensor local, un parámetro de tensor mutable o un campo de tensor en una variable local mutable como destino"
 
 [diagnostics.E1554]
-message = "una vista no puede ser el destino de '⇇'"
-help = "escribe en el tensor propietario del almacenamiento, no en una vista de él"
+message = "esta vista no es una ventana contigua escribible para `⇇`"
+help = "escriba en el tensor subyacente o en una ventana contigua directa; las vistas guardadas o no contiguas y los cortes de dos argumentos no son destinos escribibles"
 
 [diagnostics.E1555]
 message = "no se puede pasar un parámetro `{de}` a una posición `{in}` u `{own}`"

@@ -320,6 +320,12 @@ impl PurityChecker<'_> {
             .is_some_and(|&decl_depth| decl_depth >= readonly_depth)
     }
 
+    /// In write position, a contiguous window writes its receiver, not a temporary.
+    fn window_write_place<'place>(&self, place: &'place HirExpression) -> &'place HirExpression {
+        super::tensor_window::writable_window_receiver(place, self.types, self.interner)
+            .unwrap_or(place)
+    }
+
     fn check_readonly_mutation(&mut self, place: &HirExpression, span: Span) {
         if self.is_readonly_place(place) {
             self.report(ISSUE_READONLY_MUTATION_FORBIDDEN, span);
@@ -855,9 +861,11 @@ impl HirVisitor for PurityChecker<'_> {
                     self.readonly_aliases.insert(*root);
                 }
             }
-            HirExpressionKind::ConversionAssign { target, .. }
-            | HirExpressionKind::CopyInto { target, .. } => {
+            HirExpressionKind::ConversionAssign { target, .. } => {
                 self.check_readonly_mutation(target, expr.span)
+            }
+            HirExpressionKind::CopyInto { target, .. } => {
+                self.check_readonly_mutation(self.window_write_place(target), expr.span)
             }
             HirExpressionKind::SinkInto { sink, .. } => {
                 self.check_readonly_mutation(sink, expr.span)
@@ -865,8 +873,13 @@ impl HirVisitor for PurityChecker<'_> {
             HirExpressionKind::Call(_, _, args, _)
             | HirExpressionKind::MethodCall(_, _, _, args, _) => {
                 for arg in args {
-                    if matches!(arg.marker, Some(HirArgMarker::Mut | HirArgMarker::Own)) {
-                        self.check_readonly_mutation(&arg.expr, arg.span);
+                    match arg.marker {
+                        Some(HirArgMarker::Mut) => self
+                            .check_readonly_mutation(self.window_write_place(&arg.expr), arg.span),
+                        Some(HirArgMarker::Own) => {
+                            self.check_readonly_mutation(&arg.expr, arg.span)
+                        }
+                        _ => {}
                     }
                 }
                 if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
@@ -892,9 +905,19 @@ impl HirVisitor for PurityChecker<'_> {
                     self.report(ISSUE_PURE_ASYNC_FORBIDDEN, expr.span);
                 }
                 HirExpressionKind::Assign(target, _)
-                | HirExpressionKind::ConversionAssign { target, .. }
-                | HirExpressionKind::CopyInto { target, .. } => {
+                | HirExpressionKind::ConversionAssign { target, .. } => {
                     self.check_outer_capture_mutation(target, expr.span);
+                }
+                HirExpressionKind::CopyInto { target, .. } => {
+                    let receiver = super::tensor_window::writable_window_receiver(
+                        target,
+                        self.types,
+                        self.interner,
+                    );
+                    self.check_outer_capture_mutation(receiver.unwrap_or(target), expr.span);
+                    if let Some(receiver) = receiver {
+                        self.check_alias_path_mutation(receiver, expr.span);
+                    }
                 }
                 HirExpressionKind::SinkInto { sink, .. } => {
                     self.check_outer_capture_mutation(sink, expr.span);
@@ -903,8 +926,9 @@ impl HirVisitor for PurityChecker<'_> {
                     self.check_call_target(callee, expr.span);
                     for arg in args {
                         if arg.marker == Some(HirArgMarker::Mut) {
-                            self.check_outer_capture_mutation(&arg.expr, arg.span);
-                            self.check_alias_path_mutation(&arg.expr, arg.span);
+                            let place = self.window_write_place(&arg.expr);
+                            self.check_outer_capture_mutation(place, arg.span);
+                            self.check_alias_path_mutation(place, arg.span);
                         }
                     }
                 }
@@ -912,8 +936,9 @@ impl HirVisitor for PurityChecker<'_> {
                     self.check_method_call_target(receiver, *method, expr.span);
                     for arg in args {
                         if arg.marker == Some(HirArgMarker::Mut) {
-                            self.check_outer_capture_mutation(&arg.expr, arg.span);
-                            self.check_alias_path_mutation(&arg.expr, arg.span);
+                            let place = self.window_write_place(&arg.expr);
+                            self.check_outer_capture_mutation(place, arg.span);
+                            self.check_alias_path_mutation(place, arg.span);
                         }
                     }
                     if self.method_mutates_receiver(receiver, *method, args.len()) {

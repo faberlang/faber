@@ -5434,7 +5434,7 @@ help = "請使用 `data ↦ {tensor}<f32, [2, 2]>` 進行轉換，並給定完�
 
 [diagnostics.E1285]
 message = "張量純量索引需要階數為 1"
-help = "對於 N 階張量，請傳入整數座標的 {lista}，例如 grid[[row, column]]"
+help = "寫入元素或存取矩陣時，請使用座標清單，例如 `grid[[row, column]]`。直接可寫視窗應使用定長切片，而非裸範圍。"
 
 [diagnostics.E1286]
 message = "形狀佔位符需要形狀引數"
@@ -5447,10 +5447,6 @@ help = "再次平移前，請先以 `{limes}<{clampa}>()` 解析邊界視圖，�
 [diagnostics.E1288]
 message = "張量平移偏移量必須符合張量階數"
 help = "請為每個張量軸提供一個整數偏移量"
-
-[diagnostics.E1289]
-message = "張量切片視圖尚未降階實作"
-help = "在支援固定大小張量視圖之前，請先使用雙引數的張量切片"
 
 [diagnostics.E1290]
 message = "`tensor.structa_forma` 已被移除"
@@ -6489,8 +6485,8 @@ message = "'⇇' 左側必須指定張量儲存空間"
 help = "請使用區域張量、可變張量參數，或可變區域變數上的張量欄位作為目標"
 
 [diagnostics.E1554]
-message = "視圖無法作為 '⇇' 的目標"
-help = "請寫入擁有該儲存空間的張量，而非寫入其視圖"
+message = "此檢視不是可用於 `⇇` 的可寫連續視窗"
+help = "請寫入底層張量或其直接連續視窗；已儲存的檢視、非連續檢視及雙引數切片均不可作為寫入目標"
 
 [diagnostics.E1555]
 message = "無法將 `{de}` 參數傳遞至 `{in}` 或 `{own}` 位置"
