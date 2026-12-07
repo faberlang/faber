@@ -74,6 +74,14 @@ mod release_skill_examples_test;
 #[cfg(feature = "mir-clif")]
 mod source_math_refusal;
 mod swift_bounded_bits_test;
+#[cfg(any(
+    feature = "hir-python",
+    feature = "hir-swift",
+    feature = "hir-rust",
+    feature = "hir-ts",
+    feature = "mir-sexp"
+))]
+mod text_window_trap_test;
 mod types_test;
 #[cfg(feature = "mir-clif")]
 mod wide_signed_promotion_test;

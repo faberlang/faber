@@ -1641,17 +1641,21 @@ fn python_conversion_label_hits(
 }
 
 // Rust raw literals are not traversed as nested source by the scanner.
-fn python_decimal_template_hits(
+fn raw_template_trap_hits(
     source: &str,
+    name: &str,
     words: &HashSet<String>,
     functions: &HashSet<String>,
 ) -> Vec<(usize, String, String)> {
     let generated = source
+        .split_once(name)
+        .expect("raw helper declaration missing")
+        .1
         .split_once("r#\"")
-        .expect("decimal helper start")
+        .expect("raw helper start")
         .1
         .split_once("\"#;")
-        .expect("decimal helper end")
+        .expect("raw helper end")
         .0;
     trap_literal_hits(generated, Language::Rust, words, functions)
 }
@@ -1718,12 +1722,6 @@ const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
         "crates/radix-hir-python/src/decimal_helper.rs",
         "{_faber_dec_fmt(a)} does not fit in `d64` ({at}){inferred}",
         "in",
-    ),
-    // crates/radix-hir-c/src/list.rs
-    (
-        "crates/radix-hir-c/src/list.rs",
-        "if ({from_cell} < 0 || {end_cell} < 0) {{ faber_trap(\"expected non-negative integer index\"); }} if (!({from_cell} <= {guard_end} && {guard_end} <= {len_cell})) {{ char faber_reason[128]; (void)snprintf(faber_reason, sizeof faber_reason, \"list range %\" PRId64 \"‥%\" PRId64 \" outside 0‥%\" PRId64, {from_cell}, {guard_end}, {len_cell}); faber_trap(faber_reason); }} ",
-        "non",
     ),
     // crates/radix-hir-go/src/expr/access.rs
     (
@@ -2391,6 +2389,12 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "non",
     ),
     // runtime/go/rt.go
+    // The English prefix in this fixed index-trap phrase is not the keyword `non`.
+    (
+        "runtime/go/rt.go",
+        "expected non-negative integer index",
+        "non",
+    ),
     ("runtime/go/rt.go", "verum", "verum"),
     ("runtime/go/rt.go", "falsum", "falsum"),
     ("runtime/go/rt.go", "nihil", "nihil"),
@@ -2841,12 +2845,22 @@ fn trap_and_runtime_literals_carry_no_la_spellings() {
             }
         }
     }
-    // Rust raw strings are opaque to the Rust source lexer. Scan the emitted
-    // Python helper itself, where FaberTrap calls contain user-visible text.
-    let decimal_helper = "crates/radix-hir-python/src/decimal_helper.rs";
-    let source = fs::read_to_string(root.join(decimal_helper)).unwrap();
-    for (_, literal, word) in python_decimal_template_hits(&source, &emitter_core, &functions) {
-        emitter_actual.push((decimal_helper.to_owned(), literal, word));
+    // Standalone helper bodies contain generated-language raises. The Rust
+    // scanner skips these bodies, so check the emitted templates separately.
+    for (file, declaration) in [
+        (
+            "crates/radix-hir-python/src/decimal_helper.rs",
+            "const DECIMAL_HELPER:",
+        ),
+        ("crates/radix-hir-python/src/bits.rs", "const AT_HELPERS:"),
+        ("crates/radix-hir-python/src/bits.rs", "const HELPERS:"),
+    ] {
+        let source = fs::read_to_string(root.join(file)).unwrap();
+        for (_, literal, word) in
+            raw_template_trap_hits(&source, declaration, &emitter_core, &functions)
+        {
+            emitter_actual.push((file.to_owned(), literal, word));
+        }
     }
     for (file, declaration) in TRAP_LABEL_FILES {
         let source = fs::read_to_string(root.join(file)).unwrap();
@@ -3037,24 +3051,27 @@ fn planted_emitter_trap_literals_are_enforced_and_scoped() {
         );
     }
     assert_eq!(
-        hit_words(python_decimal_template_hits(
+        hit_words(raw_template_trap_hits(
             "const HELPER: &str = r#\"raise FaberTrap(\"potentia exponent\", 70)\"#;",
+            "const HELPER:",
             &power_words,
             &functions,
         )),
         ["potentia"]
     );
     assert_eq!(
-        hit_words(python_decimal_template_hits(
+        hit_words(raw_template_trap_hits(
             "const HELPER: &str = r#\"raise FaberTrap(\"numerus in lista\", 70)\"#;",
+            "const HELPER:",
             &power_words,
             &functions,
         )),
         ["numerus", "in", "lista"]
     );
     assert!(
-        python_decimal_template_hits(
+        raw_template_trap_hits(
             "const HELPER: &str = r#\"raise FaberTrap(\"integer power failed\", 70)\"#;",
+            "const HELPER:",
             &power_words,
             &functions,
         )
@@ -3519,4 +3536,25 @@ fn clif_trap_calls_use_english() {
         ["itera"]
     );
     assert!(hits(r#"let key = "genus"; exact_trap("list<b8> ascii inf decimal d64")"#).is_empty());
+}
+
+#[test]
+fn raw_window_traps_are_checked_but_helper_identifiers_are_not() {
+    let (core, functions) = planted_words_and_tables();
+    let fixture = r##"const AT_HELPERS: &str = r#"raise FaberTrap("numerus", 70)"#;
+const HELPERS: &str = r#"def _faber_numerus_window(xs):
+    label = "textus"
+    if len(xs) == 0:
+        raise FaberTrap("text range outside bounds", 70)
+    raise FaberTrap("lista range outside bounds", 70)
+"#;"##;
+    assert_eq!(
+        hit_words(raw_template_trap_hits(
+            fixture,
+            "const HELPERS:",
+            &core,
+            &functions
+        )),
+        ["lista"]
+    );
 }

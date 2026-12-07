@@ -126,12 +126,8 @@ static inline faber_text faber_text_window(faber_arena *arena, faber_text text,
     faber_text_check_index(from);
     faber_text_check_index(to);
     if (step <= 0 || (faber_u128)step > SIZE_MAX) faber_trap("interval step must be positive");
-    /* Widened arithmetic preserves an inclusive i64 maximum without overflow. */
-    if (inclusive && to <= INT64_MAX) {
-        to++;
-    } else if (inclusive) {
-        faber_trap("text range outside bounds");
-    }
+    /* Faber integer bounds fit in i64 or u64; i128 holds the exclusive end. */
+    if (inclusive) to++;
     if (from > to || to > length) {
         char from_text[41], to_text[41], length_text[41], reason[160];
         (void)snprintf(reason, sizeof reason, "text range %s‥%s outside 0‥%s",

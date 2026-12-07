@@ -707,26 +707,20 @@ impl Emitter<'_> {
         // clamp: `to` past the length ends the run instead of shrinking.
         let bound_guard = |from_cell: &str, end_cell: &str, len_cell: &str| {
             let guard_end = if inclusive {
-                format!("({end_cell}) + 1")
+                format!("(faber_i128)({end_cell}) + 1")
             } else {
                 end_cell.to_owned()
             };
-            let overflow_guard = if inclusive {
-                format!(
-                    "if ({end_cell} == INT64_MAX) {{ faber_trap(\"list range outside bounds\"); }} "
-                )
-            } else {
-                String::new()
-            };
-            let guard = format!(
+            let negative = radix_runtime_contract::trap::text::NEGATIVE_INDEX;
+            format!(
                 "if ({from_cell} < 0 || {end_cell} < 0) {{ \
-                faber_trap(\"expected non-negative integer index\"); }} \
+                faber_trap({negative:?}); }} \
                 if (!({from_cell} <= {guard_end} && {guard_end} <= {len_cell})) {{ \
-                char faber_reason[128]; (void)snprintf(faber_reason, sizeof faber_reason, \
-                \"list range %\" PRId64 \"‥%\" PRId64 \" outside 0‥%\" PRId64, \
-                {from_cell}, {guard_end}, {len_cell}); faber_trap(faber_reason); }} "
-            );
-            format!("{overflow_guard}{guard}")
+                char faber_hi[41], faber_reason[128]; \
+                (void)snprintf(faber_reason, sizeof faber_reason, \
+                \"list range %\" PRId64 \"‥%s outside 0‥%\" PRId64, \
+                {from_cell}, faber_i128_text({guard_end}, faber_hi), {len_cell}); faber_trap(faber_reason); }} "
+            )
         };
         let text = match stride {
             None => {

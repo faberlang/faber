@@ -84,6 +84,35 @@ const OPTIONAL_FLOAT_REPLY_TRAP: &str =
     include_str!("../../../corpus/behavior/ad-serve/optional-float-reply-trap/main.fab");
 const FLOAT_REPLY_RECOVERY: &str =
     include_str!("../../../corpus/behavior/ad-serve/integral-float-reply-recovery/main.fab");
+const UNION_FLOAT_REPLY_TRAP: &str = include_str!("../../../corpus/behavior/ad-serve/union-float-reply-trap/main.fab");
+const UNION_FLOAT_REPLY_RECOVERY: &str =
+    include_str!("../../../corpus/behavior/ad-serve/union-float-reply-recovery/main.fab");
+
+fn channel_integer_mixed_numeric_reply_source() -> String {
+    UNION_FLOAT_REPLY_TRAP
+        .replace("float ∪ string", "float ∪ int")
+        .replace("value ≺ 0 then return \"127\"", "value ≻ 0 then return value")
+}
+
+#[test]
+fn channel_integer_typescript_only_marks_unambiguous_union_numbers() {
+    for (source, marks_float) in [
+        (UNION_FLOAT_REPLY_TRAP, true),
+        (UNION_FLOAT_REPLY_RECOVERY, true),
+        (&channel_integer_mixed_numeric_reply_source(), false),
+    ] {
+        let result = radix_module::program::compile_cli_source(
+            "channel-union-reply.fab",
+            source,
+            radix_module::Target::HirTypeScript,
+        );
+        let Some(radix_module::Output::TypeScript(output)) = result.output else {
+            panic!("TypeScript compilation failed: {:?}", result.diagnostics);
+        };
+        assert!(output.code.contains(".materializeInteger(-128n, 127n"), "{}", output.code);
+        assert_eq!(output.code.contains("replyIsFloat: true"), marks_float, "{}", output.code);
+    }
+}
 
 // CLIF does not materialize a scalar from a producer; test the cursor form on TS.
 fn channel_integer_cursor_reply_source(source: &str) -> String {
@@ -307,6 +336,22 @@ fn channel_integer_typescript_traps_and_recovers() {
     let trap = "error: float to integer conversion out of range\n";
     let route_cases = [
         (FLOAT_REPLY_TRAP.to_owned(), 65, "", trap),
+        (UNION_FLOAT_REPLY_TRAP.to_owned(), 65, "", trap),
+        (
+            UNION_FLOAT_REPLY_TRAP
+                .replace("(128)", "(-1)")
+                .replace("127", "128"),
+            65,
+            "",
+            "error: text to integer conversion out of range\n",
+        ),
+        (UNION_FLOAT_REPLY_RECOVERY.to_owned(), 0, "42\n126\n127\n300\n", ""),
+        (
+            channel_integer_mixed_numeric_reply_source(),
+            65,
+            "",
+            "error: integer conversion out of range\n",
+        ),
         (OPTIONAL_FLOAT_REPLY_TRAP.to_owned(), 65, "", trap),
         (
             OPTIONAL_FLOAT_REPLY_TRAP.replace("source ↦ i8", "source ↦ i8 ⊥ 42"),

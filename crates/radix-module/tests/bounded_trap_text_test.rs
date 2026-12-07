@@ -165,3 +165,38 @@ fn bounded_trap_text_clif_ascii_and_text() {
         );
     }
 }
+
+/// `list<int> ↦ list<i8, size 2>` converts each element and then gates the
+/// capacity: the over-capacity failure is the same conversion as the native
+/// carrier's count gate (`list<int> ↦ list<int, size 2>`, class 65) and
+/// shares its recovery, so it raises the conversion class 65 with the same
+/// words, as the CLIF, C, Rust and Python routes do; not the generic 70.
+#[cfg(any(feature = "hir-ts", feature = "hir-swift"))]
+#[test]
+fn bounded_list_over_capacity_keeps_the_conversion_class() {
+    let source = "+++\nlocale = \"en\"\n+++ faber\nmain {\n    let list<int> raw ← [1, 2, 3]\n    let list<i8, size 2> a ← raw ↦ list<i8, size 2>\n    print a.length()\n}\n\n+++ text stdout\n";
+    // The capacity gate is the `__v.length > 2 ?` arm; an element failure of
+    // the same conversion is a separate branch with its own audit.
+    #[cfg(feature = "hir-ts")]
+    {
+        let code = emit(source, Target::HirTypeScript);
+        assert!(
+            code.contains(
+                r#"__v.length > 2 ? (() => { throw __faberRaise("list to bounded list conversion failed",65,false); })()"#
+            ),
+            "{code}"
+        );
+    }
+    #[cfg(feature = "hir-swift")]
+    {
+        let code = emit(source, Target::HirSwift);
+        assert!(
+            code.contains(r#"faberFail("list to bounded list conversion failed", 65)"#),
+            "{code}"
+        );
+        assert!(
+            !code.contains(r#"faberFail("list to bounded list conversion failed", 70)"#),
+            "{code}"
+        );
+    }
+}

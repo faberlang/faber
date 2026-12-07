@@ -386,5 +386,8 @@ fn text_range_index_neighbor_list_inclusive_max_traps() {
     let stderr = crate::test_support::run_c_failure(
         "main {\n    let list<int> xs ← [1, 2]\n    let int n ← 9223372036854775807\n    print xs[0 … n]\n}",
     );
-    assert!(stderr.contains("list range outside bounds"), "{stderr}");
+    assert!(
+        stderr.contains("list range 0‥9223372036854775808 outside 0‥2"),
+        "{stderr}"
+    );
 }
