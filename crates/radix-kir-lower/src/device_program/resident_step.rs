@@ -291,10 +291,18 @@ fn signature<'a>(
     {
         return Err(fail("resident_step_state"));
     }
-    if step.inputs.is_empty() || params.len() != step.inputs.len() + step.captures.len() {
+    // State, then the binders, the captures and last the stop flag.
+    if step.inputs.is_empty() || params.len() != step.inputs.len() + step.captures.len() + 1 {
         return Err(fail("resident_step_signature"));
     }
-    let (inputs, captures) = params.split_at(step.inputs.len());
+    let (inputs, rest) = params.split_at(step.inputs.len());
+    let (captures, flag) = rest.split_at(step.captures.len());
+    let [flag] = flag else {
+        return Err(fail("resident_step_signature"));
+    };
+    if flag.local != step.stop_flag || flag.mode != radix_mir::MirParamMode::MutRef {
+        return Err(fail("resident_step_stop_flag"));
+    }
     let sources = inputs
         .iter()
         .zip(&step.inputs)
@@ -336,7 +344,7 @@ fn persistent_params<'a>(
     function
         .params
         .iter()
-        .filter(|param| !marker.inputs.contains(&param.local))
+        .filter(|param| !marker.inputs.contains(&param.local) && param.local != marker.stop_flag)
 }
 
 struct TensorLeaf {

@@ -280,6 +280,15 @@ pub struct MirCarriedStep {
     /// unit-stride range from an implied zero start, so this local holds the actual step
     /// count, zero for an empty range.
     pub bound: crate::MirLocalId,
+    /// The step's trailing mutable `u32` stop-flag parameter. The entry block reads it before
+    /// any other statement and returns the incoming state without writing when it is nonzero;
+    /// `ReduceStop` sets it.
+    pub stop_flag: crate::MirLocalId,
+    /// Whether a stop exit is reachable after the body stored or wrote its working state.
+    pub can_stop_after_replacement: bool,
+    /// The working copy of the state the body writes when `can_stop_after_replacement`; the
+    /// continue edges return it and a stop returns the incoming parameter.
+    pub shadow: Option<crate::MirLocalId>,
 }
 
 /// An enclosing-function local copied into a private carried step as a trailing parameter.

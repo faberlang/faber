@@ -661,6 +661,7 @@ pub fn lower_analyzed_unit(
     ensure_discerne_variant_member_types(unit.hir, &mut types);
     if options.kernel_lowering == KernelLowering::Device {
         lane_form::ensure_lane_word_type(&mut types);
+        control::ensure_carried_stop_flag_type(&mut types);
     }
     // The layout table is rebuilt after monomorphization's shape finalization so it covers the
     // concrete shapes/type graph the instances carry.
@@ -3293,8 +3294,15 @@ struct BreakableContext {
 #[derive(Debug, Clone)]
 struct CarriedReduceContext {
     state_local: MirLocalId,
+    /// The state the step received; a stop returns it. Equal to `state_local` in the inline
+    /// fold and in a step without a shadow, the incoming parameter in a shadowed step.
+    incoming: MirLocalId,
     state_ty: MirType,
     exit_block: MirBlockId,
+    /// Blocks of an extracted step that end in `ReduceStop`.
+    stop_exits: Vec<MirBlockId>,
+    /// The extracted step's mutable `u32` stop-flag parameter; `None` in the inline fold.
+    stop_flag: Option<MirLocalId>,
     /// `breakables.len()` before lowering the carried nest.
     entry_breakables_len: usize,
     /// `resource_scopes.len()` before lowering the carried nest.

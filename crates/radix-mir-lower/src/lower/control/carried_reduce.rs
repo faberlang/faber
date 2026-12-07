@@ -6,13 +6,35 @@
 //! the innermost nest loop, and continues that loop's `perge_target`. `ReduceStop` releases scopes
 //! opened inside the reduction and exits directly to the reduction's exit block, where the state
 //! slot holds the last accepted value.
+//!
+//! A device-route record fold also extracts its step into a private function whose entry reads a
+//! mutable `u32` stop flag before anything else and returns the incoming state without writing
+//! when the flag is set. `ReduceStop` sets the flag and returns the incoming state; a stop that is
+//! reachable after the body stored or wrote its state binds the body to a shadow copy, so only
+//! the continue edges return the working state.
 
 use super::{
     CarriedReduceContext, DefId, FunctionBuilder, HirBlock, HirExpression, HirExpressionKind,
     HirExpressionLoweringVisitor, HirForMode, HirId, HirParamMode, HirRangeKind, HirStatementKind, HirVisitor,
-    LocalBinding, MirBinOp, MirBlockId, MirConstant, MirError, MirFunction, MirLocalDecl, MirLocalId, MirOperand,
-    MirPlace, MirTerminatorKind, MirType, Primitive, Span, Symbol, Type, TypeId,
+    LocalBinding, MirBinOp, MirBlock, MirBlockId, MirConstant, MirError, MirFunction, MirFunctionId, MirLocalDecl,
+    MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirTerminatorKind, MirType, NumericWidth, Primitive, Span, Symbol,
+    Type, TypeId, TypeTable,
 };
+
+/// Ensure the `u32` carried-step stop-flag word exists before builders borrow the type arena.
+///
+/// Interning reuses an existing type when present. This mutates only the lowering-owned arena;
+/// it emits no MIR and assigns no layout, and the device step's flag parameter has this exact
+/// type, matching the four-byte stop buffer the host initializes.
+pub(in crate::lower) fn ensure_carried_stop_flag_type(types: &mut TypeTable) {
+    types.sized_numeric(Primitive::Int, NumericWidth::U32);
+}
+
+/// The pre-interned `u32` stop-flag word of an extracted step, or `None` when arena preparation
+/// omitted [`ensure_carried_stop_flag_type`]. No other carrier may stand in for the flag.
+fn carried_stop_flag_type(types: &TypeTable) -> Option<TypeId> {
+    types.find_sized_numeric(Primitive::Int, NumericWidth::U32)
+}
 
 /// Collect the HIR id(s) of the innermost loop expression(s) inside a `CarriedReduce` nest.
 ///
@@ -306,8 +328,11 @@ impl FunctionBuilder<'_> {
 
         self.scopes.carried_reduces.push(CarriedReduceContext {
             state_local,
+            incoming: state_local,
             state_ty,
             exit_block,
+            stop_exits: Vec::new(),
+            stop_flag: None,
             entry_breakables_len,
             entry_resource_depth,
             innermost_loop_ids,
@@ -379,6 +404,81 @@ impl FunctionBuilder<'_> {
         let Some(id) = super::super::scan_device::scan_synthetic_function_id(self) else {
             return;
         };
+        // Lower once with the body writing its state parameter directly. When a stop is
+        // reachable after the body replaced or wrote that state, lower again with the body bound
+        // to a working copy so the stop returns the incoming parameter untouched and only the
+        // continue edges return the working state.
+        let Some(direct) = self.lower_carried_step_function(
+            id, carry, state_id, state_ty, &binders, &captures, body, exit_block, false, span,
+        ) else {
+            return;
+        };
+        let can_stop_after_replacement = carried_stop_follows_replacement(
+            &direct.function.blocks,
+            direct.entry,
+            &direct.stop_exits,
+            direct.work_state,
+        );
+        let built = if can_stop_after_replacement {
+            let Some(shadowed) = self.lower_carried_step_function(
+                id, carry, state_id, state_ty, &binders, &captures, body, exit_block, true, span,
+            ) else {
+                return;
+            };
+            shadowed
+        } else {
+            direct
+        };
+        self.synthetics.functions.push(built.function);
+        self.synthetics.functions.extend(built.synthetic_functions);
+        self.closures.environments.extend(built.environments);
+        self.synthetics.device_metadata.extend(built.metadata);
+        self.synthetics.device_metadata.insert(
+            id,
+            super::super::scan_device::scan_closure_metadata(self.signature.parent_function_id, id),
+        );
+        range.step = Some(radix_mir::validate::MirCarriedStep {
+            entry: range.entry,
+            function: id,
+            state: built.state,
+            inputs: built.inputs,
+            captures: built.captures,
+            state_ty,
+            exit: exit_block,
+            innermost_loop: range.counter,
+            bound: range.bound,
+            stop_flag: built.stop_flag,
+            can_stop_after_replacement,
+            shadow: built.shadow,
+        });
+    }
+
+    /// Lower an extracted step's body into a private synthetic function taking the carried
+    /// state, one parameter per binder, then the captures, then a mutable `u32` stop flag. The
+    /// entry block reads the flag first and branches to a masked exit that returns the incoming
+    /// state without any other write. `ReduceStop` sets the flag and returns the incoming state;
+    /// `ReduceNext` and a falling-through body return the working state. With `shadow`, the
+    /// body is bound to a working copy of the state and the continue edges return that copy.
+    #[allow(clippy::too_many_arguments)]
+    fn lower_carried_step_function(
+        &mut self,
+        id: MirFunctionId,
+        carry: (DefId, Symbol),
+        state_id: TypeId,
+        state_ty: MirType,
+        binders: &[CarriedStepBinder],
+        captures: &[(DefId, Symbol, TypeId, MirLocalId)],
+        body: &HirBlock,
+        exit_block: MirBlockId,
+        shadow: bool,
+        span: Span,
+    ) -> Option<CarriedStepBuild> {
+        let Some(flag_ty) = carried_stop_flag_type(self.types) else {
+            self.errors
+                .push(MirError::missing_type(span, "carried-reduce stop flag (sized u32)"));
+            return None;
+        };
+        let flag_ty = MirType::semantic(flag_ty);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             None,
@@ -388,15 +488,25 @@ impl FunctionBuilder<'_> {
             None,
         );
         nested.add_param(carry.0, carry.1, state_id, HirParamMode::Owned, span);
-        for binder in &binders {
+        for binder in binders {
             nested.add_param(binder.def, binder.name, binder.ty, HirParamMode::Owned, span);
         }
-        for (def, name, ty, _) in &captures {
+        for (def, name, ty, _) in captures {
             nested.add_param(*def, *name, *ty, HirParamMode::Owned, span);
         }
-        let Some(state_binding) = nested.bindings.get(&carry.0).copied() else {
-            return;
-        };
+        let stop_flag = nested.next_local_id();
+        nested.storage.params.push(radix_mir::MirParam {
+            local: stop_flag,
+            name: None,
+            ty: flag_ty,
+            mode: radix_mir::MirParamMode::MutRef,
+            span,
+        });
+        nested
+            .storage
+            .locals
+            .push(MirLocalDecl { id: stop_flag, name: None, ty: flag_ty, mutable: true, span });
+        let state = nested.bindings.get(&carry.0)?.local;
         let inputs = binders
             .iter()
             .filter_map(|binder| {
@@ -406,7 +516,7 @@ impl FunctionBuilder<'_> {
                     .map(|binding| binding.local)
             })
             .collect::<Vec<_>>();
-        let captures = captures
+        let capture_params = captures
             .iter()
             .filter_map(|(def, _, _, source)| {
                 nested
@@ -415,14 +525,65 @@ impl FunctionBuilder<'_> {
                     .map(|binding| radix_mir::validate::MirCarriedCapture { source: *source, param: binding.local })
             })
             .collect::<Vec<_>>();
-        let state_local = state_binding.local;
+        let work_state = if shadow {
+            let work = nested.next_local_id();
+            nested
+                .storage
+                .locals
+                .push(MirLocalDecl { id: work, name: None, ty: state_ty, mutable: true, span });
+            nested
+                .bindings
+                .insert(carry.0, LocalBinding { local: work, ty: state_ty });
+            work
+        } else {
+            state
+        };
         let entry = nested.fresh_block(span);
         nested.switch_to(entry);
+        let loaded = nested.next_local_id();
+        nested
+            .storage
+            .locals
+            .push(MirLocalDecl { id: loaded, name: None, ty: flag_ty, mutable: false, span });
+        nested.assign(
+            MirPlace::local(loaded),
+            MirOperand::Place(MirPlace::local(stop_flag)),
+            flag_ty,
+            span,
+        );
+        let masked = nested.fresh_block(span);
+        let body_entry = nested.fresh_block(span);
+        let bool_ty = MirType::semantic(nested.types.primitive(Primitive::Bool));
+        let condition = nested.binary_temp(
+            MirBinOp::Gt,
+            MirOperand::Place(MirPlace::local(loaded)),
+            MirOperand::Constant(MirConstant::UInt(0)),
+            bool_ty,
+            span,
+        );
+        nested.terminate_current(
+            MirTerminatorKind::Branch { condition, then_block: masked, else_block: body_entry },
+            span,
+        );
+        nested.switch_to(masked);
+        nested.terminate_current(MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(state)))), span);
+        nested.switch_to(body_entry);
+        if shadow {
+            nested.assign(
+                MirPlace::local(work_state),
+                MirOperand::Place(MirPlace::local(state)),
+                state_ty,
+                span,
+            );
+        }
         nested.emit_copy_param_entries();
         nested.scopes.carried_reduces.push(CarriedReduceContext {
-            state_local,
+            state_local: work_state,
+            incoming: state,
             state_ty,
             exit_block,
+            stop_exits: Vec::new(),
+            stop_flag: Some(stop_flag),
             entry_breakables_len: 0,
             entry_resource_depth: 0,
             innermost_loop_ids: Vec::new(),
@@ -431,52 +592,52 @@ impl FunctionBuilder<'_> {
             step: true,
         });
         nested.visit_block(body);
-        nested.scopes.carried_reduces.pop();
+        let context = nested.scopes.carried_reduces.pop();
         if nested.current_is_open() {
-            let state = MirOperand::Place(MirPlace::local(state_local));
-            nested.terminate_current(MirTerminatorKind::Return(Some(state)), span);
+            nested.terminate_current(
+                MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(work_state)))),
+                span,
+            );
         }
         let blocks = nested.finish_blocks();
-        let nested_synthetics = nested.take_synthetic_functions();
-        let nested_environments = nested.take_closure_environments();
-        let nested_metadata = nested.take_device_function_metadata();
+        let synthetic_functions = nested.take_synthetic_functions();
+        let environments = nested.take_closure_environments();
+        let mut metadata = nested.take_device_function_metadata();
         if !nested.errors.is_empty() {
             self.errors.extend(nested.errors);
-            return;
+            return None;
         }
-        self.synthetics.functions.extend(nested_synthetics);
-        self.closures.environments.extend(nested_environments);
-        self.synthetics.device_metadata.extend(nested_metadata);
-        self.synthetics.device_metadata.insert(
-            id,
-            super::super::scan_device::scan_closure_metadata(self.signature.parent_function_id, id),
-        );
-        self.synthetics.functions.push(MirFunction {
-            id,
-            source: None,
-            name: None,
-            params: nested.storage.params,
-            locals: nested.storage.locals,
-            temps: nested.temps,
-            blocks,
-            return_ty: state_ty,
-            error_ty: None,
-            is_async: false,
-            is_generator: false,
-            shader_stage: None,
-            span,
-        });
-        range.step = Some(radix_mir::validate::MirCarriedStep {
-            entry: range.entry,
-            function: id,
-            state: state_local,
+        metadata.remove(&id);
+        Some(CarriedStepBuild {
+            function: MirFunction {
+                id,
+                source: None,
+                name: None,
+                params: nested.storage.params,
+                locals: nested.storage.locals,
+                temps: nested.temps,
+                blocks,
+                return_ty: state_ty,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                shader_stage: None,
+                span,
+            },
+            entry,
+            state,
+            work_state,
+            shadow: shadow.then_some(work_state),
+            stop_flag,
             inputs,
-            captures,
-            state_ty,
-            exit: exit_block,
-            innermost_loop: range.counter,
-            bound: range.bound,
-        });
+            captures: capture_params,
+            stop_exits: context
+                .map(|context| context.stop_exits)
+                .unwrap_or_default(),
+            synthetic_functions,
+            environments,
+            metadata,
+        })
     }
 
     /// Lower `ReduceNext(value)`: store the next carried state, release inner scopes down to the
@@ -552,14 +713,37 @@ impl FunctionBuilder<'_> {
             return;
         };
         frame.stop_used = true;
-        if frame.step {
-            let state = MirOperand::Place(MirPlace::local(frame.state_local));
-            self.terminate_current(MirTerminatorKind::Return(Some(state)), span);
-            return;
-        }
+        let incoming = frame.incoming;
+        let stop_flag = frame.stop_flag;
+        let step = frame.step;
         let exit_block = frame.exit_block;
         let entry_resource_depth = frame.entry_resource_depth;
         let entry_breakables_len = frame.entry_breakables_len;
+        if step {
+            let current = self.storage.frontier.current();
+            // The flag parameter's declared type is the `u32` word the step was built with.
+            let flag_ty = stop_flag.and_then(|flag| {
+                self.storage
+                    .locals
+                    .iter()
+                    .find(|decl| decl.id == flag)
+                    .map(|decl| decl.ty)
+            });
+            // A stop keeps the state the step received and flags later queued steps.
+            if let (Some(flag), Some(flag_ty)) = (stop_flag, flag_ty) {
+                self.assign(MirPlace::local(flag), MirOperand::Constant(MirConstant::UInt(1)), flag_ty, span);
+            }
+            if let Some(block) = current
+                && let Some(frame) = self.scopes.carried_reduces.last_mut()
+            {
+                frame.stop_exits.push(block);
+            }
+            self.terminate_current(
+                MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(incoming)))),
+                span,
+            );
+            return;
+        }
         // Scopes opened inside the carried nest sit above `entry_breakables_len` (whose outermost
         // nest loop occupies index `entry_breakables_len`, giving depth `entry_breakables_len + 1`).
         self.emit_inner_resource_scope_releases(entry_resource_depth, span);
@@ -587,6 +771,85 @@ impl FunctionBuilder<'_> {
         }
         self.lower_expr_to_destination(value, destination, state_ty)
     }
+}
+
+/// One lowering of an extracted carried step, before it is attached to its enclosing function.
+struct CarriedStepBuild {
+    function: MirFunction,
+    entry: MirBlockId,
+    /// The incoming state parameter.
+    state: MirLocalId,
+    /// The state the body writes and the continue edges return.
+    work_state: MirLocalId,
+    /// The working copy, present only when a stop is reachable after a replacement.
+    shadow: Option<MirLocalId>,
+    stop_flag: MirLocalId,
+    inputs: Vec<MirLocalId>,
+    captures: Vec<radix_mir::validate::MirCarriedCapture>,
+    stop_exits: Vec<MirBlockId>,
+    synthetic_functions: Vec<MirFunction>,
+    environments: Vec<radix_mir::MirClosureEnvironment>,
+    metadata: radix_mir::device::MirDeviceFunctionMetadataMap,
+}
+
+/// Whether a stop exit of an extracted step is reachable after its body stored or wrote the
+/// working state. Walks the step's blocks from its entry in edge order carrying a bit that a
+/// store into `work` (whole or projected), or a call that stores into or takes `work`, sets; the
+/// entry block's flag load is a read and never sets it. A stop exit reached with the bit set
+/// requires a shadow state.
+fn carried_stop_follows_replacement(
+    blocks: &[MirBlock],
+    entry: MirBlockId,
+    stop_exits: &[MirBlockId],
+    work: MirLocalId,
+) -> bool {
+    let rooted = |place: &MirPlace| matches!(place.base, MirPlaceBase::Local(id) if id == work);
+    let takes = |operand: &MirOperand| matches!(operand, MirOperand::Place(place) if rooted(place));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut queue = std::collections::VecDeque::from([(entry, false)]);
+    while let Some((id, mut replaced)) = queue.pop_front() {
+        if !seen.insert((id, replaced)) {
+            continue;
+        }
+        let Some(block) = blocks.iter().find(|block| block.id == id) else {
+            continue;
+        };
+        for statement in &block.statements {
+            match &statement.kind {
+                radix_mir::MirStatementKind::Assign { place, .. } => replaced |= rooted(place),
+                radix_mir::MirStatementKind::Call { destination, args, .. } => {
+                    replaced |= destination.as_ref().is_some_and(rooted) || args.iter().any(takes);
+                }
+                radix_mir::MirStatementKind::RuntimeCall { destination, .. } => {
+                    replaced |= destination.as_ref().is_some_and(rooted);
+                }
+                _ => {}
+            }
+        }
+        if replaced && stop_exits.contains(&id) {
+            return true;
+        }
+        let mut edges: Vec<MirBlockId> = Vec::new();
+        match &block.terminator.kind {
+            MirTerminatorKind::TryCall { destination, args, ok_block, error_block, .. } => {
+                replaced |= destination.as_ref().is_some_and(rooted) || args.iter().any(takes);
+                edges.push(*ok_block);
+                edges.push(*error_block);
+            }
+            MirTerminatorKind::Goto(target) => edges.push(*target),
+            MirTerminatorKind::Branch { then_block, else_block, .. } => {
+                edges.push(*then_block);
+                edges.push(*else_block);
+            }
+            MirTerminatorKind::Switch { cases, default, .. } => {
+                edges.extend(cases.iter().map(|case| case.target));
+                edges.push(*default);
+            }
+            _ => {}
+        }
+        queue.extend(edges.into_iter().map(|edge| (edge, replaced)));
+    }
+    false
 }
 
 #[cfg(test)]

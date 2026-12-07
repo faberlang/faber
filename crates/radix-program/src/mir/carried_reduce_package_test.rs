@@ -64,6 +64,9 @@ fn marker(entry: u32, step: u32) -> MirCarriedRange {
             exit: MirBlockId(3),
             innermost_loop: MirLocalId(5),
             bound: MirLocalId(3),
+            stop_flag: MirLocalId(2),
+            can_stop_after_replacement: false,
+            shadow: None,
         }),
     }
 }
@@ -368,12 +371,22 @@ foldlib = "1.0.0"
             assert_eq!(step.state_ty, private.return_ty);
             assert_eq!(step.state_ty, private.params[0].ty);
             assert_eq!(step.state, private.params[0].local);
+            // The binders, then the trailing mutable stop flag. The source never names `u32`:
+            // arena preparation interns the sized 32-bit word and the flag parameter carries it.
             assert_eq!(
                 step.inputs,
                 private.params[1..]
                     .iter()
+                    .filter(|param| param.local != step.stop_flag)
                     .map(|param| param.local)
                     .collect::<Vec<_>>()
+            );
+            let flag = private.params.last().expect("trailing stop flag");
+            assert_eq!(flag.local, step.stop_flag);
+            assert_eq!(flag.mode, radix_mir::MirParamMode::MutRef);
+            assert_eq!(
+                validation.types.as_table().get(flag.ty.semantic_id()),
+                &Type::SizedNumeric(Primitive::Int, NumericWidth::U32)
             );
             let Type::Struct(def) = validation.types.as_table().get(step.state_ty.semantic_id())
             else {

@@ -39,6 +39,7 @@ use radix_mir::abi::kernel_vocabulary::GRID_REDUCE_WORKGROUP;
 use radix_types::i64s_from_literal_index;
 
 mod carried_reduce;
+pub(in crate::lower) use carried_reduce::ensure_carried_stop_flag_type;
 mod checked_access;
 mod collection_loop;
 mod conditional;

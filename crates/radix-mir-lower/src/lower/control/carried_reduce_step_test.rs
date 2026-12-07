@@ -18,12 +18,21 @@ struct StepFixture {
     nest_id: HirId,
 }
 
-fn new_fixture(state_ty_kind: fn(&mut TypeTable, TypeId) -> TypeId) -> StepFixture {
+/// A fixture arena prepared the way `lower_analyzed_unit` prepares one for device lowering
+/// (`ensure_carried_stop_flag_type`), or a bare primitives-only arena with `prepare` false.
+fn new_fixture_prepared(state_ty_kind: fn(&mut TypeTable, TypeId) -> TypeId, prepare: bool) -> StepFixture {
     let mut types = TypeTable::new();
+    if prepare {
+        super::ensure_carried_stop_flag_type(&mut types);
+    }
     let numerus = types.primitive(Primitive::Int);
     let vacuum = types.primitive(Primitive::Void);
     let state_ty = state_ty_kind(&mut types, numerus);
     StepFixture { types, numerus, vacuum, state_ty, carry_def: DefId(830), item_def: DefId(831), nest_id: HirId(832) }
+}
+
+fn new_fixture(state_ty_kind: fn(&mut TypeTable, TypeId) -> TypeId) -> StepFixture {
+    new_fixture_prepared(state_ty_kind, true)
 }
 
 fn struct_state(types: &mut TypeTable, _numerus: TypeId) -> TypeId {
@@ -179,6 +188,9 @@ fn expected_step(range: &radix_mir::validate::MirCarriedRange, state_ty: TypeId,
         exit: range.exit,
         innermost_loop: range.counter,
         bound: range.bound,
+        stop_flag: MirLocalId(2),
+        can_stop_after_replacement: false,
+        shadow: None,
     }
 }
 
@@ -227,7 +239,11 @@ fn carried_reduce_device_record_fold_extracts_private_step_and_marker() {
         assert_eq!(function.id, step.function);
         assert_eq!(function.return_ty, step.state_ty);
         let names: Vec<_> = function.params.iter().map(|param| param.name).collect();
-        assert_eq!(names, [Some(Symbol(838)), Some(Symbol(836))], "state then iteration binder");
+        assert_eq!(
+            names,
+            [Some(Symbol(838)), Some(Symbol(836)), None],
+            "state, iteration binder, then the stop flag"
+        );
         assert_eq!(function.params[0].local, step.state);
         assert_eq!(function.params[1].local, step.inputs[0]);
         assert!(
@@ -295,6 +311,41 @@ fn carried_reduce_device_record_step_admits_implied_start_and_empty_range() {
     }
 }
 
+fn statement_kind(stmt: &MirStatement) -> &MirStatementKind {
+    &stmt.kind
+}
+
+fn is_state_return(function: &MirFunction, block: &MirBlock, state: MirLocalId) -> bool {
+    matches!(&block.terminator.kind, MirTerminatorKind::Return(Some(MirOperand::Place(place))) if *place == MirPlace::local(state))
+}
+
+/// The blocks of `function` whose terminator returns `local`, in block order.
+fn returning_blocks(function: &MirFunction, local: MirLocalId) -> Vec<&MirBlock> {
+    function
+        .blocks
+        .iter()
+        .filter(|block| {
+            matches!(&block.terminator.kind, MirTerminatorKind::Return(Some(MirOperand::Place(place))) if *place == MirPlace::local(local))
+        })
+        .collect()
+}
+
+/// Whether `block` stores `value` into `place` before its terminator.
+fn stores(block: &MirBlock, place: MirPlace, value: MirConstant) -> bool {
+    block.statements.iter().any(|stmt| {
+        matches!(&stmt.kind,
+            MirStatementKind::Assign { place: dest, value: MirValue { kind: MirValueKind::Operand(MirOperand::Constant(constant)), .. } }
+            if *dest == place && *constant == value)
+    })
+}
+
+/// Whether any statement of `block` writes into a place rooted at `local`.
+fn writes(block: &MirBlock, local: MirLocalId) -> bool {
+    block.statements.iter().any(|stmt| {
+        matches!(&stmt.kind, MirStatementKind::Assign { place, .. } if matches!(place.base, MirPlaceBase::Local(id) if id == local))
+    })
+}
+
 #[test]
 fn carried_reduce_step_returns_incoming_state_on_stop() {
     let fixture = new_fixture(struct_state);
@@ -303,15 +354,315 @@ fn carried_reduce_step_returns_incoming_state_on_stop() {
     builder.lower_carried_reduce_expr(&expr);
     assert!(builder.errors.is_empty(), "{:?}", builder.errors);
     let step = builder.scopes.carried_ranges[0].step.clone().expect("step");
-    let _ = step;
+    // A stop-first body pays no second state.
+    assert!(!step.can_stop_after_replacement, "no replacement precedes the stop");
+    assert_eq!(step.shadow, None, "a stop-first body has no shadow state");
     let steps = builder.take_synthetic_functions();
     assert_eq!(steps.len(), 1);
-    let returns = steps[0]
+    let function = &steps[0];
+    // The stop flag is the trailing mutable parameter.
+    let flag = function.params.last().expect("stop flag parameter");
+    assert_eq!(flag.local, step.stop_flag);
+    assert_eq!(flag.mode, MirParamMode::MutRef);
+    // The masked exit and the stop both return the incoming state parameter.
+    let returns = returning_blocks(function, step.state);
+    assert_eq!(
+        returns.len(),
+        2,
+        "a stop-only body returns the incoming state from the mask and the stop"
+    );
+    let stop = returns
+        .iter()
+        .find(|block| stores(block, MirPlace::local(step.stop_flag), MirConstant::UInt(1)))
+        .expect("the stop sets the flag");
+    assert!(!writes(stop, step.state), "the stop writes no state");
+}
+
+#[test]
+fn carried_reduce_step_reads_stop_flag_first_and_masks_every_write() {
+    for state_kind in [struct_state as fn(&mut TypeTable, TypeId) -> TypeId, record_state] {
+        let fixture = new_fixture(state_kind);
+        let expr = carried(&fixture, 3, true, next_body(&fixture));
+        let mut builder = device_builder(&fixture);
+        builder.lower_carried_reduce_expr(&expr);
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        let step = builder.scopes.carried_ranges[0].step.clone().expect("step");
+        assert_eq!(step.shadow, None, "a next-only body writes its state parameter directly");
+        let steps = builder.take_synthetic_functions();
+        let function = &steps[0];
+        let flag = MirPlace::local(step.stop_flag);
+        // The entry block holds only the flag load, before any other statement.
+        let entry = function
+            .blocks
+            .iter()
+            .find(|block| block.id == MirBlockId(0))
+            .expect("entry block");
+        assert!(
+            matches!(&entry.statements[0].kind,
+                MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Operand(MirOperand::Place(place)), .. }, .. }
+                if *place == flag.clone()),
+            "the first statement reads the stop flag"
+        );
+        // Nothing before the branch writes the state or the flag; the guard decides first.
+        assert!(
+            !writes(entry, step.state) && !writes(entry, step.stop_flag),
+            "the entry only loads and tests the flag"
+        );
+        let MirTerminatorKind::Branch { then_block, else_block, .. } = &entry.terminator.kind else {
+            panic!("the entry branches on the flag");
+        };
+        // A set flag reaches a block that writes nothing and returns the incoming state.
+        let masked = function
+            .blocks
+            .iter()
+            .find(|block| block.id == *then_block)
+            .expect("masked exit");
+        assert!(masked.statements.is_empty(), "a masked step writes nothing");
+        assert!(
+            is_state_return(function, masked, step.state),
+            "a masked step yields the incoming state"
+        );
+        // The body continues on the other edge and returns its state there.
+        let body = function
+            .blocks
+            .iter()
+            .find(|block| block.id == *else_block)
+            .expect("body entry");
+        assert!(!writes(body, step.stop_flag), "the flag is only written by a stop");
+        assert!(
+            function
+                .blocks
+                .iter()
+                .all(|block| !stores(block, flag.clone(), MirConstant::UInt(1))),
+            "no stop in the body sets the flag"
+        );
+    }
+}
+
+/// `state.x ← 9` then `stop`, in one block: the store precedes the stop.
+fn store_then_stop_body(fixture: &StepFixture) -> HirBlock {
+    let field = HirExpression {
+        id: HirId(850),
+        kind: HirExpressionKind::Field(Box::new(path(851, fixture.carry_def, fixture.state_ty)), Symbol(828)),
+        ty: Some(fixture.numerus),
+        span: Span::default(),
+    };
+    let store = HirExpression {
+        id: HirId(852),
+        kind: HirExpressionKind::Assign(Box::new(field), Box::new(int_lit(853, 9, fixture.numerus))),
+        ty: Some(fixture.vacuum),
+        span: Span::default(),
+    };
+    HirBlock::simple(
+        vec![
+            HirStatement { id: HirId(854), kind: HirStatementKind::Expr(store), span: Span::default() },
+            HirStatement { id: HirId(855), kind: HirStatementKind::ReduceStop, span: Span::default() },
+        ],
+        None,
+        Span::default(),
+    )
+}
+
+/// `if true { stop }` then `return carry`: the replacement follows a stop on a sibling path.
+fn stop_sibling_then_next_body(fixture: &StepFixture) -> HirBlock {
+    let cond = HirExpression {
+        id: HirId(860),
+        kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
+        ty: Some(fixture.numerus),
+        span: Span::default(),
+    };
+    let branch = HirExpression {
+        id: HirId(861),
+        kind: HirExpressionKind::If {
+            cond: Box::new(cond),
+            then_block: stop_body(fixture),
+            then_catch: None,
+            else_block: None,
+        },
+        ty: Some(fixture.vacuum),
+        span: Span::default(),
+    };
+    let branch = HirStatement { id: HirId(864), kind: HirStatementKind::Expr(branch), span: Span::default() };
+    let next = HirStatement {
+        id: HirId(862),
+        kind: HirStatementKind::ReduceNext(path(863, fixture.carry_def, fixture.state_ty)),
+        span: Span::default(),
+    };
+    HirBlock::simple(vec![branch, next], None, Span::default())
+}
+
+#[test]
+fn carried_reduce_step_shadows_state_when_a_store_precedes_stop() {
+    let fixture = new_fixture(record_state);
+    let expr = carried(&fixture, 3, true, store_then_stop_body(&fixture));
+    let mut builder = device_builder(&fixture);
+    builder.lower_carried_reduce_expr(&expr);
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    let step = builder.scopes.carried_ranges[0].step.clone().expect("step");
+    assert!(step.can_stop_after_replacement, "a store reaches the stop");
+    let work = step.shadow.expect("a shadow working state");
+    assert_ne!(work, step.state, "the shadow is a second state slot");
+    let steps = builder.take_synthetic_functions();
+    let function = &steps[0];
+    // The body entry copies the incoming state into the shadow before the body runs.
+    let entry = &function.blocks[0];
+    let MirTerminatorKind::Branch { else_block: body_entry, .. } = &entry.terminator.kind else {
+        panic!("entry branches on the flag");
+    };
+    let body = function
         .blocks
         .iter()
-        .filter(|block| matches!(block.terminator.kind, MirTerminatorKind::Return(Some(_))))
+        .find(|block| block.id == *body_entry)
+        .expect("body entry");
+    assert!(
+        matches!(&body.statements.first().map(statement_kind),
+            Some(MirStatementKind::Assign { place, value: MirValue { kind: MirValueKind::Operand(MirOperand::Place(source)), .. } })
+                if *place == MirPlace::local(work) && *source == MirPlace::local(step.state)),
+        "the shadow starts as a copy of the incoming state"
+    );
+    // The body's store goes to the shadow; the incoming parameter is never written.
+    assert!(
+        function
+            .blocks
+            .iter()
+            .all(|block| !writes(block, step.state)),
+        "no statement writes the incoming state"
+    );
+    // Only the stop returns the incoming state, and it still sets the flag.
+    let returns = returning_blocks(function, step.state);
+    assert_eq!(returns.len(), 2, "the mask and the stop return the incoming state");
+    assert!(
+        returns
+            .iter()
+            .any(|block| stores(block, MirPlace::local(step.stop_flag), MirConstant::UInt(1)))
+    );
+}
+
+#[test]
+fn carried_reduce_step_keeps_state_direct_when_stop_precedes_replacement() {
+    let fixture = new_fixture(record_state);
+    let expr = carried(&fixture, 3, true, stop_sibling_then_next_body(&fixture));
+    let mut builder = device_builder(&fixture);
+    builder.lower_carried_reduce_expr(&expr);
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    let step = builder.scopes.carried_ranges[0].step.clone().expect("step");
+    assert!(
+        !step.can_stop_after_replacement,
+        "the replacement follows the stop on a sibling path"
+    );
+    assert_eq!(step.shadow, None, "no second state without a replacement before a stop");
+    let steps = builder.take_synthetic_functions();
+    let function = &steps[0];
+    // The stop returns the incoming state and sets the flag; the next returns the same slot.
+    let returns = returning_blocks(function, step.state);
+    assert_eq!(returns.len(), 3, "mask, stop and next all return the state slot");
+    assert!(
+        returns
+            .iter()
+            .any(|block| stores(block, MirPlace::local(step.stop_flag), MirConstant::UInt(1)))
+    );
+}
+
+/// The `u32` word of the fixture's arena, which must be a sized `numerus<32>`.
+fn u32_word(fixture: &StepFixture) -> TypeId {
+    let word = fixture
+        .types
+        .find_sized_numeric(Primitive::Int, NumericWidth::U32)
+        .expect("the prepared arena holds u32");
+    assert_eq!(fixture.types.get(word), &Type::SizedNumeric(Primitive::Int, NumericWidth::U32));
+    word
+}
+
+#[test]
+fn carried_reduce_step_stop_flag_parameter_is_the_u32_word() {
+    // The source never mentions `u32`: the step's flag parameter, its entry read and the stop's
+    // store all carry the interned `numerus<32>` word, never the unsized unsigned primitive.
+    for state_kind in [struct_state as fn(&mut TypeTable, TypeId) -> TypeId, record_state] {
+        let fixture = new_fixture(state_kind);
+        let u32 = MirType::semantic(u32_word(&fixture));
+        let unsigned = MirType::semantic(fixture.types.primitive(Primitive::Unsigned));
+        let expr = carried(&fixture, 3, true, stop_sibling_then_next_body(&fixture));
+        let mut builder = device_builder(&fixture);
+        builder.lower_carried_reduce_expr(&expr);
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        let step = builder.scopes.carried_ranges[0].step.clone().expect("step");
+        let steps = builder.take_synthetic_functions();
+        let function = &steps[0];
+        let flag = function.params.last().expect("stop flag parameter");
+        assert_eq!(flag.local, step.stop_flag);
+        assert_eq!(flag.ty, u32, "the flag parameter is u32");
+        assert_ne!(flag.ty, unsigned, "no unsized unsigned carrier");
+        let flag_decl = function
+            .locals
+            .iter()
+            .find(|decl| decl.id == step.stop_flag)
+            .expect("flag local");
+        assert_eq!(flag_decl.ty, u32, "the flag local is u32");
+        // The entry's first statement reads the flag into a u32 temp.
+        let entry = &function.blocks[0];
+        let Some(MirStatementKind::Assign { place, value }) = entry.statements.first().map(statement_kind) else {
+            panic!("the entry reads the flag")
+        };
+        assert!(
+            matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(source)) if *source == MirPlace::local(step.stop_flag))
+        );
+        let MirPlaceBase::Local(loaded) = place.base else {
+            panic!("the flag is read into a local")
+        };
+        assert_eq!(
+            function
+                .locals
+                .iter()
+                .find(|decl| decl.id == loaded)
+                .map(|decl| decl.ty),
+            Some(u32)
+        );
+        // The stop stores `1` into the flag as a u32 value.
+        let stop_store = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find_map(|stmt| match &stmt.kind {
+                MirStatementKind::Assign { place, value } if *place == MirPlace::local(step.stop_flag) => {
+                    Some(value.ty)
+                }
+                _ => None,
+            })
+            .expect("the stop sets the flag");
+        assert_eq!(stop_store, u32, "the stop's store is a u32 value");
+    }
+}
+
+#[test]
+fn carried_reduce_step_without_u32_word_is_refused_not_retyped() {
+    // A bare arena without the prepared `u32` word refuses the step by name and keeps only the
+    // inline fold; no other carrier stands in for the four-byte flag.
+    let fixture = new_fixture_prepared(struct_state, false);
+    assert!(
+        fixture
+            .types
+            .find_sized_numeric(Primitive::Int, NumericWidth::U32)
+            .is_none()
+    );
+    let expr = carried(&fixture, 3, true, stop_body(&fixture));
+    let mut builder = device_builder(&fixture);
+    assert!(builder.lower_carried_reduce_expr(&expr).is_some());
+    assert_eq!(builder.errors.len(), 1, "{:?}", builder.errors);
+    assert_eq!(
+        builder.errors[0].issue,
+        "missing_type_information_for_mir_lowering_carried_reduce_stop_flag_sized_u32"
+    );
+    assert!(builder.scopes.carried_ranges[0].step.is_none(), "no step without the u32 word");
+    assert!(builder.take_synthetic_functions().is_empty(), "no private step is registered");
+    // The inline reference fold still holds its initial state and no replacement (stop only).
+    let state = builder.bindings[&fixture.carry_def].local;
+    let stores = builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter(|stmt| matches!(&stmt.kind, MirStatementKind::Assign { place, .. } if matches!(place.base, MirPlaceBase::Local(id) if id == state)))
         .count();
-    assert_eq!(returns, 1, "a stop-only body returns the incoming state once");
+    assert_eq!(stores, 1, "the inline fold keeps its initial state");
 }
 
 #[test]
@@ -499,8 +850,8 @@ fn carried_reduce_device_record_fold_extracts_range_lockstep_step() {
     let names: Vec<_> = steps[0].params.iter().map(|param| param.name).collect();
     assert_eq!(
         names,
-        [Some(Symbol(838)), Some(Symbol(836)), Some(Symbol(870))],
-        "state then both binders"
+        [Some(Symbol(838)), Some(Symbol(836)), Some(Symbol(870)), None],
+        "state, both binders, then the stop flag"
     );
     assert_eq!(steps[0].params[1].local, step.inputs[0]);
     assert_eq!(steps[0].params[2].local, step.inputs[1]);
@@ -542,7 +893,7 @@ fn carried_reduce_device_record_fold_empty_lockstep_records_zero_count_step() {
     let steps = builder.take_synthetic_functions();
     assert_eq!(steps.len(), 1);
     let names: Vec<_> = steps[0].params.iter().map(|param| param.name).collect();
-    assert_eq!(names, [Some(Symbol(838)), Some(Symbol(836)), Some(Symbol(870))]);
+    assert_eq!(names, [Some(Symbol(838)), Some(Symbol(836)), Some(Symbol(870)), None]);
 }
 
 #[test]
@@ -597,7 +948,7 @@ fn carried_reduce_device_record_fold_carries_enclosing_locals_into_step() {
     let names: Vec<_> = steps[0].params.iter().map(|param| param.name).collect();
     assert_eq!(
         names,
-        [Some(Symbol(838)), Some(Symbol(836)), Some(Symbol(880))],
+        [Some(Symbol(838)), Some(Symbol(836)), Some(Symbol(880)), None],
         "state, binder, capture"
     );
     assert_eq!(steps[0].params[2].local, step.captures[0].param);
