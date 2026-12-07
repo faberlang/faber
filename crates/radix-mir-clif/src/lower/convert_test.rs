@@ -2710,6 +2710,7 @@ const NARROW_FITTING_HANDLE: i64 = 201;
 static NARROW_CHECKED_CALLS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 static NARROW_CHECKED_INPUT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+static NARROW_CHECKED_KIND: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 /// Calls to the narrowing failure-text entry.
 static NARROW_FAILURE_CALLS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -2720,9 +2721,10 @@ static NARROW_FAILURE_TEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::
 /// The headered text the narrowing failure entry returns, worded by the shared runtime contract.
 static NARROW_FAILURE_MESSAGE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
 
-extern "C" fn narrow_checked_stub(_arena: *const std::ffi::c_void, handle: i64, _kind: i64) -> i64 {
+extern "C" fn narrow_checked_stub(_arena: *const std::ffi::c_void, handle: i64, kind: i64) -> i64 {
     use std::sync::atomic::Ordering;
     NARROW_CHECKED_INPUT.store(handle, Ordering::SeqCst);
+    NARROW_CHECKED_KIND.store(kind, Ordering::SeqCst);
     NARROW_CHECKED_CALLS.fetch_add(1, Ordering::SeqCst);
     if handle == NARROW_OUT_OF_RANGE_HANDLE {
         0
@@ -2951,12 +2953,30 @@ fn run_checked_tensor_narrowing(handle: i64) -> i32 {
 
 fn run_checked_tensor_narrowing_with_error(handle: i64, unit_error: bool) -> i32 {
     let (program, types, interner) = checked_tensor_narrowing_program(handle, unit_error);
+    run_narrowing_program(&program, &types, &interner)
+}
+
+fn run_narrowing_program(program: &MirProgram, types: &TypeTable, interner: &Interner) -> i32 {
+    run_narrowing_program_with_trap(
+        program,
+        types,
+        interner,
+        (trap_conversion_stub as *const ()).cast(),
+    )
+}
+
+fn run_narrowing_program_with_trap(
+    program: &MirProgram,
+    types: &TypeTable,
+    interner: &Interner,
+    trap: *const u8,
+) -> i32 {
     let structs = StructMeta::default();
     let input = ProgramInput {
         structs: &structs,
-        program: &program,
-        types: &types,
-        interner: &interner,
+        program,
+        types,
+        interner,
         entry: Some(MirFunctionId(1)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
         cli_help: None,
@@ -3000,6 +3020,7 @@ fn run_checked_tensor_narrowing_with_error(handle: i64, unit_error: bool) -> i32
             (frame_leave_stub as *const ()).cast::<u8>(),
         ),
         (abi::TRAP.name, (trap_stub as *const ()).cast::<u8>()),
+        (abi::TRAP_CONVERSION.name, trap),
     ];
     let jit = lower_program_jit(&input, &runtime).expect("checked tensor narrowing lowers on JIT");
     // SAFETY: the fixture's stubs ignore the null arena; every handle is an opaque integer.
@@ -3610,3 +3631,6 @@ fn byte_decode_failure_labels_keep_wide_unit_neighbor_distinct() {
         assert_eq!(trap.text(), expected);
     }
 }
+
+#[path = "packed_narrowing_regression_test.rs"]
+mod packed_narrowing_regression_test;

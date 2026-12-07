@@ -776,10 +776,8 @@ pub(crate) fn tensor_float_conversion(
     }
 }
 
-/// Explicit element-width conversion of same-shape numeric tensor cells to a trapping
-/// fixed-width integer element (widening, float-to-int truncation, or checked narrowing).
-/// Returns the target element's store kind code so narrow signed widths (`i8`, `i16`, `u16`)
-/// keep their declared range check instead of collapsing onto `i64`.
+/// Same-shape numeric tensor conversion to a trapping integer element.
+/// Returns its store kind code to preserve the declared range check.
 pub(crate) fn tensor_integer_conversion(
     table: &TypeTable,
     source: TypeId,
@@ -798,11 +796,13 @@ pub(crate) fn tensor_integer_conversion(
             if !from_int.ranged && !to_int.ranged && to_int.policy == IntPolicy::Trap =>
         {
             tensor_store_kind_code(table, *to)
+                .or_else(|| super::packed_tensor_kind_code(table, *to))
         }
         (Num::Float(NumericWidth::F32 | NumericWidth::F64), Num::Int(to_int))
             if !to_int.ranged && to_int.policy == IntPolicy::Trap =>
         {
             tensor_store_kind_code(table, *to)
+                .or_else(|| super::packed_tensor_kind_code(table, *to))
         }
         _ => None,
     }

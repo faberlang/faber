@@ -756,6 +756,64 @@ pub(super) unsafe extern "C" fn tensor_fma(
     })
 }
 
+/// A packed integer target decoded from its bridge kind code: `(bits, signed, low, high)`.
+/// `None` for a dense or narrow-store code.
+fn packed_narrow_target(code: i64) -> Option<(u8, bool, i128, i128)> {
+    let (bits, signed) = device::packed_kind_of(code)?;
+    let (low, high) = if signed {
+        (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+    } else {
+        (0, (1i128 << bits) - 1)
+    };
+    Some((bits, signed, low, high))
+}
+
+/// One checked narrowing cell into a packed destination, or the message op 104 reports.
+fn convert_packed_cell(
+    value: Value,
+    _bits: u8,
+    signed: bool,
+    low: i128,
+    high: i128,
+) -> Result<Value, String> {
+    let exact = match value {
+        Value::Int(v) => i128::from(v),
+        Value::UInt(v) => i128::from(v),
+        Value::BigInt(v) => v
+            .to_i128()
+            .ok_or_else(|| "integer tensor conversion carrier".to_owned())?,
+        Value::Float(v) => {
+            let rounded = v.trunc();
+            if !rounded.is_finite()
+                || !(-9_223_372_036_854_775_808.0..18_446_744_073_709_551_616.0).contains(&rounded)
+            {
+                return Err(
+                    radix_runtime_contract::trap::text::FLOAT_TO_INTEGER_CONVERSION_OUT_OF_RANGE
+                        .to_owned(),
+                );
+            }
+            if rounded < 0.0 {
+                i128::from(rounded as i64)
+            } else {
+                i128::from(rounded as u64)
+            }
+        }
+        _ => return Err("tensor unary element type mismatch".to_owned()),
+    };
+    if !(low..=high).contains(&exact) {
+        return Err(radix_runtime_contract::trap::text::INTEGER_CONVERSION_OUT_OF_RANGE.to_owned());
+    }
+    if signed {
+        i64::try_from(exact)
+            .map(Value::Int)
+            .map_err(|_| "integer tensor conversion signed carrier".to_owned())
+    } else {
+        u64::try_from(exact)
+            .map(Value::UInt)
+            .map_err(|_| "integer tensor conversion unsigned carrier".to_owned())
+    }
+}
+
 fn integer_tensor_width(
     arena: &Arena,
     code: i64,
@@ -793,9 +851,10 @@ fn convert_integer_cell(
         Value::Float(v) => {
             let rounded = v.trunc();
             if !rounded.is_finite() {
-                return Err(radix_runtime_contract::trap::text::conversion_out_of_range(
-                    "fractus", "numerus",
-                ));
+                return Err(
+                    radix_runtime_contract::trap::text::FLOAT_TO_INTEGER_CONVERSION_OUT_OF_RANGE
+                        .to_owned(),
+                );
             }
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let exact = if width == NumericWidth::U64 {
@@ -953,8 +1012,6 @@ pub(super) unsafe extern "C" fn tensor_narrow_checked(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let (width, low, high) = integer_tensor_width(arena, code, "integer tensor conversion kind");
-    let output_kind = kind_from_code(arena, code);
     let source = with_bridge(arena, |state| {
         collect_if_due(arena, state, &[handle]);
         lookup_tensor(arena, state, handle).borrow().clone()
@@ -962,6 +1019,35 @@ pub(super) unsafe extern "C" fn tensor_narrow_checked(
     let shape = source.shape.clone();
     let values =
         super::views::view_logical_values(arena, &source, "tensor unary layout is invalid");
+    if let Some((bits, signed, low, high)) = packed_narrow_target(code) {
+        return with_bridge(arena, move |state| {
+            let mut converted = Vec::with_capacity(values.len());
+            for value in values {
+                match convert_packed_cell(value, bits, signed, low, high) {
+                    Ok(value) => converted.push(value),
+                    Err(message) => {
+                        state.narrow_failure = Some(message);
+                        return 0;
+                    }
+                }
+            }
+            let dims = shape
+                .iter()
+                .map(|dim| {
+                    u64::try_from(*dim).unwrap_or_else(|_| trap(arena, "invalid tensor shape"))
+                })
+                .collect::<Vec<u64>>();
+            let storage = radix_mir_values::dense::DenseStorage::packed_from_values(
+                bits, signed, &dims, converted,
+            )
+            .unwrap_or_else(|| trap(arena, "packed tensor layout is invalid"));
+            let tensor = TensorValue::try_contiguous_typed(storage, shape)
+                .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
+            tensor_handle(state, &Rc::new(RefCell::new(tensor)))
+        });
+    }
+    let (width, low, high) = integer_tensor_width(arena, code, "integer tensor conversion kind");
+    let output_kind = kind_from_code(arena, code);
     with_bridge(arena, move |state| {
         let mut converted = Vec::with_capacity(values.len());
         for value in values {

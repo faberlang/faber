@@ -214,7 +214,6 @@ impl FunctionLower<'_, '_> {
         }
         if conversion.store.is_none()
             && conversion.params.is_empty()
-            && conversion.recovery.is_none()
             && shape.is_none()
             && let Some(kind) = super::tensor_integer_conversion(
                 self.state.input.types,
@@ -224,27 +223,23 @@ impl FunctionLower<'_, '_> {
         {
             let (handle, _) = self.scalar(argument)?;
             let kind = self.builder.ins().iconst(types::I64, kind);
-            // Text/open-data channels carry the out-of-range message; a unit channel carries only
-            // failure status. Every other function keeps the trapping conversion.
-            let checked = self.abi.error_exit().accepts_checked_text_failure();
-            let result = if checked {
-                let result = self
-                    .call_runtime(&abi::device::TENSOR_NARROW_CHECKED, &[handle, kind])?
-                    .ok_or_else(|| Decline::new("tensor narrowing result"))?;
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                let failed = self.builder.ins().icmp(IntCC::Equal, result, zero);
-                self.finish_conversion(
-                    result,
-                    Some((failed, Failure::Call(&abi::device::TENSOR_NARROW_FAILURE))),
-                    None,
-                    Rep::Tensor,
-                    None,
-                )?
-            } else {
-                let operation = self.builder.ins().iconst(types::I64, 104);
-                self.call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?
-                    .ok_or_else(|| Decline::new("tensor narrowing result"))?
+            let region = self.recovery_region(conversion);
+            let recovery = match (&conversion.recovery, region) {
+                (Some(operand), None) => Some(self.scalar(operand)?),
+                _ => None,
             };
+            let result = self
+                .call_runtime(&abi::device::TENSOR_NARROW_CHECKED, &[handle, kind])?
+                .ok_or_else(|| Decline::new("tensor narrowing result"))?;
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let failed = self.builder.ins().icmp(IntCC::Equal, result, zero);
+            let result = self.finish_conversion(
+                result,
+                Some((failed, Failure::Call(&abi::device::TENSOR_NARROW_FAILURE))),
+                recovery,
+                Rep::Tensor,
+                region,
+            )?;
             return self.finish_collection(destination, (Some(result), Rep::Tensor));
         }
         if conversion.store.is_none()

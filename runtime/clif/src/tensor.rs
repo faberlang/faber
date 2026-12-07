@@ -1546,6 +1546,66 @@ fn kind_from_code(code: i64) -> DenseKind {
     }
 }
 
+/// Decode a packed element-kind code into `(bits, signed, low, high)`, or `None` for a
+/// dense/boxed kind. Mirrors `abi::device::packed_kind_code`: the code is
+/// `PACKED_KIND_BASE (18) + 2 * bits + signed`, admitting unsigned 1..=63 and signed 2..=63.
+fn packed_narrowing_of(code: i64) -> Option<(u8, bool, i128, i128)> {
+    let offset = code - 18;
+    if !(2..=127).contains(&offset) {
+        return None;
+    }
+    let bits = (offset / 2) as u8;
+    let signed = offset % 2 == 1;
+    if bits == 0 || bits > 63 || (signed && bits < 2) {
+        return None;
+    }
+    let (low, high) = if signed {
+        (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+    } else {
+        (0, (1i128 << bits) - 1)
+    };
+    Some((bits, signed, low, high))
+}
+
+/// One dense cell's exact integer value for checked narrowing, or the message the conversion
+/// reports. Floats truncate and must stay inside the unsigned/signed 64-bit interval.
+fn exact_integer_cell(tensor: &Tensor, raw: i64) -> Result<i128, String> {
+    match tensor.cells.kind() {
+        DenseKind::F32 | DenseKind::F64 => {
+            let rounded = f64::from_bits(raw as u64).trunc();
+            if !rounded.is_finite()
+                || !(-9_223_372_036_854_775_808.0..18_446_744_073_709_551_616.0).contains(&rounded)
+            {
+                return Err(trap_text::conversion_out_of_range("fractus", "numerus"));
+            }
+            if rounded < 0.0 {
+                Ok(i128::from(rounded as i64))
+            } else {
+                Ok(i128::from(rounded as u64))
+            }
+        }
+        DenseKind::U64 => Ok(i128::from(raw as u64)),
+        DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => Ok(i128::from(raw)),
+        DenseKind::Bool => Err(trap_text::TENSOR_STORE_ELEMENT_KIND.to_owned()),
+    }
+}
+
+/// A newly built packed tensor holding `values` at `(bits, signed)`, or `None` when the shape
+/// cannot carry them. Every value was already range-checked against the destination width.
+fn packed_tensor_from_cells(
+    alloc: RegionAllocator,
+    shape: &[i64],
+    bits: u8,
+    signed: bool,
+    values: &[i64],
+) -> Option<PackedTensor> {
+    let mut packed = PackedTensor::new(alloc, collect(alloc, shape.iter().copied()), bits, signed)?;
+    for (index, value) in values.iter().enumerate() {
+        packed.set(index, TAG_INT, *value).ok()?;
+    }
+    Some(packed)
+}
+
 /// The op-104 integer target as its backing kind, inclusive range, and whether the target is the
 /// exact `u64` whose float source range differs.
 fn integer_narrowing_target(code: i64) -> (DenseKind, i128, i128, bool) {
@@ -5084,7 +5144,92 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_narrow_checked(
     handle: i64,
     code: i64,
 ) -> i64 {
+    if let Some((bits, signed, low, high)) = packed_narrowing_of(code) {
+        let (shape, exact, failure) = {
+            // SAFETY: live arena; the handle names a registry tensor.
+            let host = unsafe { host(arena) };
+            let shape = match host.slot(handle) {
+                TensorSlot::Dense(source) => clone_copy(&source.shape),
+                TensorSlot::Packed(source) => clone_copy(&source.shape),
+            };
+            let mut exact = Vec::new();
+            let mut failure = None;
+            match host.slot(handle) {
+                TensorSlot::Dense(source) => {
+                    for offset in 0..source.cells.len() {
+                        match exact_integer_cell(source, source.load_cell(offset)) {
+                            Ok(value) if (low..=high).contains(&value) => exact.push(value),
+                            Ok(_) => {
+                                failure =
+                                    Some(trap_text::conversion_out_of_range("numerus", "numerus"));
+                                break;
+                            }
+                            Err(message) => {
+                                failure = Some(message);
+                                break;
+                            }
+                        }
+                    }
+                }
+                TensorSlot::Packed(source) => {
+                    for offset in 0..source.logical_len() {
+                        let Some(value) = source.get(offset) else {
+                            failure = Some(ERR_ACCIPE_INVALID_INDEX.to_owned());
+                            break;
+                        };
+                        let value = i128::from(value);
+                        if (low..=high).contains(&value) {
+                            exact.push(value);
+                        } else {
+                            failure =
+                                Some(trap_text::conversion_out_of_range("numerus", "numerus"));
+                            break;
+                        }
+                    }
+                }
+            }
+            (shape, exact, failure)
+        };
+        if let Some(message) = failure {
+            // SAFETY: live arena; the failure word is read before the next run.
+            unsafe { host(arena) }.narrow_failure = Some(message);
+            return 0;
+        }
+        let alloc = unsafe { allocator(arena) };
+        let cells: Vec<i64> = exact.into_iter().map(|value| value as i64).collect();
+        let Some(packed) = packed_tensor_from_cells(alloc, &shape, bits, signed, &cells) else {
+            exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic);
+        };
+        // SAFETY: live arena; the source handle stays rooted across collection.
+        return unsafe { register_packed(arena, packed, &[handle]) };
+    }
     let (target_kind, low, high, is_u64) = integer_narrowing_target(code);
+    // Packed views must be read in logical order; `host.get` only accepts dense slots.
+    if let TensorSlot::Packed(source) = unsafe { host(arena) }.slot(handle) {
+        let alloc = unsafe { allocator(arena) };
+        let mut cells = RegionVec::with_capacity_in(source.logical_len(), alloc);
+        for offset in 0..source.logical_len() {
+            let value = source
+                .get(offset)
+                .unwrap_or_else(|| exit_trap(ERR_ACCIPE_INVALID_INDEX, TrapKind::ProgramLogic));
+            if !(low..=high).contains(&i128::from(value)) {
+                unsafe { host(arena) }.narrow_failure =
+                    Some(trap_text::conversion_out_of_range("numerus", "numerus"));
+                return 0;
+            }
+            cells.push(if target_kind == DenseKind::I32 {
+                u64::from(value as i32 as u32)
+            } else {
+                value as u64
+            });
+        }
+        let converted = Tensor {
+            shape: clone_copy(&source.shape),
+            cells: Cells::from_raw(target_kind, alloc, cells),
+            lanes: None,
+        };
+        return unsafe { register(arena, converted, &[handle]) };
+    }
     let (converted, failure) = {
         // SAFETY: live arena; the handle names a registry tensor.
         let source = unsafe { host(arena) }.get(handle);

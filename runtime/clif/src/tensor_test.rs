@@ -13,6 +13,7 @@ use super::{
     __faber_clif_v1_tensor_fill, __faber_clif_v1_tensor_fill_row,
     __faber_clif_v1_tensor_from_bytes, __faber_clif_v1_tensor_get, __faber_clif_v1_tensor_length,
     __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_mean,
+    __faber_clif_v1_tensor_narrow_checked, __faber_clif_v1_tensor_narrow_failure,
     __faber_clif_v1_tensor_pin, __faber_clif_v1_tensor_rows, __faber_clif_v1_tensor_set,
     __faber_clif_v1_tensor_shape, __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT,
     TAG_LIST, Tensor, TensorHost, TensorSlot, host,
@@ -3221,4 +3222,96 @@ fn b16_tensor_create_store_and_load_under_u16_kind() {
             0xffff
         );
     }
+}
+
+/// Checked narrowing reads a packed source in logical order, checks each exact cell against
+/// the packed destination width, and publishes fresh packed backing only after every cell fits.
+#[test]
+fn packed_checked_narrowing_checks_every_cell_before_publishing() {
+    let arena = arena();
+    // u5 is `PACKED_KIND_BASE + 2 * 5 + 0`.
+    const U5: i64 = 18 + 2 * 5;
+    let fitting = unsafe {
+        __faber_clif_v1_packed_tensor_from_flat(
+            arena,
+            list_new_from(arena, &[(TAG_INT, 0), (TAG_INT, 31)]),
+            shape_list(arena, &[2]),
+            6,
+            0,
+        )
+    };
+    // SAFETY: live arena; both handles name registered tensors.
+    let narrowed = unsafe { __faber_clif_v1_tensor_narrow_checked(arena, fitting, U5) };
+    assert_ne!(narrowed, 0);
+    // SAFETY: live arena; packed linear reads of live handles.
+    unsafe {
+        assert_eq!(__faber_clif_v1_packed_tensor_index(arena, narrowed, 0), 0);
+        assert_eq!(__faber_clif_v1_packed_tensor_index(arena, narrowed, 1), 31);
+        // The source keeps its own backing and width.
+        assert_eq!(__faber_clif_v1_packed_tensor_index(arena, fitting, 1), 31);
+    }
+
+    let overflow = unsafe {
+        __faber_clif_v1_packed_tensor_from_flat(
+            arena,
+            list_new_from(arena, &[(TAG_INT, 31), (TAG_INT, 63)]),
+            shape_list(arena, &[2]),
+            6,
+            0,
+        )
+    };
+    // SAFETY: live arena; the handle names a registered tensor.
+    assert_eq!(
+        unsafe { __faber_clif_v1_tensor_narrow_checked(arena, overflow, U5) },
+        0
+    );
+    // The recoverable message is the integer conversion failure.
+    let message = unsafe { __faber_clif_v1_tensor_narrow_failure(arena) };
+    assert_ne!(message, 0);
+}
+
+#[test]
+fn packed_checked_narrowing_to_dense_checks_and_preserves_source() {
+    let arena = arena();
+    let make = |values: &[(i32, i64)], bits, signed| unsafe {
+        __faber_clif_v1_packed_tensor_from_flat(
+            arena,
+            list_new_from(arena, values),
+            shape_list(arena, &[values.len() as i64]),
+            bits,
+            signed,
+        )
+    };
+    let source = make(&[(TAG_INT, 0), (TAG_INT, 63)], 6, 0);
+    let result = unsafe { __faber_clif_v1_tensor_narrow_checked(arena, source, 4) };
+    assert_ne!(result, 0);
+    let tensor = unsafe { host(arena) }.get(result);
+    assert_eq!(tensor.cells.kind(), DenseKind::U8);
+    assert_eq!(tensor.load_cell(1), 63);
+    assert_eq!(
+        unsafe { __faber_clif_v1_packed_tensor_index(arena, source, 1) },
+        63
+    );
+
+    let signed = make(&[(TAG_INT, 15), (TAG_INT, -16)], 6, 1);
+    let result = unsafe { __faber_clif_v1_tensor_narrow_checked(arena, signed, 2) };
+    assert_ne!(result, 0);
+    let tensor = unsafe { host(arena) }.get(result);
+    assert_eq!(tensor.cells.kind(), DenseKind::I32);
+    assert_eq!(tensor.load_cell(1), -16);
+    let count = unsafe { host(arena) }.entries.len();
+    assert_eq!(
+        unsafe { __faber_clif_v1_tensor_narrow_checked(arena, signed, 4) },
+        0
+    );
+    assert_eq!(unsafe { host(arena) }.entries.len(), count);
+    assert_ne!(unsafe { __faber_clif_v1_tensor_narrow_failure(arena) }, 0);
+    assert_eq!(
+        unsafe { __faber_clif_v1_packed_tensor_index(arena, signed, 1) },
+        -16
+    );
+    let empty = make(&[], 6, 0);
+    let result = unsafe { __faber_clif_v1_tensor_narrow_checked(arena, empty, 4) };
+    assert_ne!(result, 0);
+    assert_eq!(unsafe { host(arena) }.get(result).cells.len(), 0);
 }
