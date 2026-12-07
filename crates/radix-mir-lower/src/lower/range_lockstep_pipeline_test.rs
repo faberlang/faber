@@ -1041,6 +1041,12 @@ fn implied_range_reductions_and_explicit_descending_lower_through_pipeline() {
 fn joined_range_reduction_corpus_lowers_through_the_pipeline() {
     for case in [
         include_str!("../../../../corpus/behavior/reduction/range-lockstep-folds/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/joined-empty-invalid-step/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/joined-range-invalid-step-rejected/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/joined-range-negative-step-rejected/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/joined-empty-primary-step-trap/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/joined-empty-dynamic-steps/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/joined-inclusive-zero-steps/main.fab"),
         include_str!("../../../../corpus/behavior/reduction/range-lockstep-implied/main.fab"),
         include_str!("../../../../corpus/behavior/reduction/range-lockstep-mixed-direction/main.fab"),
     ] {
@@ -1341,14 +1347,6 @@ main {}
 fn joined_range_length_rejections_precede_lowering() {
     for (case, expected) in [
         (
-            include_str!("../../../../corpus/behavior/reduction/joined-range-invalid-step-rejected/main.fab"),
-            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
-        ),
-        (
-            include_str!("../../../../corpus/behavior/reduction/joined-range-negative-step-rejected/main.fab"),
-            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
-        ),
-        (
             include_str!("../../../../corpus/behavior/reduction/joined-range-tensor-length-mismatch/main.fab"),
             radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
@@ -1550,6 +1548,7 @@ fn lockstep_entry_scope_examples_lower_to_clif() {
 fn empty_implied_range_mismatch_is_rejected_through_pipeline() {
     for case in [
         include_str!("../../../../corpus/reference/concept/range-head-sugar-en/invalid-lockstep-empty-mismatch.fab"),
+        include_str!("../../../../corpus/behavior/reduction/joined-empty-dynamic-step-mismatch/main.fab"),
         include_str!(
             "../../../../corpus/reference/concept/range-head-sugar-en/invalid-lockstep-full-width-mismatch.fab"
         ),
@@ -1628,3 +1627,92 @@ mod device_i16_pipeline_test;
 
 #[path = "transitive_vector_pipeline_test.rs"]
 mod transitive_vector_pipeline_test;
+
+#[test]
+fn joined_reduction_evaluates_constant_companion_expressions() {
+    for case in [
+        include_str!("../../../../corpus/behavior/reduction/joined-companion-bound-overflow/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/joined-companion-start-overflow/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/joined-companion-step-overflow/main.fab"),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        with_lowered_case_allow_empty(source, "en", |validated| {
+            let dump = dump_program(validated.program());
+            assert_eq!(
+                dump.matches("const int 9223372036854775807 + const int 1")
+                    .count(),
+                1,
+                "{dump}"
+            );
+            assert!(dump.contains(" - const int 9223372036854775807"), "{dump}");
+        });
+    }
+}
+
+#[test]
+fn joined_reduction_primary_precedes_tensor_capture() {
+    for case in [
+        include_str!("../../../../corpus/behavior/reduction/joined-primary-before-tensor/main.fab"),
+        include_str!("../../../../corpus/behavior/reduction/joined-companion-before-tensor/main.fab"),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        with_lowered_case_mode(source, "en", true, true, |validated| {
+            let dump = dump_program(validated.program());
+            let overflow = dump
+                .find("const int 9223372036854775807 + const int 1")
+                .unwrap();
+            let tensor_call = dump[overflow..].find("call def#").expect(&dump) + overflow;
+            assert!(overflow < tensor_call, "{dump}");
+        });
+    }
+}
+
+#[test]
+fn joined_reduction_tensor_precedes_later_range() {
+    let case = include_str!("../../../../corpus/behavior/reduction/joined-tensor-before-companion-overflow/main.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split("\n+++ ")
+        .next()
+        .unwrap();
+    with_lowered_case_mode(source, "en", true, true, |validated| {
+        let dump = dump_program(validated.program());
+        let call = dump.find("call def#").expect(&dump);
+        let overflow = dump
+            .find("const int 9223372036854775807 + const int 1")
+            .expect(&dump);
+        assert!(call < overflow, "{dump}");
+        assert_eq!(dump.matches("call def#").count(), 1, "{dump}");
+    });
+}
+
+#[test]
+fn joined_empty_dynamic_steps_are_checked_in_source_order() {
+    let case = include_str!("../../../../corpus/behavior/reduction/joined-empty-dynamic-steps/main.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split("\n+++ ")
+        .next()
+        .unwrap();
+    with_lowered_case_allow_empty(source, "en", |validated| {
+        let dump = dump_program(validated.program());
+        assert_eq!(dump.matches("call def#").count(), 2, "{dump}");
+        assert_eq!(dump.matches("runtime panic").count(), 2, "{dump}");
+    });
+}

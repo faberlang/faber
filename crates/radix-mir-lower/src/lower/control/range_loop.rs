@@ -16,6 +16,14 @@ impl FunctionBuilder<'_> {
     /// carrier from bounds. Mutable binders copy the counter; continue increments, break exits.
     /// Failed bound/step/identity lowering stops before constructing the loop body.
     pub(super) fn lower_range_itera(&mut self, range: &RangeIteraLowering<'_>) -> Option<RangeIteraOutcome> {
+        self.lower_range_itera_with_setup(range, |_| Some(()))
+    }
+
+    pub(super) fn lower_range_itera_with_setup(
+        &mut self,
+        range: &RangeIteraLowering<'_>,
+        setup: impl FnOnce(&mut Self) -> Option<()>,
+    ) -> Option<RangeIteraOutcome> {
         if !range.extras.is_empty() && radix_hir::unbounded_range_direction(range.end).is_some() {
             self.errors
                 .push(MirError::not_yet(range.span, "lockstep extras on unbounded range"));
@@ -172,6 +180,7 @@ impl FunctionBuilder<'_> {
             self.range_carrier_edges(index_ty)
         };
         let guard_setup_id = carrier_edges.as_ref().map(|_| self.fresh_block(range.span));
+        let companion_setup = (!range.extras.is_empty()).then(|| self.fresh_block(range.span));
         let stride_settling_exit = guard_setup_id.unwrap_or(setup_exit);
         self.lower_range_step(
             index,
@@ -179,11 +188,19 @@ impl FunctionBuilder<'_> {
             step_local,
             range.step,
             facts,
-            stride_settling_exit,
+            companion_setup.unwrap_or(stride_settling_exit),
             bivalens,
             index_ty,
             range.span,
         )?;
+        if let Some(companion_setup) = companion_setup {
+            self.switch_to(companion_setup);
+            setup(self)?;
+            if !self.current_is_open() {
+                return None;
+            }
+            self.terminate_current(MirTerminatorKind::Goto(stride_settling_exit), range.span);
+        }
         let guard = match (carrier_edges, guard_setup_id) {
             (Some((carrier_min, carrier_max)), Some(setup_id)) => {
                 self.switch_to(setup_id);

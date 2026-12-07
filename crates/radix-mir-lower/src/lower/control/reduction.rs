@@ -6,9 +6,9 @@ use super::{
     HirExpressionLoweringVisitor, HirReductionLockstep, HirStatement, HirStatementKind, HirVisitor, LocalBinding,
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant,
     MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode,
-    MirPlace, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirSwitchCase, MirTerminatorKind, MirType,
-    MirValueKind, Primitive, RangeIteraLowering, RangeLockstepExtra, RangeLockstepExtraKind, ReductionBucket,
-    ReductionFoldContext, Span, Symbol, Type, TypeId, i64s_from_literal_index, reduction_coordinate_type,
+    MirPlace, MirProjection, MirStatement, MirStatementKind, MirSwitchCase, MirTerminatorKind, MirType, MirValueKind,
+    Primitive, RangeIteraLowering, RangeLockstepExtra, RangeLockstepExtraKind, ReductionBucket, ReductionFoldContext,
+    Span, Symbol, Type, TypeId, i64s_from_literal_index, reduction_coordinate_type,
 };
 
 use crate::lower::ordered_reduction::{DynamicPartials, HostFoldPlan, HostPartials};
@@ -1273,6 +1273,74 @@ impl<'a> FunctionBuilder<'a> {
         Some(result)
     }
 
+    // Constant lengths prove admission, but do not replace evaluation of the
+    // authored source expressions (including checked intermediate arithmetic).
+    fn lower_joined_range_sources(
+        &mut self,
+        sources: &[HirReductionLockstep],
+        extras: &[RangeLockstepExtra],
+    ) -> Option<()> {
+        for (source, extra) in sources.iter().zip(extras) {
+            match (&source.source.kind, &extra.kind) {
+                (radix_hir::HirExpressionKind::Range { start, end, step, implied_start, .. }, _) => {
+                    let ty = self.range_index_ty(&[Some(start), Some(end), step.as_deref()]);
+                    let mut local = || {
+                        let id = self.next_local_id();
+                        self.storage.locals.push(MirLocalDecl {
+                            id,
+                            name: None,
+                            ty,
+                            mutable: true,
+                            span: source.source.span,
+                        });
+                        id
+                    };
+                    let start_local = local();
+                    let end_local = local();
+                    let step_local = local();
+                    self.lower_range_bound(start, MirPlace::local(start_local), ty)?;
+                    if !self.current_is_open() {
+                        return None;
+                    }
+                    self.lower_range_bound(end, MirPlace::local(end_local), ty)?;
+                    if !self.current_is_open() {
+                        return None;
+                    }
+                    let facts = self.range_facts(start, end, step.as_deref(), ty, *implied_start);
+                    let facts = if *implied_start {
+                        facts.with_ascending_only()
+                    } else {
+                        facts
+                    };
+                    let next = self.fresh_block(source.source.span);
+                    let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+                    self.lower_range_step(
+                        start_local,
+                        end_local,
+                        step_local,
+                        step.as_deref(),
+                        facts,
+                        next,
+                        boolean,
+                        ty,
+                        source.source.span,
+                    )?;
+                    self.switch_to(next);
+                }
+                (_, RangeLockstepExtraKind::Tensor { base, .. }) => {
+                    let ty = MirType::semantic(source.source.ty?);
+                    let value = self.lower_expr_value(&source.source)?;
+                    if !self.current_is_open() {
+                        return None;
+                    }
+                    self.assign(base.clone(), value, ty, source.source.span);
+                }
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+
     /// Lower a range reduction with one accumulator on the ordinary range loop. An authored
     /// body yields terms through `redde`; without one, numeric operators fold the counter value.
     /// The loop owns stride and direction, so it walks exactly what `for range` walks.
@@ -1340,6 +1408,16 @@ impl<'a> FunctionBuilder<'a> {
                     radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start, .. } => {
                         let start = radix_semantic::passes::const_int_value(start)?;
                         let end = radix_semantic::passes::const_int_value(end)?;
+                        // Zero or one member is independent of any valid step;
+                        // the authored step is still checked at entry.
+                        if *implied_start {
+                            if end < start || (end == start && matches!(kind, radix_hir::HirRangeKind::Exclusive)) {
+                                return Some(0);
+                            }
+                            if end == start && matches!(kind, radix_hir::HirRangeKind::Inclusive) {
+                                return Some(1);
+                            }
+                        }
                         let stride = match step {
                             Some(step) => radix_semantic::passes::const_int_value(step)?,
                             None => 1,
@@ -1395,16 +1473,8 @@ impl<'a> FunctionBuilder<'a> {
                     Type::Tensor(element, _) | Type::Matrix(element, _) => *element,
                     _ => return None,
                 };
-                let value = self.lower_expr_value(&extra.source)?;
-                if !self.current_is_open() {
-                    self.errors
-                        .push(MirError::not_yet(extra.source.span, REDUCTION_BLOCK_CLOSED_UNSUPPORTED));
-                    return None;
-                }
-                // Capture even a place operand: later source evaluation may rebind it.
-                let base = self.push_temp(MirType::semantic(source_ty), extra.source.span);
-                self.assign(MirPlace::temp(base), value, MirType::semantic(source_ty), extra.source.span);
-                let base = MirPlace::temp(base);
+                // Allocate now, but capture the source only after the primary range.
+                let base = MirPlace::temp(self.push_temp(MirType::semantic(source_ty), extra.source.span));
                 extras.push(RangeLockstepExtra {
                     binding: extra.raw_binding.unwrap_or(extra.binding).0,
                     name: extra.binding.1,
@@ -1436,9 +1506,11 @@ impl<'a> FunctionBuilder<'a> {
                     .push(MirError::not_yet(extra.source.span, "joined reduction extra range bound"));
                 return None;
             };
+            let at_most_one = *extra_implied && extra_end_value <= extra_start_value;
             let stride = match extra_step.as_deref() {
                 Some(extra_step) => match const_value(extra_step) {
                     Some(value) => value,
+                    None if at_most_one => 1,
                     None => {
                         self.errors
                             .push(MirError::not_yet(extra_step.span, "joined reduction extra range stride"));
@@ -1447,31 +1519,9 @@ impl<'a> FunctionBuilder<'a> {
                 },
                 None => 1,
             };
-            // Invalid authored strides trap before the walk, even if the head is empty.
-            // Continue construction on an unreachable block with a harmless stride so
-            // the rest of the MIR remains well-formed after the unconditional trap.
-            let stride = if stride <= 0 {
-                let message =
-                    MirOperand::Constant(MirConstant::String(self.context.diagnostics.range_step_not_positive));
-                let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
-                self.append_stmt(MirStatement {
-                    kind: MirStatementKind::RuntimeCall {
-                        destination: None,
-                        call: MirRuntimeCall {
-                            intrinsic: MirIntrinsic::Panic,
-                            args: vec![message],
-                            return_ty: numquam,
-                        },
-                    },
-                    span: extra.source.span,
-                });
-                self.terminate_current(MirTerminatorKind::Unreachable, extra.source.span);
-                let after_trap = self.fresh_block(extra.source.span);
-                self.switch_to(after_trap);
-                1
-            } else {
-                stride
-            };
+            // The authored step is evaluated and validated during source setup.
+            // Use a harmless value only for constructing the unreachable continuation.
+            let stride = if stride <= 0 { 1 } else { stride };
             // A matching-length head has already been proven by analysis; recompute
             // without saturating so an oversized member refuses instead of wrapping.
             let ascending = *extra_implied || extra_start_value <= extra_end_value;
@@ -1650,33 +1700,36 @@ impl<'a> FunctionBuilder<'a> {
             element: None,
         };
         let lowered = self.with_return_target(super::super::ReturnTarget::ReductionFold(Box::new(fold)), |builder| {
-            builder.lower_range_itera(&RangeIteraLowering {
-                extras: &extras,
-                // With a binder conversion the counter copy carries the raw binder's
-                // definition; the prelude locals in the walk's leaf rebind the authored
-                // binder before the filter and term run. An extras-only prelude keeps
-                // the primary binder on the counter copy.
-                binding: match conversion {
-                    Some((_, Some((raw, _)))) => Some(*raw),
-                    Some((_, None)) | None => binding,
+            builder.lower_range_itera_with_setup(
+                &RangeIteraLowering {
+                    extras: &extras,
+                    // With a binder conversion the counter copy carries the raw binder's
+                    // definition; the prelude locals in the walk's leaf rebind the authored
+                    // binder before the filter and term run. An extras-only prelude keeps
+                    // the primary binder on the counter copy.
+                    binding: match conversion {
+                        Some((_, Some((raw, _)))) => Some(*raw),
+                        Some((_, None)) | None => binding,
+                    },
+                    name,
+                    mutable: false,
+                    start,
+                    end,
+                    step: step.as_deref(),
+                    identity,
+                    implied_start: *implied_start,
+                    kind: *kind,
+                    guard_prelude_len: 0,
+                    guard: None,
+                    filter,
+                    body,
+                    prelude: conversion.map(|(prelude, _)| prelude),
+                    fold_counter: body.is_none(),
+                    hir_id: None,
+                    span: expr.span,
                 },
-                name,
-                mutable: false,
-                start,
-                end,
-                step: step.as_deref(),
-                identity,
-                implied_start: *implied_start,
-                kind: *kind,
-                guard_prelude_len: 0,
-                guard: None,
-                filter,
-                body,
-                prelude: conversion.map(|(prelude, _)| prelude),
-                fold_counter: body.is_none(),
-                hir_id: None,
-                span: expr.span,
-            })
+                |builder| builder.lower_joined_range_sources(lockstep, &extras),
+            )
         });
         let identity = lowered?.identity;
         if matches!(op, Op::Max | Op::Min | Op::First) {

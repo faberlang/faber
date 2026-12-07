@@ -339,7 +339,34 @@ pub(super) fn check_range_lockstep_lengths(
         .iter()
         .map(|source| {
             if matches!(source.kind, HirExpressionKind::Range { .. }) {
-                range_length_wide(source, checker.types)
+                range_length_wide(source, checker.types).or_else(|| {
+                    // An implied range ending at or below its start has zero or
+                    // one member for every valid stride. Validate the stride at entry.
+                    if checker.config.target != Target::MirClif {
+                        return None;
+                    }
+                    let HirExpressionKind::Range {
+                        start,
+                        end,
+                        kind,
+                        implied_start: true,
+                        ..
+                    } = &source.kind
+                    else {
+                        return None;
+                    };
+                    let start = exact_range_bound(start, checker.types)?;
+                    let end = exact_range_bound(end, checker.types)?;
+                    if end < start
+                        || (end == start && matches!(kind, radix_hir::HirRangeKind::Exclusive))
+                    {
+                        Some(Magnus::zero())
+                    } else if end == start && matches!(kind, radix_hir::HirRangeKind::Inclusive) {
+                        Some(Magnus::one())
+                    } else {
+                        None
+                    }
+                })
             } else {
                 let ty = source.ty?;
                 let ty = checker
