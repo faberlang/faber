@@ -3468,6 +3468,68 @@ impl Resolver {
             })
             .collect()
     }
+
+    /// Whether an imported interface comes exclusively from the hidden deprecated-I/O
+    /// `norma:console` dependency closure rather than an authored import.
+    #[must_use]
+    pub fn is_deprecated_io_only_interface(
+        &self,
+        def_id: DefId,
+        interner: &radix_lexer::Interner,
+    ) -> bool {
+        use crate::deprecated_io::{CONSOLE, CONSOLE_NAMESPACE};
+        let is_deprecated_ns = |name: &str| {
+            name == CONSOLE_NAMESPACE
+                || name
+                    .strip_prefix(CONSOLE)
+                    .is_some_and(|tail| tail.starts_with('/'))
+        };
+        let mut seen_deprecated = false;
+        for (&ns_sym, interface) in &self.imported_interfaces.file_interfaces {
+            let contains = interface.exports.values().any(|export| {
+                matches!(
+                    export,
+                    ImportedFileExport::Type(ty) if ty.def_id == Some(def_id)
+                )
+            });
+            if !contains {
+                continue;
+            }
+            if is_deprecated_ns(interner.resolve(ns_sym)) {
+                seen_deprecated = true;
+            } else {
+                return false;
+            }
+        }
+        seen_deprecated
+    }
+
+    /// Whether an imported struct belongs to the Norma console module (`norma:console` or
+    /// its hidden deprecated-I/O namespace), whose sink operations perform host console I/O.
+    #[must_use]
+    pub fn is_console_host_struct(&self, def_id: DefId, interner: &radix_lexer::Interner) -> bool {
+        use crate::deprecated_io::{CONSOLE, CONSOLE_NAMESPACE};
+        self.imported_interfaces
+            .file_interfaces
+            .iter()
+            .any(|(&ns_sym, interface)| {
+                let ns_name = interner.resolve(ns_sym);
+                let is_console = ns_name == CONSOLE
+                    || ns_name == CONSOLE_NAMESPACE
+                    || interface.identity.as_ref().is_some_and(|id| {
+                        (id.provider == "norma" || id.package.as_deref() == Some("norma"))
+                            && id.module_path.len() == 1
+                            && id.module_path[0] == "console"
+                    });
+                is_console
+                    && interface.exports.values().any(|export| {
+                        matches!(
+                            export,
+                            ImportedFileExport::Struct(strukt) if strukt.def_id == def_id
+                        )
+                    })
+            })
+    }
 }
 
 #[cfg(test)]

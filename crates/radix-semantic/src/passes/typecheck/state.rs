@@ -1694,6 +1694,11 @@ pub(crate) struct ContractDecls {
     /// Well-formed `implet` contracts with their type arguments, keyed by
     /// struct definition. Bound satisfaction compares instantiated arguments against these.
     pub(crate) implemented_contracts: FxHashMap<DefId, Vec<radix_types::ContractRef>>,
+
+    /// Sinking contract imported solely through the hidden deprecated-I/O `norma:console`
+    /// closure. Kept separate from `TypeTable::sinking_contract` so legacy `print`/`nota`
+    /// compatibility never collides with a user-declared local `@ faber contract "sinking"`.
+    pub(crate) deprecated_io_sinking_contract: Option<DefId>,
 }
 
 /// Cohesive `TypeChecker` sub-table: EnumVariantDecls.

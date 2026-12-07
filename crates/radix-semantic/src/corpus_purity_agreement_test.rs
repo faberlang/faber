@@ -175,7 +175,7 @@ fn purity_corpus_exemplars_agree_with_semantic_analysis() {
             .unwrap_or(path)
             .display()
             .to_string();
-        if source.contains("import from") {
+        if source.contains("import from") || source.contains("importa ex") {
             // No imports are resolved standalone; the corpus runner and the
             // import-contract unit tests judge the imported-method rules.
             continue;

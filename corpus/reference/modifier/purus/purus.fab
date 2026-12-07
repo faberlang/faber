@@ -12,12 +12,14 @@ related = ["captura", "immutata"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # purus — Marks a function, closure, or function type as effect-free.
 # =============================================================================
 
 functio accumula(varia numerus acc, numerus delta) purus → numerus {
-    varia numerus res ← acc + delta
+    sit numerus res ← acc + delta
     acc ← res
     redde res
 }
@@ -30,16 +32,16 @@ incipit {
     sit (numerus) → numerus nuda ← inc
     sit PurusCallback ∪ nihil opt ← functio (numerus n) purus → numerus ∴ n + 2
 
-    si opt non est nihil ergo scribe opt(5)
+    si opt non est nihil ergo console.out ⇇ "§\n"(opt(5))
 
     sit textus ∪ (numerus) purus → numerus mixta ← functio (numerus n) purus → numerus ∴ n + 2
 
-    si mixta est textus ergo scribe mixta
-    secus ergo scribe mixta(3)
+    si mixta est textus ergo console.out ⇇ "§\n"(mixta)
+    secus ergo console.out ⇇ "§\n"(mixta(3))
 
-    scribe accumula(varia x, 5)
-    scribe x
-    scribe nuda(7)
+    console.out ⇇ "§\n"(accumula(varia x, 5))
+    console.out ⇇ "§\n"(x)
+    console.out ⇇ "§\n"(nuda(7))
 }
 
 +++ text stdout

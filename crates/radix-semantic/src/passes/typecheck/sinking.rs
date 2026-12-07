@@ -69,6 +69,13 @@ impl TypeChecker<'_> {
             .and_then(RadixContractRole::parse)
             == Some(RadixContractRole::Sinking)
         {
+            if self.interner.is_some_and(|interner| {
+                self.resolver
+                    .is_deprecated_io_only_interface(def_id, interner)
+            }) {
+                self.contracts.deprecated_io_sinking_contract = Some(def_id);
+                return;
+            }
             self.claim_sinking_contract(def_id, Span::default());
         }
     }

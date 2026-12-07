@@ -975,6 +975,7 @@ impl<'a> TypeChecker<'a> {
                 struct_implements: Vec::new(),
                 implemented_interfaces: FxHashMap::default(),
                 implemented_contracts: FxHashMap::default(),
+                deprecated_io_sinking_contract: None,
             },
             variants: EnumVariantDecls {
                 variant_fields: FxHashMap::default(),

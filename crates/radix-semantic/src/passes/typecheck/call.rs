@@ -3243,13 +3243,21 @@ impl TypeChecker<'_> {
         let (_, inner) = self.types.peel_access_marker(resolved);
         match self.types.get(inner).clone() {
             Type::Struct(def) => {
-                let contract = self.types.sinking_contract?;
-                self.contracts
-                    .implemented_contracts
-                    .get(&def)?
-                    .iter()
-                    .find(|declared| declared.contract == contract)
-                    .and_then(|declared| item_of(&declared.args))
+                let contracts = self.contracts.implemented_contracts.get(&def)?;
+                let matches_contract = |contract: DefId| {
+                    contracts
+                        .iter()
+                        .find(|declared| declared.contract == contract)
+                        .and_then(|declared| item_of(&declared.args))
+                };
+                self.types
+                    .sinking_contract
+                    .and_then(matches_contract)
+                    .or_else(|| {
+                        self.contracts
+                            .deprecated_io_sinking_contract
+                            .and_then(matches_contract)
+                    })
             }
             Type::Param(sym) => {
                 let contract = self.types.sinking_contract?;

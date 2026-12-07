@@ -418,6 +418,36 @@ impl HirVisitor for FactScanner<'_> {
             self.pure_ok = false;
         }
 
+        if let HirExpressionKind::SinkInto { sink, .. } = &expr.kind
+            && let Some(sink_method) = self
+                .ctx
+                .interner
+                .lookup(crate::radix_contract::SINKING_METHOD)
+            && let Some(sink_ty) = sink.ty
+        {
+            let (_, inner) = self.ctx.types.peel_access_marker(sink_ty);
+            match self.ctx.types.get(inner) {
+                radix_types::Type::Struct(_)
+                | radix_types::Type::Interface(_)
+                | radix_types::Type::Applied(..) => {
+                    self.scan_method_call(sink, sink_method, &[], expr.ty);
+                }
+                radix_types::Type::Param(_) => {
+                    if let Some(contract) = self.ctx.types.sinking_contract
+                        && self
+                            .ctx
+                            .contracts
+                            .interface_methods
+                            .get(&(contract, sink_method))
+                            .is_some_and(|sig| !sig.is_pure)
+                    {
+                        self.pure_ok = false;
+                    }
+                }
+                _ => {}
+            }
+        }
+
         match classify_static_expr(expr, self.ctx.types) {
             StaticExprAction::Allocating(ty) => self.check_allocating(ty),
             StaticExprAction::AllocatingFamily(_) => self.static_ok = false,

@@ -921,6 +921,35 @@ impl HirVisitor for PurityChecker<'_> {
                 }
                 HirExpressionKind::SinkInto { sink, .. } => {
                     self.check_outer_capture_mutation(sink, expr.span);
+                    if let Some(sink_ty) = sink.ty {
+                        if let Some(struct_def) = self.struct_def_from_type(sink_ty)
+                            && self
+                                .resolver
+                                .is_console_host_struct(struct_def, self.interner)
+                        {
+                            self.report(ISSUE_PURE_HOST_EFFECT_FORBIDDEN, expr.span);
+                        } else if let Some(sink_method) =
+                            self.interner.lookup(crate::radix_contract::SINKING_METHOD)
+                        {
+                            let (_, inner) = self.types.peel_access_marker(sink_ty);
+                            match self.types.get(inner) {
+                                Type::Struct(_) | Type::Interface(_) | Type::Applied(..) => {
+                                    self.check_method_call_target(sink, sink_method, expr.span);
+                                }
+                                Type::Param(_) => {
+                                    if let Some(contract) = self.types.sinking_contract
+                                        && self
+                                            .interface_method_purity
+                                            .get(&(contract, sink_method))
+                                            == Some(&false)
+                                    {
+                                        self.report(ISSUE_PURE_IMPURE_CALL_FORBIDDEN, expr.span);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
                 }
                 HirExpressionKind::Call(callee, _, args, _) => {
                     self.check_call_target(callee, expr.span);

@@ -1956,3 +1956,42 @@ fn do_block_readonly_nested_restores_outer_snapshot() {
     );
     assert_ok_la("incipit { fac purus { tacet } cape err { scribe 1 } }");
 }
+
+#[test]
+fn pure_rejects_impure_sink_into_directly_and_transitively() {
+    let sink_setup = r#"
+@ radix contract "sinking"
+implendum Sink<T> {
+    functio sink(T res) → vacuum ⇥ textus
+    functio flush() → vacuum ⇥ textus
+}
+
+genus NoisySink implet Sink<textus> {
+    functio sink(textus res) → vacuum ⇥ textus {
+        scribe res
+    }
+    functio flush() → vacuum ⇥ textus {
+    }
+}
+"#;
+    let direct = format!(
+        r#"{sink_setup}
+functio direct_pure(varia NoisySink s) purus → vacuum ⇥ textus {{
+    s ⇇ "hi"
+}}
+"#
+    );
+    assert_diagnostic_la(&direct, DiagnosticId::PureImpureCallForbidden);
+
+    let transitive = format!(
+        r#"{sink_setup}
+functio helper(varia NoisySink s) → vacuum ⇥ textus {{
+    s ⇇ "hi"
+}}
+functio caller(varia NoisySink s) purus → vacuum ⇥ textus {{
+    helper(varia s)
+}}
+"#
+    );
+    assert_diagnostic_la(&transitive, DiagnosticId::PureImpureCallForbidden);
+}
