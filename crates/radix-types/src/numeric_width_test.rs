@@ -1966,17 +1966,31 @@ fn width_constant_endpoints_and_refusals() {
 }
 
 #[test]
-fn constant_marker_recognizes_only_ruled_widths() {
+fn width_constant_marker_recognizes_only_ruled_widths() {
     use super::NumericWidth as W;
 
     for bits in 1..=64 {
         for prefix in ["i", "u"] {
             let marker = format!("{prefix}{bits}");
-            assert_eq!(
-                W::constant_marker(&marker).is_some(),
-                matches!(bits, 8 | 16 | 32 | 64),
-                "{marker}"
-            );
+            let expected = W::parameterized_integer(bits, prefix == "i").ok();
+            assert_eq!(W::constant_marker(&marker), expected, "{marker}");
+            if let Some(width) = expected {
+                let (min, max) = if prefix == "i" {
+                    (-(1_i128 << (bits - 1)), (1_i128 << (bits - 1)) - 1)
+                } else {
+                    (0, (1_i128 << bits) - 1)
+                };
+                assert_eq!(
+                    super::width_constant(width, "MIN"),
+                    Some(super::WidthConstant::Integer(min)),
+                    "{marker}.MIN"
+                );
+                assert_eq!(
+                    super::width_constant(width, "MAX"),
+                    Some(super::WidthConstant::Integer(max)),
+                    "{marker}.MAX"
+                );
+            }
         }
     }
     for (marker, width) in [

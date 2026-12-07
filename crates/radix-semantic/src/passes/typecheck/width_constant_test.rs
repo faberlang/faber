@@ -31,6 +31,45 @@ fn width_constant_concrete_and_generic_admission() {
 }
 
 #[test]
+fn width_constant_narrow_members_bilingual() {
+    for (locale, source) in [
+        (
+            "en",
+            "const signed[7] lo = i7.MIN\nconst unsigned[5] hi = u5.MAX\nmain {}",
+        ),
+        (
+            "la",
+            "fixum signatus[7] lo = i7.MIN\nfixum insignatus[5] hi = u5.MAX\nincipit {}",
+        ),
+    ] {
+        let fixture = analyze(source, locale);
+        assert!(fixture.success(), "{locale}: {:?}", fixture.diagnostics);
+        let mut values = Vec::new();
+        for item in &fixture.hir.as_ref().unwrap().items {
+            if let radix_hir::HirItemKind::Constant(konst) = &item.kind {
+                let value = crate::passes::statics::export_value(
+                    &konst.value,
+                    konst.ty,
+                    &fixture.types,
+                    &fixture.interner,
+                );
+                values.push(value);
+            }
+        }
+        assert!(
+            matches!(
+                values.as_slice(),
+                [
+                    Some(crate::file_interface::InterfaceConstValue::Int(-64)),
+                    Some(crate::file_interface::InterfaceConstValue::Int(31))
+                ]
+            ),
+            "{values:?}"
+        );
+    }
+}
+
+#[test]
 fn width_constant_all_float_members_typecheck() {
     for width in ["f16", "bf16", "f32", "f64"] {
         for member in ["MIN", "MAX", "INFINITY", "NEG_INFINITY", "NAN"] {
@@ -47,22 +86,32 @@ fn width_constant_all_float_members_typecheck() {
 
 #[test]
 fn width_constant_value_shadow_does_not_become_a_type() {
-    let fixture = analyze("fn bad(int i32) → int { return i32.MAX }\nmain {}", "en");
-    assert!(fixture.is_err());
-    assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .all(|e| e.diagnostic_id != Some(DiagnosticId::WidthConstantUnknown)),
-        "{:?}",
-        fixture.diagnostics
-    );
+    for source in [
+        "fn bad(int i32) → int { return i32.MAX }\nmain {}",
+        "fn bad(int i7) → int { return i7.MAX }\nmain {}",
+    ] {
+        let fixture = analyze(source, "en");
+        assert!(fixture.is_err());
+        assert!(
+            fixture
+                .diagnostics
+                .iter()
+                .all(|e| e.diagnostic_id != Some(DiagnosticId::WidthConstantUnknown)),
+            "{:?}",
+            fixture.diagnostics
+        );
+    }
 }
 
 #[test]
 fn width_constant_invalid_member_diagnostic() {
     for (locale, source) in [
         ("en", "fn bad() → i32 { return i32.NAN }\nmain {}"),
+        ("en", "fn bad() → signed[7] { return i7.NAN }\nmain {}"),
+        (
+            "en",
+            "fn bad() → unsigned[5] { return u5.NEG_INFINITY }\nmain {}",
+        ),
         ("en", "fn bad() → u8 { return u8.NEG_INFINITY }\nmain {}"),
         (
             "en",
@@ -70,6 +119,14 @@ fn width_constant_invalid_member_diagnostic() {
         ),
         ("en", "fn bad<T>(T x) → T { return T.MAX }\nmain {}"),
         ("la", "functio bad() → i32 { redde i32.NAN }\nincipit {}"),
+        (
+            "la",
+            "functio bad() → signatus[7] { redde i7.NAN }\nincipit {}",
+        ),
+        (
+            "la",
+            "functio bad() → insignatus[5] { redde u5.NEG_INFINITY }\nincipit {}",
+        ),
         (
             "la",
             "functio bad() → u8 { redde u8.NEG_INFINITY }\nincipit {}",

@@ -57,6 +57,42 @@ fn width_constant_clif_execution() {
 }
 
 #[test]
+fn width_constant_narrow_clif_refusal() {
+    let source = r#"+++
+locale = "en"
++++
+const signed[7] lo = i7.MIN
+const signed[7] hi = i7.MAX
+const unsigned[5] top = u5.MAX
+main {
+    assert lo ≡ -64
+    assert hi ≡ 63
+    assert top ≡ 31
+}
+"#;
+    faber_cli::package::register_clif_runtime();
+    let session = Session::new(
+        Config::default()
+            .with_target(crate::codegen::Target::MirClif)
+            .with_dev_locale_root()
+            .with_clif_engine(crate::ClifEngine::Jit(crate::installed_clif_runtime().unwrap().clone())),
+    );
+    let result = compile(&session, "width-narrow.fab", source, ModuleCompileRequest::default());
+    assert!(!result.success());
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E1765")
+                && diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "non_native_int_width_target_unsupported_not_yet")
+        }),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn width_constant_generic_kernel_lowers_to_mir() {
     let source = r#"+++
 locale = "en"

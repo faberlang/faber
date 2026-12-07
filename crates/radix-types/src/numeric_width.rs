@@ -1053,6 +1053,12 @@ impl NumericWidth {
     /// Locale-dependent bare primitive names are resolved separately.
     #[must_use]
     pub fn constant_marker(marker: &str) -> Option<Self> {
+        if let Some((signed, bits)) = parse_prefixed_int_width(marker) {
+            if bits <= 64 {
+                return Self::parameterized_integer(bits, signed).ok();
+            }
+            return None;
+        }
         let width = Self::from_marker(marker, Primitive::Int)
             .or_else(|_| Self::from_marker(marker, Primitive::Float))
             .ok()?;
