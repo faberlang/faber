@@ -5965,3 +5965,39 @@ fn assoc_size_two_module_conformance_reports_all_names() {
         }
     }
 }
+
+#[test]
+fn builtin_scalar_math_replacement_corpus_analyzes() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for case in [
+        "corpus/norma/pure/math-ops/src/main.fab",
+        "corpus/norma/pure/math-trig/src/main.fab",
+        "corpus/behavior/scalar-math/norma-reduced-angle/main.fab",
+        "lib/norma/exempla/stdlib-nativum/mathesis.fab",
+        "lib/norma/exempla/stdlib-nativum/mathesis-operators.fab",
+        "corpus/norma/trap-messages/math-shift-overflow/src/main.fab",
+        "corpus/device/a2-flood-stencil/src/main.fab",
+        "crates/faber/tests/fixtures/a2-flood-reduced/src/load.fab",
+    ] {
+        let path = root.join(case);
+        let source = std::fs::read_to_string(&path).expect("read corpus source");
+        let session = crate::driver::Session::new(crate::driver::Config::default());
+        let result = crate::program::analyze_prepared_program_path(&session, &path, &source);
+        assert!(result.is_ok(), "{case}: {:?}", result.err());
+    }
+}
+
+#[test]
+fn retained_math_catalog_corpus_analyzes() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for case in [
+        "corpus/norma/pure/math-catalog/src/main.fab",
+        "corpus/norma/trap-messages/math-catalog-shift-overflow/src/main.fab",
+    ] {
+        let path = root.join(case);
+        let source = std::fs::read_to_string(&path).expect("read corpus source");
+        let session = crate::driver::Session::new(crate::driver::Config::default());
+        let result = crate::program::analyze_prepared_program_path(&session, &path, &source);
+        assert!(result.is_ok(), "{case}: {:?}", result.err());
+    }
+}

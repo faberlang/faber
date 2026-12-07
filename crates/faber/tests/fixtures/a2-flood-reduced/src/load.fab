@@ -9,8 +9,6 @@ locale = "en"
 # lattice build, which is real host math, and the depth encode (one bulk
 # `list<f32> ↦ list<b8> via le`).
 
-import from "norma:math"
-
 # geo.f32 (read as tensor<f32, [GH, GW, 4]>, flattened row-major): GW x GH
 # lattice nodes, 4 F32 each (lat, lon, gamma, unused), turned into the
 # donor's vectorLattice: 3 vec4 per node,
@@ -24,12 +22,12 @@ fn load_geo(list<f32> data, int nodes_count) → list<vector<f32, size 4>> {
         let float lat ← data[4 * k] ↦ float
         let float lon ← data[4 * k + 1] ↦ float
         let float gamma ← data[4 * k + 2] ↦ float
-        let float cl ← math.cos(lat)
-        let float sl ← math.sin(lat)
-        let float co ← math.cos(lon)
-        let float so ← math.sin(lon)
-        let float cg ← math.cos(gamma)
-        let float sg ← math.sin(gamma)
+        let float cl ← lat.cos()
+        let float sl ← lat.sin()
+        let float co ← lon.cos()
+        let float so ← lon.sin()
+        let float cg ← gamma.cos()
+        let float sg ← gamma.sin()
         # east = (-so, co, 0); north = (-sl co, -sl so, cl)
         let float ex_x ← cg * -so + sg * (-sl * co)
         let float ex_y ← cg * co + sg * (-sl * so)

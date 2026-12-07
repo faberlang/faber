@@ -2,42 +2,42 @@
 locale = "en"
 
 +++ faber
-# Pure-module proof for norma:math (corpus coverage E20).
+# Built-in replacements for the former scalar math catalog.
 # Output must match under `faber run` and a `faber build` Rust binary.
 
-import from "norma:math"
-
 main {
-    print math.PI()
-    print math.E()
-    print math.TAU()
-    print math.clamp(5.0, 0.0, 3.0)
-    print math.add(1.5, 2.0)
-    print math.subtract(1.5, 2.0)
-    print math.multiply(1.5, 2.0)
-    print math.divide(1.0, 0.0)
-    print math.divide(-1.0, 0.0)
-    print math.modulo(7.5, 2.0)
-    print math.modulo(-7.5, 2.0)
-    print math.negate(2.0)
-    print math.less(1.0, 2.0)
-    print math.greater(1.0, 2.0)
-    print math.at_most(2.0, 2.0)
-    print math.at_least(1.0, 2.0)
-    print math.bit_and(12, 10)
-    print math.bit_or(12, 10)
-    print math.bit_xor(12, 10)
-    print math.bit_not(5)
-    print math.shift_left(1, 10)
-    print math.shift_right(-8, 1)
-    print math.sin(0.0)
-    print math.cos(0.0)
-    print math.tan(0.0)
-    print math.exp(0.0)
-    print math.ln(1.0)
-    print math.log10(1000.0)
-    print math.sqrt(2.0)
-    print math.pow(2.0, 10.0)
+    print π
+    print 1.0.exp()
+    print 2.0 * π
+    print 5.0.maximum(0.0).minimum(3.0)
+    print 1.5 + 2.0
+    print 1.5 - 2.0
+    print 1.5 * 2.0
+    print 1.0 / 0.0
+    print -1.0 / 0.0
+    print 7.5 % 2.0
+    print -7.5 % 2.0
+    print -2.0
+    print 1.0 ≺ 2.0
+    print 1.0 ≻ 2.0
+    print 2.0 ≼ 2.0
+    print 1.0 ≽ 2.0
+    print 12 ∧ 10
+    print 12 ∨ 10
+    print 12 ⊻ 10
+    print ¬ 5
+    print 1 ⇐ 10
+    print -8 ⇒ 1
+    print 0.0.sin()
+    print 0.0.cos()
+    print 0.0.tan()
+    print 0.0.exp()
+    print 1.0.ln()
+    print 1000.0.log10()
+    print 2.0.sqrt()
+    print 2.0.power(10.0)
+    let f32 single ← 0.0
+    print single.sin()
 }
 
 +++ text stdout
@@ -68,6 +68,7 @@ false
 0.0
 1.0
 0.0
-2.9999999999999996
-1.414213562373095
+3.0
+1.4142135623730951
 1024.0
+0.0

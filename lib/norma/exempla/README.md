@@ -11,7 +11,7 @@ library source, not the keyword language dictionary.
 ```text
 exempla/
   error-conversio/  # declared error arm and wrapper-deletion contract
-  stdlib-nativum/    # module tours (chorda, mathesis, toml, solum.glob, …)
+  stdlib-nativum/    # module and scalar math tours (chorda, mathesis, toml, solum.glob, …)
   chorda/            # deeper chorda method demos
   caelum/            # net type construction (terminus / connexus / auscultator)
   http/              # HTTP directory-form import fixtures (headers / request / response / facade)

@@ -366,7 +366,7 @@ fn face_code_valid(int code) → bool {
 
 **Tests live in colocated `.proba` files (`src/foo.proba` beside `src/foo.fab`), written as `describe "suite" { test "case" { assert … } }` — not inline test blocks in source.**
 
-non-preferred · Evidence: the `+++ faber test` section of `lib/norma/src/math.fab` (`describe "math catalog"`); `faber test` runs a package's test sections and also accepts a standalone `*.proba` file (`faber test --include`)
+non-preferred · Evidence: `faber test` runs a package's test sections and also accepts a standalone `*.proba` file (`faber test --include`)
 
 ```text
 # ✗ test assertions living in the library source file
@@ -376,13 +376,12 @@ fn add(float a, float b) → float {
     return a + b
 }
 
-# ✓ the `+++ faber test` section of src/math.fab
-# (colocated, not importable, run by `faber test`)
-import from "./math"
+# ✓ src/arithmetic.proba (colocated, not importable, run by `faber test`)
+import from "./arithmetic"
 
-describe "math catalog" {
+describe "arithmetic" {
     test "add is commutative on unit" {
-        assert math.add(1.0, 2.0) ≡ math.add(2.0, 1.0)
+        assert arithmetic.add(1.0, 2.0) ≡ arithmetic.add(2.0, 1.0)
     }
 }
 ```

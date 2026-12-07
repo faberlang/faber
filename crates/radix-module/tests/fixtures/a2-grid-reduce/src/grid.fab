@@ -12,8 +12,6 @@ locale = "en"
 # where the files would round them, so the corpus-size run needs no input
 # files and no working directory.
 
-import from "norma:math"
-
 import from "./params"
 
 # The grid is a fixed 8 x 8; the extent still flows through Meta as runtime
@@ -74,12 +72,12 @@ fn geo_nodes() → list<vector<f32, size 4>> {
         let float lat ← (data[4 * k] ↦ f32) ↦ float
         let float lon ← (data[4 * k + 1] ↦ f32) ↦ float
         let float gamma ← (data[4 * k + 2] ↦ f32) ↦ float
-        let float cl ← math.cos(lat)
-        let float sl ← math.sin(lat)
-        let float co ← math.cos(lon)
-        let float so ← math.sin(lon)
-        let float cg ← math.cos(gamma)
-        let float sg ← math.sin(gamma)
+        let float cl ← lat.cos()
+        let float sl ← lat.sin()
+        let float co ← lon.cos()
+        let float so ← lon.sin()
+        let float cg ← gamma.cos()
+        let float sg ← gamma.sin()
         let float ex_x ← cg * -so + sg * (-sl * co)
         let float ex_y ← cg * co + sg * (-sl * so)
         let float ex_z ← cg * 0.0 + sg * cl

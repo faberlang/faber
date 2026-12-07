@@ -19,8 +19,6 @@ locale = "en"
 # are the only lines that differ from the acceptance program's params. The
 # full 109,185-step profile stays with `corpus/acceptance/a2-flood`.
 
-import from "norma:math"
-
 # --- Corpus-size run ---------------------------------------------------------
 
 # Steps of the corpus-size run on the synthetic 8 x 8 grid; the independent
@@ -145,28 +143,28 @@ const float FLIP_CORE_HOURS = 0.5
 
 @ public
 fn flip_profile() → FlipProfile {
-    let float rad ← math.PI() / 180.0
-    let float cos_lat ← math.cos(POLE_LAT * rad)
-    let float pole_x ← cos_lat * math.cos(POLE_LON * rad)
-    let float pole_y ← cos_lat * math.sin(POLE_LON * rad)
+    let float rad ← π / 180.0
+    let float cos_lat ← (POLE_LAT * rad).cos()
+    let float pole_x ← cos_lat * (POLE_LON * rad).cos()
+    let float pole_y ← cos_lat * (POLE_LON * rad).sin()
     # The crust turns the new pole up to the spin axis: axis = pole x north.
-    let float len ← math.sqrt(pole_y * pole_y + pole_x * pole_x)
+    let float len ← (pole_y * pole_y + pole_x * pole_x).sqrt()
     let float axis_x ← pole_y ÷ len
     let float axis_y ← -pole_x ÷ len
-    # question: norma:math has no acos. The donor's angle is acos(pole.z) with
+    # The donor's angle is acos(pole.z) with
     # pole.z = sin(poleLat); for a latitude in [-90, 90] that equals
     # pi/2 - poleLat exactly, so the identity is used.
-    let float angle ← math.PI() ÷ 2.0 - POLE_LAT * rad
+    let float angle ← π ÷ 2.0 - POLE_LAT * rad
     let float duration ← FLIP_DURATION_HOURS * 3600.0
-    let float delta ← (math.PI() * FLIP_CORE_HOURS * 3600.0 ÷ (2.0 * duration)).minimum(math.PI() ÷ 2.0 - 0.000001)
-    let float power ← 0.5.maximum(-math.ln(2.0) ÷ (2.0 * math.ln(math.cos(delta))))
+    let float delta ← (π * FLIP_CORE_HOURS * 3600.0 ÷ (2.0 * duration)).minimum(π ÷ 2.0 - 0.000001)
+    let float power ← 0.5.maximum(-2.0.ln() ÷ (2.0 * delta.cos().ln()))
     # Normalize so the rate integrates to the full angle over the duration.
     let int n ← 4000
     mut float integral ← 0.0
 
     for exclusive n let i {
         let float s ← ((i ↦ float) + 0.5) ÷ (n ↦ float) * duration
-        integral ← integral + (math.sin(math.PI() * s ÷ duration).power(2.0 * power) ⊥ 0.0)
+        integral ← integral + ((π * s ÷ duration).sin().power(2.0 * power) ⊥ 0.0)
     }
 
     let float k ← angle ÷ (integral * duration ÷ (n ↦ float))

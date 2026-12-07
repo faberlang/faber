@@ -24,7 +24,7 @@ helper function outside `main` requires `⇥ fault.IoFault`, `do`/`catch`, or `�
 | `norma:json` | `parse(wire)` is failable; `try_parse(wire)` returns an optional; `stringify(document)` renders JSON. |
 | `norma:csv` | `parse(wire)` yields rows of strings; `stringify(rows)` renders them. |
 | `norma:time` | `now()`, `parse(wire)` and `render(instant)`; parsing may fail. |
-| `norma:math` | `PI()`, `clamp(x, lo, hi)` and arithmetic helpers for floats. |
+| Scalar math | Built-in float methods, `π`, operators, and `x.maximum(lo).minimum(hi)`. |
 
 For complete examples, search `faber corpus search norma:fs` or the relevant
 module. File formats and I/O errors matter: never silently replace a failed read

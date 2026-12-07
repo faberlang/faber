@@ -2,43 +2,38 @@
 locale = "en"
 
 +++ faber
-# Pure-module proof for norma:math's trigonometric functions, moved out of
-# math.fab's test sections: a test section of math.fab sees the module's own
-# bindings, so bare `sin(...)` there would shadow the math word and is
-# refused. Qualified calls stay legal.
-
-import from "norma:math"
+# Built-in trigonometric methods across reduced and extreme angles.
 
 main {
-    print math.sin(100.0)
-    print math.sin(-3.0)
-    print math.cos(-3.0)
-    print math.tan(0.7)
-    print math.cos(1.0e6)
-    print math.sin(1.0e22)
-    print math.sin(1.0e300)
-    print math.cos(1.0e300)
-    print math.tan(1.0e10)
-    print math.cos(5.319372648326541e255)
-    print math.sin(1.0e-300)
-    print math.cos(0.0)
-    print math.tan(0.0)
-    print math.tan(math.PI() / 2.0)
-    print math.sin(∞) ≢ math.sin(∞)
-    print math.cos(-∞) ≢ math.cos(-∞)
-    print math.tan(NaN) ≢ math.tan(NaN)
+    print sin(100.0)
+    print sin(-3.0)
+    print cos(-3.0)
+    print tan(0.7)
+    print cos(1.0e6)
+    print sin(1.0e22)
+    print sin(1.0e300)
+    print cos(1.0e300)
+    print tan(1.0e10)
+    print cos(5.319372648326541e255)
+    print sin(1.0e-300)
+    print cos(0.0)
+    print tan(0.0)
+    print tan(π / 2.0)
+    print sin(∞) ≢ sin(∞)
+    print cos(-∞) ≢ cos(-∞)
+    print tan(NaN) ≢ tan(NaN)
 }
 
 +++ text stdout
--0.5063656411097589
--0.14112000805986724
+-0.5063656411097588
+-0.1411200080598672
 -0.9899924966004454
-0.8422883804630794
+0.8422883804630793
 0.9367521275331447
--0.8522008497671889
+-0.8522008497671888
 -0.8178819121159085
 -0.5753861119575491
--0.5583496378112417
+-0.5583496378112419
 -0.0000000000000000004687165924254628
 0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001
 1.0
