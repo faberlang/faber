@@ -26,6 +26,7 @@
 //! Operations here allocate host memory and return typed errors without diagnostics, files,
 //! processes, or device effects; callers must stop on errors and revalidate edited records.
 
+pub use crate::device_program::resident_step::{ResidentStepBuffer, ResidentStepDeclaration};
 use crate::device_program::{BufferId, DeviceProgramError, LaunchId, PreparedRegion, RegionId};
 #[cfg(test)]
 use radix_hir::DefId;
@@ -359,6 +360,8 @@ pub struct PreparedRegionDerivation {
 /// lists, suitable for an empty launch universe but not automatically for a nonempty program.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceSemantics {
+    /// Checked carried steps and their standalone declarations, not physical launches.
+    pub resident_steps: Vec<ResidentStepDeclaration>,
     /// Logical values; identical repeats are accepted, conflicting IDs/origins are not.
     pub values: Vec<SemanticValue>,
     /// Declared value-to-buffer associations. Missing bindings and identical repeats are allowed

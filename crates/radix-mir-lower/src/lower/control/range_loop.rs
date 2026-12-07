@@ -126,6 +126,28 @@ impl FunctionBuilder<'_> {
         if !self.current_is_open() {
             return None;
         }
+        let carried_frame = self.scopes.carried_reduces.last().filter(|frame| {
+            range.extras.is_empty()
+                && range
+                    .hir_id
+                    .is_some_and(|hir_id| frame.innermost_loop_ids.as_slice() == [hir_id])
+                && self.scopes.breakables.len() == frame.entry_breakables_len
+        });
+        let carried_head = carried_frame.is_some();
+        // The inline loop still compares against the endpoint. A resident step needs a
+        // count: a negative implied-start endpoint means an empty walk, not a negative count.
+        let carried_bound = if carried_frame.is_some_and(|frame| self.is_device_carried_record(frame.state_ty))
+            && range.implied_start
+            && matches!(range.kind, HirRangeKind::Exclusive)
+            && range.step.is_none()
+            && range.guard.is_none()
+            && range.filter.is_none()
+            && !radix_semantic::passes::const_int_value(range.end).is_some_and(|end| end >= 0)
+        {
+            self.nonnegative_carried_count(end_local, index_ty, range.span)
+        } else {
+            end_local
+        };
         let cond_id = self.fresh_block(range.span);
         // The identity is a one-time continuation of successful source setup,
         // never a loop back-edge target. Ranges without an identity keep their CFG.
@@ -210,17 +232,12 @@ impl FunctionBuilder<'_> {
             range.span,
         );
 
-        if range.extras.is_empty()
-            && let Some(hir_id) = range.hir_id
-            && let Some(frame) = self.scopes.carried_reduces.last_mut()
-            && frame.innermost_loop_ids.as_slice() == [hir_id]
-            && self.scopes.breakables.len() == frame.entry_breakables_len
-        {
+        if carried_head && let Some(frame) = self.scopes.carried_reduces.last_mut() {
             frame.range = Some(radix_mir::validate::MirCarriedRange {
                 entry: self.signature.parent_function_id,
                 state: frame.state_local,
                 start: index,
-                bound: end_local,
+                bound: carried_bound,
                 stride: step_local,
                 inclusive: matches!(range.kind, HirRangeKind::Inclusive),
                 counter: index,

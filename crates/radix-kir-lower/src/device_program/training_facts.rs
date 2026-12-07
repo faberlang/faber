@@ -150,7 +150,7 @@ pub struct GradientLink {
     pub consumer_path: TrainingLeafPath,
 }
 
-/// Only admitted training facts select a repeating device program.
+/// Ordinary training or extracted carried-step facts select a repeating device program.
 pub fn training_lifetime(
     facts: Option<&super::DeviceTrainingFacts>,
 ) -> super::DeviceProgramLifetime {
@@ -236,6 +236,7 @@ impl TrainingPlanFacts {
                 })
                 .collect::<Result<_, _>>()?,
             range: self.range.clone(),
+            resident_bounds: Vec::new(),
             traces: self.traces.clone(),
             record_selections: self.record_selections.clone(),
         })

@@ -136,6 +136,13 @@ pub enum DeviceProgramBuildError {
         /// The kind of endpoint that cannot be resolved.
         endpoint: &'static str,
     },
+    /// A carried step claim has no corresponding validated MIR declaration.
+    UnresolvedResidentStep {
+        /// The claimed private step.
+        function: MirFunctionId,
+        /// Stable identity of the check that refused the claim.
+        issue: &'static str,
+    },
     /// A selected record slot has no complete device resource mapping.
     UnresolvedRecordSelection { selection: RecordSelection },
     /// A multi-recipe body could not be decomposed at recipe boundaries.
@@ -240,6 +247,9 @@ impl fmt::Display for DeviceProgramBuildError {
                 "companion DefId({}) record gradient slot {} lacks a complete device leaf mapping",
                 selection.companion.0, selection.slot,
             ),
+            Self::UnresolvedResidentStep { function, issue } => {
+                write!(f, "carried step {}: {issue}", function.0)
+            }
             Self::UnsupportedTrainingLeaf { function, endpoint } => write!(
                 f,
                 "training step {} has an unresolved record leaf for {endpoint}",
@@ -486,7 +496,8 @@ impl PartialOrd for TrainingLeafPath {
 
 /// Caller-analyzed training facts expressed only in MIR identities and signature positions.
 ///
-/// The constructor does not analyze a training loop or validate this carrier independently.
+/// The constructor does not recognize training loops. It resolves extracted carried-step claims
+/// against their MIR markers and checked resource declarations.
 /// Function IDs, locals, and definition IDs must belong to the supplied MIR and companion map;
 /// positions must refer to the original full signatures, not decomposed kernel bindings.
 /// Companion gradient producers must be constructed before the step functions that consume them.
@@ -501,9 +512,9 @@ pub struct DeviceTrainingFacts {
     pub device_function_ids: Vec<MirFunctionId>,
     /// Input `(function, local, leaf path)` origins that require per-program, host-initialized
     /// storage. A local is scoped to its function; the leaf path names the selected record
-    /// leaf (empty for the ordinary whole-tensor parameter; a one-label leaf must resolve
-    /// against a flattened field resource or the build refuses it by name). This set does not
-    /// itself declare an update alias.
+    /// leaf (empty for a whole-tensor parameter). Ordinary claims resolve against emitted ABI
+    /// resources; resident claims resolve against the extracted step's declaration resources.
+    /// This set does not itself declare an update alias.
     pub persistent_buffers: BTreeSet<(MirFunctionId, MirLocalId, TrainingLeafPath)>,
     /// Parameter-to-update links for in-place optimizer state.
     /// Supply valid function/parameter positions and full result slots; unresolved parameter
@@ -528,6 +539,8 @@ pub struct DeviceTrainingFacts {
     pub sources: Vec<DeviceStepSource>,
     /// The original MIR range setup determines the count of a carried fold.
     pub range: Option<radix_mir::validate::MirCarriedRange>,
+    /// Counts of extracted resident steps, scoped to their enclosing MIR functions.
+    pub resident_bounds: Vec<super::DeviceResidentBound>,
     /// Bounded history is state, not a source binding or an observation request.
     pub traces: Vec<DeviceCarriedTrace>,
     /// Record selections requiring strict resolution of every linked leaf.
@@ -541,13 +554,13 @@ pub struct DeviceCarriedTrace {
     pub path: TrainingLeafPath,
 }
 
-/// A per-step source input of the optimizer-step function: a parameter whose value the entry
+/// A per-step source input of a training or resident step: a parameter whose value the entry
 /// loop re-supplies each step (each carried fold element), never a persistent parameter or a
 /// linked gradient. The constructor allocates its buffer with per-step lifetime so the exported
 /// image never claims step-0 source data resident for every step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceStepSource {
-    /// The optimizer-step function consuming the source.
+    /// The step function consuming the source.
     pub step_function: MirFunctionId,
     /// Zero-based parameter position in the original step signature.
     pub source_position: u32,
@@ -787,13 +800,13 @@ fn admits_device_entry(
 /// are local to that result, buffer content versions are 1, and semantic generations count logical
 /// writes separately. One launch row is created per kernel build, even when host MIR calls a
 /// function repeatedly; several child kernels may retain the same MIR function ID. Every library
-/// operation is `Generated` and every resource uses `DeviceHandle` storage. With no selected
-/// functions, returns an empty program and default semantics without running that validator: this
-/// denotes an absent device payload, not a validated executable program.
+/// operation is `Generated` and every launch resource uses `DeviceHandle` storage. With no
+/// selected functions, returns an empty program and only checked resident declarations, if any,
+/// without running the launch validator.
 /// No target capability or device-effect legality check is performed here.
 ///
-/// `lifetime` is copied unchanged. Training behavior is controlled by `training.is_some()`, not
-/// by that lifetime; callers constructing a repeating training program should supply
+/// `lifetime` is copied unchanged. Ordinary training policy follows ordinary training facts,
+/// not the lifetime; declaration-only resident facts do not change the launch policy and require
 /// `DeviceProgramLifetime::RepeatingStep`.
 /// Inputs are not mutated, and construction emits no diagnostics, files, or device work.
 ///
@@ -943,6 +956,14 @@ pub fn build_device_program_with_emissions(
     ),
     DeviceProgramBuildError,
 > {
+    let (resident_steps, ordinary_training) =
+        super::resident_step::resolve(validated, training, lifetime, device_function_metadata)?;
+    // Declaration-only facts do not opt ordinary kernels into optimizer scheduling policy.
+    let training = if resident_steps.is_empty() {
+        training
+    } else {
+        ordinary_training.as_ref()
+    };
     if let Some(training) = training {
         let mut consumers = BTreeMap::new();
         for link in &training.gradients {
@@ -1119,6 +1140,16 @@ pub fn build_device_program_with_emissions(
         selected_ids.extend(training.device_function_ids.iter().copied());
     }
 
+    if let Some(step) = resident_steps
+        .iter()
+        .find(|step| selected_ids.contains(&step.marker().function))
+    {
+        return Err(DeviceProgramBuildError::UnresolvedResidentStep {
+            function: step.marker().function,
+            issue: "resident_step_physical_selection",
+        });
+    }
+
     // This is the single fold site owned by the constructor.  All downstream
     // signature, plan, and launch derivation consumes this returned token.
     let folded = fold_validated_device_program(validated, &selected_ids)
@@ -1156,12 +1187,21 @@ pub fn build_device_program_with_emissions(
         }
     }
 
-    // A validated MIR with no device body has no payload.  Returning the empty
-    // pair keeps the constructor total and lets host-partition remain a view.
+    // Declaration-only steps do not need any emitted kernels. Ordinary persistent claims
+    // still require an actual resource, including when no kernel was selected.
     if ordered_ids.is_empty() {
+        if let Some((function, ..)) = training.and_then(|facts| facts.persistent_buffers.first()) {
+            return Err(DeviceProgramBuildError::UnsupportedTrainingLeaf {
+                function: *function,
+                endpoint: "persistent input",
+            });
+        }
         return Ok((
             DeviceProgram::new(lifetime),
-            DeviceSemantics::default(),
+            DeviceSemantics {
+                resident_steps,
+                ..DeviceSemantics::default()
+            },
             Vec::new(),
         ));
     }
@@ -1431,6 +1471,7 @@ pub fn build_device_program_with_emissions(
         &param_buffer_ids,
         &builder.wiring,
     );
+    semantics.resident_steps = resident_steps;
     semantics.observations = device_program
         .results
         .iter()
@@ -1524,7 +1565,7 @@ struct KernelBuilder<'a> {
     /// Nonempty parameter-input leaf endpoints expected to resolve, keyed by the folded
     /// program's parameter local and leaf.
     expected_param_leaves: BTreeSet<(MirFunctionId, MirLocalId, TrainingLeafPath)>,
-    /// Nonempty persistent-buffer leaf endpoints expected to resolve during emission.
+    /// Persistent-buffer endpoints expected to resolve during emission.
     expected_persistent_leaves: BTreeSet<(MirFunctionId, MirLocalId, TrainingLeafPath)>,
     /// Gradient-leaf endpoints an emitted consumer input actually matched, with its
     /// registered producer buffer.
@@ -1675,11 +1716,7 @@ impl<'a> KernelBuilder<'a> {
                     ));
                 }
             }
-            for (function, local, leaf) in &training.persistent_buffers {
-                if !leaf.0.is_empty() {
-                    expected_persistent_leaves.insert((*function, *local, leaf.clone()));
-                }
-            }
+            expected_persistent_leaves.extend(training.persistent_buffers.iter().cloned());
         }
         // EVERY selected-input gradient slot of a device-resident companion
         // is a per-step scratch buffer — including a frozen input's gradient.
@@ -1729,7 +1766,7 @@ impl<'a> KernelBuilder<'a> {
         }
     }
 
-    /// Refuse any nonempty leaf endpoint that emission never resolved.
+    /// Refuse unresolved aggregate links and persistent buffer claims after emission.
     ///
     /// A one-label leaf resolves only by matching a flattened class-parameter field resource:
     /// the gradient input against its registered producer buffer, the parameter input against
@@ -4171,6 +4208,7 @@ fn semantic_facts(
         .collect();
 
     DeviceSemantics {
+        resident_steps: Vec::new(),
         values,
         bindings,
         generations,

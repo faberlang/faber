@@ -13,7 +13,7 @@ use radix::module::diagnostics::Diagnostic;
 use radix::module::lexer::Interner;
 use radix_kir_lower::device_program::training_facts::training_lifetime;
 use radix_kir_lower::device_program::{
-    CycleCallSite, DependencyCycleWitness, DeviceProgramBuildOptions,
+    CycleCallSite, DependencyCycleWitness, DeviceProgramBuildOptions, with_resident_carried_facts,
 };
 use radix_kir_lower::device_program::{DeviceProgram, LaunchId};
 use radix_kir_lower::device_semantics::DeviceSemantics;
@@ -136,18 +136,21 @@ pub(crate) fn device_program_with_emissions(
 ) -> Result<Option<BuiltDeviceProgram>, Vec<Diagnostic>> {
     let training = training_plan_facts(validated, interner, companions)?;
     let mir_program = validated.program();
-    // Cheap pre-check before the constructor: no function carries the
-    // compute shader stage, so there is no device payload. The finer
-    // admission questions (public `@ nucleum` entry vs. host-launched
-    // synthetic closure) are the constructor's own scan.
+    // Compute bodies may supply launches; extracted carried steps can supply a
+    // declaration even without any launchable body. The constructor checks admission.
     let has_device_body = mir_program
         .functions
         .iter()
         .any(|function| function.shader_stage == Some(MirKernelShaderStage::Compute));
-    if !has_device_body {
+    if !has_device_body
+        && !validated
+            .validation()
+            .carried_ranges
+            .iter()
+            .any(|range| range.step.is_some())
+    {
         return Ok(None);
     }
-
     // The recognized step functions, in program order: the third result slot
     // and the constructor's additional selections.
     let training_facts = training
@@ -167,6 +170,8 @@ pub(crate) fn device_program_with_emissions(
         .as_ref()
         .map(|facts| facts.device_function_ids.clone())
         .unwrap_or_default();
+    let training_facts =
+        with_resident_carried_facts(validated, training_facts).map_err(constructor_diag)?;
     let lifetime = training_lifetime(training_facts.as_ref());
 
     // Record companions are selected by actual calls, not merely by the presence of
@@ -221,6 +226,13 @@ fn constructor_diag(
         } => {
             vec![selection.diagnostic()]
         }
+        radix_kir_lower::device_program::DeviceProgramBuildError::UnresolvedResidentStep {
+            function,
+            issue,
+        } => vec![
+            super::device_diag(issue, format!("carried step {}", function.0))
+                .with_arg("issue", issue),
+        ],
         radix_kir_lower::device_program::DeviceProgramBuildError::LaunchOrder { witness } => {
             vec![dependency_cycle_diag(&witness)]
         }

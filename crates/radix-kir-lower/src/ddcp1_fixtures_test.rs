@@ -392,6 +392,7 @@ fn oracle_subject() -> (DeviceProgram, DeviceSemantics) {
     };
 
     let semantics = DeviceSemantics {
+        resident_steps: Vec::new(),
         values: vec![
             SemanticValue {
                 id: SemanticValueId(1),

@@ -976,3 +976,6 @@ mod metal_coordinate_gate_tests;
 #[cfg(test)]
 #[path = "record_carried_training_test.rs"]
 mod record_carried_training_tests;
+
+#[cfg(test)]
+mod resident_carried_step_test;

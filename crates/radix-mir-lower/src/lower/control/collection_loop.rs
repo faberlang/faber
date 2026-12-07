@@ -1715,7 +1715,15 @@ impl FunctionBuilder<'_> {
             // Alignment succeeded. For these zero-start, exclusive, unit-stride axes,
             // the shared count is the first evaluated endpoint, clamped at zero.
             let count = self.nonnegative_carried_count(axes[0].1, number, span);
-            self.record_carried_lockstep_range(count, axes[0].0, body_id, increment, after, expr.id, span);
+            self.record_carried_lockstep_range(
+                MirOperand::Place(MirPlace::local(count)),
+                axes[0].0,
+                body_id,
+                increment,
+                after,
+                expr.id,
+                span,
+            );
         }
         self.terminate_current(MirTerminatorKind::Goto(cond), span);
         let mut check = cond;

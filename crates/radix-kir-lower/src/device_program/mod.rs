@@ -46,6 +46,8 @@ pub mod leaf_trace;
 mod loop_carry;
 mod program;
 mod registry;
+pub(crate) mod resident_step;
+pub use resident_step::{DeviceResidentBound, with_resident_carried_facts};
 /// Typed package training facts, including carried-record recognition.
 pub mod training_facts;
 mod types;

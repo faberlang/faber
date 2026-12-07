@@ -99,7 +99,7 @@ impl FunctionBuilder<'_> {
 
     /// The bound of an ascending zero-start exclusive range may be negative, but its
     /// iteration count is never negative. Use the already evaluated endpoint.
-    pub(super) fn nonnegative_carried_count(&mut self, end: MirLocalId, ty: MirType, span: Span) -> MirOperand {
+    pub(super) fn nonnegative_carried_count(&mut self, end: MirLocalId, ty: MirType, span: Span) -> MirLocalId {
         let count = self.next_local_id();
         self.storage
             .locals
@@ -119,7 +119,7 @@ impl FunctionBuilder<'_> {
         self.assign(MirPlace::local(count), endpoint, ty, span);
         self.terminate_current(MirTerminatorKind::Goto(done), span);
         self.switch_to(done);
-        MirOperand::Place(MirPlace::local(count))
+        count
     }
 
     /// The binders and body of an extracted step's loop, or `None` for a shape that keeps
@@ -174,6 +174,7 @@ impl FunctionBuilder<'_> {
         &self,
         body: &HirBlock,
         carry: DefId,
+        enclosing_end: MirLocalId,
         binders: &[CarriedStepBinder],
     ) -> Vec<(DefId, Symbol, TypeId, MirLocalId)> {
         struct Reads(Vec<DefId>);
@@ -195,6 +196,11 @@ impl FunctionBuilder<'_> {
             .filter(|def| *def != carry && !binders.iter().any(|binder| binder.def == *def))
             .filter_map(|def| {
                 let binding = self.bindings.get(&def)?;
+                // Inline lowering has already assigned slots to body declarations. They
+                // are defined inside the extracted step, not captured from the caller.
+                if binding.local.0 >= enclosing_end.0 {
+                    return None;
+                }
                 let name = self
                     .storage
                     .locals
@@ -369,7 +375,7 @@ impl FunctionBuilder<'_> {
             self.refuse_carried_step_range(span);
             return;
         }
-        let captures = self.carried_step_captures(body, carry.0, &binders);
+        let captures = self.carried_step_captures(body, carry.0, range.state, &binders);
         let Some(id) = super::super::scan_device::scan_synthetic_function_id(self) else {
             return;
         };

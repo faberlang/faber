@@ -740,3 +740,59 @@ fn carried_reduce_device_record_fold_refuses_multilevel_nest_by_name() {
     assert!(builder.scopes.carried_ranges.is_empty());
     assert!(builder.take_synthetic_functions().is_empty());
 }
+
+#[test]
+fn carried_reduce_device_record_single_range_clamps_dynamic_empty_count() {
+    let fixture = new_fixture(struct_state);
+    let limit = DefId(884);
+    let mut source = range_source(&fixture, 833, admitted(0));
+    let HirExpressionKind::Range { end, .. } = &mut source.kind else {
+        panic!("fixture is a range");
+    };
+    **end = path(end.id.0, limit, fixture.numerus);
+    let expr = carried_with(&fixture, source, next_body(&fixture));
+    let mut builder = device_builder(&fixture);
+    builder.add_param(limit, Symbol(885), fixture.numerus, HirParamMode::Owned, Span::default());
+    let limit = MirPlace::local(builder.bindings[&limit].local);
+    builder.lower_carried_reduce_expr(&expr).unwrap();
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    let range = &builder.scopes.carried_ranges[0];
+    let count = MirPlace::local(range.step.as_ref().unwrap().bound);
+    let endpoint_stores: Vec<_> = builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|stmt| {
+            let MirStatementKind::Assign { place, value } = &stmt.kind else {
+                return None;
+            };
+            matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(source)) if *source == limit).then_some(place)
+        })
+        .collect();
+    assert_eq!(endpoint_stores.len(), 1);
+    let endpoint = endpoint_stores[0];
+    assert_ne!(count, *endpoint);
+    let setup = builder
+        .blocks
+        .iter()
+        .find(|block| {
+            block.statements.iter().any(|stmt| {
+                matches!(&stmt.kind, MirStatementKind::Assign { place, value } if *place == count
+            && matches!(value.kind, MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0)))))
+            })
+        })
+        .expect("empty count is initialized to zero");
+    let Some(MirTerminatorKind::Branch { then_block, else_block, .. }) =
+        setup.terminator.as_ref().map(|term| &term.kind)
+    else {
+        panic!("count is updated only for a positive endpoint");
+    };
+    assert!(setup.statements.iter().any(|stmt| matches!(&stmt.kind, MirStatementKind::Assign { value, .. }
+        if matches!(&value.kind, MirValueKind::Binary { op: MirBinOp::Gt, lhs: MirOperand::Place(source), rhs: MirOperand::Constant(MirConstant::Int(0)) } if source == endpoint))));
+    let positive = &builder.blocks[then_block.0 as usize];
+    assert!(positive.statements.iter().any(|stmt| matches!(&stmt.kind, MirStatementKind::Assign { place, value }
+        if *place == count && matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(source)) if source == endpoint))));
+    assert!(
+        matches!(positive.terminator.as_ref().map(|term| &term.kind), Some(MirTerminatorKind::Goto(done)) if done == else_block)
+    );
+}
