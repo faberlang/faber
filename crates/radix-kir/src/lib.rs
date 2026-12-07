@@ -292,6 +292,7 @@ mod typing;
 pub mod uniformity;
 pub mod validate;
 mod walk;
+pub mod word_uses;
 
 pub use capability::{CapabilityReport, Feature, Requirement};
 pub use carrier::proven_index_wrap_sites;
