@@ -48,6 +48,11 @@ pub struct ProductOperands {
     pub output: u32,
     /// Physical addressing of the bound right buffer, including any resident view.
     pub layout: RightLayout,
+    /// Whether the left and the right operand reach the product through a
+    /// shaped widening (`src ↠ f32`): the bound buffer is then the narrow
+    /// source, and the classes widen as they load.
+    pub left_widened: bool,
+    pub right_widened: bool,
 }
 
 /// The ranks of a run-time plan's operands (the number of axes each bound
@@ -57,6 +62,11 @@ pub struct OperandRanks {
     pub left: u8,
     pub right: u8,
 }
+
+/// The refusal for a shaped widening feeding a product that is not an exact
+/// f16 or bf16 to f32 widening.
+pub const WIDENED_PRODUCT_REFUSAL: &str =
+    "a matrix product over a shaped widening that is not an exact f16 or bf16 to f32 widening";
 
 fn not_yet(recipe: &'static str) -> LowerError {
     LowerError::NotYet { recipe }
@@ -115,6 +125,168 @@ fn operand_local(operand: &MirOperand) -> Option<radix_mir::MirLocalId> {
         }) if projections.is_empty() => Some(*local),
         _ => None,
     }
+}
+
+/// Every shaped widening of `function`: the slot it writes and the narrow
+/// local it reads.
+fn widenings_of(function: &radix_mir::MirFunction) -> BTreeMap<Slot, radix_mir::MirLocalId> {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(resident_widening)
+        .filter_map(|(base, source)| {
+            slot_of_place(&MirPlace {
+                base,
+                projections: Vec::new(),
+            })
+            .map(|slot| (slot, source))
+        })
+        .collect()
+}
+
+/// The narrow local `operand` reads through a shaped widening of `function`,
+/// when its slot is written by one, directly or through a resident transpose
+/// of one (`(b ↠ f32)ᵀ`: the view has no storage of its own).
+pub(crate) fn widened_source(
+    function: &radix_mir::MirFunction,
+    operand: &MirOperand,
+) -> Option<radix_mir::MirLocalId> {
+    let widenings = widenings_of(function);
+    if let Some(source) = slot_of_operand(operand).and_then(|slot| widenings.get(&slot).copied()) {
+        return Some(source);
+    }
+    radix_mir::resident_transpose::structural_resident_transposes(function)
+        .iter()
+        .find(|resident| resident.is_view_operand(operand))
+        .and_then(|resident| widenings.get(&Slot::Local(resident.source)))
+        .copied()
+}
+
+/// The shaped widenings of `function` whose result feeds one matrix product
+/// and nothing else: the slot they write, and the narrow local they read.
+/// Only these ride their product, which reads the narrow buffer in their
+/// place; a widening that anything else reads (another statement, a
+/// terminator, a second product) keeps its own stage and is materialized.
+pub(crate) fn product_only_widenings(
+    function: &radix_mir::MirFunction,
+) -> BTreeMap<Slot, radix_mir::MirLocalId> {
+    let statements: Vec<&radix_mir::MirStatement> = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .collect();
+    let residents = radix_mir::resident_transpose::structural_resident_transposes(function);
+    statements
+        .iter()
+        .filter_map(|statement| {
+            let (base, source) = resident_widening(statement)?;
+            let slot = slot_of_place(&MirPlace {
+                base: base.clone(),
+                projections: Vec::new(),
+            })?;
+            let readers: Vec<&radix_mir::MirStatement> = statements
+                .iter()
+                .copied()
+                .filter(|other| {
+                    radix_mir::read_analysis::statement_read_slots(other).contains(&base)
+                })
+                .collect();
+            let [reader] = readers.as_slice() else {
+                return None;
+            };
+            let one_product = matches!(
+                &reader.kind,
+                MirStatementKind::RuntimeCall {
+                    call: radix_mir::MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorMatMul),
+                        ..
+                    },
+                    ..
+                }
+            ) && radix_mir::read_analysis::statement_read_slots(reader)
+                .iter()
+                .filter(|read| **read == base)
+                .count()
+                == 1;
+            // A resident transpose of the widened buffer (`(b ↠ f32)ᵀ`) passes
+            // it on to the product, which reads the view exactly once.
+            let through_view = residents.iter().any(|resident| {
+                MirPlaceBase::Local(resident.source) == base && resident.is_view_statement(reader)
+            });
+            let returned = function.blocks.iter().any(|block| {
+                radix_mir::read_analysis::terminator_read_slots(&block.terminator.kind)
+                    .contains(&base)
+            });
+            ((one_product || through_view) && !returned).then_some((slot, source))
+        })
+        .collect()
+}
+
+/// Whether a product reads a widening that also has another observer. Such a
+/// widening must be published before the product, never discarded by fusion.
+pub(crate) fn has_shared_product_widening(function: &radix_mir::MirFunction) -> bool {
+    let all = widenings_of(function);
+    let riding = product_only_widenings(function);
+    let residents = radix_mir::resident_transpose::structural_resident_transposes(function);
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .any(|statement| {
+            let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                return false;
+            };
+            if call.intrinsic != MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) {
+                return false;
+            }
+            call.args.iter().any(|operand| {
+                let slot = slot_of_operand(operand)
+                    .filter(|slot| all.contains_key(slot))
+                    .or_else(|| {
+                        residents
+                            .iter()
+                            .find(|resident| resident.is_view_operand(operand))
+                            .map(|resident| Slot::Local(resident.source))
+                    });
+                slot.is_some_and(|slot| all.contains_key(&slot) && !riding.contains_key(&slot))
+            })
+        })
+}
+
+/// A shaped widening (`src ↠ f32`, MIR `Convert { flavor: Shaped }`) that
+/// names one whole local: the slot it writes and the local it reads. The
+/// product recipe binds that local's narrow buffer and widens in the
+/// fragment load; the widening statement itself emits nothing.
+pub(crate) fn resident_widening(
+    statement: &radix_mir::MirStatement,
+) -> Option<(radix_mir::MirPlaceBase, radix_mir::MirLocalId)> {
+    let MirStatementKind::RuntimeCall {
+        destination,
+        call:
+            radix_mir::MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(conversion),
+                args,
+                ..
+            },
+    } = &statement.kind
+    else {
+        return None;
+    };
+    let destination = destination.as_ref()?;
+    if !destination.projections.is_empty()
+        || conversion.flavor != radix_mir::MirConversionFlavor::Shaped
+        || conversion.store.is_some()
+        || conversion.recovery.is_some()
+        || conversion.recovery_block.is_some()
+        || !conversion.struct_defaults.is_empty()
+    {
+        return None;
+    }
+    let [source] = args.as_slice() else {
+        return None;
+    };
+    operand_local(source).map(|local| (destination.base.clone(), local))
 }
 
 /// Whether the plan is a form this recipe takes; otherwise the form's name.
@@ -187,9 +359,22 @@ pub fn product_operands(
     };
     let mut product = None;
     let mut transposes: BTreeMap<Slot, &MirOperand> = BTreeMap::new();
+    // A shaped widening of one whole buffer that nothing but the product
+    // reads: the slot it writes, and the narrow buffer the product reads in
+    // its place. Any other widening is a statement of its own.
+    let widenings = product_only_widenings(&emission.function);
     let mut moves = Vec::new();
     for (index, statement) in block.statements.iter().enumerate() {
         if view_statements.contains(&index) {
+            continue;
+        }
+        if let Some((base, _)) = resident_widening(statement)
+            && let Some(slot) = slot_of_place(&MirPlace {
+                base,
+                projections: Vec::new(),
+            })
+            && widenings.contains_key(&slot)
+        {
             continue;
         }
         match &statement.kind {
@@ -235,6 +420,7 @@ pub fn product_operands(
     let [left, right] = args else {
         return Err(shape("a matrix product with another arity"));
     };
+    let (left_arg, right_arg) = (left.clone(), right.clone());
     let reads_result = |operand: &MirOperand| slot_of_operand(operand) == Some(result);
     let output_local = emission.signature.output.source_local;
     let returned = matches!(
@@ -292,9 +478,21 @@ pub fn product_operands(
             })
             .ok_or_else(fused)
     };
-    let resource_of =
-        |operand: &MirOperand| local_resource(operand_local(operand).ok_or_else(fused)?);
+    // An operand is a resource, or the shaped widening of one: the product
+    // reads the narrow source and widens as it loads. The widening resolves
+    // first, for a local destination (`let wa <- a ↠ f32`) as for a temp:
+    // the signature binds the narrow source, never the widened slot.
+    let source_of = |operand: &MirOperand| {
+        slot_of_operand(operand)
+            .and_then(|slot| widenings.get(&slot).copied())
+            .or_else(|| operand_local(operand))
+    };
+    let resource_of = |operand: &MirOperand| local_resource(source_of(operand).ok_or_else(fused)?);
     let left = resource_of(left)?;
+    let is_widened = |operand: &MirOperand| {
+        slot_of_operand(operand).is_some_and(|slot| widenings.contains_key(&slot))
+    };
+    let left_widened = is_widened(&left_arg);
     // The right operand is a resource, or the resident transpose of one.
     let transposed = slot_of_operand(right)
         .and_then(|slot| transposes.get(&slot))
@@ -310,6 +508,8 @@ pub fn product_operands(
             None => (resource_of(right)?, RightLayout::RowMajor),
         }
     };
+    let right_widened =
+        is_widened(&right_arg) || transposed.is_some_and(|source| is_widened(source));
     if (layout == RightLayout::OutIn) != mm.right_transposed {
         return Err(shape("the transpose of the body disagrees with the plan"));
     }
@@ -358,6 +558,8 @@ pub fn product_operands(
         right: right.binding,
         output: output.binding,
         layout,
+        left_widened,
+        right_widened,
     })
 }
 
@@ -365,6 +567,21 @@ fn elem_of(elems: &BTreeMap<u32, ScalarType>, binding: u32) -> Result<ScalarType
     elems.get(&binding).copied().ok_or(LowerError::Shape {
         reason: "a product operand whose element type is not known",
         class: crate::RefusalClass::Internal,
+    })
+}
+
+/// Whether a product operand bound through a widening, or without one, fits
+/// the exact classes: a widened operand is an f16 or bf16 buffer widened
+/// exactly into the product's f32, and an unwidened one is that f32 buffer.
+fn exact_operand(
+    elems: &BTreeMap<u32, ScalarType>,
+    binding: u32,
+    widened: bool,
+) -> Result<bool, LowerError> {
+    let elem = elem_of(elems, binding)?;
+    Ok(match widened {
+        true => matches!(elem, ScalarType::F16 | ScalarType::Bf16),
+        false => elem == ScalarType::F32,
     })
 }
 
@@ -403,6 +620,19 @@ pub fn product_spec(
         && matches!(mm.dims, MatMulDims::Runtime { .. })
     {
         return Err(not_yet(crate::product::STRIDED_ADDRESS_REFUSAL));
+    }
+    // A widened operand binds its narrow source, and the classes widen an
+    // f16 or bf16 load exactly into an f32 product; an operand that is not
+    // widened keeps the product's own f32. Two narrow operands take the
+    // mixed-input MMA; one narrowed operand (the other an f32 buffer) keeps
+    // the guarded classes over both element types. Any other widening keeps
+    // its own kernel.
+    if (operands.left_widened || operands.right_widened)
+        && !(exact_operand(elems, operands.left, operands.left_widened)?
+            && exact_operand(elems, operands.right, operands.right_widened)?
+            && elem_of(elems, operands.output)? == ScalarType::F32)
+    {
+        return Err(not_yet(WIDENED_PRODUCT_REFUSAL));
     }
     let (left, right) = (buffer_name(operands.left), buffer_name(operands.right));
     let (m, k, n, batch, right_batch) = match mm.dims {

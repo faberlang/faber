@@ -293,6 +293,8 @@ fn runtime_matrix_vector_product_lowers_to_aligned_and_fallback_gemv_classes() {
         right: 1,
         output: 2,
         layout: RightLayout::RowMajor,
+        left_widened: false,
+        right_widened: false,
     };
     let elems = BTreeMap::from([
         (0, ScalarType::F32),
@@ -378,6 +380,8 @@ fn runtime_vector_product_rejects_unsupported_ranks_and_transposed_vector() {
         right: 1,
         output: 2,
         layout: RightLayout::RowMajor,
+        left_widened: false,
+        right_widened: false,
     };
     let elems = BTreeMap::from([
         (0, ScalarType::F32),
@@ -436,6 +440,8 @@ fn literal_outer_update_is_admitted_but_gemv_still_refused() {
         right: 1,
         output: 2,
         layout: RightLayout::RowMajor,
+        left_widened: false,
+        right_widened: false,
     };
     let elems = BTreeMap::from([
         (0, ScalarType::F32),

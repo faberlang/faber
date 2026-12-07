@@ -656,6 +656,29 @@ pub fn decompose_kernel_function_split(
                             }))
             })
     });
+    let shared_product_widening = crate::product_recipe::has_shared_product_widening(function);
+    let needs_shared_snapshot = shared_product_widening
+        && block.statements.iter().any(|statement| {
+            matches!(
+                radix_mir::read_analysis::statement_destination_place(statement),
+                Some(MirPlace {
+                    base: MirPlaceBase::Temp(_),
+                    ..
+                })
+            )
+        });
+    if needs_shared_snapshot {
+        let expanded = range::expand(function, validation)?;
+        let mut decomposition = decompose_kernel_function_split(
+            &expanded,
+            validation,
+            limit,
+            resident_transposes,
+            split_recipes,
+        )?;
+        decomposition.expanded_source = Some(Box::new(expanded));
+        return Ok(decomposition);
+    }
     if permute_temp_feeds_recipe && let Ok(expanded) = range::expand(function, validation) {
         let mut decomposition = decompose_kernel_function_split(
             &expanded,
@@ -740,6 +763,31 @@ pub fn decompose_kernel_function_split(
                     MirStatementKind::RuntimeCall { call, .. }
                         if matches!(call.intrinsic, radix_mir::MirIntrinsic::Assert)
                 )
+                && radix_mir::collection_ops::statement_collection_op(held)
+                    .is_none_or(|op| !is_recipe_op(op))
+        })
+    };
+    // The shaped widenings that feed one matrix product and nothing else:
+    // `src ↠ f32` emits nothing once the product reads the narrow buffer in
+    // their place. A widening anything else reads keeps its own stage.
+    let riding_widenings = crate::product_recipe::product_only_widenings(function);
+    let split_recipes = split_recipes || shared_product_widening;
+    let rides_product = |statement: &MirStatement| {
+        crate::product_recipe::resident_widening(statement).is_some_and(|(base, _)| {
+            crate::product_recipe::slot_of_place(&MirPlace {
+                base,
+                projections: Vec::new(),
+            })
+            .is_some_and(|slot| riding_widenings.contains_key(&slot))
+        })
+    };
+    // Whether the open group holds computation other than such a widening
+    // riding its product: a product must not absorb any other prefix.
+    let group_computes_before_product = |current: &[usize]| {
+        current.iter().any(|&at| {
+            let held = &block.statements[at];
+            !is_plain_move(held)
+                && !rides_product(held)
                 && radix_mir::collection_ops::statement_collection_op(held)
                     .is_none_or(|op| !is_recipe_op(op))
         })
@@ -923,17 +971,51 @@ pub fn decompose_kernel_function_split(
         // out-major right operand, not a recipe of its own: the check runs before the
         // collection-op scan because a permute call is not a collection op. The view's
         // forwarding copy keeps its plain-move path below.
+        // A shaped widening feeding the product (`src ↠ f32`) rides it the same way:
+        // the product binds the narrow source and widens in the fragment load, so
+        // no widened buffer is staged.
+        if let Some((_, source)) = crate::product_recipe::resident_widening(statement)
+            && rides_product(statement)
+        {
+            if current_writes.contains(&source)
+                || current_has_recipe
+                || !current_lineage.is_empty()
+                || (split_recipes && group_computes_before_product(&current))
+            {
+                close_current(
+                    &mut slices,
+                    &mut current,
+                    &mut current_writes,
+                    &mut current_temp_defs,
+                    &mut current_lineage,
+                    &mut current_has_recipe,
+                    &mut lineage_of_local,
+                    &mut lineage_of_temp,
+                );
+            }
+            current.push(index);
+            record_writes(statement, &mut current_writes, &mut current_temp_defs);
+            index += 1;
+            continue;
+        }
         if matches!(statement.kind, MirStatementKind::RuntimeCall { .. })
             && let Some(resident) = residents
                 .iter()
                 .find(|resident| resident.is_view_statement(statement))
         {
             // The matmul reads the source buffer, not its producing expression.
-            // Materialize a computed source before grouping its view with the product.
-            if current_writes.contains(&resident.source)
+            // Materialize a computed source before grouping its view with the product,
+            // unless a widening riding this group wrote it: the product then reads
+            // the narrow buffer and widens as it loads.
+            let rides_source = current.iter().any(|&at| {
+                crate::product_recipe::resident_widening(&block.statements[at])
+                    .is_some_and(|(base, _)| base == MirPlaceBase::Local(resident.source))
+                    && rides_product(&block.statements[at])
+            });
+            if (current_writes.contains(&resident.source) && !rides_source)
                 || current_has_recipe
                 || !current_lineage.is_empty()
-                || (split_recipes && group_computes(&current))
+                || (split_recipes && group_computes_before_product(&current))
             {
                 close_current(
                     &mut slices,
@@ -1026,7 +1108,7 @@ pub fn decompose_kernel_function_split(
                     || indexed_rows_stage_prefix
                     || (is_isolated_recipe(op) && group_computes(&current))
                     || (split_recipes
-                        && group_computes(&current)
+                        && group_computes_before_product(&current)
                         && matches!(
                             op,
                             radix_mir::MirCollectionOp::TensorMatMul

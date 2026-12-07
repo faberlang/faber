@@ -3569,8 +3569,42 @@ impl MirKernelSignature {
         // A scalar result owns a one-element output and one invocation, just
         // as in the multi-input arm. A by-value vector also owns its input
         // extent independently of the return.
+        let shaped_conversion = match function.blocks.as_slice() {
+            [block] => match (block.statements.as_slice(), &block.terminator.kind) {
+                ([statement], MirTerminatorKind::Return(Some(MirOperand::Place(result)))) => {
+                    if let MirStatementKind::RuntimeCall {
+                        destination: Some(destination),
+                        call,
+                    } = &statement.kind
+                        && destination == result
+                        && let MirIntrinsic::Convert(conversion) = &call.intrinsic
+                    {
+                        let types = validation.types.as_table();
+                        conversion.flavor == crate::MirConversionFlavor::Shaped
+                            && conversion.source_ty == param.ty
+                            && conversion.target_ty == function.return_ty
+                            && call.return_ty == function.return_ty
+                            && call.args.len() == 1
+                            && matches!(&call.args[0], MirOperand::Place(place)
+                                if place.base == MirPlaceBase::Local(param.local) && place.projections.is_empty())
+                            && matches!(
+                                (radix_types::shaped_conversion::parts(types, param.ty.semantic_id()),
+                                 radix_types::shaped_conversion::parts(types, function.return_ty.semantic_id())),
+                                (Some((radix_types::shaped_conversion::ShapedFamily::Tensor, _, a)),
+                                 Some((radix_types::shaped_conversion::ShapedFamily::Tensor, _, b)))
+                                    if radix_types::shaped_conversion::same_shape(types, a, b)
+                            )
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            },
+            _ => false,
+        };
         if vector.is_none()
             && !scalar_return
+            && !shaped_conversion
             && !kernel_has_collection_op(function, |_| true)
             && !validation
                 .types
@@ -3594,7 +3628,9 @@ impl MirKernelSignature {
         )?;
         let return_element_count = buffer_element_count(function.return_ty, validation)?;
         if vector.is_none() {
-            require_same_element_type(param_element_ty, return_element_ty, validation)?;
+            if !shaped_conversion {
+                require_same_element_type(param_element_ty, return_element_ty, validation)?;
+            }
             // Tensor returns retain the multi-input arm's flat element-count
             // equality law. A rectangular transpose preserves that count;
             // only a scalar return may use a one-element output for a larger

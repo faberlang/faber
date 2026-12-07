@@ -332,7 +332,11 @@ impl Trace<'_, '_> {
             } if matches!(
                 call.intrinsic,
                 MirIntrinsic::Collection(_) | MirIntrinsic::TensorPermute(_)
-            ) =>
+            ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.flavor == radix_mir::MirConversionFlavor::Shaped
+                    && conversion.store.is_none() && conversion.struct_defaults.is_empty()
+                    && conversion.params.is_empty() && conversion.recovery.is_none()
+                    && conversion.recovery_block.is_none()) =>
             {
                 let mut call = call.clone();
                 call.args = call

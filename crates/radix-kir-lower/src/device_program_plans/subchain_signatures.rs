@@ -1665,6 +1665,24 @@ pub(crate) fn recipe_subchain_signature(
             extra.source_local = Some(local);
         }
     }
+    // An operand read through a shaped widening binds its narrow source, and
+    // the buffer carries that source's element: the product widens as it loads.
+    if let Some((call, _)) = first_collection_call(function, is_contract_recipe_op) {
+        for (binding, arg) in call.args.iter().take(operands.len()).enumerate() {
+            let Some(source) = crate::product_recipe::widened_source(function, arg) else {
+                continue;
+            };
+            let element_ty = tensor_element_ty(function_local_ty(function, source)?, validation)?;
+            let resource = if binding == 0 {
+                &mut signature.input
+            } else {
+                signature.extra_inputs.get_mut(binding - 1).ok_or_else(|| {
+                    PlanMappingError::mapping("a widened operand without a storage binding")
+                })?
+            };
+            resource.element_ty = element_ty;
+        }
+    }
     finish_subchain_emission_signature(
         function,
         validation,
@@ -2837,6 +2855,8 @@ fn recipe_operand_locals_with_right_source(
     // A resident transposed view binds its source parameter: the product reads that physical
     // buffer out-major, and the view itself has no storage.
     let residents = radix_mir::resident_transpose::structural_resident_transposes(function);
+    // A shaped widening of a buffer (`src ↠ f32`) binds that narrow source:
+    // the product reads it and widens in the fragment load.
     call.args
         .get(..operand_end)
         .unwrap_or_default()
@@ -2846,6 +2866,11 @@ fn recipe_operand_locals_with_right_source(
             if index == 1
                 && let Some(source) = right_source
             {
+                return Ok(source);
+            }
+            // A widening resolves first, through a resident view of the widened
+            // buffer as directly: the product binds the narrow source.
+            if let Some(source) = crate::product_recipe::widened_source(function, arg) {
                 return Ok(source);
             }
             if let Some(resident) = residents

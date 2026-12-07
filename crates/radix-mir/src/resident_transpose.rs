@@ -10,7 +10,8 @@
 //!
 //! A transpose is resident when all of these hold:
 //! - it reads an unwritten kernel parameter, or a statically shaped local with one preceding
-//!   arithmetic collection definition in the same block; its result is a temp or local;
+//!   arithmetic collection definition, or a shaped widening (`src ↠ f32`), in the same block;
+//!   its result is a temp or local;
 //! - a temp is read either directly, or through one bare `Local <- Temp` forward into a
 //!   non-parameter local that nothing else writes (the `let` form);
 //! - the view (the temp, or that local) is read exactly once in the whole function, as the
@@ -295,7 +296,9 @@ fn resident_candidate(
 }
 
 // A computed buffer is safe only when its sole definition dominates the transpose
-// within the same block. Terminator writes and projected writes are not definitions.
+// within the same block: an arithmetic collection op, or a shaped widening the
+// product reads through the view. Terminator writes and projected writes are
+// not definitions.
 fn single_preceding_write(
     function: &MirFunction,
     source: MirLocalId,
@@ -317,7 +320,7 @@ fn single_preceding_write(
             {
                 if !place.projections.is_empty()
                     || definition.is_some()
-                    || !matches!(&statement.kind, MirStatementKind::RuntimeCall { call: MirRuntimeCall { intrinsic: MirIntrinsic::Collection(op), .. }, .. } if matches!(op, MirCollectionOp::TensorAdd | MirCollectionOp::TensorSub | MirCollectionOp::TensorMul | MirCollectionOp::TensorDiv))
+                    || !matches!(&statement.kind, MirStatementKind::RuntimeCall { call: MirRuntimeCall { intrinsic, .. }, .. } if matches!(intrinsic, MirIntrinsic::Collection(MirCollectionOp::TensorAdd | MirCollectionOp::TensorSub | MirCollectionOp::TensorMul | MirCollectionOp::TensorDiv)) || matches!(intrinsic, MirIntrinsic::Convert(crate::MirConversion { flavor: crate::MirConversionFlavor::Shaped, .. })))
                 {
                     return false;
                 }
