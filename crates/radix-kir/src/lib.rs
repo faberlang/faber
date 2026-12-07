@@ -128,7 +128,9 @@
 //! the fatal index checks written by the KIR lowerer on GPU targets (tensor
 //! buffer indexes, dynamic vector lanes and grid-reduction destinations).
 //! Cranelift, term helpers and explicit checks the author wrote retain their
-//! checks. Integer, raw-bits, `d64`, coordinate and `ArgMax`/`ArgMin` results
+//! checks. In unsafe bounded PTX and Metal kernels, pointwise float extrema
+//! may use native NaN and signed-zero behavior. Strict or deterministic
+//! extrema retain NaN propagation and signed-zero ordering. Integer, raw-bits, `d64`, coordinate and `ArgMax`/`ArgMin` results
 //! are bitwise exact at every tier. Bounded float `Max`/`Min` may differ in
 //! signed-zero ties and NaN payloads; deterministic extrema retain the ordered
 //! law. `Math` lowers per printer: Metal

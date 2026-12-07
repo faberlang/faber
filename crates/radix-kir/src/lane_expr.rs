@@ -145,3 +145,69 @@ pub(crate) fn arith<'a>(
         _ => None,
     }
 }
+
+/// Recognize the exact expansion inside a pointwise-extremum identity marker.
+/// The operands must be variables or literals, so replacing repeated reads with one cannot
+/// change memory observations. Both the general and proven-finite forms occur.
+pub fn pointwise_extremum(expr: &Expr) -> Option<(&Expr, &Expr, bool, bool)> {
+    use crate::build::expr as e;
+    use crate::ir::CompareOp;
+    let ordered = if let Expr::Select {
+        cond,
+        then: a,
+        otherwise,
+    } = expr
+        && let Expr::Compare(CompareOp::Ne, x, y) = cond.as_ref()
+        && x == y
+        && x == a
+        && let Expr::Select {
+            cond,
+            then: b,
+            otherwise: ordered,
+        } = otherwise.as_ref()
+        && let Expr::Compare(CompareOp::Ne, x, y) = cond.as_ref()
+        && x == y
+        && x == b
+    {
+        (ordered.as_ref(), Some((a.as_ref(), b.as_ref())))
+    } else {
+        (expr, None)
+    };
+    let Expr::Select {
+        cond,
+        then: b,
+        otherwise: _,
+    } = ordered.0
+    else {
+        return None;
+    };
+    let Expr::Compare(op @ (CompareOp::Gt | CompareOp::Lt), x, a) = cond.as_ref() else {
+        return None;
+    };
+    let stable = |e: &Expr| matches!(e, Expr::Var(_) | Expr::Const(Constant::Float { .. }));
+    if x != b || !stable(a) || !stable(b) {
+        return None;
+    }
+    let (a, b) = (a.as_ref(), b.as_ref());
+    if ordered.1.is_some_and(|pair| pair != (a, b)) {
+        return None;
+    }
+    let greater = *op == CompareOp::Gt;
+    let zeros = if greater {
+        e::add(a.clone(), b.clone())
+    } else {
+        e::neg(e::add(e::neg(a.clone()), e::neg(b.clone())))
+    };
+    for zero in [e::lit_f32(0.0), e::lit_f64(0.0)] {
+        let tie = e::select(e::eq(a.clone(), zero), zeros.clone(), a.clone());
+        let expected = e::select(
+            Expr::compare(*op, b.clone(), a.clone()),
+            b.clone(),
+            e::select(Expr::compare(*op, a.clone(), b.clone()), a.clone(), tie),
+        );
+        if *ordered.0 == expected {
+            return Some((a, b, greater, ordered.1.is_some()));
+        }
+    }
+    None
+}

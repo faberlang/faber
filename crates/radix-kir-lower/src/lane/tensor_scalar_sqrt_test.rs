@@ -170,3 +170,170 @@ fn scalar_sqrt_buffer_normalization_lowers_and_runs() {
         }
     }
 }
+
+#[test]
+fn lifted_pointwise_extrema_use_native_gpu_operations_only_when_unsafe_bounded() {
+    use radix_kir::printer::Printer;
+    for (op, name) in [(MirLiftOp::Max, "max"), (MirLiftOp::Min, "min")] {
+        let (mut function, signature, types) = elementwise_neg_fixture(4);
+        let span = radix_lexer::Span::default();
+        function.blocks[0].statements = vec![MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::TensorLift(op),
+                    args: vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Constant(MirConstant::Float(1.0)),
+                    ],
+                    return_ty: function.params[0].ty,
+                },
+            },
+            span,
+        }];
+        let context = MirValidationContext::new(&types);
+        let kernel = LaneKernel {
+            name: "extremum",
+            function: &function,
+            signature: &signature,
+            context: &context,
+            domain: 0,
+            rank: 1,
+            nested_workgroup: None,
+            functions: &[],
+            recoverable: &[],
+            checked_slots: &[],
+        };
+        for target in [Target::nvptx_sm80(), Target::metal()] {
+            for (tier, det) in [
+                (KernelTier::Unsafe, Determinism::Bounded),
+                (KernelTier::Unsafe, Determinism::Deterministic),
+                (KernelTier::Default, Determinism::Bounded),
+            ] {
+                let program = lower_tensor_kernel(
+                    &kernel,
+                    &CollectionKernelPlan::Elementwise,
+                    &target,
+                    tier,
+                    det,
+                )
+                .unwrap();
+                let printed = if target.kind == radix_kir::TargetKind::Nvptx {
+                    radix_kir_ptx::PtxPrinter::nvptx().print(&program, &target)
+                } else {
+                    radix_kir_msl::kir::MetalPrinter.print(&program, &target)
+                }
+                .unwrap();
+                let text = printed.artifact.text().unwrap();
+                let native = if target.kind == radix_kir::TargetKind::Nvptx {
+                    format!("{name}.ftz.f32")
+                } else {
+                    format!("f{name}(")
+                };
+                assert_eq!(
+                    text.contains(&native),
+                    tier == KernelTier::Unsafe && det == Determinism::Bounded,
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn lifted_half_extrema_remain_expanded_on_gpu() {
+    use radix_kir::printer::Printer;
+    for (op, name) in [(MirLiftOp::Max, "max"), (MirLiftOp::Min, "min")] {
+        for (width, trapping) in [
+            (NumericWidth::F16, false),
+            (NumericWidth::BF16, false),
+            (NumericWidth::F32, false),
+            (NumericWidth::F16, true),
+            (NumericWidth::BF16, true),
+            (NumericWidth::F32, true),
+        ] {
+            let (mut function, mut signature, mut types) = elementwise_neg_fixture(4);
+            let scalar = if trapping {
+                types.intern(radix_types::Type::PolicyFloat(
+                    radix_types::FloatPolicy::Trapping,
+                    width,
+                ))
+            } else {
+                types.sized_numeric(Primitive::Float, width)
+            };
+            let shape = types.intern_index(IndexExpr::Literal(4));
+            let tensor = MirType::semantic(types.tensor_with_shape(scalar, shape));
+            for param in &mut function.params {
+                param.ty = tensor;
+            }
+            for local in &mut function.locals {
+                local.ty = tensor;
+            }
+            signature.input.element_ty = MirType::semantic(scalar);
+            signature.output.element_ty = MirType::semantic(scalar);
+            let span = radix_lexer::Span::default();
+            function.blocks[0].statements = vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::TensorLift(op),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        ],
+                        return_ty: tensor,
+                    },
+                },
+                span,
+            }];
+            let context = MirValidationContext::new(&types);
+            let kernel = LaneKernel {
+                name: "half_extremum",
+                function: &function,
+                signature: &signature,
+                context: &context,
+                domain: 0,
+                rank: 1,
+                nested_workgroup: None,
+                functions: &[],
+                recoverable: &[],
+                checked_slots: &[],
+            };
+            for target in [Target::nvptx_sm80(), Target::metal()] {
+                let program = lower_tensor_kernel(
+                    &kernel,
+                    &CollectionKernelPlan::Elementwise,
+                    &target,
+                    KernelTier::Unsafe,
+                    Determinism::Bounded,
+                )
+                .unwrap();
+                let printed = if target.kind == radix_kir::TargetKind::Nvptx {
+                    radix_kir_ptx::PtxPrinter::nvptx().print(&program, &target)
+                } else {
+                    radix_kir_msl::kir::MetalPrinter.print(&program, &target)
+                }
+                .unwrap();
+                let text = printed.artifact.text().unwrap();
+                let native = if target.kind == radix_kir::TargetKind::Nvptx {
+                    format!("{name}.ftz.f32")
+                } else {
+                    format!("f{name}(")
+                };
+                assert_eq!(
+                    text.contains(&native),
+                    width == NumericWidth::F32,
+                    "{width:?}: {text}"
+                );
+                if width != NumericWidth::F32 && !trapping {
+                    let nan_test = if target.kind == radix_kir::TargetKind::Nvptx {
+                        "setp.neu"
+                    } else {
+                        " != "
+                    };
+                    assert!(text.contains(nan_test), "{width:?}: {text}");
+                }
+            }
+        }
+    }
+}

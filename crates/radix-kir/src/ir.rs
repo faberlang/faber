@@ -429,6 +429,10 @@ impl CompareOp {
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 pub enum MathFn {
+    /// Identity marking the strict expansion of a pointwise float extremum.
+    /// PTX and Metal may replace that expansion with native extrema only in
+    /// unsafe bounded programs, relaxing NaN and signed-zero behavior.
+    PointwiseExtremum,
     Abs,
     Floor,
     Ceil,
@@ -465,6 +469,7 @@ pub enum MathFn {
 impl MathFn {
     pub const fn name(self) -> &'static str {
         match self {
+            Self::PointwiseExtremum => "pointwise_extremum",
             Self::Abs => "abs",
             Self::Floor => "floor",
             Self::Ceil => "ceil",

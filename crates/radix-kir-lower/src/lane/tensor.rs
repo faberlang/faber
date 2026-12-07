@@ -3148,8 +3148,8 @@ impl<'a> Lowering<'a> {
                     self.unary(MirUnOp::Neg, v)?
                 }
                 MirLiftOp::Mod => self.remainder_lift(args, hint)?,
-                MirLiftOp::Max => self.extremum_lift(true, args, hint)?,
-                MirLiftOp::Min => self.extremum_lift(false, args, hint)?,
+                MirLiftOp::Max => self.extremum_lift(true, args, hint, call.return_ty)?,
+                MirLiftOp::Min => self.extremum_lift(false, args, hint, call.return_ty)?,
                 MirLiftOp::Lt => self.compared(CompareOp::Lt, args)?,
                 MirLiftOp::Gt => self.compared(CompareOp::Gt, args)?,
                 MirLiftOp::LtEq => self.compared(CompareOp::Le, args)?,
@@ -3339,6 +3339,7 @@ impl<'a> Lowering<'a> {
         greater: bool,
         args: &[MirOperand],
         hint: Option<Carrier>,
+        result_ty: MirType,
     ) -> Result<V, LowerError> {
         let [lhs, rhs] = args else {
             return Err(internal("an extremum without two operands"));
@@ -3381,19 +3382,33 @@ impl<'a> Lowering<'a> {
                     tie,
                 ),
             );
+            let native = native_fma_carrier(
+                self.kernel.context.types.as_table(),
+                tensor_element(self.kernel.context, result_ty).unwrap_or(result_ty),
+            )
+            .is_some();
             // Both operands proven finite (each a variable a trapping float
             // cell load bound): the NaN selects have no work.
             if matches!((&a.expr, &b.expr), (Expr::Var(x), Expr::Var(y))
                 if self.finite_vars.contains(x) && self.finite_vars.contains(y))
             {
                 return Ok(V {
-                    expr: ordered,
+                    expr: if native {
+                        Expr::math(MathFn::PointwiseExtremum, vec![ordered])
+                    } else {
+                        ordered
+                    },
                     carrier: a.carrier,
                 });
             }
             let numbers = expr::select(nan(&b.expr), b.expr.clone(), ordered);
+            let expanded = expr::select(nan(&a.expr), a.expr, numbers);
             return Ok(V {
-                expr: expr::select(nan(&a.expr), a.expr, numbers),
+                expr: if native {
+                    Expr::math(MathFn::PointwiseExtremum, vec![expanded])
+                } else {
+                    expanded
+                },
                 carrier: a.carrier,
             });
         }

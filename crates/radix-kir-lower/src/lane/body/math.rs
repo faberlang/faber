@@ -863,6 +863,14 @@ impl Body<'_> {
                 carrier: want,
             }
         };
+        let extremum = if native_fma_carrier(self.types(), destination_ty).is_some() {
+            Val {
+                expr: Expr::math(MathFn::PointwiseExtremum, vec![extremum.expr]),
+                carrier: extremum.carrier,
+            }
+        } else {
+            extremum
+        };
         self.round_result(extremum, destination_ty)
     }
 
