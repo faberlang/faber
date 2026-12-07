@@ -296,13 +296,15 @@ for exclusive rows let i {
 **Good — direct container walk:**
 
 ```fab
+import from "norma:console"
+
 main {
     let vf32[3] a ↤ [2.0, 3.0, 4.0]
     let vf32[3] b ↤ [5.0, 7.0, 11.0]
     let matrix<f32, [3, 3]> grid ← a ⊗ b
     for from grid at [r, c] let cell {
         if r ≼ c {
-            print r, c, cell
+            console.out ⇇ "§ § §\n"(r, c, cell)
         }
     }
 }
@@ -441,9 +443,11 @@ run-time value; it is checked at loop entry and must be positive
 (`corpus/reference/operator-group/itera/range-runtime-step.fab`).
 
 ```fab
+import from "norma:console"
+
 main {
     for exclusive 8 step 2 let col {
-        print col
+        console.out ⇇ "§\n"(col)
     }
 }
 ```
@@ -463,10 +467,12 @@ for exclusive checkpoint.layers().length() let i {
 **Good — walk the collection directly; a method call is a legal source:**
 
 ```fab
+import from "norma:console"
+
 main {
     let list<int> layers ← [1, 2, 3]
     for from layers let layer {
-        print layer
+        console.out ⇇ "§\n"(layer)
     }
 }
 ```

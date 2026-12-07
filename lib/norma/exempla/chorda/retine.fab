@@ -9,6 +9,8 @@ related = ["chorda", "textus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # chorda/retenta — predicate and interval cord filtering
 #
 # Filter ≠ clamp: retention walks scalars; it does not snap a whole cord to an interval endpoint.
@@ -35,5 +37,5 @@ main {
     let list<string> scalae ← chorda.chars("ab")
     assert scalae.length() ≡ 2
 
-    print slug, digits, stripped
+    console.out ⇇ "§ § §\n"(slug, digits, stripped)
 }

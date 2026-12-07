@@ -2,7 +2,7 @@
 embed = true
 term = "word-boundary"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "Unicode `\\b` and `\\B`: a boundary sits between a word character (the Unicode `\\w`) and a non-word character or a text end."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # word-boundary — regex conformance cell
 # =============================================================================
@@ -77,17 +79,17 @@ fn spans(string pat, string text) → string {
 }
 
 main {
-    print "b-leading-e-acute: " + hits("\\bé", "é")
-    print "b-inside-word: " + hits("a\\b", "aé")
-    print "B-inside-word: " + hits("a\\Bé", "aé")
-    print "b-empty-text: " + hits("\\b", "")
-    print "B-empty-text: " + hits("\\B", "")
-    print "b-space-x: " + hits("\\bx", " x")
-    print "b-both-sides: " + hits("\\bé\\b", "é")
-    print "b-before-combining: " + hits("e\\b", "e§"(u(769)))
-    print "b-astral-letter: " + hits("\\b𝐀", "𝐀")
-    print "b-iter-ab:" + spans("\\b", "ab")
-    print "b-iter-unicode:" + spans("\\b", "hé x")
+    console.out ⇇ "§\n"("b-leading-e-acute: " + hits("\\bé", "é"))
+    console.out ⇇ "§\n"("b-inside-word: " + hits("a\\b", "aé"))
+    console.out ⇇ "§\n"("B-inside-word: " + hits("a\\Bé", "aé"))
+    console.out ⇇ "§\n"("b-empty-text: " + hits("\\b", ""))
+    console.out ⇇ "§\n"("B-empty-text: " + hits("\\B", ""))
+    console.out ⇇ "§\n"("b-space-x: " + hits("\\bx", " x"))
+    console.out ⇇ "§\n"("b-both-sides: " + hits("\\bé\\b", "é"))
+    console.out ⇇ "§\n"("b-before-combining: " + hits("e\\b", "e§"(u(769))))
+    console.out ⇇ "§\n"("b-astral-letter: " + hits("\\b𝐀", "𝐀"))
+    console.out ⇇ "§\n"("b-iter-ab:" + spans("\\b", "ab"))
+    console.out ⇇ "§\n"("b-iter-unicode:" + spans("\\b", "hé x"))
 }
 
 +++ text stdout

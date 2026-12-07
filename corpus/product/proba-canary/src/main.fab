@@ -6,6 +6,8 @@ category = "testing"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # Proba canary package: tiny pure functions with colocated proba tests.
 # Stage 3 of ./scripta/test runs `faber test` on this package; it must stay
 # at 0 failed and 0 blocked.
@@ -28,5 +30,5 @@ fn is_even(int n) → bool {
 }
 
 main {
-    print "proba canary"
+    console.out ⇇ "§\n"("proba canary")
 }

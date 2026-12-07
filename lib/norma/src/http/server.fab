@@ -439,6 +439,8 @@ describe "server" {
 }
 
 +++ faber test
+import from "norma:console"
+
 # Colocated construct fixture for norma:http/server.
 #
 # The MIR runner treats imported module functions as provider routes
@@ -460,6 +462,6 @@ describe "server_construct" {
         assert incoming.id ≡ "http-1"
         assert incoming.connection ≡ 4
         assert stream.writer ≡ 8
-        print "server constructed"
+        console.out ⇇ "§\n"("server constructed")
     }
 }

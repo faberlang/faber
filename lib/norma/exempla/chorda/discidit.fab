@@ -9,6 +9,8 @@ related = ["chorda", "textus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 
 
 # chorda — limited split and residuum helpers
@@ -30,5 +32,5 @@ main {
     let string tail ← chorda.suffix("hello", 2)
     assert tail ≡ "llo"
 
-    print head.first(), head.get(1), tail
+    console.out ⇇ "§ § §\n"(head.first(), head.get(1), tail)
 }

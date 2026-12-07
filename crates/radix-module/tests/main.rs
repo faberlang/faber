@@ -38,6 +38,7 @@ mod c_discard_binding_test;
 mod channel_half_stream_test;
 #[cfg(feature = "hir-ts")]
 mod channel_integer_test;
+mod console_migration_test;
 mod conversio_assign_backend_test;
 mod convert_test;
 #[cfg(any(feature = "hir-go", feature = "hir-python", feature = "hir-ts"))]

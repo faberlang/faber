@@ -2,7 +2,7 @@
 embed = true
 term = "case-folding"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "`(?i)` is Unicode simple case folding: `σ` `ς` `Σ` agree, full folding and Turkic folding are not applied, and `(?i)` scopes by group."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # case-folding — regex conformance cell
 # =============================================================================
@@ -58,20 +60,20 @@ fn hits(string pat, string text) → string {
 }
 
 main {
-    print "f-sigma: " + hits("(?i)^σ$", "ς")
-    print "f-sharp-s-capital: " + hits("(?i)^ß$", "ẞ")
-    print "f-sharp-s-SS: " + hits("(?i)^ß$", "SS")
-    print "f-kelvin: " + hits("(?i)^k$", u(8490))
-    print "f-dotted-I: " + hits("(?i)^i$", u(304))
-    print "f-dz-title: " + hits("(?i)^ǆ$", "ǅ")
-    print "f-micro-mu: " + hits("(?i)^§$"(u(181)), u(924))
-    print "f-range-long-s: " + hits("(?i)^[a-z]+$", u(383))
-    print "f-e-acute: " + hits("(?i)^É$", "é")
-    print "f-neg-flag-after: " + hits("(?i)a(?-i)b", "Ab")
-    print "f-neg-flag-after-no: " + hits("(?i)a(?-i)b", "AB")
-    print "f-scoped-yes: " + hits("(?i:a)b", "Ab")
-    print "f-scoped-no: " + hits("(?i:a)b", "AB")
-    print "f-ascii: " + hits("(?i)^hello$", "HELLO")
+    console.out ⇇ "§\n"("f-sigma: " + hits("(?i)^σ$", "ς"))
+    console.out ⇇ "§\n"("f-sharp-s-capital: " + hits("(?i)^ß$", "ẞ"))
+    console.out ⇇ "§\n"("f-sharp-s-SS: " + hits("(?i)^ß$", "SS"))
+    console.out ⇇ "§\n"("f-kelvin: " + hits("(?i)^k$", u(8490)))
+    console.out ⇇ "§\n"("f-dotted-I: " + hits("(?i)^i$", u(304)))
+    console.out ⇇ "§\n"("f-dz-title: " + hits("(?i)^ǆ$", "ǅ"))
+    console.out ⇇ "§\n"("f-micro-mu: " + hits("(?i)^§$"(u(181)), u(924)))
+    console.out ⇇ "§\n"("f-range-long-s: " + hits("(?i)^[a-z]+$", u(383)))
+    console.out ⇇ "§\n"("f-e-acute: " + hits("(?i)^É$", "é"))
+    console.out ⇇ "§\n"("f-neg-flag-after: " + hits("(?i)a(?-i)b", "Ab"))
+    console.out ⇇ "§\n"("f-neg-flag-after-no: " + hits("(?i)a(?-i)b", "AB"))
+    console.out ⇇ "§\n"("f-scoped-yes: " + hits("(?i:a)b", "Ab"))
+    console.out ⇇ "§\n"("f-scoped-no: " + hits("(?i:a)b", "AB"))
+    console.out ⇇ "§\n"("f-ascii: " + hits("(?i)^hello$", "HELLO"))
 }
 
 +++ text stdout

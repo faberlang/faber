@@ -2,7 +2,7 @@
 embed = true
 term = "line-terminators"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "`(?m)` ends a line at the line feed only: a carriage return and U+2028 are not line boundaries for `^` and `$`."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # line-terminators — regex conformance cell
 # =============================================================================
@@ -55,9 +57,9 @@ fn hits(string pat, string text) → string {
 }
 
 main {
-    print "anch-dollar-multi-crlf: " + hits("(?m)a$", "a\r\nb")
-    print "anch-caret-multi-cr: " + hits("(?m)^b", "a\rb")
-    print "anch-caret-multi-lsep: " + hits("(?m)^b", "a§b"(u(8232)))
+    console.out ⇇ "§\n"("anch-dollar-multi-crlf: " + hits("(?m)a$", "a\r\nb"))
+    console.out ⇇ "§\n"("anch-caret-multi-cr: " + hits("(?m)^b", "a\rb"))
+    console.out ⇇ "§\n"("anch-caret-multi-lsep: " + hits("(?m)^b", "a§b"(u(8232))))
 }
 
 +++ text stdout

@@ -2,7 +2,7 @@
 embed = true
 term = "capture-groups"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "Capture indexing: group numbering counts every capturing group, a non-participating group is none, alternation is leftmost-first."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # capture-groups — regex conformance cell
 # =============================================================================
@@ -61,13 +63,13 @@ fn groups(string pat, string text, int n) → string {
 }
 
 main {
-    print "grp-alternation:" + groups("(a)|(b)", "b", 2)
-    print "grp-optional:" + groups("(a)?b", "b", 1)
-    print "grp-noncapture:" + groups("(?:a)(b)", "ab", 1)
-    print "grp-nested-alt:" + groups("(a)(?:(b)|c)", "ac", 2)
-    print "grp-leftmost-first:" + groups("(a|ab)(c|bcd)(d*)", "abcd", 3)
-    print "grp-lazy:" + groups("(a+?)(a*)", "aaa", 2)
-    print "grp-count-24:" + groups("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)", "abcdefghijk", 11)
+    console.out ⇇ "§\n"("grp-alternation:" + groups("(a)|(b)", "b", 2))
+    console.out ⇇ "§\n"("grp-optional:" + groups("(a)?b", "b", 1))
+    console.out ⇇ "§\n"("grp-noncapture:" + groups("(?:a)(b)", "ab", 1))
+    console.out ⇇ "§\n"("grp-nested-alt:" + groups("(a)(?:(b)|c)", "ac", 2))
+    console.out ⇇ "§\n"("grp-leftmost-first:" + groups("(a|ab)(c|bcd)(d*)", "abcd", 3))
+    console.out ⇇ "§\n"("grp-lazy:" + groups("(a+?)(a*)", "aaa", 2))
+    console.out ⇇ "§\n"("grp-count-24:" + groups("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)", "abcdefghijk", 11))
 }
 
 +++ text stdout

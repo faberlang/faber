@@ -2,7 +2,7 @@
 embed = true
 term = "group-repeat"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "A repeated capture group keeps the value of its last iteration that took part, including an empty one."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # group-repeat — regex conformance cell
 # =============================================================================
@@ -59,8 +61,8 @@ fn groups(string pat, string text, int n) → string {
 }
 
 main {
-    print "grp-repeat-last-iter:" + groups("((a)|b)*", "ab", 2)
-    print "grp-star-empty:" + groups("(a*)*", "b", 1)
+    console.out ⇇ "§\n"("grp-repeat-last-iter:" + groups("((a)|b)*", "ab", 2))
+    console.out ⇇ "§\n"("grp-star-empty:" + groups("(a*)*", "b", 1))
 }
 
 +++ text stdout

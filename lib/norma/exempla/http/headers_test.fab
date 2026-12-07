@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber test
+import from "norma:console"
+
 # http/headers.proba — import-resolution fixture for norma:http/headers
 #
 # The MIR runner treats imported norma members as provider routes (same
@@ -16,6 +18,6 @@ describe "headers_import" {
         let headers.Headers h ← headers.Headers { }
         assert line.name ≡ "Content-Type"
         assert line.value ≡ "text/plain"
-        print "headers constructed"
+        console.out ⇇ "§\n"("headers constructed")
     }
 }

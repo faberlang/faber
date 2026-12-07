@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Exemplum server: stream N SSE frames over one connection with O(1)
 # in-language memory (each write is the current event only). Mode `stall`
 # writes large frames so a stalled reader blocks the write loop.
@@ -54,42 +56,42 @@ main {
     let int port ↤ arg_at(1, "18766")
     let int n ↤ arg_at(2, "8")
     let server.Listener listener ← server.bind(port)
-    print "listening"
-    print port
+    console.out ⇇ "§\n"("listening")
+    console.out ⇇ "§\n"(port)
     let server.Incoming incoming ← server.accept_incoming(listener.handle)
-    print "accepted"
-    print incoming.id
+    console.out ⇇ "§\n"("accepted")
+    console.out ⇇ "§\n"(incoming.id)
     let httpreq.Request req ← incoming.req
-    print req.path
+    console.out ⇇ "§\n"(req.path)
     let headers.Headers head ← req.headers
     let bool persist ← server.keep_alive(head)
     let server.Stream stream ← server.open_sse(incoming)
 
     if mode ≡ "stall" {
         let list<b8> frame ← stall_frame()
-        print "frame-bytes"
-        print frame.length()
+        console.out ⇇ "§\n"("frame-bytes")
+        console.out ⇇ "§\n"(frame.length())
 
         for exclusive n let i {
-            print "write-start"
-            print i
+            console.out ⇇ "§\n"("write-start")
+            console.out ⇇ "§\n"(i)
             server.write_chunk(stream, frame)
-            print "write-done"
-            print i
+            console.out ⇇ "§\n"("write-done")
+            console.out ⇇ "§\n"(i)
         }
     }
     else {
         for exclusive n let i {
-            print "write-start"
-            print i
+            console.out ⇇ "§\n"("write-start")
+            console.out ⇇ "§\n"(i)
             let sse.Event ev ← sse.Event { name = "", data = i ↦ string, id = "", retry = "" }
             server.send_event(stream, ev)
-            print "write-done"
-            print i
+            console.out ⇇ "§\n"("write-done")
+            console.out ⇇ "§\n"(i)
         }
     }
 
     server.finish_stream(stream, persist)
     server.stop(listener.handle)
-    print "done"
+    console.out ⇇ "§\n"("done")
 }

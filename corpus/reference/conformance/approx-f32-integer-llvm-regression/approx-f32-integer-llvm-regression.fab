@@ -11,10 +11,12 @@ related = ["≈", "f32", "llvm"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     mut f32 f ← 1.0
     mut int i ← 1
-    print i ≈ f
+    console.out ⇇ "§\n"(i ≈ f)
 }
 
 +++ text stdout

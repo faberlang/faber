@@ -3,6 +3,8 @@
 category = "package"
 
 +++ faber
+import from "norma:console"
+
 # `module` default import name (DECISIONS D7.7).
 #
 # `import from "./planum"` spells no binding, and planum.fab declares
@@ -12,7 +14,7 @@ category = "package"
 import from "./planum" let geometry
 
 main {
-    print geometry.area(3, 4)
+    console.out ⇇ "§\n"(geometry.area(3, 4))
 }
 
 +++ text stdout

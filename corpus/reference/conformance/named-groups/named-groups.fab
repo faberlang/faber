@@ -2,7 +2,7 @@
 embed = true
 term = "named-groups"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "Named groups: `(?P<n>..)` and `(?<n>..)`, Unicode names, group numbering, and the none result for an unknown or non-participating name."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # named-groups — regex conformance cell
 # =============================================================================
@@ -77,13 +79,13 @@ fn groups(string pat, string text, int n) → string {
 }
 
 main {
-    print "name-P: " + named("(?P<n>a)", "xa", "n")
-    print "name-angle: " + named("(?<n>a)", "xa", "n")
-    print "name-unknown: " + named("(?P<n>a)", "a", "zzz")
-    print "name-nonparticipating: " + named("(?P<n>a)|(?P<m>b)", "b", "n")
-    print "name-participating: " + named("(?P<n>a)|(?P<m>b)", "b", "m")
-    print "name-unicode: " + named("(?P<é>a)", "a", "é")
-    print "name-numbering:" + groups("(a)(?P<n>b)(c)", "abc", 3)
+    console.out ⇇ "§\n"("name-P: " + named("(?P<n>a)", "xa", "n"))
+    console.out ⇇ "§\n"("name-angle: " + named("(?<n>a)", "xa", "n"))
+    console.out ⇇ "§\n"("name-unknown: " + named("(?P<n>a)", "a", "zzz"))
+    console.out ⇇ "§\n"("name-nonparticipating: " + named("(?P<n>a)|(?P<m>b)", "b", "n"))
+    console.out ⇇ "§\n"("name-participating: " + named("(?P<n>a)|(?P<m>b)", "b", "m"))
+    console.out ⇇ "§\n"("name-unicode: " + named("(?P<é>a)", "a", "é"))
+    console.out ⇇ "§\n"("name-numbering:" + groups("(a)(?P<n>b)(c)", "abc", 3))
 }
 
 +++ text stdout

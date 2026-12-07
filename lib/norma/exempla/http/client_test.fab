@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber test
+import from "norma:console"
+
 # http/client.proba — import-resolution fixture for norma:http/client
 #
 # The MIR runner treats imported norma members as provider routes (same
@@ -24,7 +26,7 @@ describe "client_import" {
         assert url.host ≡ "127.0.0.1"
         assert url.port ≡ 9
         assert url.path ≡ "/test"
-        print "client constructed"
+        console.out ⇇ "§\n"("client constructed")
     }
 
     test "Receive and Chunk construct" {
@@ -35,6 +37,6 @@ describe "client_import" {
         let client.Chunk chunk ← client.Chunk { text = "data: one\n\n", done = false }
         assert stream.status ≡ 200
         assert chunk.done ≡ false
-        print "receive constructed"
+        console.out ⇇ "§\n"("receive constructed")
     }
 }

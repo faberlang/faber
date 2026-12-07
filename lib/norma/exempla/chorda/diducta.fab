@@ -9,6 +9,8 @@ related = ["chorda", "toml", "textus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # chorda/diducta — front-block document split
 #
 # Structural split only: returns [metadataWire, corpusWire] for downstream parsers.
@@ -34,10 +36,10 @@ main {
         assert metadatum.contains("id = sample")
         assert corpus.contains("Body line one.")
 
-        print metadatum, corpus
+        console.out ⇇ "§ §\n"(metadatum, corpus)
     }
     catch err {
-        warn err
+        console.err ⇇ "§\n"(err)
     }
 
     # Missing opening delimiter: document does not start with delimiter
@@ -94,6 +96,6 @@ main {
         assert corpus.length() ≡ 0
     }
     catch err {
-        warn err
+        console.err ⇇ "§\n"(err)
     }
 }

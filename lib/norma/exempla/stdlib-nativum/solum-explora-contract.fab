@@ -9,6 +9,8 @@ related = ["solum", "stdlib-nativum", "DEFER-067"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 
 # stdlib-nativum/solum-explora-contract — explora import smoke
 #
@@ -18,5 +20,5 @@ locale = "en"
 import from "norma:solum" let only
 
 main {
-    print "explora-contract"
+    console.out ⇇ "§\n"("explora-contract")
 }

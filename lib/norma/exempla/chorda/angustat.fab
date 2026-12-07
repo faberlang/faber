@@ -9,6 +9,8 @@ related = ["stdlib-nativum", "textus", "ascii"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 
 
 # chorda/angustata — trust-boundary narrowing and whitespace cleanup
@@ -28,5 +30,5 @@ main {
     let string neat ← chorda.collapse_spaces("  foo   bar  ")
     assert neat ≡ "foo bar"
 
-    print neat
+    console.out ⇇ "§\n"(neat)
 }

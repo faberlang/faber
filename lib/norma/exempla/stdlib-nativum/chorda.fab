@@ -9,6 +9,8 @@ related = ["chorda", "stdlib-nativum", "textus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 
 
 # stdlib-nativum/chorda — chorda v1 subset (cord + UTF-8 mechanical trio)
@@ -24,15 +26,15 @@ locale = "en"
 import from "norma:chorda" let chorda
 
 main {
-    print chorda.reverse("roma")
-    print chorda.join(["alpha", "beta", "gamma"], "_")
-    print chorda.count("banana", "an")
-    print chorda.is_palindrome("anna")
+    console.out ⇇ "§\n"(chorda.reverse("roma"))
+    console.out ⇇ "§\n"(chorda.join(["alpha", "beta", "gamma"], "_"))
+    console.out ⇇ "§\n"(chorda.count("banana", "an"))
+    console.out ⇇ "§\n"(chorda.is_palindrome("anna"))
     let list<b8> raw ← chorda.encode("Salve")
-    print chorda.decode(raw)
+    console.out ⇇ "§\n"(chorda.decode(raw))
     let list<b8> probe ← chorda.encode("Salve")
-    print chorda.try_decode(probe)
-    print chorda.keep_between("hello7!", "a", "z")
-    print chorda.collapse_spaces("  foo   bar  ")
-    print chorda.split_n("a=b=c", "=", 2).first()
+    console.out ⇇ "§\n"(chorda.try_decode(probe))
+    console.out ⇇ "§\n"(chorda.keep_between("hello7!", "a", "z"))
+    console.out ⇇ "§\n"(chorda.collapse_spaces("  foo   bar  "))
+    console.out ⇇ "§\n"(chorda.split_n("a=b=c", "=", 2).first())
 }

@@ -2,7 +2,7 @@
 embed = true
 term = "reject-flag"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "Flag letters other than `i m s x` are not in the dialect: `(?g)`, `(?y)`, `(?U)`, `(?u)` and `(?-u)` fail with the leading id `unsupported_flag`."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # reject-flag — regex conformance cell
 # =============================================================================
@@ -50,14 +52,14 @@ fn verdict(string pat) → string {
 }
 
 main {
-    print "flag-g: " + verdict("(?g)a")
-    print "flag-unknown-letter: " + verdict("(?y)a")
-    print "flag-U: " + verdict("(?U)a+")
-    print "flag-u: " + verdict("(?u)a")
-    print "flag-neg-u: " + verdict("(?-u)a")
-    print "ok-i: " + verdict("(?i)a")
-    print "ok-ims: " + verdict("(?ims)a")
-    print "ok-x-scoped: " + verdict("(?x:a b)")
+    console.out ⇇ "§\n"("flag-g: " + verdict("(?g)a"))
+    console.out ⇇ "§\n"("flag-unknown-letter: " + verdict("(?y)a"))
+    console.out ⇇ "§\n"("flag-U: " + verdict("(?U)a+"))
+    console.out ⇇ "§\n"("flag-u: " + verdict("(?u)a"))
+    console.out ⇇ "§\n"("flag-neg-u: " + verdict("(?-u)a"))
+    console.out ⇇ "§\n"("ok-i: " + verdict("(?i)a"))
+    console.out ⇇ "§\n"("ok-ims: " + verdict("(?ims)a"))
+    console.out ⇇ "§\n"("ok-x-scoped: " + verdict("(?x:a b)"))
 }
 
 +++ text stdout

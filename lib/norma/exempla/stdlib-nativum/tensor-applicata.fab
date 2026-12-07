@@ -9,6 +9,8 @@ related = ["tensor", "stdlib-nativum", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # stdlib-nativum/tensor-applicata — loop-based map and intrinsic-backed sum
 #
 # EXPECTED OUTPUT:
@@ -21,5 +23,5 @@ main {
     let tensor<int, [2, 2]> grid ← tensor.construct<int>(flat)
     let tensor<int, [2, 2]> scaled ← tensor.apply(grid, fn (int x) ∴ x + 1)
     let int total ← tensor.sum(scaled)
-    print total
+    console.out ⇇ "§\n"(total)
 }

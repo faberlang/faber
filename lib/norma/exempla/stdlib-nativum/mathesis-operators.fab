@@ -9,6 +9,8 @@ related = ["mathesis", "stdlib-nativum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 
 
 # stdlib-nativum/mathesis-operators — glyph + receiver parity
@@ -26,14 +28,14 @@ main {
     let float per_method ← x.added(2.0)
     let float pipeline ← x.added(1.0).multiplied(3.0)
 
-    print per_glyph
-    print per_method
-    print pipeline
+    console.out ⇇ "§\n"(per_glyph)
+    console.out ⇇ "§\n"(per_method)
+    console.out ⇇ "§\n"(pipeline)
     assert pipeline ≼ 5.0
 
     let int bits ← 1
     let int per_shift_glyph ← bits ⇐ 4
     let int per_shift_method ← bits.shifted_left(4)
     assert per_shift_glyph ≡ per_shift_method
-    print per_shift_glyph
+    console.out ⇇ "§\n"(per_shift_glyph)
 }

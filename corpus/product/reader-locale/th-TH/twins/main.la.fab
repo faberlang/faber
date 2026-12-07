@@ -2,6 +2,8 @@
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 functio ต้อนรับ(textus who) → textus {
     sit textus line ← "ขอต้อนรับ, §!"(who)
     redde line
@@ -47,8 +49,8 @@ incipit {
     sit textus message ← ต้อนรับ("ทุกคน")
     sit numerus mark ← 77
     sit lista<numerus> marks ← [-1, 95, 30, 55, 61]
-    nota message
-    nota สอบผ่าน(mark)
-    nota นับคะแนน(marks)
-    nota ลดลง(4)
+    console.out ⇇ "§\n"(message)
+    console.out ⇇ "§\n"(สอบผ่าน(mark))
+    console.out ⇇ "§\n"(นับคะแนน(marks))
+    console.out ⇇ "§\n"(ลดลง(4))
 }

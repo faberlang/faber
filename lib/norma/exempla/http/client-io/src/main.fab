@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Live client I/O against a local fixture server (H5 run proof).
 # The fixture is started by the invoking shell; argv[0] is the origin.
 # `faber check` compiles the verb calls. A rust package build currently
@@ -37,44 +39,44 @@ main {
     }
 
     let response.Response got ← client.get(base + "/get")
-    print "get-status"
-    print got.status
-    print "get-body"
-    print got.body
+    console.out ⇇ "§\n"("get-status")
+    console.out ⇇ "§\n"(got.status)
+    console.out ⇇ "§\n"("get-body")
+    console.out ⇇ "§\n"(got.body)
     let response.Response posted ← client.post(base + "/post", "hello")
-    print "post-status"
-    print posted.status
-    print "post-body"
-    print posted.body
+    console.out ⇇ "§\n"("post-status")
+    console.out ⇇ "§\n"(posted.status)
+    console.out ⇇ "§\n"("post-body")
+    console.out ⇇ "§\n"(posted.body)
     mut headers.Headers marked ← headers.empty()
 
     if marked.append("x-test", "yes") {
     }
 
     let response.Response patched ← client.patch_with(base + "/patch", marked, "delta")
-    print "patch-status"
-    print patched.status
-    print "patch-body"
-    print patched.body
+    console.out ⇇ "§\n"("patch-status")
+    console.out ⇇ "§\n"(patched.status)
+    console.out ⇇ "§\n"("patch-body")
+    console.out ⇇ "§\n"(patched.body)
     let string ∪ none echo ← patched.header("x-echo-test")
 
     if echo is none {
-        print "patch-echo-missing"
+        console.out ⇇ "§\n"("patch-echo-missing")
     }
     else {
-        print "patch-echo"
-        print echo ↦ string
+        console.out ⇇ "§\n"("patch-echo")
+        console.out ⇇ "§\n"(echo ↦ string)
     }
 
     let client.Client pooled ← client.session()
     let response.Response first ← client.get_on(pooled, base + "/one")
     let response.Response second ← client.get_on(pooled, base + "/two")
-    print "agent-status"
-    print first.status
-    print second.status
+    console.out ⇇ "§\n"("agent-status")
+    console.out ⇇ "§\n"(first.status)
+    console.out ⇇ "§\n"(second.status)
     let client.Receive stream ← client.open("GET", base + "/sse", headers.empty(), "")
-    print "open-status"
-    print stream.status
+    console.out ⇇ "§\n"("open-status")
+    console.out ⇇ "§\n"(stream.status)
     mut string acc ← ""
     mut int pulls ← 0
     mut bool finished ← false
@@ -84,23 +86,23 @@ main {
         acc ← acc + chunk.text
         finished ← chunk.done
         pulls ← pulls + 1
-        print "chunk-done"
+        console.out ⇇ "§\n"("chunk-done")
 
         if chunk.done {
-            print "true"
+            console.out ⇇ "§\n"("true")
         }
         else {
-            print "false"
+            console.out ⇇ "§\n"("false")
         }
 
-        print "chunk-text"
-        print chunk.text
+        console.out ⇇ "§\n"("chunk-text")
+        console.out ⇇ "§\n"(chunk.text)
     }
 
-    print "stream-pulls"
-    print pulls
-    print "stream-acc"
-    print acc
+    console.out ⇇ "§\n"("stream-pulls")
+    console.out ⇇ "§\n"(pulls)
+    console.out ⇇ "§\n"("stream-acc")
+    console.out ⇇ "§\n"(acc)
 
     if pulls ≺ 2 {
         panic "client-io: streaming receive did not yield incrementally"

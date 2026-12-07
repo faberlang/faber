@@ -2,12 +2,14 @@
 locale = "en"
 
 +++ faber test
+import from "norma:console"
+
 # http/facade.proba — `import from "norma:http"` resolves (H1 fixture).
 
 import from "norma:http" let http
 
 describe "facade_import" {
     test "norma:http resolves" {
-        print "norma:http resolved"
+        console.out ⇇ "§\n"("norma:http resolved")
     }
 }

@@ -9,6 +9,8 @@ related = ["csv", "chorda", "stdlib-nativum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # stdlib-nativum/csv-chorda — user imports only norma:csv; chorda is transitive
 #
 # EXPECTED OUTPUT (Faber-literal row sep — displayed \n is two chars, not U+000A):
@@ -19,7 +21,7 @@ import from "norma:csv"
 
 main {
     let list<list<string>> grid ← csv.parse("name,count\nalpha,1\nbeta,2")
-    print grid.length()
+    console.out ⇇ "§\n"(grid.length())
     let string wire ← csv.stringify(grid)
-    print wire
+    console.out ⇇ "§\n"(wire)
 }

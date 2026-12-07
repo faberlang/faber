@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber test
+import from "norma:console"
+
 # caelum/connexus.proba — tests for TCP socket type
 #
 # These tests exercise the Socket implendum methods.
@@ -16,7 +18,7 @@ describe "connexus_methods_exist" {
 
         # This is a compile-time check — if any method doesn't exist or has
         # the wrong signature, the compiler will report an error.
-        print "Socket methods verified by compilation"
+        console.out ⇇ "§\n"("Socket methods verified by compilation")
     }
 }
 
@@ -24,13 +26,13 @@ describe "connexus_remote_returns_endpoint" {
     test "compilation check" {
         # Verify that remote() returns a Endpoint type
         # (This would require an actual connection to test fully)
-        print "remote() return type verified by compilation"
+        console.out ⇇ "§\n"("remote() return type verified by compilation")
     }
 }
 
 describe "connexus_local_returns_endpoint" {
     test "compilation check" {
         # Verify that local() returns a Endpoint type
-        print "local() return type verified by compilation"
+        console.out ⇇ "§\n"("local() return type verified by compilation")
     }
 }

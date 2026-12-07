@@ -9,6 +9,8 @@ related = ["instans", "stdlib-nativum", "tempus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # stdlib-nativum/tempus-civil — norma:tempus wire + civil surface
 #
 # EXPECTED OUTPUT:
@@ -144,5 +146,5 @@ main {
         assert err.length() ≻ 0
     }
 
-    print tempus.render(t)
+    console.out ⇇ "§\n"(tempus.render(t))
 }

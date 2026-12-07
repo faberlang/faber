@@ -9,6 +9,8 @@ related = ["chorda", "stdlib-nativum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 
 
 # stdlib-nativum/retorta — first native stdlib body via norma:chorda
@@ -20,5 +22,5 @@ import from "norma:chorda" let chorda
 
 main {
     let string reversed ← chorda.reverse("roma")
-    print reversed
+    console.out ⇇ "§\n"(reversed)
 }

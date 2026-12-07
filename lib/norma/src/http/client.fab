@@ -750,6 +750,8 @@ fn is_digits(string s) → bool {
 }
 
 +++ faber test
+import from "norma:console"
+
 # Colocated construct fixture for norma:http/client.
 #
 # The MIR runner treats imported module functions as provider routes
@@ -775,7 +777,7 @@ describe "client_construct" {
         assert url.port ≡ 9
         assert url.path ≡ "/test"
         assert url.query ≡ "q=1"
-        print "client constructed"
+        console.out ⇇ "§\n"("client constructed")
     }
 
     test "Receive and Chunk construct" {
@@ -791,12 +793,12 @@ describe "client_construct" {
         assert stream.status ≡ 200
         assert chunk.text ≡ "data: one\n\n"
         assert chunk.done ≡ false
-        print "receive constructed"
+        console.out ⇇ "§\n"("receive constructed")
     }
 
     test "Request construct" {
         let Request pending ← Request { id ← 7 }
         assert pending.id ≡ 7
-        print "request constructed"
+        console.out ⇇ "§\n"("request constructed")
     }
 }

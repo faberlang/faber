@@ -2,7 +2,7 @@
 embed = true
 term = "unicode-classes"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_param", "clausura_joint", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_param", "clausura_joint", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "Unicode `\\w \\d \\s` and the class syntax over non-ASCII text: the shorthand classes are Unicode, `[[:alpha:]]` is ASCII only, `\\p{..}` is Unicode."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # unicode-classes — regex conformance cell
 # =============================================================================
@@ -88,47 +90,47 @@ fn pieces(string pat, string text) → string {
 }
 
 main {
-    print "w-latin: " + hits("^\\w+$", "héllo")
-    print "w-astral-letter: " + hits("^\\w$", "𝐀")
-    print "w-combining: " + hits("^\\w+$", "e§"(u(769)))
-    print "w-combining-alone: " + hits("^\\w$", u(769))
-    print "w-zwj: " + hits("^\\w$", u(8205))
-    print "w-undertie: " + hits("^\\w$", "‿")
-    print "w-superscript2: " + hits("^\\w$", "²")
-    print "w-roman-numeral: " + hits("^\\w$", "Ⅷ")
-    print "w-underscore: " + hits("^\\w$", "_")
-    print "w-arabic-digit: " + hits("^\\w$", "٣")
-    print "W-neg-latin: " + hits("^\\W$", "é")
-    print "W-neg-nbsp: " + hits("^\\W$", u(160))
-    print "w-find-plus:" + spans("\\w+", "héllo wörld")
-    print "d-arabic-indic: " + hits("^\\d+$", "٣")
-    print "d-astral: " + hits("^\\d$", "𝟘")
-    print "d-superscript2: " + hits("^\\d$", "²")
-    print "d-roman-numeral: " + hits("^\\d$", "Ⅷ")
-    print "d-fullwidth: " + hits("^\\d$", "３")
-    print "D-neg-arabic-indic: " + hits("^\\D$", "٣")
-    print "d-find-plus:" + spans("\\d+", "a٣٤b12")
-    print "s-nbsp: " + hits("^\\s$", u(160))
-    print "s-emspace: " + hits("^\\s$", u(8195))
-    print "s-nel: " + hits("^\\s$", u(133))
-    print "s-lsep: " + hits("^\\s$", u(8232))
-    print "s-ideographic: " + hits("^\\s$", u(12288))
-    print "s-zwsp: " + hits("^\\s$", u(8203))
-    print "s-bom: " + hits("^\\s$", u(65279))
-    print "s-mongolian-vs: " + hits("^\\s$", u(6158))
-    print "s-fs: " + hits("^\\s$", u(28))
-    print "s-vt: " + hits("^\\s$", u(11))
-    print "S-neg-nbsp: " + hits("^\\S$", u(160))
-    print "s-split-plus: " + pieces("\\s+", "a§b§c d"(u(160), u(8195)))
-    print "cls-posix-alpha: " + hits("^[[:alpha:]]+$", "héllo")
-    print "cls-posix-alpha-ascii: " + hits("^[[:alpha:]]+$", "hello")
-    print "cls-p-L: " + hits("^\\p{L}+$", "héllo")
-    print "cls-pL-short: " + hits("^\\pL+$", "héllo")
-    print "cls-greek-script: " + hits("^\\p{Greek}+$", "αβγ")
-    print "cls-Lu: " + hits("^\\p{Lu}$", "É")
-    print "cls-bracket-w-dash: " + hits("^[\\w-]+$", "hé-llo")
-    print "cls-neg-w-d: " + hits("^[^\\W\\d]+$", "héllo")
-    print "cls-p-Alphabetic: " + hits("^\\p{Alphabetic}$", "Ⅷ")
+    console.out ⇇ "§\n"("w-latin: " + hits("^\\w+$", "héllo"))
+    console.out ⇇ "§\n"("w-astral-letter: " + hits("^\\w$", "𝐀"))
+    console.out ⇇ "§\n"("w-combining: " + hits("^\\w+$", "e§"(u(769))))
+    console.out ⇇ "§\n"("w-combining-alone: " + hits("^\\w$", u(769)))
+    console.out ⇇ "§\n"("w-zwj: " + hits("^\\w$", u(8205)))
+    console.out ⇇ "§\n"("w-undertie: " + hits("^\\w$", "‿"))
+    console.out ⇇ "§\n"("w-superscript2: " + hits("^\\w$", "²"))
+    console.out ⇇ "§\n"("w-roman-numeral: " + hits("^\\w$", "Ⅷ"))
+    console.out ⇇ "§\n"("w-underscore: " + hits("^\\w$", "_"))
+    console.out ⇇ "§\n"("w-arabic-digit: " + hits("^\\w$", "٣"))
+    console.out ⇇ "§\n"("W-neg-latin: " + hits("^\\W$", "é"))
+    console.out ⇇ "§\n"("W-neg-nbsp: " + hits("^\\W$", u(160)))
+    console.out ⇇ "§\n"("w-find-plus:" + spans("\\w+", "héllo wörld"))
+    console.out ⇇ "§\n"("d-arabic-indic: " + hits("^\\d+$", "٣"))
+    console.out ⇇ "§\n"("d-astral: " + hits("^\\d$", "𝟘"))
+    console.out ⇇ "§\n"("d-superscript2: " + hits("^\\d$", "²"))
+    console.out ⇇ "§\n"("d-roman-numeral: " + hits("^\\d$", "Ⅷ"))
+    console.out ⇇ "§\n"("d-fullwidth: " + hits("^\\d$", "３"))
+    console.out ⇇ "§\n"("D-neg-arabic-indic: " + hits("^\\D$", "٣"))
+    console.out ⇇ "§\n"("d-find-plus:" + spans("\\d+", "a٣٤b12"))
+    console.out ⇇ "§\n"("s-nbsp: " + hits("^\\s$", u(160)))
+    console.out ⇇ "§\n"("s-emspace: " + hits("^\\s$", u(8195)))
+    console.out ⇇ "§\n"("s-nel: " + hits("^\\s$", u(133)))
+    console.out ⇇ "§\n"("s-lsep: " + hits("^\\s$", u(8232)))
+    console.out ⇇ "§\n"("s-ideographic: " + hits("^\\s$", u(12288)))
+    console.out ⇇ "§\n"("s-zwsp: " + hits("^\\s$", u(8203)))
+    console.out ⇇ "§\n"("s-bom: " + hits("^\\s$", u(65279)))
+    console.out ⇇ "§\n"("s-mongolian-vs: " + hits("^\\s$", u(6158)))
+    console.out ⇇ "§\n"("s-fs: " + hits("^\\s$", u(28)))
+    console.out ⇇ "§\n"("s-vt: " + hits("^\\s$", u(11)))
+    console.out ⇇ "§\n"("S-neg-nbsp: " + hits("^\\S$", u(160)))
+    console.out ⇇ "§\n"("s-split-plus: " + pieces("\\s+", "a§b§c d"(u(160), u(8195))))
+    console.out ⇇ "§\n"("cls-posix-alpha: " + hits("^[[:alpha:]]+$", "héllo"))
+    console.out ⇇ "§\n"("cls-posix-alpha-ascii: " + hits("^[[:alpha:]]+$", "hello"))
+    console.out ⇇ "§\n"("cls-p-L: " + hits("^\\p{L}+$", "héllo"))
+    console.out ⇇ "§\n"("cls-pL-short: " + hits("^\\pL+$", "héllo"))
+    console.out ⇇ "§\n"("cls-greek-script: " + hits("^\\p{Greek}+$", "αβγ"))
+    console.out ⇇ "§\n"("cls-Lu: " + hits("^\\p{Lu}$", "É"))
+    console.out ⇇ "§\n"("cls-bracket-w-dash: " + hits("^[\\w-]+$", "hé-llo"))
+    console.out ⇇ "§\n"("cls-neg-w-d: " + hits("^[^\\W\\d]+$", "héllo"))
+    console.out ⇇ "§\n"("cls-p-Alphabetic: " + hits("^\\p{Alphabetic}$", "Ⅷ"))
 }
 
 +++ text stdout

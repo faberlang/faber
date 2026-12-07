@@ -9,6 +9,8 @@ related = ["valor", "toml", "stdlib-nativum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # stdlib-nativum/toml-navigatio — native valor tree walk over parsed TOML
 #
 # EXPECTED OUTPUT:
@@ -55,5 +57,5 @@ main {
         assert err.contains("missing key")
     }
 
-    print name, version, id
+    console.out ⇇ "§ § §\n"(name, version, id)
 }

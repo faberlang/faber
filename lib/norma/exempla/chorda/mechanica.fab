@@ -9,6 +9,8 @@ related = ["chorda", "textus", "list<b8>", "stdlib-nativum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 
 # chorda/mechanica — UTF-8 mechanical trio contract tests
 #
@@ -31,5 +33,5 @@ main {
     assert ok ≡ "hello"
     let string ∪ none bad ← chorda.try_decode(|ff fe|)
     assert bad is none
-    print "mechanica-ok"
+    console.out ⇇ "§\n"("mechanica-ok")
 }

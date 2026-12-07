@@ -2,6 +2,8 @@
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 import from "norma:crypto"
 
 # Native Faber SHA-2 proof package.
@@ -72,9 +74,9 @@ main {
         expect(crypto.digest<via sha256>(_repeat(65, 97 ∷ u8)), |63 53 61 c4 8b b9 ea b1 41 98 e7 6e a8 ab 7f 1a 41 68 5d 6a d6 2a a9 14 6d 30 1d 4f 17 eb 0a e0|, "sha256 multi-block 65×a")
         expect(crypto.digest<via sha384>(_repeat(129, 97 ∷ u8)), |39 b6 f5 a7 b0 e7 81 db c4 19 f7 2e 49 b3 0e aa c1 0f 2c 98 c4 40 3b c6 10 da 31 06 7f d1 b4 8f 32 41 38 c8 61 5d 2b 49 6d 08 d7 3d 5e 86 53 26|, "sha384 multi-block 129×a")
         expect(crypto.digest<via sha512>(_repeat(129, 97 ∷ u8)), |4f 68 1e 0b d5 3c da 4b 5a 20 41 cc 8a 06 f2 ea bd e4 4f b1 6c 95 1f bd 5b 87 70 2f 07 ae ab 61 15 65 b1 9c 47 fd e3 05 87 17 7e bb 85 2e 39 71 bb d8 d3 fd 30 da 18 d7 10 37 df bd 98 42 04 29|, "sha512 multi-block 129×a")
-        print "crypta-sha2: all NIST vectors matched"
+        console.out ⇇ "§\n"("crypta-sha2: all NIST vectors matched")
     }
     catch err {
-        warn err
+        console.err ⇇ "§\n"(err)
     }
 }

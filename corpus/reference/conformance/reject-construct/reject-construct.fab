@@ -2,7 +2,7 @@
 embed = true
 term = "reject-construct"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "Every other construct the dialect does not have fails with a stable id: `atomic_group`, `possessive`, `recursion`, `conditional`, or `syntax` for malformed patterns and the reference engine's extras."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # reject-construct — regex conformance cell
 # =============================================================================
@@ -60,51 +62,51 @@ fn verdict(string pat) → string {
 }
 
 main {
-    print "k-atomic: " + verdict("(?>a)")
-    print "k-possessive-plus: " + verdict("a++")
-    print "k-possessive-star: " + verdict("a*+")
-    print "k-recursion-R: " + verdict("(?R)")
-    print "k-recursion-1: " + verdict("(a)(?1)")
-    print "k-conditional: " + verdict("(?(1)a|b)")
-    print "k-unclosed-group: " + verdict("(")
-    print "k-unopened-group: " + verdict("a)")
-    print "k-unclosed-class: " + verdict("[")
-    print "k-repeat-range-order: " + verdict("a{2,1}")
-    print "k-repeat-nothing: " + verdict("*a")
-    print "k-repeat-twice: " + verdict("a**")
-    print "k-trailing-backslash: " + verdict("\\")
-    print "k-unknown-escape-z: " + verdict("\\Z")
-    print "k-unknown-escape-G: " + verdict("\\G")
-    print "k-quote-QE: " + verdict("\\Qa.b\\E")
-    print "k-unknown-escape-h: " + verdict("\\h")
-    print "k-unknown-escape-R: " + verdict("\\R")
-    print "k-unknown-escape-K: " + verdict("\\K")
-    print "k-unknown-prop: " + verdict("\\p{Foo}")
-    print "k-repeat-huge: " + verdict("a{100000}")
-    print "k-class-empty: " + verdict("[]")
-    print "k-class-reversed: " + verdict("[z-a]")
-    print "k-unicode-u4: " + verdict("\\u0041")
-    print "k-unicode-u-brace: " + verdict("\\u{41}")
-    print "k-class-intersect: " + verdict("[a-z&&[^m]]")
-    print "k-class-nested: " + verdict("[a[bc]]")
-    print "k-class-subtract: " + verdict("[a-z--m]")
-    print "k-word-start: " + verdict("\\<")
-    print "k-word-start-brace: " + verdict("\\b{start}")
-    print "k-named-empty: " + verdict("(?P<>a)")
-    print "k-comment-group: " + verdict("(?§c)a"(u(35)))
-    print "name-quote: " + verdict("(?'n'a)")
-    print "name-dup: " + verdict("(?P<n>a)(?P<n>b)")
-    print "name-digit-start: " + verdict("(?P<1a>a)")
-    print "k-posix-neg: " + verdict("[[:^alpha:]]")
-    print "k-hex-brace: " + verdict("\\x{1F600}")
-    print "k-hex-2: " + verdict("\\x41")
-    print "k-quant-lazy: " + verdict("a+?")
-    print "k-quant-counted: " + verdict("a{2,3}")
-    print "k-quant-open: " + verdict("a{2,}")
-    print "k-empty-group: " + verdict("()")
-    print "k-empty-alt-group: " + verdict("(|a)")
-    print "k-hash-literal: " + verdict(u(35))
-    print "k-dollar-alone: " + verdict("$")
+    console.out ⇇ "§\n"("k-atomic: " + verdict("(?>a)"))
+    console.out ⇇ "§\n"("k-possessive-plus: " + verdict("a++"))
+    console.out ⇇ "§\n"("k-possessive-star: " + verdict("a*+"))
+    console.out ⇇ "§\n"("k-recursion-R: " + verdict("(?R)"))
+    console.out ⇇ "§\n"("k-recursion-1: " + verdict("(a)(?1)"))
+    console.out ⇇ "§\n"("k-conditional: " + verdict("(?(1)a|b)"))
+    console.out ⇇ "§\n"("k-unclosed-group: " + verdict("("))
+    console.out ⇇ "§\n"("k-unopened-group: " + verdict("a)"))
+    console.out ⇇ "§\n"("k-unclosed-class: " + verdict("["))
+    console.out ⇇ "§\n"("k-repeat-range-order: " + verdict("a{2,1}"))
+    console.out ⇇ "§\n"("k-repeat-nothing: " + verdict("*a"))
+    console.out ⇇ "§\n"("k-repeat-twice: " + verdict("a**"))
+    console.out ⇇ "§\n"("k-trailing-backslash: " + verdict("\\"))
+    console.out ⇇ "§\n"("k-unknown-escape-z: " + verdict("\\Z"))
+    console.out ⇇ "§\n"("k-unknown-escape-G: " + verdict("\\G"))
+    console.out ⇇ "§\n"("k-quote-QE: " + verdict("\\Qa.b\\E"))
+    console.out ⇇ "§\n"("k-unknown-escape-h: " + verdict("\\h"))
+    console.out ⇇ "§\n"("k-unknown-escape-R: " + verdict("\\R"))
+    console.out ⇇ "§\n"("k-unknown-escape-K: " + verdict("\\K"))
+    console.out ⇇ "§\n"("k-unknown-prop: " + verdict("\\p{Foo}"))
+    console.out ⇇ "§\n"("k-repeat-huge: " + verdict("a{100000}"))
+    console.out ⇇ "§\n"("k-class-empty: " + verdict("[]"))
+    console.out ⇇ "§\n"("k-class-reversed: " + verdict("[z-a]"))
+    console.out ⇇ "§\n"("k-unicode-u4: " + verdict("\\u0041"))
+    console.out ⇇ "§\n"("k-unicode-u-brace: " + verdict("\\u{41}"))
+    console.out ⇇ "§\n"("k-class-intersect: " + verdict("[a-z&&[^m]]"))
+    console.out ⇇ "§\n"("k-class-nested: " + verdict("[a[bc]]"))
+    console.out ⇇ "§\n"("k-class-subtract: " + verdict("[a-z--m]"))
+    console.out ⇇ "§\n"("k-word-start: " + verdict("\\<"))
+    console.out ⇇ "§\n"("k-word-start-brace: " + verdict("\\b{start}"))
+    console.out ⇇ "§\n"("k-named-empty: " + verdict("(?P<>a)"))
+    console.out ⇇ "§\n"("k-comment-group: " + verdict("(?§c)a"(u(35))))
+    console.out ⇇ "§\n"("name-quote: " + verdict("(?'n'a)"))
+    console.out ⇇ "§\n"("name-dup: " + verdict("(?P<n>a)(?P<n>b)"))
+    console.out ⇇ "§\n"("name-digit-start: " + verdict("(?P<1a>a)"))
+    console.out ⇇ "§\n"("k-posix-neg: " + verdict("[[:^alpha:]]"))
+    console.out ⇇ "§\n"("k-hex-brace: " + verdict("\\x{1F600}"))
+    console.out ⇇ "§\n"("k-hex-2: " + verdict("\\x41"))
+    console.out ⇇ "§\n"("k-quant-lazy: " + verdict("a+?"))
+    console.out ⇇ "§\n"("k-quant-counted: " + verdict("a{2,3}"))
+    console.out ⇇ "§\n"("k-quant-open: " + verdict("a{2,}"))
+    console.out ⇇ "§\n"("k-empty-group: " + verdict("()"))
+    console.out ⇇ "§\n"("k-empty-alt-group: " + verdict("(|a)"))
+    console.out ⇇ "§\n"("k-hash-literal: " + verdict(u(35)))
+    console.out ⇇ "§\n"("k-dollar-alone: " + verdict("$"))
 }
 
 +++ text stdout

@@ -9,6 +9,8 @@ related = ["encoding", "stdlib-nativum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # stdlib-nativum/codex — norma:encoding encoding/decoding API contract tests
 #
 # N4a: all public functions are ordinary Faber bodies.
@@ -26,5 +28,5 @@ main {
     assert encoding.decode_url("hello+world") ≡ "hello world"
     assert encoding.encode_url_component("a&b=c") ≡ "a%26b%3Dc"
     assert encoding.decode_url_component("a%26b%3Dc") ≡ "a&b=c"
-    print "codex-ok"
+    console.out ⇇ "§\n"("codex-ok")
 }

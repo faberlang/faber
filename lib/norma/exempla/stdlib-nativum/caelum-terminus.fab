@@ -9,6 +9,8 @@ related = ["caelum", "stdlib-nativum", "imports"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 
 
 # stdlib-nativum/caelum-terminus — type-only file namespace import
@@ -23,5 +25,5 @@ main {
         host = "localhost",
         port = 8080
     }
-    print endpoint.host
+    console.out ⇇ "§\n"(endpoint.host)
 }

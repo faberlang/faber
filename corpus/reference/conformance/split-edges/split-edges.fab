@@ -2,7 +2,7 @@
 embed = true
 term = "split-edges"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "comparison", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_param", "clausura_joint", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "comparison", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_param", "clausura_joint", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "split at the edges: leading and trailing separators keep empty pieces, adjacent separators leave an empty piece, a capture group is not spliced in."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # split-edges — regex conformance cell
 # =============================================================================
@@ -50,17 +52,17 @@ fn pieces(string pat, string text) → string {
 }
 
 main {
-    print "split-basic: " + pieces(",", "a,b,c")
-    print "split-leading-trailing: " + pieces(",", ",a,")
-    print "split-adjacent: " + pieces(",", "a,,b")
-    print "split-empty-pattern: " + pieces("", "abc")
-    print "split-empty-text: " + pieces(",", "")
-    print "split-capture-not-spliced: " + pieces("(,)", "a,b")
-    print "split-a-star: " + pieces("a*", "baaac")
-    print "split-spaces: " + pieces("\\s+", " a b ")
-    print "split-no-match: " + pieces("x", "abc")
-    print "split-astral: " + pieces(",", "😀,a")
-    print "split-whole: " + pieces("abc", "abc")
+    console.out ⇇ "§\n"("split-basic: " + pieces(",", "a,b,c"))
+    console.out ⇇ "§\n"("split-leading-trailing: " + pieces(",", ",a,"))
+    console.out ⇇ "§\n"("split-adjacent: " + pieces(",", "a,,b"))
+    console.out ⇇ "§\n"("split-empty-pattern: " + pieces("", "abc"))
+    console.out ⇇ "§\n"("split-empty-text: " + pieces(",", ""))
+    console.out ⇇ "§\n"("split-capture-not-spliced: " + pieces("(,)", "a,b"))
+    console.out ⇇ "§\n"("split-a-star: " + pieces("a*", "baaac"))
+    console.out ⇇ "§\n"("split-spaces: " + pieces("\\s+", " a b "))
+    console.out ⇇ "§\n"("split-no-match: " + pieces("x", "abc"))
+    console.out ⇇ "§\n"("split-astral: " + pieces(",", "😀,a"))
+    console.out ⇇ "§\n"("split-whole: " + pieces("abc", "abc"))
 }
 
 +++ text stdout

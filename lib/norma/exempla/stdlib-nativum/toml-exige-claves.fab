@@ -9,6 +9,8 @@ related = ["valor", "toml", "stdlib-nativum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # stdlib-nativum/toml-exige-claves — multi-key exige_claves
 #
 # EXPECTED OUTPUT:
@@ -29,7 +31,7 @@ main {
         value.require_strings(doc, ["id", "name"])
         let string name ↤ value.get(doc, "name") ⊥ "missing"
         let string id ↤ value.get(doc, "id") ⊥ "missing"
-        print name, id
+        console.out ⇇ "§ §\n"(name, id)
     }
     catch err {
         assert false

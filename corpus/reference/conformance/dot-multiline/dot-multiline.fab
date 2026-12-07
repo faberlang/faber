@@ -2,7 +2,7 @@
 embed = true
 term = "dot-multiline"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "`.` against a newline, the `(?s)` and `(?m)` flags, and `^` and `$` over text with line breaks."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # dot-multiline — regex conformance cell
 # =============================================================================
@@ -77,24 +79,24 @@ fn spans(string pat, string text) → string {
 }
 
 main {
-    print "dot-newline: " + hits("^.$", "\n")
-    print "dot-newline-s: " + hits("(?s)^.$", "\n")
-    print "dot-cr: " + hits("^.$", "\r")
-    print "dot-lsep: " + hits("^.$", u(8232))
-    print "dot-nel: " + hits("^.$", u(133))
-    print "dot-astral: " + hits("^.$", "😀")
-    print "dot-astral-two: " + hits("^.{2}$", "😀")
-    print "dot-combining-one: " + hits("^.$", "e§"(u(769)))
-    print "dot-combining-two: " + hits("^..$", "e§"(u(769)))
-    print "anch-caret-nonmulti: " + hits("^b", "a\nb")
-    print "anch-caret-multi: " + hits("(?m)^b", "a\nb")
-    print "anch-dollar-multi: " + hits("(?m)a$", "a\nb")
-    print "anch-caret-multi-crlf: " + hits("(?m)^b", "a\r\nb")
-    print "anch-multi-empty-lines: " + hits("(?m)^$", "a\n")
-    print "anch-multi-empty-text: " + hits("(?m)^$", "")
-    print "anch-multi-iter:" + spans("(?m)^", "a\nb\n")
-    print "anch-dollar-iter:" + spans("(?m)$", "a\nb\n")
-    print "flag-scoped-m: " + hits("(?m:^b)", "a\nb")
+    console.out ⇇ "§\n"("dot-newline: " + hits("^.$", "\n"))
+    console.out ⇇ "§\n"("dot-newline-s: " + hits("(?s)^.$", "\n"))
+    console.out ⇇ "§\n"("dot-cr: " + hits("^.$", "\r"))
+    console.out ⇇ "§\n"("dot-lsep: " + hits("^.$", u(8232)))
+    console.out ⇇ "§\n"("dot-nel: " + hits("^.$", u(133)))
+    console.out ⇇ "§\n"("dot-astral: " + hits("^.$", "😀"))
+    console.out ⇇ "§\n"("dot-astral-two: " + hits("^.{2}$", "😀"))
+    console.out ⇇ "§\n"("dot-combining-one: " + hits("^.$", "e§"(u(769))))
+    console.out ⇇ "§\n"("dot-combining-two: " + hits("^..$", "e§"(u(769))))
+    console.out ⇇ "§\n"("anch-caret-nonmulti: " + hits("^b", "a\nb"))
+    console.out ⇇ "§\n"("anch-caret-multi: " + hits("(?m)^b", "a\nb"))
+    console.out ⇇ "§\n"("anch-dollar-multi: " + hits("(?m)a$", "a\nb"))
+    console.out ⇇ "§\n"("anch-caret-multi-crlf: " + hits("(?m)^b", "a\r\nb"))
+    console.out ⇇ "§\n"("anch-multi-empty-lines: " + hits("(?m)^$", "a\n"))
+    console.out ⇇ "§\n"("anch-multi-empty-text: " + hits("(?m)^$", ""))
+    console.out ⇇ "§\n"("anch-multi-iter:" + spans("(?m)^", "a\nb\n"))
+    console.out ⇇ "§\n"("anch-dollar-iter:" + spans("(?m)$", "a\nb\n"))
+    console.out ⇇ "§\n"("flag-scoped-m: " + hits("(?m:^b)", "a\nb"))
 }
 
 +++ text stdout

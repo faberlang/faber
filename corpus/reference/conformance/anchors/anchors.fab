@@ -2,7 +2,7 @@
 embed = true
 term = "anchors"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "`^ $ \\A \\z` over text: by default `^` and `$` are text anchors, `\\A` and `\\z` always are, and `$` does not allow a trailing line feed."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # anchors — regex conformance cell
 # =============================================================================
@@ -50,11 +52,11 @@ fn hits(string pat, string text) → string {
 }
 
 main {
-    print "anch-dollar-trailing-nl: " + hits("a$", "a\n")
-    print "anch-A: " + hits("\\Aa", "a")
-    print "anch-A-multi: " + hits("(?m)\\Ab", "a\nb")
-    print "anch-z: " + hits("a\\z", "a")
-    print "anch-z-trailing-nl: " + hits("a\\z", "a\n")
+    console.out ⇇ "§\n"("anch-dollar-trailing-nl: " + hits("a$", "a\n"))
+    console.out ⇇ "§\n"("anch-A: " + hits("\\Aa", "a"))
+    console.out ⇇ "§\n"("anch-A-multi: " + hits("(?m)\\Ab", "a\nb"))
+    console.out ⇇ "§\n"("anch-z: " + hits("a\\z", "a"))
+    console.out ⇇ "§\n"("anch-z-trailing-nl: " + hits("a\\z", "a\n"))
 }
 
 +++ text stdout

@@ -3,6 +3,8 @@
 category = "package"
 
 +++ faber
+import from "norma:console"
+
 # A contract-typed argument across modules: `shapes.Circle` names
 # `shapes.Figurable` in its `implements` clause, so it is assignable to a
 # parameter typed by that contract, and `f.draw()` dispatches to `Circle`.
@@ -15,7 +17,7 @@ fn render(shapes.Figurable f) → string {
 
 main {
     let shapes.Circle c ← shapes.Circle { radius = 25 }
-    print render(c)
+    console.out ⇇ "§\n"(render(c))
 }
 
 +++ text stdout

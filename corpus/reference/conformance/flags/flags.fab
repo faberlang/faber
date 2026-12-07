@@ -2,7 +2,7 @@
 embed = true
 term = "flags"
 kind = "conformance"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "nota_stmt", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "conversio_expr", "fac_stmt", "cape_clause", "si_stmt", "call_expr", "call_suffix", "member_suffix", "non_null_suffix", "argument_list", "argument", "expression", "ternary", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "additive_expr", "equality", "equality_tail", "assignment", "place", "itera_stmt", "comparison", "vel_expr", "vel_rhs", "sit_decl", "expr_stmt"]
 category = "regex"
 canonical = false
 summary = "The inline flags `i m s x`: acceptance, the `x` extended mode, scoped flags, and a bare flag that applies to the rest of its group."
@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all", "split", "replace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # flags — regex conformance cell
 # =============================================================================
@@ -71,20 +73,20 @@ fn hits(string pat, string text) → string {
 }
 
 main {
-    print "flag-i: " + verdict("(?i)a")
-    print "flag-m: " + verdict("(?m)a")
-    print "flag-s: " + verdict("(?s)a")
-    print "flag-x: " + verdict("(?x)a b")
-    print "flag-neg-i: " + verdict("(?-i)a")
-    print "flag-combo: " + verdict("(?ims)a")
-    print "flag-combo-neg: " + verdict("(?i-s)a")
-    print "flag-x-match: " + hits("(?x)a b § comment\n c"(u(35)), "abc")
-    print "flag-x-space-lit: " + hits("(?x)a\\ b", "a b")
-    print "flag-x-class-space: " + hits("(?x)[a ]b", " b")
-    print "flag-scoped-m: " + hits("(?m:^b)", "a\nb")
-    print "flag-mid-pattern: " + hits("a(?i)b", "aB")
-    print "flag-mid-group: " + hits("(a(?i)b)c", "aBc")
-    print "flag-mid-group-leak: " + hits("(a(?i)b)c", "aBC")
+    console.out ⇇ "§\n"("flag-i: " + verdict("(?i)a"))
+    console.out ⇇ "§\n"("flag-m: " + verdict("(?m)a"))
+    console.out ⇇ "§\n"("flag-s: " + verdict("(?s)a"))
+    console.out ⇇ "§\n"("flag-x: " + verdict("(?x)a b"))
+    console.out ⇇ "§\n"("flag-neg-i: " + verdict("(?-i)a"))
+    console.out ⇇ "§\n"("flag-combo: " + verdict("(?ims)a"))
+    console.out ⇇ "§\n"("flag-combo-neg: " + verdict("(?i-s)a"))
+    console.out ⇇ "§\n"("flag-x-match: " + hits("(?x)a b § comment\n c"(u(35)), "abc"))
+    console.out ⇇ "§\n"("flag-x-space-lit: " + hits("(?x)a\\ b", "a b"))
+    console.out ⇇ "§\n"("flag-x-class-space: " + hits("(?x)[a ]b", " b"))
+    console.out ⇇ "§\n"("flag-scoped-m: " + hits("(?m:^b)", "a\nb"))
+    console.out ⇇ "§\n"("flag-mid-pattern: " + hits("a(?i)b", "aB"))
+    console.out ⇇ "§\n"("flag-mid-group: " + hits("(a(?i)b)c", "aBc"))
+    console.out ⇇ "§\n"("flag-mid-group-leak: " + hits("(a(?i)b)c", "aBC"))
 }
 
 +++ text stdout

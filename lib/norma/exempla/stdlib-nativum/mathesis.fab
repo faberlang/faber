@@ -9,6 +9,8 @@ related = ["mathesis", "stdlib-nativum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # stdlib-nativum/mathesis — built-in scalar math
 #
 # EXPECTED OUTPUT:
@@ -52,24 +54,24 @@ main {
     let float neg_pow_recv ← neg_b.power(2.0)
     let float neg_cube ← neg_b.power(3.0)
     let float neg_root ← neg_b.power(0.5)
-    print pi
-    print s
-    print c
-    print r
-    print clamped
-    print t
-    print exp1
-    print ln_e
-    print ln10
-    print neg_sqrt
-    print neg_log
-    print pole_tan
-    print zero_log
-    print pow_cat
-    print pow_recv
-    print neg_pow_recv
-    print neg_cube
-    print neg_root
+    console.out ⇇ "§\n"(pi)
+    console.out ⇇ "§\n"(s)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(r)
+    console.out ⇇ "§\n"(clamped)
+    console.out ⇇ "§\n"(t)
+    console.out ⇇ "§\n"(exp1)
+    console.out ⇇ "§\n"(ln_e)
+    console.out ⇇ "§\n"(ln10)
+    console.out ⇇ "§\n"(neg_sqrt)
+    console.out ⇇ "§\n"(neg_log)
+    console.out ⇇ "§\n"(pole_tan)
+    console.out ⇇ "§\n"(zero_log)
+    console.out ⇇ "§\n"(pow_cat)
+    console.out ⇇ "§\n"(pow_recv)
+    console.out ⇇ "§\n"(neg_pow_recv)
+    console.out ⇇ "§\n"(neg_cube)
+    console.out ⇇ "§\n"(neg_root)
     assert s ≅ 0.0
     assert c ≅ 1.0
     assert r ≅ 2.0
