@@ -89,7 +89,7 @@ fn github_member_snapshot_uses_declared_workspace_and_commit() {
     assert!(selected.join("src/hello.fab").is_file());
     assert!(
         local_install::list(home.path()).unwrap()[0]
-            .3
+            .source
             .to_str()
             .unwrap()
             .contains("owner/repo/demo@v1")
@@ -182,7 +182,7 @@ fn github_managed_install_and_failed_update_preserve_provenance() {
     let active = home.path().join("libraries/demo/src/a.fab");
     assert!(
         local_install::list(home.path()).unwrap()[0]
-            .3
+            .source
             .to_str()
             .unwrap()
             .contains(&"a".repeat(40))
@@ -200,7 +200,7 @@ fn github_managed_install_and_failed_update_preserve_provenance() {
     assert_eq!(std::fs::read(&active).unwrap(), old);
     assert!(
         local_install::list(home.path()).unwrap()[0]
-            .3
+            .source
             .to_str()
             .unwrap()
             .contains(&"a".repeat(40))
@@ -214,7 +214,7 @@ fn github_managed_install_and_failed_update_preserve_provenance() {
     );
     assert!(
         local_install::list(home.path()).unwrap()[0]
-            .3
+            .source
             .to_str()
             .unwrap()
             .contains(&"c".repeat(40))
@@ -249,7 +249,7 @@ fn github_managed_install_and_failed_update_preserve_provenance() {
     );
     assert!(
         local_install::list(home.path()).unwrap()[0]
-            .3
+            .source
             .to_str()
             .unwrap()
             .contains("other/repo@main")

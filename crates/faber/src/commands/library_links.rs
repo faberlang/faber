@@ -5,13 +5,22 @@
 
 use std::path::{Path, PathBuf};
 
+use faber_cli::package::local_install;
+
 #[derive(clap::Args, Debug)]
 pub(crate) struct InstallArgs {
-    /// Local source-library directory or GitHub package spec.
+    /// Local package directory or GitHub package spec.
     spec: Option<String>,
-    /// Replace a managed GitHub library of the same identity.
+    /// Replace a managed package of the same identity from the same source.
     #[arg(long)]
     force: bool,
+    /// Approve Norma leaves beyond stdio and fs for executable packages (comma-separated).
+    #[arg(long, value_name = "LEAVES", default_value = "")]
+    allow_leaves: String,
+    /// Install each role's prebuilt binary from TAG instead of compiling the source.
+    /// Assets use the executable name (e.g. faber-emit-odin), with a .sha256 companion.
+    #[arg(long, value_name = "TAG")]
+    prebuilt: Option<String>,
     /// Select a declared member of a local workspace.
     #[arg(long)]
     member: Option<String>,
@@ -224,40 +233,94 @@ fn report(result: Result<(), String>) {
     }
 }
 
+fn options(
+    force: bool,
+    allow_leaves: &str,
+    build: local_install::Build,
+) -> Result<local_install::Options, String> {
+    Ok(local_install::Options {
+        force,
+        allow_leaves: faber_cli::package::leaf_screen::parse_allow(allow_leaves)?,
+        build,
+        // The command layer applies the full descriptor check the dispatcher uses.
+        verify: Some(Box::new(|binary, target| {
+            super::emitter_plugin::capabilities(binary, target)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })),
+    })
+}
+
+/// Each role a package serves, with the emitter target or lifter language it provides.
+fn roles(package: &faber_cli::package::local_install::Listed) -> String {
+    let mut roles = Vec::new();
+    for role in &package.roles {
+        let identity = match role.as_str() {
+            "emitter" => package.emitter.as_deref(),
+            "lifter" => package.lifter.as_deref(),
+            _ => None,
+        };
+        roles.push(match identity {
+            Some(identity) => format!("{role}:{identity}"),
+            None => role.clone(),
+        });
+    }
+    roles.join(",")
+}
+
 pub(crate) fn install(args: InstallArgs) {
     report((|| {
         if let Some(spec) = args.spec {
             if args.link.is_some() {
                 return Err("spec and --link cannot be combined".into());
             }
+            if let Some(tag) = &args.prebuilt {
+                if tag.is_empty() {
+                    return Err("--prebuilt requires a release tag".into());
+                }
+            }
             let path = Path::new(&spec);
             if !path.is_dir() {
                 if args.member.is_some() {
                     return Err("--member requires a local workspace path".into());
                 }
+                let (force, allow_leaves, tag) =
+                    (args.force, args.allow_leaves.clone(), args.prebuilt.clone());
                 return faber_cli::package::github_install::resolve_and_install(&spec, |source| {
-                    faber_cli::package::local_install::install_github_with_force(
+                    let build = match &tag {
+                        None => local_install::Build::Compile,
+                        Some(tag) => local_install::Build::Prebuilt { tag: tag.clone() },
+                    };
+                    faber_cli::package::local_install::install_github_using_with(
                         &home()?,
                         source,
-                        args.force,
+                        options(force, &allow_leaves, build)?,
+                        faber_cli::package::github_install::request,
                     )
                 });
             }
-            if args.force {
-                return Err("--force is only supported for GitHub libraries".into());
+            if args.force || args.prebuilt.is_some() {
+                return Err("--force and --prebuilt are only supported for GitHub packages".into());
             }
             return match args.member {
-                Some(member) => {
-                    faber_cli::package::local_install::install_workspace(&home()?, path, &member)
-                }
-                None => faber_cli::package::local_install::install(&home()?, path),
+                Some(member) => faber_cli::package::local_install::install_workspace_with(
+                    &home()?,
+                    path,
+                    &member,
+                    options(false, &args.allow_leaves, local_install::Build::Compile)?,
+                ),
+                None => faber_cli::package::local_install::install_with(
+                    &home()?,
+                    path,
+                    options(false, &args.allow_leaves, local_install::Build::Compile)?,
+                ),
             };
         }
-        if args.force {
-            return Err("--force is only supported for GitHub libraries".into());
+        if args.force || args.prebuilt.is_some() {
+            return Err("--force and --prebuilt are only supported for GitHub packages".into());
         }
         if args.member.is_some() {
-            return Err("--member requires a workspace path".into());
+            return Err("--member requires a local workspace path".into());
         }
         let path = args
             .link
@@ -272,16 +335,22 @@ pub(crate) fn install(args: InstallArgs) {
 pub(crate) fn list() {
     report((|| {
         let home = home()?;
-        for (provider, name, version, source) in faber_cli::package::local_install::list(&home)? {
-            let source = source.display().to_string();
+        for package in faber_cli::package::local_install::list(&home)? {
+            let source = package.source.display().to_string();
             let origin = if source.starts_with("github:") {
                 source
             } else {
                 format!("local:{source}")
             };
             println!(
-                "{name}\tlibrary:{provider}\t{version}\t{origin}\t{}",
-                home.join("libraries").join(&provider).display()
+                "{}\t{}\t{}\t{}\troles={}\tleaves={}\t{}",
+                package.key,
+                package.name,
+                package.version,
+                origin,
+                roles(&package),
+                package.leaves.join(","),
+                package.path.display()
             );
         }
         for (name, prefix, source) in records(&home)? {
@@ -295,13 +364,13 @@ pub(crate) fn update(args: UpdateArgs) {
     report((|| {
         let home = home()?;
         let links = records(&home)?;
-        let libraries = faber_cli::package::local_install::list(&home)?;
-        let selected_libs: Vec<_> = libraries
+        let packages = faber_cli::package::local_install::list(&home)?;
+        let selected: Vec<_> = packages
             .iter()
-            .filter(|(provider, name, _, _)| {
+            .filter(|package| {
                 args.name
                     .as_ref()
-                    .is_none_or(|n| n == provider || n == name)
+                    .is_none_or(|n| n == &package.key || n == &package.name)
             })
             .collect();
         let selected_links: Vec<_> = links
@@ -312,12 +381,17 @@ pub(crate) fn update(args: UpdateArgs) {
                     .is_none_or(|n| n == name || n == &format!("{prefix}{name}"))
             })
             .collect();
-        if args.name.is_some() && selected_libs.len() + selected_links.len() != 1 {
+        if args.name.is_some() && selected.len() + selected_links.len() != 1 {
             return Err("name is missing or ambiguous".into());
         }
-        for (provider, _, _, _) in selected_libs {
-            faber_cli::package::local_install::update(&home, provider)?;
-            println!("{provider}: updated");
+        for package in selected {
+            // Updates meet the same capabilities check as installations.
+            faber_cli::package::local_install::update_with(
+                &home,
+                &package.key,
+                options(false, "", local_install::Build::Compile)?,
+            )?;
+            println!("{}: updated", package.key);
         }
         for (name, prefix, source) in selected_links {
             if prefix == Role::Emitter.prefix() {
@@ -334,10 +408,10 @@ pub(crate) fn update(args: UpdateArgs) {
 pub(crate) fn remove(args: RemoveArgs) {
     report((|| {
         let home = home()?;
-        let libraries = faber_cli::package::local_install::list(&home)?;
-        let selected: Vec<_> = libraries
+        let packages = faber_cli::package::local_install::list(&home)?;
+        let selected: Vec<_> = packages
             .iter()
-            .filter(|(provider, name, _, _)| &args.name == provider || &args.name == name)
+            .filter(|package| args.name == package.key || args.name == package.name)
             .collect();
         let links = records(&home)?;
         let count = links
@@ -349,8 +423,8 @@ pub(crate) fn remove(args: RemoveArgs) {
         if selected.len() + count > 1 {
             return Err("name identifies more than one installation".into());
         }
-        if let Some((provider, _, _, _)) = selected.first() {
-            faber_cli::package::local_install::remove(&home, provider)
+        if let Some(package) = selected.first() {
+            faber_cli::package::local_install::remove(&home, &package.key)
         } else {
             remove_link(&home, &args.name)
         }

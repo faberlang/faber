@@ -119,3 +119,27 @@ fn existing_destination_is_checked_before_running_plugin() {
     assert!(install_link(&home, &source).is_err());
     assert!(!marker.exists());
 }
+
+#[test]
+fn listing_names_each_role_with_its_target_or_language() {
+    let package = faber_cli::package::local_install::Listed {
+        key: "wenyan".into(),
+        name: "wenyan".into(),
+        version: "1.0.0".into(),
+        source: PathBuf::from("github:faberlang/wenyan@HEAD#b"),
+        roles: vec!["library".into(), "emitter".into(), "lifter".into()],
+        leaves: vec!["fs".into()],
+        installed_at: 0,
+        path: PathBuf::from("/home/.faber/libraries/wenyan"),
+        emitter: Some("odin".into()),
+        lifter: Some("wenyan".into()),
+    };
+    assert_eq!(super::roles(&package), "library,emitter:odin,lifter:wenyan");
+    let mut executable = package.clone();
+    executable.roles = vec!["emitter".into()];
+    executable.lifter = None;
+    assert_eq!(super::roles(&executable), "emitter:odin");
+    let mut library = package;
+    library.roles = vec!["library".into()];
+    assert_eq!(super::roles(&library), "library");
+}

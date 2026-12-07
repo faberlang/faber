@@ -1,6 +1,6 @@
 //! GitHub package source parsing and bounded downloads.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// HTTP response supplied to an injected GitHub request transport.
 pub use faber_leaf::http::Fetched as HttpResponse;
@@ -123,6 +123,31 @@ pub fn request_using(
         ));
     }
     Ok(response.body)
+}
+
+/// Issue an authenticated GitHub API request using the ambient credential.
+///
+/// # Errors
+/// Returns a sanitized transport or HTTP failure.
+pub fn request(url: &str) -> Result<Vec<u8>, String> {
+    let credential = token();
+    get(url, credential.as_deref())
+}
+
+/// Name of a prebuilt release asset for this executable role and platform.
+pub fn asset_name(executable: &str) -> String {
+    format!("{executable}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// Issue a release-asset download using the ambient credential, asking for octet-stream content.
+///
+/// # Errors
+/// Returns a sanitized transport or HTTP failure.
+pub fn request_asset(url: &str) -> Result<Vec<u8>, String> {
+    let credential = token();
+    request_asset_using(url, credential.as_deref(), |url, headers| {
+        faber_leaf::http::fetch_https(url, headers, LIMIT).map_err(|_| ())
+    })
 }
 
 /// Download a commit-pinned source archive into a temporary directory.
@@ -277,6 +302,180 @@ fn unpack(bytes: &[u8], dest: &std::path::Path) -> Result<(), String> {
         return Err("empty GitHub archive".into());
     }
     Ok(())
+}
+
+/// Build one declared plugin entry of a screened snapshot with this `faber` executable's clif
+/// build and return the binary. The entry is routed through the package compiler so its imports
+/// resolve against the snapshot.
+///
+/// # Errors
+/// Returns an error when the build fails or does not produce exactly one executable.
+pub fn compile(snapshot: &Path, entry: &str) -> Result<Vec<u8>, String> {
+    use std::process::{Command, Stdio};
+    let out = snapshot
+        .parent()
+        .ok_or("invalid snapshot location")?
+        .join(format!(
+            "build-{}",
+            entry.trim_end_matches(".fab").replace('/', "_")
+        ));
+    let status = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+        .args(["build", "--target", "clif", "--package", "--out-dir"])
+        .arg(&out)
+        .arg(snapshot.join(entry))
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|_| "cannot run the faber build for this package".to_string())?;
+    if !status.success() {
+        return Err(format!("plugin build failed ({status})"));
+    }
+    let mut produced = Vec::new();
+    for entry in std::fs::read_dir(&out)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_file()
+            && path.extension().is_none_or(|e| e != "d")
+            && path
+                .to_str()
+                .is_some_and(|p| !p.ends_with(".o") && !p.ends_with(".rlib"))
+        {
+            produced.push(path);
+        }
+    }
+    match produced.as_slice() {
+        [binary] => std::fs::read(binary).map_err(|e| e.to_string()),
+        _ => Err("plugin build produced no single executable".into()),
+    }
+}
+
+/// SHA-256 hex digest of `bytes`.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hash = handroll::Sha256::new();
+    hash.update(bytes);
+    hash.finalize_hex()
+}
+
+/// Check a fetched binary against its companion `.sha256` text (`<hex>` or `<hex>  <name>`).
+///
+/// # Errors
+/// Returns an error when the companion is malformed or the digest differs.
+pub fn verify_checksum(binary: &[u8], companion: &[u8]) -> Result<(), String> {
+    let text = std::str::from_utf8(companion)
+        .map_err(|_| "checksum companion is not UTF-8".to_string())?;
+    let expected = text.split_whitespace().next().unwrap_or_default();
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("checksum companion is malformed".into());
+    }
+    let actual = sha256_hex(binary);
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(format!(
+            "checksum mismatch: release asset is {actual}, companion says {expected}"
+        ));
+    }
+    Ok(())
+}
+
+/// Request a release asset through the API with an authenticated octet-stream download.
+///
+/// # Errors
+/// Returns a sanitized transport or HTTP failure; response bodies never carry credentials.
+pub fn request_asset_using(
+    url: &str,
+    credential: Option<&str>,
+    transport: impl FnOnce(&str, &[(String, String)]) -> Result<HttpResponse, ()>,
+) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://api.github.com/") {
+        return Err("invalid GitHub API URL".into());
+    }
+    if credential
+        .is_some_and(|token| token.is_empty() || !token.bytes().all(|b| (0x21..=0x7e).contains(&b)))
+    {
+        return Err("invalid GitHub credential".into());
+    }
+    let mut headers = vec![
+        ("User-Agent".into(), "faber-library".into()),
+        ("Accept".into(), "application/octet-stream".into()),
+    ];
+    if let Some(credential) = credential {
+        headers.push(("Authorization".into(), format!("Bearer {credential}")));
+    }
+    let response = transport(url, &headers).map_err(|_| "GitHub request failed".to_string())?;
+    if response.body.len() > LIMIT {
+        return Err("GitHub response exceeds size limit".into());
+    }
+    if !(200..300).contains(&response.status) {
+        return Err(format!(
+            "GitHub request failed (HTTP {}); check repository access and set GH_TOKEN or GITHUB_TOKEN or run gh auth login",
+            response.status
+        ));
+    }
+    Ok(response.body)
+}
+
+/// Fetch a prebuilt release asset and its `.sha256` companion through injected transports.
+///
+/// The release is looked up by tag through the API `request`; asset bodies are downloaded
+/// through `asset_request`, which must ask for octet-stream content rather than asset metadata.
+///
+/// # Errors
+/// Returns an error for missing assets, malformed metadata, or a checksum mismatch.
+pub fn release_asset_using(
+    spec: &GithubSpec,
+    tag: &str,
+    asset: &str,
+    mut request: impl FnMut(&str) -> Result<Vec<u8>, String>,
+    mut asset_request: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<Vec<u8>, String> {
+    if tag.is_empty()
+        || tag.len() > 255
+        || !tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return Err("invalid release tag".into());
+    }
+    if asset.contains('/')
+        || asset.is_empty()
+        || !asset
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return Err("invalid release asset name".into());
+    }
+    let api = format!("https://api.github.com/repos/{}/{}", spec.owner, spec.repo);
+    let metadata = request(&format!("{api}/releases/tags/{tag}"))?;
+    let value: serde_json::Value = serde_json::from_slice(&metadata)
+        .map_err(|_| "invalid GitHub release metadata".to_string())?;
+    let id = |name: &str| -> Result<u64, String> {
+        value
+            .get("assets")
+            .and_then(|a| a.as_array())
+            .ok_or("release declares no assets")?
+            .iter()
+            .find(|entry| entry.get("name").and_then(|n| n.as_str()) == Some(name))
+            .and_then(|entry| entry.get("id").and_then(|i| i.as_u64()))
+            .ok_or_else(|| format!("release has no asset `{name}`"))
+    };
+    let binary = asset_request(&format!("{api}/releases/assets/{}", id(asset)?))?;
+    let companion = asset_request(&format!(
+        "{api}/releases/assets/{}",
+        id(&format!("{asset}.sha256"))?
+    ))?;
+    verify_checksum(&binary, &companion)?;
+    Ok(binary)
+}
+
+/// Fetch a prebuilt release asset and its `.sha256` companion with the ambient credential.
+///
+/// Asset bodies are requested as octet-stream through the authenticated API.
+///
+/// # Errors
+/// Returns an error for missing assets, malformed metadata, or a checksum mismatch.
+pub fn release_asset(spec: &GithubSpec, tag: &str, asset: &str) -> Result<Vec<u8>, String> {
+    release_asset_using(spec, tag, asset, request, request_asset)
 }
 
 /// Resolve a GitHub spelling or official shorthand, installing the first available candidate.

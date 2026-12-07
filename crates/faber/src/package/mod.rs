@@ -103,6 +103,7 @@ mod kir_build;
 #[cfg(all(feature = "run", feature = "kir"))]
 /// Compile-only KIR emission for built-in target profiles.
 pub mod kir_document;
+pub mod leaf_screen;
 #[cfg(feature = "hir-rust")]
 mod library_link;
 /// Managed local source-library snapshots.

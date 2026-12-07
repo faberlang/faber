@@ -36,7 +36,7 @@ fn snapshot_lifecycle_and_failed_update_preserves_active_library() {
         std::fs::read_to_string(module.interface_path).unwrap(),
         "@ public\nfn hello() → int {\n  return 1\n}\n"
     );
-    assert_eq!(list(&home).unwrap()[0].2, "1.0.0");
+    assert_eq!(list(&home).unwrap()[0].version, "1.0.0");
     let receipt = |home: &Path| -> toml::Value {
         let link = std::fs::read_link(home.join("libraries/demo")).unwrap();
         toml::from_str(
@@ -88,7 +88,7 @@ fn snapshot_lifecycle_and_failed_update_preserves_active_library() {
         std::fs::read_to_string(&active).unwrap(),
         "@ public\nfn hello() → int {\n  return 2\n}\n"
     );
-    assert_eq!(list(&home).unwrap()[0].2, "2.0.0");
+    assert_eq!(list(&home).unwrap()[0].version, "2.0.0");
     remove(&home, "demo").unwrap();
     assert!(!active.exists());
     assert!(list(&home).unwrap().is_empty());
@@ -249,7 +249,7 @@ fn declared_workspace_member_lifecycle_and_path_safety() {
     let selected = workspace_member(&root, "nested/demo").unwrap();
     assert_eq!(selected, member.canonicalize().unwrap());
     faber_cli::package::local_install::install_workspace(&home, &root, "nested/demo").unwrap();
-    assert_eq!(list(&home).unwrap()[0].2, "1.0.0");
+    assert_eq!(list(&home).unwrap()[0].version, "1.0.0");
     let active = std::fs::read_link(home.join("libraries/demo")).unwrap();
     let receipt: toml::Value = toml::from_str(
         &std::fs::read_to_string(active.parent().unwrap().join("receipt.toml")).unwrap(),
@@ -258,10 +258,10 @@ fn declared_workspace_member_lifecycle_and_path_safety() {
     assert_eq!(receipt["workspace"]["member"].as_str(), Some("nested/demo"));
     package(&member, "demo", "2.0.0");
     update(&home, "demo").unwrap();
-    assert_eq!(list(&home).unwrap()[0].2, "2.0.0");
+    assert_eq!(list(&home).unwrap()[0].version, "2.0.0");
     std::fs::write(root.join("faber.toml"), "[workspace]\nmembers = []\n").unwrap();
     assert!(update(&home, "demo").is_err());
-    assert_eq!(list(&home).unwrap()[0].2, "2.0.0");
+    assert_eq!(list(&home).unwrap()[0].version, "2.0.0");
     std::fs::write(
         root.join("faber.toml"),
         "[workspace]\nmembers = [\"nested/demo\", \"escape\"]\n",

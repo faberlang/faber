@@ -1,19 +1,40 @@
-//! Local source-library snapshots. Executable roles are deliberately rejected here: they need
-//! effect screening and a verified build before they can be activated.
+//! Managed package snapshots: source libraries, and executable emitters and lifters.
+//!
+//! Executable roles are screened (every Norma leaf their source references must be approved),
+//! built or verified against a fetched checksum, and capability-checked before activation. A
+//! package may carry any combination of `[library]`, `[emitter]` and `[lifter]`; one receipt
+//! and one stored snapshot serve every role, so update and removal act on the whole package.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::leaf_screen;
+
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_ENTRIES: usize = 20_000;
 const MAX_DEPTH: usize = 64;
+
+/// Targets served by the compiler itself; an emitter package never replaces them.
+pub const BUILTIN_TARGETS: [&str; 6] = ["clif", "clif-jit", "faber", "hir", "mir", "kir"];
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+
+/// How an executable role obtains its binary. Every declared entry is produced and checked
+/// on its own, so a hybrid package provides each role from its own entry point.
+pub enum Build {
+    /// Compile the screened snapshot with this `faber` executable's clif build.
+    Compile,
+    /// Install a release asset fetched for `tag`; the receipt records the tag so an update
+    /// fetches the same release instead of compiling.
+    Prebuilt { tag: String },
+    /// Run caller-supplied code over the screened snapshot and install what it returns.
+    Injected(Box<dyn Fn(&Path, &str) -> Result<Vec<u8>, String>>),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -24,10 +45,78 @@ struct Receipt {
     version: String,
     sha256: String,
     installed_at: u64,
+    /// Every role this package serves: `library`, `emitter`, `lifter`.
+    #[serde(default)]
+    roles: Vec<String>,
+    /// Norma leaves found in the screened source, in sorted order.
+    #[serde(default)]
+    leaves: Vec<String>,
+    /// Emitter target name, when the package serves one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    emitter: Option<String>,
+    /// Lifter language name, when the package serves one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lifter: Option<String>,
+    /// Release tag of a prebuilt installation; an update fetches that release again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prebuilt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace: Option<WorkspaceSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     github: Option<GithubOrigin>,
+}
+
+/// Installation policy supplied by the command line.
+pub struct Options {
+    /// Replace a managed installation of the same identity from the same source.
+    pub force: bool,
+    /// Norma leaves approved beyond `stdio` and `fs`.
+    pub allow_leaves: Vec<String>,
+    /// How executable roles are produced.
+    pub build: Build,
+    /// Emitter capabilities handshake; `None` runs the built-in protocol check.
+    pub verify: Option<Box<dyn Fn(&Path, &str) -> Result<(), String>>>,
+}
+
+impl Options {
+    fn compile(allow_leaves: Vec<String>) -> Self {
+        Self {
+            force: false,
+            allow_leaves,
+            build: Build::Compile,
+            verify: None,
+        }
+    }
+}
+
+/// Minimal emitter handshake: `capabilities` must succeed and declare the expected target
+/// and protocol version. The command layer tightens this with the full descriptor check.
+#[cfg(unix)]
+fn handshake(binary: &Path, target: &str) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let output = Command::new(binary)
+        .arg("capabilities")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run `{} capabilities`: {e}", binary.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "`{} capabilities` failed ({})",
+            binary.display(),
+            output.status
+        ));
+    }
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|_| format!("invalid capabilities JSON from `{}`", binary.display()))?;
+    if value.get("target").and_then(|v| v.as_str()) != Some(target)
+        || value.get("protocol_version").and_then(|v| v.as_u64()) != Some(1)
+    {
+        return Err(format!(
+            "emitter `{}` does not declare target `{target}` at protocol version 1",
+            binary.display()
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,7 +125,7 @@ struct GithubOrigin {
     commit: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct WorkspaceSelection {
     root: PathBuf,
     member: String,
@@ -254,49 +343,6 @@ pub fn workspace_member(root: &Path, member: &str) -> Result<PathBuf, String> {
     Ok(selected)
 }
 
-fn validate(root: &Path) -> Result<Receipt, String> {
-    let path = root.join("faber.toml");
-    let metadata =
-        std::fs::symlink_metadata(&path).map_err(|e| format!("cannot inspect manifest: {e}"))?;
-    if !metadata.file_type().is_file() || metadata.len() > 1024 * 1024 {
-        return Err("manifest must be a regular file of at most 1 MiB".into());
-    }
-    let manifest =
-        super::read_manifest(&path).map_err(|e| format!("invalid package manifest: {e:?}"))?;
-    super::validate_manifest(&manifest, &path)
-        .map_err(|e| format!("invalid package manifest: {e:?}"))?;
-    if manifest.emitter.is_some() || manifest.lifter.is_some() {
-        return Err("executable package roles are not yet supported by source installation".into());
-    }
-    if !manifest.paths.templates.is_empty() {
-        return Err("library path templates are not supported for snapshots".into());
-    }
-    radix::program::discovery::discover_package(root)
-        .map_err(|e| format!("invalid package layout: {e:?}"))?;
-    if !root.join(&manifest.paths.source).is_dir() {
-        return Err("library source directory does not exist".into());
-    }
-    let library = manifest
-        .library
-        .ok_or("package does not declare [library]")?;
-    if library.provider == "norma" {
-        return Err("cannot shadow embedded norma".into());
-    }
-    if !valid_name(&library.provider) {
-        return Err("invalid library provider".into());
-    }
-    Ok(Receipt {
-        source: root.to_owned(),
-        provider: library.provider,
-        name: manifest.package.name,
-        version: manifest.package.version,
-        sha256: String::new(),
-        installed_at: 0,
-        workspace: None,
-        github: None,
-    })
-}
-
 // Hash a length-framed, sorted tree so the receipt identifies the exact snapshot, not the
 // mutable source directory. Symlinks and special files are never part of a snapshot.
 fn snapshot_digest(root: &Path) -> Result<String, String> {
@@ -372,69 +418,291 @@ fn snapshot_digest(root: &Path) -> Result<String, String> {
 
 // Active links point only to snapshots created under library-packages. Never follow an
 // arbitrary link when removing a package or deciding what may be replaced.
-fn read_receipt(home: &Path, provider: &str) -> Result<(Receipt, PathBuf), String> {
-    if !valid_name(provider) {
-        return Err("invalid library provider".into());
-    }
-    let active = home.join("libraries").join(provider);
-    let target = std::fs::read_link(&active).map_err(|e| format!("not a managed library: {e}"))?;
-    let stored = target.parent().ok_or("invalid library link")?;
-    if target.file_name() != Some(std::ffi::OsStr::new("source"))
-        || stored.parent() != Some(home.join("library-packages").as_path())
-        || !stored
+fn stored_dir(target: &Path, home: &Path) -> Option<PathBuf> {
+    let parent = target.parent()?;
+    let stored = if target.file_name() == Some(std::ffi::OsStr::new("source")) {
+        parent.to_owned()
+    } else if parent.file_name() == Some(std::ffi::OsStr::new("bin")) {
+        parent.parent()?.to_owned()
+    } else {
+        return None;
+    };
+    (stored.parent() == Some(home.join("library-packages").as_path())
+        && stored
             .file_name()
             .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with("package-"))
-        || !std::fs::symlink_metadata(stored).is_ok_and(|m| m.file_type().is_dir())
-    {
-        return Err("invalid managed library link".into());
+            .is_some_and(|s| s.starts_with("package-")))
+    .then_some(stored)
+}
+
+// Resolve through the active registry, not the package name: an executable link is
+// named for its role, and a package may have several such links to one snapshot.
+fn active_receipts(home: &Path) -> std::collections::BTreeMap<PathBuf, Receipt> {
+    let mut receipts = std::collections::BTreeMap::new();
+    for dir in ["libraries", "emitters", "lifters"] {
+        if let Ok(entries) = std::fs::read_dir(home.join(dir)) {
+            for entry in entries.flatten() {
+                if let Ok((receipt, stored)) = receipt_from_link(home, &entry.path()) {
+                    receipts.entry(stored).or_insert(receipt);
+                }
+            }
+        }
+    }
+    receipts
+}
+
+fn read_receipt(home: &Path, key: &str) -> Result<(Receipt, PathBuf), String> {
+    if !valid_name(key) {
+        return Err("invalid package name".into());
+    }
+    let mut matches = active_receipts(home)
+        .into_iter()
+        .filter(|(_, receipt)| receipt_key(receipt).as_deref() == Some(key));
+    let (stored, receipt) = matches
+        .next()
+        .ok_or_else(|| format!("not a managed package: {key}"))?;
+    if matches.next().is_some() {
+        return Err(format!("ambiguous managed package: {key}"));
+    }
+    Ok((receipt, stored))
+}
+
+fn receipt_from_link(home: &Path, active: &Path) -> Result<(Receipt, PathBuf), String> {
+    let target = std::fs::read_link(active).map_err(|e| e.to_string())?;
+    let stored = stored_dir(&target, home).ok_or("invalid managed package link")?;
+    if !std::fs::symlink_metadata(&stored).is_ok_and(|m| m.file_type().is_dir()) {
+        return Err("invalid managed package link".into());
     }
     let text = std::fs::read_to_string(stored.join("receipt.toml")).map_err(|e| e.to_string())?;
     let receipt: Receipt = toml::from_str(&text).map_err(|e| format!("invalid receipt: {e}"))?;
-    if receipt.provider != provider
+    // The digest names the source snapshot and, for each executable role, its built binary.
+    let digests_ok =
+        |digest: &str| digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());
+    if receipt_key(&receipt).is_none()
+        || !valid_name(&receipt.name)
+        || [&receipt.emitter, &receipt.lifter]
+            .into_iter()
+            .flatten()
+            .any(|name| !valid_name(name))
         || !receipt.source.is_absolute()
-        || receipt.sha256.len() != 64
-        || !receipt.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        || !receipt.sha256.split(':').all(digests_ok)
+        || receipt.sha256.split(':').count() > 1 + executable_files(&receipt).len()
     {
         return Err("invalid library receipt".into());
     }
-    Ok((receipt, stored.to_owned()))
+    if !links(home, &receipt)
+        .iter()
+        .any(|(link, relative)| link == active && stored.join(relative) == target)
+    {
+        return Err("invalid managed package link".into());
+    }
+    Ok((receipt, stored))
 }
 
-pub fn list(home: &Path) -> Result<Vec<(String, String, String, PathBuf)>, String> {
-    let entries = match std::fs::read_dir(home.join("libraries")) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e.to_string()),
+/// The registry key of a package: its provider when it serves a library, else its name.
+fn receipt_key(receipt: &Receipt) -> Option<String> {
+    let key = if receipt.provider.is_empty() {
+        receipt.name.as_str()
+    } else {
+        receipt.provider.as_str()
     };
+    valid_name(key).then(|| key.to_owned())
+}
+
+/// Executable files a package activates: `faber-emit-<target>` and `faber-lift-<language>`.
+fn executable_files(receipt: &Receipt) -> Vec<(String, String)> {
+    [
+        receipt
+            .emitter
+            .as_ref()
+            .map(|t| ("emitters", format!("faber-emit-{t}"))),
+        receipt
+            .lifter
+            .as_ref()
+            .map(|l| ("lifters", format!("faber-lift-{l}"))),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|(dir, file)| (dir.to_owned(), file))
+    .collect()
+}
+
+/// One listed installation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub key: String,
+    pub name: String,
+    pub version: String,
+    pub source: PathBuf,
+    pub roles: Vec<String>,
+    pub leaves: Vec<String>,
+    pub installed_at: u64,
+    pub path: PathBuf,
+    /// Emitter target name, when the package serves one.
+    pub emitter: Option<String>,
+    /// Lifter language name, when the package serves one.
+    pub lifter: Option<String>,
+}
+
+pub fn list(home: &Path) -> Result<Vec<Listed>, String> {
     let mut result = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let Some(provider) = entry.file_name().to_str().map(str::to_owned) else {
+    for receipt in active_receipts(home).into_values() {
+        let Some(key) = receipt_key(&receipt) else {
             continue;
         };
-        if let Ok((receipt, _)) = read_receipt(home, &provider) {
-            let source = match &receipt.github {
-                Some(origin) => PathBuf::from(format!(
-                    "github:{}/{}{}@{}#{}",
-                    origin.spec.owner,
-                    origin.spec.repo,
-                    origin
-                        .spec
-                        .member
-                        .as_ref()
-                        .map(|m| format!("/{m}"))
-                        .unwrap_or_default(),
-                    origin.spec.reference.as_deref().unwrap_or("HEAD"),
-                    origin.commit
-                )),
-                None => receipt.source,
-            };
-            result.push((provider, receipt.name, receipt.version, source));
-        }
+        let source = match &receipt.github {
+            Some(origin) => PathBuf::from(format!(
+                "github:{}/{}{}@{}#{}",
+                origin.spec.owner,
+                origin.spec.repo,
+                origin
+                    .spec
+                    .member
+                    .as_ref()
+                    .map(|m| format!("/{m}"))
+                    .unwrap_or_default(),
+                origin.spec.reference.as_deref().unwrap_or("HEAD"),
+                origin.commit
+            )),
+            None => receipt.source.clone(),
+        };
+        let path = match executable_files(&receipt).first() {
+            Some((dir, file)) if receipt.provider.is_empty() => home.join(dir).join(file),
+            _ => home.join("libraries").join(&key),
+        };
+        result.push(Listed {
+            key,
+            name: receipt.name,
+            version: receipt.version,
+            source,
+            roles: receipt.roles,
+            leaves: receipt.leaves,
+            installed_at: receipt.installed_at,
+            path,
+            emitter: receipt.emitter,
+            lifter: receipt.lifter,
+        });
     }
-    result.sort();
+    result.sort_by(|a, b| a.key.cmp(&b.key));
     Ok(result)
+}
+
+fn validate(root: &Path) -> Result<Receipt, String> {
+    let path = root.join("faber.toml");
+    let metadata =
+        std::fs::symlink_metadata(&path).map_err(|e| format!("cannot inspect manifest: {e}"))?;
+    if !metadata.file_type().is_file() || metadata.len() > 1024 * 1024 {
+        return Err("manifest must be a regular file of at most 1 MiB".into());
+    }
+    let manifest =
+        super::read_manifest(&path).map_err(|e| format!("invalid package manifest: {e:?}"))?;
+    super::validate_manifest(&manifest, &path)
+        .map_err(|e| format!("invalid package manifest: {e:?}"))?;
+    let mut roles = Vec::new();
+    let mut provider = String::new();
+    if let Some(library) = &manifest.library {
+        if library.provider == "norma" {
+            return Err("cannot shadow embedded norma".into());
+        }
+        if !valid_name(&library.provider) {
+            return Err("invalid library provider".into());
+        }
+        if !manifest.paths.templates.is_empty() {
+            return Err("library path templates are not supported for snapshots".into());
+        }
+        radix::program::discovery::discover_package(root)
+            .map_err(|e| format!("invalid package layout: {e:?}"))?;
+        if !root.join(&manifest.paths.source).is_dir() {
+            return Err("library source directory does not exist".into());
+        }
+        roles.push("library".to_owned());
+        provider = library.provider.clone();
+    }
+    let mut emitter = None;
+    let mut lifter = None;
+    if let Some(plugin) = &manifest.emitter {
+        if !valid_name(&plugin.target) || plugin.target == "norma" {
+            return Err(format!("invalid emitter target `{}`", plugin.target));
+        }
+        if BUILTIN_TARGETS.contains(&plugin.target.as_str()) {
+            return Err(format!("cannot shadow built-in target `{}`", plugin.target));
+        }
+        check_entry(root, &plugin.entry)?;
+        roles.push("emitter".to_owned());
+        emitter = Some(plugin.target.clone());
+    }
+    if let Some(plugin) = &manifest.lifter {
+        if !valid_name(&plugin.language) || plugin.language == "norma" {
+            return Err(format!(
+                "cannot shadow embedded norma with lifter `{}`",
+                plugin.language
+            ));
+        }
+        check_entry(root, &plugin.entry)?;
+        roles.push("lifter".to_owned());
+        lifter = Some(plugin.language.clone());
+    }
+    if roles.is_empty() {
+        return Err("package declares no [library], [emitter] or [lifter] role".into());
+    }
+    if !valid_name(&manifest.package.name) {
+        return Err("invalid package name".into());
+    }
+    Ok(Receipt {
+        source: root.to_owned(),
+        provider,
+        name: manifest.package.name,
+        version: manifest.package.version,
+        sha256: String::new(),
+        installed_at: 0,
+        roles,
+        leaves: Vec::new(),
+        emitter,
+        lifter,
+        prebuilt: None,
+        workspace: None,
+        github: None,
+    })
+}
+
+/// Executable roles of a package with their declared entries:
+/// `(faber-emit-<target> | faber-lift-<language>, entry)`, in manifest order.
+fn executable_entries(root: &Path) -> Result<Vec<(String, String)>, String> {
+    let manifest = super::read_manifest(&root.join("faber.toml"))
+        .map_err(|e| format!("invalid package manifest: {e:?}"))?;
+    Ok([
+        manifest
+            .emitter
+            .as_ref()
+            .map(|e| (format!("faber-emit-{}", e.target), e.entry.clone())),
+        manifest
+            .lifter
+            .as_ref()
+            .map(|l| (format!("faber-lift-{}", l.language), l.entry.clone())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect())
+}
+
+// The plugin entry is a `.fab` source file inside the snapshot, never an escaped path.
+fn check_entry(root: &Path, entry: &str) -> Result<(), String> {
+    let path = Path::new(entry);
+    if entry.is_empty()
+        || !path
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+        || !entry.ends_with(".fab")
+    {
+        return Err(format!("invalid plugin entry `{entry}`"));
+    }
+    let full = root.join(path);
+    let meta = std::fs::symlink_metadata(&full)
+        .map_err(|_| format!("plugin entry `{entry}` is missing"))?;
+    if !meta.file_type().is_file() {
+        return Err(format!("plugin entry `{entry}` must be a regular file"));
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -443,7 +711,14 @@ fn stage(
     source: &Path,
     workspace: Option<WorkspaceSelection>,
     github: Option<GithubOrigin>,
+    options: &Options,
+    mut fetch_release: impl FnMut(
+        &super::github_install::GithubSpec,
+        &str,
+        &str,
+    ) -> Result<Vec<u8>, String>,
 ) -> Result<(Receipt, PathBuf), String> {
+    use std::os::unix::fs::PermissionsExt;
     // Member selection already returned an absolute path beneath the workspace. Do not
     // canonicalize it again: a concurrently substituted symlink could redirect the copy.
     let source = if workspace.is_some() {
@@ -470,18 +745,70 @@ fn stage(
     if copied.provider != receipt.provider
         || copied.name != receipt.name
         || copied.version != receipt.version
+        || copied.roles != receipt.roles
     {
         return Err("package changed during installation".into());
     }
-    radix::program::analyze::analyze_package(
-        &super::product_locale_base().with_bodyless_functions(),
-        &snapshot,
-        &super::faber_analysis_seams(),
-    )
-    .map_err(|diagnostics| format!("library source validation failed: {diagnostics:?}"))?;
+    if receipt.roles.iter().any(|r| r == "library") {
+        radix::program::analyze::analyze_package(
+            &super::product_locale_base().with_bodyless_functions(),
+            &snapshot,
+            &super::faber_analysis_seams(),
+        )
+        .map_err(|diagnostics| format!("library source validation failed: {diagnostics:?}"))?;
+    }
+    // Screening applies to executable roles only: a library runs inside the compiler, so its
+    // Norma imports are not an installer decision. It precedes compilation: nothing is built
+    // until every leaf is approved.
+    let executables = executable_entries(&snapshot)?;
+    if !executables.is_empty() {
+        receipt.leaves = leaf_screen::screen(&snapshot, &options.allow_leaves)?;
+    }
+    receipt.sha256 = snapshot_digest(&snapshot)?;
+    receipt.prebuilt = match &options.build {
+        Build::Prebuilt { tag } => Some(tag.clone()),
+        _ => None,
+    };
+    let mut digests = Vec::new();
+    if !executables.is_empty() {
+        std::fs::create_dir(staging.path().join("bin")).map_err(|e| e.to_string())?;
+        // Each declared entry is produced and verified on its own.
+        for (file, entry) in &executables {
+            let binary = match &options.build {
+                Build::Compile => super::github_install::compile(&snapshot, entry)?,
+                Build::Prebuilt { tag } => {
+                    let spec = &github
+                        .as_ref()
+                        .ok_or("prebuilt packages require a GitHub source")?
+                        .spec;
+                    fetch_release(spec, tag, &super::github_install::asset_name(file))?
+                }
+                Build::Injected(fetch) => fetch(&snapshot, entry)?,
+            };
+            if binary.is_empty() || binary.len() as u64 > MAX_BYTES {
+                return Err("built plugin is empty or exceeds size limit".into());
+            }
+            digests.push(super::github_install::sha256_hex(&binary));
+            let path = staging.path().join("bin").join(file);
+            std::fs::write(&path, &binary).map_err(|e| e.to_string())?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
+            // Verify the capabilities handshake against the staged emitter before activation.
+            if let Some(target) = file
+                .strip_prefix("faber-emit-")
+                .filter(|t| receipt.emitter.as_deref() == Some(*t))
+            {
+                let outcome = match options.verify.as_ref() {
+                    Some(verify) => verify(&path, target),
+                    None => handshake(&path, target),
+                };
+                outcome.map_err(|e| format!("emitter capabilities handshake failed: {e}"))?;
+            }
+        }
+        receipt.sha256 = format!("{}:{}", receipt.sha256, digests.join(":"));
+    }
     receipt.workspace = workspace;
     receipt.github = github;
-    receipt.sha256 = snapshot_digest(&snapshot)?;
     receipt.installed_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
@@ -524,14 +851,434 @@ fn mutation_lock(home: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
-#[cfg(unix)]
-pub fn install(home: &Path, source: &Path) -> Result<(), String> {
-    install_selected(home, source, None, None, false)
+/// Links a package activates: the library provider and every executable file, each with
+/// its target relative to the stored snapshot.
+fn links(home: &Path, receipt: &Receipt) -> Vec<(PathBuf, String)> {
+    let mut links = Vec::new();
+    if !receipt.provider.is_empty() {
+        links.push((
+            home.join("libraries").join(&receipt.provider),
+            "source".to_owned(),
+        ));
+    }
+    for (dir, file) in executable_files(receipt) {
+        links.push((home.join(dir).join(&file), format!("bin/{file}")));
+    }
+    links
 }
 
-/// Install a declared workspace library and retain the member selection for updates.
+#[cfg(unix)]
+fn install_selected(
+    home: &Path,
+    source: &Path,
+    workspace: Option<WorkspaceSelection>,
+    github: Option<GithubOrigin>,
+    options: &Options,
+    fetch_release: impl FnMut(&super::github_install::GithubSpec, &str, &str) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    if !home.is_absolute() {
+        return Err("library home must be absolute".into());
+    }
+    let _lock = mutation_lock(home)?;
+    let receipt = validate(source)?;
+    let key = receipt_key(&receipt).ok_or("invalid package name")?;
+    let installed = list(home)?;
+    let same_identity = |other: &Listed| other.key == key && other.name == receipt.name;
+    for other in &installed {
+        let collides = other.name == receipt.name
+            || other.key == receipt.name
+            || other.key == receipt.provider
+            || executable_files(&receipt).iter().any(|(_, file)| {
+                other.key
+                    == file
+                        .trim_start_matches("faber-emit-")
+                        .trim_start_matches("faber-lift-")
+            })
+            || (!receipt.provider.is_empty() && other.key == receipt.provider);
+        if !collides {
+            continue;
+        }
+        // `--force` alone authorizes replacing a managed installation from another source.
+        if !(options.force && same_identity(other)) {
+            return Err(format!("package name is already installed: {}", other.key));
+        }
+    }
+    let previous = if options.force {
+        match read_receipt(home, &key) {
+            Ok((old, dir)) if old.name == receipt.name => Some((old, dir)),
+            Ok(_) => return Err("installed package identity differs".into()),
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let old_links: Vec<(PathBuf, PathBuf)> = previous
+        .as_ref()
+        .map(|(old, dir)| {
+            links(home, old)
+                .into_iter()
+                .map(|(active, relative)| (active, dir.join(relative)))
+                .collect()
+        })
+        .unwrap_or_default();
+    // Unmanaged files and development links at any destination are never replaced: only a
+    // link this installation itself manages may be swapped.
+    for (active, _) in links(home, &receipt) {
+        let managed = old_links.iter().any(|(a, _)| a == &active);
+        match std::fs::symlink_metadata(&active) {
+            Ok(_) if !managed => {
+                return Err(format!(
+                    "package destination already exists: {}",
+                    active.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    for dir in ["libraries", "emitters", "lifters"] {
+        std::fs::create_dir_all(home.join(dir)).map_err(|e| e.to_string())?;
+    }
+    let (copied, stored) = stage(home, source, workspace, github, options, fetch_release)?;
+    if copied.provider != receipt.provider || copied.name != receipt.name {
+        cleanup(&stored);
+        return Err("package changed during installation".into());
+    }
+    // Activate every link, tracking what was created or swapped so a failure leaves the
+    // prior installation active and removes anything partial.
+    let mut created = Vec::new();
+    let mut swapped = Vec::new();
+    let mut result = Ok(());
+    for (active, relative) in links(home, &copied) {
+        let target = stored.join(relative);
+        let outcome = match old_links.iter().find(|(a, _)| a == &active) {
+            Some((_, old_target)) => {
+                if std::fs::read_link(&active).ok() != Some(old_target.clone()) {
+                    Err("active package changed during replacement".to_string())
+                } else {
+                    swap_link(&active, &target)
+                        .map(|()| swapped.push((active.clone(), old_target.clone())))
+                }
+            }
+            None => std::os::unix::fs::symlink(&target, &active)
+                .map(|()| created.push(active.clone()))
+                .map_err(|e| e.to_string()),
+        };
+        if let Err(error) = outcome {
+            result = Err(error);
+            break;
+        }
+    }
+    if result.is_err() {
+        for active in &created {
+            if let Err(error) = std::fs::remove_file(active) {
+                eprintln!(
+                    "warning: cannot remove partial installation {}: {error}",
+                    active.display()
+                );
+            }
+        }
+        for (active, old_target) in &swapped {
+            if let Err(restore) = swap_link(active, old_target) {
+                eprintln!(
+                    "warning: cannot restore previous installation {}: {restore}",
+                    active.display()
+                );
+            }
+        }
+        cleanup(&stored);
+    } else if let Some((_, old_dir)) = previous {
+        cleanup(&old_dir);
+    }
+    result
+}
+
+// Replace a managed symlink atomically: the new link is created beside it and renamed over.
+#[cfg(unix)]
+fn swap_link(active: &Path, target: &Path) -> Result<(), String> {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::Builder::new()
+        .prefix(".replace-")
+        .tempdir_in(active.parent().ok_or("invalid link path")?)
+        .map_err(|e| e.to_string())?;
+    let link = temp.path().join("active");
+    symlink(target, &link).map_err(|e| e.to_string())?;
+    // POSIX rename atomically replaces the symlink itself, not its target.
+    std::fs::rename(&link, active).map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
+pub fn update(home: &Path, key: &str) -> Result<(), String> {
+    update_with(home, key, Options::compile(Vec::new()))
+}
+
+/// Update a managed package, re-screening its source with the approved leaves.
+///
+/// # Errors
+/// Returns an error on fetch, screening, build, or activation failure, preserving the active snapshot.
+#[cfg(unix)]
+pub fn update_with(home: &Path, key: &str, options: Options) -> Result<(), String> {
+    update_using_downloader(
+        home,
+        key,
+        super::github_install::download,
+        super::github_install::release_asset,
+        options,
+    )
+}
+
+/// Update a managed package, re-screening its source with the approved leaves.
+///
+/// # Errors
+/// Returns an error on fetch, screening, build, or activation failure, preserving the active snapshot.
+#[cfg(unix)]
+fn update_using_downloader(
+    home: &Path,
+    key: &str,
+    download_github: impl FnOnce(
+        &super::github_install::GithubSpec,
+    ) -> Result<(tempfile::TempDir, PathBuf, String), String>,
+    fetch_release: impl FnMut(&super::github_install::GithubSpec, &str, &str) -> Result<Vec<u8>, String>,
+    options: Options,
+) -> Result<(), String> {
+    use std::os::unix::fs::symlink;
+    let _lock = mutation_lock(home)?;
+    let (old, old_dir) = read_receipt(home, key)?;
+    let mut download = None;
+    let mut github = old.github.clone();
+    let source = if let Some(origin) = &mut github {
+        let (temp, source, commit) = download_github(&origin.spec)?;
+        origin.commit = commit;
+        download = Some(temp);
+        source
+    } else {
+        match &old.workspace {
+            Some(selection) => {
+                let selected = workspace_member(&selection.root, &selection.member)?;
+                if selected != old.source {
+                    return Err("workspace member location changed".into());
+                }
+                selected
+            }
+            None => old.source.clone(),
+        }
+    };
+    // Approved leaves recorded by the original installation carry over to updates, as does
+    // the caller's capabilities verifier: an updated emitter meets the same descriptor check.
+    let mut options = Options {
+        force: true,
+        allow_leaves: options
+            .allow_leaves
+            .iter()
+            .chain(
+                old.leaves
+                    .iter()
+                    .filter(|l| !leaf_screen::DEFAULT_ALLOWED.contains(&l.as_str())),
+            )
+            .cloned()
+            .collect(),
+        // Update a prebuilt installation from the original release, never by compiling.
+        build: match old.prebuilt {
+            Some(ref tag) => Build::Prebuilt { tag: tag.clone() },
+            None => options.build,
+        },
+        verify: options.verify,
+    };
+    options.allow_leaves.sort();
+    options.allow_leaves.dedup();
+    let (new, stored) = stage(
+        home,
+        &source,
+        old.workspace.clone(),
+        github,
+        &options,
+        fetch_release,
+    )?;
+    drop(download);
+    if new.provider != old.provider || new.name != old.name {
+        cleanup(&stored);
+        return Err("updated package identity changed".into());
+    }
+    // Swap the links the package already serves, add the roles it gained (an existing
+    // destination is refused, never replaced), then drop the roles it lost. Every change is
+    // recorded so a failure restores the prior installation before the snapshot is discarded.
+    let active_links = links(home, &old);
+    let new_links = links(home, &new);
+    let mut swapped = Vec::new();
+    let mut created = Vec::new();
+    let mut removed = Vec::new();
+    let result = (|| {
+        for (active, relative) in &active_links {
+            // Create a temporary symlink in the same directory, then atomically replace it.
+            let temp = tempfile::Builder::new()
+                .prefix(".update-")
+                .tempdir_in(active.parent().ok_or("invalid link path")?)
+                .map_err(|e| e.to_string())?;
+            let link = temp.path().join("active");
+            symlink(stored.join(relative), &link).map_err(|e| e.to_string())?;
+            let old_target = old_dir.join(relative);
+            if std::fs::read_link(active).ok() != Some(old_target.clone()) {
+                return Err("active package changed during update".to_string());
+            }
+            std::fs::rename(&link, active).map_err(|e| e.to_string())?;
+            swapped.push((active.clone(), old_target));
+        }
+        for (active, relative) in &new_links {
+            if !active_links.iter().any(|(a, _)| a == active) {
+                symlink(stored.join(relative), active).map_err(|e| e.to_string())?;
+                created.push(active.clone());
+            }
+        }
+        for (active, relative) in &active_links {
+            if !new_links.iter().any(|(a, _)| a == active) {
+                std::fs::remove_file(active).map_err(|e| e.to_string())?;
+                removed.push((active.clone(), old_dir.join(relative)));
+            }
+        }
+        Ok::<_, String>(())
+    })();
+    if result.is_ok() {
+        cleanup(&old_dir);
+        return result;
+    }
+    for (active, old_target) in removed {
+        if let Err(error) = symlink(old_target, &active) {
+            eprintln!(
+                "warning: cannot restore previous installation {}: {error}",
+                active.display()
+            );
+        }
+    }
+    for active in created {
+        if let Err(error) = std::fs::remove_file(&active) {
+            eprintln!(
+                "warning: cannot remove partial update {}: {error}",
+                active.display()
+            );
+        }
+    }
+    for (active, old_target) in swapped {
+        if let Err(error) = swap_link(&active, &old_target) {
+            eprintln!(
+                "warning: cannot restore previous installation {}: {error}",
+                active.display()
+            );
+        }
+    }
+    cleanup(&stored);
+    result
+}
+
+/// Update a managed package using an injected GitHub request transport.
+///
+/// # Errors
+/// Returns an error on fetch, validation, or activation failure, preserving the active snapshot.
+#[cfg(unix)]
+pub fn update_github_using(
+    home: &Path,
+    key: &str,
+    mut request: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    let request = std::cell::RefCell::new(&mut request);
+    let request = &request;
+    update_using_downloader(
+        home,
+        key,
+        move |spec| super::github_install::download_using(spec, &mut *request.borrow_mut()),
+        |_, _, _| Err("prebuilt package update needs a release asset transport".into()),
+        Options::compile(Vec::new()),
+    )
+}
+
+/// Update a managed package using injected GitHub transports: `request` serves API metadata
+/// and source archives, `asset` serves release asset bodies.
+///
+/// # Errors
+/// Returns an error on fetch, validation, or activation failure, preserving the active snapshot.
+#[cfg(unix)]
+pub fn update_github_using_release(
+    home: &Path,
+    key: &str,
+    mut request: impl FnMut(&str) -> Result<Vec<u8>, String>,
+    mut asset: impl FnMut(&str) -> Result<Vec<u8>, String>,
+    options: Options,
+) -> Result<(), String> {
+    let request = std::cell::RefCell::new(&mut request);
+    let request = &request;
+    update_using_downloader(
+        home,
+        key,
+        move |spec| super::github_install::download_using(spec, &mut *request.borrow_mut()),
+        move |spec, tag, file| {
+            super::github_install::release_asset_using(
+                spec,
+                tag,
+                file,
+                &mut *request.borrow_mut(),
+                &mut asset,
+            )
+        },
+        options,
+    )
+}
+
+#[cfg(unix)]
+pub fn remove(home: &Path, key: &str) -> Result<(), String> {
+    let _lock = mutation_lock(home)?;
+    let (receipt, stored) = read_receipt(home, key)?;
+    let active = links(home, &receipt);
+    // Validate every link before removing any of them: a hybrid package leaves as a whole.
+    for (path, relative) in &active {
+        if std::fs::read_link(path).ok() != Some(stored.join(relative)) {
+            return Err("active package changed during removal".into());
+        }
+    }
+    for (path, _) in &active {
+        std::fs::remove_file(path).map_err(|e| e.to_string())?;
+    }
+    std::fs::remove_dir_all(stored).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(unix)]
+pub fn install(home: &Path, source: &Path) -> Result<(), String> {
+    install_with(home, source, Options::compile(Vec::new()))
+}
+
+/// Install a local package directory with the supplied policy.
+///
+/// # Errors
+/// Returns an error when validation, screening, building, or activation fails.
+#[cfg(unix)]
+pub fn install_with(home: &Path, source: &Path, options: Options) -> Result<(), String> {
+    install_selected(
+        home,
+        source,
+        None,
+        None,
+        &options,
+        super::github_install::release_asset,
+    )
+}
+
+/// Install a declared workspace member and retain the member selection for updates.
 #[cfg(unix)]
 pub fn install_workspace(home: &Path, root: &Path, member: &str) -> Result<(), String> {
+    install_workspace_with(home, root, member, Options::compile(Vec::new()))
+}
+
+/// Install a declared workspace member with the supplied policy.
+///
+/// # Errors
+/// Returns an error when validation, screening, building, or activation fails.
+#[cfg(unix)]
+pub fn install_workspace_with(
+    home: &Path,
+    root: &Path,
+    member: &str,
+    options: Options,
+) -> Result<(), String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let selected = workspace_member(&root, member)?;
     install_selected(
@@ -542,11 +1289,12 @@ pub fn install_workspace(home: &Path, root: &Path, member: &str) -> Result<(), S
             member: member.to_owned(),
         }),
         None,
-        false,
+        &options,
+        super::github_install::release_asset,
     )
 }
 
-/// Install a GitHub source library pinned to a resolved commit.
+/// Install a GitHub package pinned to a resolved commit.
 ///
 /// # Errors
 /// Returns an error when fetching, validating, or activating the package fails.
@@ -555,7 +1303,7 @@ pub fn install_github(home: &Path, spec: &super::github_install::GithubSpec) -> 
     install_github_with_force(home, spec, false)
 }
 
-/// Install a GitHub library, optionally replacing the same managed identity.
+/// Install a GitHub package, optionally replacing the same managed identity.
 ///
 /// # Errors
 /// Returns an error when fetching, validating, or activating the package fails.
@@ -574,7 +1322,61 @@ pub fn install_github_with_force(
             spec: spec.clone(),
             commit,
         }),
-        force,
+        &Options {
+            force,
+            allow_leaves: Vec::new(),
+            build: Build::Compile,
+            verify: None,
+        },
+        super::github_install::release_asset,
+    )
+}
+
+/// Install a GitHub package with an injected transport and policy.
+///
+/// # Errors
+/// Returns an error when fetching, validating, or activating the package fails.
+#[cfg(unix)]
+pub fn install_github_using_with(
+    home: &Path,
+    spec: &super::github_install::GithubSpec,
+    options: Options,
+    request: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    install_github_using_release(
+        home,
+        spec,
+        options,
+        request,
+        super::github_install::request_asset,
+    )
+}
+
+/// Install using injected GitHub API and release-asset transports.
+///
+/// # Errors
+/// Returns an error when fetching, validating, or activating the package fails.
+#[cfg(unix)]
+pub fn install_github_using_release(
+    home: &Path,
+    spec: &super::github_install::GithubSpec,
+    options: Options,
+    mut request: impl FnMut(&str) -> Result<Vec<u8>, String>,
+    mut asset: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    let (_temp, source, commit) = super::github_install::download_using(spec, &mut request)?;
+    install_selected(
+        home,
+        &source,
+        None,
+        Some(GithubOrigin {
+            spec: spec.clone(),
+            commit,
+        }),
+        &options,
+        |spec, tag, file| {
+            super::github_install::release_asset_using(spec, tag, file, &mut request, &mut asset)
+        },
     )
 }
 
@@ -588,10 +1390,10 @@ pub fn install_github_using(
     spec: &super::github_install::GithubSpec,
     request: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<(), String> {
-    install_github_using_force(home, spec, false, request)
+    install_github_using_with(home, spec, Options::compile(Vec::new()), request)
 }
 
-/// Install a GitHub library with an injected transport and optional replacement.
+/// Install a GitHub package with an injected transport and optional replacement.
 ///
 /// # Errors
 /// Returns an error when fetching, validating, or activating the package fails.
@@ -602,16 +1404,16 @@ pub fn install_github_using_force(
     force: bool,
     request: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<(), String> {
-    let (_temp, source, commit) = super::github_install::download_using(spec, request)?;
-    install_selected(
+    install_github_using_with(
         home,
-        &source,
-        None,
-        Some(GithubOrigin {
-            spec: spec.clone(),
-            commit,
-        }),
-        force,
+        spec,
+        Options {
+            force,
+            allow_leaves: Vec::new(),
+            build: Build::Compile,
+            verify: None,
+        },
+        request,
     )
 }
 
@@ -632,171 +1434,6 @@ pub fn install_github_with_force(
     Err("GitHub library installation is only supported on Unix".into())
 }
 
-#[cfg(unix)]
-fn install_selected(
-    home: &Path,
-    source: &Path,
-    workspace: Option<WorkspaceSelection>,
-    github: Option<GithubOrigin>,
-    force: bool,
-) -> Result<(), String> {
-    use std::os::unix::fs::symlink;
-    if !home.is_absolute() {
-        return Err("library home must be absolute".into());
-    }
-    let _lock = mutation_lock(home)?;
-    let receipt = validate(source)?;
-    if list(home)?.iter().any(|(provider, name, _, _)| {
-        !(force && provider == &receipt.provider && name == &receipt.name)
-            && (name == &receipt.name || provider == &receipt.name || name == &receipt.provider)
-    }) {
-        return Err("package name is already installed".into());
-    }
-    let libraries = home.join("libraries");
-    std::fs::create_dir_all(&libraries).map_err(|e| e.to_string())?;
-    let active = libraries.join(&receipt.provider);
-    let previous = match std::fs::symlink_metadata(&active) {
-        Ok(_) if force => {
-            let (old, dir) = read_receipt(home, &receipt.provider)?;
-            if old.name != receipt.name {
-                return Err("installed package identity differs".into());
-            }
-            Some(dir)
-        }
-        Ok(_) => {
-            return Err(format!(
-                "library destination already exists: {}",
-                active.display()
-            ));
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.to_string()),
-    };
-    let (copied, stored) = stage(home, source, workspace, github)?;
-    if copied.provider != receipt.provider
-        || copied.name != receipt.name
-        || copied.version != receipt.version
-    {
-        cleanup(&stored);
-        return Err("package changed during installation".into());
-    }
-    let activation = (|| -> Result<(), String> {
-        if let Some(old_dir) = &previous {
-            let temp = tempfile::Builder::new()
-                .prefix(".replace-")
-                .tempdir_in(&libraries)
-                .map_err(|e| e.to_string())?;
-            let link = temp.path().join("active");
-            symlink(stored.join("source"), &link).map_err(|e| e.to_string())?;
-            if std::fs::read_link(&active).map_err(|e| e.to_string())? != old_dir.join("source") {
-                return Err("active library changed during replacement".into());
-            }
-            // POSIX rename atomically replaces the symlink itself, not its target.
-            std::fs::rename(link, &active).map_err(|e| e.to_string())?;
-        } else {
-            symlink(stored.join("source"), &active).map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    })();
-    if activation.is_err() {
-        cleanup(&stored);
-    } else if let Some(old_dir) = previous {
-        cleanup(&old_dir);
-    }
-    activation
-}
-
-#[cfg(unix)]
-pub fn update(home: &Path, provider: &str) -> Result<(), String> {
-    update_using_downloader(home, provider, super::github_install::download)
-}
-
-/// Update a managed library using an injected GitHub request transport.
-///
-/// # Errors
-/// Returns an error on fetch, validation, or activation failure, preserving the active snapshot.
-#[cfg(unix)]
-pub fn update_github_using(
-    home: &Path,
-    provider: &str,
-    request: impl FnMut(&str) -> Result<Vec<u8>, String>,
-) -> Result<(), String> {
-    update_using_downloader(home, provider, |spec| {
-        super::github_install::download_using(spec, request)
-    })
-}
-
-#[cfg(unix)]
-fn update_using_downloader(
-    home: &Path,
-    provider: &str,
-    download_github: impl FnOnce(
-        &super::github_install::GithubSpec,
-    ) -> Result<(tempfile::TempDir, PathBuf, String), String>,
-) -> Result<(), String> {
-    use std::os::unix::fs::symlink;
-    let _lock = mutation_lock(home)?;
-    let (old, old_dir) = read_receipt(home, provider)?;
-    let mut download = None;
-    let mut github = old.github.clone();
-    let source = if let Some(origin) = &mut github {
-        let (temp, source, commit) = download_github(&origin.spec)?;
-        origin.commit = commit;
-        download = Some(temp);
-        source
-    } else {
-        match &old.workspace {
-            Some(selection) => {
-                let selected = workspace_member(&selection.root, &selection.member)?;
-                if selected != old.source {
-                    return Err("workspace member location changed".into());
-                }
-                selected
-            }
-            None => old.source.clone(),
-        }
-    };
-    let (new, stored) = stage(home, &source, old.workspace, github)?;
-    drop(download);
-    let result = (|| {
-        if new.provider != old.provider || new.name != old.name {
-            return Err("updated package identity changed".into());
-        }
-        // Create a temporary symlink in the same directory, then atomically replace the active one.
-        let temp = tempfile::Builder::new()
-            .prefix(".update-")
-            .tempdir_in(home.join("libraries"))
-            .map_err(|e| e.to_string())?;
-        let link = temp.path().join("active");
-        symlink(stored.join("source"), &link).map_err(|e| e.to_string())?;
-        let active = home.join("libraries").join(provider);
-        if std::fs::read_link(&active).map_err(|e| e.to_string())? != old_dir.join("source") {
-            return Err("active library changed during update".into());
-        }
-        std::fs::rename(link, active).map_err(|e| e.to_string())?;
-        Ok(())
-    })();
-    if result.is_ok() {
-        cleanup(&old_dir);
-    } else {
-        cleanup(&stored);
-    }
-    result
-}
-
-#[cfg(unix)]
-pub fn remove(home: &Path, provider: &str) -> Result<(), String> {
-    let _lock = mutation_lock(home)?;
-    let (_, stored) = read_receipt(home, provider)?;
-    let active = home.join("libraries").join(provider);
-    if std::fs::read_link(&active).map_err(|e| e.to_string())? != stored.join("source") {
-        return Err("active library changed during removal".into());
-    }
-    std::fs::remove_file(active).map_err(|e| e.to_string())?;
-    std::fs::remove_dir_all(stored).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 #[cfg(not(unix))]
 pub fn install(_home: &Path, _source: &Path) -> Result<(), String> {
     Err("local library installation is only supported on Unix".into())
@@ -806,10 +1443,10 @@ pub fn install_workspace(_home: &Path, _root: &Path, _member: &str) -> Result<()
     Err("local library installation is only supported on Unix".into())
 }
 #[cfg(not(unix))]
-pub fn update(_home: &Path, _provider: &str) -> Result<(), String> {
+pub fn update(_home: &Path, _key: &str) -> Result<(), String> {
     Err("local library installation is only supported on Unix".into())
 }
 #[cfg(not(unix))]
-pub fn remove(_home: &Path, _provider: &str) -> Result<(), String> {
+pub fn remove(_home: &Path, _key: &str) -> Result<(), String> {
     Err("local library installation is only supported on Unix".into())
 }
