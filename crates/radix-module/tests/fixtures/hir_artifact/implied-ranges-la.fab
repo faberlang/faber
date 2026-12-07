@@ -49,6 +49,14 @@ incipit {
         nota a, b
     }
 
+    itera ante 3 cum ante 3 sit a cum b {
+        nota a, b
+    }
+
+    itera usque 2, ante 3 cum usque 2 sit a, b cum c {
+        nota a, b, c
+    }
+
     itera ex [1, 2] cum [3, 4] sit x cum y {
         nota x, y
     }
@@ -60,6 +68,9 @@ incipit {
         redde k
     }
     nota reducta via summa usque 3 per 2 sit k {
+        redde k
+    }
+    nota reducta via summa ante 3 cum usque 2 sit k cum l {
         redde k
     }
 }

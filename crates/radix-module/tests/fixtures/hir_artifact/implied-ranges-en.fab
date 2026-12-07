@@ -49,6 +49,14 @@ main {
         print a, b
     }
 
+    for exclusive 3 with exclusive 3 let a with b {
+        print a, b
+    }
+
+    for inclusive 2, exclusive 3 with inclusive 2 let a, b with c {
+        print a, b, c
+    }
+
     for from [1, 2] with [3, 4] let x with y {
         print x, y
     }
@@ -60,6 +68,9 @@ main {
         return k
     }
     print reduce via sum inclusive 3 step 2 let k {
+        return k
+    }
+    print reduce via sum exclusive 3 with inclusive 2 let k with l {
         return k
     }
 }

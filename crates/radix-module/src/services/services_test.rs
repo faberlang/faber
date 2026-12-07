@@ -1009,7 +1009,10 @@ fn fhir_range_facts(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts>
 
     let mut ranges = Ranges { facts: Vec::new(), locksteps: 0 };
     ranges.visit_program(&unit.hir);
-    assert_eq!(ranges.locksteps, 5, "list and range locksteps survive alongside implied ranges");
+    assert_eq!(
+        ranges.locksteps, 7,
+        "list, range and range-lockstep heads survive alongside implied ranges"
+    );
     ranges.facts
 }
 
@@ -1045,29 +1048,40 @@ fn assert_fhir_range_provenance(unit: &crate::driver::AnalyzedModule) -> Vec<Fhi
             (Ex, true, "literal:Int(2)", false),
             (In, true, "literal:Int(1)", false),
             (Ex, true, "literal:Int(2)", false),
+            (Ex, true, "literal:Int(3)", false),
+            (Ex, true, "literal:Int(3)", false),
+            (In, true, "literal:Int(2)", false),
+            (Ex, true, "literal:Int(3)", false),
+            (In, true, "literal:Int(2)", false),
             (Ex, true, "literal:Int(4)", false),
             (In, true, "literal:Int(3)", false),
             (In, true, "unary:Neg(literal:Int(2))", false),
             (Ex, true, "literal:Int(4)", false),
             (In, true, "literal:Int(3)", true),
+            (Ex, true, "literal:Int(3)", false),
+            (In, true, "literal:Int(2)", false),
         ],
         "each source range retains its ordered semantics"
     );
-    assert_eq!(facts.len(), 23, "fixture covers simple, comma-nested loops and reductions");
-    assert_eq!(facts.iter().filter(|fact| fact.implied_start).count(), 19);
+    assert_eq!(
+        facts.len(),
+        30,
+        "fixture covers simple, comma-nested, range-lockstep loops and reductions"
+    );
+    assert_eq!(facts.iter().filter(|fact| fact.implied_start).count(), 26);
     assert_eq!(
         facts
             .iter()
             .filter(|fact| fact.kind == radix_hir::HirRangeKind::Exclusive)
             .count(),
-        13
+        17
     );
     assert_eq!(
         facts
             .iter()
             .filter(|fact| fact.kind == radix_hir::HirRangeKind::Inclusive)
             .count(),
-        10
+        13
     );
     assert_eq!(facts.iter().filter(|fact| fact.step.is_some()).count(), 5);
     assert_eq!(
