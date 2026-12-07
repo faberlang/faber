@@ -85,7 +85,6 @@ fn input_ended() → bool {
 # Maps to: fs.writeSync(1, data) / process.stdout.write
 
 # Pour bytes to stdout (sync)
-# Opener must be valor (SEM010); cast list<b8> → valor like solum.funde.
 @ public
 fn write_bytes(list<b8> data) → void ⇥ fault.IoFault {
     return call 'consolum:funde' (data ↦ value) ↦ void
@@ -110,9 +109,10 @@ fn write_line(string msg) → void ⇥ fault.IoFault {
 }
 
 # Convenience spelling of `write_line`: one line to stdout with a newline.
-# Import it as `import from "norma:console" { print }` and call `print("hi")`;
-# formatting stays in the caller's file (`print("§"(x))`). Same route as
-# `write_line`.
+# Import it as `import from "norma:console" let { print }` and call `print("hi")`,
+# or import the namespace (`import from "norma:console" let console`) and call
+# `console.print("hi")`; formatting stays in the caller's file (`console.print("§"(x))`).
+# Same route as `write_line`.
 @ public
 fn print(string msg) → void ⇥ fault.IoFault {
     return call 'consolum:dic' (msg + "\n") ↦ void

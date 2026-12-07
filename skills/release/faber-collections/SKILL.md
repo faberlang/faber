@@ -26,6 +26,8 @@ assuming byte indexing. Maps provide `.keys()` and `.values()`; membership
 need a handler. The same distinction applies to text:
 
 ```fab
+import from "norma:console" let console
+
 main {
     let list<int> xs ← [10, 20, 30]
     let string s ← "héj"
@@ -33,34 +35,40 @@ main {
     far ← far + 5
 
     # bracket read: in range only (out of range would end the run)
-    print xs[1]
-    print s[1]
+    console.print("§"(xs[1]))
+    console.print("§"(s[1]))
 
     # get: the element, or none
-    print xs.get(1)
-    print xs.get(far)
-    print s.get(1)
-    print s.get(far)
+    console.print("§"(xs.get(1) coalesce 0))
+    console.print("§"(xs.get(far) coalesce 0))
+    console.print("§"(s.get(1) coalesce '?'))
+    console.print("§"(s.get(far) coalesce '?'))
 
     # at: the element, or a report that a default or a handler takes
-    print xs.at(1) ⊥ 0
-    print xs.at(far) ⊥ 0
-    print s.at(1) ⊥ '?'
-    print s.at(far) ⊥ '?'
+    console.print("§"(xs.at(1) ⊥ 0))
+    console.print("§"(xs.at(far) ⊥ 0))
+    console.print("§"(s.at(1) ⊥ '?'))
+    console.print("§"(s.at(far) ⊥ '?'))
 
+    mut string list_status ← ""
     do {
-        print xs.at(far)
+        let int v ← xs.at(far)
+        list_status ← "§"(v)
     }
     catch err {
-        print "list at reported"
+        list_status ← "list at reported"
     }
+    console.print(list_status)
 
+    mut string text_status ← ""
     do {
-        print s.at(far)
+        let char c ← s.at(far)
+        text_status ← "§"(c)
     }
     catch err {
-        print "text at reported"
+        text_status ← "text at reported"
     }
+    console.print(text_status)
 }
 ```
 

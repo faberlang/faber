@@ -13,6 +13,8 @@ work. Keep input preparation and output handling on the host; use shaped
 shape and element types. See `faber corpus search kernel` for complete examples.
 
 ```fab
+import from "norma:console" let console
+
 kernel scale_default(f32 x) → f32 {
     return x * 2.0
 }
@@ -32,7 +34,7 @@ fn tier_count() → int {
 }
 
 main {
-    print tier_count()
+    console.print("§"(tier_count()))
 }
 ```
 
@@ -40,6 +42,8 @@ A shaped kernel launch takes a mutable output explicitly; this example
 converts each lane and reads the result on the host:
 
 ```fab
+import from "norma:console" let console
+
 @ public
 kernel floornum<size N>(tensor<f32, [N]> qs, mut tensor<i32, [N]> cells) → void {
     for from qs at [i] thread lane let q {
@@ -54,10 +58,9 @@ main {
     floornum(qs, mut cells)
 
     for exclusive 7 let k {
-        print cells[[k]]
+        console.print("§"(cells[[k]]))
     }
 }
-
 ```
 
 ## Execution and operations

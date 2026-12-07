@@ -10,12 +10,14 @@ for the live signatures of the installed version. Module paths stay English
 in all reader locales; member names follow the locale. Import a namespace with
 `import from "norma:fs" let fs`, or individual members with
 `import from "norma:console" let { print }`. The core guide has a complete
-console example. Handle failable calls (E1137) with `do`/`catch`, `⊥`, or a
+console example. Handle failable calls (`E1137`) with `do`/`catch`, `⊥`, or a
 compatible `⇥` channel; do not assume every module uses the same error type.
+In particular, `console.print` fails with `fault.IoFault` — calling it inside a
+helper function outside `main` requires `⇥ fault.IoFault`, `do`/`catch`, or `⊥`.
 
 | Module | Starting point |
 | --- | --- |
-| `norma:console` | `print`/`write_line` output; `read_line()` returns optional input. Output can fail. |
+| `norma:console` | `console.print(...)` / `write_line(...)` output (`⇥ fault.IoFault`); `read_line()` returns optional input. |
 | `norma:fs` | `read_file` into a typed `string`, `read_bytes`, `read_lines`, and write operations. File operations can fail. |
 | `norma:process` | `argv()` for arguments, `read_env(name)` for optional environment data, `cwd()` for working directory. |
 | `norma:text` | `join(segments, separator)`, `reverse`, `chars`; string methods cover trim/split/case. |
@@ -33,16 +35,18 @@ with an empty document unless that is the application's intended policy.
 Read text with `read_file<string>` and handle the I/O error at the boundary:
 
 ```fab
-import from "norma:fs"
+import from "norma:console" let console
+import from "norma:fs" let fs
 
 main {
+    mut string output ← ""
     do {
-        let string body ← fs.read_file<string>("input.txt")
-        print body
+        output ← fs.read_file<string>("input.txt")
     }
     catch err {
-        print err
+        output ← "§"(err)
     }
+    console.print(output)
 }
 ```
 
@@ -52,7 +56,8 @@ This complete example serializes a document, parses it back and handles a
 parse or conversion error without confusing it with an optional:
 
 ```fab
-import from "norma:json"
+import from "norma:console" let console
+import from "norma:json" let json
 
 @ json
 class Payload {
@@ -68,17 +73,19 @@ main {
     let json encoded ← payload ↦ json
     let string wire ← json.stringify(encoded)
     let json ∪ none tentativa ← json.try_parse(wire)
-    print payload.name
-    print wire
-    print tentativa
+    console.print(payload.name)
+    console.print(wire)
+    console.print("§"(tentativa))
 
+    mut string roundtrip_name ← ""
     do {
         let json reparsed ← json.parse(wire)
         let Payload roundtrip ← reparsed ↦ Payload
-        print roundtrip.name
+        roundtrip_name ← roundtrip.name
     }
     catch err {
-        print err
+        roundtrip_name ← "§"(err)
     }
+    console.print(roundtrip_name)
 }
 ```

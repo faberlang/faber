@@ -15,6 +15,8 @@ reported as E1137; add a handler, default, or compatible channel. An unhandled
 failable call directly in `main` aborts instead; handle it for recovery. This example covers both recovery forms:
 
 ```fab
+import from "norma:console" let console
+
 class Acct {
     mut int bal
 
@@ -30,19 +32,27 @@ class Acct {
 
 main {
     mut Acct a ← Acct { bal = 10 }
+    mut string msg ← ""
 
     do {
-        print a.withdraw(3)
-        print a.withdraw(30)
+        let int first ← a.withdraw(3)
+        let int second ← a.withdraw(30)
+        msg ← "§, §"(first, second)
     }
     catch e {
-        print "caught §"(e)
+        msg ← "caught §"(e)
     }
 
-    print a.withdraw(1) ⊥ (-1)
-    print a.withdraw(99) ⊥ (-1)
+    console.print(msg)
+    console.print("§"(a.withdraw(1) ⊥ (-1)))
+    console.print("§"(a.withdraw(99) ⊥ (-1)))
 }
 ```
+
+Do not mix failable calls with **different** error types inside a single
+`do { ... } catch err { ... }` block (`E0879`): for example, `a.withdraw(...)`
+throws `string` while `console.print(...)` throws `fault.IoFault`. Compute or
+bind inside `do`/`catch`, then print outside (or handle each call separately).
 
 `panic` and a failed `assert` terminate execution; `catch` does not recover
 them. `require condition throw error` and `reject condition throw error`

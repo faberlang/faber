@@ -21,8 +21,10 @@ Check `args.length()` or use `args.get(0)` before indexing an optional input.
 This entry prints the raw user arguments:
 
 ```fab
+import from "norma:console" let console
+
 main args args {
-    print args
+    console.print("§"(args))
 }
 ```
 

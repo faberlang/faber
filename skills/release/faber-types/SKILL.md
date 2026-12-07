@@ -16,6 +16,8 @@ and `switch` for open values such as strings or numbers. Match is a statement,
 not a value expression. This complete union example uses generic payloads:
 
 ```fab
+import from "norma:console" let console
+
 union Opt<T> {
     Some {
         T v
@@ -37,8 +39,8 @@ fn unwrap_or<T>(Opt<T> o, T d) → T {
 main {
     let Opt<int> a ← variant Some { v = 4 } ∷ Opt<int>
     let Opt<int> b ← variant Nada ∷ Opt<int>
-    print unwrap_or(a, 0)
-    print unwrap_or(b, 0)
+    console.print("§"(unwrap_or(a, 0)))
+    console.print("§"(unwrap_or(b, 0)))
 }
 ```
 

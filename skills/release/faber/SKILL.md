@@ -50,6 +50,8 @@ a new line with `#`; `//` is not a comment. Conditions use `if`, `elif`,
 and a list, collecting and sorting formatted rows:
 
 ```fab
+import from "norma:console" let console
+
 main {
     mut map<string, int> stock ← empty
     stock["pear"] ← 3
@@ -63,7 +65,7 @@ main {
 
     rows.sort()
     for from rows let row {
-        print row
+        console.print(row)
     }
 }
 ```
