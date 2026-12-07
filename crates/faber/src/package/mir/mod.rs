@@ -1563,9 +1563,8 @@ pub(crate) fn session_dispatcher(
         super::device::DeviceImageBackend::Cuda | super::device::DeviceImageBackend::CudaSpanned
     );
     let amd = backend == super::device::DeviceImageBackend::Amd;
-    // CUDA and AMD share one emitter and so one kernel ABI: count-one resources (scalars,
-    // vectors, by-value structs, extents) are device pointers, never inline bytes, and
-    // neither refuses a width the way Metal's requirement rows do.
+    // Pointer-backed CUDA and AMD entries use the arena; CUDA KIR entries
+    // override this before resource binding because their printed ABI is inline.
     let pointer_abi = cuda || amd;
     let gpu_library = if cuda {
         super::resolve_cuda_libdevice(input).map_err(|diagnostic| vec![*diagnostic])?
@@ -1953,6 +1952,7 @@ on the CPU device",
             .collect(),
     );
     dispatcher.borrow_mut().set_scalars_by_buffer(pointer_abi);
+    dispatcher.borrow_mut().set_cuda_kir_inline(cuda);
     dispatcher
         .borrow_mut()
         .set_streaming(stream_chunk_bytes, partition_count);
