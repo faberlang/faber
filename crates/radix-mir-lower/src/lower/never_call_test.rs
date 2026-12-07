@@ -95,3 +95,199 @@ fn generic_never_channel_is_infallible_after_specialization() {
             .any(|block| matches!(block.terminator.kind, MirTerminatorKind::TryCall { .. }))
     );
 }
+
+#[test]
+fn diverging_switch_and_type_test_discerne_lower_all_arms_without_refusal() {
+    let case = lower_case(
+        "+++ faber\n\
+         union Color { Red, Blue }\n\
+         fn switch_lit(int x) → int {\n\
+             switch x {\n\
+                 case 1 { return 10 }\n\
+                 default { return 20 }\n\
+             }\n\
+         }\n\
+         fn switch_union(Color c) → int {\n\
+             match c {\n\
+                 case Red { return 1 }\n\
+                 case Blue { return 2 }\n\
+             }\n\
+         }\n\
+         fn switch_multi(Color a, Color b) → int {\n\
+             match a with b {\n\
+                 case Red with Red { return 1 }\n\
+                 case Red with Blue { return 2 }\n\
+                 case Blue with Red { return 3 }\n\
+                 case Blue with Blue { return 4 }\n\
+             }\n\
+         }\n\
+         fn type_test_opt(string ∪ none v) → int {\n\
+             match v {\n\
+                 case none { return 0 }\n\
+                 case _ { return 1 }\n\
+             }\n\
+         }\n\
+         fn type_test_union(int ∪ string v) → int {\n\
+             match v {\n\
+                 case int let n { return n }\n\
+                 case string let s { return 1 }\n\
+             }\n\
+         }\n",
+    );
+    fn reachable_blocks(function: &MirFunction, start: MirBlockId) -> std::collections::HashSet<MirBlockId> {
+        let mut visited = std::collections::HashSet::new();
+        let mut work = vec![start];
+        while let Some(id) = work.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let block = function
+                .blocks
+                .iter()
+                .find(|b| b.id == id)
+                .expect("block exists");
+            match &block.terminator.kind {
+                MirTerminatorKind::Goto(target) => work.push(*target),
+                MirTerminatorKind::Branch { then_block, else_block, .. } => {
+                    work.push(*then_block);
+                    work.push(*else_block);
+                }
+                MirTerminatorKind::Switch { cases, default, .. } => {
+                    for case in cases {
+                        work.push(case.target);
+                    }
+                    work.push(*default);
+                }
+                MirTerminatorKind::TryCall { ok_block, error_block, .. } => {
+                    work.push(*ok_block);
+                    work.push(*error_block);
+                }
+                _ => {}
+            }
+        }
+        visited
+    }
+
+    for (name, min_returns) in [
+        ("switch_lit", 2),
+        ("switch_union", 2),
+        ("switch_multi", 4),
+        ("type_test_opt", 2),
+        ("type_test_union", 2),
+    ] {
+        let function = function_named(&case, name);
+        let reachable = reachable_blocks(function, function.blocks[0].id);
+        let return_count = function
+            .blocks
+            .iter()
+            .filter(|block| {
+                reachable.contains(&block.id) && matches!(block.terminator.kind, MirTerminatorKind::Return(Some(_)))
+            })
+            .count();
+        assert!(
+            return_count >= min_returns,
+            "{name} must reach every returning arm from entry (found {return_count} reachable returns, expected >= {min_returns})"
+        );
+    }
+
+    for name in ["type_test_opt", "type_test_union"] {
+        let function = function_named(&case, name);
+        let (then_block, else_block) = function
+            .blocks
+            .iter()
+            .find_map(|block| match block.terminator.kind {
+                MirTerminatorKind::Branch { then_block, else_block, .. } => Some((then_block, else_block)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name} must emit a type-test probe branch"));
+        for (edge, target) in [("then", then_block), ("else", else_block)] {
+            let edge_reachable = reachable_blocks(function, target);
+            assert!(
+                function.blocks.iter().any(|block| {
+                    edge_reachable.contains(&block.id)
+                        && matches!(block.terminator.kind, MirTerminatorKind::Return(Some(_)))
+                }),
+                "{name} probe {edge} edge must reach a return terminator instead of an unreachable trap"
+            );
+        }
+    }
+}
+
+#[test]
+fn value_producing_switch_discerne_remains_refused() {
+    use radix_hir::LibraryRegistry;
+    use radix_runtime_contract::display_tokens::DisplayTokens;
+    use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+    use radix_semantic::{
+        FunctionFactTable, PassConfig, Primitive, QualifiedIdentityTable, ResolvedUseIndex,
+        capability::FunctionProvenanceTable,
+    };
+    use radix_target::Target;
+
+    let source = "fn bad(int x) → void {\n\
+                      switch x {\n\
+                          case 1 { let int a ← 1 }\n\
+                          default { let int b ← 2 }\n\
+                      }\n\
+                  }\n";
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("load English locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed source");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let mut analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
+    let int_ty = analysis.types.primitive(Primitive::Int);
+    let hir = analysis.hir.as_mut().expect("analyzed HIR");
+    for item in &mut hir.items {
+        if let radix_hir::HirItemKind::Function(func) = &mut item.kind
+            && let Some(body) = &mut func.body
+        {
+            for stmt in &mut body.statements {
+                if let radix_hir::HirStatementKind::Expr(expr) = &mut stmt.kind
+                    && matches!(expr.kind, radix_hir::HirExpressionKind::Match { .. })
+                {
+                    expr.ty = Some(int_ty);
+                }
+            }
+        }
+    }
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+        hir: analysis.hir.as_ref().expect("analyzed HIR"),
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let errors = lower_analyzed_unit(view, MirLoweringOptions::default())
+        .err()
+        .expect("value-producing switch discerne must remain refused");
+    assert!(
+        errors
+            .iter()
+            .any(|err| err.issue.contains("discerne") && err.issue.ends_with("_not_yet")),
+        "expected value-producing discerne refusal, got {errors:?}"
+    );
+}

@@ -123,7 +123,7 @@ impl FunctionBuilder<'_> {
             return self.lower_type_test_discerne_expr(scrutinee, arms, expr);
         }
         let ty = self.expr_ty(expr)?;
-        if !self.is_vacuum(ty) {
+        if !self.is_vacuum(ty) && !self.is_never(ty) {
             self.errors.push(MirError::not_yet(
                 expr.span,
                 "value-producing discerne before switch MIR lowering",
@@ -192,10 +192,10 @@ impl FunctionBuilder<'_> {
             let reaches_join = self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
             if reaches_join {
                 self.switch_to(join_id);
-            } else {
-                self.seal_unreachable(join_id, expr.span);
+                return Some(MirOperand::Constant(MirConstant::Unit));
             }
-            return Some(MirOperand::Constant(MirConstant::Unit));
+            self.seal_unreachable(join_id, expr.span);
+            return None;
         }
 
         // A closed-set switch with no default (`casu verum` / `casu falsum`)
@@ -225,10 +225,11 @@ impl FunctionBuilder<'_> {
 
         if reaches_join {
             self.switch_to(join_id);
+            Some(MirOperand::Constant(MirConstant::Unit))
         } else {
             self.seal_unreachable(join_id, expr.span);
+            None
         }
-        Some(MirOperand::Constant(MirConstant::Unit))
     }
 
     /// Reuse semantic coverage to decide whether a missing default has a dead edge.
@@ -266,10 +267,11 @@ impl FunctionBuilder<'_> {
         let all_arms_return = arms.iter().all(arm_body_returns);
         // A shared place can be read after any arm edge; a block-local value ID cannot.
         // Direct-return arms need no normal result slot, even if the enclosing match is typed.
-        let destination = if all_arms_return || self.is_vacuum(MirType::semantic(result_ty)) {
+        let result_mir_ty = MirType::semantic(result_ty);
+        let destination = if all_arms_return || self.is_vacuum(result_mir_ty) || self.is_never(result_mir_ty) {
             None
         } else {
-            Some(MirPlace::temp(self.push_temp(MirType::semantic(result_ty), expr.span)))
+            Some(MirPlace::temp(self.push_temp(result_mir_ty, expr.span)))
         };
         let join_id = self.fresh_block(expr.span);
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
@@ -415,12 +417,13 @@ impl FunctionBuilder<'_> {
         }
         if reaches_join {
             self.switch_to(join_id);
+            destination
+                .map(MirOperand::Place)
+                .or(Some(MirOperand::Constant(MirConstant::Unit)))
         } else {
             self.seal_unreachable(join_id, expr.span);
+            None
         }
-        destination
-            .map(MirOperand::Place)
-            .or(Some(MirOperand::Constant(MirConstant::Unit)))
     }
 
     /// Bind a successful type-test subject to a fresh immutable local of `bound_ty`.
@@ -469,7 +472,13 @@ impl FunctionBuilder<'_> {
             };
             self.lower_block_to_destination(block, destination, MirType::semantic(result_ty), arm.span)?;
         } else {
-            self.lower_expr_value(&arm.body)?;
+            // A diverging arm (e.g. `return` or `throw`) seals its frontier and
+            // legitimately yields `None` from `lower_expr_value`. Only abort arm
+            // lowering when an error occurred while the current block stays open.
+            let lowered = self.lower_expr_value(&arm.body);
+            if self.current_is_open() && lowered.is_none() {
+                return None;
+            }
         }
         Some(())
     }
