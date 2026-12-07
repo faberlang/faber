@@ -16,6 +16,12 @@ pub(crate) fn make(arena: *const super::Arena, value: Magnus) -> *const u8 {
     arena.put_drop(value).cast::<u8>()
 }
 
+/// A pooled handle: the lowering releases it once its only use, as an operand
+/// of the `inf` arithmetic it was materialized for, has read it.
+pub(crate) fn make_pooled(arena: *const super::Arena, value: Magnus) -> *const u8 {
+    crate::arena::arena_ref(arena).put_inf(value).cast::<u8>()
+}
+
 /// # Safety
 ///
 /// `handle` came from this module.
@@ -106,7 +112,23 @@ pub extern "C" fn __faber_clif_v1_inf_from_float(
 /// An inf from an `i64`.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_inf_int(arena: *const super::Arena, value: i64) -> *const u8 {
-    make(arena, Magnus::from_i64(value))
+    make_pooled(arena, Magnus::from_i64(value))
+}
+
+/// Release a pooled `inf` handle (from `inf_int`, `inf_wide` or
+/// `wide_limbs_to_inf`) whose copies and last use the caller has accounted for.
+/// The limbs are dropped now; the slot is reused by the next pooled handle.
+///
+/// /// # Safety
+///
+/// `handle` is a pooled handle that nothing reads after this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_release(
+    arena: *const super::Arena,
+    handle: *const u8,
+) {
+    // SAFETY: the caller guarantees the handle is pooled and unread afterwards.
+    unsafe { crate::arena::arena_ref(arena).release_inf(handle.cast_mut().cast::<Magnus>()) };
 }
 
 /// An inf from a 128-bit exact intermediate (low half, high half).
@@ -116,7 +138,7 @@ pub extern "C" fn __faber_clif_v1_inf_wide(
     low: i64,
     high: i64,
 ) -> *const u8 {
-    make(arena, Magnus::from_i128(super::join_wide(low, high)))
+    make_pooled(arena, Magnus::from_i128(super::join_wide(low, high)))
 }
 
 /// An inf from its decimal digits (a constant).
@@ -694,6 +716,103 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_unbox(
 #[cfg(test)]
 mod tests {
     use super::rounded_float_integer;
+    use crate::arena::Arena;
+
+    /// Run `iterations` of `acc = acc + step`, materializing the `int` step as a
+    /// pooled handle and releasing it after the arithmetic read it, as the
+    /// lowering does. Returns the final value and the arena's allocation count.
+    fn accumulating_loop(iterations: usize, arena: &Arena) -> (String, usize, usize, usize) {
+        let arena_ptr = std::ptr::from_ref(arena);
+        let mut acc = super::__faber_clif_v1_inf_int(arena_ptr, 0);
+        let mut text = String::new();
+        for _ in 0..iterations {
+            let step = super::__faber_clif_v1_inf_int(arena_ptr, 3);
+            let next = unsafe { super::__faber_clif_v1_inf_binary(arena_ptr, acc, step, 0) };
+            unsafe { super::__faber_clif_v1_inf_release(arena_ptr, step) };
+            acc = next;
+            text = unsafe { super::text(acc) };
+        }
+        (
+            text,
+            arena.allocations(),
+            arena.used_bytes(),
+            arena.idle_inf_slots(),
+        )
+    }
+
+    #[test]
+    fn inf_loop_reclaim_pooled_step_handles_reuse_one_slot_and_drop_node() {
+        let short = Arena::new();
+        let (text, allocations, used, idle) = accumulating_loop(4, &short);
+        assert_eq!(text, "12");
+        // The step handle is pooled and released each iteration: one slot and
+        // one drop node serve every iteration, so the idle list stays at one.
+        assert_eq!(idle, 1);
+        let long = Arena::new();
+        let (text, long_allocations, long_used, long_idle) = accumulating_loop(2_000, &long);
+        assert_eq!(text, "6000");
+        // Each iteration still allocates the escaping accumulator result on the
+        // root arena (one slot + one node, small inline values): the pooled
+        // step adds exactly one slot and node over the whole run, not per
+        // iteration. Growth in allocations and bytes is 2 and 2 inline slots
+        // per iteration for the accumulator alone.
+        assert_eq!(long_idle, 1);
+        assert_eq!(
+            long_allocations - allocations,
+            2 * (2_000 - 4),
+            "only the root-arena accumulator is allocated per iteration"
+        );
+        assert!(
+            long_used - used
+                <= (2_000 - 4) * (size_of::<super::Magnus>() + size_of::<usize>() * 3 + 32),
+            "the retained bytes are the accumulator slot and node only"
+        );
+    }
+
+    #[test]
+    fn inf_loop_reclaim_keeps_root_handles_and_unreleased_pooled_aliases_valid() {
+        let arena = Arena::new();
+        let arena_ptr = std::ptr::from_ref(&arena);
+        let root = unsafe {
+            super::__faber_clif_v1_inf_binary(
+                arena_ptr,
+                super::__faber_clif_v1_inf_int(arena_ptr, 40),
+                super::__faber_clif_v1_inf_int(arena_ptr, 2),
+                0,
+            )
+        };
+        let kept = super::__faber_clif_v1_inf_int(arena_ptr, 7);
+        let alias = kept;
+        // Releasing other pooled handles, and reusing their slots, leaves
+        // the root handle and the unreleased alias untouched.
+        for index in 0..500 {
+            let step = super::__faber_clif_v1_inf_int(arena_ptr, index);
+            unsafe { super::__faber_clif_v1_inf_release(arena_ptr, step) };
+        }
+        assert_eq!(unsafe { super::text(root) }, "42");
+        assert_eq!(unsafe { super::text(alias) }, "7");
+        assert_eq!(unsafe { super::text(kept) }, "7");
+        let after = unsafe { super::__faber_clif_v1_inf_binary(arena_ptr, root, alias, 0) };
+        assert_eq!(unsafe { super::text(after) }, "49");
+        drop(arena);
+    }
+
+    #[test]
+    fn inf_loop_reclaim_reused_pooled_slots_drop_exactly_once_at_teardown() {
+        let arena = Arena::new();
+        let arena_ptr = std::ptr::from_ref(&arena);
+        for index in 0..1_000_i64 {
+            let big = super::__faber_clif_v1_inf_wide(arena_ptr, index, -1);
+            assert_eq!(
+                unsafe { super::text(big) },
+                (-1_i128 << 64 | index as u128 as i128).to_string()
+            );
+            unsafe { super::__faber_clif_v1_inf_release(arena_ptr, big) };
+        }
+        // One slot and one drop node served the thousand heap-owning values.
+        assert_eq!(arena.allocations(), 2);
+        drop(arena);
+    }
 
     #[test]
     fn unsigned_open_data_unboxes_to_exact_inf() {

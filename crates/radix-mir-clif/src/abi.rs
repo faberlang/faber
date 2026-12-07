@@ -2118,6 +2118,13 @@ pub const INF_INT: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: Some(Ptr),
 };
+/// Releases a pooled inf handle (`inf_int`, `inf_wide`, `wide_limbs_to_inf`) whose only
+/// use, as an operand the lowering materialized it for, has read it.
+pub const INF_RELEASE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_release",
+    params: &[Ptr],
+    ret: None,
+};
 /// An inf from a finite binary float after a rounding mode (0 floor, 1 ceil, 2 half-even, 3 trunc).
 /// A non-finite source returns null and sets [`PARSE_STATUS`] to a nonzero status.
 pub const INF_FROM_FLOAT: RuntimeSymbol = RuntimeSymbol {
@@ -4195,6 +4202,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_SCALAR_CONVERT,
     MAP_SCALAR_CONVERT,
     INF_INT,
+    INF_RELEASE,
     INF_FROM_FLOAT,
     INF_FROM_DEC,
     INF_WIDE,

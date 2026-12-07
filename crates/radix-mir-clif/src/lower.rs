@@ -2184,3 +2184,7 @@ mod union_rep_test;
 #[cfg(test)]
 #[path = "lower/byte_list_carrier_test.rs"]
 mod byte_list_carrier_test;
+
+#[cfg(test)]
+#[path = "lower/inf_loop_reclaim_test.rs"]
+mod inf_loop_reclaim_test;

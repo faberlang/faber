@@ -73,6 +73,11 @@ pub struct Arena {
     pub(crate) tensors: UnsafeCell<*mut crate::tensor::TensorHost>,
     /// Immutable text-to-character-list snapshots used by text cursor lowering.
     pub(crate) text_char_lists: RefCell<HashMap<usize, *mut crate::List>>,
+    /// Recycled `inf` slots: a released handle keeps its arena slot and drop
+    /// node, holding `Magnus` zero, and the next pooled `inf` reuses both. The
+    /// list grows with the largest simultaneously live pooled set, never with
+    /// the number of released handles.
+    pub(crate) inf_free: RefCell<Vec<*mut crate::magnus::Magnus>>,
     /// Test-only count of `alloc_raw` calls, so tests can bound how many
     /// fresh runs a sequence of operations allocates.
     #[cfg(test)]
@@ -98,6 +103,7 @@ impl Arena {
             tensor_region: crate::arena_region::Region::new(),
             tensors: UnsafeCell::new(std::ptr::null_mut()),
             text_char_lists: RefCell::new(HashMap::new()),
+            inf_free: RefCell::new(Vec::new()),
             #[cfg(test)]
             allocations: Cell::new(0),
         }
@@ -211,6 +217,44 @@ impl Arena {
     /// `put` also records the obligation automatically.
     pub(crate) fn put_drop<T>(&self, value: T) -> *mut T {
         self.put(value)
+    }
+
+    /// Store one pooled `inf`: a released slot when one is idle, else a fresh
+    /// root-arena slot with its drop obligation. Only the lowering releases
+    /// handles whose copies and last uses it has accounted for.
+    pub(crate) fn put_inf(&self, value: crate::magnus::Magnus) -> *mut crate::magnus::Magnus {
+        match self.inf_free.borrow_mut().pop() {
+            Some(slot) => {
+                // SAFETY: `slot` is a live arena slot holding a `Magnus` zero
+                // left by `release_inf`; the old value is overwritten here.
+                unsafe { slot.write(value) };
+                slot
+            }
+            None => self.put(value),
+        }
+    }
+
+    /// Release a pooled `inf` handle: destroy its limbs now and keep the slot
+    /// and drop node for reuse. The caller guarantees the handle is pooled and
+    /// that no copy of it is read afterwards.
+    ///
+    /// # Safety
+    ///
+    /// `handle` came from `put_inf` and is not read again after this call.
+    pub(crate) unsafe fn release_inf(&self, handle: *mut crate::magnus::Magnus) {
+        // SAFETY: `handle` addresses a live `Magnus` written by `put_inf`.
+        unsafe { handle.drop_in_place() };
+        // The linked drop node still points here, so the slot must hold a
+        // valid value until the arena drops.
+        // SAFETY: as above.
+        unsafe { handle.write(crate::magnus::Magnus::zero()) };
+        self.inf_free.borrow_mut().push(handle);
+    }
+
+    /// Test-only: how many released `inf` slots are idle for reuse.
+    #[cfg(test)]
+    pub(crate) fn idle_inf_slots(&self) -> usize {
+        self.inf_free.borrow().len()
     }
 
     /// Store a UTF-8 text handle as `[native i64 length][bytes]` in the arena.
@@ -550,7 +594,7 @@ impl<T: Copy> ArenaBuf<T> {
     }
 }
 
-fn arena_ref(arena: *const Arena) -> &'static Arena {
+pub(crate) fn arena_ref(arena: *const Arena) -> &'static Arena {
     // SAFETY: all arena pointers are supplied by the owning program entry and
     // remain live until that entry returns.
     unsafe { arena.as_ref() }.expect("clif runtime: null arena pointer")

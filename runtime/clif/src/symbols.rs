@@ -313,6 +313,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(inf, __faber_clif_v1_inf_from_bytes),
         sym!(inf, __faber_clif_v1_inf_from_float),
         sym!(inf, __faber_clif_v1_inf_int),
+        sym!(inf, __faber_clif_v1_inf_release),
         sym!(inf, __faber_clif_v1_inf_neg),
         sym!(inf, __faber_clif_v1_inf_parse),
         sym!(inf, __faber_clif_v1_inf_text),

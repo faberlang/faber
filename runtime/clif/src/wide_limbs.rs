@@ -604,7 +604,7 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_to_inf(
     handle: *const u8,
 ) -> *const u8 {
     let value = unsafe { to_magnus(handle) };
-    crate::inf::make(arena, value)
+    crate::inf::make_pooled(arena, value)
 }
 
 /// Exact integer binary operation on two wide-limbs operands, writing the `(dst_bits, dst_signed)`

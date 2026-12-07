@@ -236,36 +236,66 @@ impl FunctionLower<'_, '_> {
         lhs: (Value, Rep),
         rhs: (Value, Rep),
     ) -> Lowered<(Value, Rep)> {
-        let a = self.inf_operand(lhs.0, lhs.1)?;
-        let b = self.inf_operand(rhs.0, rhs.1)?;
-        if matches!(op, MirBinOp::Shl | MirBinOp::Shr) {
+        let (a, a_pooled) = self.inf_pooled_operand(lhs.0, lhs.1)?;
+        let (b, b_pooled) = self.inf_pooled_operand(rhs.0, rhs.1)?;
+        let result = if matches!(op, MirBinOp::Shl | MirBinOp::Shr) {
             let direction = self
                 .builder
                 .ins()
                 .iconst(types::I32, i64::from(op == MirBinOp::Shr));
-            let result = self
-                .call_runtime(&abi::INF_SHIFT, &[a, b, direction])?
-                .ok_or_else(|| Decline::new("inf shift result"))?;
-            return Ok((result, Rep::Inf));
-        }
-        let arithmetic = match op {
-            MirBinOp::Add => Some(0),
-            MirBinOp::Sub => Some(1),
-            MirBinOp::Mul => Some(2),
-            MirBinOp::Div => Some(3),
-            MirBinOp::Mod => Some(4),
-            MirBinOp::BitAnd => Some(5),
-            MirBinOp::BitOr => Some(6),
-            MirBinOp::BitXor => Some(7),
-            _ => None,
-        };
-        if let Some(code) = arithmetic {
+            self.call_runtime(&abi::INF_SHIFT, &[a, b, direction])?
+                .ok_or_else(|| Decline::new("inf shift result"))?
+        } else {
+            let arithmetic = match op {
+                MirBinOp::Add => Some(0),
+                MirBinOp::Sub => Some(1),
+                MirBinOp::Mul => Some(2),
+                MirBinOp::Div => Some(3),
+                MirBinOp::Mod => Some(4),
+                MirBinOp::BitAnd => Some(5),
+                MirBinOp::BitOr => Some(6),
+                MirBinOp::BitXor => Some(7),
+                _ => None,
+            };
+            let Some(code) = arithmetic else {
+                // A comparison reads the same materialized operands.
+                let order = self.inf_order(op, a, b);
+                self.release_pooled_operands(&[(a, a_pooled), (b, b_pooled)])?;
+                return order;
+            };
             let code = self.builder.ins().iconst(types::I32, code);
-            let result = self
-                .call_runtime(&abi::INF_BINARY, &[a, b, code])?
-                .ok_or_else(|| Decline::new("inf result"))?;
-            return Ok((result, Rep::Inf));
+            self.call_runtime(&abi::INF_BINARY, &[a, b, code])?
+                .ok_or_else(|| Decline::new("inf result"))?
+        };
+        // The handles the lowering materialized for this one statement are
+        // fresh values read only by the call above, so their limbs are dead
+        // here; the result and every stored operand stay on the root arena.
+        self.release_pooled_operands(&[(a, a_pooled), (b, b_pooled)])?;
+        Ok((result, Rep::Inf))
+    }
+
+    /// `inf_operand`, also reporting whether the handle was materialized here
+    /// (`true`) and so is pooled and released once this statement has read it.
+    fn inf_pooled_operand(&mut self, value: Value, rep: Rep) -> Lowered<(Value, bool)> {
+        Ok(match rep {
+            Rep::Inf => (value, false),
+            _ => (self.inf_operand(value, rep)?, true),
+        })
+    }
+
+    /// Release the materialized operands of the statement being lowered.
+    fn release_pooled_operands(&mut self, operands: &[(Value, bool)]) -> Lowered<()> {
+        for &(handle, pooled) in operands.iter().rev() {
+            if pooled {
+                // A release returns nothing, so only the lowering can fail.
+                self.call_runtime(&abi::INF_RELEASE, &[handle])?;
+            }
         }
+        Ok(())
+    }
+
+    /// Three-way order of two inf operands by the comparison `op`.
+    fn inf_order(&mut self, op: MirBinOp, a: Value, b: Value) -> Lowered<(Value, Rep)> {
         let cc = match op {
             MirBinOp::Eq => IntCC::Equal,
             MirBinOp::NotEq => IntCC::NotEqual,
@@ -797,6 +827,8 @@ impl FunctionLower<'_, '_> {
             let inverted = self
                 .call_runtime(&abi::INF_BINARY, &[negative, one, subtract])?
                 .ok_or_else(|| Decline::new("inf result"))?;
+            // `one` was materialized for this statement alone.
+            self.release_pooled_operands(&[(one, true)])?;
             return Ok((inverted, Rep::Inf));
         }
         if rep == Rep::Inf && op == MirUnOp::Neg {
