@@ -18,7 +18,7 @@ use std::fmt;
 ///
 /// Match variants and their named fields for classification, rather than the English
 /// `Display` text. Details describe the rejected snapshot without requiring the caller
-/// to inspect its bytes. [`crate::decode()`] returns these errors for wire/integrity
+/// to inspect its bytes. [`crate::decode_sexp()`] returns these errors for wire/integrity
 /// failures; the module driver can return them later while rebuilding live arenas.
 /// Only [`Self::Malformed`] exposes an underlying error through `std::error::Error::source`.
 /// A returned failure records the first violated gate, not an inventory of all defects; header
@@ -30,7 +30,7 @@ pub enum HirArtifactError {
     Malformed(postcard::Error),
 
     /// Input ended while reading a header field or the complete unit payload.
-    /// This is the unit decoder's classification of postcard's unexpected-end error.
+    /// Retained for callers classifying a truncated artifact.
     TruncatedArtifact,
 
     /// Artifact version differs from the one accepted by this build.

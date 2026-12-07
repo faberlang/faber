@@ -5,7 +5,7 @@
 //! HIR alone is not proof of completed analysis: producers must assemble coherent
 //! analyzed state. The wire records in [`artifact`] are public data, not validation tokens.
 //!
-//! [`decode()`] checks the exact schema version and derived wire-shape hash,
+//! [`decode_sexp()`] checks the exact schema version and derived wire-shape hash,
 //! deserializes exactly one unit, and rejects integrity violations before returning
 //! [`HirArtifact`]. These checks do not rerun semantic analysis, authenticate source,
 //! or establish target support. IDs remain module-local, and carried provider modules
@@ -41,19 +41,18 @@ mod pages_test;
 /// Unit snapshot schema and portable semantic fact records.
 ///
 /// Construct records from one coherent analyzed module and its arenas; public fields and serde
-/// deserialization do not themselves establish the integrity checks performed by [`decode()`].
+/// deserialization do not themselves establish the integrity checks performed by [`decode_sexp()`].
 pub mod artifact;
 mod callable_discipline;
 mod conversion_policy;
 pub use callable_discipline::{CallableDisciplineKeyWire, CallableDisciplineWire};
 pub use conversion_policy::conversion_policy_verdicts;
-mod decode;
 mod error;
 /// Bundle manifest and package metadata.
 pub mod package;
 /// Canonical S-expression primitives for portable HIR values.
 pub mod sexp;
-/// Whole-artifact S-expression codec over the same integrity boundary as postcard.
+/// Whole-artifact S-expression codec and integrity boundary.
 pub use sexp::{decode_sexp, encode_sexp};
 mod shape;
 
@@ -95,8 +94,6 @@ mod widen_node_test;
 pub use artifact::DisplayTokensWire;
 /// Unit wire records; their contracts are documented in [`artifact`].
 pub use artifact::*;
-/// Positional postcard unit decoding boundary.
-pub use decode::decode;
 /// Structured unit decode, integrity, and reconstruction failures.
 pub use error::HirArtifactError;
 /// Package metadata, defined in [`package`].

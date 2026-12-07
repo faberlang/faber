@@ -932,9 +932,9 @@ pub struct FunctionProvenanceTableWire {
 /// Exact unit-artifact schema version accepted by this build.
 ///
 /// Both older and newer versions fail closed with `HirArtifactError::UnsupportedSchemaVersion`;
-/// no compatibility decoder migrates them. The version is the first positional unit field,
-/// followed by `crate::wire_shape_hash()`, so the postcard decoder checks both before interpreting
-/// the payload. The package envelope has its own independent version in `crate::package`.
+/// no compatibility decoder migrates them. The text header carries the version and
+/// `crate::wire_shape_hash()`; both are checked before interpreting the payload.
+/// The bundle manifest has its own independent version in `crate::package`.
 ///
 /// Breaking changes include fields or enum variants anywhere in the directly serialized HIR,
 /// presentation, type/index snapshot, or persisted side tables, not just this module's records.
@@ -1593,7 +1593,7 @@ pub struct DisplayTokensWire {
 /// `radix-module/src/hir/serialize.rs` assembles this from coherent analyzed state and normalizes
 /// presentation witnesses. `radix-module/src/hir/artifact.rs` reconstructs live arenas and derived
 /// lookup state after decoding. This public struct is not a validation token: direct construction
-/// or serde deserialization can supply inconsistent data. Use `crate::decode` for unit
+/// or serde deserialization can supply inconsistent data. Use `crate::decode_sexp` for unit
 /// format/integrity checks before reconstruction.
 ///
 /// HIR, presentation, type/index arenas, resolver symbols, and side tables must belong to the same

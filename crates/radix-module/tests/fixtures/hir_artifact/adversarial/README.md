@@ -1,8 +1,7 @@
 # Adversarial Fixtures for HIR Artifact (U4.3)
 
 **WARNING**: Every file in this directory contains deliberately corrupt postcard
-data. Do not attempt to `load_fhir()` on these files outside a test harness
-that expects `Err(HirArtifactError::*)`.
+data. These historical binary fixtures are not accepted by the text loader.
 
 ## File Layout
 
@@ -21,14 +20,6 @@ that expects `Err(HirArtifactError::*)`.
 | `duplicate_owner_anchor.bin` | Two owners sharing one anchor | `InvalidPresentation { issue: "duplicate_owner_anchor", … }` |
 | `duplicate_attachment_owner.bin` | Two attachments naming one owner | `InvalidPresentation { issue: "duplicate_attachment_owner", … }` |
 | `dangling_comment_symbol.bin` | CommentLine Symbol beyond interner | `DanglingIndex { kind: "Symbol", … }` |
-
-## Loading for Tests
-
-```rust
-let bytes = include_bytes!("fixtures/hir_artifact/adversarial/truncated_minimal.bin");
-let result = radix::hir::artifact::load_fhir(bytes);
-assert!(matches!(result, Err(HirArtifactError::TruncatedArtifact)));
-```
 
 ## Code of Fixture Generation
 

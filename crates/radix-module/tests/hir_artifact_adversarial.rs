@@ -23,13 +23,6 @@ use radix_hir_fhir::{
 use radix_lexer::Symbol;
 use radix_types::{DefId, TypeId, TypeTable};
 
-// Keep existing binary corruption cases at the decoder boundary while migrating to text.
-fn load_fhir(bytes: &[u8]) -> Result<radix_module::driver::AnalyzedModule, HirArtifactError> {
-    let artifact = radix_hir_fhir::decode(bytes)?;
-    let text = radix_hir_fhir::encode_sexp(&artifact)?;
-    radix_module::hir::artifact::load_package_unit_sexp(&text)
-}
-
 // Remove a used symbol from the declared interner in the actual text payload.
 fn load_with_missing_symbol(
     artifact: &radix_hir_fhir::HirArtifact,
@@ -156,11 +149,6 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
     }
 }
 
-/// Serialize a HirArtifact to postcard bytes for adversarial tests.
-fn serialize_artifact(artifact: &radix_hir_fhir::HirArtifact) -> Vec<u8> {
-    postcard::to_allocvec(artifact).expect("serialize test artifact")
-}
-
 fn serialize_text(artifact: &radix_hir_fhir::HirArtifact) -> String {
     radix_hir_fhir::encode_sexp(artifact).expect("serialize text artifact")
 }
@@ -171,69 +159,44 @@ fn load_text(text: &str) -> Result<radix_module::driver::AnalyzedModule, HirArti
 
 // ── Adversarial tests (missing classes vs U2.4) ────────────────────────────
 
-/// Malformed: garbage bytes that cannot decode as any valid postcard payload.
-///
-/// Feeds a long run of 0xFF bytes after a valid u32 prefix to trigger a
-/// postcard deserialization error that is NOT `DeserializeUnexpectedEnd`
-/// (which would map to `Truncated`). The resulting `Malformed(_)` carries
-/// the inner `postcard::Error`.
+/// Malformed text is refused at the loader boundary.
 #[test]
 fn hir_artifact_adversarial_malformed() {
-    // sequence: the current schema version (valid varint), then unending
-    // 0xFF varint that causes DeserializeBadVarint → Malformed.
-    let mut bytes = vec![SCHEMA_VERSION as u8];
-    bytes.extend(std::iter::repeat_n(0xFFu8, 256));
-    let result = load_fhir(&bytes);
-    match result {
-        Err(HirArtifactError::Malformed(_)) => {} // expected: any Malformed variant
-        Err(other) => panic!("expected Malformed, got {other:?}"),
-        Ok(_) => panic!("expected Malformed, got Ok"),
-    }
+    assert!(matches!(
+        load_text("(artifact"),
+        Err(HirArtifactError::MalformedSnapshot { .. })
+    ));
 }
 
-/// Schema-v1 payload: version prefix 1 is rejected before field layout.
-///
-/// A schema-v1 artifact carries no presentation field; the loader reads the
-/// version prefix first and must reject it with `UnsupportedSchemaVersion`
-/// rather than attempting (and failing) to interpret the v1 field layout.
+/// An old schema version is rejected before interpreting the artifact payload.
 #[test]
 fn hir_artifact_adversarial_schema_v1_rejected() {
-    // 0x01 = schema_version=1 (v1 artifact prefix), then garbage payload.
-    // The version prefix is read before full payload interpretation.
-    let mut bytes = vec![0x01u8];
-    bytes.extend(std::iter::repeat_n(0xAAu8, 64));
-    let result = load_fhir(&bytes);
-    match result {
-        Err(HirArtifactError::UnsupportedSchemaVersion { found, expected }) => {
-            assert_eq!(found, 1);
-            assert_eq!(expected, SCHEMA_VERSION);
-        }
-        Err(other) => panic!("expected UnsupportedSchemaVersion(found=1), got {other:?}"),
-        Ok(_) => panic!("expected UnsupportedSchemaVersion(found=1), got Ok"),
-    }
+    let text = format!("(artifact (header 1 {}))", radix_hir_fhir::wire_shape_hash());
+    assert!(matches!(
+        load_text(&text),
+        Err(HirArtifactError::UnsupportedSchemaVersion { found: 1, expected: SCHEMA_VERSION })
+    ));
 }
 
 /// Dangling TypeId: a `TypeId` reference exceeds the type arena size.
 ///
 /// Sets the function's `err_ty` to `Some(TypeId(100))`, well past the
-/// primitive-only type table (~15 entries). Validated during the type
-/// arena walk (gap 4.2) in `validate_referential_integrity`.
+/// primitive-only type table (~15 entries). The text reader rejects it
+/// before arena reconstruction.
 #[test]
 fn hir_artifact_adversarial_dangling_type_id() {
     let mut artifact = minimal_test_artifact();
     if let HirItemKind::Function(ref mut f) = artifact.hir.items[0].kind {
         f.err_ty = Some(TypeId(100));
     }
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
-        Err(HirArtifactError::DanglingIndex { kind, index, arena_size }) => {
-            assert_eq!(kind, "TypeId");
-            assert_eq!(index, 100);
-            assert!(arena_size > 0, "type arena should not be empty");
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", detail }) => {
+            assert_eq!(detail, "parameter type outside table");
         }
-        Err(other) => panic!("expected DanglingIndex(TypeId, 100), got {other:?}"),
-        Ok(_) => panic!("expected DanglingIndex(TypeId, 100), got Ok"),
+        Err(other) => panic!("expected out-of-table type, got {other:?}"),
+        Ok(_) => panic!("expected out-of-table type, got Ok"),
     }
 }
 

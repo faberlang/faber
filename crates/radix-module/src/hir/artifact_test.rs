@@ -7,11 +7,6 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-// Keep binary corruption fixtures exercising the legacy decoder until migrated to text.
-fn load_fhir(bytes: &[u8]) -> Result<AnalyzedModule, HirArtifactError> {
-    reconstruct_unit(radix_hir_fhir::decode(bytes)?)
-}
-
 fn load_text(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
     super::load_package_unit_sexp(text)
 }
@@ -119,11 +114,9 @@ fn non_malformed_has_no_source() {
 
 #[test]
 fn malformed_rejects_garbage_bytes() {
-    // Now that truncation detection is active, short garbage may be
-    // classified as Truncated. This test verifies that garbage bytes
-    // never panic — any structured error variant is acceptable.
-    let result = load_fhir(b"\x00\x01\x02\xff\xfe\xfd");
-    assert!(result.is_err(), "garbage bytes must error, got Ok");
+    // Invalid text must never panic or reach reconstruction.
+    let result = load_text("(invalid");
+    assert!(matches!(result, Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })));
 }
 
 /// Construct a minimal valid HirArtifact for loader tests.
@@ -229,9 +222,9 @@ fn empty_presentation() -> radix_hir::HirPresentation {
     radix_hir::HirPresentation::empty()
 }
 
-/// Serialize an artifact to postcard bytes for round-trip testing.
-fn serialize_artifact(artifact: &HirArtifact) -> Vec<u8> {
-    postcard::to_allocvec(artifact).expect("serialize test artifact")
+/// Serialize an artifact to text for round-trip testing.
+fn serialize_artifact(artifact: &HirArtifact) -> String {
+    serialize_text(artifact)
 }
 
 #[test]
@@ -420,8 +413,52 @@ fn resolved_use_locals_survive_the_fhir_round_trip() {
         .expect("selective import fixture analyzes");
 
     let artifact = from_analyzed(&original, "selective-import", "selective-import.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize selective-import artifact");
-    let loaded = load_fhir(&bytes).expect("selective-import artifact must load");
+    let bytes = serialize_text(&artifact);
+    let loaded = load_text(&bytes).expect("selective-import artifact must load");
+
+    // A callable presentation is accepted only when its children witness the signature.
+    let mut corrupt = artifact.clone();
+    let form = corrupt
+        .presentation
+        .authored_types
+        .iter_mut()
+        .find(|entry| {
+            entry.form.args.len() == 2
+                && matches!(
+                    artifact.types.types().get(entry.form.ty.0 as usize),
+                    Some(radix_types::Type::Func(_))
+                )
+        })
+        .expect("fixture has callable type form");
+    let radix_hir::HirTypeFormArg::Type(child) = &mut form.form.args[0] else {
+        panic!("type argument")
+    };
+    child.ty = radix_types::TypeId(5);
+    assert!(
+        matches!(
+            load_text(&serialize_text(&corrupt)),
+            Err(HirArtifactError::InvalidPresentation { issue: "nested_witness_mismatch", .. })
+        ),
+        "bad callable child must be refused"
+    );
+    let mut corrupt = artifact.clone();
+    let form = corrupt
+        .presentation
+        .authored_types
+        .iter_mut()
+        .find(|entry| {
+            entry.form.args.len() == 2
+                && matches!(
+                    artifact.types.types().get(entry.form.ty.0 as usize),
+                    Some(radix_types::Type::Func(_))
+                )
+        })
+        .unwrap();
+    form.form.args.pop();
+    assert!(matches!(
+        load_text(&serialize_text(&corrupt)),
+        Err(HirArtifactError::InvalidPresentation { issue: "canonical_shape", .. })
+    ));
 
     assert_eq!(
         loaded.resolved_uses.locals_used(),
@@ -472,7 +509,7 @@ fn selective_import_rust_emit_is_identical_after_load() {
     // Pins the emitted form: an unused private selective import is not
     // emitted, as direct generation does today. The loaded pipeline used to
     // emit `use crate::console::write_bytes as output_bytes;` for it because
-    // every import counted as used after `load_fhir`.
+    // every import counted as used after `load_text`.
     use crate::codegen::{Target, generate_from_analyzed};
     use crate::driver::{Config, Session, analyze_source};
     use crate::hir::serialize::from_analyzed;
@@ -498,8 +535,8 @@ fn selective_import_rust_emit_is_identical_after_load() {
     );
 
     let artifact = from_analyzed(&direct, "selective-import", "selective-import.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize selective-import artifact");
-    let loaded = load_fhir(&bytes).expect("selective-import artifact must load");
+    let bytes = serialize_text(&artifact);
+    let loaded = load_text(&bytes).expect("selective-import artifact must load");
     let loaded_output = generate_from_analyzed(Target::HirRust, &loaded, &surface).expect("loaded Rust codegen");
     let loaded_code = output_code(&loaded_output);
 
@@ -982,8 +1019,8 @@ fn optional_function_alias_round_trips() {
     let original = analyze_source(&session, "optional-call-flatten.fab", source, AnalyzeRequest::default())
         .expect("optional function alias fixture analyzes");
     let artifact = from_analyzed(&original, "optional-call-flatten", "optional-call-flatten.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize optional function alias artifact");
-    load_fhir(&bytes).expect("optional function alias artifact must load");
+    let bytes = serialize_text(&artifact);
+    load_text(&bytes).expect("optional function alias artifact must load");
 }
 
 #[test]
@@ -1171,41 +1208,11 @@ fn fhir_artifact_keeps_inferred_set_literal_hole() {
 
 #[test]
 fn loader_fail_closed() {
-    // Malformed: garbage bytes → Malformed variant.
-    // A current SCHEMA_VERSION prefix (accepted), then unterminated varints
-    // that cause DeserializeBadVarint rather than DeserializeUnexpectedEnd.
-    // A 0x01 prefix is the schema-v1 rejection path (UnsupportedSchemaVersion),
-    // not Malformed — the version prefix is read before payload interpretation.
-    let garbage: Vec<u8> = {
-        let mut v = vec![radix_hir_fhir::SCHEMA_VERSION as u8]; // schema_version = current (accepted) version
-        v.extend(std::iter::repeat_n(0xFFu8, 256));
-        v
-    };
-    let result = load_fhir(&garbage);
-    match result {
-        Err(HirArtifactError::Malformed(_)) => {}
-        Err(other) => panic!("expected Malformed, got {other:?}"),
-        Ok(_) => panic!("expected Malformed, got Ok"),
-    }
-
-    // Truncated: empty slice → Truncated variant.
-    let result = load_fhir(b"");
-    match result {
-        Err(HirArtifactError::TruncatedArtifact) => {}
-        Err(other) => panic!("expected Truncated, got {other:?}"),
-        Ok(_) => panic!("expected Truncated, got Ok"),
-    }
-
-    // Truncated: partial valid data → Truncated variant.
-    let valid = minimal_test_artifact();
-    let full_bytes = serialize_artifact(&valid);
-    // Slice off the last byte to trigger DeserializeUnexpectedEnd.
-    let truncated_bytes = &full_bytes[..full_bytes.len() - 1];
-    let result = load_fhir(truncated_bytes);
-    match result {
-        Err(HirArtifactError::TruncatedArtifact) => {}
-        Err(other) => panic!("expected Truncated from partial bytes, got {other:?}"),
-        Ok(_) => panic!("expected Truncated from partial bytes, got Ok"),
+    for text in ["(invalid", "", "(artifact (header"] {
+        assert!(
+            matches!(load_text(text), Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })),
+            "invalid text must be rejected"
+        );
     }
 
     // Version mismatch: same artifact but with future schema version.
@@ -1228,11 +1235,11 @@ fn loader_fail_closed() {
 #[test]
 fn loader_referential_integrity() {
     // ── Dangling DefId (non-builtin, not in registry) ──
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
     let bad_def_id = radix_types::DefId(50000);
     artifact.gpu_builtins = vec![(bad_def_id, radix_hir_fhir::GpuBuiltinWire::GlobalInvocationX)];
     let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::DanglingIndex { kind, index, .. }) => {
             assert_eq!(kind, "DefId");
@@ -1270,13 +1277,13 @@ fn loader_referential_integrity() {
 
     // ── Dangling TypeId ──
     use radix_hir::{HirFunction, HirItemKind};
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
     // Add a function with an out-of-bounds TypeId in a parameter.
     let bad_func = HirFunction {
         name: radix_lexer::Symbol(0),
         type_params: Vec::new(),
         params: vec![radix_hir::HirParam {
-            def_id: radix_types::DefId(0),
+            def_id: radix_types::DefId(radix_types::USER_DEF_ID_BASE + 2),
             name: radix_lexer::Symbol(0),
             ty: radix_types::TypeId(9999),
             mode: radix_hir::HirParamMode::Owned,
@@ -1304,14 +1311,13 @@ fn loader_referential_integrity() {
     // Replace the existing item with the corrupt function.
     artifact.hir.items[0].kind = HirItemKind::Function(Box::new(bad_func));
     let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let result = load_text(&bytes);
     match result {
-        Err(HirArtifactError::DanglingIndex { kind, index, .. }) => {
-            assert_eq!(kind, "TypeId");
-            assert_eq!(index, 9999);
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", detail }) => {
+            assert_eq!(detail, "parameter type outside table");
         }
-        Err(other) => panic!("expected DanglingIndex(TypeId, 9999), got {other:?}"),
-        Ok(_) => panic!("expected DanglingIndex(TypeId, 9999), got Ok"),
+        Err(other) => panic!("expected out-of-table parameter type, got {other:?}"),
+        Ok(_) => panic!("expected out-of-table parameter type, got Ok"),
     }
 
     // ── Dangling Symbol ──
@@ -1571,19 +1577,16 @@ fn serialize_load_roundtrip_ok() {
 
 // ── U2.4: Adversarial fixture tests ─────────────────────────────────
 
-/// Truncate a valid serialized artifact mid-stream → Truncated.
+/// Truncated text must be rejected before reconstruction.
 #[test]
-fn adversarial_truncated_postcard() {
-    let artifact = minimal_test_artifact();
-    let bytes = serialize_artifact(&artifact);
-    // Slice off the last byte to trigger DeserializeUnexpectedEnd → Truncated.
-    let truncated = &bytes[..bytes.len() - 1];
-    let result = load_fhir(truncated);
-    match result {
-        Err(HirArtifactError::TruncatedArtifact) => {}
-        Err(other) => panic!("expected Truncated, got {other:?}"),
-        Ok(_) => panic!("expected Truncated, got Ok"),
-    }
+fn adversarial_truncated_text() {
+    let artifact = text_minimal_test_artifact();
+    let text = serialize_text(&artifact);
+    let truncated = &text[..text.len() - 1];
+    assert!(matches!(
+        load_text(truncated),
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+    ));
 }
 
 /// Valid artifact with a future schema_version → UnsupportedSchemaVersion.
@@ -1604,17 +1607,17 @@ fn adversarial_version_mismatch() {
     }
 }
 
-/// DefId(u32::MAX) in a field → DanglingIndex(DefId).
+/// Unregistered DefId in a field → DanglingIndex(DefId).
 #[test]
 fn adversarial_dangling_def_id() {
-    let mut artifact = minimal_test_artifact();
-    artifact.gpu_builtins = vec![(radix_types::DefId(u32::MAX), radix_hir_fhir::GpuBuiltinWire::GlobalInvocationX)];
+    let mut artifact = text_minimal_test_artifact();
+    artifact.gpu_builtins = vec![(radix_types::DefId(999999), radix_hir_fhir::GpuBuiltinWire::GlobalInvocationX)];
     let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::DanglingIndex { kind, index, arena_size }) => {
             assert_eq!(kind, "DefId");
-            assert_eq!(index, u32::MAX);
+            assert_eq!(index, 999999);
             assert!(arena_size > 0, "def_registry should not be empty");
         }
         Err(other) => panic!("expected DanglingIndex(DefId), got {other:?}"),
@@ -2349,8 +2352,8 @@ fn declaration_store_shape_pins_survive_fhir_round_trip() {
         pinned += direct.shape_obligations.stores.len();
 
         let artifact = crate::hir::serialize::from_analyzed(&direct, "shape-store", name);
-        let bytes = postcard::to_allocvec(&artifact).expect("serialize shape obligations");
-        let loaded = load_fhir(&bytes).expect("shape obligations survive validated FHIR load");
+        let bytes = serialize_text(&artifact);
+        let loaded = load_text(&bytes).expect("shape obligations survive validated FHIR load");
         assert_eq!(loaded.shape_obligations, direct.shape_obligations, "{name}");
     }
     assert!(pinned > 0, "no fixture exercised a declaration-store pin");
@@ -2591,8 +2594,8 @@ fn resolve(tf32[3] source) → f32 ⇥ string {
     assert!(direct_code.contains("crate::policy::ZeroGhost {}.remap"));
 
     let artifact = crate::hir::serialize::from_analyzed(&direct, "policy-round-trip", "consumer.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize imported-policy consumer");
-    let loaded = load_fhir(&bytes).expect("load imported-policy consumer");
+    let bytes = serialize_text(&artifact);
+    let loaded = load_text(&bytes).expect("load imported-policy consumer");
     let loaded_output =
         generate_from_analyzed(Target::HirRust, &loaded, &surface).expect("generate Rust after FHIR round-trip");
 
@@ -2786,8 +2789,8 @@ fn build(int x, list<b8> raw) → Box {
         &mut artifact.presentation,
         &unit.types,
     );
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize field arrows artifact");
-    let loaded = load_fhir(&bytes).expect("load_fhir validates field arrows artifact");
+    let bytes = serialize_text(&artifact);
+    let loaded = load_text(&bytes).expect("text loader validates field arrows artifact");
 
     use crate::codegen::{Target, generate_from_analyzed};
     let crate::Output::Faber(faber) =
@@ -3326,8 +3329,8 @@ functio noisy(f32 x) → f32 { scribe x redde x }";
         analyze_source(&session, "eligibility.fab", source, AnalyzeRequest::default()).expect("fixture analyzes");
     let artifact = crate::hir::serialize::from_analyzed(&direct, "eligibility", "eligibility.fab");
     assert!(artifact.kernel_eligibility.functions.iter().any(|(_, row)| row.reasons.iter().any(|reason| matches!(reason, radix_hir_fhir::EligibilityReasonWire::Legality(error) if error.issue.is_some()))));
-    let bytes = postcard::to_allocvec(&artifact).expect("encode facts");
-    let loaded = load_fhir(&bytes).expect("load facts");
+    let bytes = serialize_text(&artifact);
+    let loaded = load_text(&bytes).expect("load facts");
     assert_eq!(direct.kernel_eligibility, loaded.kernel_eligibility);
     assert_eq!(
         direct.application_view().kernel_eligibility,

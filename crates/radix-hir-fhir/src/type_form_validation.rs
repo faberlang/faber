@@ -2661,6 +2661,37 @@ fn validate_type_form(
                         check_index,
                     )?;
                 }
+                radix_types::Type::Func(signature) if !form.args.is_empty() => {
+                    let expected = signature
+                        .params
+                        .iter()
+                        .map(|param| param.ty)
+                        .chain(std::iter::once(signature.ret))
+                        .chain(signature.err);
+                    if level.0 != 0
+                        || form.args.len()
+                            != signature.params.len() + 1 + usize::from(signature.err.is_some())
+                    {
+                        return Err(type_presentation_issue("canonical_shape", site));
+                    }
+                    for (arg, ty) in form.args.iter().zip(expected) {
+                        validate_type_arg(
+                            arg,
+                            ty,
+                            site,
+                            root_slot,
+                            types,
+                            named_defs,
+                            alias_params,
+                            named_defaults,
+                            conversation,
+                            check_symbol,
+                            check_def,
+                            check_type,
+                            check_index,
+                        )?;
+                    }
+                }
                 radix_types::Type::Union(_)
                 | radix_types::Type::Intersection(_)
                 | radix_types::Type::Func(_) => {

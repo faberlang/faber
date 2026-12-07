@@ -1,10 +1,9 @@
 //! Structural fingerprint of the unit artifact's serde representation.
 //!
-//! Positional postcard fields can shift when a reachable type changes without a schema-version
-//! bump. This module traces `HirArtifact::Deserialize` with `serde_reflection`, serializes the
+//! A reachable type can change without a schema-version bump. This module traces `HirArtifact::Deserialize` with `serde_reflection`, serializes the
 //! completed ordered registry, and takes a 64-bit prefix of its SHA-256 digest. Unit writers store
-//! the result beside [`crate::SCHEMA_VERSION`]; [`crate::decode()`] and the S-expression header
-//! gates compare it before typed payload decoding. Package DTO/envelope shapes are not traced here.
+//! the result beside [`crate::SCHEMA_VERSION`]; the S-expression header gate compares it
+//! before typed payload decoding. Package DTO/envelope shapes are not traced here.
 //!
 //! The description includes reachable container/field names, field order, enum indices, and payload
 //! types. Renames can therefore change it even when postcard layout does not. This is a

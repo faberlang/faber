@@ -4,8 +4,7 @@
 //! presentation sidecar, type snapshot, interner, resolver snapshot, and every semantic side
 //! table of [`crate::HirArtifact`] travel as tagged sections of one `(artifact ...)` node.
 //! Decoding checks the schema version and wire-shape hash before the payload, then runs the
-//! same referential-integrity walk as the postcard decoder, so a reconstructed artifact
-//! passes the same acceptance boundary. Providers carry their own arenas and decode against
+//! referential-integrity walk before returning an artifact. Providers carry their own arenas and decode against
 //! their own tables, never the root's.
 
 use super::*;
@@ -236,11 +235,11 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
         discard_binding_exprs,
         deprecations,
     };
-    // Mirror the postcard boundary: same integrity walk, same acceptance meaning.
+    // Validate all references before returning the artifact.
     let type_count = artifact.types.type_count();
     let interner_len = artifact.interner.len();
     crate::validate::validate_referential_integrity(&artifact, type_count, interner_len)?;
-    // And the same step-fact re-derivation: a wire claim is not a proof.
+    // A serialized step fact is not a proof; derive it again.
     crate::step_fact::normalize_range_step_facts(&mut artifact);
     Ok(artifact)
 }
@@ -266,8 +265,8 @@ pub fn encode_sexp(artifact: &HirArtifact) -> Result<String, HirArtifactError> {
 ///
 /// The header is checked first: the schema version must equal [`SCHEMA_VERSION`] and the shape
 /// hash must equal [`crate::wire_shape_hash()`]. The payload is then decoded section by section
-/// and the same referential-integrity walk as the postcard decoder runs before the artifact is
-/// returned; rejection is ordered the same way, and no partial snapshot is returned on failure.
+/// and the referential-integrity walk runs before the artifact is returned; no partial snapshot
+/// is returned on failure.
 ///
 /// # Errors
 /// Returns [`HirArtifactError::UnsupportedSchemaVersion`] or

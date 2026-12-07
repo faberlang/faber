@@ -8,13 +8,6 @@ use radix_module::hir::serialize::from_analyzed;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-// Keep existing binary corruption cases at the decoder boundary while migrating to text.
-fn load_fhir(bytes: &[u8]) -> Result<radix_module::driver::AnalyzedModule, HirArtifactError> {
-    let artifact = radix_hir_fhir::decode(bytes)?;
-    let text = radix_hir_fhir::encode_sexp(&artifact)?;
-    radix_module::hir::artifact::load_package_unit_sexp(&text)
-}
-
 fn artifact() -> HirArtifact {
     let pack =
         radix_module::locale::LocalePack::from_toml_path(&radix_module::locale::workspace_locale_pack_path("en"))
@@ -50,12 +43,6 @@ main {
     let text = radix_hir_fhir::encode_sexp(&artifact).unwrap();
     radix_module::hir::artifact::load_package_unit_sexp(&text).expect("unmodified unit must load");
     artifact
-}
-
-fn refuse(artifact: &HirArtifact) -> HirArtifactError {
-    load_fhir(&postcard::to_allocvec(artifact).unwrap())
-        .err()
-        .expect("corruption must be refused")
 }
 
 fn refuse_text(artifact: &HirArtifact) -> HirArtifactError {
@@ -199,13 +186,25 @@ fn duplicate_shape_call_cannot_erase_guard_relations() {
 
 #[test]
 fn duplicate_interner_row_and_symbol_referring_to_it_are_refused() {
-    let mut corrupt = artifact();
-    let duplicate = corrupt.interner.len() as u32;
-    corrupt.interner.push(corrupt.interner[0].clone());
-    corrupt.hir.entry_args_name = Some(radix_lexer::Symbol(duplicate));
+    use handroll::sexp::Sexp;
+    let mut original = artifact();
+    original.hir.entry_args_name = Some(radix_lexer::Symbol(0));
+    let text = radix_hir_fhir::encode_sexp(&original).unwrap();
+    let mut document = radix_hir_fhir::sexp::parse_text(&text).unwrap();
+    let Sexp::List(ref mut sections) = document else {
+        panic!("artifact list")
+    };
+    let interner = sections
+        .iter_mut()
+        .find_map(|section| match section {
+            Sexp::List(items) if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "interner") => Some(items),
+            _ => None,
+        })
+        .expect("interner section");
+    interner.push(interner[1].clone());
     assert!(matches!(
-        refuse(&corrupt),
-        HirArtifactError::MalformedSnapshot { kind: "interner", .. }
+        radix_module::hir::artifact::load_package_unit_sexp(&document.to_string_pretty()),
+        Err(HirArtifactError::MalformedSnapshot { kind: "interner", .. })
     ));
 }
 
@@ -266,12 +265,11 @@ fn nested_provider_symbols_and_interners_are_validated() {
 }
 
 #[test]
-fn trailing_postcard_bytes_are_refused() {
-    let original = artifact();
-    let mut bytes = postcard::to_allocvec(&original).unwrap();
-    bytes.extend_from_slice(&[0, 0xff]);
+fn trailing_text_is_refused() {
+    let mut text = radix_hir_fhir::encode_sexp(&artifact()).unwrap();
+    text.push_str(" (extra)");
     assert!(matches!(
-        load_fhir(&bytes),
-        Err(HirArtifactError::MalformedSnapshot { kind: "artifact", .. })
+        radix_module::hir::artifact::load_package_unit_sexp(&text),
+        Err(HirArtifactError::MalformedSnapshot { .. })
     ));
 }
