@@ -145,12 +145,6 @@ fn reference_reduction_first_refusals_are_named() {
             "kernel without a verified C grid-reduction execution plan",
         ),
         (
-            "reference/concept/reducta-first-en/reducta-first-en.fab",
-            include_str!("../../../corpus/reference/concept/reducta-first-en/reducta-first-en.fab"),
-            "E1765",
-            "range first outside optional integer result",
-        ),
-        (
             "reference/concept/reducta-first-kernel-en/reducta-first-kernel-en.fab",
             include_str!(
                 "../../../corpus/reference/concept/reducta-first-kernel-en/reducta-first-kernel-en.fab"
@@ -159,50 +153,12 @@ fn reference_reduction_first_refusals_are_named() {
             "grid reduction outside the C floating subset",
         ),
         (
-            "reference/concept/reducta-first/reducta-first.fab",
-            include_str!("../../../corpus/reference/concept/reducta-first/reducta-first.fab"),
-            "E1765",
-            "range first outside optional integer result",
-        ),
-        (
-            "reference/concept/reducta-lockstep-en/reducta-lockstep-en.fab",
-            include_str!(
-                "../../../corpus/reference/concept/reducta-lockstep-en/reducta-lockstep-en.fab"
-            ),
-            "E1765",
-            "block expression outside the run-time tensor mean",
-        ),
-        (
             "reference/concept/reducta-lockstep-kernel-en/reducta-lockstep-kernel-en.fab",
             include_str!(
                 "../../../corpus/reference/concept/reducta-lockstep-kernel-en/reducta-lockstep-kernel-en.fab"
             ),
             "E1765",
             "kernel without a verified C grid-reduction execution plan",
-        ),
-        (
-            "reference/concept/reducta-lockstep-la/reducta-lockstep-la.fab",
-            include_str!(
-                "../../../corpus/reference/concept/reducta-lockstep-la/reducta-lockstep-la.fab"
-            ),
-            "E1765",
-            "block expression outside the run-time tensor mean",
-        ),
-        (
-            "reference/concept/reducta-lockstep-roundtrip-en/reducta-lockstep-roundtrip-en.fab",
-            include_str!(
-                "../../../corpus/reference/concept/reducta-lockstep-roundtrip-en/reducta-lockstep-roundtrip-en.fab"
-            ),
-            "E1765",
-            "block expression outside the run-time tensor mean",
-        ),
-        (
-            "reference/concept/reducta-lockstep-roundtrip-la/reducta-lockstep-roundtrip-la.fab",
-            include_str!(
-                "../../../corpus/reference/concept/reducta-lockstep-roundtrip-la/reducta-lockstep-roundtrip-la.fab"
-            ),
-            "E1765",
-            "block expression outside the run-time tensor mean",
         ),
         (
             "reference/concept/reducta-pro-multikey-en/reducta-pro-multikey-en.fab",
@@ -225,14 +181,6 @@ fn reference_reduction_first_refusals_are_named() {
             include_str!("../../../corpus/reference/concept/reducta-pro/reducta-pro.fab"),
             "E1765",
             "tensor axis reduction key outside a coordinate path",
-        ),
-        (
-            "reference/concept/reducta-range-en/reducta-lockstep-check.fab",
-            include_str!(
-                "../../../corpus/reference/concept/reducta-range-en/reducta-lockstep-check.fab"
-            ),
-            "E1765",
-            "block expression outside the run-time tensor mean",
         ),
         (
             "reference/concept/reducta-range-kernel-en/reducta-range-kernel-en.fab",
@@ -281,5 +229,72 @@ fn reference_reduction_first_refusals_are_named() {
                 "{name}"
             );
         }
+    }
+}
+
+#[test]
+fn lockstep_reference_declarations_compile_on_c() {
+    for (name, source) in [
+        (
+            "roundtrip-en",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-lockstep-roundtrip-en/reducta-lockstep-roundtrip-en.fab"
+            ),
+        ),
+        (
+            "roundtrip-la",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-lockstep-roundtrip-la/reducta-lockstep-roundtrip-la.fab"
+            ),
+        ),
+        (
+            "lockstep-check",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-range-en/reducta-lockstep-check.fab"
+            ),
+        ),
+    ] {
+        let code = crate::test_support::program(name, source);
+        crate::test_support::build_c_object(&code);
+    }
+}
+
+#[test]
+fn lockstep_reference_programs_run_on_c() {
+    for (name, source) in [
+        (
+            "lockstep-en",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-lockstep-en/reducta-lockstep-en.fab"
+            ),
+        ),
+        (
+            "lockstep-la",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-lockstep-la/reducta-lockstep-la.fab"
+            ),
+        ),
+    ] {
+        let expected = source.split_once("+++ text stdout\n").unwrap().1;
+        let code = crate::test_support::program(name, source);
+        assert_eq!(crate::test_support::run_c_code(&code), expected, "{name}");
+    }
+}
+
+#[test]
+fn first_reference_programs_run_on_c() {
+    for (name, source) in [
+        (
+            "first-en",
+            include_str!("../../../corpus/reference/concept/reducta-first-en/reducta-first-en.fab"),
+        ),
+        (
+            "first-la",
+            include_str!("../../../corpus/reference/concept/reducta-first/reducta-first.fab"),
+        ),
+    ] {
+        let expected = source.split_once("+++ text stdout\n").unwrap().1;
+        let code = crate::test_support::program(name, source);
+        assert_eq!(crate::test_support::run_c_code(&code), expected, "{name}");
     }
 }

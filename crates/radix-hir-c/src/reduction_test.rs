@@ -2024,3 +2024,134 @@ fn floating_range_folds_keep_f32_width() {
     let source = "main {\n let f32 factor ← 1.5\n let f32 p ← reduce via product inclusive 2 let i { return factor }\n let f32 s ← reduce via sum inclusive 2 let i { return factor }\n let f32 m ← reduce via max inclusive 2 let i { return factor }\n print p\n print s\n print m\n}";
     assert_eq!(crate::test_support::run_c(source), "3.375\n4.5\n1.5\n");
 }
+
+#[test]
+fn integer_tensor_lockstep_fold_runs() {
+    let source = "main {\n let tensor<int, [3]> a ← [1, 2, 3] ↦ tensor<int, [3]>\n let tensor<int, [3]> b ← [4, 5, 6] ↦ tensor<int, [3]>\n print reduce via sum from a with b let x with y { return x * y }\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&crate::test_support::program(
+            "tensor-lockstep",
+            &crate::test_support::inline(source)
+        )),
+        "32\n"
+    );
+}
+
+#[test]
+fn integer_tensor_lockstep_sources_and_boolean_terms_execute_in_order() {
+    let source = r#"
+fn left() → tensor<int, [3]> {
+ print 1
+ return [1, 2, 3] ↦ tensor<int, [3]>
+}
+fn right() → tensor<int, [3]> {
+ print 2
+ return [3, 2, 1] ↦ tensor<int, [3]>
+}
+main {
+    print reduce via count from left() with right() let x with y { return x ≻ y }
+    let tensor<int, [3]> a ← [1, 2, 3] ↦ tensor<int, [3]>
+    let tensor<int, [3]> b ← [3, 2, 1] ↦ tensor<int, [3]>
+    print reduce via sum from a with b let x with y if y ≻ 1 { return x + y }
+    let list<int> none ← []
+    let tensor<int, [0]> blank ← none ↦ tensor<int, [0]>
+    print reduce via sum from blank with blank let x with y { return x + y }
+}
+"#;
+    let code = crate::test_support::program("lockstep-order", &crate::test_support::inline(source));
+    assert_eq!(crate::test_support::run_c_code(&code), "1\n2\n1\n8\n0\n");
+}
+
+#[test]
+fn tensor_lockstep_unknown_extents_fail_closed() {
+    let source = "fn total(tensor<int, [_]> a, tensor<int, [_]> b) → int { return reduce via sum from a with b let x with y { return x + y } }\nmain {}";
+    let result =
+        crate::test_support::compile_c("unknown-extents", &crate::test_support::inline(source));
+    assert!(result.output.is_none());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == Some("E1015"))
+    );
+}
+
+#[test]
+fn integer_tensor_lockstep_empty_rank_two_has_no_coordinate_division() {
+    let source = r#"
+main {
+    let list<int> none ← []
+    let tensor<int, [2, 0]> a ← none ↦ tensor<int, [2, 0]>
+    let tensor<int, [2, 0]> b ← none ↦ tensor<int, [2, 0]>
+    print reduce via sum from a with b at [i, j] let x with y { return i + j + x + y }
+}
+"#;
+    let code = crate::test_support::program("empty-rank-two", &crate::test_support::inline(source));
+    assert_eq!(crate::test_support::run_c_code(&code), "0\n");
+}
+
+#[test]
+fn tensor_lockstep_different_shapes_with_equal_lengths_are_rejected() {
+    let source = r#"
+fn total(tensor<int, [2, 3]> a, tensor<int, [3, 2]> b) → int {
+    return reduce via sum from a with b let x with y { return x + y }
+}
+main {}
+"#;
+    let result =
+        crate::test_support::compile_c("unequal-shapes", &crate::test_support::inline(source));
+    assert!(result.output.is_none());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == Some("E1015")),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn tensor_lockstep_symbolic_equal_extents_are_refused_by_c() {
+    let source = r#"
+fn total<size N>(tensor<int, [N]> a, tensor<int, [N]> b) → int {
+    return reduce via sum from a with b let x with y { return x + y }
+}
+main {}
+"#;
+    assert_eq!(
+        crate::test_support::rejected(source),
+        "tensor lockstep reduction without known equal extents"
+    );
+}
+
+#[test]
+fn floating_tensor_first_visits_all_terms_and_returns_the_first_element() {
+    let source = r#"
+main {
+    let tensor<f32, [3]> values ← [1.0, 5.0, 3.0] ↦ tensor<f32, [3]>
+    print reduce via first from values let x { return x ≻ 2.0 }
+    let tensor<f32, [0]> blank ← tf32[0] {}
+    print reduce via first from blank let x { return x ≻ 0.0 }
+}
+"#;
+    let code = crate::test_support::program("first-float", &crate::test_support::inline(source));
+    assert_eq!(crate::test_support::run_c_code(&code), "5.0\nnone\n");
+    let failure = crate::test_support::run_c_failure(
+        "main { let tensor<f32, [3]> v ← [1.0, 5.0, 3.0] ↦ tensor<f32, [3]>\n print reduce via first from v at [i] let x { return 1 / (1 - i) ≻ 0 } }",
+    );
+    assert!(failure.contains("integer division failed"), "{failure}");
+}
+
+#[test]
+fn floating_tensor_first_f64_honors_filter_and_no_match() {
+    let source = r#"
+main {
+    let tensor<f64, [3]> v ← [1.25, 2.5, 3.75] ↦ tensor<f64, [3]>
+    print reduce via first from v at [i] let x if i ≻ 0 { return x ≻ 0.0 }
+    print reduce via first from v let x { return x ≻ 9.0 }
+}
+"#;
+    let code = crate::test_support::program("first-f64", &crate::test_support::inline(source));
+    assert_eq!(crate::test_support::run_c_code(&code), "2.5\nnone\n");
+}

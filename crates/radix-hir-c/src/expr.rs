@@ -37,9 +37,12 @@
 //! discard the failed emission. No files are read or written and no tools are launched.
 
 mod fold;
+mod labels;
 mod reduction;
 
 use fold::{floor_div, floor_mod, fold_bitwise};
+use labels::{binary_name, store_kind_phrase};
+pub(crate) use labels::{c_string, construct_name};
 
 use crate::Emitter;
 use crate::error::{impossible, not_yet, unsupported};
@@ -54,7 +57,6 @@ use radix_hir::{
     HirStoreKind, HirStoreSite, HirUnOp,
 };
 use radix_types::BitsWidth;
-use std::fmt::Write as _;
 
 /// Inclusive lower bound for ordinary exact integer folds, matching the C runtime cap.
 const CAP_MIN: i128 = -(1_i128 << 63);
@@ -629,28 +631,111 @@ impl Emitter<'_> {
         }
     }
 
-    /// Lower the one-local, grouped-sum/count block used by a run-time tensor mean as a C
-    /// statement expression. Other blocks keep the compound-expression refusal.
+    /// Lower a value block as a C statement expression when it has no control-flow exit.
     fn block_expression(&mut self, block: &radix_hir::HirBlock) -> Result<Operand, CodegenError> {
         let Some(tail) = block.expr.as_ref() else {
             return Err(not_yet("valueless block expression"));
         };
-        if !matches!(
-            block.statements.as_slice(),
-            [radix_hir::HirStatement {
-                kind: radix_hir::HirStatementKind::Local(_),
-                ..
-            }]
-        ) || !matches!(
+        let mean = matches!(
             tail.kind,
-            HirExpressionKind::Binary(
-                HirBinOp::HadamardDiv,
-                ref numerator,
-                ref denominator,
-            ) if matches!(numerator.kind, HirExpressionKind::Reduction { group: Some(_), filum: false, .. })
-                && matches!(denominator.kind, HirExpressionKind::Reduction { group: Some(_), filum: false, .. })
-        ) {
-            return Err(not_yet("block expression outside the run-time tensor mean"));
+            HirExpressionKind::Binary(HirBinOp::HadamardDiv, ref numerator, ref denominator)
+                if matches!(numerator.kind, HirExpressionKind::Reduction { group: Some(_), filum: false, .. })
+                    && matches!(denominator.kind, HirExpressionKind::Reduction { group: Some(_), filum: false, .. })
+        );
+        if !mean && !matches!(tail.kind, HirExpressionKind::Reduction { .. }) {
+            return Err(not_yet("block expression outside reduction"));
+        }
+        // A lowered lockstep tensor body indexes its companion sources by the
+        // primary coordinate. Require statically equal extents before emitting it.
+        if let HirExpressionKind::Reduction {
+            source,
+            coordinates,
+            body: Some(body),
+            ..
+        } = &tail.kind
+            && (1..=2).contains(&coordinates.len())
+            && source.ty.is_some_and(|ty| {
+                crate::tensor::tensor_shape_rank(self.types, ty) == Some(coordinates.len())
+            })
+        {
+            let prefix = if body.expr.is_some() {
+                body.statements.as_slice()
+            } else if let Some((_, prefix)) = body.statements.split_last() {
+                prefix
+            } else {
+                &[]
+            };
+            let shape = |ty| {
+                let shape = crate::tensor::tensor_shape_id(self.types, ty)?;
+                let radix_types::IndexExpr::Tuple(axes) = self.types.get_index(shape) else {
+                    return None;
+                };
+                axes.iter()
+                    .map(|axis| match self.types.get_index(*axis) {
+                        radix_types::IndexExpr::Literal(value) => Some(*value),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+            };
+            let primary = source.ty.and_then(shape);
+            let aligned = primary.is_some() && prefix.iter().all(|stmt| {
+                let radix_hir::HirStatementKind::Local(local) = &stmt.kind else { return false };
+                let Some(HirExpression { kind: HirExpressionKind::Index(base, index), .. }) = &local.init else { return false };
+                let HirExpressionKind::Array(indices) = &index.kind else { return false };
+                indices.len() == coordinates.len()
+                    && indices.iter().zip(coordinates).all(|(index, coordinate)| {
+                        matches!(index, radix_hir::HirArrayElement::Expr(HirExpression { kind: HirExpressionKind::Path(id), .. }) if *id == coordinate.0)
+                    })
+                    && matches!(base.kind, HirExpressionKind::Path(_))
+                    && base.ty.and_then(shape) == primary
+            });
+            if !prefix.is_empty() && !aligned {
+                return Err(not_yet(
+                    "tensor lockstep reduction without known equal extents",
+                ));
+            }
+        }
+        // Control-flow exits in a statement expression would target the enclosing
+        // C function or loop, not the source expression's scope.
+        use radix_hir::visit::HirVisitor;
+        struct Exits(bool);
+        impl HirVisitor for Exits {
+            fn visit_expr(&mut self, expr: &HirExpression) {
+                // Reduction returns are terms consumed by the reduction emitter.
+                if !matches!(expr.kind, HirExpressionKind::Reduction { .. }) {
+                    radix_hir::visit::walk_expr(self, expr);
+                }
+            }
+            fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
+                if matches!(
+                    stmt.kind,
+                    radix_hir::HirStatementKind::Return(_)
+                        | radix_hir::HirStatementKind::ReturnThread(_)
+                        | radix_hir::HirStatementKind::Break
+                        | radix_hir::HirStatementKind::Continue
+                        | radix_hir::HirStatementKind::ReduceNext(_)
+                        | radix_hir::HirStatementKind::ReduceStop
+                        | radix_hir::HirStatementKind::UnsupportedReduceStop
+                ) {
+                    self.0 = true;
+                }
+                radix_hir::visit::walk_stmt(self, stmt);
+            }
+        }
+        if !block
+            .statements
+            .iter()
+            .all(|statement| matches!(statement.kind, radix_hir::HirStatementKind::Local(_)))
+        {
+            return Err(not_yet("block expression outside local bindings"));
+        }
+        let mut exits = Exits(false);
+        exits.visit_expr(tail);
+        for statement in &block.statements {
+            exits.visit_stmt(statement);
+        }
+        if exits.0 {
+            return Err(not_yet("block expression with control-flow exit"));
         }
         let mut out = String::new();
         for statement in &block.statements {
@@ -718,7 +803,7 @@ impl Emitter<'_> {
                 && (matches!(source.kind, HirExpressionKind::Range { .. })
                     || (prelude.is_empty() && raw_binding.is_none()
                         && lockstep.is_empty()
-                        && source.ty.is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if elem.ty() == Ty::Int || (matches!(op, radix_hir::HirReductionOp::Sum | radix_hir::HirReductionOp::Product | radix_hir::HirReductionOp::Count | radix_hir::HirReductionOp::All | radix_hir::HirReductionOp::Any) && matches!(elem.ty(), Ty::Float | Ty::Float32)))))
+                        && source.ty.is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if elem.ty() == Ty::Int || (matches!(op, radix_hir::HirReductionOp::Sum | radix_hir::HirReductionOp::Product | radix_hir::HirReductionOp::Count | radix_hir::HirReductionOp::All | radix_hir::HirReductionOp::Any | radix_hir::HirReductionOp::First) && matches!(elem.ty(), Ty::Float | Ty::Float32)))))
                     || lockstep.iter().any(|extra| {
                         matches!(extra.source.kind, HirExpressionKind::Range { .. })
                     })) =>
@@ -5522,197 +5607,6 @@ pub(crate) fn wrap(prelude: &str, expr: &str) -> String {
         expr.to_owned()
     } else {
         format!("(__extension__ ({{ {prelude}{expr}; }}))")
-    }
-}
-
-/// Unnamed runtime label for a store kind, including sites with no source slot symbol.
-fn store_kind_phrase(kind: HirStoreKind) -> &'static str {
-    match kind {
-        HirStoreKind::Declaration => "declaration",
-        HirStoreKind::Assignment => "assignment",
-        HirStoreKind::Argument => "argument",
-        HirStoreKind::ParameterDefault => "parameter default",
-        HirStoreKind::Return => "return",
-        HirStoreKind::Yield => "yield",
-        HirStoreKind::Throw => "throw",
-        HirStoreKind::Field => "field",
-        HirStoreKind::Element => "collection element",
-        HirStoreKind::TuplePosition => "tuple position",
-        HirStoreKind::ConversionDefault => "conversion default",
-        HirStoreKind::AwaitBinding => "await-binding",
-    }
-}
-
-impl Emitter<'_> {
-    /// A text literal as a value: interned into a static that carries the
-    /// text header (`FABER_TEXT_LITERAL`), so the operand is a `.s`
-    /// reference whose counts are already in place and `length` never walks.
-    /// One static per distinct content: a repeated literal reuses the index.
-    /// The caller supplies decoded UTF-8, not Faber source escapes. Byte and Unicode
-    /// scalar counts are recorded for `lib.rs` to emit the static later; no file is written.
-    /// The empty string is a normal pooled literal with both counts zero. This function
-    /// returns a counted-text reference, unlike `c_string`'s bare C literal, and does not
-    /// itself request runtime support; the enclosing text consumer must do that.
-    ///
-    /// # Errors
-    /// Rejects embedded NUL through `c_string` before updating the literal pool.
-    pub(crate) fn text_literal(&mut self, decoded: &str) -> Result<String, CodegenError> {
-        let source = crate::expr::c_string(decoded)?;
-        if let Some(&index) = self.text_literal_index.get(&source) {
-            return Ok(format!("faber_L{index}.s"));
-        }
-        // The runtime text header stores signed counts; use the same bit representation
-        // for the byte and scalar counts rather than a fallible integer conversion.
-        let bytes = (decoded.len() as u64).cast_signed();
-        let cps = (decoded.chars().count() as u64).cast_signed();
-        let index = self.text_literals.len();
-        self.text_literals.push((source.clone(), bytes, cps));
-        self.text_literal_index.insert(source, index);
-        Ok(format!("faber_L{index}.s"))
-    }
-}
-
-/// A C string literal holding the UTF-8 bytes of `text`.
-///
-/// Printable ASCII is verbatim and the common escapes go by name. `?` is
-/// escaped so no `??x` trigraph forms under `-std=c11`. Every other byte is a
-/// three-digit octal escape: a `\x` escape would swallow a following hex
-/// digit (`"\xe9" "abc"` is not `"\xe9abc"`), an octal escape stops at three.
-/// A NUL is rejected because the string is NUL-terminated and printed with
-/// `%s`, which would stop there. The returned source includes both double quotes;
-/// UTF-8 is preserved byte-for-byte rather than re-encoded as C character escapes.
-/// Empty input produces two double quotes. Unlike `text_literal`, this is a bare
-/// NUL-terminated C literal with no counted-text header; it must not be used where runtime
-/// text operations expect that header. This function updates no emitter state.
-///
-/// # Errors
-/// Returns a named rejection for an embedded NUL, without returning partial source.
-pub(crate) fn c_string(text: &str) -> Result<String, CodegenError> {
-    let mut out = String::from("\"");
-    for byte in text.bytes() {
-        match byte {
-            0 => return Err(not_yet("text containing a NUL character")),
-            b'"' => out.push_str("\\\""),
-            b'\\' => out.push_str("\\\\"),
-            b'?' => out.push_str("\\?"),
-            b'\n' => out.push_str("\\n"),
-            b'\r' => out.push_str("\\r"),
-            b'\t' => out.push_str("\\t"),
-            b' '..=b'~' => out.push(char::from(byte)),
-            other => {
-                write!(out, "\\{other:03o}").ok();
-            }
-        }
-    }
-    out.push('"');
-    Ok(out)
-}
-
-/// Stable construct label for an operator rejected by a more specific emission path.
-/// Similar operators share labels; this is diagnostic identity, not source spelling.
-fn binary_name(op: HirBinOp) -> &'static str {
-    match op {
-        HirBinOp::Add => "addition",
-        HirBinOp::Sub => "subtraction",
-        HirBinOp::Mul => "multiplication",
-        HirBinOp::Div => "division",
-        HirBinOp::Mod => "remainder",
-        HirBinOp::TrueDiv => "true division",
-        HirBinOp::Dot
-        | HirBinOp::Cross
-        | HirBinOp::TensorProduct
-        | HirBinOp::Hadamard
-        | HirBinOp::HadamardDiv => "tensor product operator",
-        HirBinOp::Eq | HirBinOp::NotEq | HirBinOp::StrictEq | HirBinOp::StrictNotEq => "equality",
-        HirBinOp::ApproxEq | HirBinOp::ApproxNotEq | HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq => {
-            "approximate equality"
-        }
-        HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq => "comparison",
-        HirBinOp::And | HirBinOp::Or => "logical operator",
-        HirBinOp::Coalesce => "null coalescing",
-        HirBinOp::BitAnd | HirBinOp::BitOr | HirBinOp::BitXor => "bitwise operator",
-        HirBinOp::Shl | HirBinOp::Shr => "shift operator",
-        HirBinOp::Is | HirBinOp::IsNot => "type test",
-        HirBinOp::InRange | HirBinOp::NotInRange | HirBinOp::Between | HirBinOp::NotBetween => {
-            "range membership"
-        }
-    }
-}
-
-/// Diagnostic construct label for an expression kind rejected in the current context.
-/// A label does not imply that every instance of that kind is unsupported: dispatch
-/// can admit a restricted shape before falling back to this exhaustive naming table.
-pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
-    match kind {
-        HirExpressionKind::Path(_) => "path",
-        HirExpressionKind::Literal(_) => "literal",
-        HirExpressionKind::Empty => "empty collection (vacua)",
-        HirExpressionKind::Binary(..) => "binary expression",
-        HirExpressionKind::Unary(..) => "unary expression",
-        HirExpressionKind::Call(..) => "call",
-        HirExpressionKind::Gradient { .. } => "gradient selection",
-        HirExpressionKind::MethodCall(..) => "method call",
-        HirExpressionKind::Field(..) => "field access",
-        HirExpressionKind::Index(..) => "index access",
-        HirExpressionKind::OptionalChain(..) => "optional chaining",
-        HirExpressionKind::NonNull(..) => "non-null assertion",
-        HirExpressionKind::Block(_) => "block expression",
-        HirExpressionKind::If { .. } => "conditional",
-        HirExpressionKind::Match { .. } => "discerne or switch",
-        HirExpressionKind::PolicyDispatch { .. } => "compile-time policy dispatch",
-        HirExpressionKind::PolicyTest { .. } => "compile-time policy predicate",
-        HirExpressionKind::Loop(_) => "loop",
-        HirExpressionKind::While(..) => "while loop",
-        HirExpressionKind::For { .. } => "iteration loop",
-        HirExpressionKind::ForLockstep {
-            thread: Some(_), ..
-        } => "thread lane on a lockstep walk",
-        HirExpressionKind::ForLockstep { .. } => "lockstep iteration loop",
-        HirExpressionKind::ForFields { .. } => "concrete field walk iteration loop",
-        HirExpressionKind::MapFields { .. } => "concrete field map expression",
-        HirExpressionKind::ForRange { .. } => "range-product iteration loop",
-        HirExpressionKind::Reduction { .. } => "reduction",
-        HirExpressionKind::CarriedReduction { .. } => "carried_reduce",
-        HirExpressionKind::CarriedReduce { .. } => "carried_reduce",
-        HirExpressionKind::Scan { .. } => "scan",
-        HirExpressionKind::Sort { .. } => "sort expression",
-        HirExpressionKind::ShapedConversion(_) | HirExpressionKind::ShapedConversionAssign(_) => {
-            "shaped_conversion_target_unsupported"
-        }
-        HirExpressionKind::ShapedCompare(_) => "shaped_compare_target_unsupported",
-        HirExpressionKind::Range { .. } => "range value",
-        HirExpressionKind::Assign(..) => "assignment",
-        HirExpressionKind::ConversionAssign { .. } => "conversion assignment",
-        HirExpressionKind::Array(_) => "list literal",
-        HirExpressionKind::Struct(..) => "genus literal",
-        HirExpressionKind::Tuple(..) => "tuple",
-        HirExpressionKind::Output(..) => "print as a value",
-        HirExpressionKind::FormatCall(..) => "formatted text",
-        HirExpressionKind::ReadLine(_) => "input read",
-        HirExpressionKind::Comptime(_) => "compile-time evaluation",
-        HirExpressionKind::Embed(_) => "file embed",
-        HirExpressionKind::Assert(..) => "assertion",
-        HirExpressionKind::Panic(_) => "panic",
-        HirExpressionKind::Throw(_) => "error channel throw",
-        HirExpressionKind::Handled { .. } => "error channel handler",
-        HirExpressionKind::Trap(_) => "error channel capture",
-        HirExpressionKind::CallDefault { .. } => "error channel call default",
-        HirExpressionKind::Closure(..) => "closure",
-        HirExpressionKind::LegacySuspend(_)
-        | HirExpressionKind::ReturnAwait(_)
-        | HirExpressionKind::Await(_) => "await",
-        HirExpressionKind::Yield(_) => "yield",
-        HirExpressionKind::Ascribe { .. } => "type ascription",
-        HirExpressionKind::Conversion { .. } => "value conversion",
-        HirExpressionKind::Widen { .. } => "integer widening",
-        HirExpressionKind::Route { .. } => "stream route",
-        HirExpressionKind::Ref(..) | HirExpressionKind::Deref(_) => "reference",
-        HirExpressionKind::TypeCheck { .. } => "type test",
-        HirExpressionKind::CopyInto { .. } => "copy-into statement",
-        HirExpressionKind::SinkInto { .. } => "sink-into statement",
-        HirExpressionKind::Format { .. } => "format operator",
-        HirExpressionKind::Marked { .. } => "value-side copy or own marker",
-        HirExpressionKind::Error => "error placeholder",
     }
 }
 

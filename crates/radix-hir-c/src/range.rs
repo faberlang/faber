@@ -337,7 +337,12 @@ impl Emitter<'_> {
         if sources.is_empty() {
             return Err(not_yet("reduction without a source"));
         }
-        if coordinates.len() > 1 {
+        if coordinates.len() > 1
+            && !(sources.len() == 1 && sources[0].0.ty.is_some_and(|ty| {
+                crate::tensor::tensor_shape_rank(self.types, ty) == Some(coordinates.len())
+                    && matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if matches!(elem.ty(), Ty::Int | Ty::Float | Ty::Float32))
+            }))
+        {
             return Err(not_yet("range lockstep reduction with several coordinates"));
         }
         self.support.need(Helper::Trap);
@@ -535,7 +540,7 @@ impl Emitter<'_> {
                 }
             }
         }
-        if let Some((position, position_name)) = coordinates.first() {
+        for (axis, (position, position_name)) in coordinates.iter().enumerate() {
             let Some(kind) = self.names.binding_kind(*position) else {
                 return Err(unsupported(
                     "loop coordinate the name catalog does not classify",
@@ -545,9 +550,22 @@ impl Emitter<'_> {
             let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
             let declaration = self.declare(Ty::Int, &c_name, false)?;
             self.support.need(Helper::StoreI64);
+            let value = if coordinates.len() == 1 {
+                index.clone()
+            } else if let Walk::Tensor { name, marker, .. } = &held[0] {
+                let shape = format!("faber_tensor_{marker}_shape({name})");
+                let trailing = ((axis + 1)..coordinates.len())
+                    .map(|i| format!("{shape}[{i}]"))
+                    .collect::<Vec<_>>()
+                    .join(" * ");
+                let divisor = if trailing.is_empty() { "1" } else { &trailing };
+                format!("(({index} / ({divisor})) % {shape}[{axis}])")
+            } else {
+                return Err(not_yet("range lockstep reduction with several coordinates"));
+            };
             self.line(
                 out,
-                &format!("{declaration} = faber_store_i64({index}, \"loop coordinate\");"),
+                &format!("{declaration} = faber_store_i64({value}, \"loop coordinate\");"),
             );
             self.locals.insert(
                 *position,

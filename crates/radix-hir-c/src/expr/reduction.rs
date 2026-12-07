@@ -65,9 +65,13 @@ impl Emitter<'_> {
         });
         let float_tensor = float_tensor_source
             && lockstep.is_empty()
-            && source
-                .ty
-                .is_some_and(|ty| crate::tensor::tensor_shape_rank(self.types, ty) == Some(1));
+            && source.ty.is_some_and(
+                |ty| match crate::tensor::tensor_shape_rank(self.types, ty) {
+                    Some(1) => true,
+                    Some(2) => *op == radix_hir::HirReductionOp::First,
+                    _ => false,
+                },
+            );
         if float_tensor_source && lockstep.is_empty() && !float_tensor {
             return Err(not_yet("floating tensor reduction outside rank one"));
         }
@@ -76,11 +80,25 @@ impl Emitter<'_> {
                 "floating tensor reduction with multiple coordinate heads",
             ));
         }
-        let walk_coordinates = if float_tensor && walk_coordinates.is_empty() {
+        let integer_tensor = !range_led && lockstep.is_empty() && source.ty.is_some_and(|ty| {
+            crate::tensor::tensor_shape_rank(self.types, ty).is_some_and(|rank| (1..=2).contains(&rank))
+                && matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(elem)) if elem.ty() == Ty::Int)
+        });
+        let indexed_tensor = float_tensor || integer_tensor;
+        let walk_coordinates = if indexed_tensor && walk_coordinates.is_empty() {
             coordinates
         } else {
             walk_coordinates
         };
+        if !walk_coordinates.is_empty()
+            && indexed_tensor
+            && source
+                .ty
+                .and_then(|ty| crate::tensor::tensor_shape_rank(self.types, ty))
+                != Some(walk_coordinates.len())
+        {
+            return Err(not_yet("tensor reduction with incomplete coordinates"));
+        }
         if !matches!(
             op,
             radix_hir::HirReductionOp::Sum
@@ -91,10 +109,10 @@ impl Emitter<'_> {
                 | radix_hir::HirReductionOp::All
                 | radix_hir::HirReductionOp::Any
                 | radix_hir::HirReductionOp::First
-        ) || (!coordinates.is_empty() && !(float_tensor && coordinates.len() == 1))
+        ) || (!coordinates.is_empty() && !(indexed_tensor && coordinates.len() <= 2))
             || (!lockstep.is_empty() && !range_led)
-            || walk_coordinates.len() > 1
-            || (lockstep.is_empty() && !walk_coordinates.is_empty() && !float_tensor)
+            || (walk_coordinates.len() > 1 && !(indexed_tensor && walk_coordinates.len() == 2))
+            || (lockstep.is_empty() && !walk_coordinates.is_empty() && !indexed_tensor)
             || group.is_some()
             || *filum
             || identity.is_some()
@@ -140,11 +158,7 @@ impl Emitter<'_> {
             return Err(not_yet("range-sum term outside a single return"));
         }
         if !prefix.is_empty()
-            && !(float_tensor
-                && matches!(
-                    op,
-                    radix_hir::HirReductionOp::Sum | radix_hir::HirReductionOp::Product
-                ))
+            && !indexed_tensor
             && !matches!(
                 op,
                 radix_hir::HirReductionOp::First
@@ -163,6 +177,64 @@ impl Emitter<'_> {
 
         use radix_hir::HirReductionOp;
         if *op == HirReductionOp::First {
+            // A floating tensor first returns the source element, not the
+            // predicate value, and still evaluates every predicate.
+            if float_tensor {
+                let inner = match expression
+                    .ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?
+                {
+                    Some(Ty::Opt(inner @ (Inner::Float | Inner::Float32))) => inner,
+                    _ => {
+                        return Err(not_yet(
+                            "floating tensor first outside optional float result",
+                        ));
+                    }
+                };
+                let Some(binding) = *binding else {
+                    return Err(not_yet("floating tensor first without a body"));
+                };
+                let Some(term) = term else {
+                    return Err(not_yet("floating tensor first without a body"));
+                };
+                let c_type = if inner == Inner::Float32 {
+                    "float"
+                } else {
+                    "double"
+                };
+                let n = self.temps;
+                self.temps += 1;
+                let seen = format!("faber_seen{n}");
+                let first = format!("faber_first{n}");
+                let candidate = format!("faber_candidate{n}");
+                let predicate = format!("faber_predicate{n}");
+                let mut text =
+                    format!("(__extension__ ({{ bool {seen} = false; {c_type} {first} = 0; ");
+                self.range_reduction_with_body(
+                    &mut text, binding, source, lockstep, *raw_binding, prelude,
+                    filter.as_deref(), walk_coordinates, *mutable,
+                    |emitter, out| {
+                        let local = emitter.locals.get(&binding.0)
+                            .ok_or_else(|| not_yet("floating tensor first without an element binding"))?;
+                        if local.ty != inner.ty() && !(local.ty == Ty::Float32 && inner == Inner::Float) {
+                            return Err(not_yet("floating tensor first with mismatched element class"));
+                        }
+                        emitter.line(out, &format!("{c_type} {candidate} = {};", local.name));
+                        for statement in prefix { emitter.statement(out, statement)?; }
+                        let value = emitter.expr(term)?;
+                        if value.value != Value::Truth {
+                            return Err(unsupported("first tensor reduction term that is not boolean"));
+                        }
+                        emitter.line(out, &format!("bool {predicate} = {};", value.text));
+                        emitter.line(out, &format!("if (!{seen} && {predicate}) {{ {first} = {candidate}; {seen} = true; }}"));
+                        Ok(())
+                    },
+                )?;
+                self.need_class(Ty::Opt(inner));
+                text.push_str(&format!("((faber_opt_f64){{{seen}, {first}}}); }}))"));
+                return Ok(Operand::new(text, Value::Opt(inner)).with_effect(true));
+            }
             let Some(binding) = *binding else {
                 if term.is_some() {
                     return Err(not_yet("range reduction without an element binding"));
@@ -460,6 +532,9 @@ impl Emitter<'_> {
                 walk_coordinates,
                 *mutable,
                 |emitter, out| {
+                    for statement in prefix {
+                        emitter.statement(out, statement)?;
+                    }
                     let value = emitter.expr(term)?;
                     if value.value != Value::Truth {
                         return Err(unsupported(
