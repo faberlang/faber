@@ -75,7 +75,7 @@ impl HirVisitorMut for Rewriter<'_> {
                 && (!lane_source_read(&source)
                     || lockstep
                         .iter()
-                        .any(|extra| !matches!(extra.source.kind, HirExpressionKind::Path(_))))
+                        .any(|extra| !lane_source_read(&extra.source)))
             || tensor_shape(source.ty, self.types).is_none()
         {
             expr.kind = HirExpressionKind::Reduction {

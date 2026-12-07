@@ -56,7 +56,7 @@ use radix_mir::{
     MirProjection, MirReduceOp, MirRuntimeCall, MirStatement, MirStatementKind, MirTerminatorKind,
     MirValidationContext, MirValueKind,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Follow plain temp/local copies to a recipe result, returning each binding traversed.
 ///
@@ -460,6 +460,38 @@ fn tensor_count(
         .ok_or(shape("a tensor of rank zero"))
 }
 
+/// Tensor fields read through one captured class parameter in a term helper.
+fn captured_fields(
+    helper: &MirFunction,
+    local: MirLocalId,
+) -> Option<HashSet<radix_lexer::Symbol>> {
+    use radix_mir::visit::MirVisitor;
+    struct Fields {
+        local: MirLocalId,
+        fields: HashSet<radix_lexer::Symbol>,
+        whole: bool,
+    }
+    impl MirVisitor for Fields {
+        fn visit_place(&mut self, place: &MirPlace) {
+            if place.base == MirPlaceBase::Local(self.local) {
+                if let Some(MirProjection::Field(field)) = place.projections.first() {
+                    self.fields.insert(*field);
+                } else {
+                    self.whole = true;
+                }
+            }
+            radix_mir::visit::walk_place(self, place);
+        }
+    }
+    let mut visitor = Fields {
+        local,
+        fields: HashSet::new(),
+        whole: false,
+    };
+    visitor.visit_function(helper);
+    (!visitor.whole).then_some(visitor.fields)
+}
+
 /// The kernel parameters a term captures, which lead the helper's parameters:
 /// what the terms stage binds for each, and the argument the helper is
 /// lowered over. A captured tensor is read-only and must be a resource of the
@@ -477,6 +509,97 @@ pub(crate) fn lower_captures(
     for (operand, param) in captured.iter().zip(&helper.params) {
         let local = operand_local(operand)
             .ok_or(shape("a captured operand that is not a kernel parameter"))?;
+        // A class parameter's tensor fields are separate ABI resources. Bind
+        // each field to the helper's class parameter instead of treating the
+        // containing class as a scalar capture.
+        let fields: Vec<_> = signature
+            .resources_by_binding()
+            .filter(|resource| {
+                resource.source_local == Some(local)
+                    && resource.kind == MirKernelResourceKind::StorageBuffer
+                    && resource.source_field().is_some()
+            })
+            .collect();
+        if !fields.is_empty()
+            && captured_kind(context, param.ty).is_err()
+            && let Some(used) = captured_fields(helper, param.local)
+            && used.iter().any(|field| {
+                fields
+                    .iter()
+                    .any(|resource| resource.source_field() == Some(*field))
+            })
+        {
+            if used.iter().any(|field| {
+                !fields
+                    .iter()
+                    .any(|resource| resource.source_field() == Some(*field))
+            }) {
+                return Err(refuse(
+                    "a grid reduction term capturing a non-tensor class field",
+                ));
+            }
+            let mut field_args = Vec::with_capacity(used.len());
+            for resource in fields.into_iter().filter(|resource| {
+                resource
+                    .source_field()
+                    .is_some_and(|field| used.contains(&field))
+            }) {
+                if resource.access != MirKernelResourceAccess::Read {
+                    return Err(refuse(
+                        "a grid reduction term capturing a tensor the kernel writes",
+                    ));
+                }
+                let field = resource
+                    .source_field()
+                    .ok_or(shape("a tensor field without a field name"))?;
+                let ty = radix_mir::class_param::resource_tensor_type(
+                    Some(local),
+                    Some(field),
+                    &emission.function,
+                    context,
+                )
+                .ok_or(shape("a tensor field without a type"))?;
+                let CapturedKind::Tensor(elem) = captured_kind(context, ty).map_err(|_| {
+                    refuse("a grid reduction term capturing a tensor field KIR does not take")
+                })?
+                else {
+                    return Err(shape("a tensor field that is not a tensor"));
+                };
+                let rank = crate::lane::tensor_field_rank(
+                    &emission.function,
+                    context,
+                    Some(local),
+                    Some(field),
+                )?;
+                let axes: Vec<u8> = (0..rank).collect();
+                let name = buffer_name(resource.binding);
+                let count =
+                    if resource.element_count != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+                        Expr::Const(radix_kir::ir::Constant::Int {
+                            ty: ScalarType::I64,
+                            value: i128::from(resource.element_count),
+                        })
+                    } else {
+                        axes.iter()
+                            .map(|axis| {
+                                radix_kir::build::expr::convert(
+                                    radix_kir::build::expr::extent_of(&name, *axis),
+                                    ScalarType::I64,
+                                )
+                            })
+                            .reduce(radix_kir::build::expr::mul)
+                            .ok_or(shape("a captured tensor of rank zero"))?
+                    };
+                captures.push(TermCapture::Tensor {
+                    name: name.clone(),
+                    elem,
+                    axes: axes.clone(),
+                });
+                field_args.push((field, name, ty, count, axes));
+            }
+            args.push(crate::lane::TermParam::TensorFields(field_args));
+            continue;
+        }
         let resource = signature
             .resources_by_binding()
             .find(|resource| {

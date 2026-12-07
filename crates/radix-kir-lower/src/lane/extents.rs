@@ -114,7 +114,7 @@ pub(crate) fn tensor_rank(
     tensor_field_rank(function, context, local, None)
 }
 
-fn tensor_field_rank(
+pub(crate) fn tensor_field_rank(
     function: &radix_mir::MirFunction,
     context: &radix_mir::MirValidationContext<'_>,
     local: Option<radix_mir::MirLocalId>,

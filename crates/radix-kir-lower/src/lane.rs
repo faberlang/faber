@@ -137,7 +137,7 @@ mod tensor;
 mod types;
 mod vectorize;
 
-pub(crate) use extents::tensor_rank;
+pub(crate) use extents::{tensor_field_rank, tensor_rank};
 pub(crate) use proven_index::{term_int_range, term_value_expr, term_value_over, term_word_result};
 pub use single::{
     lower_single_lane_kernel, lower_single_lane_kernel_with_prelaunch,
@@ -1741,6 +1741,16 @@ pub(crate) enum TermParam {
         /// into the tensor reads.
         axes: Vec<u8>,
     },
+    /// Tensor fields of a class parameter, flattened into separate buffers.
+    TensorFields(
+        Vec<(
+            radix_lexer::Symbol,
+            String,
+            radix_mir::MirType,
+            radix_kir::Expr,
+            Vec<u8>,
+        )>,
+    ),
     /// A record the stage binds as one packed parameter, read by field.
     Record(RecordParam),
     /// A vector, given lane by lane: each lane's expression and its type.
@@ -1932,6 +1942,32 @@ pub(super) fn lower_term_with_config(
             TermParam::Scalar { expr, scalar } => TermArg::Scalar { expr, scalar },
             TermParam::Record(record) => TermArg::Record(record),
             TermParam::Vector(lanes) => TermArg::Vector(lanes),
+            TermParam::TensorFields(fields) => {
+                let mut buffers = Vec::with_capacity(fields.len());
+                for (field, name, ty, count, axes) in fields {
+                    let element = tensor_element(context, ty)
+                        .ok_or_else(|| internal("a field resource that is not a tensor"))?;
+                    if vector_shape(types, element).is_some()
+                        || non_native_width(types, element).is_some()
+                        || record_tensor(context, element)?.is_some()
+                    {
+                        return Err(not_yet("a non-scalar tensor field captured by a term"));
+                    }
+                    counts.insert(name.clone(), count);
+                    buffers.push((
+                        field,
+                        Buffer {
+                            name,
+                            cell: cell(types, element)?,
+                            lanes: None,
+                            packed: None,
+                            record: None,
+                        },
+                        axes,
+                    ));
+                }
+                TermArg::TensorFields(buffers)
+            }
             TermParam::Tensor { name, count, axes } => {
                 let element = tensor_element(context, param.ty)
                     .ok_or_else(|| internal("a tensor argument for a parameter that is not one"))?;

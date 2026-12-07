@@ -872,3 +872,17 @@ functio k(de tensor<f32, [2, 3]> a, de tensor<f32, [2, 4]> b, in tensor<f32, [1]
         radix_diagnostics::DiagnosticId::ReductionLockstepShapeUnproven,
     );
 }
+
+#[test]
+fn lane_lockstep_field_shape_mismatch_is_rejected() {
+    assert_rejects_with_id_la(
+        r"
+genus Inputs { sit tensor<f32, [3, 2]> b }
+@ nucleum
+functio k(de tensor<f32, [2, 3]> a, de Inputs inputs, in tensor<f32, [1]> out) → vacuum {
+    out[0] ← reducta via summa ex a cum inputs.b apud [i, j] filum lane sit x cum y { redde x * y }
+}
+",
+        radix_diagnostics::DiagnosticId::ReductionLockstepShapeUnproven,
+    );
+}
