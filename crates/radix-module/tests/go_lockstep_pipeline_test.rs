@@ -111,13 +111,15 @@ main {{
 }
 
 #[test]
-fn lockstep_list_head_with_range_keeps_semantic_refusal() {
+fn lockstep_list_head_with_range_reaches_named_go_refusal() {
     let source = "+++\nlocale = \"en\"\n+++\nmain { for from [7, 8, 9] with 0 ‥ 3 let i with j { print i, j } }\n";
     let result = compile_cli_source("go-lockstep-mixed.fab", source, Target::HirGo);
     assert!(!result.success());
     assert!(
         result.diagnostics.iter().any(|d| {
-            d.diagnostic_id == Some(radix_module::diagnostics::DiagnosticId::ForLoopLockstepMixedSourceModes)
+            d.args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "go_lockstep_range_source_not_yet")
         }),
         "{:?}",
         result.diagnostics

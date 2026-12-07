@@ -258,6 +258,14 @@ pub(super) fn check_lockstep_expr(
                             }
                         )
                     })))
+            && !(checker.config.target.guards_mixed_range_lockstep()
+                && !carried_head
+                && sources
+                    .iter()
+                    .any(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
+                && sources
+                    .iter()
+                    .any(|source| !matches!(source.kind, HirExpressionKind::Range { .. })))
             && !all_same_immutable_path(checker, sources)
             && !all_pair_lengths_proven(checker, sources)
         {

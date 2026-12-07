@@ -1134,15 +1134,32 @@ functio bad() → vacuum {
 }
 
 #[test]
-fn range_and_from_sources_are_refused_with_the_mixed_mode_issue() {
+fn collection_first_mixed_lockstep_checks_all_lengths() {
+    for head in [
+        "ex [1, 2] cum ante 2",
+        "ex [1, 2] cum [3, 4] cum 0‥2",
+        "ante 2 cum [1, 2] cum 0‥2",
+    ] {
+        let binders = if head.matches(" cum ").count() == 2 {
+            "x cum y cum z"
+        } else {
+            "x cum y"
+        };
+        let source = format!("functio good() → vacuum {{ itera {head} sit {binders} {{ }} }}");
+        let _ = test_support::analyze_ok_la(&source);
+    }
+    let _ = test_support::analyze_ok_la(
+        "functio empty() → vacuum { sit lista<numerus> xs ← [] itera ex xs cum ante 0 sit x cum i { } }",
+    );
     assert_diagnostic_kind(
-        r#"
-functio bad(lista<numerus> xs, numerus n) → vacuum {
-    itera ex xs cum 0‥n sit x cum i { nota x, i }
-}
-"#,
-        crate::SemanticErrorKind::LoweringError,
-        DiagnosticId::ForLoopLockstepMixedSourceModes,
+        "functio bad() → vacuum { itera ex [1, 2] cum ante 0 sit x cum i { } }",
+        crate::SemanticErrorKind::TypeMismatch,
+        DiagnosticId::ForLoopLockstepLengthMismatch,
+    );
+    assert_diagnostic_kind(
+        "functio bad() → vacuum { itera ex [1, 2] cum ante 2 cum 0‥3 sit x cum i cum j { } }",
+        crate::SemanticErrorKind::TypeMismatch,
+        DiagnosticId::ForLoopLockstepLengthMismatch,
     );
 }
 
@@ -1816,17 +1833,15 @@ functio declined(numerus n, lista<numerus> left, lista<numerus> right) → vacuu
 }
 
 #[test]
-fn nested_lockstep_mixed_range_and_collection_keeps_mixed_mode_diagnostic() {
-    for source in [
-        "functio bad(lista<numerus> xs, numerus n) → vacuum { itera ante n, ex xs cum 0‥n sit outer, x cum i { nota outer, x, i } }",
-        "functio bad(lista<numerus> xs, numerus n) → vacuum { itera ante n, ex 0‥n cum xs sit outer, i cum x { nota outer, x, i } }",
-    ] {
-        assert_diagnostic_kind(
-            source,
-            crate::SemanticErrorKind::LoweringError,
-            DiagnosticId::ForLoopLockstepMixedSourceModes,
-        );
-    }
+fn nested_collection_first_mixed_lockstep_checks_lengths() {
+    let _ = test_support::analyze_ok_la(
+        "functio good() → vacuum { itera ante 2, ex [1, 2] cum ante 2 sit outer, x cum i { nota outer, x, i } }",
+    );
+    assert_diagnostic_kind(
+        "functio bad() → vacuum { itera ante 2, ex [1, 2] cum ante 0 sit outer, x cum i { } }",
+        crate::SemanticErrorKind::TypeMismatch,
+        DiagnosticId::ForLoopLockstepLengthMismatch,
+    );
 }
 
 #[test]

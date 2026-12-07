@@ -1708,20 +1708,6 @@ impl Lowerer<'_> {
         }
         let clause = &iter_stmt.clauses[0];
         let bindings = &iter_stmt.bindings[0];
-        if matches!(clause.mode, radix_syntax::ForMode::From)
-            && clause.sources.len() > 1
-            && let Some(source) = clause
-                .sources
-                .iter()
-                .find(|source| matches!(source.kind, radix_syntax::ExprKind::Range(_)))
-        {
-            self.error_with_args_at(
-                radix_diagnostics::DiagnosticId::ForLoopLockstepMixedSourceModes,
-                Vec::new(),
-                source.span,
-            );
-            return error_expr(self, source.span);
-        }
         // Ex series and joined `ab` range heads use the lockstep typecheck node;
         // a unary range clause keeps the product node, whose arity checker owns
         // its malformed multi-binder shape.
@@ -1857,20 +1843,6 @@ impl Lowerer<'_> {
                 self.current_span,
             );
             return error_expr(self, self.current_span);
-        }
-        if matches!(clause.mode, radix_syntax::ForMode::From)
-            && clause.sources.len() > 1
-            && let Some(source) = clause
-                .sources
-                .iter()
-                .find(|source| matches!(source.kind, radix_syntax::ExprKind::Range(_)))
-        {
-            self.error_with_args_at(
-                radix_diagnostics::DiagnosticId::ForLoopLockstepMixedSourceModes,
-                Vec::new(),
-                source.span,
-            );
-            return error_expr(self, source.span);
         }
         // The full flat `apud` list is carried on clause 0 until typecheck splits
         // it across every clause once iterable ranks are known. Binding the head

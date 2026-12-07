@@ -260,8 +260,23 @@ functio plica(numerus m, numerus n) → numerus {
 }
 
 #[test]
-fn carried_reduce_joined_range_head_keeps_the_mixed_source_mode_refusal() {
+fn carried_reduce_mixed_source_lengths_are_checked() {
     let result = analyze_source_la(
+        r"
+functio plica() → numerus {
+    redde reducta ex [1, 2] cum ante 0 fer 0 ut acc sit i cum j {
+        redde acc + i + j
+    }
+}
+",
+    );
+    assert!(
+        result.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)),
+        "expected the length mismatch, got: {:?}",
+        result.diagnostics
+    );
+    let dynamic = analyze_source_la(
         r"
 functio plica(lista<numerus> xs) → numerus {
     redde reducta ex xs cum ante 3 fer 0 ut acc sit i cum j {
@@ -271,13 +286,10 @@ functio plica(lista<numerus> xs) → numerus {
 ",
     );
     assert!(
-        result.diagnostics.iter().filter(|d| d.is_error()).any(|d| {
-            matches!(d.kind, crate::SemanticErrorKind::LoweringError)
-                && d.diagnostic_id
-                    == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepMixedSourceModes)
-        }),
-        "expected the mixed-source-mode refusal, got: {:?}",
-        result.diagnostics
+        dynamic.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven)),
+        "expected the remaining dynamic-length refusal, got: {:?}",
+        dynamic.diagnostics
     );
 }
 

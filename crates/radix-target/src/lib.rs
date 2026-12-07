@@ -302,6 +302,12 @@ impl Target {
         )
     }
 
+    /// Whether mixed list and written-range loops have an entry-time length guard.
+    #[must_use]
+    pub const fn guards_mixed_range_lockstep(self) -> bool {
+        matches!(self, Self::HirRust)
+    }
+
     /// Whether ordinary range lockstep heads check lengths before walking.
     #[must_use]
     pub const fn guards_range_lockstep(self) -> bool {
