@@ -5,7 +5,7 @@ mixed_pair_identifiers_public_floor = 84
 # The LLVM runtime carries the byte-identical Magnus twin, including its pre-existing `signum`
 # declaration; that adds one rowless-Latin identifier to the repository-wide Rust scan.
 rowless_latin_identifiers = 206
-rowless_latin_identifiers_public_floor = 142
+rowless_latin_identifiers_public_floor = 141
 # Reviewed short-stem `ad` debt: locale/en/pack.toml lines 2172, 2173,
 # 3883, 3891, 6892, 6940. Line 6892 is the English acronym AD, a counted
 # false positive. Remediation tracked by Seam 2 epic #6223.
@@ -25,8 +25,8 @@ en_explain_strings = 0
 # Lowered by 3 when directional-view method dispatch keyed catalog-backed
 # methods on `IntrinsicId` instead of raw Latin spellings.
 zone_latin_string_literals = 956
-# Public export budget remains 719; the changed emitter crates are private.
-zone_latin_string_literals_public = 719
+# Exact count on the exported tree, measured with the same test.
+zone_latin_string_literals_public = 717
 # Seam 2: Latin words embedded inside otherwise-English string literals in
 # English Zone production Rust. Stems are canonical Latin spellings that are a
 # single word of at least five characters, excluding the product name `proba`.
@@ -47,7 +47,7 @@ zone_latin_string_literals_public = 719
 # Lowered when private Wave-1 emitter crates moved out to `faber-emit`.
 zone_latin_literal_fragments = 3082
 # Exact count on the exported tree, measured with the same test.
-zone_latin_literal_fragments_public = 1843
+zone_latin_literal_fragments_public = 1835
 # Seam 2: production `pub enum` definitions across English Zone crates
 # (`crates/*` excluding `radix-lexer`) whose variants mix Latin and English
 # construct spellings.
