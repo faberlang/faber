@@ -14,6 +14,7 @@ const SCATTER_OUT_OF_RANGE: &str = "device-scatter-add/scatter-add-backward-out-
 const CASES: &[&str] = &[
     "kernel-arg-exclusivity/read-only-overlapping-views-stay-legal-1/main.fab",
     "kernel-arg-exclusivity/read-only-overlapping-views-stay-legal-2/main.fab",
+    "kernel-launch/a-list-indexed-source-and-a-local-destination-reach-one-kernel/main.fab",
     "reduction-thread/rank-two-argmax-tie-returns-the-lowest-row-major-coordinate/main.fab",
     "device-scatter-add/scatter-add-backward-accumulates-repeated-ids/main.fab",
     SCATTER_OUT_OF_RANGE,

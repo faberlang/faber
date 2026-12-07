@@ -849,3 +849,51 @@ fn call_destination_with_other_runtime_or_static_axis_stays_a_mismatch() {
         );
     }
 }
+
+/// A list-indexed element (`list[0]`) is a resolved carrier for a formal
+/// `FunctionParameterAxis`: its own element extent answers the dependent
+/// axis, and two independent runtime extents still need the guard's equality.
+#[test]
+fn projected_list_carrier_resolves_its_element_extent_for_a_dependent_formal_axis() {
+    fn project_first_argument(types: &mut TypeTable, program: &mut MirProgram) {
+        let carrier = program.functions[0].locals[0].ty;
+        program.functions[0].locals[0].ty =
+            MirType::semantic(types.intern(Type::Array(carrier.semantic_id())));
+        let projected = MirPlace {
+            base: MirPlaceBase::Local(MirLocalId(0)),
+            projections: vec![MirProjection::Index(MirOperand::Constant(
+                MirConstant::Int(0),
+            ))],
+        };
+        for statement in &mut program.functions[0].blocks[0].statements {
+            match &mut statement.kind {
+                MirStatementKind::RuntimeCall { call, .. } => {
+                    call.args[0] = MirOperand::Place(projected.clone());
+                }
+                MirStatementKind::Call { args, .. } => {
+                    args[0] = MirOperand::Place(projected.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut types = TypeTable::new();
+    let mut program = runtime_shape_call_program(&mut types, true, 0, None, false);
+    project_first_argument(&mut types, &mut program);
+    assert_eq!(
+        validate(&program, &types),
+        Vec::<String>::new(),
+        "the projected carrier's extent is proven equal to the dependent axis"
+    );
+
+    let mut types = TypeTable::new();
+    let mut program = runtime_shape_call_program(&mut types, false, 0, None, false);
+    project_first_argument(&mut types, &mut program);
+    assert!(
+        validate(&program, &types)
+            .iter()
+            .any(|message| message.contains("call argument type mismatch")),
+        "without the guard, two independent runtime extents stay incompatible"
+    );
+}

@@ -175,7 +175,7 @@ impl Validator<'_, '_> {
                 let mut generic_bindings = GenericTypeBindings::default();
                 let mut shape_bindings = MirShapeBindings::default();
                 let mut policy_bindings = MirPolicyBindings::default();
-                self.validate_call_args(
+                let arg_types = self.validate_call_args(
                     scope,
                     sig.as_ref(),
                     args,
@@ -189,7 +189,7 @@ impl Validator<'_, '_> {
                     scope,
                     destination.as_ref(),
                     sig.as_ref().map(|sig| sig.return_ty),
-                    args,
+                    &arg_types,
                     preceding_tensor_shape_check(previous, args),
                 ) {
                     self.validate_optional_destination_with_shapes(
@@ -349,7 +349,7 @@ impl Validator<'_, '_> {
         let mut generic_bindings = GenericTypeBindings::default();
         let mut shape_bindings = MirShapeBindings::default();
         let mut policy_bindings = MirPolicyBindings::default();
-        self.validate_call_args(
+        let arg_types = self.validate_call_args(
             scope,
             sig.as_ref(),
             args,
@@ -363,7 +363,7 @@ impl Validator<'_, '_> {
             scope,
             destination.as_ref(),
             sig.as_ref().map(|sig| sig.return_ty),
-            args,
+            &arg_types,
             preceding_tensor_shape_check(previous, args),
         ) {
             self.validate_optional_destination_with_shapes(

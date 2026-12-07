@@ -541,3 +541,7 @@ mod negative_power_jit_test;
 #[cfg(test)]
 #[path = "attention_cached_test.rs"]
 mod attention_cached_test;
+
+#[cfg(test)]
+#[path = "list_tensor_index_kernel_arg_test.rs"]
+mod list_tensor_index_kernel_arg_test;

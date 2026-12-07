@@ -698,6 +698,11 @@ impl Validator<'_, '_> {
     /// error; partial bindings exist only for diagnostic recovery. `shape_check` must be
     /// the adjacent runtime check whose argument prefix matches this call, as selected by
     /// `preceding_tensor_shape_check` in `stmt.rs`; `None` disables that acceptance path.
+    ///
+    /// Every operand is validated first, and its type is returned in argument
+    /// order: a formal axis can name another argument's carrier, so the axis
+    /// matchers read the resolved types of the whole argument list, including
+    /// projected list elements.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn validate_call_args(
         &mut self,
@@ -709,12 +714,13 @@ impl Validator<'_, '_> {
         generic_bindings: &mut GenericTypeBindings,
         shape_bindings: &mut MirShapeBindings,
         policy_bindings: &mut MirPolicyBindings,
-    ) {
+    ) -> Vec<Option<MirType>> {
+        let arg_types: Vec<Option<MirType>> = args
+            .iter()
+            .map(|arg| self.validate_operand(scope, arg, span))
+            .collect();
         let Some(sig) = sig else {
-            for arg in args {
-                self.validate_operand(scope, arg, span);
-            }
-            return;
+            return arg_types;
         };
 
         let required = sig.params.iter().filter(|param| !param.optional).count();
@@ -730,12 +736,11 @@ impl Validator<'_, '_> {
             );
         }
 
-        for (index, arg) in args.iter().enumerate() {
-            let arg_ty = self.validate_operand(scope, arg, span);
+        for (index, (arg, arg_ty)) in args.iter().zip(&arg_types).enumerate() {
             let Some(expected) = sig.params.get(index) else {
                 continue;
             };
-            if let Some(arg_ty) = arg_ty {
+            if let Some(arg_ty) = *arg_ty {
                 // Acceptance ladder, most specific first; the generic-binding
                 // arm at the end also reports a mismatch when nothing
                 // matched.
@@ -743,7 +748,7 @@ impl Validator<'_, '_> {
                     continue;
                 }
                 if self.call_argument_matches_shape_check(
-                    scope,
+                    &arg_types,
                     expected.ty,
                     arg_ty,
                     u32::try_from(index).unwrap_or(u32::MAX),
@@ -752,8 +757,7 @@ impl Validator<'_, '_> {
                     continue;
                 }
                 if self.call_argument_matches_parameter_axes(
-                    scope,
-                    args,
+                    &arg_types,
                     expected.ty,
                     arg_ty,
                     u32::try_from(index).unwrap_or(u32::MAX),
@@ -821,6 +825,7 @@ impl Validator<'_, '_> {
                 }
             }
         }
+        arg_types
     }
 
     /// A method's `self` parameter is spelled as the bare class
@@ -937,10 +942,12 @@ impl Validator<'_, '_> {
     /// it requires no recorded runtime witness. Generic formal types, missing carriers, or
     /// unequal concrete axes return `false`. So do wholly index-equal shapes: only a match
     /// needing at least one formal-axis substitution bypasses ordinary assignability.
+    ///
+    /// `arg_types` holds each argument's validated type in argument order, so a
+    /// carrier that is a projected list element still contributes its extents.
     fn call_argument_matches_parameter_axes(
         &self,
-        scope: &FunctionScope<'_, '_>,
-        args: &[MirOperand],
+        arg_types: &[Option<MirType>],
         expected: MirType,
         actual: MirType,
         argument: u32,
@@ -981,9 +988,10 @@ impl Validator<'_, '_> {
                 wildcard = true;
                 continue;
             }
-            let Some(carrier) = args
+            let Some(carrier) = arg_types
                 .get(parameter as usize)
-                .and_then(|operand| direct_operand_type(scope, operand))
+                .copied()
+                .flatten()
                 .and_then(|ty| carrier_dims(types, ty.semantic_id(), element))
                 .and_then(|dims| dims.get(formal_axis as usize).copied())
             else {
@@ -1014,9 +1022,12 @@ impl Validator<'_, '_> {
     /// Returns `true` only when at least one axis needed this authorization:
     /// a pair that matches statically is left to the ordinary assignability
     /// path, so this witness never masks a genuine element-type mismatch.
+    ///
+    /// `arg_types` holds each argument's validated type in argument order, so a
+    /// carrier that is a projected list element still contributes its extents.
     fn call_argument_matches_shape_check(
         &self,
-        scope: &FunctionScope<'_, '_>,
+        arg_types: &[Option<MirType>],
         expected: MirType,
         actual: MirType,
         argument: u32,
@@ -1088,10 +1099,7 @@ impl Validator<'_, '_> {
                 authorized_runtime_axis = true;
                 continue;
             }
-            let Some(carrier_operand) = shape_check.args.get(*parameter as usize) else {
-                return false;
-            };
-            let Some(carrier_ty) = direct_operand_type(scope, carrier_operand) else {
+            let Some(carrier_ty) = arg_types.get(*parameter as usize).copied().flatten() else {
                 return false;
             };
             let Some((_, carrier_dims)) = tensor_type_dims(types, carrier_ty.semantic_id()) else {
@@ -1129,12 +1137,14 @@ impl Validator<'_, '_> {
     /// caller falls through to the ordinary destination check. Missing destination, return
     /// type, or check also returns `false`, as do projected/unresolvable destination places.
     /// This is a diagnostic-free predicate; a match bypasses ordinary destination typing.
+    /// `arg_types` holds each argument's validated type in argument order, so a
+    /// carrier that is a projected list element still contributes its extents.
     pub(crate) fn call_destination_matches_shape_check(
         &self,
         scope: &FunctionScope<'_, '_>,
         destination: Option<&MirPlace>,
         expected: Option<MirType>,
-        args: &[MirOperand],
+        arg_types: &[Option<MirType>],
         shape_check: Option<&MirRuntimeCall>,
     ) -> bool {
         let (Some(destination), Some(expected), Some(shape_check)) =
@@ -1185,10 +1195,7 @@ impl Validator<'_, '_> {
             else {
                 return false;
             };
-            let Some(carrier_ty) = args
-                .get(*parameter as usize)
-                .and_then(|arg| direct_operand_type(scope, arg))
-            else {
+            let Some(carrier_ty) = arg_types.get(*parameter as usize).copied().flatten() else {
                 return false;
             };
             let Some((_, carrier_dims)) = tensor_type_dims(types, carrier_ty.semantic_id()) else {
@@ -1198,7 +1205,7 @@ impl Validator<'_, '_> {
                 .get(*axis as usize)
                 .is_some_and(|dim| types.index_equals(*dim, *actual_dim))
                 || !self.call_argument_matches_shape_check(
-                    scope,
+                    arg_types,
                     expected,
                     carrier_ty,
                     *parameter,
