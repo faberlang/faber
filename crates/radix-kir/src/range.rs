@@ -445,6 +445,9 @@ impl Facts {
     }
 
     fn apply_if_comparison(&mut self, op: CompareOp, branch: bool, left: &Expr, right: &Expr) {
+        if is_float_comparison(left, right) {
+            return;
+        }
         let effective = effective_compare(op, branch);
         let left_range = self.range(left);
         let right_range = self.range(right);
@@ -506,7 +509,7 @@ impl Facts {
 
     fn apply_flow_comparison(&mut self, op: CompareOp, branch: bool, left: &Expr, right: &Expr) {
         // A later store may change a load without assigning any KIR local.
-        if left.reads_memory() || right.reads_memory() {
+        if left.reads_memory() || right.reads_memory() || is_float_comparison(left, right) {
             return;
         }
         let effective = effective_compare(op, branch);
@@ -589,6 +592,9 @@ impl Facts {
         left: &Expr,
         right: &Expr,
     ) -> bool {
+        if is_float_comparison(left, right) {
+            return false;
+        }
         let effective = effective_compare(op, branch);
         let left_range = self.range(left);
         let right_range = self.range(right);
@@ -692,12 +698,13 @@ impl Facts {
     /// The interval of an integer expression.
     pub fn range(&mut self, expr: &Expr) -> Interval {
         // Recursive guard refinement can revisit the same expression exponentially.
-        // Widen exhausted queries rather than admitting an unproven bound.
+        // Widen exhausted queries to any already-known guards rather than admitting
+        // an unproven bound or discarding dominating flow facts.
         if self.range_depth == 0 {
             self.range_work = 0;
         }
         if self.range_work >= 512 {
-            return UNBOUNDED;
+            return self.guard_interval(expr);
         }
         self.range_work += 1;
         self.range_depth += 1;
@@ -1196,10 +1203,33 @@ impl Facts {
             .or_else(|| self.bounded_extent_product(b, a))
     }
 
+    fn resolve_clamp_cond(&self, cond: &Expr) -> Option<Expr> {
+        let mut current = cond.clone();
+        for _ in 0..8 {
+            match current {
+                Expr::Compare(..) => return Some(current),
+                Expr::Var(var) => {
+                    current = match self.flow.lookup_flow_predicate(var) {
+                        FlowPredicateLookup::Live(value) => value.clone(),
+                        FlowPredicateLookup::Invalidated => return None,
+                        FlowPredicateLookup::Unpinned => self
+                            .defs
+                            .single_plain_let(var)
+                            .filter(|value| is_immutable_expr(value, &self.defs))
+                            .cloned()?,
+                    };
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     fn select_range(&mut self, cond: &Expr, then: &Expr, otherwise: &Expr) -> Interval {
         // Min/max use both unconditional operand bounds below; branch-local
         // bounds are only valid when joining the selected arms.
-        let kind = clamp(cond, then, otherwise);
+        let resolved = self.resolve_clamp_cond(cond);
+        let kind = clamp(resolved.as_ref().unwrap_or(cond), then, otherwise);
         let (a, b) = if kind.is_some() {
             (self.range(then), self.range(otherwise))
         } else {
@@ -1334,10 +1364,12 @@ impl Facts {
         }
         self.base_cache.ranges.open.remove(&var);
         let range = range.unwrap_or(UNBOUNDED);
-        if no_transient {
-            self.base_cache.ranges.entries.insert(var, range);
-        } else {
-            self.flow.cache.ranges.insert(var, range);
+        if self.range_work < 512 {
+            if no_transient {
+                self.base_cache.ranges.entries.insert(var, range);
+            } else {
+                self.flow.cache.ranges.insert(var, range);
+            }
         }
         range
     }
@@ -2958,6 +2990,11 @@ fn floor_div(a: i128, b: i128) -> Option<i128> {
     } else {
         Some(quotient)
     }
+}
+
+fn is_float_comparison(left: &Expr, right: &Expr) -> bool {
+    matches!(left, Expr::Const(Constant::Float { .. }))
+        || matches!(right, Expr::Const(Constant::Float { .. }))
 }
 
 /// Whether a `select` is a minimum or a maximum of its arms.

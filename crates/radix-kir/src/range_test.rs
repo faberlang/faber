@@ -2716,3 +2716,138 @@ fn exhausted_recursive_refinement_widens_and_resets_for_next_query() {
     );
     assert_eq!(facts.range(&i64_lit(7)), (Some(7), Some(7)));
 }
+
+#[test]
+fn let_aliased_clamp_avoids_guard_churn_and_respects_invalidation() {
+    let raw = VarId(1);
+    let cmp_lo = VarId(2);
+    let alias_lo = VarId(3);
+    let mid = VarId(4);
+    let cmp_hi = VarId(5);
+    let alias_hi = VarId(6);
+    let clamped = VarId(7);
+    let stale_cmp = VarId(8);
+    let stale_alias = VarId(9);
+
+    let lo_select = Expr::Select {
+        cond: Box::new(Expr::Var(alias_lo)),
+        then: Box::new(i64_lit(0)),
+        otherwise: Box::new(Expr::Var(raw)),
+    };
+    let hi_select = Expr::Select {
+        cond: Box::new(Expr::Var(alias_hi)),
+        then: Box::new(i64_lit(63)),
+        otherwise: Box::new(Expr::Var(mid)),
+    };
+    let stale_select = Expr::Select {
+        cond: Box::new(Expr::Var(stale_alias)),
+        then: Box::new(i64_lit(63)),
+        otherwise: Box::new(Expr::Var(raw)),
+    };
+    let body = vec![
+        Stmt::Var {
+            var: raw,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Var {
+            var: mid,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Var {
+            var: clamped,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Assign {
+            var: raw,
+            value: expr::scalar_of("narrow"),
+        },
+        Stmt::Let {
+            var: cmp_lo,
+            value: Expr::compare(CompareOp::Lt, Expr::Var(raw), i64_lit(0)),
+        },
+        Stmt::Let {
+            var: alias_lo,
+            value: Expr::Var(cmp_lo),
+        },
+        Stmt::Assign {
+            var: mid,
+            value: lo_select.clone(),
+        },
+        Stmt::Let {
+            var: cmp_hi,
+            value: Expr::compare(CompareOp::Gt, Expr::Var(mid), i64_lit(63)),
+        },
+        Stmt::Let {
+            var: alias_hi,
+            value: Expr::Var(cmp_hi),
+        },
+        Stmt::Assign {
+            var: clamped,
+            value: hi_select.clone(),
+        },
+        Stmt::Let {
+            var: stale_cmp,
+            value: Expr::compare(CompareOp::Gt, Expr::Var(raw), i64_lit(63)),
+        },
+        Stmt::Let {
+            var: stale_alias,
+            value: Expr::Var(stale_cmp),
+        },
+        Stmt::Assign {
+            var: raw,
+            value: expr::scalar_of("unbounded"),
+        },
+    ];
+    let mut facts = Facts::analyze(&body, &params(), None);
+    facts.record_flow_assign(raw, &expr::scalar_of("narrow"));
+    facts.pin_let(
+        cmp_lo,
+        &Expr::compare(CompareOp::Lt, Expr::Var(raw), i64_lit(0)),
+    );
+    facts.pin_let(alias_lo, &Expr::Var(cmp_lo));
+    facts.record_flow_assign(mid, &lo_select);
+    facts.pin_let(
+        cmp_hi,
+        &Expr::compare(CompareOp::Gt, Expr::Var(mid), i64_lit(63)),
+    );
+    facts.pin_let(alias_hi, &Expr::Var(cmp_hi));
+    facts.record_flow_assign(clamped, &hi_select);
+
+    assert_eq!(facts.range(&Expr::Var(clamped)), (Some(0), Some(63)));
+    assert!(
+        facts.range_work < 32,
+        "let-aliased clamp should stay cheap, got {}",
+        facts.range_work
+    );
+
+    // Reassigning `raw` must invalidate `stale_cmp` so `stale_select` is not treated as a clamp.
+    facts.pin_let(
+        stale_cmp,
+        &Expr::compare(CompareOp::Gt, Expr::Var(raw), i64_lit(63)),
+    );
+    facts.pin_let(stale_alias, &Expr::Var(stale_cmp));
+    facts.record_flow_assign(raw, &expr::scalar_of("unbounded"));
+    assert_eq!(facts.range(&stale_select), (None, None));
+}
+
+#[test]
+fn exhausted_query_preserves_flow_guard_without_poisoning_cache() {
+    let guarded = VarId(1);
+    let body = vec![
+        Stmt::Var {
+            var: guarded,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Assign {
+            var: guarded,
+            value: expr::scalar_of("narrow"),
+        },
+    ];
+    let mut facts = Facts::analyze(&body, &params(), None);
+    facts.record_flow_assign(guarded, &i64_lit(42));
+    facts.range_depth = 1;
+    facts.range_work = 512;
+    assert_eq!(facts.range(&Expr::Var(guarded)), (Some(42), Some(42)));
+    facts.range_depth = 0;
+    assert_eq!(facts.range(&Expr::Var(guarded)), (Some(42), Some(42)));
+}
