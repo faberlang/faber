@@ -907,23 +907,21 @@ fn duplicate_matrix(
     source: &Matrix,
     memo: &mut HashMap<(i32, i64), i64>,
 ) -> *mut Matrix {
-    let cells = source
-        .cells
-        .iter()
-        .map(|&bits| {
-            if needs_deep_duplicate(source.element_tag) {
-                duplicate_memo(arena, source.element_tag, bits, memo)
-            } else {
-                bits
-            }
-        })
-        .collect::<Vec<_>>();
+    let cells = if needs_deep_duplicate(source.element_tag) {
+        let mut cells = ArenaBuf::with_capacity(arena, source.cells.len());
+        for &bits in source.cells.iter() {
+            cells.push(arena, duplicate_memo(arena, source.element_tag, bits, memo));
+        }
+        cells
+    } else {
+        ArenaBuf::from_slice(arena, source.cells.as_slice())
+    };
     arena.put(Matrix {
         element_tag: source.element_tag,
         rows: source.rows,
         columns: source.columns,
         _pad: 0,
-        cells: ArenaBuf::from_slice(arena, &cells),
+        cells,
     })
 }
 
@@ -1033,6 +1031,20 @@ pub(crate) fn element_order(tag: i32, left: i64, right: i64) -> std::cmp::Orderi
         tag if tag == TAG_U64 || is_bits_tag(tag) => {
             u64::from_ne_bytes(left.to_ne_bytes()).cmp(&u64::from_ne_bytes(right.to_ne_bytes()))
         }
+        TAG_OPT => unsafe {
+            match (
+                (left as *const Present).as_ref(),
+                (right as *const Present).as_ref(),
+            ) {
+                (None, None) => std::cmp::Ordering::Equal,
+                (None, Some(_)) => std::cmp::Ordering::Less,
+                (Some(_), None) => std::cmp::Ordering::Greater,
+                (Some(a), Some(b)) => a
+                    .tag
+                    .cmp(&b.tag)
+                    .then_with(|| element_order(a.tag, a.bits, b.bits)),
+            }
+        },
         TAG_MATRIX => unsafe {
             let (left, right) = (&*(left as *const Matrix), &*(right as *const Matrix));
             left.rows

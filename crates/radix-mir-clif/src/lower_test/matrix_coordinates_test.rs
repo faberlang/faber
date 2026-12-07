@@ -80,3 +80,70 @@ fn matrix_coordinates_accept_list_carriers_for_reads_and_writes() {
     )
     .expect("coordinate lists remain supported");
 }
+
+#[test]
+fn matrix_conversion_copies_register_cells_individually() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let axis = types.intern_index(IndexExpr::Literal(2));
+    let vector = types.intern(Type::Vector(number, axis));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![axis, axis]));
+    let inner_matrix = types.intern(Type::Matrix(number, shape));
+    for element in [vector, inner_matrix] {
+        let matrix = MirType::semantic(types.intern(Type::Matrix(element, shape)));
+        let flat = types.array(element);
+        let nested = types.array(flat);
+        for source in [flat, nested] {
+            let source = MirType::semantic(source);
+            let program = single_function(FunctionShape {
+                params: Vec::new(),
+                locals: vec![local(0, source), local(1, matrix)],
+                temps: Vec::new(),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Array,
+                                ty: source,
+                                fields: MirAggregateFields::Ordered(Vec::new()),
+                            },
+                        },
+                        span: sample_span(),
+                    },
+                    runtime_call(
+                        MirIntrinsic::Convert(MirConversion {
+                            store: None,
+                            flavor: MirConversionFlavor::Runtime,
+                            source_ty: source,
+                            target_ty: matrix,
+                            params: Vec::new(),
+                            recovery: None,
+                            recovery_block: None,
+                            struct_defaults: Vec::new(),
+                        }),
+                        vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        Some(MirPlace::local(MirLocalId(1))),
+                        matrix,
+                    ),
+                ],
+                terminator: MirTerminatorKind::Return(None),
+                return_ty: ty(&types, Primitive::Void),
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+            });
+            let object = emit_program(
+                &program,
+                &types,
+                &Interner::new(),
+                Some(MirFunctionId(0)),
+                ["true", "false", "none", "tuple"].map(str::to_owned),
+                &StructMeta::default(),
+            )
+            .expect("matrix conversion lowers");
+            assert!(names(&object.bytes, crate::abi::DUPLICATE.name));
+            assert!(!names(&object.bytes, crate::abi::LIST_EXTEND.name));
+        }
+    }
+}

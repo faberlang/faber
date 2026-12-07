@@ -165,6 +165,47 @@ fn wide_integer_boxing_is_exact_and_bits_remain_bits() {
 }
 
 #[test]
+fn matrix_boxing_snapshots_map_keys() {
+    let arena = crate::test_arena_ptr();
+    let key = crate::values::__faber_clif_v1_matrix_new(arena, 1, 1, TAG_INT);
+    unsafe {
+        (*key).cells.as_mut_slice()[0] = 7;
+    }
+    let probe = crate::values::__faber_clif_v1_matrix_new(arena, 1, 1, TAG_INT);
+    unsafe {
+        (*probe).cells.as_mut_slice()[0] = 7;
+    }
+    let keys = [
+        (TAG_MATRIX, key as i64, probe as i64),
+        (
+            TAG_LIST,
+            list_new_from(arena, &[(TAG_MATRIX, key as i64)]) as i64,
+            list_new_from(arena, &[(TAG_MATRIX, probe as i64)]) as i64,
+        ),
+        (
+            TAG_OPT,
+            crate::values::__faber_clif_v1_opt_some(arena, TAG_MATRIX, key as i64) as i64,
+            crate::values::__faber_clif_v1_opt_some(arena, TAG_MATRIX, probe as i64) as i64,
+        ),
+    ];
+    let snapshots: Vec<_> = keys
+        .iter()
+        .map(|&(tag, key, _)| {
+            let source = map_new_from_entries(arena, false, false, &[(tag, key, TAG_INT, 1)]);
+            let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_MAP, source as i64) };
+            unsafe { &*((*boxed).bits as *const Map) }
+        })
+        .collect();
+    unsafe {
+        (*key).cells.as_mut_slice()[0] = 8;
+    }
+    for (snapshot, &(tag, key, probe)) in snapshots.into_iter().zip(&keys) {
+        assert_eq!(map_find(snapshot, tag, probe), Some(0));
+        assert_eq!(map_find(snapshot, tag, key), None);
+    }
+}
+
+#[test]
 fn matrix_boxing_snapshots_flat_cells_and_nested_map_values() {
     use crate::values::{__faber_clif_v1_matrix_new, TAG_MATRIX};
 

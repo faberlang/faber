@@ -159,6 +159,10 @@ impl FunctionLower<'_, '_> {
         let rounding = resolve(self.state.input.types, source_element)
             != resolve(self.state.input.types, target_element)
             && plain_float(self.state.input.types, target_element);
+        let copy_register_cells = matches!(
+            resolve(self.state.input.types, target_element),
+            Type::Vector(..) | Type::Matrix(..)
+        );
         let region = self.recovery_region(conversion);
         let recovery = match (&conversion.recovery, region) {
             (Some(operand), None) => Some(self.scalar(operand)?),
@@ -209,8 +213,14 @@ impl FunctionLower<'_, '_> {
                 let cells = self
                     .call_runtime(&abi::LIST_GET, &[source, index])?
                     .expect("row result");
-                self.call_runtime(&abi::LIST_EXTEND, &[result, cells])?;
+                if copy_register_cells {
+                    self.matrix_extend_register_cells(result, cells)?;
+                } else {
+                    self.call_runtime(&abi::LIST_EXTEND, &[result, cells])?;
+                }
             }
+        } else if copy_register_cells {
+            self.matrix_extend_register_cells(result, source)?;
         } else {
             self.call_runtime(&abi::LIST_EXTEND, &[result, source])?;
         }
@@ -244,6 +254,40 @@ impl FunctionLower<'_, '_> {
             region,
         )?;
         self.define_result(destination, Some(converted), Rep::List)
+    }
+    /// Copy each register-valued element separately, rather than retaining aliases
+    /// to the input list (or sharing a copy between repeated input cells).
+    fn matrix_extend_register_cells(&mut self, result: Value, source: Value) -> Lowered<()> {
+        use super::BlockArg;
+        let length = self
+            .call_runtime(&abi::LIST_LEN, &[source])?
+            .ok_or_else(|| Decline::new("register source length"))?;
+        let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
+        let header = self.builder.create_block();
+        self.builder.append_block_param(header, types::I64);
+        let body = self.builder.create_block();
+        let done = self.builder.create_block();
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.builder.ins().jump(header, &[BlockArg::Value(zero)]);
+        self.builder.switch_to_block(header);
+        let index = self.builder.block_params(header)[0];
+        let more = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedLessThan, index, length);
+        self.builder.ins().brif(more, body, &[], done, &[]);
+        self.builder.switch_to_block(body);
+        let cell = self
+            .call_runtime(&abi::LIST_GET, &[source, index])?
+            .ok_or_else(|| Decline::new("register source cell"))?;
+        let copy = self
+            .call_runtime(&abi::DUPLICATE, &[tag, cell])?
+            .ok_or_else(|| Decline::new("register cell copy"))?;
+        self.call_runtime(&abi::LIST_PUSH, &[result, tag, copy])?;
+        let next = self.builder.ins().iadd_imm_s(index, 1);
+        self.builder.ins().jump(header, &[BlockArg::Value(next)]);
+        self.builder.switch_to_block(done);
+        Ok(())
     }
 }
 

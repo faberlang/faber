@@ -1076,6 +1076,122 @@ fn matrix_new_duplicate_display_and_equality_follow_row_major_cells() {
 }
 
 #[test]
+fn matrix_duplicate_owns_wide_cells_and_nested_handles() {
+    use crate::list::__faber_clif_v1_list_push;
+    use crate::wide_limbs::__faber_clif_v1_wide_limbs_from_u64;
+
+    let arena = crate::test_arena_ptr();
+    let mut wide = TestWideSlot::<2>::zeroed();
+    unsafe { __faber_clif_v1_wide_limbs_from_u64(arena, wide.as_mut_ptr(), 42, 128, 0, 0) };
+    let matrix = __faber_clif_v1_matrix_new(arena, 1, 1, TAG_WIDE_INT);
+    unsafe { (*matrix).cells.as_mut_slice()[0] = wide.as_ptr() as i64 };
+    let copied =
+        unsafe { __faber_clif_v1_duplicate(arena, TAG_MATRIX, matrix as i64) } as *mut Matrix;
+    unsafe {
+        __faber_clif_v1_wide_limbs_from_u64(arena, wide.as_mut_ptr(), 7, 128, 0, 0);
+        let cell = (*copied).cells.as_slice()[0];
+        assert_ne!(cell, wide.as_ptr() as i64);
+        assert_eq!(crate::wide_limbs::text(cell as *const u8), "42");
+    }
+
+    let child = list_new_from(arena, &[(TAG_INT, 1)]);
+    let matrix = __faber_clif_v1_matrix_new(arena, 1, 2, TAG_LIST);
+    unsafe { (*matrix).cells.as_mut_slice().fill(child as i64) };
+    let copied =
+        unsafe { __faber_clif_v1_duplicate(arena, TAG_MATRIX, matrix as i64) } as *mut Matrix;
+    unsafe {
+        let cells = (*copied).cells.as_slice();
+        assert_eq!(cells[0], cells[1]);
+        assert_ne!(cells[0], child as i64);
+        __faber_clif_v1_list_push(arena, child, TAG_INT, 2);
+        assert_eq!(
+            crate::list::list_ref(cells[0] as *const List)
+                .items
+                .as_slice(),
+            &[(TAG_INT, 1)]
+        );
+    }
+    for (rows, columns) in [(0, 2), (2, 0)] {
+        let empty = __faber_clif_v1_matrix_new(arena, rows, columns, TAG_LIST);
+        let copied =
+            unsafe { __faber_clif_v1_duplicate(arena, TAG_MATRIX, empty as i64) } as *mut Matrix;
+        unsafe {
+            assert!((*copied).cells.is_empty());
+        }
+    }
+}
+
+#[test]
+fn matrix_list_order_compares_tags_before_payloads() {
+    let arena = crate::test_arena_ptr();
+    let matrix = __faber_clif_v1_matrix_new(arena, 1, 1, TAG_INT);
+    // Use the same bits in both cells: only the tag can distinguish them.
+    let matrix_list = list_new_from(arena, &[(TAG_MATRIX, matrix as i64)]);
+    let integer_list = list_new_from(arena, &[(TAG_INT, matrix as i64)]);
+    let forward =
+        unsafe { crate::list::__faber_clif_v1_list_compare(arena, matrix_list, integer_list) };
+    let reverse =
+        unsafe { crate::list::__faber_clif_v1_list_compare(arena, integer_list, matrix_list) };
+    assert_ne!(forward, 0);
+    assert_eq!(forward, -reverse);
+
+    let larger = __faber_clif_v1_matrix_new(arena, 1, 1, TAG_INT);
+    unsafe { (*larger).cells.as_mut_slice()[0] = 1 };
+    let matrices = list_new_from(
+        arena,
+        &[(TAG_MATRIX, larger as i64), (TAG_MATRIX, matrix as i64)],
+    );
+    let ordered = unsafe { crate::list::__faber_clif_v1_list_sorted(arena, matrices) };
+    unsafe {
+        assert_eq!(
+            (*ordered).items.as_slice(),
+            &[(TAG_MATRIX, matrix as i64), (TAG_MATRIX, larger as i64)]
+        );
+    }
+
+    let mixed = list_new_from(
+        arena,
+        &[(TAG_MATRIX, matrix as i64), (TAG_INT, matrix as i64)],
+    );
+    let sorted = unsafe { crate::list::__faber_clif_v1_list_sorted(arena, mixed) };
+    let items = list_new_from(arena, &[(TAG_INT, 1), (TAG_INT, 2)]);
+    let sorted_by =
+        unsafe { crate::list::__faber_clif_v1_list_sorted_by_keys(arena, items, mixed) };
+    unsafe {
+        assert_eq!(
+            (*sorted).items.as_slice(),
+            &[(TAG_INT, matrix as i64), (TAG_MATRIX, matrix as i64)]
+        );
+        assert_eq!((*sorted_by).items.as_slice(), &[(TAG_INT, 2), (TAG_INT, 1)]);
+    }
+}
+
+#[test]
+fn matrix_optional_order_walks_payloads_not_handles() {
+    let arena = crate::test_arena_ptr();
+    let first = __faber_clif_v1_matrix_new(arena, 1, 1, TAG_INT);
+    let second = __faber_clif_v1_matrix_new(arena, 1, 1, TAG_INT);
+    unsafe {
+        (*first).cells.as_mut_slice()[0] = 7;
+        (*second).cells.as_mut_slice()[0] = 7;
+    }
+    let a = __faber_clif_v1_opt_some(arena, TAG_MATRIX, first as i64);
+    let b = __faber_clif_v1_opt_some(arena, TAG_MATRIX, second as i64);
+    let left = list_new_from(arena, &[(TAG_OPT, a as i64)]);
+    let right = list_new_from(arena, &[(TAG_OPT, b as i64)]);
+    assert_eq!(
+        unsafe { crate::list::__faber_clif_v1_list_compare(arena, left, right) },
+        0
+    );
+    unsafe {
+        (*second).cells.as_mut_slice()[0] = 8;
+    }
+    assert!(unsafe { crate::list::__faber_clif_v1_list_compare(arena, left, right) } < 0);
+    assert!(element_order(TAG_OPT, 0, a as i64).is_lt());
+    assert!(element_order(TAG_OPT, a as i64, 0).is_gt());
+}
+
+#[test]
 fn matrix_recursive_display_empty_axes_and_heterogeneous_order() {
     let arena = crate::test_arena_ptr();
     for (rows, columns) in [(2, 0), (0, 2)] {

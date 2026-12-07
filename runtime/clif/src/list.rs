@@ -998,10 +998,22 @@ pub unsafe extern "C" fn __faber_clif_v1_list_reversed(
     list_new_from(arena, &items)
 }
 
+fn tagged_order(a: &(i32, i64), b: &(i32, i64)) -> std::cmp::Ordering {
+    // Matrix and optional payloads are pointers of distinct layouts; never
+    // interpret the other cell through either tag when the tags differ.
+    if a.0 != b.0
+        && (matches!(a.0, super::values::TAG_MATRIX | super::values::TAG_OPT)
+            || matches!(b.0, super::values::TAG_MATRIX | super::values::TAG_OPT))
+    {
+        return a.0.cmp(&b.0);
+    }
+    element_order(a.0, a.1, b.1)
+}
+
 /// Lexicographic order of two lists (tuples compare the same way).
 pub(crate) fn list_order(left: &List, right: &List) -> std::cmp::Ordering {
     for (a, b) in left.items.iter().zip(&right.items) {
-        let ordering = element_order(a.0, a.1, b.1);
+        let ordering = tagged_order(a, b);
         if ordering.is_ne() {
             return ordering;
         }
@@ -1093,7 +1105,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sorted(
         return sorted;
     }
     let mut items = src.to_vec();
-    items.sort_by(|a, b| element_order(a.0, a.1, b.1));
+    items.sort_by(tagged_order);
     list_new_from(arena, &items)
 }
 
@@ -1118,7 +1130,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sorted_by_keys(
     if items.len() >= 64 && keys.iter().all(|&(tag, _)| tag == TAG_INT) {
         order.sort_by_cached_key(|&at| keys[at].1);
     } else {
-        order.sort_by(|&a, &b| element_order(keys[a].0, keys[a].1, keys[b].1));
+        order.sort_by(|&a, &b| tagged_order(&keys[a], &keys[b]));
     }
     let ordered: Vec<(i32, i64)> = order.into_iter().map(|at| items[at]).collect();
     list_new_from(arena, &ordered)

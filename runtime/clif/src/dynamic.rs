@@ -115,6 +115,22 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
                         } else {
                             (vt, vb)
                         };
+                    // Composite keys can contain mutable matrix handles. Snapshot them
+                    // without changing their tags, which map lookup relies on.
+                    let kb = if matches!(
+                        kt,
+                        TAG_MATRIX
+                            | TAG_LIST
+                            | TAG_TUPLE
+                            | TAG_OPT
+                            | TAG_STRUCT
+                            | TAG_MAP
+                            | TAG_LEDGER
+                    ) {
+                        crate::values::duplicate(arena, kt, kb)
+                    } else {
+                        kb
+                    };
                     (kt, kb, vt, vb)
                 })
                 .collect();
