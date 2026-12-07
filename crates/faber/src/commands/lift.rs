@@ -1,6 +1,6 @@
 //! Discover and invoke foreign-source lifters without exposing partial output on failure.
 
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -17,7 +17,11 @@ pub struct LiftArgs {
     output: Option<PathBuf>,
 }
 
-fn discover_in(name: &str, dirs: &[PathBuf]) -> Result<PathBuf, String> {
+/// Discover an executable lifter in the supplied directories, in priority order.
+///
+/// # Errors
+/// Rejects invalid language names and returns an error when no executable is found.
+pub fn discover_in(name: &str, dirs: &[PathBuf]) -> Result<PathBuf, String> {
     if name.is_empty()
         || !name
             .bytes()
@@ -68,20 +72,35 @@ fn discover(name: &str) -> Result<PathBuf, String> {
 /// # Errors
 /// Returns an error if the plugin cannot run, fails, or emits an invalid source envelope.
 pub fn lift_source(plugin: &Path, input: Stdio) -> Result<Vec<u8>, String> {
-    let output = Command::new(plugin)
+    // A lifter is external code: cap its output before buffering or publishing it.
+    const MAX_LIFT_BYTES: u64 = 16 * 1024 * 1024;
+    let mut child = Command::new(plugin)
         .stdin(input)
+        .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
-        .output()
+        .spawn()
         .map_err(|e| format!("cannot invoke `{}`: {e}", plugin.display()))?;
-    if !output.status.success() {
-        return Err(format!(
-            "lifter `{}` failed ({})",
-            plugin.display(),
-            output.status
-        ));
+    let mut output = Vec::new();
+    let result = match child.stdout.take() {
+        Some(stdout) => stdout.take(MAX_LIFT_BYTES + 1).read_to_end(&mut output),
+        None => Err(io::Error::other("missing piped lifter output")),
+    };
+    if result.is_err() || output.len() as u64 > MAX_LIFT_BYTES {
+        drop(child.kill());
+        drop(child.wait());
+        return Err(match result {
+            Err(e) => format!("cannot read lifter output: {e}"),
+            Ok(_) => "lifter output exceeds 16 MiB".into(),
+        });
     }
-    let source = std::str::from_utf8(&output.stdout)
-        .map_err(|_| "lifter output is not UTF-8".to_string())?;
+    let status = child
+        .wait()
+        .map_err(|e| format!("cannot wait for lifter: {e}"))?;
+    if !status.success() {
+        return Err(format!("lifter `{}` failed ({status})", plugin.display(),));
+    }
+    let source =
+        std::str::from_utf8(&output).map_err(|_| "lifter output is not UTF-8".to_string())?;
     if !source.lines().any(|line| line.trim() == "+++ faber")
         || source
             .lines()
@@ -91,7 +110,7 @@ pub fn lift_source(plugin: &Path, input: Stdio) -> Result<Vec<u8>, String> {
             "lifter output must contain a +++ faber section and no +++ sexp section".into(),
         );
     }
-    Ok(output.stdout)
+    Ok(output)
 }
 
 pub fn run(args: LiftArgs) {
@@ -115,8 +134,16 @@ fn run_with_plugin(args: LiftArgs, plugin: &Path) -> Result<(), String> {
                 .map_err(|e| format!("cannot open `{}`: {e}", args.input.display()))?,
         )
     };
+    lift_to(plugin, input, args.output.as_deref())
+}
+
+/// Lift a source stream and publish the result only after successful validation.
+///
+/// # Errors
+/// Returns an error if the lifter fails, its output is invalid, or publication fails.
+pub fn lift_to(plugin: &Path, input: Stdio, destination: Option<&Path>) -> Result<(), String> {
     let output = lift_source(plugin, input)?;
-    publish(&output, args.output.as_deref())
+    publish(&output, destination)
 }
 
 fn publish(output: &[u8], path: Option<&Path>) -> Result<(), String> {

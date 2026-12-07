@@ -231,3 +231,55 @@ fn update_waits_for_the_shared_mutation_lock() {
         .unwrap();
     worker.join().unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn declared_workspace_member_lifecycle_and_path_safety() {
+    use faber_cli::package::local_install::workspace_member;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("workspace");
+    let member = root.join("nested/demo");
+    package(&member, "demo", "1.0.0");
+    std::fs::write(
+        root.join("faber.toml"),
+        "[workspace]\nmembers = [\"nested/demo\", \"escape\"]\n",
+    )
+    .unwrap();
+    let home = temp.path().join("home");
+    let selected = workspace_member(&root, "nested/demo").unwrap();
+    assert_eq!(selected, member.canonicalize().unwrap());
+    faber_cli::package::local_install::install_workspace(&home, &root, "nested/demo").unwrap();
+    assert_eq!(list(&home).unwrap()[0].2, "1.0.0");
+    let active = std::fs::read_link(home.join("libraries/demo")).unwrap();
+    let receipt: toml::Value = toml::from_str(
+        &std::fs::read_to_string(active.parent().unwrap().join("receipt.toml")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(receipt["workspace"]["member"].as_str(), Some("nested/demo"));
+    package(&member, "demo", "2.0.0");
+    update(&home, "demo").unwrap();
+    assert_eq!(list(&home).unwrap()[0].2, "2.0.0");
+    std::fs::write(root.join("faber.toml"), "[workspace]\nmembers = []\n").unwrap();
+    assert!(update(&home, "demo").is_err());
+    assert_eq!(list(&home).unwrap()[0].2, "2.0.0");
+    std::fs::write(
+        root.join("faber.toml"),
+        "[workspace]\nmembers = [\"nested/demo\", \"escape\"]\n",
+    )
+    .unwrap();
+    remove(&home, "demo").unwrap();
+    assert!(workspace_member(&root, "nested").is_err());
+    assert!(workspace_member(&root, "../workspace/nested/demo").is_err());
+    assert!(workspace_member(&root, "/etc").is_err());
+    std::os::unix::fs::symlink(temp.path(), root.join("escape")).unwrap();
+    assert!(workspace_member(&root, "escape").is_err());
+    std::fs::remove_file(root.join("faber.toml")).unwrap();
+    let other_manifest = temp.path().join("other.toml");
+    std::fs::write(
+        &other_manifest,
+        "[workspace]\nmembers = [\"nested/demo\"]\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(other_manifest, root.join("faber.toml")).unwrap();
+    assert!(workspace_member(&root, "nested/demo").is_err());
+}

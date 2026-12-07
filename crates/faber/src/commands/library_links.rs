@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 pub(crate) struct InstallArgs {
     /// Local source-library directory (remote and executable packages are not yet supported).
     spec: Option<String>,
+    /// Select a declared member of a local workspace.
+    #[arg(long)]
+    member: Option<String>,
     /// Executable local development plugin, named faber-emit-NAME[.fab] or faber-lift-NAME[.fab].
     #[arg(long)]
     link: Option<PathBuf>,
@@ -228,7 +231,15 @@ pub(crate) fn install(args: InstallArgs) {
             if !path.is_dir() {
                 return Err("only local library directories are currently supported".into());
             }
-            return faber_cli::package::local_install::install(&home()?, path);
+            return match args.member {
+                Some(member) => {
+                    faber_cli::package::local_install::install_workspace(&home()?, path, &member)
+                }
+                None => faber_cli::package::local_install::install(&home()?, path),
+            };
+        }
+        if args.member.is_some() {
+            return Err("--member requires a workspace path".into());
         }
         let path = args
             .link

@@ -24,6 +24,14 @@ struct Receipt {
     version: String,
     sha256: String,
     installed_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<WorkspaceSelection>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct WorkspaceSelection {
+    root: PathBuf,
+    member: String,
 }
 
 // Bound local inputs as well as remote inputs: a package is untrusted metadata, not a
@@ -157,6 +165,74 @@ fn copy_tree(source: &Path, dest: &Path) -> Result<(), String> {
     copy_dir(&directory, dest, &mut 0, &mut 0, 0)
 }
 
+/// Select an explicitly declared relative member from a workspace root.
+/// Workspace-only manifests need not contain a `[package]` table.
+pub fn workspace_member(root: &Path, member: &str) -> Result<PathBuf, String> {
+    #[derive(Deserialize)]
+    struct WorkspaceRoot {
+        workspace: radix::program::manifest::ManifestWorkspace,
+    }
+    let path = Path::new(member);
+    if member.is_empty()
+        || !path
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+        || path.to_str() != Some(member)
+        || member
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err("invalid workspace member path".into());
+    }
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let manifest = root.join("faber.toml");
+    // Open without following a substituted manifest symlink; cap the read even if it grows.
+    use std::io::Read;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    #[cfg(not(unix))]
+    if !std::fs::symlink_metadata(&manifest)
+        .map_err(|e| e.to_string())?
+        .file_type()
+        .is_file()
+    {
+        return Err("workspace manifest must be a regular file".into());
+    }
+    let file = options.open(manifest).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > 1024 * 1024 {
+        return Err("workspace manifest must be a regular file of at most 1 MiB".into());
+    }
+    let mut text = String::new();
+    file.take(1024 * 1024 + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| e.to_string())?;
+    if text.len() > 1024 * 1024 {
+        return Err("workspace manifest exceeds 1 MiB".into());
+    }
+    let parsed: WorkspaceRoot =
+        toml::from_str(&text).map_err(|e| format!("invalid workspace manifest: {e}"))?;
+    if !parsed.workspace.members.iter().any(|item| item == member) {
+        return Err("workspace member is not declared".into());
+    }
+    let mut selected = root.clone();
+    for component in path.components() {
+        selected.push(component.as_os_str());
+        let metadata = std::fs::symlink_metadata(&selected).map_err(|e| e.to_string())?;
+        if !metadata.file_type().is_dir() {
+            return Err("workspace member must contain only directories, not symlinks".into());
+        }
+    }
+    // Keep the lexical path: resolving it again could follow a symlink substituted
+    // after the checks. The snapshotter opens every component with O_NOFOLLOW.
+    Ok(selected)
+}
+
 fn validate(root: &Path) -> Result<Receipt, String> {
     let path = root.join("faber.toml");
     let metadata =
@@ -195,6 +271,7 @@ fn validate(root: &Path) -> Result<Receipt, String> {
         version: manifest.package.version,
         sha256: String::new(),
         installed_at: 0,
+        workspace: None,
     })
 }
 
@@ -323,10 +400,20 @@ pub fn list(home: &Path) -> Result<Vec<(String, String, String, PathBuf)>, Strin
 }
 
 #[cfg(unix)]
-fn stage(home: &Path, source: &Path) -> Result<(Receipt, PathBuf), String> {
-    let source = source
-        .canonicalize()
-        .map_err(|e| format!("cannot resolve package: {e}"))?;
+fn stage(
+    home: &Path,
+    source: &Path,
+    workspace: Option<WorkspaceSelection>,
+) -> Result<(Receipt, PathBuf), String> {
+    // Member selection already returned an absolute path beneath the workspace. Do not
+    // canonicalize it again: a concurrently substituted symlink could redirect the copy.
+    let source = if workspace.is_some() {
+        source.to_owned()
+    } else {
+        source
+            .canonicalize()
+            .map_err(|e| format!("cannot resolve package: {e}"))?
+    };
     let mut receipt = validate(&source)?;
     let packages = home.join("library-packages");
     std::fs::create_dir_all(&packages).map_err(|e| e.to_string())?;
@@ -353,6 +440,7 @@ fn stage(home: &Path, source: &Path) -> Result<(Receipt, PathBuf), String> {
         &super::faber_analysis_seams(),
     )
     .map_err(|diagnostics| format!("library source validation failed: {diagnostics:?}"))?;
+    receipt.workspace = workspace;
     receipt.sha256 = snapshot_digest(&snapshot)?;
     receipt.installed_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -398,6 +486,30 @@ fn mutation_lock(home: &Path) -> Result<std::fs::File, String> {
 
 #[cfg(unix)]
 pub fn install(home: &Path, source: &Path) -> Result<(), String> {
+    install_selected(home, source, None)
+}
+
+/// Install a declared workspace library and retain the member selection for updates.
+#[cfg(unix)]
+pub fn install_workspace(home: &Path, root: &Path, member: &str) -> Result<(), String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let selected = workspace_member(&root, member)?;
+    install_selected(
+        home,
+        &selected,
+        Some(WorkspaceSelection {
+            root,
+            member: member.to_owned(),
+        }),
+    )
+}
+
+#[cfg(unix)]
+fn install_selected(
+    home: &Path,
+    source: &Path,
+    workspace: Option<WorkspaceSelection>,
+) -> Result<(), String> {
     use std::os::unix::fs::symlink;
     if !home.is_absolute() {
         return Err("library home must be absolute".into());
@@ -422,7 +534,7 @@ pub fn install(home: &Path, source: &Path) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.to_string()),
     }
-    let (copied, stored) = stage(home, source)?;
+    let (copied, stored) = stage(home, source, workspace)?;
     if copied.provider != receipt.provider
         || copied.name != receipt.name
         || copied.version != receipt.version
@@ -442,7 +554,17 @@ pub fn update(home: &Path, provider: &str) -> Result<(), String> {
     use std::os::unix::fs::symlink;
     let _lock = mutation_lock(home)?;
     let (old, old_dir) = read_receipt(home, provider)?;
-    let (new, stored) = stage(home, &old.source)?;
+    let source = match &old.workspace {
+        Some(selection) => {
+            let selected = workspace_member(&selection.root, &selection.member)?;
+            if selected != old.source {
+                return Err("workspace member location changed".into());
+            }
+            selected
+        }
+        None => old.source.clone(),
+    };
+    let (new, stored) = stage(home, &source, old.workspace)?;
     let result = (|| {
         if new.provider != old.provider || new.name != old.name {
             return Err("updated package identity changed".into());
@@ -484,6 +606,10 @@ pub fn remove(home: &Path, provider: &str) -> Result<(), String> {
 
 #[cfg(not(unix))]
 pub fn install(_home: &Path, _source: &Path) -> Result<(), String> {
+    Err("local library installation is only supported on Unix".into())
+}
+#[cfg(not(unix))]
+pub fn install_workspace(_home: &Path, _root: &Path, _member: &str) -> Result<(), String> {
     Err("local library installation is only supported on Unix".into())
 }
 #[cfg(not(unix))]
