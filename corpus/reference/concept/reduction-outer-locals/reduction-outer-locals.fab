@@ -10,6 +10,10 @@ summary = "Reduction and sort bodies read bindings from their enclosing scope."
 syntax = "∑ exclusive n let k ∴ k + offset"
 related = ["reduce", "sort"]
 
+# C target limitation; see radix-hir-c README.
+[case.targets.c]
+diagnostics = ["E0019"]
+
 +++ faber
 @ public
 kernel shifted_prefixes(tf32[4] xs, f32 offset) → tf32[4] {

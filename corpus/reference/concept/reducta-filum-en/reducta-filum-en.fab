@@ -7,6 +7,10 @@ category = "reduction"
 grammar = ["reducta_expr", "reducta_op", "reducta_body", "filum_clause"]
 canonical = false
 
+# C target limitation; see radix-hir-c README.
+[case.targets.c]
+diagnostics = ["E1765"]
+
 +++ faber
 # =============================================================================
 # reduce … thread — every reduction operator admits the `thread` clause

@@ -10,6 +10,10 @@ summary = "A matrix product as the GEMM glyph, and a per-lane fold over a range:
 syntax = "s[[t]] ← reduce via sum from 0 ‥ N let n { return <term> }"
 related = ["reduce", "range", "kernel", "thread", "⋅"]
 
+# C target limitation; see radix-hir-c README.
+[case.targets.c]
+diagnostics = ["E1765"]
+
 +++ faber
 # =============================================================================
 # a matrix product as the GEMM glyph, and a lane's own fold over a range

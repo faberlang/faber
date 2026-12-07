@@ -7,6 +7,10 @@ category = "reduction"
 grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body"]
 canonical = true
 
+# C target limitation; see radix-hir-c README.
+[case.targets.c]
+diagnostics = ["E1765"]
+
 +++ faber
 functio optimum(tensor<f32, [4]> a) → numerus {
     redde reducta via argmaxima ex a

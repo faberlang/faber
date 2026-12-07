@@ -10,6 +10,10 @@ summary = "Reducta cum statu campos immutatos, substitutiones constantes et perm
 syntax = "reducta ex <fons> fer Status { ... } ut ctx sit <elementum> { redde Status { ... } }"
 related = ["reducta", "genus"]
 
+# C target limitation; see radix-hir-c README.
+[case.targets.c]
+diagnostics = ["E0019"]
+
 +++ faber
 genus Status {
     sit numerus servatum

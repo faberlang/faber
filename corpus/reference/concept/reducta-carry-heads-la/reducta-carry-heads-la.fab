@@ -10,6 +10,10 @@ summary = "Reducta cum statu capita parallela `et`, capita commate nidificata, e
 syntax = "reducta ex xs cum ys, ex zs fer 0 ut acc sit x cum y, z { redde acc + x * y + z }"
 related = ["reducta", "itera"]
 
+# C target limitation; see radix-hir-c README.
+[case.targets.c]
+diagnostics = ["E0019"]
+
 +++ faber
 incipit {
     sit lista<numerus, [3]> xs ← [1, 2, 3]

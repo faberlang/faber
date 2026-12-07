@@ -161,28 +161,6 @@ fn reference_reduction_first_refusals_are_named() {
             "kernel without a verified C grid-reduction execution plan",
         ),
         (
-            "reference/concept/reducta-pro-multikey-en/reducta-pro-multikey-en.fab",
-            include_str!(
-                "../../../corpus/reference/concept/reducta-pro-multikey-en/reducta-pro-multikey-en.fab"
-            ),
-            "E1765",
-            "tensor axis reduction outside the C grouped subset",
-        ),
-        (
-            "reference/concept/reducta-pro-multikey/reducta-pro-multikey.fab",
-            include_str!(
-                "../../../corpus/reference/concept/reducta-pro-multikey/reducta-pro-multikey.fab"
-            ),
-            "E1765",
-            "tensor axis reduction outside the C grouped subset",
-        ),
-        (
-            "reference/concept/reducta-pro/reducta-pro.fab",
-            include_str!("../../../corpus/reference/concept/reducta-pro/reducta-pro.fab"),
-            "E1765",
-            "tensor axis reduction key outside a coordinate path",
-        ),
-        (
             "reference/concept/reducta-range-kernel-en/reducta-range-kernel-en.fab",
             include_str!(
                 "../../../corpus/reference/concept/reducta-range-kernel-en/reducta-range-kernel-en.fab"
@@ -200,6 +178,9 @@ fn reference_reduction_first_refusals_are_named() {
         ),
     ];
     for (name, source, code, construct) in cases {
+        let pin = format!("[case.targets.c]\ndiagnostics = [\"{code}\"]");
+        let header = source.split_once("+++ faber").unwrap().0;
+        assert!(header.contains(&pin), "{name}: missing C suite diagnostic");
         let result = crate::test_support::compile_c(name, source);
         assert!(result.output.is_none(), "{name} unexpectedly emitted C");
         let errors: Vec<_> = result
@@ -297,4 +278,75 @@ fn first_reference_programs_run_on_c() {
         let code = crate::test_support::program(name, source);
         assert_eq!(crate::test_support::run_c_code(&code), expected, "{name}");
     }
+}
+
+#[test]
+fn grouped_reference_programs_run_on_c() {
+    for (name, source) in [
+        (
+            "reducta-pro-multikey-en",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-pro-multikey-en/reducta-pro-multikey-en.fab"
+            ),
+        ),
+        (
+            "reducta-pro-multikey",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-pro-multikey/reducta-pro-multikey.fab"
+            ),
+        ),
+        (
+            "reducta-pro",
+            include_str!("../../../corpus/reference/concept/reducta-pro/reducta-pro.fab"),
+        ),
+    ] {
+        let expected = source.split_once("+++ text stdout\n").unwrap().1;
+        let code = crate::test_support::program(name, source);
+        assert_eq!(crate::test_support::run_c_code(&code), expected, "{name}");
+    }
+}
+
+#[test]
+fn outer_locals_case_also_requires_kernel_scan_support() {
+    let source = include_str!(
+        "../../../corpus/reference/concept/reduction-outer-locals/reduction-outer-locals.fab"
+    );
+    let carried = "    let int total ← reduce from values carry 0 as acc let x {\n        return acc + x + offset\n    }";
+    assert!(source.contains(carried));
+    let without_carried = source.replace(carried, "    let int total ← 0");
+    let result =
+        crate::test_support::compile_c("outer-locals-without-carried.fab", &without_carried);
+    assert!(result.output.is_none());
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == radix_diagnostics::Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, Some("E1765"));
+    assert!(errors[0].args.iter().any(|arg| arg.name == "construct"
+        && arg.value == "kernel without a verified C grid-reduction execution plan"));
+}
+
+#[test]
+fn argument_reference_also_requires_arg_extrema_with_bodies() {
+    let source = include_str!("../../../corpus/reference/concept/reducta-arg/reducta-arg.fab");
+    let start = source.find("functio optimum_plana").unwrap();
+    let end = source.find("functio optimum_vacua").unwrap();
+    let mut edited = source.to_owned();
+    edited.replace_range(start..end, "");
+    let start = edited.find("    sit iuncta<numerus, numerus> hi").unwrap();
+    let end = edited.find("    nota optimum_vacua()").unwrap();
+    edited.replace_range(start..end, "");
+    let result = crate::test_support::compile_c("arg-without-tuples.fab", &edited);
+    assert!(result.output.is_none());
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == radix_diagnostics::Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, Some("E1765"));
+    assert!(errors[0].args.iter().any(|arg| arg.name == "construct"
+        && arg.value == "tensor arg-extremum outside the flat C subset"));
 }

@@ -14,6 +14,10 @@ no_expected = "declaration-only"
 [case.expect]
 check_only = true
 
+# C target limitation; see radix-hir-c README.
+[case.targets.c]
+diagnostics = ["E0019"]
+
 +++ faber
 @ publica
 functio simplex_ex_apud(lista<numerus> xs) → numerus {

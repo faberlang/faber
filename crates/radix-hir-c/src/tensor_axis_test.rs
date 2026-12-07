@@ -211,3 +211,82 @@ fn static_tensor_display_keeps_rank_zero_and_argument_order() {
     assert!(output.status.success());
     assert_eq!(output.stdout, b"made\ncounted\n[] 4\n");
 }
+
+#[test]
+fn grouped_count_counts_matching_elements_and_empty_buckets() {
+    let body = "fn counts(tf32[2, 3] values) → tensor<int, [2]> {\n    return reduce via count from values at [i, j] per [i] let value { return value ≻ 3.0 }\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n    let tf32[2, 3] values ← flat ↦ tensor<f32, [2, 3]>\n    print counts(values)\n}";
+    assert_eq!(run_c(body), "[0, 3]\n");
+}
+
+#[test]
+fn grouped_count_empty_reduced_axis_keeps_zero_buckets() {
+    let body = "fn counts(tf32[2, 0] values) → tensor<int, [2]> {\n    return reduce via count from values at [i, j] per [i] let value { return value ≻ 3.0 }\n}\nmain {\n    let list<f32> none ← []\n    let tf32[2, 0] empty ← none ↦ tensor<f32, [2, 0]>\n    print counts(empty)\n}";
+    assert_eq!(run_c(body), "[0, 0]\n");
+}
+
+#[test]
+fn grouped_scatter_checks_every_key_even_when_count_is_false() {
+    for key in ["-1", "2"] {
+        let body = format!(
+            "fn counts(tf32[1] values, tensor<int, [1]> keys) → tensor<int, [2]> {{\n    return reduce via count from values at [i] per [keys[i]] let value {{ return value ≻ 10.0 }}\n}}\nmain {{\n    let list<f32> flat ← [1.0]\n    let tf32[1] values ← flat ↦ tensor<f32, [1]>\n    let list<int> indices ← [{key}]\n    let tensor<int, [1]> keys ← indices ↦ tensor<int, [1]>\n    print counts(values, keys)\n}}"
+        );
+        let error = crate::test_support::run_c_failure(&body);
+        assert!(error.contains("tensor set invalid index"), "{error}");
+    }
+}
+
+#[test]
+fn grouped_count_honors_declared_bucket_shape() {
+    let body = "fn counts(tf32[2, 3] values) → tensor<int, [3]> {\n    return reduce via count from values at [i, j] per [i] let value { return value ≻ 3.0 }\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n    let tf32[2, 3] values ← flat ↦ tensor<f32, [2, 3]>\n    print counts(values)\n}";
+    assert_eq!(run_c(body), "[0, 3, 0]\n");
+}
+
+#[test]
+fn grouped_coordinate_reduction_checks_declared_bucket_shape() {
+    let body = "fn counts(tf32[2, 1] values) → tensor<int, [1]> {\n    return reduce via count from values at [i, j] per [i] let value { return value ≻ 10.0 }\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0]\n    let tf32[2, 1] values ← flat ↦ tensor<f32, [2, 1]>\n    print counts(values)\n}";
+    let error = crate::test_support::run_c_failure(body);
+    assert!(error.contains("tensor set invalid index"), "{error}");
+}
+
+#[test]
+fn grouped_reference_invalid_keys_fail_per_axis() {
+    for (name, source) in [
+        (
+            "two-key",
+            include_str!(
+                "../../../corpus/behavior/reduction/grouped-two-key-out-of-range-coordinate-never-aliases-a-bucket/main.fab"
+            ),
+        ),
+        (
+            "count",
+            include_str!(
+                "../../../corpus/behavior/reduction/grouped-reduction-out-of-range-key-uses-the-tensor-write-failure/main.fab"
+            ),
+        ),
+    ] {
+        let code = crate::test_support::program(name, source);
+        let output = crate::test_support::run_c_output(&code);
+        assert!(!output.status.success(), "{name}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("tensor set invalid index"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn grouped_count_boolean_source_without_body() {
+    let body = "fn counts(tensor<bool, [4]> values, tensor<int, [4]> keys) → tensor<int, [3]> {\n    return reduce via count from values at [i] per [keys[i]]\n}\nmain {\n    let list<bool> flags ← [true, false, true, true]\n    let tensor<bool, [4]> values ← flags ↦ tensor<bool, [4]>\n    let list<int> indices ← [0, 1, 0, 1]\n    let tensor<int, [4]> keys ← indices ↦ tensor<int, [4]>\n    print counts(values, keys)\n}";
+    assert_eq!(run_c(body), "[2, 1, 0]\n");
+}
+
+#[test]
+fn grouped_extrema_with_indexed_keys_are_named_refusals() {
+    let source = crate::test_support::inline(
+        "fn grouped(tf32[2] values, tensor<int, [2]> keys) → tf32[2] {\n    return reduce via max from values at [i] per [keys[i]] let value { return value } coalesce each 0.0\n}\nmain {}",
+    );
+    assert_eq!(
+        crate::test_support::rejected_construct("grouped-extremum", &source),
+        "tensor axis extremum with non-coordinate keys"
+    );
+}

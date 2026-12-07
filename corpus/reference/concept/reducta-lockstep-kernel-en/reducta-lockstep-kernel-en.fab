@@ -10,6 +10,10 @@ summary = "A host kernel sums products from equal-shaped tensors in lockstep."
 syntax = "reduce via sum from a with b at [i] let x with y { return x * y }"
 related = ["reduce", "with", "kernel"]
 
+# C target limitation; see radix-hir-c README.
+[case.targets.c]
+diagnostics = ["E1765"]
+
 +++ faber
 @ public
 kernel dot(tensor<f32, [4]> a, tensor<f32, [4]> b, mut tensor<f32, [1]> result) → void {

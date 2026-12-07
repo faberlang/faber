@@ -10,6 +10,10 @@ summary = "A nested closure owns its own `return`, `stop` inside an inner ordina
 syntax = "reduce from rows carry 0 as total let row { let int sub ← reduce from row carry 0 as acc let x { if x < 0 { stop } return acc + x } return total + sub }"
 related = ["reduce", "for"]
 
+# C target limitation; see radix-hir-c README.
+[case.targets.c]
+diagnostics = ["E0019"]
+
 +++ faber
 main {
     # Nested closure owns its own `return` without advancing or stopping the reduction

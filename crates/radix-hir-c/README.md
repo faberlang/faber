@@ -124,13 +124,33 @@ report. It checks the runtime first: `faber.h` compiles on its own and
 
 ## Reduction gaps
 
+Grouped tensor `sum` and `count` also support indexed integer keys when the result
+extents are representable in C; each key is evaluated and bounds-checked even
+when the count predicate is false. Grouped extrema still require coordinate keys.
+
 The C driver currently refuses carried-state reductions (`E0019`, target `HirC`).
 Other known reduction gaps (`E1765`, `c_target_unsupported_not_yet`) include
-non-integer scalar tensor folds outside the supported floating forms, unsupported grouped keys and grid reductions,
+non-integer scalar tensor folds outside the supported floating forms, grouped extrema with non-coordinate keys and unsupported grid reductions,
 tuple types, and value blocks outside reduction tails and local bindings. Tensor lockstep folds with unproven equal literal extents are refused. The
 reference corpus first-refusal checks in `reduction_corpus_test.rs` identify the
 current earliest blocker; they do not imply that later constructs in a case
-are supported or that the gaps are permanent target limits.
+are supported or that the gaps are permanent target limits. In particular,
+`reducta-arg` also needs arg-extrema with bodies/coordinates after tuple types,
+and `reduction-outer-locals` also needs kernel scan lowering after carried state.
+The C-specific reference headers pin the current diagnostic for each refused
+case; declaration-only cases retain their check-only suite context.
+
+For the reduction reference inventory, the C/CPU expectations are:
+
+| Cases (`reference/concept/`) | C expectation / first limit |
+| --- | --- |
+| `reducta-carry-*` and `reduction-outer-locals` | `E0019`: carried-state reductions |
+| `reducta-arg` | `E1765`: tuple type; also arg-extrema with bodies and coordinates |
+| `reducta-filum-en`, `reducta-lockstep-kernel-en`, `reducta-range-kernel-en` | `E1765`: unverified kernel execution plan |
+| `reducta-first-kernel-en` | `E1765`: grid reduction outside the floating subset |
+| `reducta-lockstep-roundtrip-{en,la}`, `reducta-range-en/reducta-lockstep-check.fab` | check-only: C declarations compile |
+| `reducta-filter-{en,la}`, `reducta-first{,-en}`, `reducta-glyph-{en,la}`, `reducta-lockstep-{en,la}`, `reducta-ops{,-en}`, `reducta-pro`, `reducta-pro-multikey{,-en}`, `reducta-range-en/reducta-range-en.fab`, and the four listed `summa` files | compile and run against their stdout |
+
 
 ## Rejected by name
 

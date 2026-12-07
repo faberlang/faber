@@ -1741,7 +1741,7 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::List(list_elem)).with_effect(tensor.effect))
     }
 
-    /// Lower a grouped tensor axis reduction (`sum`/`max`/`min` over named axes).
+    /// Lower a grouped tensor reduction over coordinate or indexed keys.
     ///
     /// The emitter generates one loop per source axis over the carrier's run-time
     /// shape, binds each coordinate as an integer C local, and folds every element
@@ -1753,10 +1753,11 @@ impl Emitter<'_> {
     /// runner's number-beats-NaN fold.
     ///
     /// # Errors
-    /// Rejects by name: operators outside sum/max/min, a missing or non-tensor
+    /// Rejects by name: operators outside sum/count/max/min, a missing or non-tensor
     /// result type, boolean or optional cells, sources outside tensor storage,
-    /// group keys that are not coordinate paths over the source axes, group ranks
-    /// without a matching result shape, and term classes outside the output cell.
+    /// non-coordinate extremum keys, group ranks without a matching result shape,
+    /// and term classes outside the output cell. Indexed sum/count keys require
+    /// expressible result extents and are checked against them at runtime.
     pub(crate) fn tensor_axis_reduction(
         &mut self,
         expression: &HirExpression,
@@ -1789,6 +1790,7 @@ impl Emitter<'_> {
             radix_hir::HirReductionOp::Sum
                 | radix_hir::HirReductionOp::Max
                 | radix_hir::HirReductionOp::Min
+                | radix_hir::HirReductionOp::Count
         ) || coordinates.is_empty()
             || *filum
         {
@@ -1799,7 +1801,18 @@ impl Emitter<'_> {
         let Some(group) = group else {
             return Err(not_yet("tensor axis reduction without a group key"));
         };
-        let kept = axis_key_positions(group, coordinates)?;
+        if let HirExpressionKind::Array(elements) = &group.kind
+            && elements
+                .iter()
+                .any(|element| !matches!(element, HirArrayElement::Expr(_)))
+        {
+            return Err(not_yet("tensor axis reduction spread or inferred key"));
+        }
+        let mut kept = axis_key_positions(group, coordinates).ok();
+        if kept.is_none() && extremum {
+            return Err(not_yet("tensor axis extremum with non-coordinate keys"));
+        }
+        let keys = radix_hir::reduction_group_keys(group);
         let Some(type_id) = expression.ty else {
             return Err(unsupported("tensor axis reduction without a result type"));
         };
@@ -1809,10 +1822,21 @@ impl Emitter<'_> {
         if out_elem == TensorElem::Bool {
             return Err(not_yet("boolean tensor axis reduction cell"));
         }
-        if tensor_shape_rank(self.types, type_id) != Some(kept.len()) {
+        if tensor_shape_rank(self.types, type_id) != Some(keys.len()) {
             return Err(not_yet(
                 "tensor axis reduction group without a matching result shape",
             ));
+        }
+        // A declared result shape can contain empty buckets or be smaller than
+        // the source axes. Use it, with checked keys, whenever it is available.
+        // Inferred axis-sugar shapes still follow the source carrier at runtime.
+        if !extremum
+            && tensor_shape_id(self.types, type_id).is_some_and(|shape| {
+                matches!(self.types.get_index(shape), IndexExpr::Tuple(axes)
+                    if axes.iter().all(|axis| self.extent_text(*axis).is_ok()))
+            })
+        {
+            kept = None;
         }
         let mut tensor = self.expr(source)?;
         let Value::Tensor(src_elem) = tensor.value else {
@@ -1820,7 +1844,7 @@ impl Emitter<'_> {
                 "tensor axis reduction source outside tensor storage",
             ));
         };
-        if src_elem == TensorElem::Bool {
+        if src_elem == TensorElem::Bool && *op != radix_hir::HirReductionOp::Count {
             return Err(not_yet("boolean tensor axis reduction source"));
         }
         let identity = match (extremum, identity) {
@@ -1895,27 +1919,34 @@ impl Emitter<'_> {
         let cell = format!("faber_c{}", self.temps);
         self.temps += 1;
         let release = u8::from(is_fresh_tensor(source, self.names, self.types));
-        let shape = if kept.is_empty() {
+        let dimensions = if let Some(kept) = &kept {
+            kept.iter().map(|&axis| shape_at(axis)).collect::<Vec<_>>()
+        } else {
+            let Some(shape_id) = tensor_shape_id(self.types, type_id) else {
+                return Err(not_yet("grouped reduction without a result shape"));
+            };
+            let IndexExpr::Tuple(axes) = self.types.get_index(shape_id) else {
+                return Err(not_yet("grouped reduction with a non-tuple shape"));
+            };
+            axes.iter()
+                .map(|axis| self.extent_text(*axis))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let shape = if dimensions.is_empty() {
             "NULL".to_owned()
         } else {
-            format!(
-                "(int64_t[]){{{}}}",
-                kept.iter()
-                    .map(|&axis| shape_at(axis))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
+            format!("(int64_t[]){{{}}}", dimensions.join(", "))
         };
         let mut text = format!("(__extension__ ({{ {prelude}");
         let declared = self.declare(Ty::Tensor(out_elem), &out, false)?;
         match &identity {
             Some((identity_prelude, identity)) => text.push_str(&format!(
                 "{identity_prelude} {declared} = faber_tensor_{out_marker}_filled_shape({},{shape},{identity}); ",
-                kept.len(),
+                keys.len(),
             )),
             None => text.push_str(&format!(
                 "{declared} = faber_tensor_{out_marker}_empty_shape({}, {shape}); ",
-                kept.len(),
+                keys.len(),
             )),
         }
         text.push_str(&format!("int64_t {lin} = 0; "));
@@ -1927,7 +1958,9 @@ impl Emitter<'_> {
         }
         text.push_str("{ ");
         let element = format!("faber_tensor_{src_marker}_flat_at({src}, {lin})");
-        text.push_str(&cell_offset(&cell, &kept, &counters, &shape_at));
+        if let Some(kept) = &kept {
+            text.push_str(&cell_offset(&cell, kept, &counters, &shape_at));
+        }
         let mut term_operand = if let Some((name, binding_id, term)) = &term {
             let binder = self.declare(src_elem.ty(), name, false)?;
             text.push_str(&format!("{binder} = {element}; "));
@@ -1950,8 +1983,23 @@ impl Emitter<'_> {
         };
         // Extrema compare a term more than once; evaluate it only once per cell.
         text.push_str(&self.bind(&mut term_operand)?);
+        if kept.is_none() {
+            text.push_str(&format!("int64_t {cell} = 0; "));
+            for (axis, key) in keys.iter().enumerate() {
+                let mut key = self.expr(key)?;
+                if !key.is_integer() {
+                    return Err(not_yet("grouped reduction key outside integer storage"));
+                }
+                text.push_str(&self.bind(&mut key)?);
+                let extent = format!("faber_tensor_{out_marker}_shape({out})[{axis}]");
+                text.push_str(&format!(
+                    "if (((faber_i128)({key}) < 0) || ((faber_i128)({key}) >= (faber_i128)({extent}))) faber_trap(\"tensor set invalid index\"); {cell} = {cell} * ({extent}) + (int64_t)({key}); ",
+                    key = key.text,
+                ));
+            }
+        }
         let first_term = (0..coordinates.len())
-            .filter(|axis| !kept.contains(axis))
+            .filter(|axis| kept.as_ref().is_some_and(|kept| !kept.contains(axis)))
             .map(|axis| format!("{} == 0", counters[axis]))
             .collect::<Vec<_>>()
             .join(" && ");
@@ -1989,6 +2037,23 @@ impl Emitter<'_> {
         cur: &str,
         first_term: &str,
     ) -> Result<String, CodegenError> {
+        if *op == radix_hir::HirReductionOp::Count {
+            if term.value != Value::Truth {
+                return Err(not_yet("tensor axis count term that is not boolean"));
+            }
+            if !integer_tensor_elem(out_elem) {
+                return Err(not_yet("tensor axis count with non-integer output"));
+            }
+            let sum = Operand::new(
+                format!(
+                    "faber_add((faber_i128)({cur}), (faber_i128)({}))",
+                    term.text
+                ),
+                Value::Exact,
+            );
+            let stored = self.store_value(sum, out_elem.ty())?;
+            return Ok(format!("{cur} = {}; ", stored.text));
+        }
         let float_expect = match out_elem {
             TensorElem::Float => Some(Value::Float),
             TensorElem::Float32 => Some(Value::Float32),

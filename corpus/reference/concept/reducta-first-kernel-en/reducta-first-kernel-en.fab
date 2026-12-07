@@ -10,6 +10,10 @@ summary = "reduce via first with thread inside a kernel: checks everywhere, runs
 syntax = "reduce via first from <tensor> at [i] thread lane let <binder> { return <predicate> }"
 related = ["reduce", "thread", "kernel", "none"]
 
+# C target limitation; see radix-hir-c README.
+[case.targets.c]
+diagnostics = ["E1765"]
+
 +++ faber
 # =============================================================================
 # reduce via first … thread — the first-match reduction in a kernel
