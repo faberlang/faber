@@ -67,8 +67,7 @@ fn only_abs_takes_integer_elements() {
 
 #[test]
 fn every_scalar_function_has_one_fractus_row_and_no_integer_row() {
-    // Scalar `abs` is the numeric `Absolute` row; the other seven are
-    // float-only rows, so an integer receiver has no such method.
+    // Scalar math rows for these functions are float-only; decimal sqrt is separate.
     for function in MirMathFunction::SCALAR {
         let entry = lookup_method(IntrinsicReceiver::Float, function.latin_name(), 0)
             .unwrap_or_else(|| panic!("no fractus row for {}", function.latin_name()));
@@ -93,16 +92,30 @@ fn every_scalar_function_has_one_fractus_row_and_no_integer_row() {
             function.latin_name()
         );
     }
-    let scalar_rows = INTRINSICS
+    let scalar_rows: Vec<_> = INTRINSICS
         .iter()
         .filter(|entry| {
-            matches!(
-                mir_collection_op(entry),
-                Some(MirCollectionOp::ScalarMath(_))
-            )
+            entry.receiver == IntrinsicReceiver::Float
+                && matches!(
+                    mir_collection_op(entry),
+                    Some(MirCollectionOp::ScalarMath(_))
+                )
         })
-        .count();
-    assert_eq!(scalar_rows, MirMathFunction::SCALAR.len());
+        .collect();
+    for function in MirMathFunction::SCALAR {
+        assert_eq!(
+            scalar_rows
+                .iter()
+                .filter(
+                    |entry| mir_collection_op(entry) == Some(MirCollectionOp::ScalarMath(function))
+                )
+                .count(),
+            1,
+            "expected exactly one float row for {}",
+            function.latin_name()
+        );
+    }
+    assert_eq!(scalar_rows.len(), MirMathFunction::SCALAR.len());
     assert!(!MirMathFunction::SCALAR.contains(&MirMathFunction::Abs));
     for shaped_only in [
         MirMathFunction::Sign,
