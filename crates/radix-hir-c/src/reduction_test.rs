@@ -2211,3 +2211,41 @@ fn thread_ordered_grid_reduction_refuses_by_name() {
         );
     }
 }
+
+#[test]
+fn dynamic_range_lockstep_reduction_checks_steps_before_lengths() {
+    let source = r#"fn fold(int n, int m, int stride) → int {
+    return reduce via sum exclusive n with exclusive m with inclusive -1 step stride let a with b with c { return a + b + c }
+}
+main { }
+"#;
+    let code = emitted(source);
+    let step = code.find("range step must be positive").unwrap();
+    let mismatch = code
+        .find("iteration sources must have equal length")
+        .unwrap();
+    assert_eq!(
+        code.matches("iteration sources must have equal length")
+            .count(),
+        2,
+        "{code}"
+    );
+    let walk = code[mismatch..].find("for (").unwrap() + mismatch;
+    assert!(step < mismatch && mismatch < walk, "{code}");
+}
+
+#[test]
+fn dynamic_mixed_range_tensor_reduction_guards_both_orders() {
+    for head in ["exclusive n with xs", "from xs with exclusive n"] {
+        let source = format!(
+            "fn fold(tensor<int, [3]> xs, int n) → int {{ return reduce via sum {head} let a with b {{ return a }} }}\nmain {{ }}"
+        );
+        let code = emitted(&source);
+        let mismatch = code
+            .find("iteration sources must have equal length")
+            .unwrap();
+        let walk = code[mismatch..].find("for (").unwrap() + mismatch;
+        assert!(mismatch < walk, "{head}: {code}");
+        assert!(code[..mismatch].contains("faber_tensor_"), "{head}: {code}");
+    }
+}

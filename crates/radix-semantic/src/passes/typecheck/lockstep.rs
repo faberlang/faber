@@ -369,10 +369,21 @@ pub(super) fn check_range_lockstep_lengths(
             .with_arg("actual", actual.to_string()),
         );
     } else if lengths.iter().any(Option::is_none)
-        && !(checker.config.target.supports_python_range_lockstep()
+        && !(checker.config.target.guards_dynamic_range_reductions()
             && sources
                 .iter()
                 .all(|source| matches!(source.kind, HirExpressionKind::Range { .. })))
+        && !(checker.config.target.guards_mixed_tensor_range_reductions()
+            && sources.iter().all(|source| {
+                matches!(source.kind, HirExpressionKind::Range { .. })
+                    || source.ty.is_some_and(|ty| {
+                        let ty = checker
+                            .types
+                            .peel_access_marker(checker.resolve_inferred_type(ty))
+                            .1;
+                        matches!(checker.types.get(ty), Type::Tensor(..) | Type::Matrix(..))
+                    })
+            }))
     {
         checker.error_id(
             SemanticErrorKind::TypeMismatch,

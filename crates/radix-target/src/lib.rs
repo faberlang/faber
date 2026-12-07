@@ -286,15 +286,21 @@ impl Target {
     #[must_use]
     pub const fn guards_range_lockstep(self) -> bool {
         self.is_mir_backed()
-            || matches!(
-                self,
-                Self::HirRust
-                    | Self::HirC
-                    | Self::HirGo
-                    | Self::HirSwift
-                    | Self::HirPython
-                    | Self::HirTypeScript
-            )
+            || self.guards_dynamic_range_reductions()
+            || matches!(self, Self::HirRust | Self::HirSwift)
+    }
+
+    /// Whether range reductions compare dynamic extents before walking.
+    #[must_use]
+    pub const fn guards_dynamic_range_reductions(self) -> bool {
+        self.guards_mixed_tensor_range_reductions()
+            || matches!(self, Self::HirGo | Self::HirPython | Self::HirTypeScript)
+    }
+
+    /// Whether mixed tensor and written-range reductions compare extents at entry.
+    #[must_use]
+    pub const fn guards_mixed_tensor_range_reductions(self) -> bool {
+        matches!(self, Self::HirC)
     }
 
     /// Whether this target belongs to the source-language set allowed in native imports.
