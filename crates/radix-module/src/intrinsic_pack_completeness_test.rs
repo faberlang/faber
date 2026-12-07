@@ -165,11 +165,14 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "half",
     "full",
     "causal",
-    // types — English words and settled programming terms of art.
+    // types — English words and settled programming terms of art. `heap` is
+    // the priority-heap type word beside `queue` and `stack`
+    // (`corpus/reference/type/heap/heap-types.fab`).
     "ascii",
     "regex",
     "json",
     "queue",
+    "heap",
     "stack",
     "tensor",
     "vector",
