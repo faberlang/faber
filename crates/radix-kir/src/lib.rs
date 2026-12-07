@@ -315,7 +315,7 @@ pub use program::{
     check_fault_lanes, check_fault_lanes_with_limit, check_slot_index_domain,
 };
 pub use radix_syntax::KernelTier;
-pub use read_window::lane_read_windows;
+pub use read_window::{grid_read_windows, lane_read_windows};
 pub use record::{
     DispatchRecord, RecordError, ResolvedOwnedWrite, ResolvedRecord, ResolvedStage, StageRecord,
     check_classes, select_resolved,

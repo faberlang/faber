@@ -28,12 +28,15 @@ pub fn lane_read_windows(stage: &Stage) -> Vec<ReadWindow> {
         return Vec::new();
     };
     if kernel.domain != crate::program::KernelDomain::Lane {
-        return Vec::new();
+        // A cooperative split whose lanes each write their own cells reads
+        // them by row-major coordinates moved through edge maps.
+        return grid_read_windows(stage);
     }
     let mut aliases = HashMap::new();
     let single = crate::ownership::single_assigned(&kernel.body);
     let mut facts = Facts::analyze_kernel(kernel, Some(&stage.launch));
     let mut accum: HashMap<String, Accum> = HashMap::new();
+    let mut grid: HashMap<String, GridAccum> = HashMap::new();
     visit_block(
         stage,
         &kernel.body,
@@ -41,11 +44,23 @@ pub fn lane_read_windows(stage: &Stage) -> Vec<ReadWindow> {
         &single,
         &mut facts,
         &mut accum,
+        Some(&mut grid),
+        &mut Vec::new(),
     );
+    // A coordinate load's window is tighter than the hull of its index; a
+    // buffer whose every load is one states only that.
+    let grid = grid_windows(&grid);
     let mut out = Vec::new();
     let mut names: Vec<_> = accum.keys().cloned().collect();
     names.sort();
     for name in names {
+        if grid
+            .windows
+            .iter()
+            .any(|window| window.target == WriteTarget::Buffer(name.clone()))
+        {
+            continue;
+        }
         let a = &accum[&name];
         let target = WriteTarget::Buffer(name.clone());
         let relative = if a.relative_ok {
@@ -82,6 +97,7 @@ pub fn lane_read_windows(stage: &Stage) -> Vec<ReadWindow> {
             });
         }
     }
+    out.extend(grid.windows.iter().cloned());
     out
 }
 
@@ -92,6 +108,8 @@ fn visit_block(
     single: &std::collections::HashSet<crate::ir::VarId>,
     facts: &mut Facts,
     accum: &mut HashMap<String, Accum>,
+    mut grid: Option<&mut HashMap<String, GridAccum>>,
+    guards: &mut Vec<Expr>,
 ) {
     for stmt in block {
         for expr in crate::walk::exprs_of_stmt(stmt) {
@@ -114,6 +132,14 @@ fn visit_block(
                 }) else {
                     return;
                 };
+                if let Some(grid) = grid.as_deref_mut() {
+                    let index = resolve_alias(index, aliases);
+                    let entry = grid.entry(param.clone()).or_default();
+                    match grid_load(index, u64::from(width.lanes()), stage, aliases, guards) {
+                        Some(load) => entry.add(load, elem_bytes),
+                        None => entry.unproven(),
+                    }
+                }
                 let index = resolve_alias(index, aliases);
                 let local = strip_slab(index, param, aliases);
                 let entry = accum.entry(param.clone()).or_insert_with(|| Accum {
@@ -228,13 +254,33 @@ fn visit_block(
                 let saved = aliases.clone();
                 let snapshot = facts.snapshot_flow();
                 let mark = facts.push_flow_guard(cond, true);
-                visit_block(stage, then_block, aliases, single, facts, accum);
+                guards.push(cond.clone());
+                visit_block(
+                    stage,
+                    then_block,
+                    aliases,
+                    single,
+                    facts,
+                    accum,
+                    grid.as_deref_mut(),
+                    guards,
+                );
+                guards.pop();
                 facts.pop_guards(mark);
                 facts.restore_flow(snapshot);
                 *aliases = saved.clone();
                 let snapshot = facts.snapshot_flow();
                 let mark = facts.push_flow_guard(cond, false);
-                visit_block(stage, else_block, aliases, single, facts, accum);
+                visit_block(
+                    stage,
+                    else_block,
+                    aliases,
+                    single,
+                    facts,
+                    accum,
+                    grid.as_deref_mut(),
+                    guards,
+                );
                 facts.pop_guards(mark);
                 facts.restore_flow(snapshot);
                 facts.invalidate_assigned_in(then_block);
@@ -252,7 +298,16 @@ fn visit_block(
                 let assigned = Facts::assigned_in_arms(body, &[]);
                 invalidate_aliases(aliases, &assigned.into_iter().collect::<Vec<_>>());
                 let saved = aliases.clone();
-                visit_block(stage, body, aliases, single, facts, accum);
+                visit_block(
+                    stage,
+                    body,
+                    aliases,
+                    single,
+                    facts,
+                    accum,
+                    grid.as_deref_mut(),
+                    guards,
+                );
                 *aliases = saved;
             }
             _ => {}
@@ -998,4 +1053,542 @@ fn split_range(stage: &Stage) -> Option<&str> {
         crate::program::StageSpan::SplitLanes { range, .. } => Some(range),
         _ => None,
     }
+}
+
+// ---- cooperative grid splits --------------------------------------------------
+
+/// The read windows of a cooperative lane split whose lanes each write their
+/// own cells of a row-major rank-2 domain and read them back through clamp or
+/// wrap edge maps. A lane's cell `p` decomposes into `row = p / C` and
+/// `col = p % C`; a shift view moves each coordinate by a literal offset under
+/// one edge map; the load reads `row' * C + col'`. A clamp keeps a coordinate
+/// between its own value and its interior displacement, so the flat offset
+/// from `p` lies between zero and that displacement. A wrap on the column
+/// axis stays within `C - 1` cells of the column on either side, but a wrap on
+/// the row axis reaches any row of the domain, so its window is the whole
+/// domain. Any other load leaves the buffer unstated, and every partition
+/// then reads it whole.
+///
+/// The coordinate arithmetic stays in range only for a cell inside the
+/// domain, so a row coordinate that moves up or wraps must sit under a guard
+/// `p < R * C` naming the base tensor's own extents. A moved column must name
+/// the row stride `C` as its own extent, and an empty `C` states no window.
+struct GridWindows {
+    windows: Vec<ReadWindow>,
+}
+
+// A buffer with a load the proof does not cover states no window, so every
+// partition reads it whole.
+fn grid_windows(grid: &HashMap<String, GridAccum>) -> GridWindows {
+    let mut windows = Vec::new();
+    let mut names: Vec<_> = grid.keys().cloned().collect();
+    names.sort();
+    for name in names {
+        let a = &grid[&name];
+        let relative = a.relative().map(|(before, after)| RelativeRead {
+            bytes_per_unit: Size::lit(a.stride.unwrap_or(0) * a.elem_bytes),
+            before_bytes: Size::lit(before),
+            after_bytes: Size::lit(after),
+            align_rows: 1,
+        });
+        let absolute = a.absolute().map(|total| (Size::lit(0), Size::lit(total)));
+        if relative.is_some() || absolute.is_some() {
+            windows.push(ReadWindow {
+                target: WriteTarget::Buffer(name),
+                relative,
+                absolute,
+            });
+        }
+    }
+    GridWindows { windows }
+}
+
+pub fn grid_read_windows(stage: &Stage) -> Vec<ReadWindow> {
+    let Some(kernel) = stage.kernel() else {
+        return Vec::new();
+    };
+    if !matches!(stage.span, crate::program::StageSpan::SplitLanes { .. }) {
+        return Vec::new();
+    }
+    let mut aliases = HashMap::new();
+    let single = crate::ownership::single_assigned(&kernel.body);
+    let mut facts = Facts::analyze_kernel(kernel, Some(&stage.launch));
+    let mut accum: HashMap<String, Accum> = HashMap::new();
+    let mut grid: HashMap<String, GridAccum> = HashMap::new();
+    visit_block(
+        stage,
+        &kernel.body,
+        &mut aliases,
+        &single,
+        &mut facts,
+        &mut accum,
+        Some(&mut grid),
+        &mut Vec::new(),
+    );
+    grid_windows(&grid).windows
+}
+
+/// One load of a cooperative grid split, relative to `stride * lane`.
+struct GridLoad {
+    stride: u64,
+    /// Inclusive cell offsets from `stride * lane` when the load is local.
+    lo: i128,
+    hi: i128,
+    /// The load reaches any cell of a domain with this literal shape.
+    whole: Option<(u64, u64)>,
+}
+
+#[derive(Default)]
+struct GridAccum {
+    loads: usize,
+    elem_bytes: u64,
+    stride: Option<u64>,
+    relative_ok: bool,
+    absolute_ok: bool,
+    lo: Option<i128>,
+    hi: Option<i128>,
+    whole: Option<(u64, u64)>,
+    unproven: bool,
+}
+
+impl GridAccum {
+    fn add(&mut self, load: GridLoad, elem_bytes: u64) {
+        self.loads += 1;
+        if self.loads == 1 {
+            self.elem_bytes = elem_bytes;
+            self.relative_ok = true;
+            self.absolute_ok = true;
+        }
+        if self.elem_bytes != elem_bytes || self.stride.is_some_and(|old| old != load.stride) {
+            self.relative_ok = false;
+            self.absolute_ok = false;
+        }
+        self.stride = Some(load.stride);
+        match load.whole {
+            Some(shape) => {
+                self.relative_ok = false;
+                if self.whole.is_some_and(|old| old != shape) {
+                    self.absolute_ok = false;
+                }
+                self.whole = Some(shape);
+            }
+            None => self.absolute_ok = false,
+        }
+        let Some(hi) = load.hi.checked_add(1) else {
+            self.relative_ok = false;
+            return;
+        };
+        self.lo = Some(self.lo.map_or(load.lo, |old| old.min(load.lo)));
+        self.hi = Some(self.hi.map_or(hi, |old| old.max(hi)));
+    }
+
+    fn unproven(&mut self) {
+        self.unproven = true;
+        self.relative_ok = false;
+        self.absolute_ok = false;
+    }
+
+    /// `(before_bytes, after_bytes)` around each lane's own unit.
+    fn relative(&self) -> Option<(u64, u64)> {
+        if !self.relative_ok || self.unproven || self.whole.is_some() {
+            return None;
+        }
+        let (lo, hi) = (self.lo?, self.hi?);
+        let unit = i128::from(self.stride?);
+        let before = u64::try_from(lo.checked_neg()?.max(0)).ok()?;
+        let after = u64::try_from(hi.checked_sub(unit)?.max(0)).ok()?;
+        Some((
+            before.checked_mul(self.elem_bytes)?,
+            after.checked_mul(self.elem_bytes)?,
+        ))
+    }
+
+    /// The whole domain in bytes.
+    fn absolute(&self) -> Option<u64> {
+        if !self.absolute_ok || self.unproven {
+            return None;
+        }
+        let (rows, cols) = self.whole?;
+        rows.checked_mul(cols)?.checked_mul(self.elem_bytes)
+    }
+}
+
+/// Strip aliasing conversions: a `Plain` conversion to the `u64` lane word or
+/// the `u32` index word either keeps the value or faults before the load.
+fn plain<'a>(expr: &'a Expr, aliases: &'a HashMap<crate::ir::VarId, Expr>) -> &'a Expr {
+    let mut expr = resolve_alias(expr, aliases);
+    for _ in 0..=aliases.len().saturating_mul(2) {
+        match expr {
+            Expr::Convert {
+                value,
+                to: crate::types::ScalarType::U64 | crate::types::ScalarType::U32,
+                policy: StorePolicy::Plain,
+                ..
+            } => expr = resolve_alias(value, aliases),
+            _ => break,
+        }
+    }
+    expr
+}
+
+fn arith<'a>(
+    expr: &'a Expr,
+    op: ArithOp,
+    aliases: &'a HashMap<crate::ir::VarId, Expr>,
+) -> Option<(&'a Expr, &'a Expr)> {
+    match plain(expr, aliases) {
+        Expr::Arith(found, a, b) if *found == op => Some((a, b)),
+        _ => None,
+    }
+}
+
+fn literal(expr: &Expr, aliases: &HashMap<crate::ir::VarId, Expr>) -> Option<i128> {
+    lane_expr::signed_literal(plain(expr, aliases), aliases)
+}
+
+/// Syntactic equality up to aliasing conversions.
+fn same(a: &Expr, b: &Expr, aliases: &HashMap<crate::ir::VarId, Expr>) -> bool {
+    let a = plain(a, aliases);
+    let b = plain(b, aliases);
+    match (a, b) {
+        (Expr::Arith(op_a, x1, y1), Expr::Arith(op_b, x2, y2)) => {
+            op_a == op_b && same(x1, x2, aliases) && same(y1, y2, aliases)
+        }
+        (Expr::Compare(op_a, x1, y1), Expr::Compare(op_b, x2, y2)) => {
+            op_a == op_b && same(x1, x2, aliases) && same(y1, y2, aliases)
+        }
+        (
+            Expr::Select {
+                cond: c1,
+                then: t1,
+                otherwise: o1,
+            },
+            Expr::Select {
+                cond: c2,
+                then: t2,
+                otherwise: o2,
+            },
+        ) => same(c1, c2, aliases) && same(t1, t2, aliases) && same(o1, o2, aliases),
+        _ => a == b,
+    }
+}
+
+/// `stride * lane + k` for a literal `k`, and nothing finer.
+fn lane_linear(
+    expr: &Expr,
+    stage: &Stage,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+) -> Option<(u64, i128)> {
+    let expr = plain(expr, aliases);
+    if let Some((a, b)) = arith(expr, ArithOp::Add, aliases) {
+        if let Some(k) = literal(b, aliases) {
+            return lane_scale(a, stage, aliases).map(|stride| (stride, k));
+        }
+        if let Some(k) = literal(a, aliases) {
+            return lane_scale(b, stage, aliases).map(|stride| (stride, k));
+        }
+    }
+    lane_scale(expr, stage, aliases).map(|stride| (stride, 0))
+}
+
+fn lane_scale(
+    expr: &Expr,
+    stage: &Stage,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+) -> Option<u64> {
+    if lane_expr::lane(expr, false, stage, split_range(stage), aliases) {
+        return Some(1);
+    }
+    let (a, b) = arith(expr, ArithOp::Mul, aliases)?;
+    if lane_expr::lane(a, false, stage, split_range(stage), aliases) {
+        return lane_expr::literal(b, aliases);
+    }
+    if lane_expr::lane(b, false, stage, split_range(stage), aliases) {
+        return lane_expr::literal(a, aliases);
+    }
+    None
+}
+
+/// How one axis coordinate of the lane's cell moves under its edge map.
+#[derive(Debug, PartialEq, Eq)]
+enum AxisMove {
+    Kept,
+    /// Between the coordinate and its interior displacement, in cells.
+    Clamp(i64),
+    /// Anywhere on the axis.
+    Wrap,
+}
+
+/// A moved coordinate: the cell `p` it derives from and the extent its edge
+/// map names, when it names one.
+struct Moved<'a> {
+    moved: AxisMove,
+    cell: &'a Expr,
+    extent: Option<&'a Expr>,
+}
+
+/// The window of one load of a cooperative grid split.
+fn grid_load(
+    index: &Expr,
+    width: u64,
+    stage: &Stage,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+    guards: &[Expr],
+) -> Option<GridLoad> {
+    if width != 1 {
+        return None;
+    }
+    let index = plain(index, aliases);
+    // The lane's own cell, or a shifted one recombined row-major.
+    let (stride, k, row, col, cols) = match lane_linear(index, stage, aliases) {
+        Some((stride, k)) => {
+            return Some(GridLoad {
+                stride,
+                lo: k,
+                hi: k,
+                whole: None,
+            });
+        }
+        None => {
+            let (scaled, col_moved) = arith(index, ArithOp::Add, aliases)?;
+            let (row_moved, cols) = arith(scaled, ArithOp::Mul, aliases)?;
+            let cols = plain(cols, aliases);
+            let row = moved_coordinate(row_moved, ArithOp::Div, cols, aliases)?;
+            let col = moved_coordinate(col_moved, ArithOp::Rem, cols, aliases)?;
+            if !same(row.cell, col.cell, aliases) {
+                return None;
+            }
+            let (stride, k) = lane_linear(row.cell, stage, aliases)?;
+            (stride, k, row, col, cols)
+        }
+    };
+    let cols_lit = || u64::try_from(literal(cols, aliases)?).ok();
+    // An empty column axis divides nothing, and a load under it states no
+    // window even though it never runs.
+    if cols_lit() == Some(0) {
+        return None;
+    }
+    // A column clamped or wrapped by any extent but the row stride itself
+    // leaves `[0, C)` and crosses into other rows, past a halo and past the
+    // whole domain's last row alike.
+    if let Some(extent) = col.extent
+        && !same(extent, cols, aliases)
+    {
+        return None;
+    }
+    let (row_lo, row_hi) = match row.moved {
+        AxisMove::Kept => (0, 0),
+        AxisMove::Clamp(d) => {
+            if d > 0 && !guarded(guards, row.cell, row.extent?, cols, aliases) {
+                return None;
+            }
+            let d = i128::from(d) * i128::from(cols_lit()?);
+            (d.min(0), d.max(0))
+        }
+        AxisMove::Wrap => {
+            if !guarded(guards, row.cell, row.extent?, cols, aliases) {
+                return None;
+            }
+            let rows = literal(row.extent?, aliases)?;
+            let total = u64::try_from(rows.checked_mul(i128::from(cols_lit()?))?).ok()?;
+            return Some(GridLoad {
+                stride,
+                lo: k,
+                hi: k,
+                whole: Some((total / cols_lit()?, cols_lit()?)),
+            });
+        }
+    };
+    let (col_lo, col_hi) = match col.moved {
+        AxisMove::Kept => (0, 0),
+        AxisMove::Clamp(d) => {
+            let d = i128::from(d);
+            (d.min(0), d.max(0))
+        }
+        AxisMove::Wrap => {
+            let last = i128::from(cols_lit()?) - 1;
+            (-last, last)
+        }
+    };
+    Some(GridLoad {
+        stride,
+        lo: k + row_lo + col_lo,
+        hi: k + row_hi + col_hi,
+        whole: None,
+    })
+}
+
+/// Whether an enclosing guard proves the cell lies inside the domain: `p < R * C`
+/// for the cell `p`, the row extent `R` of its edge map and its column extent.
+fn guarded(
+    guards: &[Expr],
+    cell: &Expr,
+    rows: &Expr,
+    cols: &Expr,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+) -> bool {
+    guards.iter().any(|guard| {
+        let Expr::Compare(CompareOp::Lt, guarded, total) = plain(guard, aliases) else {
+            return false;
+        };
+        if !same(guarded, cell, aliases) {
+            return false;
+        }
+        if let Some((a, b)) = arith(total, ArithOp::Mul, aliases) {
+            return (same(a, rows, aliases) && same(b, cols, aliases))
+                || (same(a, cols, aliases) && same(b, rows, aliases));
+        }
+        match (
+            literal(total, aliases),
+            literal(rows, aliases),
+            literal(cols, aliases),
+        ) {
+            (Some(total), Some(rows), Some(cols)) => total == rows * cols,
+            _ => false,
+        }
+    })
+}
+
+/// Recognize coordinate `c` (`p / cols` or `p % cols`) kept, clamped or
+/// wrapped by the lowering's edge-map forms.
+fn moved_coordinate<'a>(
+    expr: &'a Expr,
+    split: ArithOp,
+    cols: &Expr,
+    aliases: &'a HashMap<crate::ir::VarId, Expr>,
+) -> Option<Moved<'a>> {
+    let expr = plain(expr, aliases);
+    let kept = |expr: &'a Expr| -> Option<&'a Expr> {
+        let (cell, extent) = arith(expr, split, aliases)?;
+        (same(extent, cols, aliases)).then_some(cell)
+    };
+    if let Some(cell) = kept(expr) {
+        return Some(Moved {
+            moved: AxisMove::Kept,
+            cell,
+            extent: None,
+        });
+    }
+    // Clamp up: `c + select(mag < (extent - 1) - c, mag, (extent - 1) - c)`.
+    if let Some((coordinate, step)) = arith(expr, ArithOp::Add, aliases)
+        && let Some(cell) = kept(coordinate)
+        && let Expr::Select {
+            cond,
+            then,
+            otherwise,
+        } = plain(step, aliases)
+        && let Expr::Compare(CompareOp::Lt, mag, room) = plain(cond, aliases)
+        && same(then, mag, aliases)
+        && same(otherwise, room, aliases)
+        && let Some((last, coordinate_room)) = arith(room, ArithOp::Sub, aliases)
+        && same(coordinate_room, coordinate, aliases)
+        && let Some((extent, one)) = arith(last, ArithOp::Sub, aliases)
+        && literal(one, aliases) == Some(1)
+    {
+        let mag = u64::try_from(literal(mag, aliases)?).ok()?;
+        return Some(Moved {
+            moved: AxisMove::Clamp(i64::try_from(mag).ok()?),
+            cell,
+            extent: Some(extent),
+        });
+    }
+    // Clamp down: `select(c >= mag, c, mag) - mag`.
+    if let Some((floor, mag)) = arith(expr, ArithOp::Sub, aliases)
+        && let Expr::Select {
+            cond,
+            then,
+            otherwise,
+        } = plain(floor, aliases)
+        && let Expr::Compare(CompareOp::Ge, coordinate, step) = plain(cond, aliases)
+        && same(step, mag, aliases)
+        && same(then, coordinate, aliases)
+        && same(otherwise, mag, aliases)
+        && let Some(cell) = kept(coordinate)
+    {
+        let mag = u64::try_from(literal(mag, aliases)?).ok()?;
+        return Some(Moved {
+            moved: AxisMove::Clamp(-i64::try_from(mag).ok()?),
+            cell,
+            extent: None,
+        });
+    }
+    let Expr::Select {
+        cond,
+        then,
+        otherwise,
+    } = plain(expr, aliases)
+    else {
+        return None;
+    };
+    // Wrap up: `select(step < extent - c, c + select(step < extent - c, step, 0),
+    //                  select(step < extent - c, extent - c, step) - (extent - c))`,
+    // with `step = mag % extent`.
+    if let Some((coordinate, safe_step)) = arith(then, ArithOp::Add, aliases)
+        && let Expr::Select {
+            cond: fits,
+            then: step,
+            otherwise: zero,
+        } = plain(safe_step, aliases)
+        && same(fits, cond, aliases)
+        && literal(zero, aliases) == Some(0)
+        && let Some(cell) = kept(coordinate)
+        && let Some((high_step, room)) = arith(otherwise, ArithOp::Sub, aliases)
+        && let Expr::Select {
+            cond: fits_again,
+            then: room_again,
+            otherwise: step_again,
+        } = plain(high_step, aliases)
+        && same(fits_again, cond, aliases)
+        && same(room_again, room, aliases)
+        && same(step_again, step, aliases)
+        && let Some((extent, coordinate_room)) = arith(room, ArithOp::Sub, aliases)
+        && same(coordinate_room, coordinate, aliases)
+        && let Some((_, step_extent)) = arith(step, ArithOp::Rem, aliases)
+        && same(step_extent, extent, aliases)
+        && let Expr::Compare(CompareOp::Lt, fits_step, fits_room) = plain(cond, aliases)
+        && same(fits_step, step, aliases)
+        && same(fits_room, room, aliases)
+    {
+        return Some(Moved {
+            moved: AxisMove::Wrap,
+            cell,
+            extent: Some(extent),
+        });
+    }
+    // Wrap down: `select(c >= step, select(c >= step, c, step) - step,
+    //                   select(c >= step, 0, c) + extent - step)`,
+    // with `step = mag % extent`.
+    if let Some((floor, step)) = arith(then, ArithOp::Sub, aliases)
+        && let Expr::Select {
+            cond: fits,
+            then: coordinate,
+            otherwise: step_again,
+        } = plain(floor, aliases)
+        && same(fits, cond, aliases)
+        && same(step_again, step, aliases)
+        && let Some(cell) = kept(coordinate)
+        && let Some((safe, tail)) = arith(otherwise, ArithOp::Add, aliases)
+        && let Expr::Select {
+            cond: fits_again,
+            then: zero,
+            otherwise: coordinate_again,
+        } = plain(safe, aliases)
+        && same(fits_again, cond, aliases)
+        && literal(zero, aliases) == Some(0)
+        && same(coordinate_again, coordinate, aliases)
+        && let Some((extent, tail_step)) = arith(tail, ArithOp::Sub, aliases)
+        && same(tail_step, step, aliases)
+        && let Some((_, step_extent)) = arith(step, ArithOp::Rem, aliases)
+        && same(step_extent, extent, aliases)
+        && let Expr::Compare(CompareOp::Ge, ge_coordinate, ge_step) = plain(cond, aliases)
+        && same(ge_coordinate, coordinate, aliases)
+        && same(ge_step, step, aliases)
+    {
+        return Some(Moved {
+            moved: AxisMove::Wrap,
+            cell,
+            extent: Some(extent),
+        });
+    }
+    None
 }

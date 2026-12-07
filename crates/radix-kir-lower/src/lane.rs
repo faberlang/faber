@@ -1065,9 +1065,9 @@ fn spanned_grid(
     // What each lane owns of each written buffer, in bytes, the domain the
     // proof makes the stage, and the read windows it may state. A lane stripe
     // states the windows its lane-relative loads derive; a cooperative split
-    // owns the cells its lanes write by the MIR proof, and its loads are not
-    // lane-relative, so it states none (the partition reads whole buffers,
-    // which the audit reports as an unbounded read).
+    // owns the cells its lanes write by the MIR proof, and states the windows
+    // its coordinate loads derive ([`radix_kir::grid_read_windows`]). A buffer
+    // with no proven window is read whole, which the audit reports.
     let (domain, per_lane, reads): LaneOwnership = match radix_kir::lane_stripes(&probe.stages[0]) {
         Ok(stripes) => (
             KernelDomain::Lane,
@@ -1079,15 +1079,28 @@ fn spanned_grid(
                 .collect(),
             reads,
         ),
-        Err(_) => (
-            KernelDomain::Cooperative,
-            dense().map(|list| {
+        Err(_) => {
+            let per_lane = dense().map(|list| {
                 list.into_iter()
                     .map(|(name, bytes)| (WriteTarget::Buffer(name), bytes))
                     .collect()
-            }),
-            Vec::new(),
-        ),
+            });
+            // The grid proof reads the cooperative stage: its lane is the
+            // grid position plus the window, as for a stripe.
+            let reads = per_lane.as_ref().map(|_| {
+                let probe = build(
+                    KernelDomain::Cooperative,
+                    body.clone(),
+                    Some(split(Vec::new(), Vec::new())),
+                );
+                radix_kir::lane_read_windows(&probe.stages[0])
+            });
+            (
+                KernelDomain::Cooperative,
+                per_lane,
+                reads.unwrap_or_default(),
+            )
+        }
     };
     let Some(per_lane) = per_lane else {
         return build(domain, body, Some(first));
@@ -1101,12 +1114,21 @@ fn spanned_grid(
             total_bytes: lanes.clone().times(Size::lit(bytes)),
         })
         .collect();
-    let candidate = build(domain, body.clone(), Some(split(owned, reads)));
+    let stated = reads.clone();
+    let candidate = build(domain, body.clone(), Some(split(owned.clone(), reads)));
     if radix_kir::validate(&candidate, target).is_ok() {
-        candidate
-    } else {
-        build(domain, body, Some(first))
+        return candidate;
     }
+    // A split whose windows validation refuses keeps its proven writes and
+    // reads whole buffers; only a split the validator refuses outright runs
+    // on the first partition.
+    if !stated.is_empty() {
+        let whole = build(domain, body.clone(), Some(split(owned, Vec::new())));
+        if radix_kir::validate(&whole, target).is_ok() {
+            return whole;
+        }
+    }
+    build(domain, body, Some(first))
 }
 
 /// The bytes each lane writes of each tensor a lane grid writes, by buffer, when

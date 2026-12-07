@@ -514,8 +514,9 @@ fn lower_tensor_kernel_impl(
     }))
 }
 
-/// Split only when the ordinary ownership validator proves the generated stores.
-/// Reads remain whole-buffer gathers until a read-window proof covers them.
+/// Split only when the ordinary ownership validator proves the generated stores,
+/// and state the read windows the loads derive (whole-buffer gathers for a
+/// buffer no proof covers).
 fn split_shift_elementwise(
     lowering: &mut Lowering<'_>,
     body: &[Stmt],
@@ -578,24 +579,31 @@ fn split_shift_elementwise(
         body: body.to_vec(),
         assumptions: assumptions.to_vec(),
     };
-    let mut builder = radix_kir::build::ProgramBuilder::new(lowering.kernel.name, target, tier);
-    builder.determinism(determinism);
-    builder.stage(stage, launch.clone());
-    for name in wide_buffers(lowering) {
-        builder.wide_buffer(&name);
-    }
-    builder.span(StageSpan::SplitLanes {
-        range: super::LANE_WINDOW.to_owned(),
-        lanes,
-        owned: vec![radix_kir::program::OwnedWrite {
-            target: radix_kir::program::WriteTarget::Buffer(out.name.clone()),
-            order: radix_kir::UnitOrder::Ascending,
-            bytes_per_unit: Size::lit(bytes.checked_mul(u64::from(GROUP))?),
-            total_bytes: total.times(Size::lit(bytes)),
-        }],
-        reads: Vec::new(),
-    });
-    let program = builder.build();
+    let owned = radix_kir::program::OwnedWrite {
+        target: radix_kir::program::WriteTarget::Buffer(out.name.clone()),
+        order: radix_kir::UnitOrder::Ascending,
+        bytes_per_unit: Size::lit(bytes.checked_mul(u64::from(GROUP))?),
+        total_bytes: total.times(Size::lit(bytes)),
+    };
+    let build = |reads: Vec<radix_kir::program::ReadWindow>| {
+        let mut builder = radix_kir::build::ProgramBuilder::new(lowering.kernel.name, target, tier);
+        builder.determinism(determinism);
+        builder.stage(stage.clone(), launch.clone());
+        for name in wide_buffers(lowering) {
+            builder.wide_buffer(&name);
+        }
+        builder.span(StageSpan::SplitLanes {
+            range: super::LANE_WINDOW.to_owned(),
+            lanes: lanes.clone(),
+            owned: vec![owned.clone()],
+            reads,
+        });
+        builder.build()
+    };
+    // The reads are the windows the loads of the split derive; validation
+    // proves each stated one, so the split never states more.
+    let reads = radix_kir::lane_read_windows(&build(Vec::new()).stages[0]);
+    let program = build(reads);
     radix_kir::validate(&program, target).ok()?;
     Some(program)
 }
