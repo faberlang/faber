@@ -887,6 +887,19 @@ impl TypeChecker<'_> {
         runtime_symbols
     }
 
+    /// Publish call relations with the same solved operands as the final HIR.
+    /// An inner call can record a relation against an enclosing call's still
+    /// open size parameter. By this point later arguments have solved that
+    /// hole; handing out the original `Infer` term would lose its witness.
+    pub(crate) fn finalize_call_shape_obligations(&mut self) {
+        let mut calls = std::mem::take(&mut self.shape_obligations.calls);
+        for row in calls.values_mut().flatten() {
+            row.left = self.canonicalize_index(row.left);
+            row.right = self.canonicalize_index(row.right);
+        }
+        self.shape_obligations.calls = calls;
+    }
+
     /// Whether a raw index tree contains a runtime-origin leaf.
     ///
     /// Traverses affine, division, and tuple children with cycle protection,

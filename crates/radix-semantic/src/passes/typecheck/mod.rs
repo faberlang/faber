@@ -854,6 +854,7 @@ pub(crate) fn typecheck_with_config(
     }
     // Preserve partial facts alongside partial HIR for diagnostics; the result below, not the
     // mere presence of output tables, determines whether this run was diagnostic-free.
+    checker.finalize_call_shape_obligations();
     *shape_obligations = checker.shape_obligations;
     *tensor_edge_policies = checker.tensor_policy.tensor_edge_policies;
     *implicit_throw_sites = checker.failable_calls.throw_sites;
