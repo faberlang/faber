@@ -122,7 +122,7 @@ fn generic_call_ids_round_trip_and_reject_dangling_sites() {
 
     // No identity is permitted for producers that cannot supply a call node.
     artifact.resolved_generic_calls[0].call_id = None;
-    let decoded = crate::decode(&crate::encode(&artifact).unwrap()).unwrap();
+    let decoded = crate::decode_sexp(&crate::encode_sexp(&artifact).unwrap()).unwrap();
     assert_eq!(decoded.resolved_generic_calls[0].call_id, None);
 }
 

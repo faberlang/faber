@@ -47,7 +47,8 @@ main {
     let unit =
         analyze_source(&session, "corrupt.fab", source, AnalyzeRequest::default()).expect("valid analyzed fixture");
     let artifact = from_analyzed(&unit, "corrupt-test", "corrupt.fab");
-    load_fhir(&postcard::to_allocvec(&artifact).unwrap()).expect("unmodified unit must load");
+    let text = radix_hir_fhir::encode_sexp(&artifact).unwrap();
+    radix_module::hir::artifact::load_package_unit_sexp(&text).expect("unmodified unit must load");
     artifact
 }
 
@@ -55,6 +56,40 @@ fn refuse(artifact: &HirArtifact) -> HirArtifactError {
     load_fhir(&postcard::to_allocvec(artifact).unwrap())
         .err()
         .expect("corruption must be refused")
+}
+
+fn refuse_text(artifact: &HirArtifact) -> HirArtifactError {
+    let text = radix_hir_fhir::encode_sexp(artifact).expect("encode corrupt unit");
+    radix_module::hir::artifact::load_package_unit_sexp(&text)
+        .err()
+        .expect("corruption must be refused")
+}
+
+// Remove the symbol from the serialized interner while retaining its HIR use.
+// Text symbols are spelled by value, so the reader will intern the missing name
+// outside the declared snapshot and the integrity walk must reject the reference.
+fn refuse_missing_symbol(artifact: &HirArtifact, missing: &str) -> HirArtifactError {
+    use handroll::sexp::Sexp;
+    fn remove(value: &mut Sexp, missing: &str) -> usize {
+        let Sexp::List(items) = value else { return 0 };
+        let mut removed = 0;
+        if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "interner") {
+            let before = items.len();
+            items.retain(|item| !matches!(item, Sexp::Str(text) if text == missing));
+            removed += before - items.len();
+        }
+        removed
+            + items
+                .iter_mut()
+                .map(|item| remove(item, missing))
+                .sum::<usize>()
+    }
+    let text = radix_hir_fhir::encode_sexp(artifact).unwrap();
+    let mut document = radix_hir_fhir::sexp::parse_text(&text).unwrap();
+    assert_eq!(remove(&mut document, missing), 1);
+    radix_module::hir::artifact::load_package_unit_sexp(&document.to_string_pretty())
+        .err()
+        .expect("missing symbol must be refused")
 }
 
 fn patch_first(value: &mut Value, key: &str, replacement: &Value) -> bool {
@@ -93,7 +128,7 @@ fn self_referential_applied_and_two_entry_cycle_are_refused() {
         value["types"]["types"][index] = json!({"Applied": [index, []]});
     });
     assert!(matches!(
-        refuse(&corrupt),
+        refuse_text(&corrupt),
         HirArtifactError::MalformedSnapshot { kind: "types", .. }
     ));
     let corrupt = mutate(&original, |value| {
@@ -103,7 +138,7 @@ fn self_referential_applied_and_two_entry_cycle_are_refused() {
         types.push(json!({"Applied": [index, []]}));
     });
     assert!(matches!(
-        refuse(&corrupt),
+        refuse_text(&corrupt),
         HirArtifactError::MalformedSnapshot { kind: "types", .. }
     ));
 }
@@ -119,14 +154,18 @@ fn undeclared_conversion_route_and_store_symbol_are_refused() {
         ));
     });
     assert!(matches!(
-        refuse(&corrupt),
+        refuse_text(&corrupt),
         HirArtifactError::DanglingIndex { kind: "DefId", .. }
     ));
-    let corrupt = mutate(&original, |value| {
-        assert!(patch_first(&mut value["hir"], "slot", &json!(u32::MAX)));
+    let missing = "__missing_store_symbol__";
+    let mut corrupt = original.clone();
+    let index = corrupt.interner.len();
+    corrupt.interner.push(missing.into());
+    let corrupt = mutate(&corrupt, |value| {
+        assert!(patch_first(&mut value["hir"], "slot", &json!(index)));
     });
     assert!(matches!(
-        refuse(&corrupt),
+        refuse_missing_symbol(&corrupt, missing),
         HirArtifactError::DanglingIndex { kind: "Symbol", .. }
     ));
 }
@@ -153,7 +192,7 @@ fn duplicate_shape_call_cannot_erase_guard_relations() {
         calls.push(duplicate);
     });
     assert!(matches!(
-        refuse(&corrupt),
+        refuse_text(&corrupt),
         HirArtifactError::MalformedSnapshot { kind: "shape obligations", .. }
     ));
 }
@@ -194,13 +233,16 @@ fn nested_provider_symbols_and_interners_are_validated() {
     artifact
         .provider_units
         .insert("outer".into(), ProviderCarriageEntryWire::Unit(Box::new(good.clone())));
-    load_fhir(&postcard::to_allocvec(&artifact).unwrap()).expect("valid provider");
+    let text = radix_hir_fhir::encode_sexp(&artifact).unwrap();
+    radix_module::hir::artifact::load_package_unit_sexp(&text).expect("valid provider");
     for duplicate in [false, true] {
         let mut bad = good.clone();
         if duplicate {
             bad.interner.push(bad.interner[0].clone());
         } else {
-            bad.hir.entry_args_name = Some(radix_lexer::Symbol(u32::MAX));
+            let symbol = radix_lexer::Symbol(bad.interner.len() as u32);
+            bad.interner.push("__missing_provider_symbol__".into());
+            bad.hir.entry_args_name = Some(symbol);
         }
         let mut outer = good.clone();
         outer
@@ -211,12 +253,12 @@ fn nested_provider_symbols_and_interners_are_validated() {
             .insert("outer".into(), ProviderCarriageEntryWire::Unit(Box::new(outer)));
         if duplicate {
             assert!(matches!(
-                refuse(&artifact),
+                refuse_text(&artifact),
                 HirArtifactError::MalformedSnapshot { kind: "interner", .. }
             ));
         } else {
             assert!(matches!(
-                refuse(&artifact),
+                refuse_missing_symbol(&artifact, "__missing_provider_symbol__"),
                 HirArtifactError::DanglingIndex { kind: "Symbol", .. }
             ));
         }

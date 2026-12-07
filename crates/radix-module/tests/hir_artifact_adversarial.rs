@@ -30,6 +30,31 @@ fn load_fhir(bytes: &[u8]) -> Result<radix_module::driver::AnalyzedModule, HirAr
     radix_module::hir::artifact::load_package_unit_sexp(&text)
 }
 
+// Remove a used symbol from the declared interner in the actual text payload.
+fn load_with_missing_symbol(
+    artifact: &radix_hir_fhir::HirArtifact,
+    missing: &str,
+) -> Result<radix_module::driver::AnalyzedModule, HirArtifactError> {
+    use handroll::sexp::Sexp;
+    fn remove(value: &mut Sexp, missing: &str) -> usize {
+        let Sexp::List(items) = value else { return 0 };
+        let mut removed = 0;
+        if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "interner") {
+            let before = items.len();
+            items.retain(|item| !matches!(item, Sexp::Str(text) if text == missing));
+            removed += before - items.len();
+        }
+        removed
+            + items
+                .iter_mut()
+                .map(|item| remove(item, missing))
+                .sum::<usize>()
+    }
+    let mut document = radix_hir_fhir::sexp::parse_text(&serialize_text(artifact)).unwrap();
+    assert_eq!(remove(&mut document, missing), 1);
+    load_text(&document.to_string_pretty())
+}
+
 // ── Shared helpers (duplicated from crates/radix/src/hir/artifact.rs tests) ──
 
 /// Construct a minimal valid HirArtifact for adversarial test setup.
@@ -215,24 +240,24 @@ fn hir_artifact_adversarial_dangling_type_id() {
 /// Dangling Symbol: a `Symbol` index exceeds the interner length.
 ///
 /// The minimal artifact has an interner of length 2. Setting the
-/// function name to `Symbol(5)` exceeds the interner and triggers
+/// function name to `Symbol(2)` exceeds the interner and triggers
 /// `DanglingIndex { kind: "Symbol" }`.
 #[test]
 fn hir_artifact_adversarial_dangling_symbol() {
     let mut artifact = minimal_test_artifact();
+    artifact.interner.push("__missing_function_symbol__".into());
     if let HirItemKind::Function(ref mut f) = artifact.hir.items[0].kind {
-        f.name = Symbol(5);
+        f.name = Symbol(2);
     }
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let result = load_with_missing_symbol(&artifact, "__missing_function_symbol__");
     match result {
         Err(HirArtifactError::DanglingIndex { kind, index, arena_size }) => {
             assert_eq!(kind, "Symbol");
-            assert_eq!(index, 5);
+            assert_eq!(index, 2);
             assert_eq!(arena_size, 2);
         }
-        Err(other) => panic!("expected DanglingIndex(Symbol, 5), got {other:?}"),
-        Ok(_) => panic!("expected DanglingIndex(Symbol, 5), got Ok"),
+        Err(other) => panic!("expected DanglingIndex(Symbol, 2), got {other:?}"),
+        Ok(_) => panic!("expected DanglingIndex(Symbol, 2), got Ok"),
     }
 }
 
@@ -360,6 +385,7 @@ fn hir_artifact_adversarial_duplicate_attachment_owner() {
 #[test]
 fn hir_artifact_adversarial_dangling_comment_symbol() {
     let mut artifact = minimal_test_artifact();
+    artifact.interner.push("__missing_comment_symbol__".into());
     artifact.presentation.trivia.owners = vec![radix_hir::HirTriviaOwner {
         id: radix_hir::HirSourceAnchorId(1),
         kind: radix_hir::HirTriviaOwnerKind::Statement,
@@ -367,14 +393,13 @@ fn hir_artifact_adversarial_dangling_comment_symbol() {
     }];
     artifact.presentation.trivia.attachments = vec![radix_hir::HirTriviaAttachment {
         anchor: radix_hir::HirSourceAnchorId(1),
-        leading: vec![radix_hir::HirTrivia::CommentLine { text: Symbol(50), span: radix_lexer::Span::default() }],
+        leading: vec![radix_hir::HirTrivia::CommentLine { text: Symbol(2), span: radix_lexer::Span::default() }],
     }];
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let result = load_with_missing_symbol(&artifact, "__missing_comment_symbol__");
     match result {
         Err(HirArtifactError::DanglingIndex { kind, index, arena_size }) => {
             assert_eq!(kind, "Symbol");
-            assert_eq!(index, 50);
+            assert_eq!(index, 2);
             assert_eq!(arena_size, 2);
         }
         Err(other) => panic!("expected DanglingIndex(Symbol), got {other:?}"),
