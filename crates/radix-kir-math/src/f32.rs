@@ -738,6 +738,120 @@ fn trig_reduce_large(b: &mut Builder, abs_x: V) -> (V, V) {
     (n, angle)
 }
 
+// Integer Payne-Hanek reduction for targets without f64 arithmetic. The
+// product is a 24-bit significand times the first 192 bits of 2/pi; the
+// 64 fractional bits below the binary point suffice for binary32 inputs.
+fn trig_reduce_large_f32(b: &mut Builder, abs_x: V) -> (V, V) {
+    let bits = b.bitcast(abs_x, Ty::U32);
+    let mask = b.u32(0x007f_ffff);
+    let mantissa = b.and(bits, mask);
+    let hidden = b.u32(0x0080_0000);
+    let mantissa = b.or(mantissa, hidden);
+    let exponent = b.shr_by(bits, 23);
+    let q_base = b.u32(342);
+    let q = b.sub(q_base, exponent);
+    let index = b.shr_by(q, 5);
+    let mask = b.u32(31);
+    let shift = b.and(q, mask);
+    let thirty_two = b.u32(32);
+    let back = b.sub(thirty_two, shift);
+    let zero = b.u32(0);
+    let one = b.u32(1);
+    let mut carry = zero;
+    let mut limbs = Vec::new();
+    for word in [
+        0x3c43_9041,
+        0xdb62_9599,
+        0xf534_ddc0,
+        0xfc27_57d1,
+        0x4e44_1529,
+        0xa2f9_836e,
+    ] {
+        let word = b.u32(word);
+        let lo = b.mul_lo(mantissa, word);
+        let hi = b.mul_hi(mantissa, word);
+        let sum = b.add(lo, carry);
+        let overflow = b.lt(sum, lo);
+        let extra = b.select(overflow, one, zero);
+        carry = b.add(hi, extra);
+        limbs.push(sum);
+    }
+    limbs.push(carry);
+    // Select a limb by index; the large-argument range keeps every needed
+    // limb inside this product, and out-of-range selections are zero.
+    let select_limb = |b: &mut Builder, idx: V| {
+        let mut value = zero;
+        for (n, &limb) in limbs.iter().enumerate() {
+            let n = b.u32(n as u32);
+            let matches = b.eq(idx, n);
+            value = b.select(matches, limb, value);
+        }
+        value
+    };
+    let prev = b.sub(index, one);
+    let prev2 = b.sub(prev, one);
+    let next = b.add(index, one);
+    let w0 = select_limb(b, prev2);
+    let w1 = select_limb(b, prev);
+    let w2 = select_limb(b, index);
+    let w3 = select_limb(b, next);
+    let a = b.shr(w0, shift);
+    let c = b.shl(w1, back);
+    let low = b.or(a, c);
+    let a = b.shr(w1, shift);
+    let c = b.shl(w2, back);
+    let high = b.or(a, c);
+    let a = b.shr(w2, shift);
+    let c = b.shl(w3, back);
+    let quadrant = b.or(a, c);
+    let half = b.u32(0x8000_0000);
+    let up_bit = b.and(high, half);
+    let up = b.ne(up_bit, zero);
+    let neg_low = b.sub(zero, low);
+    let borrow = b.ne(low, zero);
+    let borrow = b.select(borrow, one, zero);
+    let neg_high = b.sub(zero, high);
+    let neg_high = b.sub(neg_high, borrow);
+    let high = b.select(up, neg_high, high);
+    let low = b.select(up, neg_low, low);
+    let bump = b.select(up, one, zero);
+    let quadrant = b.add(quadrant, bump);
+    let quadrant = b.bitcast(quadrant, Ty::I32);
+    // Split the unsigned fraction into exact 16-bit chunks, preserving the
+    // addition error before multiplication by the two-word pi/2 constant.
+    let upper = b.shr_by(high, 16);
+    let mask16 = b.u32(0xffff);
+    let lower = b.and(high, mask16);
+    let tail = b.shr_by(low, 16);
+    let upper = b.bitcast(upper, Ty::I32);
+    let lower = b.bitcast(lower, Ty::I32);
+    let tail = b.bitcast(tail, Ty::I32);
+    let upper = b.convert(upper, Ty::F32);
+    let lower = b.convert(lower, Ty::F32);
+    let tail = b.convert(tail, Ty::F32);
+    let scale16 = b.f32(1.0 / 65_536.0);
+    let scale32 = b.f32(1.0 / 4_294_967_296.0);
+    let scale48 = b.f32(1.0 / 281_474_976_710_656.0);
+    let a = b.mul(upper, scale16);
+    let low_tail = b.mul(tail, scale48);
+    let c = b.fma(lower, scale32, low_tail);
+    let fraction = b.add(a, c);
+    // TwoSum: fraction + error is the unrounded sum of a and c.
+    let virtual_c = b.sub(fraction, a);
+    let virtual_a = b.sub(fraction, virtual_c);
+    let error_a = b.sub(a, virtual_a);
+    let error_c = b.sub(c, virtual_c);
+    let error = b.add(error_a, error_c);
+    let pio2_hi = b.f32(f32::from_bits(PIO2_PARTS[0]));
+    let pio2_lo = b.f32(f32::from_bits(PIO2_PARTS[1]));
+    let correction = b.mul(error, pio2_hi);
+    let correction = b.fma(fraction, pio2_lo, correction);
+    let angle = b.fma(fraction, pio2_hi, correction);
+    let neg = b.neg(angle);
+    let angle = b.select(up, neg, angle);
+    (quadrant, angle)
+}
+
 /// `x` where `x` is a zero of either sign, else `result`: an odd function maps
 /// a signed zero to itself, and the sign of a computed zero is not reliable.
 fn keep_zero_sign(b: &mut Builder, x: V, result: V) -> V {
@@ -748,7 +862,7 @@ fn keep_zero_sign(b: &mut Builder, x: V, result: V) -> V {
 
 /// `sin(x)` or `cos(x)`: reduce to a quadrant `n` and `|r| <= pi/4`, then a
 /// polynomial for `sin r` and one for `cos r`, selected and signed by `n`.
-fn trig(cosine: bool) -> Prog {
+fn trig(outputs: &[bool], float_only: bool) -> Prog {
     let mut b = Builder::new(&[Ty::F32]);
     let x = b.input(0);
     let abs_x = b.abs(x);
@@ -771,7 +885,11 @@ fn trig(cosine: bool) -> Prog {
     let zero_f = b.f32(0.0);
     let negative = b.lt(x, zero_f);
     let (n_slow, r_slow) = b.guarded(large, |b| {
-        let (n_slow, r_slow) = trig_reduce_large(b, abs_x);
+        let (n_slow, r_slow) = if float_only {
+            trig_reduce_large_f32(b, abs_x)
+        } else {
+            trig_reduce_large(b, abs_x)
+        };
         let zero_i = b.i32(0);
         let n_negated = b.sub(zero_i, n_slow);
         let n_slow = b.select(negative, n_negated, n_slow);
@@ -794,39 +912,61 @@ fn trig(cosine: bool) -> Prog {
     let base = b.sub(one, half_y);
     let cos_r = b.fma(y_squared, q, base);
     // Quadrant: sin takes n, cos takes n + 1.
-    let n = if cosine {
-        let one = b.i32(1);
-        b.add(n, one)
-    } else {
-        n
-    };
-    let one_i = b.i32(1);
-    let two_i = b.i32(2);
-    let zero_i = b.i32(0);
-    let odd_bits = b.and(n, one_i);
-    let odd = b.ne(odd_bits, zero_i);
-    let flip_bits = b.and(n, two_i);
-    let flip = b.ne(flip_bits, zero_i);
-    let magnitude = b.select(odd, cos_r, sin_r);
-    let negated = b.neg(magnitude);
-    let result = b.select(flip, negated, magnitude);
-    // A zero has the sign of its argument (the polynomial adds the signs away).
-    let result = if cosine {
-        result
-    } else {
-        keep_zero_sign(&mut b, x, result)
-    };
-    b.finish(&[result])
+    let mut results = Vec::with_capacity(outputs.len());
+    for &cosine in outputs {
+        let n = if cosine {
+            let one = b.i32(1);
+            b.add(n, one)
+        } else {
+            n
+        };
+        let one_i = b.i32(1);
+        let two_i = b.i32(2);
+        let zero_i = b.i32(0);
+        let odd_bits = b.and(n, one_i);
+        let odd = b.ne(odd_bits, zero_i);
+        let flip_bits = b.and(n, two_i);
+        let flip = b.ne(flip_bits, zero_i);
+        let magnitude = b.select(odd, cos_r, sin_r);
+        let negated = b.neg(magnitude);
+        let result = b.select(flip, negated, magnitude);
+        // A zero has the sign of its argument (the polynomial adds the signs away).
+        let result = if cosine {
+            result
+        } else {
+            keep_zero_sign(&mut b, x, result)
+        };
+        let result = if float_only {
+            let inf = b.f32(f32::INFINITY);
+            let is_inf = b.eq(abs_x, inf);
+            let nan = b.f32(f32::NAN);
+            b.select(is_inf, nan, result)
+        } else {
+            result
+        };
+        results.push(result);
+    }
+    b.finish(&results)
 }
 
 /// `sin(x)`, accurate for every finite `x`.
 pub fn sin() -> Prog {
-    trig(false)
+    trig(&[false], false)
 }
 
 /// `cos(x)`, accurate for every finite `x`.
 pub fn cos() -> Prog {
-    trig(true)
+    trig(&[true], false)
+}
+
+/// Compute sine and cosine with one shared range reduction.
+pub fn sincos() -> Prog {
+    trig(&[false, true], false)
+}
+
+/// Shared sine and cosine without double-precision operations.
+pub fn sincos_f32_only() -> Prog {
+    trig(&[false, true], true)
 }
 
 /// High and low words of the degree-12 fit (`tools/remez.py atan12`).

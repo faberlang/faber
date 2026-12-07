@@ -303,7 +303,7 @@ fn cos_coefficients() -> Vec<f64> {
 }
 
 /// `sin(x)` or `cos(x)`.
-fn trig(cosine: bool) -> Prog {
+fn trig(outputs: &[bool]) -> Prog {
     let mut b = Builder::new(&[Ty::F64]);
     let x = b.input(0);
     let abs_x = b.abs(x);
@@ -359,43 +359,52 @@ fn trig(cosine: bool) -> Prog {
     let corr = b.add(rounding, tail);
     let cos_r = b.add(w, corr);
     // Quadrant: sin takes n, cos takes n + 1.
-    let n = if cosine {
+    let mut results = Vec::with_capacity(outputs.len());
+    for &cosine in outputs {
+        let n = if cosine {
+            let one_i = b.i32(1);
+            b.add(n, one_i)
+        } else {
+            n
+        };
         let one_i = b.i32(1);
-        b.add(n, one_i)
-    } else {
-        n
-    };
-    let one_i = b.i32(1);
-    let two_i = b.i32(2);
-    let zero_i = b.i32(0);
-    let odd_bits = b.and(n, one_i);
-    let odd = b.ne(odd_bits, zero_i);
-    let flip_bits = b.and(n, two_i);
-    let flip = b.ne(flip_bits, zero_i);
-    let magnitude = b.select(odd, cos_r, sin_r);
-    let negated = b.neg(magnitude);
-    let result = b.select(flip, negated, magnitude);
-    // A zero has the sign of its argument (the polynomial adds the signs away).
-    let result = if cosine {
-        result
-    } else {
-        let is_zero = b.eq(x, zero_f);
-        b.select(is_zero, x, result)
-    };
-    // The sine and cosine of an infinity are NaN.
-    let inf = b.f64(f64::INFINITY);
-    let is_inf = b.eq(abs_x, inf);
-    let nan = b.f64(f64::NAN);
-    let result = b.select(is_inf, nan, result);
-    b.finish(&[result])
+        let two_i = b.i32(2);
+        let zero_i = b.i32(0);
+        let odd_bits = b.and(n, one_i);
+        let odd = b.ne(odd_bits, zero_i);
+        let flip_bits = b.and(n, two_i);
+        let flip = b.ne(flip_bits, zero_i);
+        let magnitude = b.select(odd, cos_r, sin_r);
+        let negated = b.neg(magnitude);
+        let result = b.select(flip, negated, magnitude);
+        // A zero has the sign of its argument (the polynomial adds the signs away).
+        let result = if cosine {
+            result
+        } else {
+            let is_zero = b.eq(x, zero_f);
+            b.select(is_zero, x, result)
+        };
+        // The sine and cosine of an infinity are NaN.
+        let inf = b.f64(f64::INFINITY);
+        let is_inf = b.eq(abs_x, inf);
+        let nan = b.f64(f64::NAN);
+        let result = b.select(is_inf, nan, result);
+        results.push(result);
+    }
+    b.finish(&results)
 }
 
 /// `sin(x)`.
 pub fn sin() -> Prog {
-    trig(false)
+    trig(&[false])
 }
 
 /// `cos(x)`.
 pub fn cos() -> Prog {
-    trig(true)
+    trig(&[true])
+}
+
+/// Compute sine and cosine with one shared range reduction.
+pub fn sincos() -> Prog {
+    trig(&[false, true])
 }
