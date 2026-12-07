@@ -188,6 +188,8 @@ pub struct Facts {
     assumptions: Assumptions,
     flow: FlowState<VarId, Expr>,
     convert_check_depth: usize,
+    range_depth: usize,
+    range_work: usize,
 }
 
 impl Facts {
@@ -220,6 +222,8 @@ impl Facts {
             assumptions: Assumptions::default(),
             flow: FlowState::default(),
             convert_check_depth: 0,
+            range_depth: 0,
+            range_work: 0,
         };
         facts.seed_assumptions(assumptions);
         facts
@@ -687,8 +691,19 @@ impl Facts {
 
     /// The interval of an integer expression.
     pub fn range(&mut self, expr: &Expr) -> Interval {
+        // Recursive guard refinement can revisit the same expression exponentially.
+        // Widen exhausted queries rather than admitting an unproven bound.
+        if self.range_depth == 0 {
+            self.range_work = 0;
+        }
+        if self.range_work >= 512 {
+            return UNBOUNDED;
+        }
+        self.range_work += 1;
+        self.range_depth += 1;
         let base = self.base_range(expr);
         let guard = self.guard_interval(expr);
+        self.range_depth -= 1;
         intersect_interval(base, guard)
     }
 

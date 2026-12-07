@@ -2682,3 +2682,37 @@ fn a_single_byte_packed_load_proves_its_widening_and_quotient_index() {
     assert_eq!(facts.range(&quotient), (Some(0), Some(15)));
     assert!(facts.proven_index(&quotient, &i64_lit(16)));
 }
+
+#[test]
+fn exhausted_recursive_refinement_widens_and_resets_for_next_query() {
+    // Each guard queries the preceding select again while refining its arm.
+    // Repeated guard refinement grows much faster than the expression itself.
+    let mut value = expr::scalar_of("narrow");
+    for _ in 0..8 {
+        value = Expr::Select {
+            cond: Box::new(Expr::compare(CompareOp::Lt, value.clone(), i64_lit(10))),
+            then: Box::new(value),
+            otherwise: Box::new(i64_lit(-3)),
+        };
+    }
+    let mut facts = Facts::analyze(&Block::new(), &params(), None);
+    let interval = facts.range(&value);
+    assert_eq!(
+        facts.range_work, 512,
+        "the refinement budget was not exhausted"
+    );
+    for result in [i128::from(i32::MIN), -3, 0, 9] {
+        assert!(interval.0.is_none_or(|low| low <= result), "{interval:?}");
+        assert!(interval.1.is_none_or(|high| high >= result), "{interval:?}");
+    }
+    assert!(
+        interval.0.is_none() || interval.1.is_none(),
+        "exhaustion should widen: {interval:?}"
+    );
+    assert_eq!(
+        facts.guard_interval(&expr::scalar_of("narrow")),
+        (None, None),
+        "branch guards must be restored"
+    );
+    assert_eq!(facts.range(&i64_lit(7)), (Some(7), Some(7)));
+}
