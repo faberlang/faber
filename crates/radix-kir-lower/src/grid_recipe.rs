@@ -588,27 +588,30 @@ pub(crate) fn lower_captures(
                 )?;
                 let axes: Vec<u8> = (0..rank).collect();
                 let name = buffer_name(resource.binding);
-                let count =
-                    if resource.element_count != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
-                        Expr::Const(radix_kir::ir::Constant::Int {
-                            ty: ScalarType::I64,
-                            value: i128::from(resource.element_count),
+                let static_count = (resource.element_count
+                    != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT)
+                    .then_some(resource.element_count);
+                let count = if let Some(count) = static_count {
+                    Expr::Const(radix_kir::ir::Constant::Int {
+                        ty: ScalarType::I64,
+                        value: i128::from(count),
+                    })
+                } else {
+                    axes.iter()
+                        .map(|axis| {
+                            radix_kir::build::expr::convert(
+                                radix_kir::build::expr::extent_of(&name, *axis),
+                                ScalarType::I64,
+                            )
                         })
-                    } else {
-                        axes.iter()
-                            .map(|axis| {
-                                radix_kir::build::expr::convert(
-                                    radix_kir::build::expr::extent_of(&name, *axis),
-                                    ScalarType::I64,
-                                )
-                            })
-                            .reduce(radix_kir::build::expr::mul)
-                            .ok_or(shape("a captured tensor of rank zero"))?
-                    };
+                        .reduce(radix_kir::build::expr::mul)
+                        .ok_or(shape("a captured tensor of rank zero"))?
+                };
                 captures.push(TermCapture::Tensor {
                     name: name.clone(),
                     elem,
                     axes: axes.clone(),
+                    static_count,
                 });
                 field_args.push((field, name, ty, count, axes));
             }
@@ -669,29 +672,36 @@ pub(crate) fn lower_captures(
                 // shape reads those extents to linearize an index.
                 let rank = crate::lane::tensor_rank(&emission.function, context, Some(local))?;
                 let axes: Vec<u8> = (0..rank).collect();
-                let count =
-                    if resource.element_count != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
-                        Expr::Const(radix_kir::ir::Constant::Int {
-                            ty: ScalarType::I64,
-                            value: i128::from(resource.element_count),
+                let static_count = (resource.element_count
+                    != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT)
+                    .then_some(resource.element_count);
+                let count = if let Some(count) = static_count {
+                    Expr::Const(radix_kir::ir::Constant::Int {
+                        ty: ScalarType::I64,
+                        value: i128::from(count),
+                    })
+                } else {
+                    axes.iter()
+                        .map(|axis| {
+                            radix_kir::build::expr::convert(
+                                radix_kir::build::expr::extent_of(&name, *axis),
+                                ScalarType::I64,
+                            )
                         })
-                    } else {
-                        axes.iter()
-                            .map(|axis| {
-                                radix_kir::build::expr::convert(
-                                    radix_kir::build::expr::extent_of(&name, *axis),
-                                    ScalarType::I64,
-                                )
-                            })
-                            .reduce(radix_kir::build::expr::mul)
-                            .ok_or(shape("a captured tensor of rank zero"))?
-                    };
+                        .reduce(radix_kir::build::expr::mul)
+                        .ok_or(shape("a captured tensor of rank zero"))?
+                };
                 args.push(crate::lane::TermParam::Tensor {
                     name: name.clone(),
                     count,
                     axes: axes.clone(),
                 });
-                captures.push(TermCapture::Tensor { name, elem, axes });
+                captures.push(TermCapture::Tensor {
+                    name,
+                    elem,
+                    axes,
+                    static_count,
+                });
             }
         }
     }

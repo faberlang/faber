@@ -124,7 +124,8 @@ pub(super) fn aligned_block(
     static_count: Option<u64>,
 ) -> Option<(Vec<Stmt>, Vec<(VarId, String)>)> {
     let rank = term.coords.len();
-    // Every captured tensor a read may name; only the source's own reads fuse.
+    // Every captured tensor a read may name: the source, or a tensor of the
+    // same rank whose shape the fold proves equal to the source's.
     let buffers: Vec<(String, usize)> = term
         .captures
         .iter()
@@ -136,17 +137,15 @@ pub(super) fn aligned_block(
     if buffers.is_empty() {
         return Some((term.block.clone(), Vec::new()));
     }
-    // Any other captured tensor keeps the whole term in its stage, read or
-    // not: the stage is the form its captures were lowered for.
-    if buffers.iter().any(|(buffer, _)| buffer != source) {
+    // A captured tensor of another rank than the source cannot be read at the
+    // element's own coordinates: its read keeps the whole term in its stage.
+    if buffers.iter().any(|(_, axes)| *axes != rank) {
         return None;
     }
     // A symbol must denote the same binding wherever it is used. Exclude
     // variables written more than once, including writes in control flow.
     let mut rebound = HashSet::new();
     find_rebound(&term.block, &mut HashSet::new(), &mut rebound);
-    let position = aligned_poly(source, rank);
-    let count = count_poly(source, rank);
     // Pass A: recognize guards and loads with the bindings in scope at each
     // statement. A binding created later cannot justify an earlier guard.
     let mut env: HashMap<VarId, Poly> = term
@@ -178,22 +177,36 @@ pub(super) fn aligned_block(
                 then_block,
                 else_block,
             } => {
-                if let Some((index, limit)) = guard_of(
-                    cond,
-                    then_block,
-                    else_block,
-                    &env,
-                    &position,
-                    &count,
-                    static_count,
-                ) {
+                // Each captured tensor's guard is proven against that
+                // tensor's own position and count. A literal limit is that
+                // tensor's own static count: the source's, or another
+                // capture's, which the fold's extent guard then ties to the
+                // source's shape. Equal shapes do not make any other literal
+                // the count (a guard at `>= 1` on six cells fires where the
+                // tensor's own never would), so such a guard keeps the stage.
+                if let Some((index, limit)) = buffers.iter().find_map(|(buffer, _)| {
+                    let literal_count = if buffer == source {
+                        static_count
+                    } else {
+                        capture_static_count(term, buffer)
+                    };
+                    guard_of(
+                        cond,
+                        then_block,
+                        else_block,
+                        &env,
+                        &aligned_poly(buffer, rank),
+                        &count_poly(buffer, rank),
+                        &|value: i128| literal_count.map(i128::from) == Some(value),
+                    )
+                }) {
                     guards.push((at, index, limit));
                 }
                 continue;
             }
             _ => continue,
         };
-        if let Some((index, buffer)) = aligned_load(value, &buffers, source, rank, &env) {
+        if let Some((index, buffer)) = aligned_load(value, &buffers, rank, &env) {
             aligned_indices.insert(index);
             aligned_loads.push((at, var, buffer));
         }
@@ -206,9 +219,14 @@ pub(super) fn aligned_block(
             env.remove(&var);
         }
     }
-    // Every captured-tensor load is an aligned top-level one; any other read
-    // of a capture keeps the stage.
-    if loads != aligned_loads.len() {
+    // Every captured-tensor load is an aligned top-level one, and every
+    // captured tensor is read that way; any other read of a capture, or an
+    // unread one, keeps the stage.
+    if loads != aligned_loads.len()
+        || buffers
+            .iter()
+            .any(|(buffer, _)| !aligned_loads.iter().any(|(_, _, read)| read == buffer))
+    {
         return None;
     }
     // Pass B: the aligned loads take placeholders, their guards go, and so
@@ -253,13 +271,26 @@ pub(super) fn aligned_block(
     (!super::contains_fault(&kept)).then_some((kept, reads))
 }
 
-/// The value that loads the source at the element's own coordinates: the
-/// variable the load indexes and the source. Any other captured tensor keeps
-/// its stage.
+/// The static element count of the captured tensor `buffer`: `None` for a
+/// tensor of run-time shape, whose guard a literal never bounds.
+fn capture_static_count(term: &TermStage, buffer: &str) -> Option<u64> {
+    term.captures.iter().find_map(|capture| match capture {
+        TermCapture::Tensor {
+            name, static_count, ..
+        } if name == buffer => *static_count,
+        TermCapture::Tensor { .. } | TermCapture::Scalar { .. } | TermCapture::Record { .. } => {
+            None
+        }
+    })
+}
+
+/// The value that loads a captured tensor at the element's own coordinates:
+/// the variable the load indexes and the tensor (the source, or a tensor of
+/// the same rank proven to share the source's shape by the fold). Any other
+/// captured tensor keeps its stage.
 fn aligned_load(
     value: &Expr,
     buffers: &[(String, usize)],
-    source: &str,
     rank: usize,
     env: &HashMap<VarId, Poly>,
 ) -> Option<(VarId, String)> {
@@ -270,9 +301,6 @@ fn aligned_load(
     else {
         return None;
     };
-    if param != source {
-        return None;
-    }
     let (buffer, axes) = buffers.iter().find(|(buffer, _)| buffer == param)?;
     if *axes != rank {
         return None;
@@ -316,7 +344,7 @@ fn guard_of<'a>(
     env: &HashMap<VarId, Poly>,
     position: &Poly,
     count: &Poly,
-    static_count: Option<u64>,
+    literal_count: &dyn Fn(i128) -> bool,
 ) -> Option<(VarId, &'a Expr)> {
     let [Stmt::Fault(_)] = then_block else {
         return None;
@@ -337,7 +365,7 @@ fn guard_of<'a>(
         matches!(limit.as_ref(), Expr::Const(Constant::Int { value: 0, .. }))
     } else {
         matches!(limit.as_ref(), Expr::Const(Constant::Int { value, .. })
-            if static_count.map(i128::from) == Some(*value))
+            if literal_count(*value))
             || symbol(limit, env).as_ref() == Some(count)
     };
     bounds.then_some((*var, limit))

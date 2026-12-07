@@ -56,13 +56,14 @@
 //! # A computed term
 //!
 //! A term that computes (a helper with arithmetic, branches and calls) takes
-//! one of three forms on a non-Cranelift target, for an ungrouped, non-arg
-//! reduction. A term whose value is a proven non-faulting expression per
-//! element — no captures, bounded safe branches and mutable bindings, and
-//! supported expression forms (a float fold takes float arithmetic; an
-//! integer fold, including a `d64` sum's `i64` mantissa term, wrapping and
-//! bitwise forms, and checked arithmetic whose operands the interval proof
-//! bounds — typed constants of any integer width, element lanes, bindings
+//! one of three forms for an ungrouped, non-arg reduction; only the first,
+//! the expression form, reaches Cranelift (the other two need a fault record
+//! over element-indexed lanes). A term whose value is a proven non-faulting
+//! expression per element — no captures, bounded safe branches and mutable
+//! bindings, and supported expression forms (a float fold takes float
+//! arithmetic; an integer fold, including a `d64` sum's `i64` mantissa term,
+//! wrapping and bitwise forms, and checked arithmetic whose operands the
+//! interval proof bounds — typed constants of any integer width, element lanes, bindings
 //! and branch merges — with every intermediate inside ruling 17's envelope
 //! and the value inside the fold type's range) — inlines into the fold's
 //! element
@@ -474,6 +475,9 @@ pub enum TermCapture {
         name: String,
         elem: ScalarType,
         axes: Vec<u8>,
+        /// The element count of a tensor of static shape; `None` for a tensor
+        /// of run-time shape, which no literal can bound.
+        static_count: Option<u64>,
     },
     /// A by-value scalar.
     Scalar { name: String, ty: ScalarType },
@@ -1835,7 +1839,9 @@ fn plan_terms(
     // or, when its statements cannot fault
     // and it captures no tensor, runs inside phase 1 over its fold partial's
     // own positions, or is written out once per element, ahead of the fold.
-    let fused = if target.kind != TargetKind::Cranelift && !arg {
+    // The expression form needs no element-indexed lane (nothing in it can
+    // fault), so the CPU folds it the same way: no `terms` scratch or stage.
+    let fused = if !arg {
         spec.term.as_ref().and_then(|term| fusable(term, spec))
     } else {
         None
@@ -1879,7 +1885,9 @@ fn emit_terms_stage(
     let input = kernel.buffer(&spec.input, spec.elem, Access::Read);
     for capture in &term.captures {
         match capture {
-            TermCapture::Tensor { name, elem, axes } => {
+            TermCapture::Tensor {
+                name, elem, axes, ..
+            } => {
                 if name != &spec.input {
                     kernel.buffer(name, *elem, Access::Read);
                 }
@@ -2017,13 +2025,22 @@ fn emit_reduction_stage(
             for axis in 0..rank_of(term) {
                 extents.push(convert(kernel.extent(&spec.input, axis), ScalarType::U64));
             }
-            // Each aligned read binds its capture to the fold's stage.
+            // Each aligned read binds its capture to the fold's stage. A
+            // capture other than the source folds at the source's element
+            // index, so the fold proves first that it shares the source's
+            // shape, axis by axis, and a mismatch keeps its bounds fault.
             for capture in &term.captures {
                 if let TermCapture::Tensor { name, elem, .. } = capture
                     && name != &spec.input
                     && fused.reads.iter().any(|(_, buffer)| buffer == name)
                 {
                     kernel.buffer(name, *elem, Access::Read);
+                    for axis in 0..rank_of(term) {
+                        let same = eq(kernel.extent(&spec.input, axis), kernel.extent(name, axis));
+                        kernel.if_then(not(same), |k| {
+                            k.fault(radix_kir::FAULT_FATAL_BOUNDS, None);
+                        });
+                    }
                 }
             }
             Some(FusedTerm {
@@ -2562,7 +2579,9 @@ fn store_final(
 fn bind_group_captures(kernel: &mut KernelBuilder, spec: &GridReduceSpec) {
     for capture in &spec.group_captures {
         match capture {
-            TermCapture::Tensor { name, elem, axes } => {
+            TermCapture::Tensor {
+                name, elem, axes, ..
+            } => {
                 if name != &spec.input {
                     kernel.buffer(name, *elem, Access::Read);
                 }

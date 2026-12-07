@@ -66,6 +66,7 @@ fn statement_fusion_prerequisite_checks_captures_and_nested_faults() {
         name: "t".into(),
         elem: ScalarType::F32,
         axes: vec![],
+        static_count: None,
     });
     assert!(!no_fault_or_tensor_capture(&term));
     term.captures.pop();

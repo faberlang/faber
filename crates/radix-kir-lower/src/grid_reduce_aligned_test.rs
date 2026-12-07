@@ -110,6 +110,7 @@ fn aligned_read_term(buffer: &str) -> TermStage {
             name: buffer.to_owned(),
             elem: ScalarType::F32,
             axes: vec![0, 1],
+            static_count: None,
         }],
     }
 }
@@ -138,16 +139,27 @@ fn source_read_at_own_coordinates_fuses_without_guards_or_arithmetic() {
 }
 
 #[test]
-fn another_captured_tensor_keeps_the_stage() {
+fn another_aligned_captured_tensor_fuses_and_unread_or_other_rank_ones_keep_the_stage() {
+    // A second tensor read at the element's own coordinates, under its own
+    // guards, fuses: its placeholder names that tensor.
     let term = aligned_read_term("other");
-    assert!(aligned_block(&term, "src", None).is_none());
+    let (block, reads) = aligned_block(&term, "src", None).expect("a same-rank aligned read fuses");
+    assert_eq!(reads, vec![(placeholder(0), "other".to_owned())]);
+    assert!(!super::contains_fault(&block));
+    // Unread, or of another rank than the source: the stage stays.
     let mut unread = aligned_read_term("src");
     unread.captures.push(TermCapture::Tensor {
         name: "other".into(),
         elem: ScalarType::F32,
         axes: vec![0, 1],
+        static_count: None,
     });
     assert!(aligned_block(&unread, "src", None).is_none());
+    let mut flat = aligned_read_term("other");
+    if let TermCapture::Tensor { axes, .. } = &mut flat.captures[0] {
+        *axes = vec![0];
+    }
+    assert!(aligned_block(&flat, "src", None).is_none());
 }
 
 #[test]
@@ -184,6 +196,132 @@ fn an_unaligned_or_rebound_source_read_keeps_the_stage() {
         },
     );
     assert!(aligned_block(&rebound, "src", None).is_none());
+}
+
+/// The own-coordinate read needs no element-indexed lane (nothing in it can
+/// fault), so every target folds it in one pass: no `terms` scratch, no stage.
+#[test]
+fn own_coordinate_read_fuses_on_every_target_including_the_cpu() {
+    let target = Target::cranelift();
+    let mut program = super::build(
+        &GridReduceSpec {
+            ordered: false,
+            name: "aligned_cpu".into(),
+            op: FoldOp::Sum,
+            elem: ScalarType::F32,
+            value: crate::lane::ReduceValue::Number,
+            term: Some(aligned_read_term("src")),
+            group: None,
+            group_captures: Vec::new(),
+            group_empty: None,
+            input: "src".into(),
+            output: "out".into(),
+            output_elem: ScalarType::F32,
+            output_policy: StorePolicy::Plain,
+            out_index: OutIndex::Const(0),
+            arg_coords: ArgCoords::Flat,
+            count: Size::extent("src", 0).times(Size::extent("src", 1)),
+            determinism: Determinism::Deterministic,
+            combine: GridCombine::TwoStage,
+        },
+        &target,
+        KernelTier::Default,
+    )
+    .unwrap();
+    radix_kir::validate(&program, &target).unwrap();
+    assert!(!program.scratch.iter().any(|s| s.name == "terms"));
+    assert!(
+        program
+            .stages
+            .iter()
+            .all(|stage| !stage.kernel().unwrap().name.ends_with(".terms"))
+    );
+    // A nonuniform source and a singleton: the squares, folded.
+    for (shape, cells, expected) in [
+        ((2, 3), &[1., 2., 3., 4., 5., 6.], 91.),
+        ((1, 1), &[3., 0., 0., 0., 0., 0.], 9.),
+    ] {
+        let mut memory = radix_kir_oracle::Memory::new()
+            .with_buffer("src", radix_kir_oracle::Buffer::from_f32(cells))
+            .with_buffer("out", radix_kir_oracle::Buffer::zeroed(ScalarType::F32, 1))
+            .with_extent("src", 0, shape.0)
+            .with_extent("src", 1, shape.1);
+        radix_kir_oracle::run(&mut program, &mut memory).unwrap();
+        assert_eq!(memory.buffer("out").unwrap().f32s(), [expected]);
+    }
+}
+
+/// The lockstep `with b` form: the term reads a second tensor at the
+/// element's own coordinates. It folds in one pass behind an extent guard,
+/// and a second tensor of another shape faults instead of reading past it.
+#[test]
+fn distinct_lockstep_source_fuses_behind_an_extent_guard() {
+    let target = Target::cranelift();
+    let mut program = super::build(
+        &GridReduceSpec {
+            ordered: false,
+            name: "lockstep".into(),
+            op: FoldOp::Sum,
+            elem: ScalarType::F32,
+            value: crate::lane::ReduceValue::Number,
+            term: Some(aligned_read_term("other")),
+            group: None,
+            group_captures: Vec::new(),
+            group_empty: None,
+            input: "src".into(),
+            output: "out".into(),
+            output_elem: ScalarType::F32,
+            output_policy: StorePolicy::Plain,
+            out_index: OutIndex::Const(0),
+            arg_coords: ArgCoords::Flat,
+            count: Size::extent("src", 0).times(Size::extent("src", 1)),
+            determinism: Determinism::Deterministic,
+            combine: GridCombine::TwoStage,
+        },
+        &target,
+        KernelTier::Default,
+    )
+    .unwrap();
+    radix_kir::validate(&program, &target).unwrap();
+    assert!(!program.scratch.iter().any(|s| s.name == "terms"));
+    assert!(
+        program
+            .stages
+            .iter()
+            .all(|stage| !stage.kernel().unwrap().name.ends_with(".terms"))
+    );
+    // Products cell by cell: 1·1 + 2·2 + 3·3 + 4·4 + 5·5 + 6·6; a singleton.
+    for (shape, cells, expected) in [
+        ((2, 3), &[1., 2., 3., 4., 5., 6.], 91.),
+        ((1, 1), &[3., 0., 0., 0., 0., 0.], 9.),
+    ] {
+        let mut memory = radix_kir_oracle::Memory::new()
+            .with_buffer("src", radix_kir_oracle::Buffer::from_f32(cells))
+            .with_buffer("other", radix_kir_oracle::Buffer::from_f32(cells))
+            .with_buffer("out", radix_kir_oracle::Buffer::zeroed(ScalarType::F32, 1))
+            .with_extent("src", 0, shape.0)
+            .with_extent("src", 1, shape.1)
+            .with_extent("other", 0, shape.0)
+            .with_extent("other", 1, shape.1);
+        radix_kir_oracle::run(&mut program, &mut memory).unwrap();
+        assert_eq!(memory.buffer("out").unwrap().f32s(), [expected]);
+    }
+    // A second tensor of another shape: the extent guard faults.
+    let mut memory = radix_kir_oracle::Memory::new()
+        .with_buffer(
+            "src",
+            radix_kir_oracle::Buffer::from_f32(&[1., 2., 3., 4., 5., 6.]),
+        )
+        .with_buffer(
+            "other",
+            radix_kir_oracle::Buffer::from_f32(&[1., 2., 3., 4., 5., 6.]),
+        )
+        .with_buffer("out", radix_kir_oracle::Buffer::zeroed(ScalarType::F32, 1))
+        .with_extent("src", 0, 2)
+        .with_extent("src", 1, 3)
+        .with_extent("other", 0, 3)
+        .with_extent("other", 1, 2);
+    assert!(radix_kir_oracle::run(&mut program, &mut memory).is_err());
 }
 
 #[test]
@@ -233,6 +371,95 @@ fn unrelated_constant_upper_bound_keeps_the_stage() {
         let first = program.stages[0].kernel().unwrap();
         assert_eq!(first.name.ends_with(".terms"), staged);
         assert_eq!(super::contains_fault(&first.body), staged);
+    }
+}
+
+/// A term reading `buffer` the way [`aligned_read_term`] does, its upper
+/// guard against the literal `limit`, for a capture of static count
+/// `static_count`.
+fn literal_bound_term(buffer: &str, static_count: Option<u64>, limit: i128) -> TermStage {
+    let mut term = aligned_read_term(buffer);
+    let Stmt::If {
+        cond: Expr::Compare(CompareOp::Ge, _, bound),
+        ..
+    } = &mut term.block[7]
+    else {
+        panic!("expected upper bounds guard");
+    };
+    **bound = lit_int(ScalarType::I64, limit);
+    if let TermCapture::Tensor {
+        static_count: slot, ..
+    } = &mut term.captures[0]
+    {
+        *slot = static_count;
+    }
+    term
+}
+
+/// A captured tensor other than the source, its guard's limit a literal: only
+/// that capture's own static count proves the guard never fires once the
+/// fold's extent guard ties the capture's shape to the source's. Any other
+/// literal on a six-cell capture, or any literal on a capture of run-time
+/// shape, keeps the guard and so the stage.
+#[test]
+fn captured_tensor_literal_bound_must_be_its_own_static_count() {
+    for (static_count, limit, fuses) in [
+        (Some(6), 6, true),
+        (Some(6), 7, false),
+        (Some(6), 1, false),
+        (Some(6), 0, false),
+        (None, 6, false),
+        (None, 1, false),
+    ] {
+        let term = literal_bound_term("other", static_count, limit);
+        assert_eq!(
+            aligned_block(&term, "src", None).is_some(),
+            fuses,
+            "static count {static_count:?}, limit {limit}"
+        );
+    }
+}
+
+/// Through the build: a six-cell lockstep capture guarded below its count
+/// keeps its bounds fault, the `terms` scratch and the stage on the device;
+/// guarded by its own count it folds in one pass behind the extent guard.
+#[test]
+fn captured_tensor_guard_below_its_count_keeps_the_stage() {
+    let target = Target::nvptx_sm80();
+    for (limit, staged) in [(6, false), (1, true)] {
+        let program = super::build(
+            &GridReduceSpec {
+                ordered: false,
+                name: "aligned_capture_guard".into(),
+                op: FoldOp::Sum,
+                elem: ScalarType::F32,
+                value: crate::lane::ReduceValue::Number,
+                term: Some(literal_bound_term("other", Some(6), limit)),
+                group: None,
+                group_captures: Vec::new(),
+                group_empty: None,
+                input: "src".into(),
+                output: "out".into(),
+                output_elem: ScalarType::F32,
+                output_policy: StorePolicy::Plain,
+                out_index: OutIndex::Const(0),
+                arg_coords: ArgCoords::Flat,
+                count: Size::lit(6),
+                determinism: Determinism::Deterministic,
+                combine: GridCombine::TwoStage,
+            },
+            &target,
+            KernelTier::Default,
+        )
+        .unwrap();
+        radix_kir::validate(&program, &target).unwrap();
+        assert_eq!(
+            program.scratch.iter().any(|s| s.name == "terms"),
+            staged,
+            "limit {limit}"
+        );
+        let first = program.stages[0].kernel().unwrap();
+        assert_eq!(first.name.ends_with(".terms"), staged, "limit {limit}");
     }
 }
 
