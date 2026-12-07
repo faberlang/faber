@@ -2203,6 +2203,7 @@ fn go_import_reference_cases_route_through_package_build() {
         .join("../../corpus/reference/keyword/importa");
     for name in [
         "alias.fab",
+        "default-minimal.fab",
         "importa.fab",
         "imported-constant-projection.fab",
         "imported-failable-record-call.fab",
