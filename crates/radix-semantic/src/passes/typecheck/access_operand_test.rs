@@ -34,3 +34,27 @@ fn optional_chain_index_on_tuple_yields_the_element_type() {
         rejected.diagnostics
     );
 }
+
+#[test]
+fn payload_variant_requires_constructor() {
+    for source in [
+        "discretio Porta { PortaNumerus { numerus numerus } } incipit { sit _ x ← Porta.PortaNumerus }",
+        "discretio Porta { PortaNumerus { numerus numerus } } incipit { sit _ x ← PortaNumerus }",
+        "discretio Porta { @ commune
+ numerus n
+ Prima } incipit { sit _ x ← Porta.Prima }",
+    ] {
+        let result = compile(source);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        assert_eq!(
+            crate::semantic_spec(errors[0].kind).code,
+            "SEM011",
+            "{source}: {errors:?}"
+        );
+        assert_eq!(
+            errors[0].issue(),
+            Some("payload_variant_requires_constructor")
+        );
+    }
+}

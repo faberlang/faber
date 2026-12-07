@@ -2057,6 +2057,7 @@ define_diagnostic_registry! {
     (HeapGenericOrder, "E1876", Error),
     (HeapElementUnordered, "E1877", Error),
     (HeapEqualityUnsupported, "E1878", Error),
+    (PayloadVariantRequiresConstructor, "E1879", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

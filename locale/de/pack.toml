@@ -8424,3 +8424,7 @@ help = "verwende einen Elementtyp mit natürlicher Ordnung, etwa eine Zahl, eine
 [diagnostics.E1878]
 message = "heap unterstützt keinen Gleichheitsvergleich"
 help = "vergleiche die Ergebnisse von `peek` oder `pop` statt ganzer heaps"
+
+[diagnostics.E1879]
+message = "Eine Variante mit Nutzlast kann nicht ohne Konstruktoraufruf verwendet werden"
+help = "Rufe den Konstruktor der Variante mit den Nutzlastwerten auf"

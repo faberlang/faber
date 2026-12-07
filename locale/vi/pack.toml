@@ -8459,3 +8459,7 @@ help = "hãy dùng kiểu phần tử có thứ tự tự nhiên, chẳng hạn 
 [diagnostics.E1878]
 message = "heap không hỗ trợ so sánh bằng"
 help = "hãy so sánh kết quả của `peek` hoặc `pop` thay vì toàn bộ heap"
+
+[diagnostics.E1879]
+message = "không thể dùng biến thể có dữ liệu mà không gọi hàm tạo"
+help = "gọi hàm tạo biến thể với các giá trị dữ liệu"

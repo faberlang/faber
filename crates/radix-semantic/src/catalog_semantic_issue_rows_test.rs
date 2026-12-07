@@ -1021,3 +1021,27 @@ fn shaped_conversion_admission_diagnostics_have_localized_rows() {
         }
     }
 }
+
+#[test]
+fn payload_variant_requires_constructor_has_catalog_and_locale_rows() {
+    let args = [DiagnosticArg::new(
+        "issue",
+        "payload_variant_requires_constructor",
+    )];
+    assert!(super::semantic_help(SemanticErrorKind::OperandTypesInvalid, &args).is_some());
+    for lang in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{lang}/pack.toml"));
+        let text = fs::read_to_string(path).expect("read locale pack");
+        let pack: toml::Table = text.parse().expect("locale pack parses");
+        let row = &pack["diagnostics"][DiagnosticId::PayloadVariantRequiresConstructor.code()];
+        assert!(
+            row["message"].as_str().is_some_and(|s| !s.is_empty()),
+            "{lang}"
+        );
+        assert!(
+            row["help"].as_str().is_some_and(|s| !s.is_empty()),
+            "{lang}"
+        );
+    }
+}

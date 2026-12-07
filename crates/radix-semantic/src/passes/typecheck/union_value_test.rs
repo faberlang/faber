@@ -243,3 +243,20 @@ incipit {
         "imported-union variant values in local initializers",
     );
 }
+
+#[test]
+fn imported_payload_variant_requires_constructor() {
+    let errors: Vec<_> = analyze_consumer_diagnostics(
+        r#"importa ex "./token" token
+incipit { sit _ x ← token.TokenKind.Numerus }"#,
+    )
+    .into_iter()
+    .filter(|d| d.is_error())
+    .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM011");
+    assert_eq!(
+        errors[0].issue(),
+        Some("payload_variant_requires_constructor")
+    );
+}

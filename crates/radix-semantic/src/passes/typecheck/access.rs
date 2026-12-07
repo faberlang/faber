@@ -1923,6 +1923,19 @@ impl TypeChecker<'_> {
         }
 
         if let Some(parent) = self.variants.variant_parent.get(&def_id).copied() {
+            if self
+                .variants
+                .variant_field_names
+                .get(&def_id)
+                .is_some_and(|fields| !fields.is_empty())
+            {
+                self.invalid_operand_types_with_args(
+                    radix_diagnostics::DiagnosticId::PayloadVariantRequiresConstructor,
+                    span,
+                    &[("issue", "payload_variant_requires_constructor".to_owned())],
+                );
+                return self.error_type;
+            }
             return self.types.intern(Type::Enum(parent));
         }
 

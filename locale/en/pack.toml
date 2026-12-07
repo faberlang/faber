@@ -8582,3 +8582,7 @@ help = "use an element type with a built-in order, such as a number, text or boo
 [diagnostics.E1878]
 message = "heap does not support equality comparison"
 help = "compare `peek` or `pop` results instead of whole heaps"
+
+[diagnostics.E1879]
+message = "a payload variant cannot be used without a constructor call"
+help = "call the variant constructor with its payload values"

@@ -430,24 +430,33 @@ fn unsupported_probe_json_object_other_targets() {
     assert_eq!(collection, vec!["SEM011:verte_source_not_constructor".to_owned()]);
 }
 
-/// A payload variant named as a bare path is a checked source that reaches the
-/// path lowering refusal, so that site is reachable, not internal.
+/// Bare payload variants are refused before lowering, but constructors and
+/// unit variants still pass the complete checked-source lowering pipeline.
 #[test]
-fn unsupported_probe_payload_variant_path_reaches_path_lowering() {
-    let outcome =
-        probe_source("discretio Porta { PortaNumerus { numerus numerus } } incipit { sit _ x ← Porta.PortaNumerus }");
-    let ProbeOutcome::Lowering(errors) = outcome else {
-        panic!("expected a MIR refusal, got {outcome:?}");
+fn payload_variant_paths() {
+    let declaration = "discretio Porta { PortaNumerus { numerus numerus }, sine } ";
+    let outcome = probe_source(&format!("{declaration} incipit {{ sit _ x ← Porta.PortaNumerus }}"));
+    let ProbeOutcome::Semantic(errors) = outcome else {
+        panic!("expected a semantic refusal, got {outcome:?}");
     };
+    assert_eq!(errors, vec!["SEM011:payload_variant_requires_constructor".to_owned()]);
     assert_eq!(
-        errors[0],
-        "unsupported_mir_lowering_payload_enum_variant_path_without_constructor_call"
+        lower_source(&format!(
+            "{declaration} incipit {{ sit _ x ← finge Porta.PortaNumerus {{ numerus = 1 }} }}"
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        lower_source(&format!("{declaration} incipit {{ sit _ x ← PortaNumerus(1) }}")),
+        Ok(())
+    );
+    assert_eq!(
+        lower_source(&format!("{declaration} incipit {{ sit _ x ← Porta.sine }}")),
+        Ok(())
     );
 }
 
-/// `discretio` requires at least one variant: an empty one parses but is
-/// refused by analysis (SEM001), so an enum type with no variants never
-/// reaches zero-value lowering.
+/// This particular expression is refused by analysis (SEM001).
 #[test]
 fn unsupported_probe_empty_discretio_refuses_in_semantics() {
     let outcome = probe_source("discretio Vana {} incipit { sit Vana v ← Vana }");
@@ -455,6 +464,23 @@ fn unsupported_probe_empty_discretio_refuses_in_semantics() {
         panic!("expected a semantic refusal, got {outcome:?}");
     };
     assert_eq!(errors, vec!["SEM001:<none>".to_owned()]);
+}
+
+/// An empty declaration is accepted, and a zero-initialized binding reaches
+/// the empty-enum MIR refusal even though the grammar calls for a variant.
+#[test]
+fn unsupported_probe_empty_discretio_reaches_zero_lowering() {
+    let outcome = probe_source("discretio Vana {} incipit { varia Vana v }");
+    let ProbeOutcome::Lowering(errors) = outcome else {
+        panic!("expected a MIR refusal, got {outcome:?}");
+    };
+    assert_eq!(
+        errors,
+        vec![
+            "unsupported_mir_lowering_enum_type_zero_init_before_mir_lowering_completed_enum_has_no_variants"
+                .to_owned()
+        ]
+    );
 }
 
 #[test]

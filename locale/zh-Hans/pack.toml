@@ -8459,3 +8459,7 @@ help = "请使用具有自然顺序的元素类型，例如数字、文本或布
 [diagnostics.E1878]
 message = "heap 不支持相等比较"
 help = "请比较 `peek` 或 `pop` 的结果，而不是整个 heap"
+
+[diagnostics.E1879]
+message = "不能在不调用构造器的情况下使用带载荷的变体"
+help = "使用载荷值调用变体构造器"

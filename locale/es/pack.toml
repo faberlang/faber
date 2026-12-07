@@ -8424,3 +8424,7 @@ help = "usa un tipo de elemento con orden natural, como un número, texto o bool
 [diagnostics.E1878]
 message = "heap no admite la comparación de igualdad"
 help = "compara los resultados de `peek` o `pop` en lugar de heaps completos"
+
+[diagnostics.E1879]
+message = "una variante con datos no se puede usar sin llamar al constructor"
+help = "llama al constructor de la variante con los valores de datos"

@@ -8265,3 +8265,7 @@ help = "utare typo elementi ordine nativo praedito, velut numero, textu aut biva
 [diagnostics.E1878]
 message = "`{heap}` comparationem aequalitatis non sustinet"
 help = "compara exitus `{inspice}` aut `{exime}` potius quam `{heap}` totos"
+
+[diagnostics.E1879]
+message = "varians cum oneribus sine invocatione constructoris adhiberi non potest"
+help = "invoca constructorem variantis cum valoribus onerum"
