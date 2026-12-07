@@ -2975,3 +2975,233 @@ fn product_flow_guard_follows_single_assign_copy_chain() {
     assert_eq!(facts.range(&Expr::Var(v2)), (Some(0), Some(2_147_479_552)));
     facts.pop_guards(mark);
 }
+
+#[test]
+fn rank4_coordinate_divisions_and_row_major_index_stay_within_work_budget() {
+    use crate::program::KernelDomain;
+    use crate::{Kernel, Stage, StageSpan, StageWork};
+
+    let to_i64 = |e| expr::convert(e, ScalarType::I64);
+    let to_u32 = |e| expr::convert(e, ScalarType::U32);
+    let ext = |buffer: &str, axis: u8| Expr::ExtentOf {
+        buffer: buffer.into(),
+        axis,
+    };
+
+    let lane = Expr::arith(
+        ArithOp::Add,
+        Expr::arith(
+            ArithOp::Mul,
+            expr::convert(Expr::GroupId(Axis::X), ScalarType::U64),
+            expr::convert(Expr::GroupSize(Axis::X), ScalarType::U64),
+        ),
+        expr::convert(Expr::ThreadId(Axis::X), ScalarType::U64),
+    );
+    let total = Expr::arith(
+        ArithOp::Mul,
+        Expr::arith(
+            ArithOp::Mul,
+            Expr::arith(
+                ArithOp::Mul,
+                expr::convert(ext("b2", 0), ScalarType::U64),
+                expr::convert(ext("b2", 1), ScalarType::U64),
+            ),
+            expr::convert(ext("b2", 2), ScalarType::U64),
+        ),
+        expr::convert(ext("b2", 3), ScalarType::U64),
+    );
+
+    let q1 = to_i64(Expr::arith(
+        ArithOp::Div,
+        to_u32(to_i64(lane.clone())),
+        to_u32(to_i64(ext("b2", 3))),
+    ));
+    let q2 = to_i64(Expr::arith(
+        ArithOp::Div,
+        to_u32(q1.clone()),
+        to_u32(to_i64(ext("b2", 2))),
+    ));
+    let g_expr = to_i64(Expr::arith(
+        ArithOp::Div,
+        to_u32(q2.clone()),
+        to_u32(to_i64(ext("b2", 1))),
+    ));
+    let h_expr = to_i64(Expr::arith(
+        ArithOp::Rem,
+        to_u32(q2),
+        to_u32(to_i64(ext("b2", 1))),
+    ));
+    let i_expr = to_i64(Expr::arith(
+        ArithOp::Rem,
+        to_u32(q1),
+        to_u32(to_i64(ext("b2", 2))),
+    ));
+    let j_expr = to_i64(Expr::arith(
+        ArithOp::Rem,
+        to_u32(to_i64(lane.clone())),
+        to_u32(to_i64(ext("b2", 3))),
+    ));
+
+    let (vg, vh, vi, vj) = (VarId(1), VarId(2), VarId(3), VarId(4));
+    let (t0, t1, t2, t3, t4, t5) = (
+        VarId(10),
+        VarId(11),
+        VarId(12),
+        VarId(13),
+        VarId(14),
+        VarId(15),
+    );
+    let body = vec![
+        Stmt::Var {
+            var: vg,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Var {
+            var: vh,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Var {
+            var: vi,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Var {
+            var: vj,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::If {
+            cond: Expr::compare(CompareOp::Ge, lane, total),
+            then_block: vec![Stmt::Return],
+            else_block: vec![
+                Stmt::Assign {
+                    var: vg,
+                    value: g_expr,
+                },
+                Stmt::Assign {
+                    var: vh,
+                    value: h_expr,
+                },
+                Stmt::Assign {
+                    var: vi,
+                    value: i_expr,
+                },
+                Stmt::Assign {
+                    var: vj,
+                    value: j_expr,
+                },
+                Stmt::Let {
+                    var: t0,
+                    value: Expr::arith(ArithOp::Mul, Expr::Var(vg), to_i64(ext("b0", 1))),
+                },
+                Stmt::Let {
+                    var: t1,
+                    value: Expr::arith(ArithOp::Add, Expr::Var(t0), Expr::Var(vh)),
+                },
+                Stmt::Let {
+                    var: t2,
+                    value: Expr::arith(ArithOp::Mul, Expr::Var(t1), to_i64(ext("b0", 2))),
+                },
+                Stmt::Let {
+                    var: t3,
+                    value: Expr::arith(ArithOp::Add, Expr::Var(t2), Expr::Var(vi)),
+                },
+                Stmt::Let {
+                    var: t4,
+                    value: Expr::arith(ArithOp::Mul, Expr::Var(t3), to_i64(ext("b0", 3))),
+                },
+                Stmt::Let {
+                    var: t5,
+                    value: Expr::arith(ArithOp::Add, Expr::Var(t4), Expr::Var(vj)),
+                },
+                Stmt::Store {
+                    target: Place::Buffer {
+                        param: "b2".into(),
+                        index: Box::new(Expr::Var(t5)),
+                    },
+                    value: Expr::Const(Constant::Float {
+                        value: 0.0,
+                        ty: ScalarType::F32,
+                    }),
+                    width: AccessWidth::W1,
+                    policy: StorePolicy::Plain,
+                    align: AlignFact::Element,
+                },
+                Stmt::Return,
+            ],
+        },
+    ];
+    let params = vec![
+        Param::buffer("b0", ScalarType::F32, Access::Read),
+        Param::buffer("b2", ScalarType::F32, Access::ReadWrite),
+        Param::extent("b0", 1),
+        Param::extent("b0", 2),
+        Param::extent("b0", 3),
+        Param::extent("b2", 0),
+        Param::extent("b2", 1),
+        Param::extent("b2", 2),
+        Param::extent("b2", 3),
+    ];
+    let assumptions = vec![
+        Expr::compare(CompareOp::Eq, ext("b0", 1), i64_lit(3)),
+        Expr::compare(CompareOp::Eq, ext("b0", 2), i64_lit(256)),
+        Expr::compare(CompareOp::Eq, ext("b0", 3), i64_lit(256)),
+        Expr::compare(CompareOp::Eq, ext("b2", 0), i64_lit(5)),
+        Expr::compare(CompareOp::Eq, ext("b2", 1), i64_lit(3)),
+        Expr::compare(CompareOp::Eq, ext("b2", 1), ext("b0", 1)),
+        Expr::compare(CompareOp::Eq, ext("b2", 2), i64_lit(256)),
+        Expr::compare(CompareOp::Eq, ext("b2", 2), ext("b0", 2)),
+        Expr::compare(CompareOp::Eq, ext("b2", 3), i64_lit(256)),
+        Expr::compare(CompareOp::Eq, ext("b2", 3), ext("b2", 2)),
+    ];
+    let launch = Launch {
+        workgroup: [Size::Literal(64), Size::Literal(1), Size::Literal(1)],
+        grid: [
+            Size::DivCeil(
+                Box::new(Size::Mul(
+                    Box::new(Size::Mul(
+                        Box::new(Size::Mul(
+                            Box::new(Size::Extent {
+                                buffer: "b2".into(),
+                                axis: 0,
+                            }),
+                            Box::new(Size::Extent {
+                                buffer: "b2".into(),
+                                axis: 1,
+                            }),
+                        )),
+                        Box::new(Size::Extent {
+                            buffer: "b2".into(),
+                            axis: 2,
+                        }),
+                    )),
+                    Box::new(Size::Extent {
+                        buffer: "b2".into(),
+                        axis: 3,
+                    }),
+                )),
+                Box::new(Size::Literal(64)),
+            ),
+            Size::Literal(1),
+            Size::Literal(1),
+        ],
+    };
+    let stage = Stage {
+        wide_buffers: Vec::new(),
+        launch,
+        work: StageWork::Kernel(Kernel {
+            signature: params.clone(),
+            domain: KernelDomain::Lane,
+            name: "rank4_coord_index".into(),
+            params,
+            shared: Vec::new(),
+            private: Vec::new(),
+            body,
+            assumptions,
+        }),
+        span: StageSpan::default(),
+    };
+    assert_eq!(
+        crate::carrier::wide_carrier_sites(&stage, &[]),
+        Vec::<&'static str>::new(),
+        "nested rank-4 coordinate divisions and row-major index must not exhaust range_work"
+    );
+}

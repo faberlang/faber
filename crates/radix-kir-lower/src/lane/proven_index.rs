@@ -5,7 +5,7 @@
 use radix_kir::ir::{ArithOp, Expr, Place, Stmt};
 use radix_kir::range::Facts;
 use radix_kir::{Block, Launch, Param, VarId, proven_index_wrap_sites};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[cfg(test)]
 pub(super) fn resolve_proven_indexes(
@@ -75,7 +75,7 @@ pub(super) fn wrap_proven_index_definitions_with_assumptions(
     record_block_reads(&body, &mut reads);
     let mut let_values = HashMap::new();
     collect_lets(&body, &mut let_values);
-    let mut proven_uses = HashMap::new();
+    let mut proven_uses = BTreeMap::new();
     for var in vars {
         *proven_uses.entry(*var).or_insert(0_usize) += 1;
     }

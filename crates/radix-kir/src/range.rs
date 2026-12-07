@@ -1074,6 +1074,12 @@ impl Facts {
 
     /// Whether an expression is proven to lie in `[low, high]`.
     pub fn proven_in(&mut self, expr: &Expr, low: i128, high: i128) -> bool {
+        if let Some((lo, hi)) = static_value_range(expr)
+            && low <= lo
+            && hi <= high
+        {
+            return true;
+        }
         let (Some(lo), Some(hi)) = self.range(expr) else {
             return false;
         };
@@ -1208,11 +1214,6 @@ impl Facts {
     }
 
     fn arith_range(&mut self, op: ArithOp, a: &Expr, b: &Expr) -> Interval {
-        if op == ArithOp::Mul
-            && let Some(special) = self.special_mul_range(a, b)
-        {
-            return special;
-        }
         if op == ArithOp::BitAnd
             && let Some(mask) = [a, b].into_iter().find_map(const_mask)
         {
@@ -1223,6 +1224,16 @@ impl Facts {
         }
         if op == ArithOp::Div {
             return self.divide_with_context(a, b);
+        }
+        if op == ArithOp::Rem {
+            return remainder(self.range(b));
+        }
+        if op == ArithOp::Mul {
+            let basic = multiply(self.range(a), self.range(b));
+            if let Some(special) = self.special_mul_range(a, b, basic) {
+                return intersect_interval(basic, special);
+            }
+            return basic;
         }
         let (a, b) = (self.range(a), self.range(b));
         match op {
@@ -1259,7 +1270,7 @@ impl Facts {
         }
     }
 
-    fn special_mul_range(&mut self, a: &Expr, b: &Expr) -> Option<Interval> {
+    fn special_mul_range(&mut self, a: &Expr, b: &Expr, basic: Interval) -> Option<Interval> {
         if let Some((numerator, divisor)) =
             quotient_product(self, a, b).or_else(|| quotient_product(self, b, a))
         {
@@ -1277,6 +1288,13 @@ impl Facts {
             // `check_index_domain` refuses any launched buffer whose product
             // of extents exceeds the index domain.
             return Some((Some(1), Some(i128::from(INDEX_LIMIT))));
+        }
+        // `bounded_extent_product` can only prove `[0, INDEX_LIMIT - 1]`; skip
+        // its strict-upper walk when the direct product already lies within it.
+        if basic.0.is_some_and(|lo| lo >= 0)
+            && basic.1.is_some_and(|hi| hi <= i128::from(INDEX_LIMIT) - 1)
+        {
+            return None;
         }
         self.bounded_extent_product(a, b)
             .or_else(|| self.bounded_extent_product(b, a))
@@ -1454,14 +1472,21 @@ impl Facts {
     }
 
     fn divide_with_context(&mut self, a: &Expr, b: &Expr) -> Interval {
-        let mut out = divide(self.range(a), self.range(b));
-        if !self.range(a).0.is_some_and(|lo| lo >= 0) || !self.range(b).0.is_some_and(|lo| lo >= 1)
-        {
+        let a_range = self.range(a);
+        let b_range = self.range(b);
+        let mut out = divide(a_range, b_range);
+        if !a_range.0.is_some_and(|lo| lo >= 0) || !b_range.0.is_some_and(|lo| lo >= 1) {
             return out;
         }
         let uppers = self.strict_upper_expressions(a);
         for upper in uppers {
+            if self.range_work >= 512 {
+                break;
+            }
             for (m, factor) in self.factor_pairs_for(&upper) {
+                if self.range_work >= 512 {
+                    break;
+                }
                 self.tighten_quotient_bound(&mut out, &m, &factor, b);
             }
         }
@@ -1475,14 +1500,20 @@ impl Facts {
         factor: &Expr,
         divisor: &Expr,
     ) {
-        if !self.value_preserving_expr_equivalent(factor, divisor)
-            || !self.range(factor).0.is_some_and(|d| d >= 1)
-            || !self.range(quotient_upper).0.is_some_and(|lo| lo >= 0)
-        {
+        if !self.value_preserving_expr_equivalent(factor, divisor) {
+            return;
+        }
+        let factor_pos = static_value_range(factor).is_some_and(|(lo, _)| lo >= 1)
+            || self.range(factor).0.is_some_and(|d| d >= 1);
+        if !factor_pos {
+            return;
+        }
+        let m_range = self.range(quotient_upper);
+        if !m_range.0.is_some_and(|lo| lo >= 0) {
             return;
         }
         out.0 = Some(out.0.map_or(0, |lo| lo.max(0)));
-        if let Some(m_hi) = self.range(quotient_upper).1
+        if let Some(m_hi) = m_range.1
             && let Some(q_hi) = m_hi.checked_sub(1)
         {
             out.1 = Some(out.1.map_or(q_hi, |hi| hi.min(q_hi)));
@@ -1554,7 +1585,7 @@ impl Facts {
         via_alias: bool,
         out: &mut Vec<Expr>,
     ) {
-        if depth >= 10 {
+        if depth >= 10 || self.range_work >= 512 {
             return;
         }
         if self.admissible_under_alias(expr, via_alias) {
@@ -1684,8 +1715,10 @@ impl Facts {
     ) {
         if !self.admissible_under_alias(a, via_alias)
             || !self.admissible_under_alias(b, via_alias)
-            || !self.range(a).0.is_some_and(|lo| lo >= 0)
-            || !self.range(b).0.is_some_and(|lo| lo >= 1)
+            || !(static_value_range(a).is_some_and(|(lo, _)| lo >= 0)
+                || self.range(a).0.is_some_and(|lo| lo >= 0))
+            || !(static_value_range(b).is_some_and(|(lo, _)| lo >= 1)
+                || self.range(b).0.is_some_and(|lo| lo >= 1))
         {
             return;
         }
@@ -1709,8 +1742,10 @@ impl Facts {
     ) {
         if self.admissible_under_alias(a, via_alias)
             && self.admissible_under_alias(b, via_alias)
-            && self.range(a).0.is_some_and(|lo| lo >= 0)
-            && self.range(b).0.is_some_and(|lo| lo >= 1)
+            && (static_value_range(a).is_some_and(|(lo, _)| lo >= 0)
+                || self.range(a).0.is_some_and(|lo| lo >= 0))
+            && (static_value_range(b).is_some_and(|(lo, _)| lo >= 1)
+                || self.range(b).0.is_some_and(|lo| lo >= 1))
         {
             push_unique_expr(out, b.clone());
         }
@@ -1794,7 +1829,7 @@ impl Facts {
         via_alias: bool,
         out: &mut Vec<Expr>,
     ) {
-        if depth >= 10 {
+        if depth >= 10 || self.range_work >= 512 {
             return;
         }
         match expr {
@@ -3107,6 +3142,85 @@ fn clamp(cond: &Expr, then: &Expr, otherwise: &Expr) -> Option<Clamp> {
             }
         }
         CompareOp::Eq | CompareOp::Ne => None,
+    }
+}
+
+/// Context-free range implied directly by literal values, extents, lane
+/// coordinates, integer conversions, and non-negative divisions/remainders.
+/// Matches [`Facts::base_range`] without touching variable definitions, flow
+/// guards, or the recursive `range_work` budget.
+fn static_value_range(expr: &Expr) -> Option<(i128, i128)> {
+    static_value_range_inner(expr, 0)
+}
+
+fn static_value_range_inner(expr: &Expr, depth: usize) -> Option<(i128, i128)> {
+    if depth >= 16 {
+        return None;
+    }
+    match expr {
+        Expr::Const(Constant::Int { value, .. }) => Some((*value, *value)),
+        Expr::Const(Constant::Bool(value)) => {
+            let v = i128::from(*value);
+            Some((v, v))
+        }
+        Expr::ExtentOf { .. } => Some((1, i128::from(INDEX_LIMIT))),
+        Expr::ThreadId(_) | Expr::SubgroupLane => Some((0, WORKGROUP - 1)),
+        Expr::GroupSize(_) | Expr::SubgroupWidth => Some((1, WORKGROUP)),
+        Expr::GroupId(_) => Some((0, GRID - 1)),
+        Expr::RangeOf(_) => Some((0, GRID)),
+        Expr::Extract { vector, .. } if matches!(vector.as_ref(), Expr::RangeOf(_)) => {
+            Some((0, GRID))
+        }
+        Expr::Convert {
+            value, to, policy, ..
+        } => {
+            let (width_lo, width_hi) = integer_range(*to)?;
+            let (lo, hi) = match policy.bounds() {
+                Some((b_lo, b_hi)) => (width_lo.max(b_lo), width_hi.min(b_hi)),
+                None => (width_lo, width_hi),
+            };
+            if lo > hi {
+                return None;
+            }
+            match policy.kind() {
+                StorePolicyKind::Plain | StorePolicyKind::Trapping => {
+                    if let Some((s_lo, s_hi)) = static_value_range_inner(value, depth + 1) {
+                        let out_lo = lo.max(s_lo);
+                        let out_hi = hi.min(s_hi);
+                        if out_lo <= out_hi {
+                            return Some((out_lo, out_hi));
+                        }
+                    }
+                    Some((lo, hi))
+                }
+                StorePolicyKind::Saturating => {
+                    if let Some((s_lo, s_hi)) = static_value_range_inner(value, depth + 1) {
+                        Some((s_lo.clamp(lo, hi), s_hi.clamp(lo, hi)))
+                    } else {
+                        Some((lo, hi))
+                    }
+                }
+                StorePolicyKind::Wrapping => Some((lo, hi)),
+            }
+        }
+        Expr::Arith(ArithOp::Div, a, b) => {
+            let (a_lo, a_hi) = static_value_range_inner(a, depth + 1)?;
+            let (b_lo, b_hi) = static_value_range_inner(b, depth + 1)?;
+            if a_lo >= 0 && b_lo >= 0 && b_hi >= 1 {
+                Some((a_lo / b_hi, a_hi / b_lo.max(1)))
+            } else {
+                None
+            }
+        }
+        Expr::Arith(ArithOp::Rem, _, b) => {
+            let (b_lo, b_hi) = static_value_range_inner(b, depth + 1)?;
+            if b_lo >= 0 && b_hi >= 1 {
+                Some((0, b_hi - 1))
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
 }
 

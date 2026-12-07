@@ -836,3 +836,184 @@ fn prelaunch_shape_arguments_only_resolve_matching_parameter_locals() {
         }
     }
 }
+
+#[test]
+fn kernel_assumptions_preserve_declared_stride_extents_without_axis_zero() {
+    use crate::lane::body::{Bindings, Buffer};
+    use crate::lane::types::{Carrier, Cell};
+    use radix_kir::ir::StorePolicy;
+    use radix_mir::abi::{
+        MirKernelDispatchSize, MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind,
+        MirKernelResourceRole, MirKernelSignature, MirWorkgroupSize,
+    };
+
+    let mut types = TypeTable::new();
+    let span = Span::default();
+    let f32_ty = types.primitive(Primitive::Float);
+    let void_ty = types.primitive(Primitive::Void);
+    let d5 = types.intern_index(IndexExpr::Literal(5));
+    let d3 = types.intern_index(IndexExpr::Literal(3));
+    let d256 = types.intern_index(IndexExpr::Literal(256));
+    let d64 = types.intern_index(IndexExpr::Literal(64));
+    let q_shape = types.intern_index(IndexExpr::Tuple(vec![d5, d3, d256, d64]));
+    let s_shape = types.intern_index(IndexExpr::Tuple(vec![d5, d3, d256, d256]));
+    let q_ty = types.intern(Type::Tensor(f32_ty, q_shape));
+    let s_ty = types.intern(Type::Tensor(f32_ty, s_shape));
+
+    let kernel_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: MirType::semantic(q_ty),
+                mode: MirParamMode::Ref,
+                span,
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: MirType::semantic(s_ty),
+                mode: MirParamMode::MutRef,
+                span,
+            },
+        ],
+        locals: Vec::new(),
+        temps: Vec::new(),
+        blocks: Vec::new(),
+        return_ty: MirType::semantic(void_ty),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let res =
+        |binding: u32, local: u32, role: MirKernelResourceRole, access: MirKernelResourceAccess| {
+            MirKernelResource {
+                group: 0,
+                binding,
+                role,
+                kind: MirKernelResourceKind::StorageBuffer,
+                access,
+                element_ty: MirType::semantic(f32_ty),
+                element_count: radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT,
+                source_local: Some(MirLocalId(local)),
+                source_name: None,
+                reduced_projection: None,
+                class_origin: None,
+            }
+        };
+    let signature = MirKernelSignature {
+        function: kernel_fn.id,
+        input: res(
+            0,
+            0,
+            MirKernelResourceRole::Input,
+            MirKernelResourceAccess::Read,
+        ),
+        extra_inputs: vec![],
+        output: res(
+            1,
+            1,
+            MirKernelResourceRole::Output,
+            MirKernelResourceAccess::Write,
+        ),
+        extra_outputs: vec![],
+        accumulation_buffers: vec![],
+        builtin_inputs: vec![],
+        called_builtins: vec![],
+        workgroup: MirWorkgroupSize { x: 64, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize { x: 1, y: 1, z: 1 },
+    };
+    let context = radix_mir::MirValidationContext::new(&types);
+    let kernel = crate::lane::LaneKernel {
+        name: "gqa_scores",
+        function: &kernel_fn,
+        signature: &signature,
+        context: &context,
+        domain: 1,
+        rank: 4,
+        nested_workgroup: None,
+        functions: &[],
+        recoverable: &[],
+        checked_slots: &[],
+    };
+
+    // Row-major indexing into non-domain `b0` ([5, 3, 256, 64]) only declares
+    // stride extents axes 1, 2, 3 (never axis 0), while domain `b1` declares
+    // all four axes 0..4.
+    let f32_cell = Cell {
+        scalar: ScalarType::F32,
+        policy: StorePolicy::Plain,
+        carrier: Carrier::F32,
+        range: None,
+    };
+    let mut bindings = Bindings::for_lane();
+    bindings.buffers.map.insert(
+        (MirLocalId(0), None),
+        Buffer {
+            name: "b0".to_owned(),
+            cell: f32_cell,
+            lanes: None,
+            packed: None,
+            record: None,
+        },
+    );
+    bindings.buffers.map.insert(
+        (MirLocalId(1), None),
+        Buffer {
+            name: "b1".to_owned(),
+            cell: f32_cell,
+            lanes: None,
+            packed: None,
+            record: None,
+        },
+    );
+    for axis in 1..4u8 {
+        bindings.buffers.extents.insert(("b0".to_owned(), axis));
+    }
+    for axis in 0..4u8 {
+        bindings.buffers.extents.insert(("b1".to_owned(), axis));
+    }
+
+    let assumptions = extract_kernel_assumptions(&kernel, &bindings, None);
+    assert!(
+        assumptions
+            .iter()
+            .all(|expr| !mentions_undeclared_extent(expr, &bindings.buffers.extents)),
+        "undeclared extent leaked into assumptions: {assumptions:?}"
+    );
+    let kir_params = vec![
+        Param::Buffer {
+            name: "b0".to_owned(),
+            elem: ElemType::Value(KirType::Scalar(ScalarType::F32)),
+            access: Access::Read,
+            align: AlignFact::Element,
+        },
+        Param::Buffer {
+            name: "b1".to_owned(),
+            elem: ElemType::Value(KirType::Scalar(ScalarType::F32)),
+            access: Access::ReadWrite,
+            align: AlignFact::Element,
+        },
+        Param::extent("b0", 1),
+        Param::extent("b0", 2),
+        Param::extent("b0", 3),
+        Param::extent("b1", 0),
+        Param::extent("b1", 1),
+        Param::extent("b1", 2),
+        Param::extent("b1", 3),
+    ];
+    let empty = Vec::new();
+    let mut facts = Facts::analyze_with_assumptions(&empty, &kir_params, None, &assumptions);
+    assert_eq!(facts.range(&expr::extent_of("b0", 1)), (Some(3), Some(3)));
+    assert_eq!(
+        facts.range(&expr::extent_of("b0", 2)),
+        (Some(256), Some(256))
+    );
+    assert_eq!(facts.range(&expr::extent_of("b0", 3)), (Some(64), Some(64)));
+    assert_eq!(facts.range(&expr::extent_of("b1", 0)), (Some(5), Some(5)));
+}

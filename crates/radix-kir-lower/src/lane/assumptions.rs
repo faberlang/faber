@@ -53,24 +53,15 @@ pub(super) fn extract_kernel_assumptions(
     let mut arg_scalars: Vec<Option<(String, ScalarType)>> =
         Vec::with_capacity(non_lane_params.len());
     for param in &non_lane_params {
+        // Every bound tensor buffer is passed through so its declared stride
+        // axes (e.g. row-major axes 1..N when axis 0 is never read) keep their
+        // shape assumptions; `extract_assumptions_for_params` drops any fact
+        // mentioning an undeclared extent via `mentions_undeclared_extent`.
         arg_buffers.push(
             bindings
                 .buffers
                 .map
                 .get(&(param.local, None))
-                .filter(|b| {
-                    let Type::Tensor(_, shape) = peel_type(types, param.ty.semantic_id()) else {
-                        return false;
-                    };
-                    let IndexExpr::Tuple(dims) = types.get_index(*shape) else {
-                        return false;
-                    };
-                    dims.iter().enumerate().all(|(axis, _)| {
-                        u8::try_from(axis).ok().is_some_and(|axis| {
-                            bindings.buffers.extents.contains(&(b.name.clone(), axis))
-                        })
-                    })
-                })
                 .map(|b| b.name.clone()),
         );
         arg_scalars.push(
