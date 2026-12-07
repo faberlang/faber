@@ -1550,7 +1550,7 @@ fn generate_go_from_analyzed(
     r#gen.set_console_sinks(go_console_sinks(analysis, hir));
     r#gen.set_console_writes(go_console_writes(analysis, hir));
     r#gen.set_console_line_read(console_read);
-    r#gen.set_time_sleeps(go_time_sleeps(analysis, hir));
+    r#gen.set_time_sleeps(norma_time_sleeps(analysis, hir).into_keys().collect());
     r#gen.set_imported_selective_bindings(go_selective_import_bindings(analysis, hir));
     r#gen.set_imported_generators(go_imported_generators(analysis, hir));
     if hir.entry.is_some() {
@@ -1719,17 +1719,18 @@ fn go_imported_constants(
 
 // The two Norma timer wrappers both materialize the same leaf route. Only
 // resolved library members with their expected signature get this lowering.
-#[cfg(feature = "hir-go")]
-fn go_time_sleeps(
+// The value is the member's resolved async posture.
+#[cfg(any(feature = "hir-go", feature = "hir-swift"))]
+fn norma_time_sleeps(
     analysis: &dyn CodegenAnalysis,
     hir: &HirModule,
-) -> handroll::FxHashSet<(crate::hir::DefId, crate::lexer::Symbol)> {
+) -> handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), bool> {
     use crate::hir::{HirExpressionKind, HirItemKind, visit::HirVisitor};
     use radix_types::{Primitive, Type};
     struct Reads<'a> {
         analysis: &'a dyn CodegenAnalysis,
         hir: &'a HirModule,
-        found: handroll::FxHashSet<(crate::hir::DefId, crate::lexer::Symbol)>,
+        found: handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), bool>,
     }
     impl Reads<'_> {
         fn note(&mut self, receiver: &crate::hir::HirExpression, member: crate::lexer::Symbol) {
@@ -1781,7 +1782,7 @@ fn go_time_sleeps(
                 }
                 && matches!(sig.params.as_slice(), [param] if matches!(self.analysis.types().get(param.ty), Type::Primitive(Primitive::Int)))
             {
-                self.found.insert((module, member));
+                self.found.insert((module, member), sig.is_async);
             }
         }
     }
@@ -1795,7 +1796,7 @@ fn go_time_sleeps(
             crate::hir::visit::walk_expr(self, expr);
         }
     }
-    let mut reads = Reads { analysis, hir, found: handroll::FxHashSet::default() };
+    let mut reads = Reads { analysis, hir, found: handroll::FxHashMap::default() };
     crate::hir::visit::walk_program(&mut reads, hir);
     reads.found
 }

@@ -112,6 +112,29 @@ fn supported_leaves_clif_serves_every_native_leaf() {
 }
 
 #[test]
+fn supported_leaves_swift_is_clock_only() {
+    assert_eq!(Target::HirSwift.supported_leaves(), &[Leaf::Clock]);
+    assert!(Target::HirSwift.supports_leaf(Leaf::Clock));
+    // The Swift runtime ships a console shim lowered directly from the Norma
+    // namespace, not a stdio route runtime; no other family has a leaf.
+    for leaf in [
+        Leaf::Fs,
+        Leaf::Stdio,
+        Leaf::Process,
+        Leaf::Entropy,
+        Leaf::Tcp,
+        Leaf::Http,
+        Leaf::Websocket,
+        Leaf::Machine,
+    ] {
+        assert!(
+            !Target::HirSwift.supports_leaf(leaf),
+            "swift must refuse {leaf:?}: its runtime does not implement that family"
+        );
+    }
+}
+
+#[test]
 fn supported_leaves_typescript_is_fs_stdio_clock_entropy_process_tcp_http_and_websocket() {
     assert_eq!(
         Target::HirTypeScript.supported_leaves(),
@@ -168,6 +191,7 @@ fn supported_leaves_other_emit_targets_refuse_every_leaf() {
                 | Target::HirFhir
                 | Target::HirGo
                 | Target::HirTypeScript
+                | Target::HirSwift
                 | Target::MirWasm
                 | Target::MirClif
         ) {

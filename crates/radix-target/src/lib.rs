@@ -787,8 +787,11 @@ impl Target {
                 Leaf::Websocket,
                 Leaf::Machine,
             ],
-            Target::HirSwift
-            | Target::HirPython
+            // The Swift runtime ships `FaberClock` behind the two Norma timer
+            // wrappers; any other clock use still refuses as an unsupported
+            // import or route.
+            Target::HirSwift => &[Leaf::Clock],
+            Target::HirPython
             | Target::HirC
             | Target::MirAmd
             | Target::MirMetal
