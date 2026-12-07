@@ -101,10 +101,13 @@ pub fn lift_source(plugin: &Path, input: Stdio) -> Result<Vec<u8>, String> {
     }
     let source =
         std::str::from_utf8(&output).map_err(|_| "lifter output is not UTF-8".to_string())?;
-    if !source.lines().any(|line| line.trim() == "+++ faber")
-        || source
-            .lines()
-            .any(|line| line.trim().starts_with("+++ sexp"))
+    // Use the same section parser as the compiler: a marker-looking line alone
+    // does not establish a valid source document, and IR must never bypass checking.
+    let sections = radix::module::driver::split_frontmatter(source)
+        .map_err(|_| "lifter output has invalid section structure".to_string())?;
+    if !sections.has_program
+        || !sections.ir.is_empty()
+        || !source.lines().any(|line| line == "+++ faber")
     {
         return Err(
             "lifter output must contain a +++ faber section and no +++ sexp section".into(),

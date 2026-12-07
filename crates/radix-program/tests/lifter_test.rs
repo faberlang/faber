@@ -128,3 +128,25 @@ fn lifter_discovery_prioritizes_managed_directory() {
     assert!(faber_cli::lift::discover_in("../wenyan", &dirs).is_err());
     assert!(faber_cli::lift::discover_in("missing", &dirs).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn lifter_rejects_malformed_section_envelopes() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Stdio;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = dir.path().join("lifter");
+    for document in [
+        "+++ faber\nmain {}\n+++ faber\nmain {}\n",
+        "+++ faber\nmain {}\n+++ sexp hir\n(hir)\n",
+        "+++ faber\n",
+        "+++ faber\nmain {}\n+++ unknown\n",
+    ] {
+        fs::write(&plugin, format!("#!/bin/sh\ncat <<'END'\n{document}END\n")).unwrap();
+        fs::set_permissions(&plugin, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            faber_cli::lift::lift_source(&plugin, Stdio::null()).is_err(),
+            "{document}"
+        );
+    }
+}
