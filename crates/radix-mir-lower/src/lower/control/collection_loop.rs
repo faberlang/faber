@@ -1346,9 +1346,8 @@ impl FunctionBuilder<'_> {
                 },
                 span,
             });
+            // Keep the frontier sealed: later statements cannot execute after this trap.
             self.terminate_current(MirTerminatorKind::Unreachable, span);
-            let after_trap = self.fresh_block(span);
-            self.switch_to(after_trap);
             return Some(MirOperand::Constant(MirConstant::Unit));
         }
 
