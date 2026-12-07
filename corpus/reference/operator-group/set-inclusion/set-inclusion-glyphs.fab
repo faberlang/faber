@@ -12,6 +12,8 @@ related = ["∈", "copia"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⊂ ⊆ ⊃ ⊇ — Set inclusion glyphs
 # =============================================================================
@@ -51,23 +53,23 @@ main {
     let set<int> empty_set ← empty
 
     # Strict and inclusive relations on proper subset / superset
-    print small ⊂ big, small ⊆ big, big ⊃ small, big ⊇ small
+    console.out ⇇ "§ § § §\n"(small ⊂ big, small ⊆ big, big ⊃ small, big ⊇ small)
 
     # Equal sets (different insertion order): inclusive holds, strict is false
-    print small ⊂ same, small ⊆ same, same ⊃ small, same ⊇ small
+    console.out ⇇ "§ § § §\n"(small ⊂ same, small ⊆ same, same ⊃ small, same ⊇ small)
 
     # Empty set relations
-    print empty_set ⊂ small, empty_set ⊆ small, small ⊃ empty_set, small ⊇ empty_set
-    print empty_set ⊂ empty_set, empty_set ⊆ empty_set, empty_set ⊃ empty_set, empty_set ⊇ empty_set
+    console.out ⇇ "§ § § §\n"(empty_set ⊂ small, empty_set ⊆ small, small ⊃ empty_set, small ⊇ empty_set)
+    console.out ⇇ "§ § § §\n"(empty_set ⊂ empty_set, empty_set ⊆ empty_set, empty_set ⊃ empty_set, empty_set ⊇ empty_set)
 
     # Overlapping non-subset sets
-    print small ⊂ other, small ⊆ other, small ⊃ other, small ⊇ other
+    console.out ⇇ "§ § § §\n"(small ⊂ other, small ⊆ other, small ⊃ other, small ⊇ other)
 
     # Comparison precedence: tighter than `≡` and `and`, looser than postfix calls
-    print small ⊂ big and big ⊇ small
-    print small ⊆ big ≡ true
-    print not (big ⊂ small)
-    print small.union(other) ⊇ small
+    console.out ⇇ "§\n"(small ⊂ big and big ⊇ small)
+    console.out ⇇ "§\n"(small ⊆ big ≡ true)
+    console.out ⇇ "§\n"(not (big ⊂ small))
+    console.out ⇇ "§\n"(small.union(other) ⊇ small)
 }
 
 +++ text stdout

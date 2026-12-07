@@ -7,9 +7,11 @@ locale = "en"
 grammar = ["fab_file", "toml_section", "faber_section", "file_section", "stream_section"]
 
 +++ faber
+import from "norma:console"
+
 main {
-    print «{"ok":true,"id":1}»
-    print «{"ok":false,"id":2.0}»
+    console.out ⇇ "§\n"(«{"ok":true,"id":1}»)
+    console.out ⇇ "§\n"(«{"ok":false,"id":2.0}»)
 }
 
 +++ jsonl stdout

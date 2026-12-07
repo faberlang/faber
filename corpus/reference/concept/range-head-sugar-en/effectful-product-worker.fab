@@ -11,19 +11,21 @@ syntax = "for exclusive <end>, inclusive <end> let <i>, <j> { … }"
 related = ["itera", "exclusive", "inclusive"]
 
 +++ faber
+import from "norma:console"
+
 fn low() → int {
-    print "low"
+    console.out ⇇ "§\n"("low")
     return 2
 }
 
 fn high() → int {
-    print "high"
+    console.out ⇇ "§\n"("high")
     return 2
 }
 
 main {
     for exclusive low() + 0, inclusive high() + 0 let i, j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
         break
     }
 }

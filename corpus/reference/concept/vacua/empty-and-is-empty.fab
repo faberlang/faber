@@ -11,6 +11,8 @@ related = ["vacua"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # empty marker + is_empty intrinsic (en-pack-surface-fidelity V-1)
 # =============================================================================
@@ -30,7 +32,7 @@ main {
     mut list<int> xs ← empty
     let bool vacant ← xs.is_empty()
     xs.append(1)
-    print vacant, xs.is_empty(), xs.length()
+    console.out ⇇ "§ § §\n"(vacant, xs.is_empty(), xs.length())
 }
 
 +++ text stdout

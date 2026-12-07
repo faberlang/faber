@@ -11,6 +11,8 @@ related = ["sparsa", "tensor", "↦"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sparsa — Same-shape tensor ↔ sparse representation conversio.
 # =============================================================================
@@ -36,7 +38,7 @@ main {
     let tf32[2, 2] dense ← [[1.0, 0.0], [0.0, 2.0]] ↦ tensor<f32, [2, 2]>
     let sf32[2, 2] sparse ← dense ↦ sparse<f32, [2, 2]>
     let tf32[2, 2] roundtrip ← sparse ↦ tensor<f32, [2, 2]>
-    print sparse.count_nonzero(), roundtrip.length()
+    console.out ⇇ "§ §\n"(sparse.count_nonzero(), roundtrip.length())
 }
 
 +++ text stdout

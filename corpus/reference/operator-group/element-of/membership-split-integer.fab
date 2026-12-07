@@ -8,12 +8,14 @@ locale = "en"
 summary = "An integer parameter can be tested against an integer literal range on the split TypeScript number-or-bigint carrier."
 
 +++ faber
+import from "norma:console"
+
 fn contains(int value) → bool {
     return value ∈ 0 ‥ 10
 }
 
 main {
-    print contains(5), contains(10)
+    console.out ⇇ "§ §\n"(contains(5), contains(10))
 }
 
 +++ text stdout

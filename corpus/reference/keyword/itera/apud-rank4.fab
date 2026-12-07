@@ -11,6 +11,8 @@ related = ["apud", "itera", "ex", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # apud rank-4 — `at [i, j, k, l]` walks a 2×2×2×2 hypercube.
 # =============================================================================
@@ -43,7 +45,7 @@ main {
     let tf32[2, 2, 2, 2] hypercube ← flat ↦ tensor<f32, [2, 2, 2, 2]>
 
     for from hypercube at [i, j, k, l] let cell {
-        print i, j, k, l, cell
+        console.out ⇇ "§ § § § §\n"(i, j, k, l, cell)
     }
 }
 

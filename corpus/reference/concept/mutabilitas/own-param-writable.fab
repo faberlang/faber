@@ -11,6 +11,8 @@ related = ["lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — own parameter is writable
 # =============================================================================
@@ -54,11 +56,11 @@ fn step(own Cell c) → int {
 }
 
 main {
-    print grow(own [1, 2, 3])
-    print rebuild(own [4, 5, 6])
-    print poke(own [0, 0])
-    print store(own Cell {})
-    print step(own Cell {})
+    console.out ⇇ "§\n"(grow(own [1, 2, 3]))
+    console.out ⇇ "§\n"(rebuild(own [4, 5, 6]))
+    console.out ⇇ "§\n"(poke(own [0, 0]))
+    console.out ⇇ "§\n"(store(own Cell {}))
+    console.out ⇇ "§\n"(step(own Cell {}))
 }
 
 +++ text stdout

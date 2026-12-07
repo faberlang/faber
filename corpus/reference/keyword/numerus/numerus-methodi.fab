@@ -13,6 +13,8 @@ related = ["fractus", "↦"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # numerus — Primitive integer number type
 # =============================================================================
@@ -46,7 +48,7 @@ main {
     let int signum ← value.sign()
     let int minor ← value.minimum(3)
     let int maior ← value.maximum(3)
-    print absolutus, signum, minor, maior
+    console.out ⇇ "§ § § §\n"(absolutus, signum, minor, maior)
 }
 
 +++ text stdout

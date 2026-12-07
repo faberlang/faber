@@ -11,13 +11,15 @@ syntax = "itera ante <finis> per <gradus> cum <intervallum> sit <i> cum <j> { �
 related = ["itera", "ante", "usque"]
 
 +++ faber
+importa ex "norma:console"
+
 functio finis(numerus n) → numerus {
-    nota "bound", n
+    console.out ⇇ "§ §\n"("bound", n)
     redde n
 }
 
 functio gradus(numerus n) → numerus {
-    nota "step", n
+    console.out ⇇ "§ §\n"("step", n)
     redde n
 }
 
@@ -26,17 +28,17 @@ incipit {
     sit numerus j ← 2
 
     itera ante finis(i) per gradus(j) cum 3 … finis(2) per gradus(1) sit i cum j {
-        nota i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    nota "outer", i, j
+    console.out ⇇ "§ § §\n"("outer", i, j)
 
     itera ante 3, usque finis(k - 1) per gradus(2) sit k, m {
-        nota "nested", k, m
+        console.out ⇇ "§ § §\n"("nested", k, m)
     }
 
     itera ante finis(-1) per gradus(2) cum usque finis(-1) per gradus(1) sit a cum b {
-        nota a, b
+        console.out ⇇ "§ §\n"(a, b)
     }
 }
 

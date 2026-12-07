@@ -11,6 +11,8 @@ related = ["genus", "tabula"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — the inferred constructor `_ { … }` with entries
 # =============================================================================
@@ -34,15 +36,15 @@ fn summa(map<string, int> m) → int {
 
 main {
     let map<string, int> puncta ← _ { "aelia": 95, "balbus": 87 }
-    print puncta["aelia"]
-    print puncta["balbus"]
+    console.out ⇇ "§\n"(puncta["aelia"])
+    console.out ⇇ "§\n"(puncta["balbus"])
     let map<string, int> p ← pondus()
-    print p["x"]
-    print p["y"]
-    print summa(_ { "a": 3, "b": 4 })
+    console.out ⇇ "§\n"(p["x"])
+    console.out ⇇ "§\n"(p["y"])
+    console.out ⇇ "§\n"(summa(_ { "a": 3, "b": 4 }))
     mut map<string, int> vacuum ← _ {}
     vacuum["k"] ← 5
-    print vacuum["k"]
+    console.out ⇇ "§\n"(vacuum["k"])
 }
 
 +++ text stdout

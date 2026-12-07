@@ -11,37 +11,39 @@ syntax = "itera ante <finis> cum usque <finis> sit <i> cum <j> { ... }"
 related = ["itera", "ante", "usque"]
 
 +++ faber
+importa ex "norma:console"
+
 functio finis(numerus n) → numerus { redde n }
 
 incipit {
-    nota "empty first"
+    console.out ⇇ "§\n"("empty first")
 
     itera ante 0 cum usque -1 sit i cum j {
-        nota i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    nota "empty later"
+    console.out ⇇ "§\n"("empty later")
 
     itera ab 2 ‥ 2 cum usque -1 sit i cum j {
-        nota i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    nota "dynamic empty"
+    console.out ⇇ "§\n"("dynamic empty")
 
     itera ante finis(-3) per 2 cum usque finis(-1) per 1 sit i cum j {
-        nota i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    nota "inclusive zero"
+    console.out ⇇ "§\n"("inclusive zero")
 
     itera usque finis(0) cum 7 … finis(7) sit i cum j {
-        nota i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    nota "aligned strides"
+    console.out ⇇ "§\n"("aligned strides")
 
     itera usque 4 per 2 cum 9 … 7 sit i cum j {
-        nota i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 }
 

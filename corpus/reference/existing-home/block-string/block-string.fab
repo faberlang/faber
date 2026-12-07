@@ -13,6 +13,8 @@ related = ["string", "textus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # block-string — Block textus literals with embedded quotes and newlines.
 # =============================================================================
@@ -37,10 +39,10 @@ locale = "en"
 
 main {
     let string quote ← «he said "salve"»
-    print quote
+    console.out ⇇ "§\n"(quote)
     let string multiline ← «line one
 still line one»
-    print multiline.slice(0, 8)
+    console.out ⇇ "§\n"(multiline.slice(0, 8))
 }
 
 +++ text stdout

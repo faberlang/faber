@@ -16,6 +16,8 @@ no_expected = "nondeterministic-by-design"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # instans — Absolute point-in-time primitive with precision contract
 # =============================================================================
@@ -89,5 +91,5 @@ main {
     let instant roundtrip ← replayCarrier ↦ instant
     assert roundtrip ≡ parsed panic "wire parse-back matches UTC valor extract"
     assert wire ≡ "1979-05-27T07:32:00Z" panic "seconds-precision wire emit"
-    print wire, secunda, millis, micros, nanos, fromToml, coarse
+    console.out ⇇ "§ § § § § § §\n"(wire, secunda, millis, micros, nanos, fromToml, coarse)
 }

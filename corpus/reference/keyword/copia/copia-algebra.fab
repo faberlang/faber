@@ -11,6 +11,8 @@ related = ["copia", "intrinseca"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # copia — Compiler-owned copia set-algebra methodi
 # =============================================================================
@@ -70,20 +72,20 @@ main {
     reliquaOrd.sort()
     mut list<int> disiunctaOrd ← disiuncta ↦ list<int>
     disiunctaOrd.sort()
-    print omnesOrd, communiaOrd, reliquaOrd, disiunctaOrd
-    print subseteqest, supseteqest, subsetest, supsetest
+    console.out ⇇ "§ § § §\n"(omnesOrd, communiaOrd, reliquaOrd, disiunctaOrd)
+    console.out ⇇ "§ § § §\n"(subseteqest, supseteqest, subsetest, supsetest)
     let set<int> empty_set ← empty
-    print empty_set.subseteq(primi), primi.supseteq(empty_set), primi.subseteq(primi), empty_set.supseteq(empty_set)
-    print empty_set.subset(primi), primi.supset(empty_set), primi.subset(primi), empty_set.supset(empty_set)
-    print primi.subseteq(empty_set), empty_set.supseteq(primi), primi.subset(empty_set), empty_set.supset(primi)
+    console.out ⇇ "§ § § §\n"(empty_set.subseteq(primi), primi.supseteq(empty_set), primi.subseteq(primi), empty_set.supseteq(empty_set))
+    console.out ⇇ "§ § § §\n"(empty_set.subset(primi), primi.supset(empty_set), primi.subset(primi), empty_set.supset(empty_set))
+    console.out ⇇ "§ § § §\n"(primi.subseteq(empty_set), empty_set.supseteq(primi), primi.subset(empty_set), empty_set.supset(primi))
     # Equal cardinality alone does not imply inclusion; insertion order does not matter.
     mut set<int> eadem ← empty
     eadem.add(3)
     eadem.add(2)
     eadem.add(1)
-    print primi.subseteq(eadem), eadem.supseteq(primi), primi.subset(eadem), eadem.supset(primi)
-    print primi.subseteq(pares), primi.supseteq(pares), primi.subset(pares), primi.supset(pares)
-    print communia.subseteq(pares), pares.supseteq(communia), communia.subset(pares), pares.supset(communia)
+    console.out ⇇ "§ § § §\n"(primi.subseteq(eadem), eadem.supseteq(primi), primi.subset(eadem), eadem.supset(primi))
+    console.out ⇇ "§ § § §\n"(primi.subseteq(pares), primi.supseteq(pares), primi.subset(pares), primi.supset(pares))
+    console.out ⇇ "§ § § §\n"(communia.subseteq(pares), pares.supseteq(communia), communia.subset(pares), pares.supset(communia))
 }
 
 +++ text stdout

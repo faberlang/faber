@@ -11,6 +11,8 @@ related = ["sparsa", "tensor", "vacua"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sparsa — sparse<T, Figura> declaration shell with all-zero vacua.
 # =============================================================================
@@ -43,7 +45,7 @@ fn identity(sparse<f32, [2, 3]> value) → sparse<f32, [2, 3]> {
 main {
     let sparse<f32, [2, 3]> empty ← empty
     let sparse<f32, [2, 3]> roundtrip ← identity(empty)
-    print roundtrip.length(), roundtrip.count_nonzero()
+    console.out ⇇ "§ §\n"(roundtrip.length(), roundtrip.count_nonzero())
 }
 
 +++ text stdout

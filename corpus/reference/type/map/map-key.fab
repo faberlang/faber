@@ -10,6 +10,8 @@ related = ["enum", "ordo", "map", "set", "discretio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # map — An enum member is a map key and a set member, and a union variant is a map key.
 # =============================================================================
@@ -50,25 +52,25 @@ main {
     weight[Color.red] ← 1
     weight[Color.blue] ← 3
     weight[Color.red] ← weight[Color.red] + 10
-    print weight[Color.red]
-    print weight[Color.blue]
-    print weight.get(Color.green)
-    print weight.length()
+    console.out ⇇ "§\n"(weight[Color.red])
+    console.out ⇇ "§\n"(weight[Color.blue])
+    console.out ⇇ "§\n"(weight.get(Color.green))
+    console.out ⇇ "§\n"(weight.length())
     mut set<Color> seen ← empty
     seen.add(Color.green)
     seen.add(Color.green)
     seen.add(Color.red)
-    print seen.length()
-    print seen.has(Color.green)
-    print seen.has(Color.blue)
+    console.out ⇇ "§\n"(seen.length())
+    console.out ⇇ "§\n"(seen.has(Color.green))
+    console.out ⇇ "§\n"(seen.has(Color.blue))
     mut map<Shape, int> area ← empty
     area[variant Circle { r = 2 }] ← 12
     area[variant Square { side = 3 }] ← 9
     area[variant Circle { r = 2 }] ← 13
-    print area.length()
-    print area[variant Circle { r = 2 }]
-    print area[variant Square { side = 3 }]
-    print area.get(variant Circle { r = 3 })
+    console.out ⇇ "§\n"(area.length())
+    console.out ⇇ "§\n"(area[variant Circle { r = 2 }])
+    console.out ⇇ "§\n"(area[variant Square { side = 3 }])
+    console.out ⇇ "§\n"(area.get(variant Circle { r = 3 }))
 }
 
 +++ text stdout

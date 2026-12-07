@@ -11,6 +11,8 @@ related = ["metior", "summa", "maxima", "minima"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista — empty-list method answers and the elementwise extrema clamp.
 # =============================================================================
@@ -37,29 +39,29 @@ main {
     let int ∪ none ultimus ← xs.last()
     let int ∪ none index_maximi ← xs.argmax()
     let int summa_vacua ← xs.sum()
-    print primus_remotus, ultimus_remotus, primus, ultimus, index_maximi
-    print summa_vacua
+    console.out ⇇ "§ § § § §\n"(primus_remotus, ultimus_remotus, primus, ultimus, index_maximi)
+    console.out ⇇ "§\n"(summa_vacua)
 
     # Mutation intrinsics still work after growing from empty.
     xs.append(1)
     xs.append(2)
     xs.append(3)
     xs.reverse()
-    print xs
+    console.out ⇇ "§\n"(xs)
     let int ∪ none victus_primus ← xs.remove_first()
-    print victus_primus
+    console.out ⇇ "§\n"(victus_primus)
     let int ∪ none victus_ultimus ← xs.remove_last()
-    print victus_ultimus
-    print xs
+    console.out ⇇ "§\n"(victus_ultimus)
+    console.out ⇇ "§\n"(xs)
     xs.sort()
-    print xs
+    console.out ⇇ "§\n"(xs)
 
     # Elementwise clamp: maximum(n) lifts low values, minimum(n) caps high ones.
     let list<int> ys ← [5, 3, 9, 1]
     let list<int> infimum_tectum ← ys.maximum(4)
     let list<int> supremum_tectum ← ys.minimum(4)
-    print infimum_tectum
-    print supremum_tectum
+    console.out ⇇ "§\n"(infimum_tectum)
+    console.out ⇇ "§\n"(supremum_tectum)
 }
 
 +++ text stdout

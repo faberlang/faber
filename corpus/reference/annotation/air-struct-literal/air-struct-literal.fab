@@ -11,6 +11,8 @@ related = ["radix", "genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # air-struct-literal — genus construction in an AIR-lane function.
 # =============================================================================
@@ -32,7 +34,7 @@ fn make(int x) → Point {
 
 main {
     let Point point ← make(42)
-    print point.x
+    console.out ⇇ "§\n"(point.x)
 }
 
 +++ text stdout

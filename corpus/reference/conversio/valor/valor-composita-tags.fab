@@ -11,6 +11,8 @@ related = ["valor", "est", "genus", "lista", "tabula", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # valor-composita-tags — `valor is T` tag tests on a composite carrier
 # =============================================================================
@@ -52,26 +54,26 @@ main {
 
     # 1. Tag tests: a genus is only its own type.
     let value boxedGenus ← punctum ↦ value
-    print boxedGenus is Punctum
-    print boxedGenus is Linea
-    print boxedGenus is int
-    print boxedGenus not is Linea
+    console.out ⇇ "§\n"(boxedGenus is Punctum)
+    console.out ⇇ "§\n"(boxedGenus is Linea)
+    console.out ⇇ "§\n"(boxedGenus is int)
+    console.out ⇇ "§\n"(boxedGenus not is Linea)
 
     # 2. A lista matches any list type (elements erased) and no genus.
-    print boxedNumeri is list<int>
-    print boxedNumeri is list<string>
-    print boxedNumeri is Punctum
-    print boxedOrdo is list<Punctum>
+    console.out ⇇ "§\n"(boxedNumeri is list<int>)
+    console.out ⇇ "§\n"(boxedNumeri is list<string>)
+    console.out ⇇ "§\n"(boxedNumeri is Punctum)
+    console.out ⇇ "§\n"(boxedOrdo is list<Punctum>)
 
     # 3. A tabula matches a map type, a tensor matches no list.
     let map<string, int> scores ← { "alpha": 10 }
     let value boxedScores ← scores ↦ value
-    print boxedScores is map<string, int>
-    print boxedScores is list<int>
+    console.out ⇇ "§\n"(boxedScores is map<string, int>)
+    console.out ⇇ "§\n"(boxedScores is list<int>)
     let tensor<f32, [2]> grid ← [1.5, 2.5] ↦ tensor<f32, [2]>
     let value boxedGrid ← grid ↦ value
-    print boxedGrid is list<float>
-    print boxedGrid is tensor<f32, [2]>
+    console.out ⇇ "§\n"(boxedGrid is list<float>)
+    console.out ⇇ "§\n"(boxedGrid is tensor<f32, [2]>)
 }
 
 +++ text stdout

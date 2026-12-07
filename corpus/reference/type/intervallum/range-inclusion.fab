@@ -11,6 +11,8 @@ related = ["⊆", "∈", "intervallum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # range inclusion — ⊂ ⊆ ⊃ ⊇ and .subset/.subseteq/.supset/.supseteq on range<T>
 # =============================================================================
@@ -35,7 +37,7 @@ locale = "en"
 # =============================================================================
 
 fn trace_range(string tag, int lo, int hi) → range<int> {
-    print tag
+    console.out ⇇ "§\n"(tag)
     return lo ‥ hi
 }
 
@@ -51,23 +53,23 @@ main {
     let range<int> empty_b ← 5 ‥ 5
 
     # Proper sub-interval / super-interval (glyphs and methods)
-    print half_open ⊂ outer, half_open ⊆ outer, outer ⊃ half_open, outer ⊇ half_open
-    print half_open.subset(outer), half_open.subseteq(outer), outer.supset(half_open), outer.supseteq(half_open)
+    console.out ⇇ "§ § § §\n"(half_open ⊂ outer, half_open ⊆ outer, outer ⊃ half_open, outer ⊇ half_open)
+    console.out ⇇ "§ § § §\n"(half_open.subset(outer), half_open.subseteq(outer), outer.supset(half_open), outer.supseteq(half_open))
 
     # Mixed half-open vs inclusive equal point sets: 1‥5 == 1…4 == {1, 2, 3, 4}
-    print half_open ⊂ closed, half_open ⊆ closed, half_open ⊃ closed, half_open ⊇ closed
-    print half_open.subset(closed), half_open.subseteq(closed), closed.supset(half_open), closed.supseteq(half_open)
+    console.out ⇇ "§ § § §\n"(half_open ⊂ closed, half_open ⊆ closed, half_open ⊃ closed, half_open ⊇ closed)
+    console.out ⇇ "§ § § §\n"(half_open.subset(closed), half_open.subseteq(closed), closed.supset(half_open), closed.supseteq(half_open))
 
     # Singleton equivalence: 3‥4 == 3…3 == {3} ⊂ 1‥5
-    print single_excl ⊆ single_incl, single_excl ⊇ single_incl, single_excl ⊂ single_incl, single_incl ⊂ half_open
+    console.out ⇇ "§ § § §\n"(single_excl ⊆ single_incl, single_excl ⊇ single_incl, single_excl ⊂ single_incl, single_incl ⊂ half_open)
 
     # Empty ranges
-    print empty_a ⊂ empty_b, empty_a ⊆ empty_b, empty_a ⊃ empty_b, empty_a ⊇ empty_b
-    print empty_a ⊂ single_incl, empty_a ⊆ single_incl, single_incl ⊃ empty_a, single_incl ⊇ empty_a
-    print single_incl ⊂ empty_a, single_incl ⊆ empty_a
+    console.out ⇇ "§ § § §\n"(empty_a ⊂ empty_b, empty_a ⊆ empty_b, empty_a ⊃ empty_b, empty_a ⊇ empty_b)
+    console.out ⇇ "§ § § §\n"(empty_a ⊂ single_incl, empty_a ⊆ single_incl, single_incl ⊃ empty_a, single_incl ⊇ empty_a)
+    console.out ⇇ "§ §\n"(single_incl ⊂ empty_a, single_incl ⊆ empty_a)
 
     # Overlapping non-subset and disjoint ranges
-    print half_open ⊂ overlap, half_open ⊆ overlap, half_open ⊂ disjoint, half_open ⊆ disjoint
+    console.out ⇇ "§ § § §\n"(half_open ⊂ overlap, half_open ⊆ overlap, half_open ⊂ disjoint, half_open ⊆ disjoint)
 
     # Extreme i64 boundaries without overflow
     let int min_i ← -9223372036854775808
@@ -75,13 +77,13 @@ main {
     let range<int> excl_max ← min_i ‥ max_i
     let range<int> incl_max_m1 ← min_i … max_i - 1
     let range<int> full_i ← min_i … max_i
-    print excl_max ⊆ incl_max_m1, excl_max ⊇ incl_max_m1, excl_max ⊂ incl_max_m1
-    print excl_max ⊂ full_i, full_i ⊃ excl_max, min_i ‥ min_i ⊆ max_i ‥ max_i
+    console.out ⇇ "§ § §\n"(excl_max ⊆ incl_max_m1, excl_max ⊇ incl_max_m1, excl_max ⊂ incl_max_m1)
+    console.out ⇇ "§ § §\n"(excl_max ⊂ full_i, full_i ⊃ excl_max, min_i ‥ min_i ⊆ max_i ‥ max_i)
 
     # Precedence and single operand evaluation
-    print 1 ‥ 5 ⊂ 0 ‥ 10 and 0 ‥ 10 ⊇ 1 … 4
-    print trace_range("L", 1, 5) ⊂ trace_range("R", 0, 10)
-    print trace_range("M1", 1, 5).subseteq(trace_range("M2", 1, 5))
+    console.out ⇇ "§\n"(1 ‥ 5 ⊂ 0 ‥ 10 and 0 ‥ 10 ⊇ 1 … 4)
+    console.out ⇇ "§\n"(trace_range("L", 1, 5) ⊂ trace_range("R", 0, 10))
+    console.out ⇇ "§\n"(trace_range("M1", 1, 5).subseteq(trace_range("M2", 1, 5)))
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["apud", "itera", "ex", "matrix", "si"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # apud causal — an index-dependent body over the upper triangle.
 # =============================================================================
@@ -45,7 +47,7 @@ main {
 
     for from m at [r, c] let cell {
         if r ≼ c {
-            print r, c, cell
+            console.out ⇇ "§ § §\n"(r, c, cell)
         }
     }
 }

@@ -11,6 +11,8 @@ related = ["scriptum", "named-holes", "forma"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # scriptum — a repeated hole reads one value, evaluated once
 # =============================================================================
@@ -34,19 +36,19 @@ locale = "en"
 #   One "evaluated" line before each of "x and x", "x or x or x" and "x, y, x".
 
 fn pick() → string {
-    print "evaluated"
+    console.out ⇇ "§\n"("evaluated")
     return "x"
 }
 
 main {
     # Repeated label: one labeled value, read twice.
-    print "§{n} and §{n}"(n: pick())
+    console.out ⇇ "§\n"("§{n} and §{n}"(n: pick()))
 
     # Repeated number: one positional value, read three times.
-    print "§0 or §0 or §0"(pick())
+    console.out ⇇ "§\n"("§0 or §0 or §0"(pick()))
 
     # A second position keeps its own value.
-    print "§{a}, §{b}, §{a}"(a: pick(), b: "y")
+    console.out ⇇ "§\n"("§{a}, §{b}, §{a}"(a: pick(), b: "y"))
 }
 
 +++ text stdout

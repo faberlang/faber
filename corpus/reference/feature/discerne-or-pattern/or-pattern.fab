@@ -11,6 +11,8 @@ related = ["discerne", "casu", "discretio", "ordo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # or-pattern — One case arm can list several alternatives joined by `or`.
 # =============================================================================
@@ -81,12 +83,12 @@ fn g(Color c) → string {
 }
 
 main {
-    print f(variant A)
-    print f(variant B)
-    print f(variant C { n = 3 })
-    print f(variant D)
-    print g(green)
-    print g(blue)
+    console.out ⇇ "§\n"(f(variant A))
+    console.out ⇇ "§\n"(f(variant B))
+    console.out ⇇ "§\n"(f(variant C { n = 3 }))
+    console.out ⇇ "§\n"(f(variant D))
+    console.out ⇇ "§\n"(g(green))
+    console.out ⇇ "§\n"(g(blue))
 }
 
 +++ text stdout

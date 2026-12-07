@@ -11,6 +11,8 @@ related = ["discretio", "genus", "discerne", "finge", "nihil"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # recursive types — a type may refer to itself in its own fields.
 # =============================================================================
@@ -113,15 +115,15 @@ main {
     let Expr tres ← variant Numerus { valor = 3 }
     let Expr productum ← variant Multiplica { sinister = tres, dexter = variant Numerus { valor = 4 } }
     let Expr arbor ← variant Adde { sinister = variant Numerus { valor = 2 }, dexter = productum }
-    print evalua(arbor)
-    print depinge(arbor)
-    print evalua(variant Nega { interior = variant Adde { sinister = tres, dexter = variant Numerus { valor = 6 } } })
+    console.out ⇇ "§\n"(evalua(arbor))
+    console.out ⇇ "§\n"(depinge(arbor))
+    console.out ⇇ "§\n"(evalua(variant Nega { interior = variant Adde { sinister = tres, dexter = variant Numerus { valor = 6 } } }))
     mut Nodus caput ← Nodus { valor = 1, sequens = Nodus { valor = 2, sequens = Nodus { valor = 3, sequens = null } } }
-    print summa(caput)
-    print longitudo(caput)
-    print caput?.sequens?.valor
+    console.out ⇇ "§\n"(summa(caput))
+    console.out ⇇ "§\n"(longitudo(caput))
+    console.out ⇇ "§\n"(caput?.sequens?.valor)
     caput.sequens ← Nodus { valor = 14, sequens = null }
-    print summa(caput)
+    console.out ⇇ "§\n"(summa(caput))
 }
 
 +++ text stdout

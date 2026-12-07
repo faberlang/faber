@@ -11,6 +11,8 @@ related = ["vacua", "lista", "tabula", "copia"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # empty — typed empty collections, plus an empty-named binding
 # =============================================================================
@@ -51,8 +53,8 @@ main {
     let map<string, int> puncta ← { "aelia": 95, "balbus": 87 }
     let list<int> numeri ← [1, 2, 3] ∷ list<int>
     let list<string> claves ← ["primus", "secundus"] ∷ list<string>
-    print map["primus"], res.length(), visi.has(2)
-    print puncta["aelia"], numeri.first(), claves.last()
+    console.out ⇇ "§ § §\n"(map["primus"], res.length(), visi.has(2))
+    console.out ⇇ "§ § §\n"(puncta["aelia"], numeri.first(), claves.last())
 
     # Shadowing pin last so earlier `empty` inits stay the marker.
     mut list<int> empty ← empty

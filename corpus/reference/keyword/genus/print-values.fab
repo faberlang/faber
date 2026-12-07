@@ -11,6 +11,8 @@ related = ["genus", "discretio", "ordo", "lista", "nota"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — Printing composites and scalars
 # =============================================================================
@@ -90,38 +92,38 @@ union Shape {
 
 main {
     let Rec r ← Rec { ok ← true, opt ← 3, c ← 'q', a ← 'abc', u ← 'q', names ← ["a", "b"], price ← 0.1, ratio ← 0.1 }
-    print r
+    console.out ⇇ "§\n"(r)
     let Rec e ← Rec { ok ← false, opt ← null, c ← 'z', a ← 'xyz', u ← 'z', names ← [], price ← 2.0, ratio ← 0.25 }
-    print e
-    print Vacuus {}
+    console.out ⇇ "§\n"(e)
+    console.out ⇇ "§\n"(Vacuus {})
     let Node leaf ← variant Leaf { v ← 1 } ∷ Node
-    print leaf
+    console.out ⇇ "§\n"(leaf)
     let Node end ← variant Finis ∷ Node
-    print end
+    console.out ⇇ "§\n"(end)
     let Signum s ← variant Alpha ∷ Signum
-    print s
+    console.out ⇇ "§\n"(s)
     let Color k ← Color.Red
-    print k
+    console.out ⇇ "§\n"(k)
     let Shape dot ← variant Dot { kind ← 1 } ∷ Shape
-    print dot
+    console.out ⇇ "§\n"(dot)
     let Shape circle ← variant Circle { kind ← 2, r ← 1.5 } ∷ Shape
-    print circle
+    console.out ⇇ "§\n"(circle)
     let list<string> words ← ["a", "b"]
-    print words
+    console.out ⇇ "§\n"(words)
     let list<char> letters ← ['x', 'y']
-    print letters
+    console.out ⇇ "§\n"(letters)
     let list<ascii> marks ← ['q', 'abc']
-    print marks
+    console.out ⇇ "§\n"(marks)
     let list<int> numbers ← [0, 1, 2]
-    print numbers
+    console.out ⇇ "§\n"(numbers)
     let list<bool> flags ← [true, false]
-    print flags
-    print "hello"
-    print 'q'
+    console.out ⇇ "§\n"(flags)
+    console.out ⇇ "§\n"("hello")
+    console.out ⇇ "§\n"('q')
     let ascii one ← 'q'
-    print one
-    print 7
-    print true
+    console.out ⇇ "§\n"(one)
+    console.out ⇇ "§\n"(7)
+    console.out ⇇ "§\n"(true)
 }
 
 +++ text stdout

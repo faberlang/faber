@@ -11,47 +11,49 @@ syntax = "for exclusive <end> with <end> let <i> with <j> { ... }"
 related = ["for", "exclusive", "inclusive", "range"]
 
 +++ faber
+import from "norma:console"
+
 main {
-    print "empty implied with exclusive"
+    console.out ⇇ "§\n"("empty implied with exclusive")
 
     for exclusive 0 with exclusive 0 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "empty implied with inclusive"
+    console.out ⇇ "§\n"("empty implied with inclusive")
 
     for inclusive -1 with inclusive -1 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "empty implied with explicit empty"
+    console.out ⇇ "§\n"("empty implied with explicit empty")
 
     for exclusive -3 with 0 ‥ 0 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "empty implied with inclusive negative"
+    console.out ⇇ "§\n"("empty implied with inclusive negative")
 
     for exclusive 0 with inclusive -1 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "empty later implied"
+    console.out ⇇ "§\n"("empty later implied")
 
     for exclusive 0 with inclusive -1 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "empty third implied"
+    console.out ⇇ "§\n"("empty third implied")
 
     for exclusive 0 with exclusive 0 with exclusive 0 let i with j with k {
-        print i, j, k
+        console.out ⇇ "§ § §\n"(i, j, k)
     }
 
-    print "nonempty aligned still walks"
+    console.out ⇇ "§\n"("nonempty aligned still walks")
 
     for exclusive 2 with inclusive 1 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 }
 

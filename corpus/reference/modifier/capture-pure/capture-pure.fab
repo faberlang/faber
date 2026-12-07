@@ -10,6 +10,8 @@ related = ["captura", "purus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # capture / pure — Capturing and effect-free callable modifiers.
 # =============================================================================
@@ -28,17 +30,17 @@ type QualifiedCallback = (int) capture pure → int
 main {
     let int offset ← 0
     let (int) capture pure → int f ← (int x) capture pure → int ∴ magic(x) + offset
-    print f(5)
-    print apply(f, 10)
-    print apply(magic, 3)
+    console.out ⇇ "§\n"(f(5))
+    console.out ⇇ "§\n"(apply(f, 10))
+    console.out ⇇ "§\n"(apply(magic, 3))
     let QualifiedCallback ∪ none opt ← (int x) capture pure → int ∴ x + 100 + offset
 
-    if opt not is none then print opt(1)
+    if opt not is none then console.out ⇇ "§\n"(opt(1))
 
     let string ∪ (int) capture pure → int mixed ← (int x) capture pure → int ∴ x + 200 + offset
 
-    if mixed is string then print mixed
-    else then print mixed(2)
+    if mixed is string then console.out ⇇ "§\n"(mixed)
+    else then console.out ⇇ "§\n"(mixed(2))
 }
 
 +++ text stdout

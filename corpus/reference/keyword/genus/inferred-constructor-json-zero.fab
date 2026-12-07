@@ -11,6 +11,8 @@ related = ["genus", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — the inferred constructor `_ { … }` for json and the typed zero
 # =============================================================================
@@ -38,17 +40,17 @@ fn blank() → tf32[3] {
 main {
     let json j ← _ { "a": 1 }
     let json same ← { "a": 1 }
-    print j
-    print same
-    print doc()
+    console.out ⇇ "§\n"(j)
+    console.out ⇇ "§\n"(same)
+    console.out ⇇ "§\n"(doc())
     let tensor<f32, [8]> b ← _ {}
-    print b.shape()
-    print b[[3]]
+    console.out ⇇ "§\n"(b.shape())
+    console.out ⇇ "§\n"(b[[3]])
     let tf32[2, 3] g ← _ {}
-    print g.shape()
-    print g[[1, 2]]
-    print cells(_ {})
-    print blank().shape()
+    console.out ⇇ "§\n"(g.shape())
+    console.out ⇇ "§\n"(g[[1, 2]])
+    console.out ⇇ "§\n"(cells(_ {}))
+    console.out ⇇ "§\n"(blank().shape())
 }
 
 +++ text stdout

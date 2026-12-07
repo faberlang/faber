@@ -11,35 +11,37 @@ syntax = "reduce via first exclusive <end> step <step> let <binder> { return <pr
 related = ["reduce", "exclusive", "inclusive"]
 
 +++ faber
+import from "norma:console"
+
 fn empty_bound() → int {
-    print "bound"
+    console.out ⇇ "§\n"("bound")
     return -2
 }
 
 fn stride() → int {
-    print "step"
+    console.out ⇇ "§\n"("step")
     return 2
 }
 
 fn start_bound() → int {
-    print "start"
+    console.out ⇇ "§\n"("start")
     return 5
 }
 
 fn end_bound() → int {
-    print "end"
+    console.out ⇇ "§\n"("end")
     return 0
 }
 
 main {
-    print reduce via first exclusive empty_bound() step stride()
-    print reduce via first inclusive 4 step stride()
-    print reduce via first exclusive empty_bound() step stride() let k { return true }
-    print reduce via first inclusive empty_bound() step stride() let k { return k ≻ 0 }
-    print reduce via first from start_bound() … end_bound() step stride()
-    print reduce via first from 5 … 0 step stride() let k { return true }
-    print reduce via first from 5 … 0 step stride() let k { return k ≺ 4 }
-    print reduce via first from 5 … 0 step stride() let k { return k ≺ 0 }
+    console.out ⇇ "§\n"(reduce via first exclusive empty_bound() step stride())
+    console.out ⇇ "§\n"(reduce via first inclusive 4 step stride())
+    console.out ⇇ "§\n"(reduce via first exclusive empty_bound() step stride() let k { return true })
+    console.out ⇇ "§\n"(reduce via first inclusive empty_bound() step stride() let k { return k ≻ 0 })
+    console.out ⇇ "§\n"(reduce via first from start_bound() … end_bound() step stride())
+    console.out ⇇ "§\n"(reduce via first from 5 … 0 step stride() let k { return true })
+    console.out ⇇ "§\n"(reduce via first from 5 … 0 step stride() let k { return k ≺ 4 })
+    console.out ⇇ "§\n"(reduce via first from 5 … 0 step stride() let k { return k ≺ 0 })
 }
 
 +++ text stdout

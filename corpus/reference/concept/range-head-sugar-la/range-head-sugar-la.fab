@@ -11,144 +11,146 @@ syntax = "itera ante n sit i { … }"
 related = ["itera", "range"]
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit numerus terminus ← 4
 
     itera ante terminus sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera ante terminus sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera usque terminus sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera usque terminus sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     sit numerus terminus_negativus ← -3
-    nota "ante zero"
+    console.out ⇇ "§\n"("ante zero")
 
     itera ante 0 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
-    nota "usque zero"
+    console.out ⇇ "§\n"("usque zero")
 
     itera usque 0 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     sit numerus terminus_nullus ← 0
 
     itera ante terminus_nullus per 2 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera usque terminus_nullus per 2 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     sit numerus zero ← 0
-    nota "dynamic zero"
+    console.out ⇇ "§\n"("dynamic zero")
 
     itera ante zero sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera usque zero sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     varia numerus negativus ← -3
-    nota "dynamic negative"
+    console.out ⇇ "§\n"("dynamic negative")
 
     itera ante negativus sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera usque negativus sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
-    nota "literal negative"
+    console.out ⇇ "§\n"("literal negative")
 
     itera ante terminus_negativus sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera usque terminus_negativus sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera ante -3 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera usque -3 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
-    nota "empty ranges with positive strides"
+    console.out ⇇ "§\n"("empty ranges with positive strides")
 
     itera ante 0 per 2 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera usque 0 per 2 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera ante -3 per 2 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera usque -3 per 2 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera ante terminus per 2 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera usque terminus per 2 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera ante terminus_negativus per 2 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera usque terminus_negativus per 2 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera ante 2, usque 1 sit i, j {
-        nota i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
     itera ante 2 cum usque 1 sit i cum j {
-        nota i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
     itera ante 2, usque terminus_negativus sit i, j {
-        nota i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
     itera ante -3 cum usque -1 sit i cum j {
-        nota i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
     itera ab 0 ‥ -3 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera ab 10 … 0 per 5 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 }
 

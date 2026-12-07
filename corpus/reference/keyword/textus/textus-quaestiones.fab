@@ -11,6 +11,8 @@ related = ["textus", "intrinseca"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # textus — Compiler-owned textus query methodi
 # =============================================================================
@@ -43,7 +45,7 @@ main {
     let bool habetroma ← nuntius.contains("Roma")
     let bool initiumest ← nuntius.starts_with(" Ave")
     let bool finisest ← nuntius.ends_with(" ")
-    print longitudo, habetroma, initiumest, finisest
+    console.out ⇇ "§ § § §\n"(longitudo, habetroma, initiumest, finisest)
 }
 
 +++ text stdout

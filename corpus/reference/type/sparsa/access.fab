@@ -11,6 +11,8 @@ related = ["sparsa", "accipe", "ponde"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sparsa — Sparse tensor accipe/ponde access and zero-removal semantics.
 # =============================================================================
@@ -39,7 +41,7 @@ main {
     let f32 stored ← grid.get([0, 1])
     let f32 absent ← grid.get([1, 2])
     let int count ← grid.count_nonzero()
-    print stored, absent, count
+    console.out ⇇ "§ § §\n"(stored, absent, count)
 }
 
 +++ text stdout

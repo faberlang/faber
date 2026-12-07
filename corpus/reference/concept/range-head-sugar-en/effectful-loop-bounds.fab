@@ -11,99 +11,101 @@ syntax = "for exclusive <end> let <item> { … }"
 related = ["itera", "exclusive", "inclusive"]
 
 +++ faber
+import from "norma:console"
+
 fn low() → int {
-    print "low"
+    console.out ⇇ "§\n"("low")
     return 2
 }
 
 fn high() → int {
-    print "high"
+    console.out ⇇ "§\n"("high")
     return 2
 }
 
 fn zero_bound() → int {
-    print "zero"
+    console.out ⇇ "§\n"("zero")
     return 0
 }
 
 fn below() → int {
-    print "below"
+    console.out ⇇ "§\n"("below")
     return -3
 }
 
 fn stride() → int {
-    print "stride"
+    console.out ⇇ "§\n"("stride")
     return 2
 }
 
 main {
-    print "single"
+    console.out ⇇ "§\n"("single")
 
     for exclusive low() let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
-    print "nested worker"
+    console.out ⇇ "§\n"("nested worker")
 
     for exclusive low() + 0 let i {
-        print i
+        console.out ⇇ "§\n"(i)
         break
     }
 
-    print "product"
+    console.out ⇇ "§\n"("product")
 
     for exclusive low() + 0, inclusive high() + 0 let i, j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "zero walk"
+    console.out ⇇ "§\n"("zero walk")
 
     for exclusive zero_bound() let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     for inclusive zero_bound() let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
-    print "negative walk"
+    console.out ⇇ "§\n"("negative walk")
 
     for exclusive below() let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     for inclusive below() let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
-    print "stepped zero walk"
+    console.out ⇇ "§\n"("stepped zero walk")
 
     for exclusive zero_bound() step stride() let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
-    print "product zero walk"
+    console.out ⇇ "§\n"("product zero walk")
 
     for exclusive zero_bound(), exclusive low() let i, j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "lockstep empty walk"
+    console.out ⇇ "§\n"("lockstep empty walk")
 
     for exclusive below() step stride() with exclusive zero_bound() step stride() let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "lockstep descending"
+    console.out ⇇ "§\n"("lockstep descending")
 
     for inclusive low() with 2 … below() step stride() let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "explicit descending"
+    console.out ⇇ "§\n"("explicit descending")
 
     for range 2 ‥ below() let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 }
 

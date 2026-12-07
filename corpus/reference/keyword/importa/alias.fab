@@ -11,6 +11,8 @@ related = ["importa", "publica", "ut"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — a named import is bound under the importer's alias
 # =============================================================================
@@ -41,7 +43,7 @@ locale = "en"
 import from "./lib" let mylib
 
 main {
-    print mylib.greet("a"), mylib.K
+    console.out ⇇ "§ §\n"(mylib.greet("a"), mylib.K)
 }
 
 +++ text stdout

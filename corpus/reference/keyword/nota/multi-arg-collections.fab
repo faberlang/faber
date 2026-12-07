@@ -11,6 +11,8 @@ related = ["nota", "scribe"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nota — Multi-argument output with inline collection literals.
 # =============================================================================
@@ -26,10 +28,10 @@ locale = "en"
 # =============================================================================
 
 main {
-    print 1, [2]
-    print [1], [2]
-    print 2, [1]
-    print 1, [2], 3.5
+    console.out ⇇ "§ §\n"(1, [2])
+    console.out ⇇ "§ §\n"([1], [2])
+    console.out ⇇ "§ §\n"(2, [1])
+    console.out ⇇ "§ § §\n"(1, [2], 3.5)
 }
 
 +++ text stdout

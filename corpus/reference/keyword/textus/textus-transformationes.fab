@@ -13,6 +13,8 @@ related = ["string", "scriptum", "↦"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # textus — Primitive string/text type
 # =============================================================================
@@ -51,8 +53,8 @@ main {
     let _ rasa ← nuntius.trim()
     let _ partes ← rasa.split(" ")
     let _ mutata ← rasa.replace("Roma", "Munde")
-    print secta, magna, parva
-    print rasa, partes, mutata
+    console.out ⇇ "§ § §\n"(secta, magna, parva)
+    console.out ⇇ "§ § §\n"(rasa, partes, mutata)
 }
 
 +++ text stdout

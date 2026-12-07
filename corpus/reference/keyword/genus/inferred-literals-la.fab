@@ -11,6 +11,8 @@ related = ["genus"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # genus — literals that take the cell's type
 # =============================================================================
@@ -42,22 +44,22 @@ functio summa(Punctum p) → numerus {
 
 incipit {
     sit iuncta<numerus, textus> t ← [1, "a"]
-    nota t[0]
-    nota t[1]
+    console.out ⇇ "§\n"(t[0])
+    console.out ⇇ "§\n"(t[1])
     sit iuncta<numerus, textus> u ← par()
-    nota u[0]
+    console.out ⇇ "§\n"(u[0])
     sit iuncta<numerus, numerus> v ← [5, 6]
-    nota v[1]
+    console.out ⇇ "§\n"(v[1])
     sit Punctum p ← _ { x ← 1, y ← 2 }
-    nota p.x
-    nota p.y
+    console.out ⇇ "§\n"(p.x)
+    console.out ⇇ "§\n"(p.y)
     sit Punctum q ← origo()
-    nota q.y
-    nota summa(_ { x ← 10, y ← 20 })
+    console.out ⇇ "§\n"(q.y)
+    console.out ⇇ "§\n"(summa(_ { x ← 10, y ← 20 }))
     sit lista<numerus> xs ← [1, 2, 3]
-    nota xs.longitudo()
+    console.out ⇇ "§\n"(xs.longitudo())
     sit lista<numerus> ys ← [4, 5]
-    nota ys.longitudo()
+    console.out ⇇ "§\n"(ys.longitudo())
 }
 
 +++ text stdout

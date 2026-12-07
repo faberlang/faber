@@ -11,36 +11,38 @@ syntax = "for exclusive <end> with inclusive <end> let <i> with <j> { ... }"
 related = ["for", "exclusive", "inclusive", "range"]
 
 +++ faber
+import from "norma:console"
+
 fn negative() → int {
-    print "negative"
+    console.out ⇇ "§\n"("negative")
     return -1
 }
 
 fn positive() → int {
-    print "positive"
+    console.out ⇇ "§\n"("positive")
     return 2
 }
 
 fn zero() → int {
-    print "zero"
+    console.out ⇇ "§\n"("zero")
     return 0
 }
 
 main {
     for exclusive negative() with inclusive negative() let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
     for exclusive positive() with exclusive positive() let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
     for exclusive zero() with 2 ‥ 2 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
     for exclusive positive() with inclusive 1 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 }
 

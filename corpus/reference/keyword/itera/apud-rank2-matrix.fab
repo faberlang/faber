@@ -11,6 +11,8 @@ related = ["apud", "itera", "ex", "matrix", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # apud rank-2 — `at [r, c]` walks a matrix row-major with one statement.
 # =============================================================================
@@ -44,7 +46,7 @@ main {
     let matrix<f32, [2, 3]> m ← a ⊗ b
 
     for from m at [r, c] let cell {
-        print r, c, cell
+        console.out ⇇ "§ § §\n"(r, c, cell)
     }
 }
 

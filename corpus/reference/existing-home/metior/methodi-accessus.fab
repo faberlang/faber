@@ -12,6 +12,8 @@ related = ["temporis", "prima", "ultima"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # metior — Marks a test for metered or measured execution.
 # =============================================================================
@@ -49,8 +51,8 @@ main {
     let int longitudo ← res.length()
     let bool vacuaest ← res.is_empty()
     let bool habettres ← res.contains(3)
-    print primus, ultimus, tertius
-    print longitudo, vacuaest, habettres
+    console.out ⇇ "§ § §\n"(primus, ultimus, tertius)
+    console.out ⇇ "§ § §\n"(longitudo, vacuaest, habettres)
 }
 
 +++ text stdout

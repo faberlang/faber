@@ -7,11 +7,13 @@ locale = "en"
 grammar = ["fab_file"]
 
 +++ faber
+import from "norma:console"
+
 main {
     mut int count ← 0
 
     for ∞ {
-        let string ∪ none next ← line
+        let string ∪ none next ← console.read_line()
 
         if next ≡ null {
             break
@@ -20,7 +22,7 @@ main {
         count ← count + 1
     }
 
-    print "lines §"(count)
+    console.out ⇇ "§\n"("lines §"(count))
 }
 
 +++ text stdin

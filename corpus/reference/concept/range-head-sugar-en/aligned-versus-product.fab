@@ -11,17 +11,19 @@ syntax = "for exclusive <end> with <range> let <i> with <j> { ... }"
 related = ["for", "exclusive", "inclusive"]
 
 +++ faber
+import from "norma:console"
+
 main {
-    print "aligned"
+    console.out ⇇ "§\n"("aligned")
 
     for exclusive 3 with 3 ‥ 0 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "product"
+    console.out ⇇ "§\n"("product")
 
     for exclusive 3, range 3 ‥ 0 let i, j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 }
 

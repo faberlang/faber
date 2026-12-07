@@ -11,16 +11,18 @@ syntax = "reducta via prima ante <finis> sit <elementum> { redde <praedicatum> }
 related = ["reducta", "prima", "ante", "usque"]
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit numerus negativus ← -2
     sit numerus zero ← 0
-    nota reducta via prima ante negativus sit k { redde verum }
-    nota reducta via prima usque negativus sit k { redde verum }
-    nota reducta via prima ante zero sit k { redde verum }
-    nota reducta via prima usque zero sit k { redde verum }
-    nota reducta via prima usque zero sit k { redde falsum }
-    nota reducta via prima ante 5 per 2 sit k { redde k ≻ 0 }
-    nota reducta via prima ex 3 … 0 sit k { redde k ≺ 3 }
+    console.out ⇇ "§\n"(reducta via prima ante negativus sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via prima usque negativus sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via prima ante zero sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via prima usque zero sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via prima usque zero sit k { redde falsum })
+    console.out ⇇ "§\n"(reducta via prima ante 5 per 2 sit k { redde k ≻ 0 })
+    console.out ⇇ "§\n"(reducta via prima ex 3 … 0 sit k { redde k ≺ 3 })
 }
 
 +++ text stdout

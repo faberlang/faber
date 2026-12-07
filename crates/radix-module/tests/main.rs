@@ -39,6 +39,7 @@ mod channel_half_stream_test;
 #[cfg(feature = "hir-ts")]
 mod channel_integer_test;
 mod console_additional_migration_test;
+mod console_grouped_migration_test;
 mod console_migration_test;
 mod conversio_assign_backend_test;
 mod convert_test;
@@ -60,6 +61,7 @@ mod hir_trivia;
 #[cfg(feature = "mir-wasm")]
 mod inf_conversion_trap_test;
 mod k8_filum_cross_row_test;
+mod legacy_output_input_test;
 mod locale002_explicit_pack;
 mod math_word_locale002;
 mod matrix_tensor_trap_test;

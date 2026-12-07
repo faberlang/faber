@@ -11,6 +11,8 @@ related = ["⊥", "⇥", "iace", "capta", "mori"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # defectus — Supplies a default value when a failable call fails: f(x) ⊥ v.
 # =============================================================================
@@ -53,7 +55,7 @@ fn half(int n) → int ⇥ string {
 }
 
 fn fallback() → int {
-    print "fallback"
+    console.out ⇇ "§\n"("fallback")
     return -1
 }
 
@@ -80,17 +82,17 @@ main {
     # The call's value on success, the default on failure.
     let int a ← half(8) ⊥ 0
     let int b ← half(7) ⊥ (-1)
-    print a, b
+    console.out ⇇ "§ §\n"(a, b)
 
     # The default runs only when the call fails: `fallback` prints once.
     let int c ← half(4) ⊥ fallback()
     let int d ← half(5) ⊥ fallback()
-    print c, d
-    print safeQuarter(8), safeQuarter(6)
+    console.out ⇇ "§ §\n"(c, d)
+    console.out ⇇ "§ §\n"(safeQuarter(8), safeQuarter(6))
 
     # `⊥` never catches `panic`; this would still abort:
     # let int e ← fatal(0) ⊥ 1
-    print fatal(2) ⊥ 0, half(1) ⊥ (-1)
+    console.out ⇇ "§ §\n"(fatal(2) ⊥ 0, half(1) ⊥ (-1))
 }
 
 +++ text stdout

@@ -11,9 +11,11 @@ syntax = "itera ante <finis> per <gradus> cum <initium> … <finis> per <gradus>
 related = ["itera", "ante", "usque"]
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     itera ante 5 per 2 cum 9 … 3 per 3 sit i cum j {
-        nota i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 }
 

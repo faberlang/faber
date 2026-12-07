@@ -11,6 +11,8 @@ related = ["apud", "itera", "ex", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # apud rank-3 — `at [i, j, k]` walks a cube with three nested coordinates.
 # =============================================================================
@@ -42,7 +44,7 @@ main {
     mut tf32[2, 2, 2] cube ← flat ↦ tensor<f32, [2, 2, 2]>
 
     for from cube at [i, j, k] let cell {
-        print i, j, k, cell
+        console.out ⇇ "§ § § §\n"(i, j, k, cell)
     }
 }
 

@@ -10,6 +10,8 @@ related = ["ascii", "ascii-methods", "textus", "littera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ascii — full text method surface on bare `ascii`
 # =============================================================================
@@ -48,23 +50,23 @@ main {
     let char c2 ← a.at(1) ⊥ '?'
     let char c3 ← a.at(99) ⊥ '?'
 
-    print a.length(), a.is_empty()
-    print c0
-    print c1
-    print c2
-    print c3
-    print proven_char(a, 1)
-    print proven_char(a, 99)
-    print a[1 ‥ 4]
-    print a.slice(1, 4) ⊥ ""
-    print a.slice(1, 99) ⊥ "oor"
-    print proven_ops(a, 1, 4)
-    print a.trim()
-    print a.uppercase()
-    print a.lowercase()
-    print a.starts_with(' H'), a.ends_with('o '), a.contains('ell')
-    print a.replace('l', 'L')
-    print a.split('l')
+    console.out ⇇ "§ §\n"(a.length(), a.is_empty())
+    console.out ⇇ "§\n"(c0)
+    console.out ⇇ "§\n"(c1)
+    console.out ⇇ "§\n"(c2)
+    console.out ⇇ "§\n"(c3)
+    console.out ⇇ "§\n"(proven_char(a, 1))
+    console.out ⇇ "§\n"(proven_char(a, 99))
+    console.out ⇇ "§\n"(a[1 ‥ 4])
+    console.out ⇇ "§\n"(a.slice(1, 4) ⊥ "")
+    console.out ⇇ "§\n"(a.slice(1, 99) ⊥ "oor")
+    console.out ⇇ "§\n"(proven_ops(a, 1, 4))
+    console.out ⇇ "§\n"(a.trim())
+    console.out ⇇ "§\n"(a.uppercase())
+    console.out ⇇ "§\n"(a.lowercase())
+    console.out ⇇ "§ § §\n"(a.starts_with(' H'), a.ends_with('o '), a.contains('ell'))
+    console.out ⇇ "§\n"(a.replace('l', 'L'))
+    console.out ⇇ "§\n"(a.split('l'))
 }
 
 +++ text stdout

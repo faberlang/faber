@@ -11,6 +11,8 @@ related = ["tensor", "÷", "f32", "f64"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Widen individual reads to f64 to expose excess precision hidden by f32 display.
 # F32 quotients must already be rounded; F64 quotients keep binary64 precision.
 main {
@@ -18,19 +20,19 @@ main {
     let tf32[2] scalar ← numerator / 3.0
     let tf32[2] true_scalar ← numerator ÷ 3.0
     let tf32[2] reciprocal ← 1.0 ÷ numerator
-    print scalar[0] ↦ f64, scalar[1] ↦ f64
-    print true_scalar[0] ↦ f64, true_scalar[1] ↦ f64
-    print reciprocal[0] ↦ f64, reciprocal[1] ↦ f64
+    console.out ⇇ "§ §\n"(scalar[0] ↦ f64, scalar[1] ↦ f64)
+    console.out ⇇ "§ §\n"(true_scalar[0] ↦ f64, true_scalar[1] ↦ f64)
+    console.out ⇇ "§ §\n"(reciprocal[0] ↦ f64, reciprocal[1] ↦ f64)
     # Tensor/tensor true division takes the same result-width path as broadcasts.
     let tf32[2] divisors ← [3.0, 2.0] ↦ tensor<f32, [2]>
     let tf32[2] pair ← numerator ÷ divisors
-    print pair[0] ↦ f64, pair[1] ↦ f64
+    console.out ⇇ "§ §\n"(pair[0] ↦ f64, pair[1] ↦ f64)
     let ti16[2] integers ← [1, 3] ↦ tensor<i16, [2]>
     let tf32[2] integer_quotient ← integers ÷ 3
-    print integer_quotient[0] ↦ f64, integer_quotient[1] ↦ f64
+    console.out ⇇ "§ §\n"(integer_quotient[0] ↦ f64, integer_quotient[1] ↦ f64)
     let tf64[2] full ← [1.0, 3.0] ↦ tensor<f64, [2]>
     let tf64[2] full_quotient ← full / 3.0
-    print full_quotient[0], full_quotient[1]
+    console.out ⇇ "§ §\n"(full_quotient[0], full_quotient[1])
 }
 
 +++ text stdout

@@ -13,6 +13,8 @@ related = ["lista", "tabula", "∈"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # copia — Generic set collection type
 # =============================================================================
@@ -63,7 +65,7 @@ main {
     let bool remotus ← numeri.delete(3)
     let int longitudo ← numeri.length()
     let bool vacuaest ← numeri.is_empty()
-    print habetduo, remotus, longitudo, vacuaest
+    console.out ⇇ "§ § § §\n"(habetduo, remotus, longitudo, vacuaest)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — literals that take the cell's type
 # =============================================================================
@@ -42,22 +44,22 @@ fn summa(Punctum p) → int {
 
 main {
     let tuple<int, string> t ← [1, "a"]
-    print t[0]
-    print t[1]
+    console.out ⇇ "§\n"(t[0])
+    console.out ⇇ "§\n"(t[1])
     let tuple<int, string> u ← par()
-    print u[0]
+    console.out ⇇ "§\n"(u[0])
     let tuple<int, int> v ← [5, 6]
-    print v[1]
+    console.out ⇇ "§\n"(v[1])
     let Punctum p ← _ { x ← 1, y ← 2 }
-    print p.x
-    print p.y
+    console.out ⇇ "§\n"(p.x)
+    console.out ⇇ "§\n"(p.y)
     let Punctum q ← origo()
-    print q.y
-    print summa(_ { x ← 10, y ← 20 })
+    console.out ⇇ "§\n"(q.y)
+    console.out ⇇ "§\n"(summa(_ { x ← 10, y ← 20 }))
     let list<int> xs ← [1, 2, 3]
-    print xs.length()
+    console.out ⇇ "§\n"(xs.length())
     let list<int> ys ← [4, 5]
-    print ys.length()
+    console.out ⇇ "§\n"(ys.length())
 }
 
 +++ text stdout

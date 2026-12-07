@@ -11,6 +11,8 @@ related = ["ascii", "textus", "longitudo", "sectio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ascii[N] — text methods on a bounded receiver
 # =============================================================================
@@ -42,18 +44,18 @@ main {
     let ascii prefix ← ' H'
     let ascii[1] from ← 'l'
     let ascii[1] into ← 'L'
-    print a.length(), a.is_empty()
-    print a.slice(1, 4)
-    print a.uppercase()
-    print a.lowercase()
-    print a.trim()
-    print a.contains('ell'), a.contains(from)
-    print a.starts_with(' H'), a.starts_with(prefix)
-    print a.ends_with('o '), a.ends_with(prefix)
-    print a.replace('l', 'L')
-    print a.replace(from, into)
-    print a.split('l')
-    print a.split(from)
+    console.out ⇇ "§ §\n"(a.length(), a.is_empty())
+    console.out ⇇ "§\n"(a.slice(1, 4))
+    console.out ⇇ "§\n"(a.uppercase())
+    console.out ⇇ "§\n"(a.lowercase())
+    console.out ⇇ "§\n"(a.trim())
+    console.out ⇇ "§ §\n"(a.contains('ell'), a.contains(from))
+    console.out ⇇ "§ §\n"(a.starts_with(' H'), a.starts_with(prefix))
+    console.out ⇇ "§ §\n"(a.ends_with('o '), a.ends_with(prefix))
+    console.out ⇇ "§\n"(a.replace('l', 'L'))
+    console.out ⇇ "§\n"(a.replace(from, into))
+    console.out ⇇ "§\n"(a.split('l'))
+    console.out ⇇ "§\n"(a.split(from))
 }
 
 +++ text stdout

@@ -10,6 +10,8 @@ summary = "Compact valued return bodies preserve values and bindings."
 syntax = "if condition ∴ value"
 
 +++ faber
+import from "norma:console"
+
 fn choose(bool return, bool x) → bool {
     if x ∴ return else ∴ false
 }
@@ -23,17 +25,17 @@ kernel prefix_block(tf32[4] xs) → tf32[4] {
     return scan via sum from xs at [i] order asc thread lane let v { return v * 2.0 }
 }
 main {
-    print choose(true, true)
-    print choose(true, false)
-    print double(3)
-    print ∑ exclusive 3 let n ∴ n + 1
+    console.out ⇇ "§\n"(choose(true, true))
+    console.out ⇇ "§\n"(choose(true, false))
+    console.out ⇇ "§\n"(double(3))
+    console.out ⇇ "§\n"(∑ exclusive 3 let n ∴ n + 1)
     let list<int> xs ← [3, 1, 2]
-    print reduce from xs carry reduce via sum from 0 ‥ 3 let v ∴ v + 1 as acc let x ∴ acc + x
-    print sort via asc from xs let x ∴ -x
-    print sort via asc from xs let x { return -x }
+    console.out ⇇ "§\n"(reduce from xs carry reduce via sum from 0 ‥ 3 let v ∴ v + 1 as acc let x ∴ acc + x)
+    console.out ⇇ "§\n"(sort via asc from xs let x ∴ -x)
+    console.out ⇇ "§\n"(sort via asc from xs let x { return -x })
     let tf32[4] values ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
-    print prefix(values)
-    print prefix_block(values)
+    console.out ⇇ "§\n"(prefix(values))
+    console.out ⇇ "§\n"(prefix_block(values))
 }
 
 +++ text stdout

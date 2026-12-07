@@ -11,6 +11,8 @@ related = ["est", "discretio", "discerne"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # est — `is` against a union variant name tests which variant the value is.
 # =============================================================================
@@ -44,8 +46,8 @@ fn est_numerum(Forma f) → bool {
 }
 
 main {
-    print est_numerum(variant Numerus { v = 7 } ∷ Forma)
-    print est_numerum(variant Textus { v = "faber" } ∷ Forma)
+    console.out ⇇ "§\n"(est_numerum(variant Numerus { v = 7 } ∷ Forma))
+    console.out ⇇ "§\n"(est_numerum(variant Textus { v = "faber" } ∷ Forma))
 }
 
 +++ text stdout

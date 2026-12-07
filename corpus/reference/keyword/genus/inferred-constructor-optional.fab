@@ -11,6 +11,8 @@ related = ["genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — the inferred constructor against an optional slot
 # =============================================================================
@@ -43,15 +45,15 @@ fn pondus(map<string, int> ∪ none m) → int {
 
 main {
     let Punctum ∪ none a ← _ { x ← 1, y ← 2 }
-    print a?.x coalesce (-1)
-    print a?.y coalesce (-1)
+    console.out ⇇ "§\n"(a?.x coalesce (-1))
+    console.out ⇇ "§\n"(a?.y coalesce (-1))
     let Punctum ∪ none b ← origo()
-    print b?.x coalesce (-1)
-    print b?.y coalesce (-1)
-    print abscissa(_ { x ← 5 })
+    console.out ⇇ "§\n"(b?.x coalesce (-1))
+    console.out ⇇ "§\n"(b?.y coalesce (-1))
+    console.out ⇇ "§\n"(abscissa(_ { x ← 5 }))
     let map<string, int> ∪ none m ← _ { "a": 3 }
-    print m?["a"] coalesce (-1)
-    print pondus(_ { "a": 4 })
+    console.out ⇇ "§\n"(m?["a"] coalesce (-1))
+    console.out ⇇ "§\n"(pondus(_ { "a": 4 }))
 }
 
 +++ text stdout

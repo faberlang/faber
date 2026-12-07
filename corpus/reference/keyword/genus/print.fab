@@ -11,6 +11,8 @@ related = ["genus", "discretio", "nota"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — Printing shows the construction literal
 # =============================================================================
@@ -63,15 +65,15 @@ union Nuntius {
 
 main {
     let Punctum p ← Punctum { x ← 1, nomen ← "hello" }
-    print p
-    print Vacuus {}
+    console.out ⇇ "§\n"(p)
+    console.out ⇇ "§\n"(Vacuus {})
     let Involucrum i ← Involucrum { p ← p, gradus ← [0, 1, 2], titulus ← "t" }
-    print i
+    console.out ⇇ "§\n"(i)
     let Nuntius n ← variant Pulsus { x ← 1, y ← "hello" } ∷ Nuntius
-    print n
+    console.out ⇇ "§\n"(n)
     let Nuntius f ← variant Finis ∷ Nuntius
-    print f
-    print "hello"
+    console.out ⇇ "§\n"(f)
+    console.out ⇇ "§\n"("hello")
 }
 
 +++ text stdout

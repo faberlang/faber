@@ -12,6 +12,8 @@ related = ["lista", "copia", "∷", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tabula — Generic key/value map type.
 # =============================================================================
@@ -52,7 +54,7 @@ main {
     let bool remotus ← puncta.delete("balbus")
     let int longitudo ← puncta.length()
     let bool vacuaest ← puncta.is_empty()
-    print aelia, absens, carus, habetbalbum, remotus, longitudo, vacuaest
+    console.out ⇇ "§ § § § § § §\n"(aelia, absens, carus, habetbalbum, remotus, longitudo, vacuaest)
 }
 
 +++ text stdout

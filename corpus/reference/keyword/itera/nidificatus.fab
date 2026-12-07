@@ -12,6 +12,8 @@ related = ["ex", "de", "ab"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # itera — Starts a for-each iteration statement.
 # =============================================================================
@@ -48,21 +50,21 @@ main {
 
     for from rows let row {
         for from cols let col {
-            print row, col
+            console.out ⇇ "§ §\n"(row, col)
         }
     }
 
     # Multiplication table over exclusive ranges 1‥4 (i, j ∈ {1,2,3})
     for range 1 ‥ 4 let i {
         for range 1 ‥ 4 let j {
-            print i, "*", j, "←", i * j
+            console.out ⇇ "§ § § § §\n"(i, "*", j, "←", i * j)
         }
     }
 
     # Nested ranges: 4 × 4 grid of (x, y) with x, y ∈ {0,1,2,3}
     for exclusive 3 let x {
         for exclusive 3 let y {
-            print x, y
+            console.out ⇇ "§ §\n"(x, y)
         }
     }
 }

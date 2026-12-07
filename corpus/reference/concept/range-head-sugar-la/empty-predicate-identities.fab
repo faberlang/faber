@@ -11,22 +11,24 @@ syntax = "reducta via omnia ante <finis> sit <elementum> { redde <praedicatum> }
 related = ["reducta", "omnia", "quilibet", "prima"]
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit numerus negativus ← -2
     sit numerus zero ← 0
-    nota reducta via omnia ante negativus sit k { redde falsum }
-    nota reducta via omnia usque negativus per 2 sit k { redde falsum }
-    nota reducta via quilibet ante negativus sit k { redde verum }
-    nota reducta via quilibet usque negativus per 2 sit k { redde verum }
-    nota reducta via prima ante negativus sit k { redde verum }
-    nota reducta via prima usque negativus per 2 sit k { redde verum }
-    nota reducta via omnia ante zero sit k { redde falsum }
-    nota reducta via quilibet ante zero sit k { redde verum }
-    nota reducta via prima ante zero sit k { redde verum }
-    nota reducta via omnia usque zero sit k { redde falsum }
-    nota reducta via quilibet usque zero sit k { redde verum }
-    nota reducta via prima usque zero sit k { redde verum }
-    nota reducta via prima ex 3 … 0 sit k { redde k ≺ 3 }
+    console.out ⇇ "§\n"(reducta via omnia ante negativus sit k { redde falsum })
+    console.out ⇇ "§\n"(reducta via omnia usque negativus per 2 sit k { redde falsum })
+    console.out ⇇ "§\n"(reducta via quilibet ante negativus sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via quilibet usque negativus per 2 sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via prima ante negativus sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via prima usque negativus per 2 sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via omnia ante zero sit k { redde falsum })
+    console.out ⇇ "§\n"(reducta via quilibet ante zero sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via prima ante zero sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via omnia usque zero sit k { redde falsum })
+    console.out ⇇ "§\n"(reducta via quilibet usque zero sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via prima usque zero sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via prima ex 3 … 0 sit k { redde k ≺ 3 })
 }
 
 +++ text stdout

@@ -11,15 +11,17 @@ related = ["tabula", "generic", "IntegerMap"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn lookup<K, V>(map<K, V> values, K key) → V ∪ none {
     return values.get(key)
 }
 
 main {
     let map<int, int> values ← empty
-    print lookup<int, int>(values, 7)
+    console.out ⇇ "§\n"(lookup<int, int>(values, 7))
     let map<string, int> words ← empty
-    print lookup<string, int>(words, "key")
+    console.out ⇇ "§\n"(lookup<string, int>(words, "key"))
 }
 
 +++ text stdout

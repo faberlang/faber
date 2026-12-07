@@ -11,13 +11,15 @@ syntax = "for exclusive <end> step <step> with <range> let <i> with <j> { … }"
 related = ["for", "exclusive", "inclusive"]
 
 +++ faber
+import from "norma:console"
+
 fn bound(int n) → int {
-    print "bound", n
+    console.out ⇇ "§ §\n"("bound", n)
     return n
 }
 
 fn stride(int n) → int {
-    print "step", n
+    console.out ⇇ "§ §\n"("step", n)
     return n
 }
 
@@ -26,17 +28,17 @@ main {
     let int j ← 2
 
     for exclusive bound(i) step stride(j) with 3 … bound(2) step stride(1) let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "outer", i, j
+    console.out ⇇ "§ § §\n"("outer", i, j)
 
     for exclusive 3, inclusive bound(k - 1) step stride(2) let k, m {
-        print "nested", k, m
+        console.out ⇇ "§ § §\n"("nested", k, m)
     }
 
     for exclusive bound(-1) step stride(2) with inclusive bound(-1) step stride(1) let a with b {
-        print a, b
+        console.out ⇇ "§ §\n"(a, b)
     }
 }
 

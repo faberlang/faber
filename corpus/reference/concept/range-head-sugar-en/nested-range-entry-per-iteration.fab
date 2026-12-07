@@ -11,19 +11,21 @@ syntax = "for exclusive <end>, inclusive <end> step <step> let <i>, <j> { ... }"
 related = ["for", "exclusive", "inclusive"]
 
 +++ faber
+import from "norma:console"
+
 fn bound() → int {
-    print "bound"
+    console.out ⇇ "§\n"("bound")
     return 0
 }
 
 fn stride() → int {
-    print "step"
+    console.out ⇇ "§\n"("step")
     return 1
 }
 
 main {
     for exclusive 2, inclusive bound() step stride() let i, j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 }
 

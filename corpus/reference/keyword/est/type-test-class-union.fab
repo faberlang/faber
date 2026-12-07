@@ -11,6 +11,8 @@ related = ["discerne", "∪"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # est — Type tests over class unions, inline unions, generics, and loops.
 # =============================================================================
@@ -73,13 +75,13 @@ fn tot(list<string ∪ int> xs) → int {
 }
 
 main {
-    print f(A { x = 1 })
-    print f(B { s = "q" })
-    print g(1)
-    print g("a")
-    print h(1)
-    print h("a")
-    print tot([1, "a", 2])
+    console.out ⇇ "§\n"(f(A { x = 1 }))
+    console.out ⇇ "§\n"(f(B { s = "q" }))
+    console.out ⇇ "§\n"(g(1))
+    console.out ⇇ "§\n"(g("a"))
+    console.out ⇇ "§\n"(h(1))
+    console.out ⇇ "§\n"(h("a"))
+    console.out ⇇ "§\n"(tot([1, "a", 2]))
 }
 
 +++ text stdout

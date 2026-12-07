@@ -14,34 +14,36 @@ related = ["for", "exclusive", "inclusive"]
 target = "clif"
 
 +++ faber
+import from "norma:console"
+
 fn bound(int n) → int { return n }
 
 main {
     for exclusive bound(-1) with inclusive bound(-1) let i with j {
-        print "unreachable", i, j
+        console.out ⇇ "§ § §\n"("unreachable", i, j)
     }
 
     for inclusive bound(0) with 9 … bound(9) let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
     for inclusive bound(4) step bound(2) with 9 … bound(7) let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
     for exclusive bound(5) step bound(2) with bound(8) ‥ bound(2) step bound(2) let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
     for range bound(-5) … bound(5) step bound(2) with inclusive bound(10) step bound(2) let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
     let int low ← -9223372036854775807 - 1
     let int high ← 9223372036854775807
 
     for range bound(-1) … bound(low) with inclusive bound(high) let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
 
         if i ≡ -1 {
             break

@@ -11,6 +11,8 @@ related = ["apud", "itera", "ex", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # apud lista — `at [i]` enumerates a list: position and element together.
 # =============================================================================
@@ -38,7 +40,7 @@ main {
     let list<string> days ← ["mon", "tue", "wed"]
 
     for from days at [i] let day {
-        print i, day
+        console.out ⇇ "§ §\n"(i, day)
     }
 }
 

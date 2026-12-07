@@ -11,15 +11,17 @@ syntax = "reduce via sum exclusive <end>"
 related = ["reduce", "exclusive"]
 
 +++ faber
+import from "norma:console"
+
 fn bound() → int {
-    print "bound"
+    console.out ⇇ "§\n"("bound")
     return 3
 }
 
 main {
     let int n ← 3
-    print "value §"(n), reduce via sum exclusive n
-    print 5, reduce via sum exclusive bound()
+    console.out ⇇ "§ §\n"("value §"(n), reduce via sum exclusive n)
+    console.out ⇇ "§ §\n"(5, reduce via sum exclusive bound())
 }
 
 +++ text stdout

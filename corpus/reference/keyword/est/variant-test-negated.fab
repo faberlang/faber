@@ -11,6 +11,8 @@ related = ["est", "discretio", "discerne"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # est — Negated enum-variant tests use `not is` and invert the matching result.
 # =============================================================================
@@ -39,8 +41,8 @@ fn non_numerum(Forma f) → bool {
 }
 
 main {
-    print non_numerum(variant Numerus { v = 7 })
-    print non_numerum(variant Textus { v = "faber" })
+    console.out ⇇ "§\n"(non_numerum(variant Numerus { v = 7 }))
+    console.out ⇇ "§\n"(non_numerum(variant Textus { v = "faber" }))
 }
 
 +++ text stdout

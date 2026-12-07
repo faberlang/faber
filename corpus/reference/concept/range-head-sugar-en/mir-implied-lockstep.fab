@@ -11,70 +11,72 @@ syntax = "for exclusive <end> with inclusive <end> let <left> with <right> { ...
 related = ["for", "exclusive", "inclusive"]
 
 +++ faber
+import from "norma:console"
+
 fn bound(int n) → int { return n }
 
 main {
-    print "empty"
+    console.out ⇇ "§\n"("empty")
 
     for exclusive -3 with inclusive -1 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "exclusive"
+    console.out ⇇ "§\n"("exclusive")
 
     for exclusive 3 with exclusive 3 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "inclusive"
+    console.out ⇇ "§\n"("inclusive")
 
     for inclusive 2 with inclusive 2 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "stepped"
+    console.out ⇇ "§\n"("stepped")
 
     for exclusive 6 step 2 with exclusive 6 step 2 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "opposite directions"
+    console.out ⇇ "§\n"("opposite directions")
 
     for range 3 ‥ 0 with exclusive 3 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "different strides"
+    console.out ⇇ "§\n"("different strides")
 
     for inclusive 4 step 2 with 9 … 7 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "one inclusive zero"
+    console.out ⇇ "§\n"("one inclusive zero")
 
     for inclusive 0 with 7 … 7 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "empty stepped"
+    console.out ⇇ "§\n"("empty stepped")
 
     for inclusive -1 step 2 with exclusive 0 step 3 let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "dynamic empty"
+    console.out ⇇ "§\n"("dynamic empty")
 
     for exclusive bound(-3) with inclusive bound(-1) let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "dynamic inclusive zero"
+    console.out ⇇ "§\n"("dynamic inclusive zero")
 
     for inclusive bound(0) with 7 … bound(7) let i with j {
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 
-    print "continue and break"
+    console.out ⇇ "§\n"("continue and break")
 
     for exclusive 5 with 5 ‥ 0 let i with j {
         if i ≡ 1 {
@@ -85,7 +87,7 @@ main {
             break
         }
 
-        print i, j
+        console.out ⇇ "§ §\n"(i, j)
     }
 }
 

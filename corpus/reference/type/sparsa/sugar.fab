@@ -11,6 +11,8 @@ related = ["tensor", "numeric type sugar"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sparsa — Sparse tensor width sugar mirrors dense tensor sugar with an s prefix.
 # =============================================================================
@@ -34,7 +36,7 @@ main {
     let _ absent ← grid.get([1, 2])
     let _ count ← grid.count_nonzero()
     let tf32[2, 3] dense ← grid.densify()
-    print value, absent, count, dense.length()
+    console.out ⇇ "§ § § §\n"(value, absent, count, dense.length())
 }
 
 +++ text stdout

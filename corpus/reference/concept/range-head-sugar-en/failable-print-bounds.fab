@@ -11,8 +11,10 @@ syntax = "print <value>, reduce via sum exclusive <end>"
 related = ["reduce", "exclusive"]
 
 +++ faber
+import from "norma:console"
+
 fn bound(int value) → int ⇥ string {
-    print "bound §"(value)
+    console.out ⇇ "§\n"("bound §"(value))
 
     if value ≺ 0 {
         throw "stop"
@@ -23,34 +25,34 @@ fn bound(int value) → int ⇥ string {
 
 main {
     do {
-        print 42, reduce via sum exclusive bound(3), reduce via sum exclusive bound(2)
+        console.out ⇇ "§ § §\n"(42, reduce via sum exclusive bound(3), reduce via sum exclusive bound(2))
     }
     catch e {
-        print "unexpected"
+        console.out ⇇ "§\n"("unexpected")
     }
 
     do {
-        print 7, reduce via sum exclusive bound(0), reduce via sum from bound(3) … bound(1)
-        print "continued"
+        console.out ⇇ "§ § §\n"(7, reduce via sum exclusive bound(0), reduce via sum from bound(3) … bound(1))
+        console.out ⇇ "§\n"("continued")
     }
     catch e {
-        print "unexpected"
+        console.out ⇇ "§\n"("unexpected")
     }
 
     do {
-        print 99, reduce via sum exclusive bound(-1), reduce via sum exclusive bound(4)
-        print "unreached"
+        console.out ⇇ "§ § §\n"(99, reduce via sum exclusive bound(-1), reduce via sum exclusive bound(4))
+        console.out ⇇ "§\n"("unreached")
     }
     catch e {
-        print "caught first"
+        console.out ⇇ "§\n"("caught first")
     }
 
     do {
-        print 99, reduce via sum exclusive bound(2), reduce via sum exclusive bound(-1), reduce via sum exclusive bound(4)
-        print "unreached"
+        console.out ⇇ "§ § § §\n"(99, reduce via sum exclusive bound(2), reduce via sum exclusive bound(-1), reduce via sum exclusive bound(4))
+        console.out ⇇ "§\n"("unreached")
     }
     catch e {
-        print "caught"
+        console.out ⇇ "§\n"("caught")
     }
 }
 

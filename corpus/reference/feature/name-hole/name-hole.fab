@@ -11,6 +11,8 @@ related = ["let", "for", "ex"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Name holes in positional binding slots
 
 fn ignored(float ?) → float {
@@ -36,7 +38,7 @@ main {
         count ← count + 1
     }
 
-    print ignored(9.0), closure(1.0), middle, count, evaluations
+    console.out ⇇ "§ § § § §\n"(ignored(9.0), closure(1.0), middle, count, evaluations)
 }
 
 +++ text stdout

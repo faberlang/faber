@@ -11,6 +11,8 @@ related = ["typus", "discerne", "discretio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ∪ — Inline value unions and discerne on discretio variants.
 # =============================================================================
@@ -66,13 +68,13 @@ main {
 
     let Valor a ← 42
     let Valor b ← "salve"
-    print a
-    print b
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
 
     # --- Tagged discretio variants via finge ---
 
-    print describe(variant Numerus { v ← 7 } ∷ Forma)
-    print describe(variant Textus { v = "faber" } ∷ Forma)
+    console.out ⇇ "§\n"(describe(variant Numerus { v ← 7 } ∷ Forma))
+    console.out ⇇ "§\n"(describe(variant Textus { v = "faber" } ∷ Forma))
 }
 
 +++ text stdout

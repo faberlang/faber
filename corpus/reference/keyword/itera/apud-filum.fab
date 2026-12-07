@@ -11,6 +11,8 @@ related = ["apud", "itera", "ex", "filum", "thread"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # apud filum — the `thread lane` lane-binder clause after the coordinate clause.
 # =============================================================================
@@ -55,7 +57,7 @@ main {
     }
 
     for from output at [i] let v {
-        print i, v
+        console.out ⇇ "§ §\n"(i, v)
     }
 }
 
