@@ -1570,3 +1570,61 @@ fn sermo_generator_terminal_error_is_reported_by_close() {
         "generator failed"
     );
 }
+
+#[test]
+fn matrix_boxed_as_open_data_crosses_channel_as_flat_arguments() {
+    let arena = crate::test_arena_ptr();
+    let matrix = crate::values::__faber_clif_v1_matrix_new(arena, 2, 2, crate::TAG_INT);
+    unsafe {
+        (*matrix)
+            .cells
+            .as_mut_slice()
+            .copy_from_slice(&[1, 2, 3, 4])
+    };
+    let boxed =
+        unsafe { crate::__faber_clif_v1_dyn_box(arena, crate::values::TAG_MATRIX, matrix as i64) };
+    let handle = open("solum:iunge");
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, handle, boxed) };
+    assert_eq!(
+        opener_of(handle),
+        [Arg::Int(1), Arg::Int(2), Arg::Int(3), Arg::Int(4)]
+    );
+}
+
+#[test]
+fn raw_matrix_payloads_cross_as_their_flat_list_equivalent() {
+    let arena = crate::test_arena_ptr();
+    let matrix = crate::values::__faber_clif_v1_matrix_new(arena, 1, 2, crate::TAG_INT);
+    unsafe { (*matrix).cells.as_mut_slice().copy_from_slice(&[256, 300]) };
+    let handle = open("solum:iunge");
+    let boxed = boxed_opener(crate::values::TAG_MATRIX, matrix as i64);
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, handle, boxed) };
+    assert_eq!(opener_of(handle), [Arg::Int(256), Arg::Int(300)]);
+    {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(slot(&mut table, handle).unwrap().conversation.echo_list);
+    }
+    let nested = boxed_list(&[(crate::values::TAG_MATRIX, matrix as i64)]);
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, handle, nested) };
+    assert_eq!(
+        opener_of(handle),
+        [Arg::List(vec![Arg::Int(256), Arg::Int(300)])]
+    );
+}
+
+#[test]
+fn raw_bit_matrix_opener_matches_dynamic_boxing() {
+    let arena = crate::test_arena_ptr();
+    let matrix = crate::values::__faber_clif_v1_matrix_new(arena, 1, 2, crate::TAG_BITS);
+    unsafe { (*matrix).cells.as_mut_slice().copy_from_slice(&[0, 255]) };
+    let handle = open("solum:iunge");
+    let raw = boxed_opener(crate::values::TAG_MATRIX, matrix as i64);
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, handle, raw) };
+    assert_eq!(opener_of(handle), [Arg::Int(0), Arg::Int(255)]);
+    let boxed =
+        unsafe { crate::__faber_clif_v1_dyn_box(arena, crate::values::TAG_MATRIX, matrix as i64) };
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, handle, boxed) };
+    assert_eq!(opener_of(handle), [Arg::Int(0), Arg::Int(255)]);
+}

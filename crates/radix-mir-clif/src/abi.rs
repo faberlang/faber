@@ -3949,6 +3949,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     FLOAT_LDEXP,
     FLOAT_FMA,
     TEXT_CHARS,
+    TEXT_JOIN_LIST,
     CHAR_FROM_TEXT,
     CHAR_FROM_CODE,
     CHAR_FROM_DIGIT,

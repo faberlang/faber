@@ -10,8 +10,8 @@ use crate::text::{text_bytes, text_new};
 use crate::values::{
     __faber_clif_v1_record_new, __faber_clif_v1_record_set, Present, Record, TAG_BITS, TAG_BOOL,
     TAG_CHAR, TAG_COMPLEX, TAG_FLOAT, TAG_FLOAT32, TAG_INF, TAG_INS, TAG_INT, TAG_LEDGER, TAG_LIST,
-    TAG_MAP, TAG_OPT, TAG_STRUCT, TAG_TENSOR_VALUE, TAG_TEXT, TAG_TUPLE, TAG_U64, TAG_WIDE_BITS,
-    TAG_WIDE_INT, is_float_tag,
+    TAG_MAP, TAG_MATRIX, TAG_OPT, TAG_STRUCT, TAG_TENSOR_VALUE, TAG_TEXT, TAG_TUPLE, TAG_U64,
+    TAG_WIDE_BITS, TAG_WIDE_INT, is_float_tag,
 };
 use crate::wide_limbs::alloc_present_wide;
 use crate::{exact_trap, inf};
@@ -21,7 +21,22 @@ use crate::{exact_trap, inf};
 /// form ends the run.
 fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
     let payload = match tag {
-        TAG_OPT => return (tag, bits),
+        TAG_OPT => {
+            // Preserve absence, but snapshot collections behind transparent optionals.
+            if let Some(present) = unsafe { (bits as *const Present).as_ref() } {
+                if present.tag == TAG_OPT {
+                    let (tag, bits) = box_open_element(arena, present.tag, present.bits);
+                    return (TAG_OPT, arena.put(Present { tag, bits }) as i64);
+                }
+                if matches!(
+                    present.tag,
+                    TAG_MATRIX | TAG_LIST | TAG_TUPLE | TAG_MAP | TAG_LEDGER
+                ) {
+                    return box_open_element(arena, present.tag, present.bits);
+                }
+            }
+            return (tag, bits);
+        }
         TAG_WIDE_INT => {
             // Open-data integers use the same canonical representation whether boxed
             // individually or as list elements. Copy before the source list can change.
@@ -47,6 +62,22 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
             Some(integer) => (TAG_INT, integer),
             None => (TAG_INF, bits),
         },
+        TAG_MATRIX => {
+            let matrix = unsafe { &*(bits as *const crate::values::Matrix) };
+            let items: Vec<_> = matrix
+                .cells
+                .iter()
+                .map(|&bits| {
+                    let tag = if matrix.element_tag == TAG_BITS {
+                        TAG_INT
+                    } else {
+                        matrix.element_tag
+                    };
+                    box_open_element(arena, tag, bits)
+                })
+                .collect();
+            (TAG_LIST, list_new_from(arena, &items) as i64)
+        }
         TAG_LIST | TAG_TUPLE => {
             let list = unsafe { list_ref(bits as *const List) };
             let items: Vec<(i32, i64)> = list
@@ -72,15 +103,18 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
                 .entries
                 .iter()
                 .map(|&(kt, kb, vt, vb)| {
-                    let (vt, vb) = if matches!(vt, TAG_LIST | TAG_MAP) {
-                        let (_, boxed) = box_open_element(arena, vt, vb);
-                        let present = unsafe { &*(boxed as *const Present) };
-                        (present.tag, present.bits)
-                    } else if vt == TAG_FLOAT32 {
-                        (TAG_FLOAT, vb)
-                    } else {
-                        (vt, vb)
-                    };
+                    let (vt, vb) =
+                        if matches!(vt, TAG_LIST | TAG_TUPLE | TAG_MAP | TAG_LEDGER | TAG_MATRIX) {
+                            let (_, boxed) = box_open_element(arena, vt, vb);
+                            let present = unsafe { &*(boxed as *const Present) };
+                            (present.tag, present.bits)
+                        } else if vt == TAG_OPT {
+                            box_open_element(arena, vt, vb)
+                        } else if vt == TAG_FLOAT32 {
+                            (TAG_FLOAT, vb)
+                        } else {
+                            (vt, vb)
+                        };
                     (kt, kb, vt, vb)
                 })
                 .collect();
@@ -783,6 +817,13 @@ fn json_cell_is_finite(tag: i32, bits: i64) -> bool {
         },
         tag if is_float_tag(tag) => {
             f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())).is_finite()
+        }
+        TAG_MATRIX => {
+            let matrix = unsafe { &*(bits as *const crate::values::Matrix) };
+            matrix
+                .cells
+                .iter()
+                .all(|&bits| json_cell_is_finite(matrix.element_tag, bits))
         }
         TAG_LIST | TAG_TUPLE => unsafe { list_ref(bits as *const List) }
             .items

@@ -595,6 +595,12 @@ fn opener_arguments(present: &super::Present) -> Vec<Arg> {
             .filter_map(|(tag, bits)| element_arg(*tag, *bits))
             .collect();
     }
+    if present.tag == super::values::TAG_MATRIX {
+        return matrix_elements(present.bits)
+            .iter()
+            .filter_map(|(tag, bits)| element_arg(*tag, *bits))
+            .collect();
+    }
     element_arg(present.tag, present.bits).into_iter().collect()
 }
 
@@ -657,44 +663,46 @@ fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
             let present = unsafe { (bits as *const super::Present).as_ref() }?;
             element_arg(present.tag, present.bits)
         }
-        super::TAG_LIST => {
-            let items = list_elements(bits);
-            if items.iter().all(|(tag, _)| *tag == super::TAG_TEXT) {
-                return Some(Arg::Strs(
-                    items
-                        .iter()
-                        .map(|(_, bits)| unsafe {
-                            super::text_str(super::text_bytes(*bits as *const u8)).into_owned()
-                        })
-                        .collect(),
-                ));
-            }
-            // A nested list of byte-valued cells is one byte argument (the runner's
-            // `octeti_bytes` rule: `solum:funde` data arrives boxed inside a write pair,
-            // each byte its own open-data box carrying a bit pattern or widened integer).
-            // Unbox first; any out-of-range integer keeps the positional crossing.
-            let bytes = items
-                .iter()
-                .map(|&(tag, bits)| {
-                    let (tag, bits) = unbox_open_element(tag, bits)?;
-                    match tag {
-                        super::TAG_BITS | super::TAG_INT => u8::try_from(bits).ok(),
-                        _ => None,
-                    }
-                })
-                .collect::<Option<Vec<u8>>>();
-            if let Some(bytes) = bytes {
-                return Some(Arg::Bytes(bytes));
-            }
-            let inner = items
-                .iter()
-                .filter_map(|(tag, bits)| element_arg(*tag, *bits))
-                .collect();
-            Some(Arg::List(inner))
-        }
+        super::TAG_LIST => list_arg(list_elements(bits)),
+        super::values::TAG_MATRIX => list_arg(&matrix_elements(bits)),
         super::TAG_MAP => Some(map_arg(bits)),
         _ => None,
     }
+}
+
+fn list_arg(items: &[(i32, i64)]) -> Option<Arg> {
+    if items.iter().all(|(tag, _)| *tag == super::TAG_TEXT) {
+        return Some(Arg::Strs(
+            items
+                .iter()
+                .map(|(_, bits)| unsafe {
+                    super::text_str(super::text_bytes(*bits as *const u8)).into_owned()
+                })
+                .collect(),
+        ));
+    }
+    // A nested list of byte-valued cells is one byte argument (the runner's
+    // `octeti_bytes` rule: `solum:funde` data arrives boxed inside a write pair,
+    // each byte its own open-data box carrying a bit pattern or widened integer).
+    // Unbox first; any out-of-range integer keeps the positional crossing.
+    let bytes = items
+        .iter()
+        .map(|&(tag, bits)| {
+            let (tag, bits) = unbox_open_element(tag, bits)?;
+            match tag {
+                super::TAG_BITS | super::TAG_INT => u8::try_from(bits).ok(),
+                _ => None,
+            }
+        })
+        .collect::<Option<Vec<u8>>>();
+    if let Some(bytes) = bytes {
+        return Some(Arg::Bytes(bytes));
+    }
+    let inner = items
+        .iter()
+        .filter_map(|(tag, bits)| element_arg(*tag, *bits))
+        .collect();
+    Some(Arg::List(inner))
 }
 
 /// A text-keyed map as one `Arg::Map` (an HTTP header row `{name, value}`).
@@ -737,6 +745,26 @@ fn map_arg(bits: i64) -> Arg {
 fn list_elements(bits: i64) -> &'static [(i32, i64)] {
     // SAFETY: the caller guarantees the handle; a null handle has no elements.
     unsafe { (bits as *const super::List).as_ref() }.map_or(&[], |list| list.items.as_slice())
+}
+
+fn matrix_elements(bits: i64) -> Vec<(i32, i64)> {
+    // SAFETY: a matrix tag carries a live matrix handle or null.
+    unsafe { (bits as *const super::values::Matrix).as_ref() }
+        .map(|matrix| {
+            matrix
+                .cells
+                .iter()
+                .map(|&cell| {
+                    let tag = if matrix.element_tag == super::TAG_BITS {
+                        super::TAG_INT
+                    } else {
+                        matrix.element_tag
+                    };
+                    (tag, cell)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Open a conversation on `route` and return its one-based handle.
@@ -1016,7 +1044,10 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
         return;
     };
     let (arguments, echo_list) = match unsafe { boxed.as_ref() } {
-        Some(present) => (opener_arguments(present), present.tag == super::TAG_LIST),
+        Some(present) => (
+            opener_arguments(present),
+            matches!(present.tag, super::TAG_LIST | super::values::TAG_MATRIX),
+        ),
         None => (vec![Arg::Nil], false),
     };
     reopen_arguments(open, arguments, echo_list);
@@ -1049,7 +1080,10 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_bytes(
         // the one item rather than a list wrapping the flattened arguments.
         Some(present) => match byte_list_arguments(present) {
             Some(arguments) => (arguments, false),
-            None => (opener_arguments(present), present.tag == super::TAG_LIST),
+            None => (
+                opener_arguments(present),
+                matches!(present.tag, super::TAG_LIST | super::values::TAG_MATRIX),
+            ),
         },
         None => (vec![Arg::Nil], false),
     };

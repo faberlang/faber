@@ -282,7 +282,10 @@ impl FunctionLower<'_, '_> {
             .args
             .get(1)
             .ok_or_else(|| Decline::new("matrix index"))?;
-        let (index, _) = self.scalar(index)?;
+        let (index, index_rep) = self.scalar(index)?;
+        if index_rep != Rep::List {
+            return Err(Decline::new("matrix coordinate list representation"));
+        }
         let message = if op == MirCollectionOp::TensorSet {
             radix_runtime_contract::tensor::ERR_PONDE_INVALID_INDEX
         } else {
