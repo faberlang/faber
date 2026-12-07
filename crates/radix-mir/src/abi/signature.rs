@@ -35,7 +35,7 @@ use crate::{
     MirType, MirValidationContext, MirValueKind,
 };
 use radix_lexer::{Interner, Symbol};
-use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
+use radix_types::{IndexExpr, IndexId, NumericWidth, Primitive, Type, TypeId, TypeTable};
 
 use super::{
     CollectionOpContract, DEFAULT_KERNEL_RESOURCE_GROUP, DEFAULT_STORAGE_BUFFER_LIMIT,
@@ -76,7 +76,8 @@ struct IndexedViewKernelContext<'a> {
     /// the emitter agree on it). The positional `input*/output/index` shape
     /// puts the output after every input.
     output_position: u32,
-    /// Declared positions of the further `mut` outputs of a lane-form kernel
+    /// Declared positions of the further `mut` outputs of a lane-form kernel, or of a void
+    /// non-lane kernel whose further outputs share the primary output's domain
     /// (`extra_outputs`, in declaration order). Empty for every other shape.
     extra_output_positions: Vec<u32>,
 }
@@ -116,6 +117,67 @@ fn is_lane_form(function: &MirFunction) -> bool {
         .params
         .iter()
         .any(|param| param.mode == MirParamMode::Lane)
+}
+
+/// Whether any statement or terminator reads a `mut` parameter local of `function`.
+fn body_reads_mut_output(function: &MirFunction) -> bool {
+    use crate::read_analysis::{statement_reads_local, terminator_reads_local};
+    let mut_outputs: Vec<MirLocalId> = function
+        .params
+        .iter()
+        .filter(|param| param.mode == MirParamMode::MutRef)
+        .map(|param| param.local)
+        .collect();
+    function.blocks.iter().any(|block| {
+        block.statements.iter().any(|statement| {
+            mut_outputs
+                .iter()
+                .any(|&local| statement_reads_local(statement, local))
+        }) || mut_outputs
+            .iter()
+            .any(|&local| terminator_reads_local(&block.terminator.kind, local))
+    })
+}
+
+/// Whether two interned shape expressions have one form. Every axis of a tuple is compared
+/// through the type table, so separately interned shapes of one shape compare equal; two
+/// runtime-shaped parameters share a domain only when their symbolic shapes are equal.
+fn same_index_expr(types: &TypeTable, left: IndexId, right: IndexId) -> bool {
+    match (types.get_index(left), types.get_index(right)) {
+        (IndexExpr::Tuple(axes), IndexExpr::Tuple(other)) => {
+            axes.len() == other.len()
+                && axes
+                    .iter()
+                    .zip(other)
+                    .all(|(&axis, &other)| same_index_expr(types, axis, other))
+        }
+        (shape, other) => shape == other,
+    }
+}
+
+/// Whether a further `mut` output shares the primary output's iteration domain.
+///
+/// A shared domain is the same element type and the same resolved shape expression with a
+/// statically known element count: one per-element dispatch then covers both outputs exactly.
+/// `MirType` identity is not consulted, since separately lowered parameters of one shape are
+/// distinct types. Runtime-shaped or differing domains prove nothing, so an equal element count
+/// alone never admits a second output.
+#[must_use]
+pub fn same_output_domain(
+    output: &MirParam,
+    extra: &MirParam,
+    validation: &MirValidationContext<'_>,
+) -> bool {
+    let domain = |param: &MirParam| match validation.types.get(param.ty.semantic_id()) {
+        Type::Tensor(element, shape) => Some((*element, *shape)),
+        _ => None,
+    };
+    matches!((domain(output), domain(extra)), (Some((element, shape)), Some((other, other_shape)))
+        if element == other && same_index_expr(&validation.types, shape, other_shape))
+        && matches!(
+            device_view_element_count_or_runtime(extra.ty, validation),
+            Ok(count) if count != RUNTIME_SHAPED_ELEMENT_COUNT
+        )
 }
 
 fn require_valid_class_meta(
@@ -2599,6 +2661,33 @@ impl MirKernelSignature {
             );
         }
 
+        // A void non-lane body with several `mut` tensor outputs of one domain writes each
+        // output at its declared position from the same dispatch: the first is the output and
+        // the rest ride as `extra_outputs`, as for a lane-form kernel.
+        if let Some((output_position, extra_positions)) =
+            Self::same_domain_output_positions(function, validation)
+        {
+            return Self::single_lane_kernel(
+                function,
+                output_position,
+                IndexedViewKernelContext {
+                    validation,
+                    builtin_inputs: Vec::new(),
+                    interner,
+                    allow_host_owned_tensor_entry,
+                    output_position: u32::try_from(output_position)
+                        .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?,
+                    extra_output_positions: extra_positions
+                        .into_iter()
+                        .map(|position| {
+                            u32::try_from(position)
+                                .map_err(|_| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                },
+            );
+        }
+
         // A void body whose parameters are all read-only device views has no
         // output slot. It runs as one sequential kernel; the signature carries
         // the read inputs and a vacuous output alias that `resources()` omits.
@@ -2663,9 +2752,10 @@ impl MirKernelSignature {
     /// Lane-mode parameters form the builtin suffix. `Ok(None)` means no applicable
     /// suffix/arity was found; a malformed lane suffix returns an error. With no mutable
     /// parameter, the last data parameter is the output; otherwise its declared position is
-    /// retained. Several mutable outputs are allowed only for lane form. A single mutable data
-    /// tensor plus a lane suffix uses the in-place ABI. Lane builtins use `u32` layouts and
-    /// distinct identities.
+    /// retained. Several mutable outputs are allowed only for lane form; a void non-lane
+    /// kernel whose further outputs share the first one's domain defers to the fallback, and
+    /// every other shape is refused. A single mutable data tensor plus a lane suffix uses the
+    /// in-place ABI. Lane builtins use `u32` layouts and distinct identities.
     ///
     /// A lone tensor input can use the one-input path; scalar/struct inputs and extra outputs
     /// require the multi-input path so count-one resources are not mistaken for tensor device
@@ -2738,12 +2828,23 @@ impl MirKernelSignature {
             .collect();
         // A lane-form kernel may declare several `mut` outputs: the first is
         // the output and the rest are `extra_outputs`, each written at its own
-        // lane coordinates. Any other shape keeps the one-output rule.
+        // lane coordinates. A void non-lane kernel whose further `mut` outputs
+        // share the first one's domain is bound by the fallback's single-output
+        // form instead; here its last output would be mistaken for the index.
+        // Any other shape keeps the one-output rule.
         let (output_position, extra_positions): (usize, Vec<usize>) = match mut_positions.as_slice()
         {
             [] => (declared.len() - 1, Vec::new()),
             [position] => (*position, Vec::new()),
             [first, rest @ ..] if is_lane_form(function) => (*first, rest.to_vec()),
+            [first, rest @ ..]
+                if !body_reads_mut_output(function)
+                    && rest.iter().all(|&position| {
+                        same_output_domain(&declared[*first], &declared[position], validation)
+                    }) =>
+            {
+                return Ok(None);
+            }
             _ => {
                 return Err(MirAbiError::new(
                     "indexed view kernel declares more than one `mut` output parameter",
@@ -4127,6 +4228,63 @@ impl MirKernelSignature {
             && body_has_tensor_elementwise(function)
     }
 
+    /// The first `mut` parameter position and the further ones, when a void non-lane body
+    /// declares two or more `mut` tensor outputs that all share the first one's domain.
+    ///
+    /// Every parameter must be a tensor, the body must be one straight-line block carrying no
+    /// recipe op, as for the single-output forms, and no statement may read a `mut` parameter
+    /// back. The result selects the
+    /// single-output kernel form with the further outputs bound at their declared positions,
+    /// so one dispatch writes every output. `None` keeps the one-output rules unchanged.
+    #[must_use]
+    fn same_domain_output_positions(
+        function: &MirFunction,
+        validation: &MirValidationContext<'_>,
+    ) -> Option<(usize, Vec<usize>)> {
+        // One straight-line body: a loop or branch over several outputs is left to the
+        // one-kernel-per-output decomposition.
+        if function.params.len() < 2
+            || function.blocks.len() != 1
+            || is_lane_form(function)
+            || !is_vacuum(function.return_ty, validation)
+        {
+            return None;
+        }
+        if crate::collection_ops::collection_ops_for_function(function)
+            .into_iter()
+            .any(crate::collection_recipe_ops::is_recipe_op)
+        {
+            return None;
+        }
+        let is_tensor = |param: &MirParam| {
+            matches!(
+                validation.types.get(param.ty.semantic_id()),
+                Type::Tensor(..)
+            )
+        };
+        if !function.params.iter().all(is_tensor) {
+            return None;
+        }
+        let mut outputs = function
+            .params
+            .iter()
+            .enumerate()
+            .filter(|(_, param)| param.mode == MirParamMode::MutRef);
+        let (first, output) = outputs.next()?;
+        let rest: Vec<usize> = outputs.map(|(position, _)| position).collect();
+        // A write-only output is never an input: a body that reads one back needs the
+        // decomposition's named refusal rather than a kernel reading a launch snapshot.
+        if rest.is_empty()
+            || body_reads_mut_output(function)
+            || !rest
+                .iter()
+                .all(|&position| same_output_domain(output, &function.params[position], validation))
+        {
+            return None;
+        }
+        Some((first, rest))
+    }
+
     /// Check the shared parameter shape for sequential and elementwise output-parameter bodies.
     ///
     /// Recipe-bearing collection bodies use dedicated planning instead. Scalar `u32` is excluded to
@@ -4272,18 +4430,36 @@ impl MirKernelSignature {
         output_position: usize,
         context: IndexedViewKernelContext<'_>,
     ) -> Result<Self, MirAbiError> {
+        // A further `mut` output is an output slot, never an input: it is bound at its own
+        // declared position beside the primary output.
+        let extra_outputs: Vec<(u32, MirParam)> = context
+            .extra_output_positions
+            .iter()
+            .map(|&position| {
+                let param = usize::try_from(position)
+                    .ok()
+                    .and_then(|position| function.params.get(position))
+                    .ok_or_else(|| MirAbiError::new(ERR_KERNEL_RESOURCE_BINDING_OVERFLOW))?;
+                Ok((position, param.clone()))
+            })
+            .collect::<Result<Vec<_>, MirAbiError>>()?;
         let inputs: Vec<MirParam> = function
             .params
             .iter()
             .enumerate()
-            .filter(|(position, _)| *position != output_position)
+            .filter(|(position, _)| {
+                *position != output_position
+                    && !context
+                        .extra_output_positions
+                        .contains(&(u32::try_from(*position).unwrap_or(u32::MAX)))
+            })
             .map(|(_, param)| param.clone())
             .collect();
         Self::multi_input_indexed_view_kernel(
             function,
             &inputs,
             &function.params[output_position],
-            &[],
+            &extra_outputs,
             None,
             context,
         )
@@ -4554,6 +4730,9 @@ fn reject_optional_result_outside_grid_reduction(
     ))
 }
 
+#[cfg(test)]
+#[path = "multi_output_test.rs"]
+mod multi_output_tests;
 #[cfg(test)]
 #[path = "signature_test.rs"]
 mod tests;

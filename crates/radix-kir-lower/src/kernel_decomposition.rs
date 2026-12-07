@@ -114,15 +114,23 @@ pub struct KernelSubchain {
     /// of the stored parameter rejects decomposition rather than silently losing the write.
     /// Slicing itself closes each group right after its non-returned output-parameter store,
     /// so one group per stored parameter is the ordinary shape, not the exception.
-    /// Independent whole-tensor parameter stores therefore do not currently fuse: supporting
-    /// them requires multi-destination slicing, synthetic parameters and ABI resources together;
-    /// removing this boundary alone still hits the single-output refusal and is not sufficient.
+    /// Independent whole-tensor parameter stores of one domain fuse one level up: the
+    /// constructor prefers the whole-function ABI, which binds further `mut` outputs of the
+    /// first one's type as extra outputs, so both stores emit as one kernel. Inside a
+    /// decomposition, consecutive single-store slices of one domain that read nothing the
+    /// earlier slice wrote also merge (`fuse_adjacent_output_stores`), so a scalar entry return
+    /// beside two stores is one two-output subchain plus the scalar. Stores of differing or
+    /// runtime-shaped domains keep one kernel each.
     /// `build_subchain_function` retains this parameter; the device-program constructor selects
     /// `explicit_output_subchain_signature`, which verifies its ABI `source_local`, before
     /// emitting resources. The elementwise planner also selects one output root. The tests
     /// `independent_elementwise_output_stores_record_decomposition` and
     /// `reading_the_output_parameter_fails_closed` pin the group and read barriers.
     pub output_param: Option<MirLocalId>,
+    /// Further `mut` output parameters a fused slice stores into after `output_param`, in
+    /// store order. Each shares the primary output's domain and is never read; the synthetic
+    /// function carries it with its `MutRef` mode so the ABI binds it as an extra output.
+    pub extra_output_params: Vec<MirLocalId>,
 }
 
 impl Eq for KernelSubchain {}
@@ -842,6 +850,7 @@ pub fn decompose_kernel_function_split(
             false,
             false,
             None,
+            &[],
             validation.types.as_table(),
         );
         matches!(
@@ -1192,6 +1201,9 @@ pub fn decompose_kernel_function_split(
     // The explicit output parameter each subchain stores into (fails closed
     // when a store to an output parameter has no kernel to carry it).
     let output_params = explicit_output_params(function, block, &slices)?;
+    // Consecutive independent stores of one domain become one two-output slice.
+    let (slices, output_params, extra_output_params) =
+        fuse_adjacent_output_stores(function, block, slices, output_params, validation);
 
     // Build the subchains. `written` records each subchain's produced
     // locals so the data-flow edges can be derived. The subchains preserve
@@ -1213,6 +1225,7 @@ pub fn decompose_kernel_function_split(
         // result copied in through a stage local — is a statement the
         // contract-shaped surface cannot bind: it names the recipe result
         // local as the output and leaves the parameter unwritten.
+        let extra_outputs = &extra_output_params[position];
         let initial_subchain = build_subchain_function(
             function,
             indices,
@@ -1220,6 +1233,7 @@ pub fn decompose_kernel_function_split(
             is_last,
             false,
             None,
+            extra_outputs,
             validation.types.as_table(),
         );
         let subchain_output_param = output_params[position].filter(|&output| {
@@ -1236,6 +1250,7 @@ pub fn decompose_kernel_function_split(
                 is_last,
                 false,
                 subchain_output_param,
+                extra_outputs,
                 validation.types.as_table(),
             );
         }
@@ -1262,6 +1277,7 @@ pub fn decompose_kernel_function_split(
                     is_last,
                     true,
                     subchain_output_param,
+                    extra_outputs,
                     validation.types.as_table(),
                 );
                 match plan_elementwise(&synthetic, validation) {
@@ -1335,6 +1351,7 @@ pub fn decompose_kernel_function_split(
             produced,
             outputs: Vec::new(),
             output_param: subchain_output_param,
+            extra_output_params: extra_outputs.clone(),
         });
     }
 
@@ -1349,9 +1366,11 @@ pub fn decompose_kernel_function_split(
         // A subchain that stores an output parameter is that parameter's indexed-view kernel,
         // with one output slot: it cannot also hand a later subchain another value it writes.
         if let Some(output) = subchains[position].output_param
-            && let Some(shared) = written
-                .iter()
-                .find(|local| **local != output && later_inputs.contains(local))
+            && let Some(shared) = written.iter().find(|local| {
+                **local != output
+                    && !subchains[position].extra_output_params.contains(local)
+                    && later_inputs.contains(local)
+            })
         {
             return Err(PlanMappingError::mapping(format!(
                 "device function body stores to its output parameter local {} in subchain \
@@ -2076,6 +2095,7 @@ impl KernelDecomposition {
             is_last,
             plan_is_elementwise,
             self.subchains[index].output_param,
+            &self.subchains[index].extra_output_params,
             types,
         )
     }
@@ -2231,12 +2251,15 @@ fn build_subchain_function(
     is_last: bool,
     plan_is_elementwise: bool,
     output_param: Option<MirLocalId>,
+    extra_output_params: &[MirLocalId],
     types: &TypeTable,
 ) -> MirFunction {
     let block = &source.blocks[0];
     let span = source.span;
     let params = match output_param {
-        Some(output) => explicit_output_subchain_params(source, indices, output),
+        Some(output) => {
+            explicit_output_subchain_params(source, indices, output, extra_output_params)
+        }
         None => subchain_params(source, indices),
     };
 
@@ -2466,6 +2489,101 @@ fn sink_constant_statements(
     slices
 }
 
+/// Merge an output-parameter store slice into the consecutive one before it when both write
+/// whole tensors of one domain and the later slice reads nothing the earlier one wrote.
+///
+/// The slicer closes a group after every output-parameter store, so two independent stores land
+/// in consecutive single-output slices. Fusing them gives one subchain whose synthetic function
+/// carries both `mut` parameters; the ABI binds the second as an extra output, so one dispatch
+/// writes both, and a following scalar entry return keeps its own subchain. A differing or
+/// runtime-shaped domain, a recipe op in either slice, a read of a value the earlier slice
+/// wrote, or a merged last slice that also writes the entry-return local keeps the slices apart.
+/// Output identities and the read barrier were already checked by `explicit_output_params`.
+fn fuse_adjacent_output_stores(
+    function: &MirFunction,
+    block: &MirBlock,
+    slices: Vec<Vec<usize>>,
+    output_params: Vec<Option<MirLocalId>>,
+    validation: &MirValidationContext<'_>,
+) -> (
+    Vec<Vec<usize>>,
+    Vec<Option<MirLocalId>>,
+    Vec<Vec<MirLocalId>>,
+) {
+    use radix_mir::read_analysis::{statement_destination, statement_reads_local};
+
+    let return_local = radix_mir::read_analysis::terminator_return_local(&block.terminator.kind);
+    let param_of = |local: MirLocalId| function.params.iter().find(|param| param.local == local);
+    let has_recipe = |indices: &[usize]| {
+        indices.iter().any(|&index| {
+            radix_mir::collection_ops::statement_collection_op(&block.statements[index])
+                .is_some_and(is_recipe_op)
+        })
+    };
+    let fuses_with = |prior: &[usize],
+                      prior_output: MirLocalId,
+                      output: MirLocalId,
+                      indices: &[usize],
+                      is_last: bool| {
+        let same_domain =
+            param_of(prior_output)
+                .zip(param_of(output))
+                .is_some_and(|(first, second)| {
+                    radix_mir::abi::same_output_domain(first, second, validation)
+                });
+        let prior_writes: Vec<MirLocalId> = prior
+            .iter()
+            .filter_map(|&index| statement_destination(&block.statements[index]))
+            .collect();
+        let reads_prior = indices.iter().any(|&index| {
+            prior_writes
+                .iter()
+                .any(|&written| statement_reads_local(&block.statements[index], written))
+        });
+        let writes_return = is_last
+            && return_local.is_some_and(|local| {
+                prior
+                    .iter()
+                    .chain(indices)
+                    .any(|&index| statement_destination(&block.statements[index]) == Some(local))
+            });
+        same_domain && !has_recipe(prior) && !has_recipe(indices) && !reads_prior && !writes_return
+    };
+    // Each entry is one group: its statements, its primary output and its fused extra outputs.
+    let mut groups: Vec<(Vec<usize>, Option<MirLocalId>, Vec<MirLocalId>)> = Vec::new();
+    for (position, indices) in slices.into_iter().enumerate() {
+        let Some(output) = output_params[position] else {
+            groups.push((indices, None, Vec::new()));
+            continue;
+        };
+        let is_last = position + 1 == output_params.len();
+        // Take the prior group out, so a merge and a push both leave one entry per group.
+        let prior = groups.pop();
+        match prior {
+            Some((mut prior_indices, Some(prior_output), mut prior_extras))
+                if fuses_with(&prior_indices, prior_output, output, &indices, is_last) =>
+            {
+                prior_indices.extend(indices);
+                prior_extras.push(output);
+                groups.push((prior_indices, Some(prior_output), prior_extras));
+            }
+            other => {
+                groups.extend(other);
+                groups.push((indices, Some(output), Vec::new()));
+            }
+        }
+    }
+    let mut fused = Vec::with_capacity(groups.len());
+    let mut outputs = Vec::with_capacity(groups.len());
+    let mut extras = Vec::with_capacity(groups.len());
+    for (indices, output, extra) in groups {
+        fused.push(indices);
+        outputs.push(output);
+        extras.push(extra);
+    }
+    (fused, outputs, extras)
+}
+
 /// The explicit output parameter each group stores into, by group position.
 ///
 /// Any group may store one `mut` output parameter: its kernel is the indexed-view kernel whose
@@ -2542,19 +2660,27 @@ fn explicit_output_params(
 /// output parameter and the final contiguous run of parameters not read by source statements are
 /// cloned with their source names/modes, retaining the indexed-view invocation-index shape. If
 /// `output` is not a source parameter, return the ordinary inputs without that local.
+/// The further `extra_outputs` of a fused slice follow it with their own `MutRef` modes, so
+/// the ABI binds each as an extra output of the same dispatch.
 fn explicit_output_subchain_params(
     source: &MirFunction,
     indices: &[usize],
     output: MirLocalId,
+    extra_outputs: &[MirLocalId],
 ) -> Vec<MirParam> {
     let mut params: Vec<MirParam> = subchain_params(source, indices)
         .into_iter()
-        .filter(|param| param.local != output)
+        .filter(|param| param.local != output && !extra_outputs.contains(&param.local))
         .collect();
     let Some(output_position) = source.params.iter().position(|param| param.local == output) else {
         return params;
     };
     params.push(source.params[output_position].clone());
+    for &extra in extra_outputs {
+        if let Some(param) = source.params.iter().find(|param| param.local == extra) {
+            params.push(param.clone());
+        }
+    }
     let read_anywhere: BTreeSet<MirLocalId> = source
         .blocks
         .iter()

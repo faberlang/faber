@@ -4309,8 +4309,9 @@ fn each_subchain_binds_the_output_parameter_it_stores() {
 #[test]
 fn scalar_entry_return_with_independent_output_stores_record_decomposition() {
     // A kernel that both stores two independent whole-tensor outputs and
-    // returns a scalar decomposes as one subchain per mut output, and the
-    // scalar entry return survives the decomposition's terminator handling.
+    // returns a scalar decomposes as one two-output subchain (both `mut`
+    // parameters of one domain, the second riding as an extra output) plus
+    // the scalar entry return, and the return survives the terminator handling.
     let mut types = TypeTable::new();
     let tensor = rank2_tensor_ty(&mut types, [2, 2]);
     let scalar = f32_ty(&mut types);
@@ -4333,13 +4334,37 @@ fn scalar_entry_return_with_independent_output_stores_record_decomposition() {
         .expect("independent stores beside a scalar entry return decompose");
     assert_eq!(
         decomposition.subchains.len(),
-        3,
-        "one subchain per mut output plus the scalar return"
+        2,
+        "one fused two-output subchain plus the scalar return"
     );
     assert_eq!(decomposition.subchains[0].output_param, Some(MirLocalId(1)));
-    assert_eq!(decomposition.subchains[1].output_param, Some(MirLocalId(2)));
-    assert_eq!(decomposition.subchains[2].output_param, None);
-    assert_eq!(decomposition.subchains[2].outputs, vec![MirLocalId(6)]);
+    assert_eq!(
+        decomposition.subchains[0].extra_output_params,
+        vec![MirLocalId(2)],
+        "the second store rides the fused slice as an extra output"
+    );
+    assert_eq!(decomposition.subchains[0].statements, vec![0, 1, 2, 3]);
+    let fused = decomposition.subchain_function(&function, 0, &types);
+    assert_eq!(
+        fused
+            .params
+            .iter()
+            .map(|param| (param.local, param.mode))
+            .collect::<Vec<_>>(),
+        vec![
+            (MirLocalId(0), MirParamMode::Owned),
+            (MirLocalId(1), MirParamMode::MutRef),
+            (MirLocalId(2), MirParamMode::MutRef),
+        ],
+        "the fused synthetic carries both mut outputs"
+    );
+    assert!(matches!(
+        fused.blocks[0].terminator.kind,
+        MirTerminatorKind::Return(None)
+    ));
+    assert_eq!(decomposition.subchains[1].output_param, None);
+    assert!(decomposition.subchains[1].extra_output_params.is_empty());
+    assert_eq!(decomposition.subchains[1].outputs, vec![MirLocalId(6)]);
     let last =
         decomposition.subchain_function(&function, decomposition.subchains.len() - 1, &types);
     let last_terminator = &last
@@ -4376,7 +4401,88 @@ fn scalar_entry_return_with_independent_output_stores_record_decomposition() {
 }
 
 #[test]
+fn output_stores_of_different_domains_stay_separate_beside_a_scalar_return() {
+    // An equal element count proves nothing: a `[2, 2]` and a `[4, 1]` output do not share
+    // an iteration domain, so each store keeps its own subchain.
+    let mut types = TypeTable::new();
+    let tensor = rank2_tensor_ty(&mut types, [2, 2]);
+    let other = rank2_tensor_ty(&mut types, [4, 1]);
+    let scalar = f32_ty(&mut types);
+    let mut function = device_function(
+        &[(0, tensor), (1, tensor), (2, other), (3, scalar)],
+        vec![
+            assign_statement(4, 0, 0, tensor),
+            copy_statement(1, 4, tensor),
+            assign_statement(5, 0, 0, tensor),
+            copy_statement(2, 5, other),
+            assign_statement(6, 3, 3, scalar),
+        ],
+        Some(6),
+        scalar,
+    );
+    function.params[1].mode = MirParamMode::MutRef;
+    function.params[2].mode = MirParamMode::MutRef;
+    let validation = MirValidationContext::new(&types);
+    let decomposition = decompose_kernel_function(&function, &validation)
+        .expect("stores of different domains decompose");
+    assert_eq!(decomposition.subchains.len(), 3);
+    assert_eq!(decomposition.subchains[0].output_param, Some(MirLocalId(1)));
+    assert_eq!(decomposition.subchains[1].output_param, Some(MirLocalId(2)));
+    assert!(
+        decomposition
+            .subchains
+            .iter()
+            .all(|subchain| subchain.extra_output_params.is_empty()),
+        "no fused extra output"
+    );
+}
+
+#[test]
+fn a_last_store_slice_that_would_carry_the_entry_return_stays_separate() {
+    // `s = ...; m ⇇ ...; v ⇇ ...; return s`: merging the two store slices would make the
+    // last slice carry both outputs and the entry return, which no single kernel ABI binds,
+    // so the slices stay apart and the return keeps its source terminator.
+    let mut types = TypeTable::new();
+    let tensor = rank2_tensor_ty(&mut types, [2, 2]);
+    let scalar = f32_ty(&mut types);
+    let mut function = device_function(
+        &[(0, tensor), (1, tensor), (2, tensor), (3, scalar)],
+        vec![
+            assign_statement(4, 3, 3, scalar),
+            assign_statement(5, 0, 0, tensor),
+            copy_statement(1, 5, tensor),
+            assign_statement(6, 0, 0, tensor),
+            copy_statement(2, 6, tensor),
+        ],
+        Some(4),
+        scalar,
+    );
+    function.params[1].mode = MirParamMode::MutRef;
+    function.params[2].mode = MirParamMode::MutRef;
+    let validation = MirValidationContext::new(&types);
+    let decomposition = decompose_kernel_function(&function, &validation)
+        .expect("a last store slice carrying the return decomposes");
+    assert_eq!(decomposition.subchains.len(), 2);
+    assert_eq!(decomposition.subchains[0].output_param, Some(MirLocalId(1)));
+    assert_eq!(decomposition.subchains[1].output_param, Some(MirLocalId(2)));
+    assert!(
+        decomposition
+            .subchains
+            .iter()
+            .all(|subchain| subchain.extra_output_params.is_empty()),
+        "no fused extra output"
+    );
+    let last = decomposition.subchain_function(&function, 1, &types);
+    assert!(matches!(
+        last.blocks[0].terminator.kind,
+        MirTerminatorKind::Return(None)
+    ));
+}
+
+#[test]
 fn independent_elementwise_output_stores_record_decomposition() {
+    // Two independent whole-tensor stores of one domain are one fused slice: the first
+    // output parameter is the subchain's output and the second rides as an extra output.
     let mut types = TypeTable::new();
     let tensor = rank2_tensor_ty(&mut types, [2, 2]);
     let vacuum = MirType::semantic(types.intern(Type::Primitive(Primitive::Void)));
@@ -4395,10 +4501,14 @@ fn independent_elementwise_output_stores_record_decomposition() {
     function.params[2].mode = MirParamMode::MutRef;
     let validation = MirValidationContext::new(&types);
     let decomposition = decompose_kernel_function(&function, &validation)
-        .expect("independent elementwise stores decompose as one subchain per output");
-    assert_eq!(decomposition.subchains.len(), 2);
+        .expect("independent elementwise stores decompose as one fused slice");
+    assert_eq!(decomposition.subchains.len(), 1);
     assert_eq!(decomposition.subchains[0].output_param, Some(MirLocalId(1)));
-    assert_eq!(decomposition.subchains[1].output_param, Some(MirLocalId(2)));
+    assert_eq!(
+        decomposition.subchains[0].extra_output_params,
+        vec![MirLocalId(2)]
+    );
+    assert_eq!(decomposition.subchains[0].statements, vec![0, 1, 2, 3]);
     for subchain in &decomposition.subchains {
         subchain
             .plan

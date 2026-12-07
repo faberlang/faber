@@ -1819,8 +1819,10 @@ fn constructor_binds_each_independent_elementwise_output_parameter() {
         DeviceProgramLifetime::SingleRun,
         &fixture_metadata(&validated.program().functions),
     )
-    .expect("independent elementwise output stores decompose into one kernel per parameter");
-    assert_eq!(program.kernels.len(), 2);
+    .expect("independent same-domain output stores fuse into one kernel");
+    // Both stores share one domain (`[2, 2]`), so the whole-function ABI binds the
+    // second `mut` output as an extra output: one kernel, two distinct write bindings.
+    assert_eq!(program.kernels.len(), 1);
     let writes = |kernel: usize| -> Vec<&str> {
         program.kernels[kernel]
             .resources
@@ -1829,8 +1831,152 @@ fn constructor_binds_each_independent_elementwise_output_parameter() {
             .map(|resource| resource.buffer.name.as_str())
             .collect()
     };
-    assert_eq!(writes(0), vec!["m"], "the first subchain writes `m` only");
-    assert_eq!(writes(1), vec!["v"], "the second subchain writes `v` only");
+    assert_eq!(writes(0), vec!["m", "v"], "one kernel writes `m` and `v`");
+}
+
+/// A kernel that stores two independent whole-tensor outputs of one domain and also
+/// returns a scalar: the stores fuse into one kernel with both write bindings, and the
+/// scalar return keeps its own kernel with a one-cell output.
+#[test]
+fn constructor_fuses_output_stores_beside_a_scalar_entry_return() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let tensor = rank2_tensor_ty(&mut types, [2, 2]);
+    let scalar = f32(&mut types);
+    let mut function = device_function(
+        1,
+        &mut interner,
+        "moments",
+        &[
+            (0, "x", tensor),
+            (1, "m", tensor),
+            (2, "v", tensor),
+            (3, "sum", tensor),
+            (4, "product", tensor),
+            (5, "total", scalar),
+        ],
+        &[0, 1, 2],
+        vec![
+            collection_statement(MirCollectionOp::TensorAdd, &[0, 0], 3, tensor),
+            copy_statement(1, 3, tensor),
+            collection_statement(MirCollectionOp::TensorMul, &[0, 0], 4, tensor),
+            copy_statement(2, 4, tensor),
+            collection_statement(MirCollectionOp::Sum, &[0], 5, scalar),
+        ],
+        Some(MirOperand::Place(MirPlace::local(MirLocalId(5)))),
+        Vec::new(),
+        scalar,
+        true,
+    );
+    function.params[1].mode = MirParamMode::MutRef;
+    function.params[2].mode = MirParamMode::MutRef;
+    let validated = validated(&types, vec![function]);
+    let (program, _semantics, emissions) =
+        crate::device_program::build_device_program_with_emissions(
+            &validated,
+            &interner,
+            &MirCompanionMap::default(),
+            None,
+            DeviceProgramLifetime::SingleRun,
+            &fixture_metadata(&validated.program().functions),
+            &crate::device_program::DeviceProgramBuildOptions::default(),
+            None,
+        )
+        .expect("independent output stores beside a scalar return build");
+    assert_eq!(
+        program.kernels.len(),
+        2,
+        "one fused store kernel and the scalar return"
+    );
+    let writes = |kernel: usize| -> Vec<&str> {
+        program.kernels[kernel]
+            .resources
+            .iter()
+            .filter(|resource| resource.access == MirKernelResourceAccess::Write)
+            .map(|resource| resource.buffer.name.as_str())
+            .collect()
+    };
+    assert_eq!(
+        writes(0),
+        vec!["m", "v"],
+        "the first kernel writes both outputs"
+    );
+    assert_eq!(
+        emissions[0].signature.extra_outputs.len(),
+        1,
+        "the second store is the fused kernel's extra output"
+    );
+    assert_eq!(
+        emissions[0].signature.extra_outputs[0].source_local,
+        Some(MirLocalId(2))
+    );
+    assert_eq!(
+        writes(1).len(),
+        1,
+        "the scalar kernel writes one result buffer"
+    );
+    assert_eq!(
+        emissions[1].signature.output.element_count, 1,
+        "the scalar return keeps its one-cell result"
+    );
+}
+
+/// Two `mut` outputs of the same element count but different shapes are not one
+/// domain: no single dispatch covers both exactly, so each store keeps its own
+/// kernel and write binding.
+#[test]
+fn constructor_keeps_separate_kernels_for_output_stores_of_different_domains() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let tensor = rank2_tensor_ty(&mut types, [2, 2]);
+    let flat = rank2_tensor_ty(&mut types, [1, 4]);
+    let vacuum = vacuum_ty(&mut types);
+    let mut function = device_function(
+        1,
+        &mut interner,
+        "moments",
+        &[
+            (0, "x", tensor),
+            (1, "m", tensor),
+            (2, "v", flat),
+            (3, "sum", tensor),
+            (4, "product", flat),
+        ],
+        &[0, 1, 2],
+        vec![
+            collection_statement(MirCollectionOp::TensorAdd, &[0, 0], 3, tensor),
+            copy_statement(1, 3, tensor),
+            collection_statement(MirCollectionOp::TensorMul, &[0, 0], 4, flat),
+            copy_statement(2, 4, flat),
+        ],
+        None,
+        Vec::new(),
+        vacuum,
+        true,
+    );
+    function.params[1].mode = MirParamMode::MutRef;
+    function.params[2].mode = MirParamMode::MutRef;
+    let validated = validated(&types, vec![function]);
+    let (program, _semantics) = build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .expect("stores of different domains keep one kernel per output");
+    assert_eq!(program.kernels.len(), 2, "no fusion across domains");
+    let writes = |kernel: usize| -> Vec<&str> {
+        program.kernels[kernel]
+            .resources
+            .iter()
+            .filter(|resource| resource.access == MirKernelResourceAccess::Write)
+            .map(|resource| resource.buffer.name.as_str())
+            .collect()
+    };
+    assert_eq!(writes(0), vec!["m"], "the first kernel writes `m` only");
+    assert_eq!(writes(1), vec!["v"], "the second kernel writes `v` only");
 }
 
 /// A store to the output parameter that no kernel can carry (the first

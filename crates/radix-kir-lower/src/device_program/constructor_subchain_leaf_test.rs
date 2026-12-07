@@ -27,6 +27,7 @@ fn chain(output: u32) -> KernelSubchain {
         produced: Some(MirLocalId(output)),
         outputs: vec![MirLocalId(output)],
         output_param: None,
+        extra_output_params: Vec::new(),
     }
 }
 

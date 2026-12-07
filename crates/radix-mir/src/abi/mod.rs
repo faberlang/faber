@@ -71,7 +71,7 @@ pub use resource::*;
 /// Kernel result layout and its presence carrier; owned by `result.rs`.
 pub use result::*;
 /// Kernel form recognition and parameter-copy alias analysis; owned by `signature.rs`.
-pub use signature::{ParameterAliases, grid_reduce_helper_tensors};
+pub use signature::{ParameterAliases, grid_reduce_helper_tensors, same_output_domain};
 /// Signature assembly details shared within MIR, not additional public entry recognition APIs.
 pub use signature::{
     append_gather_axis_extent_resources, append_matmul_runtime_extent_resources,
