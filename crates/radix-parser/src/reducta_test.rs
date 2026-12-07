@@ -625,10 +625,6 @@ fn lockstep_refusals_carry_their_named_issue() {
             radix_diagnostics::DiagnosticId::ReductionLockstepGroupRefused,
         ),
         (
-            "reducta via summa ex a cum b filum lane sit x cum y { redde x }",
-            radix_diagnostics::DiagnosticId::ReductionLockstepLaneRefused,
-        ),
-        (
             "reducta via summa ex a, ex b sit x { redde x }",
             radix_diagnostics::DiagnosticId::ReductionCommaClause,
         ),

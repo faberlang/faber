@@ -921,7 +921,7 @@ pub(super) fn check_reduction_expr(
     span: Span,
 ) -> TypeId {
     let thread = directive.is_some();
-    if !lockstep.is_empty() && (group.is_some() || thread) {
+    if !lockstep.is_empty() && group.is_some() {
         checker.error_id(
             SemanticErrorKind::LoweringError,
             radix_diagnostics::DiagnosticId::ReductionLockstepUnsupported,
@@ -1072,6 +1072,17 @@ pub(super) fn check_reduction_expr(
         }
         None => coordinates.len().max(1),
     };
+    if !lockstep.is_empty()
+        && thread
+        && (rank != 2 || directive != Some(radix_hir::HirFilumDirective::Lane))
+    {
+        checker.error_id(
+            SemanticErrorKind::LoweringError,
+            radix_diagnostics::DiagnosticId::ReductionLockstepUnsupported,
+            span,
+        );
+        return checker.error_type;
+    }
     if !lockstep.is_empty() && coordinates.is_empty() && walk_coordinates.is_empty() {
         let name = binding.map_or(Symbol(0), |(_, name)| name);
         for _ in 0..rank {

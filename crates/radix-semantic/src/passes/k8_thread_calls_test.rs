@@ -819,3 +819,56 @@ functio peek(de tensor<f32, [4]> t, i32 at) → f32 ⇥ textus {
         "written_storage_neighbor_read",
     );
 }
+
+#[test]
+fn lane_local_vector_literal_conversion_is_independent() {
+    accepted(&kernel(
+        "",
+        "sit vector<f32, [3]> v ↤ [value, value + 1.0, value + 2.0]\n        out[i] ← v ⋅ v",
+    ));
+}
+
+#[test]
+fn lane_rank_two_lockstep_reduction_analyzes() {
+    accepted(
+        r"
+@ nucleum
+@ publica
+functio k(de tensor<f32, [2, 3]> a, de tensor<f32, [2, 3]> b, in tensor<f32, [1]> out) → vacuum {
+    out[0] ← reducta via summa ex a cum b apud [i, j] filum lane sit x cum y { redde x * y }
+}
+",
+    );
+}
+
+#[test]
+fn vector_literal_does_not_hide_neighbor_reads() {
+    rejected(
+        &kernel(
+            "",
+            "sit vector<f32, [3]> v ↤ [value, value, out[i + 1]]\n        out[i] ← v[0]",
+        ),
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn lane_conversion_to_storage_is_still_unproved() {
+    rejected(
+        &kernel("", "out[i] ↤ \"5\" ⊥ 0.0"),
+        "unproved_conversion_effect",
+    );
+}
+
+#[test]
+fn lane_lockstep_shape_mismatch_is_rejected() {
+    assert_rejects_with_id_la(
+        r"
+@ nucleum
+functio k(de tensor<f32, [2, 3]> a, de tensor<f32, [2, 4]> b, in tensor<f32, [1]> out) → vacuum {
+    out[0] ← reducta via summa ex a cum b apud [i, j] filum lane sit x cum y { redde x * y }
+}
+",
+        radix_diagnostics::DiagnosticId::ReductionLockstepShapeUnproven,
+    );
+}

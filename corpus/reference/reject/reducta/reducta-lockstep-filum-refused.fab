@@ -4,17 +4,18 @@ term = "reducta"
 kind = "reject"
 grammar = ["reducta_expr", "reducta_op", "reducta_source", "filum_clause", "reducta_body"]
 category = "reduction"
-summary = "A lockstep reduction takes no thread clause."
+summary = "A rank-one lockstep reduction does not admit thread lane."
 syntax = "reducta via <op> ex <tensor> cum <tensor> filum lane sit x cum y { redde term }"
 related = ["reducta", "cum", "filum"]
 locale = "la"
-diagnostics = ["E0228"]
+diagnostics = ["E0734"]
 
 [case.expect]
 check_only = true
 
 +++ faber
 
+@ nucleum
 functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus {
     redde reducta via summa ex a cum b filum lane sit x cum y { redde x }
 }

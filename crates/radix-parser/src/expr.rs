@@ -2789,9 +2789,6 @@ impl Parser {
             None
         };
         let thread = if self.is_keyword_key(radix_lexer::KeywordId::Filum) {
-            if lockstep_active {
-                return Err(self.reduce_named_error(DiagnosticId::ReductionLockstepLaneRefused));
-            }
             self.advance();
             Some(self.parse_thread_lane_directive()?)
         } else {

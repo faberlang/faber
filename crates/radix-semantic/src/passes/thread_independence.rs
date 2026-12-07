@@ -2172,14 +2172,27 @@ impl HirVisitor for BodyProof<'_> {
                 target,
                 source,
                 recovery,
-                ..
+                params,
             } => {
                 self.write(target);
                 self.visit_expr(source);
                 if let Some(recovery) = recovery {
                     self.visit_expr(recovery);
                 }
-                self.decline(expr.span, "unproved_conversion_effect");
+                // A literal's elements have already been checked as vector elements;
+                // visiting them above still checks their reads and calls. All other
+                // conversion assignments retain the conservative effect refusal.
+                let register_vector_literal =
+                    target.ty.is_some_and(|ty| {
+                        let (_, ty) = self.types.peel_access_marker(ty);
+                        matches!(self.types.get(ty), Type::Vector(..))
+                    }) && matches!(target.kind, HirExpressionKind::Path(_))
+                        && matches!(source.kind, HirExpressionKind::Array(_))
+                        && recovery.is_none()
+                        && params.is_empty();
+                if !register_vector_literal {
+                    self.decline(expr.span, "unproved_conversion_effect");
+                }
             }
             HirExpressionKind::Index(object, index) => {
                 // A component of a register-class value is no storage access,

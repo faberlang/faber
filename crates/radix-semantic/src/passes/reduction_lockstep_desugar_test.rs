@@ -408,10 +408,10 @@ fn synthetic_walk_coordinates_keep_ids_but_get_distinct_names() {
 }
 
 #[test]
-fn grouped_and_thread_lockstep_remain_for_qualification() {
+fn grouped_lockstep_remains_for_qualification() {
     let mut types = TypeTable::new();
     let (elem, tensor) = tensor_types(&mut types);
-    for (grouped, thread) in [(true, false), (false, true), (true, true)] {
+    for (grouped, thread) in [(true, false), (true, true)] {
         let mut original = reduction(path(FIRST, 11, tensor), path(SECOND, 12, tensor), elem);
         let HirExpressionKind::Reduction { group, filum, .. } = &mut original.kind else {
             panic!()

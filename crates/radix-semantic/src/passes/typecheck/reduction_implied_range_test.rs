@@ -612,7 +612,7 @@ fn refused_non_range_lockstep_checks_sources_before_binders() {
 }
 
 #[test]
-fn lockstep_group_and_thread_are_refused_before_source_dispatch() {
+fn lockstep_group_is_refused_before_source_dispatch() {
     use radix_hir::HirReductionLockstep;
     use radix_lexer::{Span, Symbol};
     use radix_target::Target;
@@ -625,7 +625,7 @@ fn lockstep_group_and_thread_are_refused_before_source_dispatch() {
     let tensor = types.intern(Type::Tensor(elem, shape));
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     for tensor_source in [false, true] {
-        for (grouped, thread) in [(true, false), (false, true), (true, true)] {
+        for (grouped, thread) in [(true, false), (true, true)] {
             let source = || {
                 if tensor_source {
                     let mut source = expr(HirExpressionKind::Path(DefId(100)));

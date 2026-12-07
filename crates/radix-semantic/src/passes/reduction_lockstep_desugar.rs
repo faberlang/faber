@@ -66,10 +66,17 @@ impl HirVisitorMut for Rewriter<'_> {
             return;
         };
 
+        // A hoisted source needs an enclosing statement scope. A block around a lane
+        // reduction hides it from grid selection, so leave such heads for the named
+        // qualification refusal rather than accidentally executing them serially.
         if lockstep.is_empty()
             || body.is_none()
             || group.is_some()
             || filum.is_some()
+                && (!matches!(source.kind, HirExpressionKind::Path(_))
+                    || lockstep
+                        .iter()
+                        .any(|extra| !matches!(extra.source.kind, HirExpressionKind::Path(_))))
             || tensor_shape(source.ty, self.types).is_none()
         {
             expr.kind = HirExpressionKind::Reduction {
@@ -257,6 +264,16 @@ impl HirVisitorMut for Rewriter<'_> {
             ty: expr.ty,
             span: expr.span,
         };
+        // Do not wrap a lane reduction in an empty block: grid selection must see it.
+        if statements.is_empty()
+            && matches!(
+                &reduction.kind,
+                HirExpressionKind::Reduction { filum: Some(_), .. }
+            )
+        {
+            *expr = reduction;
+            return;
+        }
         let wrapper_id = self.ids.next_hir();
         expr.id = wrapper_id;
         expr.kind = HirExpressionKind::Block(HirBlock::simple(
