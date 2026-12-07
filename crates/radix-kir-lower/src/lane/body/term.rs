@@ -36,8 +36,8 @@ pub(in crate::lane) enum TermArg {
     /// A tensor of the stage the term is lowered into, and the axes whose
     /// run-time extents the stage binds.
     Buffer(Buffer, Vec<u8>),
-    /// Flattened tensor fields of a class parameter.
-    TensorFields(Vec<(Symbol, Buffer, Vec<u8>)>),
+    /// A class parameter, with an optional packed record and flattened tensor fields.
+    TensorFields(Option<RecordParam>, Vec<(Symbol, Buffer, Vec<u8>)>),
     /// A record the stage binds as one packed parameter.
     Record(RecordParam),
     /// A vector, given lane by lane: each lane's expression and its scalar type.
@@ -130,8 +130,11 @@ pub(in crate::lane) fn lower_term(request: TermLowering<'_>) -> Result<Term, Low
                 }
                 bindings.buffers.map.insert((param.local, None), buffer);
             }
-            TermArg::TensorFields(fields) => {
+            TermArg::TensorFields(record, fields) => {
                 params.push(None);
+                if let Some(record) = record {
+                    bindings.params.records.insert(param.local, record);
+                }
                 for (field, buffer, axes) in fields {
                     for axis in axes {
                         bindings.buffers.extents.insert((buffer.name.clone(), axis));

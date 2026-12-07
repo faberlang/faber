@@ -1741,8 +1741,9 @@ pub(crate) enum TermParam {
         /// into the tensor reads.
         axes: Vec<u8>,
     },
-    /// Tensor fields of a class parameter, flattened into separate buffers.
+    /// A class parameter, with an optional packed record and tensor fields flattened into buffers.
     TensorFields(
+        Option<RecordParam>,
         Vec<(
             radix_lexer::Symbol,
             String,
@@ -1942,7 +1943,7 @@ pub(super) fn lower_term_with_config(
             TermParam::Scalar { expr, scalar } => TermArg::Scalar { expr, scalar },
             TermParam::Record(record) => TermArg::Record(record),
             TermParam::Vector(lanes) => TermArg::Vector(lanes),
-            TermParam::TensorFields(fields) => {
+            TermParam::TensorFields(record, fields) => {
                 let mut buffers = Vec::with_capacity(fields.len());
                 for (field, name, ty, count, axes) in fields {
                     let element = tensor_element(context, ty)
@@ -1966,7 +1967,7 @@ pub(super) fn lower_term_with_config(
                         axes,
                     ));
                 }
-                TermArg::TensorFields(buffers)
+                TermArg::TensorFields(record, buffers)
             }
             TermParam::Tensor { name, count, axes } => {
                 let element = tensor_element(context, param.ty)

@@ -523,21 +523,36 @@ pub(crate) fn lower_captures(
         if !fields.is_empty()
             && captured_kind(context, param.ty).is_err()
             && let Some(used) = captured_fields(helper, param.local)
-            && used.iter().any(|field| {
-                fields
-                    .iter()
-                    .any(|resource| resource.source_field() == Some(*field))
-            })
         {
-            if used.iter().any(|field| {
+            let needs_record = used.iter().any(|field| {
                 !fields
                     .iter()
                     .any(|resource| resource.source_field() == Some(*field))
-            }) {
-                return Err(refuse(
-                    "a grid reduction term capturing a non-tensor class field",
-                ));
-            }
+            });
+            let record = if needs_record {
+                let resource = signature
+                    .resources_by_binding()
+                    .find(|resource| {
+                        resource.source_local == Some(local)
+                            && matches!(resource.kind, MirKernelResourceKind::StructParam { .. })
+                    })
+                    .ok_or(refuse(
+                        "a grid reduction term capturing an unbound class field",
+                    ))?;
+                let (param, record) = crate::lane::record_param(context, resource)?;
+                let radix_kir::Param::Scalar {
+                    name,
+                    ty: radix_kir::Type::Record(ty),
+                    ..
+                } = param
+                else {
+                    return Err(shape("a record parameter that is not a record"));
+                };
+                captures.push(TermCapture::Record { name, record: ty });
+                Some(record)
+            } else {
+                None
+            };
             let mut field_args = Vec::with_capacity(used.len());
             for resource in fields.into_iter().filter(|resource| {
                 resource
@@ -597,7 +612,7 @@ pub(crate) fn lower_captures(
                 });
                 field_args.push((field, name, ty, count, axes));
             }
-            args.push(crate::lane::TermParam::TensorFields(field_args));
+            args.push(crate::lane::TermParam::TensorFields(record, field_args));
             continue;
         }
         let resource = signature
