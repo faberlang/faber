@@ -1625,3 +1625,6 @@ fn nullable_carry_reference_cases_lower_to_clif() {
 
 #[path = "device_i16_pipeline_test.rs"]
 mod device_i16_pipeline_test;
+
+#[path = "transitive_vector_pipeline_test.rs"]
+mod transitive_vector_pipeline_test;

@@ -2048,8 +2048,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
 
     /// Use the normal destination as a witness when present. A discarded result
     /// contributes nothing. Already-bound runtime sizes win over the result's
-    /// distinct runtime origin; other rejected witnesses append an error and
-    /// fail. As with argument inference, acceptance is not assignability proof.
+    /// distinct runtime origin. A rejected, parameter-bearing destination is
+    /// deferred until specialization; other rejected witnesses append an error.
+    /// As with argument inference, acceptance is not assignability proof.
     #[allow(clippy::too_many_arguments)]
     fn bind_call_destination(
         &mut self,
@@ -2084,6 +2085,12 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             *bindings = trial_bindings;
             *shape_bindings = trial_shapes;
             *policy_bindings = trial_policies;
+            return Some(());
+        }
+        // A template-local result may still carry the caller’s type parameters.
+        // It cannot override concrete argument witnesses; validation checks the
+        // specialized destination once its types have been finalized.
+        if type_contains_param(self.types(), actual.semantic_id()) {
             return Some(());
         }
         let mut conflicts = Vec::new();
