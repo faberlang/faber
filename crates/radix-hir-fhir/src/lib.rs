@@ -81,6 +81,8 @@ mod carried_reduce_test;
 #[cfg(test)]
 mod ranged_list_test;
 #[cfg(test)]
+mod sexp_migrated_test;
+#[cfg(test)]
 mod shaped_compare_test;
 #[cfg(test)]
 mod shaped_conversion_test;
@@ -95,8 +97,6 @@ pub use artifact::DisplayTokensWire;
 pub use artifact::*;
 /// Positional postcard unit decoding boundary.
 pub use decode::decode;
-#[cfg(test)]
-pub use decode::encode;
 /// Structured unit decode, integrity, and reconstruction failures.
 pub use error::HirArtifactError;
 /// Package metadata, defined in [`package`].

@@ -5,7 +5,6 @@
 //! the validator holds it to the same referential rules as any leaf: its path
 //! symbol must resolve in the artifact's interner table.
 
-use crate::decode::{decode, encode};
 use crate::test_support::text_stub_artifact as stub_artifact;
 use radix_hir::{HirBlock, HirExpression, HirExpressionKind, HirId, HirItemKind};
 use radix_lexer::{Span, Symbol};
@@ -49,8 +48,12 @@ fn insere_node_round_trips_with_its_path() {
 #[test]
 fn insere_node_with_a_dangling_path_symbol_fails_closed() {
     let artifact = insere_artifact(Symbol(97));
-    let err = decode(&encode(&artifact).expect("encode"))
-        .expect_err("dangling embed path symbol must fail closed");
+    let err = crate::validate::validate_referential_integrity(
+        &artifact,
+        artifact.types.type_count(),
+        artifact.interner.len(),
+    )
+    .expect_err("dangling embed path symbol must fail closed");
     assert!(
         matches!(
             err,

@@ -16,9 +16,6 @@ use crate::error::HirArtifactError;
 use crate::shape::wire_shape_hash;
 use crate::validate::validate_referential_integrity;
 
-#[cfg(test)]
-pub use postcard::to_allocvec as encode;
-
 /// Decode exactly one module snapshot and check its wire and reference integrity.
 ///
 /// The first two positional fields are checked before full deserialization: the

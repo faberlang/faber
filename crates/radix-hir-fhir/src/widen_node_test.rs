@@ -5,7 +5,6 @@
 //! referential rules as any typed node: the operand subtree validates and both
 //! the `from` and `to` types must resolve in the artifact's type table.
 
-use crate::decode::{decode, encode};
 use crate::test_support::text_stub_artifact as stub_artifact;
 use radix_hir::{HirBlock, HirExpression, HirExpressionKind, HirId, HirItemKind, HirLiteral};
 use radix_lexer::Span;
@@ -71,8 +70,12 @@ fn widen_node_round_trips_with_both_types() {
 fn widen_node_with_a_dangling_type_fails_closed() {
     for (from, to) in [(TypeId(0), TypeId(9_999)), (TypeId(9_999), TypeId(0))] {
         let artifact = widen_artifact(from, to);
-        let err = decode(&encode(&artifact).expect("encode"))
-            .expect_err("a dangling widen type must fail closed");
+        let err = crate::validate::validate_referential_integrity(
+            &artifact,
+            artifact.types.type_count(),
+            artifact.interner.len(),
+        )
+        .expect_err("a dangling widen type must fail closed");
         assert!(
             matches!(
                 err,

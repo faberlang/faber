@@ -1,8 +1,8 @@
 //! `HirExpressionKind::ShapedCompare` round-trip and validation on the FHIR wire (schema 119).
 
 use crate::artifact::SCHEMA_VERSION;
-use crate::test_support::stub_artifact;
-use crate::{decode, encode};
+use crate::test_support::text_stub_artifact as stub_artifact;
+use crate::{decode_sexp as decode, encode_sexp as encode};
 use radix_hir::{HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral};
 use radix_lexer::Span;
 use radix_types::shaped_compare::{

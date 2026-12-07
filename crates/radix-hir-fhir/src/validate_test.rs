@@ -1,5 +1,5 @@
-use crate::decode::{decode, encode};
-use crate::test_support::stub_artifact;
+use crate::test_support::text_stub_artifact as stub_artifact;
+use crate::{decode_sexp as decode, encode_sexp as encode};
 use radix_hir::{
     HirBlock, HirExpression, HirExpressionKind, HirId, HirItemKind, HirLiteral, HirParam,
     HirParamMode, HirRangeKind, HirStatement, HirStatementKind,
@@ -10,6 +10,16 @@ use radix_types::{
     BitsWidth, DefId, FloatPolicy, IndexExpr, NumericWidth, Primitive, Type, TypeId, TypeTable,
     USER_DEF_ID_BASE,
 };
+
+// Text represents symbols by name and cannot encode dangling symbol indices. Exercise
+// the same integrity walk directly for deliberately unrepresentable fixtures.
+fn validate_fixture(artifact: &crate::HirArtifact) -> Result<(), crate::HirArtifactError> {
+    crate::validate::validate_referential_integrity(
+        artifact,
+        artifact.types.type_count(),
+        artifact.interner.len(),
+    )
+}
 
 fn lit(id: u32, value: u64) -> HirExpression {
     HirExpression {
@@ -83,7 +93,7 @@ fn file_interface_identity_rejects_empty_provider_and_module_path() {
 /// round trip must preserve the variant rather than flattening it to `Any`.
 #[test]
 fn round_trip_preserves_float_generic_constraint() {
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     stub_function(&mut artifact).type_params = vec![radix_hir::HirTypeParam {
         domain: None,
         def_id: DefId(USER_DEF_ID_BASE + 1),
@@ -94,8 +104,8 @@ fn round_trip_preserves_float_generic_constraint() {
         default: None,
     }];
 
-    let bytes = encode(&artifact).expect("encode float generic constraint");
-    let decoded = decode(&bytes).expect("decode float generic constraint");
+    let bytes = crate::encode_sexp(&artifact).expect("encode float generic constraint");
+    let decoded = crate::decode_sexp(&bytes).expect("decode float generic constraint");
     let HirItemKind::Function(func) = &decoded.hir.items[0].kind else {
         panic!("stub artifact item must be a function");
     };
@@ -178,7 +188,7 @@ fn decode_accepts_def_sites_inside_parameter_default() {
 
 #[test]
 fn decode_checks_cli_argument_defaults() {
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     let mut types = TypeTable::new();
     let ty = types.intern(Type::Error);
     artifact.types = types.snapshot();
@@ -201,7 +211,7 @@ fn decode_checks_cli_argument_defaults() {
         span: Span::default(),
     });
 
-    let err = crate::decode(&crate::encode(&artifact).expect("encode artifact"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode artifact"))
         .expect_err("a CLI argument default's dangling definition must fail closed");
     assert!(
         matches!(
@@ -217,7 +227,7 @@ fn decode_accepts_host_path_to_declared_backward_companion() {
     use crate::artifact::{RadixBackwardWire, RadixLaneEntryWire, RadixLaneWire};
     let mut artifact = stub_artifact();
     artifact.radix_lanes.push(RadixLaneEntryWire {
-        def_id: DefId(0),
+        def_id: DefId(USER_DEF_ID_BASE + 1),
         lane: RadixLaneWire::Air,
         backward: Some(RadixBackwardWire {
             companion_name: Symbol(0),
@@ -244,7 +254,7 @@ fn decode_accepts_host_path_to_declared_backward_companion() {
 
 #[test]
 fn decode_rejects_host_path_to_undeclared_backward_companion() {
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     stub_function(&mut artifact).body = Some(HirBlock::simple(
         Vec::new(),
         Some(Box::new(HirExpression {
@@ -256,7 +266,7 @@ fn decode_rejects_host_path_to_undeclared_backward_companion() {
         Span::default(),
     ));
 
-    let err = decode(&encode(&artifact).expect("encode artifact"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode artifact"))
         .expect_err("undeclared companion path must fail validation");
     assert!(
         matches!(
@@ -276,7 +286,7 @@ fn decode_accepts_synthesized_backward_companion_identity() {
     use crate::artifact::{RadixBackwardWire, RadixLaneEntryWire, RadixLaneWire};
     let mut artifact = stub_artifact();
     artifact.radix_lanes.push(RadixLaneEntryWire {
-        def_id: DefId(0),
+        def_id: DefId(USER_DEF_ID_BASE + 1),
         lane: RadixLaneWire::Air,
         backward: Some(RadixBackwardWire {
             companion_name: Symbol(0),
@@ -478,8 +488,7 @@ fn itera_range_dangling_binder_symbol_fails_closed() {
     let mut bindings = range_product_bindings();
     bindings[1].1 = Symbol(97);
     let artifact = range_product_artifact(bindings);
-    let bytes = encode(&artifact).expect("encode artifact");
-    let err = decode(&bytes).expect_err("dangling binder symbol must fail closed");
+    let err = validate_fixture(&artifact).expect_err("dangling binder symbol must fail closed");
     assert!(
         matches!(
             err,
@@ -500,16 +509,16 @@ fn dangling_provenance_identity_fails_closed() {
     let mut artifact = stub_artifact();
     artifact.capability_provenance = crate::artifact::FunctionProvenanceTableWire {
         functions: vec![crate::artifact::FunctionProvenanceWire {
-            function: DefId(0),
+            function: DefId(USER_DEF_ID_BASE + 1),
             returned_borrow: crate::artifact::ReturnedBorrowWire::None,
             required_regions: Vec::new(),
             last_uses: vec![crate::artifact::LastUseWire {
-                borrower: DefId(0),
+                borrower: DefId(USER_DEF_ID_BASE + 1),
                 site: radix_hir::HirId(9_999),
             }],
         }],
     };
-    let err = crate::decode(&postcard::to_allocvec(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("dangling last-use HirId must fail closed");
     assert!(
         matches!(
@@ -524,7 +533,7 @@ fn dangling_provenance_identity_fails_closed() {
 
 #[test]
 fn dangling_resolved_use_local_fails_closed() {
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     artifact
         .resolved_uses
         .push(crate::artifact::ResolvedUseWire {
@@ -533,7 +542,7 @@ fn dangling_resolved_use_local_fails_closed() {
             enclosing: None,
             local: Some(DefId(999_999)),
         });
-    let err = crate::decode(&postcard::to_allocvec(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("dangling resolved-use local DefId must fail closed");
     assert!(
         matches!(
@@ -552,7 +561,7 @@ fn valid_resolved_use_local_round_trips() {
             key: crate::artifact::ResolvedUseKeyWire::Portable("pkg::item".to_string()),
             kind: crate::artifact::ResolvedUseKindWire::Path,
             enclosing: None,
-            local: Some(DefId(0)),
+            local: Some(DefId(USER_DEF_ID_BASE + 1)),
         },
         crate::artifact::ResolvedUseWire {
             key: crate::artifact::ResolvedUseKeyWire::Portable("pkg::other".to_string()),
@@ -664,7 +673,7 @@ fn authored_type_artifact() -> crate::artifact::HirArtifact {
         },
         radix_hir::HirAuthoredTypeUse {
             site: radix_hir::HirTypeSite {
-                owner: radix_hir::HirOwnerRef::Def(DefId(0)),
+                owner: radix_hir::HirOwnerRef::Def(DefId(USER_DEF_ID_BASE + 1)),
                 slot: radix_hir::HirTypeSlot::Return,
             },
             form: radix_hir::HirTypeForm {
@@ -771,9 +780,10 @@ fn zero_argument_u8_array_form_validates() {
     ];
     for element in byte_spellings {
         let artifact = zero_arg_array_artifact(element.clone());
-        crate::decode(&crate::encode(&artifact).expect("encode u8-array artifact")).unwrap_or_else(
-            |err| panic!("zero-argument u8 array {element:?} must validate: {err:?}"),
-        );
+        crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode u8-array artifact"))
+            .unwrap_or_else(|err| {
+                panic!("zero-argument u8 array {element:?} must validate: {err:?}")
+            });
     }
 }
 
@@ -785,8 +795,10 @@ fn zero_argument_non_u8_array_form_fails_closed() {
     ];
     for element in rejected_elements {
         let artifact = zero_arg_array_artifact(element.clone());
-        let err = crate::decode(&crate::encode(&artifact).expect("encode non-u8-array artifact"))
-            .expect_err("a zero-argument non-u8 array form must fail closed");
+        let err = crate::decode_sexp(
+            &crate::encode_sexp(&artifact).expect("encode non-u8-array artifact"),
+        )
+        .expect_err("a zero-argument non-u8 array form must fail closed");
         assert!(
             matches!(
                 err,
@@ -872,9 +884,10 @@ fn imported_alias_head_over_collection_bodies_round_trips() {
     ];
     for body in bodies {
         let artifact = imported_alias_artifact(body, vec![Symbol(3), Symbol(4)], Vec::new());
-        let decoded =
-            crate::decode(&crate::encode(&artifact).expect("encode imported-alias artifact"))
-                .expect("an imported alias head over a collection body must validate");
+        let decoded = crate::decode_sexp(
+            &crate::encode_sexp(&artifact).expect("encode imported-alias artifact"),
+        )
+        .expect("an imported alias head over a collection body must validate");
         let authored = &decoded.presentation.authored_types[0].form;
         assert_eq!(
             authored.head,
@@ -901,7 +914,7 @@ fn imported_alias_head_fails_closed_on_arguments_and_path() {
         vec![Symbol(3), Symbol(4)],
         vec![child(radix_types::TypeId(0))],
     );
-    let err = crate::decode(&crate::encode(&with_arguments).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&with_arguments).expect("encode"))
         .expect_err("an imported alias head carries no authored arguments");
     assert!(
         matches!(
@@ -915,7 +928,7 @@ fn imported_alias_head_fails_closed_on_arguments_and_path() {
     );
 
     let empty_path = imported_alias_artifact(array, Vec::new(), Vec::new());
-    let err = crate::decode(&crate::encode(&empty_path).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&empty_path).expect("encode"))
         .expect_err("an imported alias head names a path");
     assert!(
         matches!(
@@ -929,7 +942,7 @@ fn imported_alias_head_fails_closed_on_arguments_and_path() {
     );
 
     let dangling = imported_alias_artifact(array, vec![Symbol(99)], Vec::new());
-    crate::decode(&crate::encode(&dangling).expect("encode"))
+    validate_fixture(&dangling)
         .expect_err("an imported alias path symbol must exist in the interner");
 }
 
@@ -1002,7 +1015,7 @@ fn bounded_octeti_authored_list_form_validates() {
     // The authored `list<b8, N>`: a LONG list head over one `b8` element, the
     // capacity carried by the root witness.
     let artifact = bounded_octeti_artifact(TypeFormLevel::LONG, |b8| vec![bits_child(b8)]);
-    crate::decode(&crate::encode(&artifact).expect("encode bounded octeti artifact"))
+    crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode bounded octeti artifact"))
         .unwrap_or_else(|err| panic!("an authored list<b8, N> form must validate: {err:?}"));
 }
 
@@ -1011,7 +1024,7 @@ fn assert_bounded_octeti_rejected(
     issue: &str,
     what: &str,
 ) {
-    let err = crate::decode(&crate::encode(artifact).expect("encode malformed artifact"))
+    let err = crate::decode_sexp(&crate::encode_sexp(artifact).expect("encode malformed artifact"))
         .expect_err("a malformed bounded octeti form must fail closed");
     assert!(
         matches!(
@@ -1151,7 +1164,7 @@ fn generic_alias_named_form_annotation_loads() {
     // the recorded alias body is parametric, so the named form matches it only
     // through the generic fallback's structural binding of `T`.
     let artifact = generic_alias_named_form_artifact(Type::Primitive(Primitive::Int));
-    crate::decode(&crate::encode(&artifact).expect("encode generic alias artifact"))
+    crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode generic alias artifact"))
         .unwrap_or_else(|err| panic!("a generic transparent alias annotation must load: {err:?}"));
 }
 
@@ -1161,8 +1174,11 @@ fn generic_alias_named_form_wrong_arg_fails_closed() {
     // `string`; binding `T` to `string` cannot match `list<int>`, so the
     // generic fallback refuses exactly like the non-generic witness path.
     let artifact = generic_alias_named_form_artifact(Type::Primitive(Primitive::String));
-    let err = crate::decode(&crate::encode(&artifact).expect("encode generic alias artifact"))
-        .expect_err("a generic alias argument that contradicts the site witness must fail closed");
+    let err =
+        crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode generic alias artifact"))
+            .expect_err(
+                "a generic alias argument that contradicts the site witness must fail closed",
+            );
     assert!(
         matches!(
             err,
@@ -1254,15 +1270,17 @@ fn transparent_alias_record_tensor_equal_shapes_validate() {
     // Alias body and site each carry their own tuple/dimension index IDs, but
     // the tensor extent expression is structurally identical.
     let artifact = transparent_tensor_record_alias_artifact(4);
-    crate::decode(&crate::encode(&artifact).expect("encode alias artifact"))
+    crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode alias artifact"))
         .unwrap_or_else(|err| panic!("a structurally equal tensor alias must load: {err:?}"));
 }
 
 #[test]
 fn transparent_alias_record_tensor_wrong_shape_fails_closed() {
     let artifact = transparent_tensor_record_alias_artifact(5);
-    let err = crate::decode(&crate::encode(&artifact).expect("encode mismatched alias artifact"))
-        .expect_err("a different tensor extent must not match the alias body");
+    let err = crate::decode_sexp(
+        &crate::encode_sexp(&artifact).expect("encode mismatched alias artifact"),
+    )
+    .expect_err("a different tensor extent must not match the alias body");
     assert!(
         matches!(
             err,
@@ -1368,7 +1386,7 @@ fn generic_alias_annotation_loads() {
     // only through the generic fallback's structural binding of `T`.
     let element = Type::SizedNumeric(Primitive::Int, NumericWidth::U32);
     let artifact = generic_alias_type_artifact(element);
-    crate::decode(&crate::encode(&artifact).expect("encode generic alias artifact"))
+    crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode generic alias artifact"))
         .unwrap_or_else(|err| panic!("a generic transparent alias annotation must load: {err:?}"));
 }
 
@@ -1379,8 +1397,11 @@ fn generic_alias_annotation_mismatched_element_fails_closed() {
     // match catches the contradiction and it must refuse rather than accept.
     let element = Type::SizedNumeric(Primitive::Int, NumericWidth::U64);
     let artifact = generic_alias_type_artifact(element);
-    let err = crate::decode(&crate::encode(&artifact).expect("encode generic alias artifact"))
-        .expect_err("a generic alias whose element contradicts the authored argument must fail");
+    let err =
+        crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode generic alias artifact"))
+            .expect_err(
+                "a generic alias whose element contradicts the authored argument must fail",
+            );
     assert!(
         matches!(
             err,
@@ -1396,8 +1417,9 @@ fn generic_alias_annotation_mismatched_element_fails_closed() {
 #[test]
 fn authored_types_v9_round_trip_preserves_nested_forms() {
     let artifact = authored_type_artifact();
-    let bytes = crate::encode(&artifact).expect("encode authored type artifact");
-    let decoded = crate::decode(&bytes).expect("schema-v9 authored type artifact must validate");
+    let bytes = crate::encode_sexp(&artifact).expect("encode authored type artifact");
+    let decoded =
+        crate::decode_sexp(&bytes).expect("schema-v9 authored type artifact must validate");
     assert_eq!(
         decoded.presentation.authored_types,
         artifact.presentation.authored_types
@@ -1428,7 +1450,7 @@ fn short_raw_bits_array_child_validates() {
     // The fused short list form admits raw bit widths as well as numeric widths:
     // `lb8` is the byte-list spelling used by tensor byte conversion.
     let artifact = short_b8_array_artifact();
-    crate::decode(&crate::encode(&artifact).expect("encode short byte-list artifact"))
+    crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode short byte-list artifact"))
         .unwrap_or_else(|err| panic!("a short raw-bits list child is legal: {err:?}"));
 }
 
@@ -1451,8 +1473,10 @@ fn short_raw_bits_tensor_child_still_fails_closed() {
         args: vec![bits_child(b8), radix_hir::HirTypeFormArg::Size(shape)],
         label: None,
     };
-    let err = crate::decode(&crate::encode(&artifact).expect("encode malformed tensor artifact"))
-        .expect_err("a fused short tensor needs a sized-numeric child");
+    let err = crate::decode_sexp(
+        &crate::encode_sexp(&artifact).expect("encode malformed tensor artifact"),
+    )
+    .expect_err("a fused short tensor needs a sized-numeric child");
     assert!(
         matches!(
             err,
@@ -1491,7 +1515,7 @@ fn bare_bits_annotation_validates() {
     // A bare `b8` width word is authored at SHORT level with no arguments;
     // the loader must accept the form the parser records for it.
     let artifact = semantic_width_artifact(Type::Bits(BitsWidth::B8), TypeFormLevel::SHORT);
-    crate::decode(&crate::encode(&artifact).expect("encode bare bits artifact"))
+    crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode bare bits artifact"))
         .unwrap_or_else(|err| panic!("a bare b8 annotation must validate: {err:?}"));
 }
 
@@ -1502,7 +1526,7 @@ fn trapping_float_policy_form_validates() {
         Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32),
         TypeFormLevel::POLICY,
     );
-    crate::decode(&crate::encode(&artifact).expect("encode trapping float artifact"))
+    crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode trapping float artifact"))
         .unwrap_or_else(|err| panic!("a trapping<f32> annotation must validate: {err:?}"));
 }
 
@@ -1513,7 +1537,7 @@ fn duplicate_authored_type_site_fails_closed() {
         .presentation
         .authored_types
         .push(artifact.presentation.authored_types[0].clone());
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("duplicate type sites must fail closed");
     assert!(matches!(
         err,
@@ -1529,7 +1553,7 @@ fn unknown_authored_type_owner_fails_closed() {
     let mut artifact = authored_type_artifact();
     artifact.presentation.authored_types[0].site.owner =
         radix_hir::HirOwnerRef::Def(DefId(USER_DEF_ID_BASE + 999));
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("an unknown type-site owner must fail closed");
     assert!(matches!(
         err,
@@ -1541,7 +1565,7 @@ fn unknown_authored_type_owner_fails_closed() {
 fn nonexistent_type_slot_fails_closed() {
     let mut artifact = authored_type_artifact();
     artifact.presentation.authored_types[0].site.slot = radix_hir::HirTypeSlot::AliasBody;
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("a slot not legal for the owner must fail closed");
     assert!(matches!(
         err,
@@ -1564,7 +1588,7 @@ fn dangling_tuple_label_access_fails_closed() {
             expr_id: radix_hir::HirId(9_999),
             label: Symbol(1),
         });
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("a dangling label-access id must fail closed");
     assert!(
         matches!(
@@ -1583,7 +1607,7 @@ fn unknown_named_definition_fails_closed() {
         panic!("fixture must have a named form");
     };
     *def_id = DefId(USER_DEF_ID_BASE + 999);
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("unknown named definition must fail closed");
     assert!(matches!(
         err,
@@ -1598,8 +1622,8 @@ fn named_definition_kind_mismatch_fails_closed() {
     let radix_hir::HirTypeFormHead::Named { def_id, .. } = &mut record.form.head else {
         panic!("fixture must have a named form");
     };
-    *def_id = DefId(0);
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    *def_id = DefId(USER_DEF_ID_BASE + 1);
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("a function definition cannot be a named type");
     assert!(matches!(
         err,
@@ -1619,7 +1643,7 @@ fn unsupported_authored_level_fails_closed() {
         panic!("fixture must have a semantic form");
     };
     *level = TypeFormLevel(3);
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("unsupported level must fail closed");
     assert!(matches!(
         err,
@@ -1634,7 +1658,7 @@ fn unsupported_authored_level_fails_closed() {
 fn wrong_authored_arity_fails_closed() {
     let mut artifact = authored_type_artifact();
     artifact.presentation.authored_types[1].form.args.pop();
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("wrong aggregate arity must fail closed");
     assert!(matches!(
         err,
@@ -1649,7 +1673,7 @@ fn wrong_authored_arity_fails_closed() {
 fn unresolved_authored_type_id_fails_closed() {
     let mut artifact = authored_type_artifact();
     artifact.presentation.authored_types[0].form.ty = TypeId(99_999);
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("unresolved authored TypeId must fail closed");
     assert!(matches!(
         err,
@@ -1661,7 +1685,7 @@ fn unresolved_authored_type_id_fails_closed() {
 fn inferred_parameter_hole_type_slot_loads() {
     let mut artifact = authored_type_artifact();
     artifact.presentation.authored_types[0].form.head = radix_hir::HirTypeFormHead::Infer;
-    crate::decode(&crate::encode(&artifact).expect("encode"))
+    crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect("an inferred parameter with a finalized witness must load");
 }
 
@@ -1669,7 +1693,7 @@ fn inferred_parameter_hole_type_slot_loads() {
 fn hole_at_non_hole_type_slot_fails_closed() {
     let mut artifact = authored_type_artifact();
     artifact.presentation.authored_types[0].form.head = radix_hir::HirTypeFormHead::UnionHole;
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("union hole on a parameter must fail closed");
     assert!(matches!(
         err,
@@ -1681,7 +1705,7 @@ fn hole_at_non_hole_type_slot_fails_closed() {
 
     let mut artifact = authored_type_artifact();
     artifact.presentation.authored_types[1].form.head = radix_hir::HirTypeFormHead::Infer;
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("return hole must fail closed");
     assert!(matches!(
         err,
@@ -1699,7 +1723,7 @@ fn hole_at_non_hole_type_slot_fails_closed() {
 /// through [`hole_at_non_hole_type_slot_fails_closed`].
 #[test]
 fn closure_parameter_hole_type_slot_loads() {
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     let types = TypeTable::new();
     let ty = types.primitive(Primitive::Int);
     artifact.types = types.snapshot();
@@ -1745,8 +1769,8 @@ fn closure_parameter_hole_type_slot_loads() {
             label: None,
         },
     }];
-    let bytes = encode(&artifact).expect("encode artifact");
-    decode(&bytes).expect("a closure-parameter hole is a legal authored hole");
+    let bytes = crate::encode_sexp(&artifact).expect("encode artifact");
+    crate::decode_sexp(&bytes).expect("a closure-parameter hole is a legal authored hole");
 }
 
 #[test]
@@ -1758,8 +1782,8 @@ fn unresolved_named_path_symbol_fails_closed() {
         panic!("fixture must have a named form");
     };
     path[0] = Symbol(99_999);
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
-        .expect_err("unresolved named path Symbol must fail closed");
+    let err =
+        validate_fixture(&artifact).expect_err("unresolved named path Symbol must fail closed");
     assert!(matches!(
         err,
         crate::error::HirArtifactError::DanglingIndex { kind: "Symbol", .. }
@@ -1775,7 +1799,7 @@ fn unresolved_authored_size_index_fails_closed() {
         panic!("fixture must have a size argument");
     };
     *index = radix_types::IndexId(99_999);
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("unresolved authored IndexId must fail closed");
     assert!(matches!(
         err,
@@ -1790,7 +1814,7 @@ fn unresolved_authored_size_index_fails_closed() {
 fn authored_root_witness_mismatch_fails_closed() {
     let mut artifact = authored_type_artifact();
     artifact.presentation.authored_types[3].form.ty = TypeId(0);
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("root witness mismatch must fail closed");
     assert!(matches!(
         err,
@@ -1811,7 +1835,7 @@ fn family_pattern_wire_variant_requires_schema_v79() {
 
 #[test]
 fn family_pattern_before_type_test_does_not_claim_pattern_type_site() {
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     let mut types = TypeTable::new();
     let record_ty = types.record(std::iter::empty());
     let authored_ty = types.primitive(Primitive::Int);
@@ -1871,8 +1895,8 @@ fn family_pattern_before_type_test_does_not_claim_pattern_type_site() {
         },
     }];
 
-    let bytes = crate::encode(&artifact).expect("encode artifact");
-    crate::decode(&bytes)
+    let bytes = crate::encode_sexp(&artifact).expect("encode artifact");
+    crate::decode_sexp(&bytes)
         .expect("the authored type-test owns PatternType even after an earlier family arm");
 }
 
@@ -1882,7 +1906,7 @@ fn family_pattern_before_type_test_does_not_claim_pattern_type_site() {
 /// before lowering consumes it.
 #[test]
 fn call_shape_relation_marked_function_boundary_fails_closed() {
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     let mut types = TypeTable::new();
     let dim = types.intern_index(IndexExpr::Literal(2));
     artifact.types = types.snapshot();
@@ -1895,7 +1919,7 @@ fn call_shape_relation_marked_function_boundary_fails_closed() {
             boundary: crate::artifact::ShapeRelationBoundaryWire::FunctionEntry,
         }],
     }];
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("a call row carrying a non-call relation must fail closed");
     assert!(
         matches!(
@@ -1927,7 +1951,7 @@ fn dangling_type_param_constraint_fails_closed() {
         constraint: radix_hir::HirTypeParamConstraint::OneOf(vec![TypeId(99_999)]),
         default: None,
     });
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = validate_fixture(&artifact)
         .expect_err("a dangling type-param constraint TypeId must fail closed");
     assert!(
         matches!(
@@ -2002,8 +2026,7 @@ fn function_export_dangling_generic_param_name_fails_closed() {
         selective_shader_contract_roles: Vec::new(),
     };
 
-    let bytes = encode(&artifact).expect("encode artifact");
-    let err = decode(&bytes)
+    let err = validate_fixture(&artifact)
         .expect_err("a dangling generic-param name on a function export must fail closed");
     assert!(
         matches!(
@@ -2021,7 +2044,7 @@ fn function_export_valid_generic_param_name_loads() {
     use crate::artifact::{FileExportSnapshot, FileInterfaceSnapshot, ResolverSnapshot};
     use radix_types::{FuncSig, GenericParamDescriptor, GenericParamSort, TypeParamConstraint};
 
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     let types = TypeTable::new();
     let ret = types.primitive(Primitive::Int);
     artifact.types = types.snapshot();
@@ -2082,8 +2105,9 @@ fn function_export_valid_generic_param_name_loads() {
             panic!("expected function export");
         };
         sig.is_static = is_static;
-        let bytes = encode(&artifact).expect("encode artifact");
-        let decoded = decode(&bytes).expect("a valid generic-param name must keep loading");
+        let bytes = crate::encode_sexp(&artifact).expect("encode artifact");
+        let decoded =
+            crate::decode_sexp(&bytes).expect("a valid generic-param name must keep loading");
         let FileExportSnapshot::Function(decoded_sig) =
             &decoded.resolver.file_interfaces[0].1.exports[0].1
         else {
@@ -2095,7 +2119,7 @@ fn function_export_valid_generic_param_name_loads() {
 
 #[test]
 fn function_type_static_qualifier_round_trips_in_artifact() {
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     let mut types = TypeTable::new();
     let ret = types.primitive(Primitive::Int);
     let mut ids = Vec::new();
@@ -2115,7 +2139,8 @@ fn function_type_static_qualifier_round_trips_in_artifact() {
     }
     assert_ne!(ids[0], ids[1]);
     artifact.types = types.snapshot();
-    let decoded = decode(&encode(&artifact).expect("encode artifact")).expect("decode artifact");
+    let decoded = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode artifact"))
+        .expect("decode artifact");
     let decoded_types = TypeTable::from_snapshot(decoded.types).expect("restore type table");
     for (id, expected) in ids.into_iter().zip([false, true]) {
         let Type::Func(sig) = decoded_types.get(id) else {
@@ -2134,7 +2159,7 @@ fn function_type_static_qualifier_round_trips_in_artifact() {
 #[test]
 fn inferred_constructor_ascription_site_is_registered() {
     fn conversio_artifact() -> crate::artifact::HirArtifact {
-        let mut artifact = stub_artifact();
+        let mut artifact = crate::test_support::text_stub_artifact();
         let mut types = TypeTable::new();
         let target = types.intern(Type::Primitive(Primitive::Int));
         artifact.types = types.snapshot();
@@ -2183,7 +2208,7 @@ fn inferred_constructor_ascription_site_is_registered() {
         .presentation
         .exprs
         .mark(HirId(1), radix_hir::HirExprMarkKind::InferredConstructor);
-    match crate::decode(&crate::encode(&artifact).expect("encode")) {
+    match crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode")) {
         Ok(_) => {}
         Err(crate::error::HirArtifactError::InvalidPresentation { issue, .. }) => {
             assert_ne!(
@@ -2197,7 +2222,7 @@ fn inferred_constructor_ascription_site_is_registered() {
     // Id absent from the set: the same record keeps the fail-closed unknown
     // slot report.
     let artifact = conversio_artifact();
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("an unregistered AscriptionTarget site must fail closed");
     assert!(
         matches!(
@@ -2282,7 +2307,7 @@ fn generic_alias_body_matches_fails_closed() {
 /// The collector keeps alias parameter names, kinds and declaration order.
 #[test]
 fn collect_generic_alias_params_keeps_kinds_in_order() {
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     let alias_def = DefId(USER_DEF_ID_BASE + 1);
     artifact.hir.items.push(radix_hir::HirItem {
         annotations: Vec::new(),
@@ -2923,7 +2948,7 @@ fn imported_device_contract_integrity_rejects_duplicates_dangling_and_empty_bodi
                     }
             }
         }
-        assert!(decode(&encode(&artifact).expect("encode malformed contract")).is_err());
+        assert!(validate_fixture(&artifact).is_err());
     }
 }
 
@@ -2938,7 +2963,7 @@ fn interface_method_eligibility_row_loads() {
     use radix_syntax::CallablePosture;
     use radix_types::HIR_SYNTHETIC_DEF_ID_BASE;
 
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     let method_def = DefId(HIR_SYNTHETIC_DEF_ID_BASE);
     artifact.hir.items.push(radix_hir::HirItem {
         annotations: Vec::new(),
@@ -2974,8 +2999,8 @@ fn interface_method_eligibility_row_loads() {
         },
     ));
 
-    let decoded =
-        decode(&encode(&artifact).expect("encode artifact")).expect("interface method row loads");
+    let decoded = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode artifact"))
+        .expect("interface method row loads");
     assert!(
         decoded
             .kernel_eligibility
@@ -3014,7 +3039,7 @@ fn interface_size_rows_round_trip_and_reject_dangling_symbols() {
         panic!("interface fixture");
     };
     interface.sizes[0].name = Symbol(99_999);
-    assert!(decode(&encode(&artifact).expect("encode invalid size row")).is_err());
+    assert!(validate_fixture(&artifact).is_err());
 }
 
 fn artifact_with_ordinary_eligibility_contract() -> crate::artifact::HirArtifact {
@@ -3087,10 +3112,7 @@ fn ordinary_eligibility_contract_rejects_malformed_members_bodies_and_signatures
                 }
             }
         }
-        assert!(
-            decode(&encode(&artifact).expect("encode malformed proof")).is_err(),
-            "{corruption}"
-        );
+        assert!(validate_fixture(&artifact).is_err(), "{corruption}");
     }
 }
 
@@ -3122,10 +3144,7 @@ fn air_callables_survive_fhir_roundtrip_and_reject_invalid_members() {
                 };
             }
         }
-        assert!(
-            decode(&encode(&bad).expect("encode malformed air_callables")).is_err(),
-            "{corruption}"
-        );
+        assert!(validate_fixture(&bad).is_err(), "{corruption}");
     }
 }
 
@@ -3157,7 +3176,7 @@ fn policy_domain_hir_symbols_validate_on_decode() {
                 constraint: radix_hir::HirTypeParamConstraint::Any,
                 default: None,
             });
-        let err = decode(&encode(&artifact).expect("encode")).expect_err("dangling domain symbol");
+        let err = validate_fixture(&artifact).expect_err("dangling domain symbol");
         assert!(
             matches!(
                 err,
@@ -3237,7 +3256,11 @@ fn policy_domain_descriptor_symbols_validate_on_decode() {
                 ));
             }
             artifact.types = types.snapshot();
-            let result = decode(&encode(&artifact).expect("encode"));
+            let result = if member == Symbol(1) {
+                decode(&encode(&artifact).expect("encode")).map(|_| ())
+            } else {
+                validate_fixture(&artifact)
+            };
             if member == Symbol(1) {
                 result.expect("valid domain member");
             } else {
@@ -3323,7 +3346,11 @@ fn policy_domain_method_descriptor_symbols_validate_on_decode() {
                 identity: None,
             },
         ));
-        let result = decode(&encode(&artifact).expect("encode"));
+        let result = if member == Symbol(1) {
+            decode(&encode(&artifact).expect("encode")).map(|_| ())
+        } else {
+            validate_fixture(&artifact)
+        };
         if member == Symbol(1) {
             result.expect("valid domain member");
         } else {
@@ -3341,7 +3368,7 @@ fn policy_domain_method_descriptor_symbols_validate_on_decode() {
 
 #[test]
 fn discard_type_site_requires_a_typed_witness() {
-    let mut artifact = stub_artifact();
+    let mut artifact = crate::test_support::text_stub_artifact();
     let mut types = TypeTable::new();
     let ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     artifact.types = types.snapshot();
@@ -3379,9 +3406,10 @@ fn discard_type_site_requires_a_typed_witness() {
                 label: None,
             },
         });
-    crate::decode(&crate::encode(&artifact).expect("encode")).expect("typed discard site");
+    crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
+        .expect("typed discard site");
     artifact.presentation.bindings.discards[0].ty = None;
-    let err = crate::decode(&crate::encode(&artifact).expect("encode"))
+    let err = crate::decode_sexp(&crate::encode_sexp(&artifact).expect("encode"))
         .expect_err("untyped discard has no type site");
     assert!(matches!(
         err,
@@ -3417,8 +3445,8 @@ fn symbolic_integer_width_indices_round_trip_and_reject_dangling() {
         let mut types = TypeTable::new();
         types.intern(malformed);
         artifact.types = types.snapshot();
-        let err = decode(&encode(&artifact).expect("encode malformed"))
-            .expect_err("dangling symbolic width must fail closed");
+        let err =
+            validate_fixture(&artifact).expect_err("dangling symbolic width must fail closed");
         assert!(
             matches!(
                 err,

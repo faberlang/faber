@@ -12,6 +12,21 @@ fn load_fhir(bytes: &[u8]) -> Result<AnalyzedModule, HirArtifactError> {
     reconstruct_unit(radix_hir_fhir::decode(bytes)?)
 }
 
+fn load_text(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
+    super::load_package_unit_sexp(text)
+}
+
+fn text_minimal_test_artifact() -> HirArtifact {
+    let mut artifact = minimal_test_artifact();
+    artifact.hir.items[0].def_id = radix_types::DefId(radix_types::USER_DEF_ID_BASE + 1);
+    artifact.kernel_eligibility.functions[0].0 = artifact.hir.items[0].def_id;
+    artifact
+}
+
+fn serialize_text(artifact: &HirArtifact) -> String {
+    radix_hir_fhir::encode_sexp(artifact).expect("serialize text artifact")
+}
+
 struct LibraryHomeOverride(Option<PathBuf>);
 
 impl LibraryHomeOverride {
@@ -199,9 +214,9 @@ fn serialize_artifact(artifact: &HirArtifact) -> Vec<u8> {
 
 #[test]
 fn loader_type_table_caches_rebuilt() {
-    let artifact = minimal_test_artifact();
-    let bytes = serialize_artifact(&artifact);
-    let unit = load_fhir(&bytes).expect("load test artifact");
+    let artifact = text_minimal_test_artifact();
+    let bytes = serialize_text(&artifact);
+    let unit = load_text(&bytes).expect("load test artifact");
 
     // intern_map: hash-cons map is populated (at minimum, all primitives).
     // Verify a primitive lookup works.
@@ -238,9 +253,9 @@ fn loader_type_table_caches_rebuilt() {
 
 #[test]
 fn loader_resolver_builtins() {
-    let artifact = minimal_test_artifact();
-    let bytes = serialize_artifact(&artifact);
-    let unit = load_fhir(&bytes).expect("load test artifact");
+    let artifact = text_minimal_test_artifact();
+    let bytes = serialize_text(&artifact);
+    let unit = load_text(&bytes).expect("load test artifact");
 
     // Builtin DefId fields are re-derived from compiler constants (None
     // when no builtins have been registered — the snapshot carries no
@@ -260,11 +275,11 @@ fn selective_import_survives_module_hir_load() {
     // EOT-2M's `HirImport.selective` is an additive `#[serde(default)]` field,
     // so the module HIR serialize/load path carries it without a schema
     // ratchet: the ordered member/alias list and the marker must both survive
-    // `load_fhir` (postcard decode + referential-integrity gate + cache
+    // `load_text` (text decode + referential-integrity gate + cache
     // rebuild) unchanged.
     use radix_hir::{HirImport, HirImportItem};
 
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
     artifact.interner = vec![
         "main".to_string(),
         "test".to_string(),
@@ -298,23 +313,23 @@ fn selective_import_survives_module_hir_load() {
         span: radix_lexer::Span::default(),
     });
 
-    let bytes = serialize_artifact(&artifact);
-    let unit = load_fhir(&bytes).expect("selective artifact must load");
+    let bytes = serialize_text(&artifact);
+    let unit = load_text(&bytes).expect("selective artifact must load");
 
     let radix_hir::HirItemKind::Import(import) = &unit.hir.items[1].kind else {
         panic!("expected import item");
     };
-    assert!(import.selective, "selective marker must survive load_fhir");
+    assert!(import.selective, "selective marker must survive text loading");
     assert_eq!(import.items.len(), 2, "ordered member list must survive");
     assert_eq!(import.items[0].alias, Some(radix_lexer::Symbol(4)));
 }
 
 #[test]
 fn loader_interner_reconstruction() {
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
     artifact.interner = vec!["alpha".to_string(), "beta".to_string(), "gamma".to_string()];
-    let bytes = serialize_artifact(&artifact);
-    let unit = load_fhir(&bytes).expect("load test artifact");
+    let bytes = serialize_text(&artifact);
+    let unit = load_text(&bytes).expect("load test artifact");
 
     // Symbol(u32) indices are stable: same string → same index.
     let sym0 = radix_lexer::Symbol(0);
@@ -330,8 +345,8 @@ fn loader_interner_reconstruction() {
 fn loader_resolved_use_index_rebuilt() {
     use radix_hir_fhir::{ResolvedUseKeyWire, ResolvedUseKindWire, ResolvedUseWire};
 
-    let mut artifact = minimal_test_artifact();
-    let def_id = radix_types::DefId(0); // matches the single item's def_id
+    let mut artifact = text_minimal_test_artifact();
+    let def_id = radix_types::DefId(radix_types::USER_DEF_ID_BASE + 1); // matches the single item's def_id
     artifact.resolved_uses = vec![
         ResolvedUseWire {
             key: ResolvedUseKeyWire::Local(def_id),
@@ -346,8 +361,8 @@ fn loader_resolved_use_index_rebuilt() {
             local: None,
         },
     ];
-    let bytes = serialize_artifact(&artifact);
-    let unit = load_fhir(&bytes).expect("load test artifact");
+    let bytes = serialize_text(&artifact);
+    let unit = load_text(&bytes).expect("load test artifact");
 
     // Verify uses vector is populated.
     assert_eq!(unit.resolved_uses.len(), 2);
@@ -1422,15 +1437,15 @@ fn user_range_def_id_loads_ok() {
 fn corrupt_type_arena_rejected() {
     // A type in the type table references a DefId that is not a
     // definition site → DanglingIndex (gap 4.2).
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
 
     // Build a type table containing a corrupt Type::Struct(DefId(9999)).
     let mut types = radix_types::TypeTable::new();
     let _bad_type_id = types.intern(radix_types::Type::Struct(radix_types::DefId(9999)));
     artifact.types = types.snapshot();
 
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::DanglingIndex { kind, index, .. }) => {
             assert_eq!(kind, "DefId");
@@ -1553,10 +1568,10 @@ fn adversarial_truncated_postcard() {
 #[test]
 fn adversarial_version_mismatch() {
     let future_version = radix_hir_fhir::SCHEMA_VERSION + 1;
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
     artifact.schema_version = future_version;
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::UnsupportedSchemaVersion { found, expected }) => {
             assert_eq!(found, future_version);
@@ -1593,7 +1608,7 @@ fn adversarial_dangling_def_id() {
 /// always registered.
 #[test]
 fn adversarial_dangling_hir_id() {
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
     artifact
         .presentation
         .trivia
@@ -1603,8 +1618,8 @@ fn adversarial_dangling_hir_id() {
             kind: radix_hir::HirTriviaOwnerKind::Statement,
             semantic: Some(radix_hir::HirOwnerRef::Hir(radix_hir::HirId(u32::MAX))),
         });
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::DanglingIndex { kind, index, arena_size }) => {
             assert_eq!(kind, "HirId");
@@ -1619,7 +1634,7 @@ fn adversarial_dangling_hir_id() {
 /// FunctionFactTable entry with DefId not in HIR def registry → DanglingIndex.
 #[test]
 fn adversarial_cross_arena_dangle() {
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
     // Add a function fact for DefId(99999) that does not exist in the HIR.
     artifact.function_facts = radix_hir_fhir::FunctionFactTableWire {
         entries: vec![(
@@ -1638,8 +1653,8 @@ fn adversarial_cross_arena_dangle() {
         )],
         entry: None,
     };
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::DanglingIndex { kind, index, arena_size }) => {
             assert_eq!(kind, "DefId");
@@ -1662,7 +1677,7 @@ use radix_hir::{HirOwnerRef, HirSourceAnchorId, HirTrivia, HirTriviaAttachment, 
 /// Attachment whose anchor names no registered owner → DanglingIndex.
 #[test]
 fn presentation_dangling_attachment_anchor() {
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
     artifact.presentation = empty_presentation();
     artifact.presentation.trivia.owners =
         vec![HirTriviaOwner { id: HirSourceAnchorId(1), kind: HirTriviaOwnerKind::Statement, semantic: None }];
@@ -1670,8 +1685,8 @@ fn presentation_dangling_attachment_anchor() {
         anchor: HirSourceAnchorId(9), // no owner with id 9
         leading: Vec::new(),
     }];
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::DanglingIndex { kind, index, arena_size }) => {
             assert_eq!(kind, "HirSourceAnchorId");
@@ -1686,12 +1701,12 @@ fn presentation_dangling_attachment_anchor() {
 /// Entry-start anchor naming no registered owner → DanglingIndex.
 #[test]
 fn presentation_dangling_entry_anchor() {
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
     artifact.presentation = empty_presentation();
     artifact.presentation.trivia.entry =
         radix_hir::HirEntryPresentation::Explicit { start_anchor: Some(HirSourceAnchorId(4)) };
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::DanglingIndex { kind, index, .. }) => {
             assert_eq!(kind, "HirSourceAnchorId");
@@ -1705,14 +1720,14 @@ fn presentation_dangling_entry_anchor() {
 /// Two owners sharing one anchor id → InvalidPresentation.
 #[test]
 fn presentation_duplicate_owner_anchor() {
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
     artifact.presentation = empty_presentation();
     artifact.presentation.trivia.owners = vec![
         HirTriviaOwner { id: HirSourceAnchorId(1), kind: HirTriviaOwnerKind::Statement, semantic: None },
         HirTriviaOwner { id: HirSourceAnchorId(1), kind: HirTriviaOwnerKind::Item, semantic: None },
     ];
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::InvalidPresentation { issue, anchor }) => {
             assert_eq!(issue, "duplicate_owner_anchor");
@@ -1726,7 +1741,7 @@ fn presentation_duplicate_owner_anchor() {
 /// Two attachments naming the same owner → InvalidPresentation.
 #[test]
 fn presentation_duplicate_attachment_owner() {
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
     artifact.presentation = empty_presentation();
     artifact.presentation.trivia.owners =
         vec![HirTriviaOwner { id: HirSourceAnchorId(1), kind: HirTriviaOwnerKind::Statement, semantic: None }];
@@ -1734,8 +1749,8 @@ fn presentation_duplicate_attachment_owner() {
         HirTriviaAttachment { anchor: HirSourceAnchorId(1), leading: Vec::new() },
         HirTriviaAttachment { anchor: HirSourceAnchorId(1), leading: Vec::new() },
     ];
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::InvalidPresentation { issue, anchor }) => {
             assert_eq!(issue, "duplicate_attachment_owner");
@@ -1777,15 +1792,15 @@ fn presentation_dangling_comment_symbol() {
 /// → DanglingIndex (the semantic back-ref is part of the sidecar contract).
 #[test]
 fn presentation_dangling_def_backref() {
-    let mut artifact = minimal_test_artifact();
+    let mut artifact = text_minimal_test_artifact();
     artifact.presentation = empty_presentation();
     artifact.presentation.trivia.owners = vec![HirTriviaOwner {
         id: HirSourceAnchorId(1),
         kind: HirTriviaOwnerKind::Member,
         semantic: Some(HirOwnerRef::Def(radix_types::DefId(50_000))),
     }];
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::DanglingIndex { kind, index, arena_size }) => {
             assert_eq!(kind, "DefId");
@@ -1800,11 +1815,11 @@ fn presentation_dangling_def_backref() {
 /// A schema-v2 no-trivia artifact loads and round-trips deterministically.
 #[test]
 fn schema_v2_no_trivia_round_trip() {
-    let artifact = minimal_test_artifact();
-    let bytes1 = serialize_artifact(&artifact);
-    let bytes2 = serialize_artifact(&artifact);
+    let artifact = text_minimal_test_artifact();
+    let bytes1 = serialize_text(&artifact);
+    let bytes2 = serialize_text(&artifact);
     assert_eq!(bytes1, bytes2, "no-trivia artifact serialization must be deterministic");
-    let loaded = load_fhir(&bytes1).expect("schema-v2 no-trivia artifact must load");
+    let loaded = load_text(&bytes1).expect("schema-v2 no-trivia artifact must load");
     assert_eq!(loaded.presentation, artifact.presentation);
 }
 
@@ -2121,10 +2136,10 @@ fn hir_artifact_round_trip_acceptance() {
         })
         .collect();
 
-    // Phase 2: serialize unit → HirArtifact → postcard → load_fhir.
+    // Phase 2: serialize unit → HirArtifact → text → text loader.
     let artifact = build_artifact_from_unit(&unit);
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize artifact for round-trip");
-    let loaded = load_fhir(&bytes).expect("load_fhir round-trip");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize artifact for round-trip");
+    let loaded = load_text(&bytes).expect("text loader round-trip");
 
     // Phase 3: run codegen on the loaded unit, compare byte-for-byte.
     for (i, (target, name)) in targets.iter().enumerate() {
@@ -2163,8 +2178,8 @@ fn runtime_tensor_shape_boundary_survives_fhir_round_trip_and_recovers() {
     );
 
     let artifact = crate::hir::serialize::from_analyzed(&direct, "shape-boundary", "runtime-shape-boundary.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize shape obligations");
-    let mut loaded = load_fhir(&bytes).expect("shape obligations survive validated FHIR load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize shape obligations");
+    let mut loaded = load_text(&bytes).expect("shape obligations survive validated FHIR load");
     let loaded_rust =
         generate_from_analyzed(Target::HirRust, &loaded, &surface).expect("loaded Rust codegen retains shape guards");
     assert_eq!(
@@ -2267,8 +2282,8 @@ fn contract_roles_survive_fhir_round_trip() {
     unit.types.sinking_contract_bindings.insert(function_def);
 
     let artifact = crate::hir::serialize::from_analyzed(&unit, "contract-roles", "contract-roles.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize contract roles");
-    let loaded = load_fhir(&bytes).expect("contract roles survive validated FHIR load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize contract roles");
+    let loaded = load_text(&bytes).expect("contract roles survive validated FHIR load");
 
     assert_eq!(loaded.types.ordering_contract, Some(function_def));
     assert!(
@@ -2333,8 +2348,8 @@ fn proven_index_accesses_survive_fhir_round_trip() {
     );
 
     let artifact = crate::hir::serialize::from_analyzed(&direct, "proven-index", "mori");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize proven indexes");
-    let loaded = load_fhir(&bytes).expect("proven indexes survive validated FHIR load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize proven indexes");
+    let loaded = load_text(&bytes).expect("proven indexes survive validated FHIR load");
     assert_eq!(loaded.shape_obligations.proven_indexes, direct.shape_obligations.proven_indexes);
 }
 
@@ -2456,8 +2471,8 @@ fn tensor_edge_policy_facts_survive_fhir_round_trip() {
     );
 
     let artifact = crate::hir::serialize::from_analyzed(&unit, "edge-policy", "edge-policy-round-trip.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize edge-policy sidecar");
-    let loaded = load_fhir(&bytes).expect("load edge-policy sidecar with checked references");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize edge-policy sidecar");
+    let loaded = load_text(&bytes).expect("load edge-policy sidecar with checked references");
 
     assert_eq!(loaded.tensor_edge_policies, unit.tensor_edge_policies);
     assert_eq!(loaded.types.get(policy_type), &Type::Struct(function_def));
@@ -2604,8 +2619,8 @@ fn enum_order_rows_survive_the_fhir_round_trip() {
     );
 
     let artifact = from_analyzed(&direct, "ordo-order", "ordo-order.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize ordo artifact");
-    let loaded = load_fhir(&bytes).expect("ordo artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize ordo artifact");
+    let loaded = load_text(&bytes).expect("ordo artifact must load");
 
     assert_eq!(
         &loaded.tensor_edge_policies.ordo_order, direct_rows,
@@ -2655,8 +2670,8 @@ fn enum_order_rows_survive_the_fhir_round_trip() {
                 "analysis records the order rows for {target:?}"
             );
             let artifact = from_analyzed(&direct, "ordo-order", "ordo-order.fab");
-            let bytes = postcard::to_allocvec(&artifact).expect("serialize ordo artifact");
-            let loaded = load_fhir(&bytes).expect("ordo artifact must load");
+            let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize ordo artifact");
+            let loaded = load_text(&bytes).expect("ordo artifact must load");
             assert_eq!(
                 &loaded.tensor_edge_policies.ordo_order, direct_rows,
                 "the loaded unit must carry the direct unit's order rows for {target:?}"
@@ -2675,7 +2690,7 @@ fn enum_order_rows_survive_the_fhir_round_trip() {
 #[test]
 fn conversion_assign_fhir_artifact_round_trip_preserves_operator() {
     // CDA-U7 — FHIR validation walks `↤` (target/source/recovery): the
-    // artifact round-trip (serialize → load_fhir, which runs referential-
+    // artifact round-trip (serialize → text loader, which runs referential-
     // integrity validation) must carry the conversion-directed assignment
     // through unchanged, and every claimed HIR backend must re-emit it.
     let source = "incipit {\n  varia numerus count ← 0\n  count ↤ \"42\" ⊥ 0\n  nota count\n}\n";
@@ -2688,8 +2703,8 @@ fn conversion_assign_fhir_artifact_round_trip_preserves_operator() {
     let surface = crate::locale::KeywordSurface::new(&latin);
 
     let artifact = build_artifact_from_unit(&unit);
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize ↤ artifact");
-    let loaded = load_fhir(&bytes).expect("load_fhir validates and loads the ↤ artifact");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize ↤ artifact");
+    let loaded = load_text(&bytes).expect("text loader validates and loads the ↤ artifact");
 
     use crate::codegen::{Target, generate_from_analyzed};
     let faber =
@@ -2793,9 +2808,11 @@ fn build(int x, list<b8> raw) → Box {
 // family; the loader baseline must not change legacy artifact behavior.
 #[test]
 fn eot_artifact_legacy_empty_surface_roundtrips_unchanged() {
-    let artifact = minimal_test_artifact();
-    let bytes = serialize_artifact(&artifact);
-    let loaded = load_fhir(&bytes).expect("legacy artifact baseline must load");
+    let mut artifact = minimal_test_artifact();
+    artifact.hir.items[0].def_id = radix_types::DefId(radix_types::USER_DEF_ID_BASE + 1);
+    artifact.kernel_eligibility.functions[0].0 = artifact.hir.items[0].def_id;
+    let bytes = serialize_text(&artifact);
+    let loaded = load_text(&bytes).expect("legacy artifact baseline must load");
     assert_eq!(loaded.hir.items.len(), artifact.hir.items.len());
     assert!(loaded.hir.entry.is_none());
 }
@@ -3153,7 +3170,7 @@ fn zz_debug_presentation() {
     }
     println!(
         "v1 keep-args named: {:?}",
-        load_fhir(&postcard::to_allocvec(&v1).unwrap())
+        load_text(&radix_hir_fhir::encode_sexp(&v1).unwrap())
             .map(|_| ())
             .map_err(|e| e.to_string())
     );
@@ -3167,7 +3184,7 @@ fn zz_debug_presentation() {
     }
     println!(
         "v2 drop-args named: {:?}",
-        load_fhir(&postcard::to_allocvec(&v2).unwrap())
+        load_text(&radix_hir_fhir::encode_sexp(&v2).unwrap())
             .map(|_| ())
             .map_err(|e| e.to_string())
     );
@@ -3180,7 +3197,7 @@ fn zz_debug_presentation() {
     }
     println!(
         "v3 drop-args semantic: {:?}",
-        load_fhir(&postcard::to_allocvec(&v3).unwrap())
+        load_text(&radix_hir_fhir::encode_sexp(&v3).unwrap())
             .map(|_| ())
             .map_err(|e| e.to_string())
     );
@@ -3299,10 +3316,12 @@ functio noisy(f32 x) → f32 { scribe x redde x }";
 #[test]
 fn fhir_missing_eligibility_fact_fails_closed() {
     let mut artifact = minimal_test_artifact();
+    artifact.hir.items[0].def_id = radix_types::DefId(radix_types::USER_DEF_ID_BASE + 1);
+    artifact.kernel_eligibility.functions[0].0 = artifact.hir.items[0].def_id;
     artifact.kernel_eligibility.functions.clear();
-    let bytes = postcard::to_allocvec(&artifact).expect("encode malformed facts");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("encode malformed facts");
     assert!(matches!(
-        load_fhir(&bytes),
+        load_text(&bytes),
         Err(HirArtifactError::MalformedSnapshot { kind: "kernel eligibility", .. })
     ));
 }
@@ -3310,13 +3329,15 @@ fn fhir_missing_eligibility_fact_fails_closed() {
 #[test]
 fn fhir_proven_eligibility_with_missing_callee_fails_closed() {
     let mut artifact = minimal_test_artifact();
+    artifact.hir.items[0].def_id = radix_types::DefId(radix_types::USER_DEF_ID_BASE + 1);
+    artifact.kernel_eligibility.functions[0].0 = artifact.hir.items[0].def_id;
     let row = &mut artifact.kernel_eligibility.functions[0].1;
     row.status = radix_hir_fhir::EligibilityStatusWire::Proven;
     row.reasons.clear();
     row.dependencies.push(radix_types::DefId(999_999));
-    let bytes = postcard::to_allocvec(&artifact).expect("encode malformed facts");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("encode malformed facts");
     assert!(matches!(
-        load_fhir(&bytes),
+        load_text(&bytes),
         Err(HirArtifactError::MalformedSnapshot { kind: "kernel eligibility", .. })
     ));
 }
@@ -3351,8 +3372,8 @@ fn reduction_binder_conversion_witness_rides_the_artifact() {
     assert_eq!(witness.reduction, preludes.0[0].0, "witness names the reduction node");
     assert_eq!(witness.locals, preludes.0[0].1, "witness follows the prelude's stored order");
 
-    let bytes = serialize_artifact(&artifact);
-    let loaded = load_fhir(&bytes).expect("witnessed reduction artifact validates");
+    let bytes = serialize_text(&artifact);
+    let loaded = load_text(&bytes).expect("witnessed reduction artifact validates");
     assert_eq!(
         loaded.presentation.reduction_preludes, artifact.presentation.reduction_preludes,
         "the witness rides the wire"
@@ -3391,9 +3412,9 @@ fn lockstep_reduction_binder_conversion_witnesses_ride_the_artifact() {
             expected_locals,
             "{label}"
         );
-        let bytes = serialize_artifact(&artifact);
+        let bytes = serialize_text(&artifact);
         let loaded =
-            load_fhir(&bytes).unwrap_or_else(|error| panic!("{label}: lockstep artifact failed validation: {error:?}"));
+            load_text(&bytes).unwrap_or_else(|error| panic!("{label}: lockstep artifact failed validation: {error:?}"));
         assert_eq!(
             loaded.presentation.reduction_preludes, artifact.presentation.reduction_preludes,
             "{label}: lockstep prelude witness rides the wire"

@@ -1,7 +1,7 @@
 //! Shaped arrow carriage is structural: wire admission does not imply executable HIR.
 
 use crate::test_support::stub_artifact;
-use crate::{HirArtifact, SCHEMA_VERSION, decode, decode_sexp, encode, encode_sexp};
+use crate::{HirArtifact, SCHEMA_VERSION, decode_sexp, encode_sexp};
 use radix_hir::{
     HirBlock, HirExpression, HirExpressionKind as Kind, HirId, HirLiteral, HirShapedConversion,
     HirShapedConversionAssign,
@@ -58,15 +58,12 @@ fn unit() -> HirArtifact {
 }
 
 #[test]
-fn shaped_conversion_round_trips_with_glyphs_and_tails_in_each_codec() {
+fn shaped_conversion_round_trips_with_glyphs_and_tails() {
     const { assert!(SCHEMA_VERSION >= 151) };
     let unit = unit();
-    let postcard = decode(&encode(&unit).unwrap()).unwrap();
     let text = decode_sexp(&encode_sexp(&unit).unwrap()).unwrap();
-    for decoded in [postcard, text] {
-        assert_eq!(decoded.schema_version, SCHEMA_VERSION);
-        assert_eq!(decoded.hir.entry, unit.hir.entry);
-    }
+    assert_eq!(text.schema_version, SCHEMA_VERSION);
+    assert_eq!(text.hir.entry, unit.hir.entry);
 }
 
 #[test]
@@ -87,6 +84,14 @@ fn shaped_conversion_validation_checks_carried_type_symbols_and_children() {
             3 => assignment.target.kind = Kind::Path(DefId(u32::MAX)),
             _ => conversion.recovery.as_mut().unwrap().kind = Kind::Path(DefId(u32::MAX)),
         }
-        assert!(decode(&encode(&unit).unwrap()).is_err(), "fault {fault}");
+        assert!(
+            crate::validate::validate_referential_integrity(
+                &unit,
+                unit.types.type_count(),
+                unit.interner.len()
+            )
+            .is_err(),
+            "fault {fault}"
+        );
     }
 }

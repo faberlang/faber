@@ -1,11 +1,13 @@
 use super::*;
-use crate::test_support::{selective_import_artifact, stub_artifact, transfer_artifact};
+use crate::test_support::{
+    selective_import_artifact, text_stub_artifact as stub_artifact, transfer_artifact,
+};
 
 #[test]
 fn hir_artifact_round_trip() {
     let original = stub_artifact();
-    let bytes = postcard::to_allocvec(&original).expect("serialize HirArtifact");
-    let deserialized: HirArtifact = postcard::from_bytes(&bytes).expect("deserialize HirArtifact");
+    let text = crate::encode_sexp(&original).expect("serialize HirArtifact");
+    let deserialized = crate::decode_sexp(&text).expect("deserialize HirArtifact");
     assert_eq!(original.schema_version, SCHEMA_VERSION);
     assert_eq!(original, deserialized);
 }
@@ -40,13 +42,13 @@ fn carried_intermediate_ids_round_trip_and_reject_dangling_sites() {
         .kernel_requirements
         .kernels
         .push(KernelRequirementWire {
-            def_id: radix_types::DefId(0),
+            def_id: radix_types::DefId(radix_types::USER_DEF_ID_BASE + 1),
             name: "main".into(),
             target_reports: vec![],
             carried_intermediates: sites.clone(),
         });
-    let bytes = crate::encode(&artifact).unwrap();
-    let decoded = crate::decode(&bytes).expect("postcard validates carried sites");
+    let bytes = crate::encode_sexp(&artifact).unwrap();
+    let decoded = crate::decode_sexp(&bytes).expect("text validates carried sites");
     assert_eq!(
         decoded.kernel_requirements.kernels[0].carried_intermediates,
         sites
@@ -54,9 +56,9 @@ fn carried_intermediate_ids_round_trip_and_reject_dangling_sites() {
 
     // An in-range hole is not a HIR identity, even when it is below an existing ID.
     artifact.kernel_requirements.kernels[0].carried_intermediates = vec![HirId(2)];
-    let bytes = crate::encode(&artifact).unwrap();
+    let bytes = crate::encode_sexp(&artifact).unwrap();
     assert!(matches!(
-        crate::decode(&bytes),
+        crate::decode_sexp(&bytes),
         Err(crate::HirArtifactError::DanglingIndex {
             kind: "HirId",
             index: 2,
@@ -98,8 +100,8 @@ fn generic_call_ids_round_trip_and_reject_dangling_sites() {
             callee: None,
             bindings: vec![],
         });
-    let bytes = crate::encode(&artifact).unwrap();
-    let decoded = crate::decode(&bytes).expect("postcard validates generic call ids");
+    let bytes = crate::encode_sexp(&artifact).unwrap();
+    let decoded = crate::decode_sexp(&bytes).expect("text validates generic call ids");
     assert_eq!(
         decoded.resolved_generic_calls[0].call_id,
         Some(HirId(3)),
@@ -108,9 +110,9 @@ fn generic_call_ids_round_trip_and_reject_dangling_sites() {
 
     // An in-range hole is not a HIR identity, even when it is below an existing ID.
     artifact.resolved_generic_calls[0].call_id = Some(HirId(2));
-    let bytes = crate::encode(&artifact).unwrap();
+    let bytes = crate::encode_sexp(&artifact).unwrap();
     assert!(matches!(
-        crate::decode(&bytes),
+        crate::decode_sexp(&bytes),
         Err(crate::HirArtifactError::DanglingIndex {
             kind: "HirId",
             index: 2,
@@ -150,8 +152,8 @@ fn block_discipline_round_trips_through_fhir() {
             })),
             Span::default(),
         ));
-        let bytes = crate::encode(&artifact).expect("encode");
-        let decoded = crate::decode(&bytes).expect("decode");
+        let bytes = crate::encode_sexp(&artifact).expect("encode");
+        let decoded = crate::decode_sexp(&bytes).expect("decode");
         assert_eq!(decoded.schema_version, SCHEMA_VERSION);
         assert_eq!(decoded.hir, artifact.hir);
     }
@@ -182,8 +184,8 @@ fn test_hook_presentation_round_trips_through_fhir_validation() {
             span: Span::default(),
         });
 
-    let bytes = crate::decode::encode(&artifact).expect("encode test-hook artifact");
-    let decoded = crate::decode::decode(&bytes).expect("validate test-hook artifact");
+    let bytes = crate::encode_sexp(&artifact).expect("encode test-hook artifact");
+    let decoded = crate::decode_sexp(&bytes).expect("validate test-hook artifact");
     assert_eq!(decoded.schema_version, SCHEMA_VERSION);
     assert_eq!(decoded.hir.items, artifact.hir.items);
     assert_eq!(
@@ -293,8 +295,8 @@ fn reduction_node_round_trips_through_fhir_validation() {
             locals: vec![HirId(10)],
         });
 
-    let bytes = crate::decode::encode(&artifact).expect("encode Reduction artifact");
-    let decoded = crate::decode::decode(&bytes).expect("validate Reduction artifact");
+    let bytes = crate::encode_sexp(&artifact).expect("encode Reduction artifact");
+    let decoded = crate::decode_sexp(&bytes).expect("validate Reduction artifact");
     let radix_hir::HirItemKind::Function(function) = &decoded.hir.items[0].kind else {
         panic!("decoded artifact must contain a function");
     };
@@ -365,8 +367,8 @@ fn reduction_node_round_trips_through_fhir_validation() {
             reduction: HirId(20),
             locals: vec![HirId(21)],
         });
-    let bytes = crate::encode(&artifact).unwrap();
-    crate::decode(&bytes).expect("nested filter reduction must validate");
+    let bytes = crate::encode_sexp(&artifact).unwrap();
+    crate::decode_sexp(&bytes).expect("nested filter reduction must validate");
 
     // A witness omitted for a reduction nested in a filter is rejected on the wire.
     let mut missing_nested = artifact.clone();
@@ -374,9 +376,9 @@ fn reduction_node_round_trips_through_fhir_validation() {
         .presentation
         .reduction_preludes
         .retain(|witness| witness.reduction != HirId(20));
-    let bytes = crate::encode(&missing_nested).unwrap();
+    let bytes = crate::encode_sexp(&missing_nested).unwrap();
     assert!(matches!(
-        crate::decode(&bytes),
+        crate::decode_sexp(&bytes),
         Err(crate::HirArtifactError::InvalidPresentation {
             issue: "missing_reduction_prelude_witness",
             anchor: 20,
@@ -397,9 +399,9 @@ fn reduction_node_round_trips_through_fhir_validation() {
         .presentation
         .reduction_preludes
         .push(nested_witness);
-    let bytes = crate::encode(&duplicate_nested).unwrap();
+    let bytes = crate::encode_sexp(&duplicate_nested).unwrap();
     assert!(matches!(
-        crate::decode(&bytes),
+        crate::decode_sexp(&bytes),
         Err(crate::HirArtifactError::InvalidPresentation {
             issue: "duplicate_reduction_prelude_witness",
             anchor: 20,
@@ -417,9 +419,9 @@ fn reduction_node_round_trips_through_fhir_validation() {
         .find(|witness| witness.reduction == HirId(20))
         .expect("nested witness must exist")
         .reduction = HirId(22);
-    let bytes = crate::encode(&expression_owner).unwrap();
+    let bytes = crate::encode_sexp(&expression_owner).unwrap();
     assert!(matches!(
-        crate::decode(&bytes),
+        crate::decode_sexp(&bytes),
         Err(crate::HirArtifactError::InvalidPresentation {
             issue: "reduction_prelude_witness_owner_not_reduction",
             anchor: 22,
@@ -451,8 +453,8 @@ fn reduction_node_round_trips_through_fhir_validation() {
             body: hook_body,
             span: Span::default(),
         });
-    let bytes = crate::encode(&hook_artifact).unwrap();
-    crate::decode(&bytes).expect("test hook reduction must validate");
+    let bytes = crate::encode_sexp(&hook_artifact).unwrap();
+    crate::decode_sexp(&bytes).expect("test hook reduction must validate");
 
     // A witness omitted for a reduction that lives only in a test hook body is
     // rejected: the required-witness check must reach serialized test hooks.
@@ -461,9 +463,9 @@ fn reduction_node_round_trips_through_fhir_validation() {
         .presentation
         .reduction_preludes
         .retain(|witness| witness.reduction != HirId(20));
-    let bytes = crate::encode(&hook_missing).unwrap();
+    let bytes = crate::encode_sexp(&hook_missing).unwrap();
     assert!(matches!(
-        crate::decode(&bytes),
+        crate::decode_sexp(&bytes),
         Err(crate::HirArtifactError::InvalidPresentation {
             issue: "missing_reduction_prelude_witness",
             anchor: 20,
@@ -484,9 +486,9 @@ fn reduction_node_round_trips_through_fhir_validation() {
         .presentation
         .reduction_preludes
         .push(hook_witness);
-    let bytes = crate::encode(&hook_duplicate).unwrap();
+    let bytes = crate::encode_sexp(&hook_duplicate).unwrap();
     assert!(matches!(
-        crate::decode(&bytes),
+        crate::decode_sexp(&bytes),
         Err(crate::HirArtifactError::InvalidPresentation {
             issue: "duplicate_reduction_prelude_witness",
             anchor: 20,
@@ -504,9 +506,9 @@ fn reduction_node_round_trips_through_fhir_validation() {
         .find(|witness| witness.reduction == HirId(20))
         .expect("nested witness must exist")
         .reduction = HirId(22);
-    let bytes = crate::encode(&hook_expression_owner).unwrap();
+    let bytes = crate::encode_sexp(&hook_expression_owner).unwrap();
     assert!(matches!(
-        crate::decode(&bytes),
+        crate::decode_sexp(&bytes),
         Err(crate::HirArtifactError::InvalidPresentation {
             issue: "reduction_prelude_witness_owner_not_reduction",
             anchor: 22,
@@ -527,9 +529,12 @@ fn reduction_node_round_trips_through_fhir_validation() {
         unreachable!()
     };
     *name = radix_lexer::Symbol(999);
-    let bytes = crate::encode(&hook_artifact).unwrap();
     assert!(matches!(
-        crate::decode(&bytes),
+        crate::validate::validate_referential_integrity(
+            &hook_artifact,
+            hook_artifact.types.type_count(),
+            hook_artifact.interner.len()
+        ),
         Err(crate::HirArtifactError::DanglingIndex {
             kind: "Symbol",
             index: 999,
@@ -559,9 +564,12 @@ fn reduction_node_round_trips_through_fhir_validation() {
         unreachable!()
     };
     *name = radix_lexer::Symbol(999);
-    let bytes = crate::encode(&artifact).unwrap();
     assert!(matches!(
-        crate::decode(&bytes),
+        crate::validate::validate_referential_integrity(
+            &artifact,
+            artifact.types.type_count(),
+            artifact.interner.len()
+        ),
         Err(crate::HirArtifactError::DanglingIndex {
             kind: "Symbol",
             index: 999,
@@ -671,19 +679,19 @@ fn reduction_prelude_witness_covers_round_trips_and_malformed_wire() {
     }
 
     fn decode_error(artifact: &HirArtifact) -> crate::HirArtifactError {
-        let bytes = crate::encode(artifact).expect("encode adversarial artifact");
-        crate::decode(&bytes).expect_err("adversarial artifact must be refused")
+        let bytes = crate::encode_sexp(artifact).expect("encode adversarial artifact");
+        crate::decode_sexp(&bytes).expect_err("adversarial artifact must be refused")
     }
 
     fn has_issue(error: &crate::HirArtifactError, expected: &str) -> bool {
         matches!(error, crate::HirArtifactError::InvalidPresentation { issue, .. } if *issue == expected)
     }
 
-    // Empty and nonempty preludes survive both codecs.
+    // Empty and nonempty preludes survive text encoding.
     for with_prelude in [false, true] {
         let artifact = base_artifact(with_prelude);
-        let postcard = crate::encode(&artifact).expect("postcard encode");
-        let decoded = crate::decode(&postcard).expect("postcard decode");
+        let text = crate::encode_sexp(&artifact).expect("text encode");
+        let decoded = crate::decode_sexp(&text).expect("text decode");
         assert_eq!(
             decoded.presentation.reduction_preludes,
             artifact.presentation.reduction_preludes
@@ -1065,15 +1073,15 @@ fn lockstep_reduction_prelude_witnesses_validate_per_binder_pairs() {
     };
 
     let decode_error = |artifact: &HirArtifact| {
-        let bytes = crate::encode(artifact).expect("encode lockstep artifact");
-        crate::decode(&bytes).expect_err("malformed lockstep artifact must be refused")
+        let bytes = crate::encode_sexp(artifact).expect("encode lockstep artifact");
+        crate::decode_sexp(&bytes).expect_err("malformed lockstep artifact must be refused")
     };
     let has_issue = |error: &crate::HirArtifactError, expected: &str| matches!(error, crate::HirArtifactError::InvalidPresentation { issue, .. } if *issue == expected);
 
     for (primary, extra) in [(false, true), (true, true), (true, false)] {
         let artifact = make_artifact(primary, extra);
-        let postcard = crate::encode(&artifact).expect("postcard encode");
-        let decoded = crate::decode(&postcard).expect("postcard decode");
+        let text = crate::encode_sexp(&artifact).expect("text encode");
+        let decoded = crate::decode_sexp(&text).expect("text decode");
         assert_eq!(
             decoded.presentation.reduction_preludes,
             artifact.presentation.reduction_preludes
@@ -1177,12 +1185,9 @@ fn lockstep_reduction_prelude_witnesses_validate_per_binder_pairs() {
     ));
 }
 
-/// IL-3 FHIR inventory row: this crate owns binary postcard
-/// artifacts, not a JSON emitter. The binary artifact path preserves an IEEE
-/// non-finite carrier; any JSON-facing boundary must reject it explicitly
-/// rather than inherit a `null`/`0` coercion.
+/// The text artifact path preserves an IEEE non-finite carrier exactly.
 #[test]
-fn non_finite_float_fhir_binary_posture_is_explicit() {
+fn non_finite_float_fhir_text_posture_is_explicit() {
     let mut original = stub_artifact();
     original.hir.entry = Some(radix_hir::HirBlock::simple(
         vec![radix_hir::HirStatement {
@@ -1201,8 +1206,8 @@ fn non_finite_float_fhir_binary_posture_is_explicit() {
         radix_lexer::Span::default(),
     ));
 
-    let bytes = postcard::to_allocvec(&original).expect("serialize non-finite binary artifact");
-    let decoded: HirArtifact = postcard::from_bytes(&bytes).expect("deserialize binary artifact");
+    let text = crate::encode_sexp(&original).expect("serialize non-finite artifact");
+    let decoded = crate::decode_sexp(&text).expect("deserialize artifact");
     let Some(radix_hir::HirBlock { statements, .. }) = decoded.hir.entry else {
         panic!("non-finite inventory fixture must carry an entry");
     };
@@ -1214,7 +1219,7 @@ fn non_finite_float_fhir_binary_posture_is_explicit() {
     else {
         panic!("non-finite inventory fixture must carry a float literal");
     };
-    assert!(value.is_infinite(), "binary FHIR must preserve infinity");
+    assert!(value.is_infinite(), "text FHIR must preserve infinity");
 }
 
 // ── EOT-2W selective-import wire contract ────────────────────────────────
@@ -1244,9 +1249,11 @@ fn selective_import_decode_passes_referential_integrity() {
     // decode() runs the schema-version gate plus validate_referential_integrity;
     // the selective binding def ids are registered from the import items, so a
     // valid selective artifact must load rather than fail with DanglingIndex.
-    let artifact = selective_import_artifact();
-    let bytes = crate::decode::encode(&artifact).expect("encode");
-    let decoded = crate::decode::decode(&bytes).expect("selective artifact must validate");
+    let mut artifact = selective_import_artifact();
+    artifact.hir.items[0].def_id = radix_types::DefId(radix_types::USER_DEF_ID_BASE + 1);
+    artifact.kernel_eligibility.functions[0].0 = artifact.hir.items[0].def_id;
+    let bytes = crate::encode_sexp(&artifact).expect("encode");
+    let decoded = crate::decode_sexp(&bytes).expect("selective artifact must validate");
     let radix_hir::HirItemKind::Import(import) = &decoded.hir.items[1].kind else {
         panic!("expected import item");
     };
@@ -1289,9 +1296,24 @@ fn transfer_decode_passes_referential_integrity() {
     // decode() runs the schema-version gate plus validate_referential_integrity:
     // the sink/payload expressions must be collected (ids + defs) so a valid
     // transfer artifact loads rather than failing with DanglingIndex.
-    let artifact = transfer_artifact();
-    let bytes = crate::decode::encode(&artifact).expect("encode");
-    let decoded = crate::decode::decode(&bytes).expect("transfer artifact must validate");
+    let mut artifact = transfer_artifact();
+    let def = radix_types::DefId(radix_types::USER_DEF_ID_BASE + 1);
+    artifact.hir.items[0].def_id = def;
+    artifact.kernel_eligibility.functions[0].0 = def;
+    let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("function")
+    };
+    let radix_hir::HirStatementKind::Expr(expr) =
+        &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        panic!("expression")
+    };
+    let radix_hir::HirExpressionKind::CopyInto { target, .. } = &mut expr.kind else {
+        panic!("copy")
+    };
+    target.kind = radix_hir::HirExpressionKind::Path(def);
+    let bytes = crate::encode_sexp(&artifact).expect("encode");
+    let decoded = crate::decode_sexp(&bytes).expect("transfer artifact must validate");
     let radix_hir::HirItemKind::Function(function) = &decoded.hir.items[0].kind else {
         panic!("expected function item");
     };
@@ -1366,8 +1388,8 @@ fn eligibility_markers_round_trip_without_fault_deferral() {
         let mut body = HirBlock::simple(Vec::new(), None, Span::default());
         body.breakable = Some(kind);
         function.body = Some(body);
-        let encoded = crate::decode::encode(&artifact).expect("encode");
-        let decoded = crate::decode::decode(&encoded).expect("decode");
+        let encoded = crate::encode_sexp(&artifact).expect("encode");
+        let decoded = crate::decode_sexp(&encoded).expect("decode");
         assert_eq!(artifact, decoded);
     }
     const { assert!(SCHEMA_VERSION >= 62) };
@@ -1476,13 +1498,13 @@ fn converted_binder_witness_codec_and_validation() {
         local_stmt: HirId(5),
     };
     artifact.presentation.loops.converted_binders.push(witness);
-    let bytes = crate::encode(&artifact).unwrap();
-    let decoded = crate::decode(&bytes).unwrap();
+    let bytes = crate::encode_sexp(&artifact).unwrap();
+    let decoded = crate::decode_sexp(&bytes).unwrap();
     assert_eq!(decoded.presentation.loops.converted_binders, vec![witness]);
 
     let check = |bad: &HirArtifact, issue: &str| {
-        let bytes = crate::encode(bad).unwrap();
-        let error = crate::decode(&bytes).unwrap_err();
+        let bytes = crate::encode_sexp(bad).unwrap();
+        let error = crate::decode_sexp(&bytes).unwrap_err();
         assert!(
             matches!(error, crate::HirArtifactError::InvalidPresentation { issue: found, .. } if found == issue),
             "{error:?}"
@@ -1525,11 +1547,11 @@ fn converted_binder_witness_codec_and_validation() {
                 thread: None,
             }
         };
-        let bytes = crate::encode(&multi).unwrap();
-        crate::decode(&bytes).expect("multi-binder loop witness");
+        let bytes = crate::encode_sexp(&multi).unwrap();
+        crate::decode_sexp(&bytes).expect("multi-binder loop witness");
         multi.presentation.loops.converted_binders[0].binder = DefId(22);
-        let bytes = crate::encode(&multi).unwrap();
-        crate::decode(&bytes).expect("second head binder witness");
+        let bytes = crate::encode_sexp(&multi).unwrap();
+        crate::decode_sexp(&bytes).expect("second head binder witness");
     }
     let mut missing = artifact.clone();
     missing.presentation.loops.converted_binders[0].local_stmt = HirId(999);
@@ -1678,8 +1700,8 @@ fn for_and_lockstep_guards_round_trip_and_validate_prelude_len() {
         Span::default(),
     ));
 
-    let bytes = crate::decode::encode(&artifact).expect("encode guarded loops");
-    let decoded = crate::decode::decode(&bytes).expect("decode guarded loops");
+    let bytes = crate::encode_sexp(&artifact).expect("encode guarded loops");
+    let decoded = crate::decode_sexp(&bytes).expect("decode guarded loops");
     assert_eq!(decoded.hir.items, artifact.hir.items);
 
     let mut invalid = artifact.clone();
@@ -1697,9 +1719,9 @@ fn for_and_lockstep_guards_round_trip_and_validate_prelude_len() {
         unreachable!()
     };
     *guard_prelude_len = 1;
-    let bad_bytes = crate::decode::encode(&invalid).expect("encode invalid guard_prelude_len");
+    let bad_bytes = crate::encode_sexp(&invalid).expect("encode invalid guard_prelude_len");
     assert!(
-        crate::decode::decode(&bad_bytes).is_err(),
+        crate::decode_sexp(&bad_bytes).is_err(),
         "guard_prelude_len exceeding body.statements.len() must fail FHIR validation"
     );
 }

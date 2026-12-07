@@ -42,7 +42,7 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
     let item = HirItem {
         annotations: Vec::new(),
         id: HirId(0),
-        def_id: DefId(0),
+        def_id: DefId(radix_types::USER_DEF_ID_BASE),
         kind: HirItemKind::Function(Box::new(HirFunction {
             name: Symbol(0),
             type_params: Vec::new(),
@@ -109,7 +109,7 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
         kernel_requirements: Default::default(),
         kernel_eligibility: radix_hir_fhir::KernelEligibilityWire {
             functions: vec![(
-                DefId(0),
+                DefId(radix_types::USER_DEF_ID_BASE),
                 radix_hir_fhir::FunctionEligibilityWire {
                     status: radix_hir_fhir::EligibilityStatusWire::Unproven,
                     reasons: vec![radix_hir_fhir::EligibilityReasonWire::MissingBody],
@@ -134,6 +134,14 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
 /// Serialize a HirArtifact to postcard bytes for adversarial tests.
 fn serialize_artifact(artifact: &radix_hir_fhir::HirArtifact) -> Vec<u8> {
     postcard::to_allocvec(artifact).expect("serialize test artifact")
+}
+
+fn serialize_text(artifact: &radix_hir_fhir::HirArtifact) -> String {
+    radix_hir_fhir::encode_sexp(artifact).expect("serialize text artifact")
+}
+
+fn load_text(text: &str) -> Result<radix_module::driver::AnalyzedModule, HirArtifactError> {
+    radix_module::hir::artifact::load_package_unit_sexp(text)
 }
 
 // ── Adversarial tests (missing classes vs U2.4) ────────────────────────────
@@ -236,8 +244,8 @@ fn hir_artifact_adversarial_dangling_symbol() {
 fn hir_artifact_adversarial_version_mismatch_zero() {
     let mut artifact = minimal_test_artifact();
     artifact.schema_version = 0;
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::UnsupportedSchemaVersion { found, expected }) => {
             assert_eq!(found, 0);
@@ -257,8 +265,8 @@ fn hir_artifact_adversarial_version_mismatch_zero() {
 fn hir_artifact_adversarial_version_mismatch_one() {
     let mut artifact = minimal_test_artifact();
     artifact.schema_version = 1;
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::UnsupportedSchemaVersion { found, expected }) => {
             assert_eq!(found, 1);
@@ -282,8 +290,8 @@ fn hir_artifact_adversarial_dangling_attachment_anchor() {
     }];
     artifact.presentation.trivia.attachments =
         vec![radix_hir::HirTriviaAttachment { anchor: radix_hir::HirSourceAnchorId(9), leading: Vec::new() }];
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::DanglingIndex { kind, index, arena_size }) => {
             assert_eq!(kind, "HirSourceAnchorId");
@@ -311,8 +319,8 @@ fn hir_artifact_adversarial_duplicate_owner_anchor() {
             semantic: None,
         },
     ];
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::InvalidPresentation { issue, anchor }) => {
             assert_eq!(issue, "duplicate_owner_anchor");
@@ -336,8 +344,8 @@ fn hir_artifact_adversarial_duplicate_attachment_owner() {
         radix_hir::HirTriviaAttachment { anchor: radix_hir::HirSourceAnchorId(1), leading: Vec::new() },
         radix_hir::HirTriviaAttachment { anchor: radix_hir::HirSourceAnchorId(1), leading: Vec::new() },
     ];
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::InvalidPresentation { issue, anchor }) => {
             assert_eq!(issue, "duplicate_attachment_owner");
@@ -381,10 +389,10 @@ fn hir_artifact_adversarial_no_trivia_determinism() {
     let id = DefId(radix_types::USER_DEF_ID_BASE);
     artifact.hir.items[0].def_id = id;
     artifact.kernel_eligibility.functions[0].0 = id;
-    let bytes1 = serialize_artifact(&artifact);
-    let bytes2 = serialize_artifact(&artifact);
+    let bytes1 = serialize_text(&artifact);
+    let bytes2 = serialize_text(&artifact);
     assert_eq!(bytes1, bytes2, "no-trivia serialization must be deterministic");
-    let loaded = load_fhir(&bytes1).expect("no-trivia schema-v2 artifact must load");
+    let loaded = load_text(&bytes1).expect("no-trivia schema-v2 artifact must load");
     assert_eq!(loaded.presentation, artifact.presentation);
 }
 
@@ -402,8 +410,8 @@ fn hir_artifact_adversarial_duplicate_block_end_anchor() {
         radix_hir::HirBlockEnd { id: radix_hir::HirSourceAnchorId(1), span: radix_lexer::Span::default() },
         radix_hir::HirBlockEnd { id: radix_hir::HirSourceAnchorId(1), span: radix_lexer::Span::default() },
     ];
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::InvalidPresentation { issue, anchor }) => {
             assert_eq!(issue, "duplicate_block_end_anchor");
@@ -422,8 +430,8 @@ fn hir_artifact_adversarial_program_end_collides_with_block_end() {
         vec![radix_hir::HirBlockEnd { id: radix_hir::HirSourceAnchorId(1), span: radix_lexer::Span::default() }];
     artifact.presentation.trivia.program_end =
         radix_hir::HirModuleEnd { id: radix_hir::HirSourceAnchorId(1), span: radix_lexer::Span::default() };
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::InvalidPresentation { issue, anchor }) => {
             assert_eq!(issue, "program_end_collides_with_block_end");
@@ -445,8 +453,8 @@ fn hir_artifact_adversarial_end_anchor_reused_as_owner() {
     }];
     artifact.presentation.trivia.block_ends =
         vec![radix_hir::HirBlockEnd { id: radix_hir::HirSourceAnchorId(1), span: radix_lexer::Span::default() }];
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::InvalidPresentation { issue, anchor }) => {
             assert_eq!(issue, "end_anchor_reused_as_owner");
@@ -466,8 +474,8 @@ fn hir_artifact_adversarial_block_end_owner_without_end() {
         kind: radix_hir::HirTriviaOwnerKind::BlockEnd,
         semantic: None,
     }];
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::InvalidPresentation { issue, anchor }) => {
             assert_eq!(issue, "block_end_owner_without_end");
@@ -487,8 +495,8 @@ fn hir_artifact_adversarial_program_end_owner_mismatch() {
         kind: radix_hir::HirTriviaOwnerKind::ProgramEnd,
         semantic: None,
     }];
-    let bytes = serialize_artifact(&artifact);
-    let result = load_fhir(&bytes);
+    let bytes = serialize_text(&artifact);
+    let result = load_text(&bytes);
     match result {
         Err(HirArtifactError::InvalidPresentation { issue, anchor }) => {
             assert_eq!(issue, "program_end_owner_mismatch");

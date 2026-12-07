@@ -1,7 +1,6 @@
 //! FHIR wire round-trip and validation tests for `CarriedReduce`, `ReduceNext`, and `ReduceStop` (schema 91).
 
 use crate::artifact::SCHEMA_VERSION;
-use crate::decode::{decode, encode};
 use crate::test_support::text_stub_artifact as stub_artifact;
 use radix_hir::{
     DefId, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirId, HirItemKind, HirLiteral,
@@ -171,8 +170,12 @@ fn carried_reduce_round_trips_through_fhir() {
 #[test]
 fn carried_reduce_with_dangling_state_type_fails_closed() {
     let artifact = carried_reduce_artifact(Some(TypeId(9_999)));
-    let err = decode(&encode(&artifact).expect("encode"))
-        .expect_err("a dangling carried-reduce state_ty must fail closed");
+    let err = crate::validate::validate_referential_integrity(
+        &artifact,
+        artifact.types.type_count(),
+        artifact.interner.len(),
+    )
+    .expect_err("a dangling carried-reduce state_ty must fail closed");
     assert!(
         matches!(
             err,
