@@ -12,7 +12,7 @@ use radix_kir::build::expr;
 use radix_kir::ir::{ArithOp, Constant, MathFn, Rounding, StorePolicy, UnaryOp};
 use radix_kir::{Expr, FAULT_FATAL_ARITHMETIC, ScalarType, Stmt};
 use radix_lexer::Symbol;
-use radix_mir::{MirConversion, MirConversionFlavor, MirOperand, MirPlace, MirType};
+use radix_mir::{MirConstant, MirConversion, MirConversionFlavor, MirOperand, MirPlace, MirType};
 use radix_types::{IntPolicy, NumericWidth, Primitive, Type};
 
 #[derive(Clone, Copy)]
@@ -531,7 +531,6 @@ impl Body<'_> {
         } else {
             ScalarType::F64
         };
-        let rounded = self.round_float_val(wide, float_ty, mode);
         let width = match self.types().get(resolve(self.types(), target_ty)) {
             Type::SizedNumeric(Primitive::Int, width) => *width,
             Type::Primitive(Primitive::Int) => NumericWidth::I64,
@@ -545,6 +544,80 @@ impl Body<'_> {
                 value: v,
             })
         };
+        // The bounds are integral, so floor(x) fits exactly when x does (NaN
+        // fails both ordered comparisons). A fitting literal fallback can be
+        // selected in i32; otherwise preserve the fallback's full carrier.
+        if in_f32
+            && width == NumericWidth::I32
+            && matches!(mode, RoundMode::Floor)
+            && let Some(recovery) = recovery
+        {
+            // A literal is a complete value proof, including finiteness after
+            // rounding the source to binary32. Do not infer this from clamp
+            // bounds alone: a NaN can pass through a floating extremum.
+            if matches!(recovery, MirOperand::Constant(MirConstant::Int(_)))
+                && let Expr::Const(Constant::Float {
+                    ty: ScalarType::F32,
+                    value,
+                }) = &wide.expr
+            {
+                let value = *value as f32;
+                if value.is_finite() && value >= low as f32 && value < high as f32 {
+                    let result = Val {
+                        expr: convert_with(
+                            expr::lit_int(ScalarType::I32, value.floor() as i128),
+                            target.scalar(),
+                            StorePolicy::Plain,
+                        ),
+                        carrier: target,
+                    };
+                    return self.store_place(destination, result, RangeCheck::Required);
+                }
+            }
+            let input = self.bind(wide).expr;
+            let fits = expr::and(
+                expr::ge(input.clone(), flit(low)),
+                expr::lt(input.clone(), flit(high)),
+            );
+            let narrowed = Expr::Convert {
+                value: Box::new(expr::math1(MathFn::Floor, input)),
+                to: ScalarType::I32,
+                policy: StorePolicy::Saturating,
+                rounding: Rounding::TowardZero,
+            };
+            let result = if let MirOperand::Constant(MirConstant::Int(fallback)) = recovery
+                && i32::try_from(*fallback).is_ok()
+            {
+                let selected = expr::select(
+                    fits,
+                    narrowed,
+                    expr::lit_int(ScalarType::I32, i128::from(*fallback)),
+                );
+                convert_with(selected, target.scalar(), StorePolicy::Plain)
+            } else {
+                let fallback = self.operand(recovery, Some(target))?;
+                if !fallback.carrier.is_int() {
+                    return Err(internal("a recovery value that is not an integer"));
+                }
+                let fallback =
+                    self.coerce_with(fallback, target, policy_of(self.types(), target_ty))?;
+                let fallback = self.bind(Val {
+                    expr: fallback,
+                    carrier: target,
+                });
+                expr::select(
+                    fits,
+                    convert_with(narrowed, target.scalar(), StorePolicy::Plain),
+                    fallback.expr,
+                )
+            };
+            let result = Val {
+                expr: result,
+                carrier: target,
+            };
+            return self.store_place(destination, result, RangeCheck::Required);
+        }
+        let rounded = self.round_float_val(wide, float_ty, mode);
         let fits = expr::and(
             expr::ge(rounded.expr.clone(), flit(low)),
             expr::lt(rounded.expr.clone(), flit(high)),

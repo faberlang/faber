@@ -460,20 +460,42 @@ impl Body<'_> {
         index: Expr,
         stored: Expr,
     ) -> Result<(), LowerError> {
+        // A recovered i32 floor is selected as a word and widened only for
+        // the lane carrier. Both arms fit an i32 cell, including a trapping
+        // cell, so its range check and the redundant round trip can be omitted.
+        let mut store_policy = buffer.cell.policy;
+        let stored = match stored {
+            Expr::Convert {
+                value,
+                to: ScalarType::I64,
+                policy: StorePolicy::Plain,
+                ..
+            } if buffer.cell.scalar == ScalarType::I32
+                && matches!(
+                    buffer.cell.policy,
+                    StorePolicy::Plain | StorePolicy::Trapping
+                )
+                && matches!(value.as_ref(), Expr::Select { then, otherwise, .. }
+                        if matches!(then.as_ref(), Expr::Convert { to: ScalarType::I32, policy: StorePolicy::Saturating, .. })
+                            && matches!(otherwise.as_ref(), Expr::Const(Constant::Int { ty: ScalarType::I32, .. }))) =>
+            {
+                store_policy = StorePolicy::Plain;
+                *value
+            }
+            other => other,
+        };
         let target = Place::Buffer {
             param: buffer.name.clone(),
             index: Box::new(index),
         };
-        if self.bindings().launch.mode.is_cooperative()
-            && buffer.cell.policy == StorePolicy::Trapping
-        {
+        if self.bindings().launch.mode.is_cooperative() && store_policy == StorePolicy::Trapping {
             return self.push_cooperative_trapping_store(target, &buffer.cell, stored);
         }
         self.push(Stmt::Store {
             target,
             value: stored,
             width: AccessWidth::W1,
-            policy: buffer.cell.policy,
+            policy: store_policy,
             align: radix_kir::AlignFact::Element,
         });
         Ok(())
