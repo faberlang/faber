@@ -1,27 +1,24 @@
 use super::*;
 use crate::artifact::SCHEMA_VERSION;
-use crate::test_support::stub_artifact;
 
 // Exercise the manifest invariants shared by bundle and package readers.
-fn stub_module(path: &str, is_entry: bool) -> FhirPackageModule {
-    let artifact = stub_artifact();
-    let unit = crate::encode(&artifact).expect("encode stub unit");
-    FhirPackageModule {
+fn stub_module(path: &str, is_entry: bool) -> BundleModule {
+    BundleModule {
         path: path.to_owned(),
         module_segments: vec![path.to_owned()],
         is_entry,
         export_names: vec![],
         local_links: vec![],
         library_imports: vec![],
-        source_hash: artifact.source_identity.content_hash.clone(),
+        source_hash: "fixture".to_owned(),
+        freshness_stamp: None,
         unit_schema_version: SCHEMA_VERSION,
-        unit,
     }
 }
 
-fn stub_package() -> FhirPackage {
-    FhirPackage {
-        package_schema_version: PACKAGE_SCHEMA_VERSION,
+fn stub_package() -> BundleManifest {
+    BundleManifest {
+        bundle_schema_version: BUNDLE_SCHEMA_VERSION,
         identity: PackageIdentityWire {
             name: "exemplum".to_owned(),
             version: "1.0.0".to_owned(),
@@ -41,7 +38,7 @@ fn stub_package() -> FhirPackage {
 
 #[test]
 fn bundle_rejects_unsupported_schema_version() {
-    let mut manifest = BundleManifest::from(&stub_package());
+    let mut manifest = stub_package();
     manifest.bundle_schema_version = BUNDLE_SCHEMA_VERSION + 1;
     assert!(matches!(
         validate_bundle_manifest(&manifest),
@@ -55,7 +52,7 @@ fn package_rejects_duplicate_module_paths() {
     let mut pkg = stub_package();
     pkg.modules.push(stub_module("src/main.fab", false));
     assert!(matches!(
-        validate_bundle_manifest(&BundleManifest::from(&pkg)),
+        validate_bundle_manifest(&pkg),
         Err(FhirPackageError::DuplicateModulePath { path }) if path == "src/main.fab"
     ));
 }
@@ -68,7 +65,7 @@ fn package_rejects_unsorted_module_table() {
         stub_module("src/main.fab", true),
     ];
     assert!(matches!(
-        validate_bundle_manifest(&BundleManifest::from(&pkg)),
+        validate_bundle_manifest(&pkg),
         Err(FhirPackageError::Unsorted { what }) if what == "module table"
     ));
 }
@@ -77,7 +74,7 @@ fn package_rejects_unsorted_module_table() {
 fn package_rejects_missing_entry() {
     let mut pkg = stub_package();
     pkg.entry_path = "src/absent.fab".to_owned();
-    match validate_bundle_manifest(&BundleManifest::from(&pkg)) {
+    match validate_bundle_manifest(&pkg) {
         Err(FhirPackageError::MissingEntry { entry }) => {
             assert_eq!(entry, "src/absent.fab");
         }
@@ -90,7 +87,7 @@ fn package_rejects_entry_flag_inconsistent_with_entry_path() {
     let mut pkg = stub_package();
     pkg.modules[0].is_entry = false;
     assert!(matches!(
-        validate_bundle_manifest(&BundleManifest::from(&pkg)),
+        validate_bundle_manifest(&pkg),
         Err(FhirPackageError::MissingEntry { .. })
     ));
 }
@@ -105,7 +102,7 @@ fn package_rejects_duplicate_dependencies() {
         checksum: None,
     });
     assert!(matches!(
-        validate_bundle_manifest(&BundleManifest::from(&pkg)),
+        validate_bundle_manifest(&pkg),
         Err(FhirPackageError::MissingDependencyArtifact { name, .. }) if name == "norma"
     ));
 }
@@ -121,7 +118,7 @@ fn package_rejects_unsorted_dependencies() {
     });
     pkg.dependencies.reverse();
     assert!(matches!(
-        validate_bundle_manifest(&BundleManifest::from(&pkg)),
+        validate_bundle_manifest(&pkg),
         Err(FhirPackageError::Unsorted { what }) if what == "dependencies"
     ));
 }
@@ -133,7 +130,7 @@ fn package_rejects_dangling_local_link() {
         binding: "ut".to_owned(),
         target: "src/absent.fab".to_owned(),
     }];
-    match validate_bundle_manifest(&BundleManifest::from(&pkg)) {
+    match validate_bundle_manifest(&pkg) {
         Err(FhirPackageError::DanglingModuleRef { from, to }) => {
             assert_eq!(from, "src/main.fab");
             assert_eq!(to, "src/absent.fab");
@@ -160,7 +157,7 @@ fn package_rejects_duplicate_local_link_binding() {
         },
     ];
     assert!(matches!(
-        validate_bundle_manifest(&BundleManifest::from(&pkg)),
+        validate_bundle_manifest(&pkg),
         Err(FhirPackageError::DanglingModuleRef { .. })
     ));
 }
@@ -176,7 +173,7 @@ fn package_accepts_valid_local_link() {
         binding: "ut".to_owned(),
         target: "src/aux.fab".to_owned(),
     }];
-    validate_bundle_manifest(&BundleManifest::from(&pkg)).expect("valid link validates");
+    validate_bundle_manifest(&pkg).expect("valid link validates");
 }
 
 #[test]
@@ -184,13 +181,13 @@ fn package_validates_identity_edition_on_decode() {
     for valid in ["balbus", "hyginus"] {
         let mut pkg = stub_package();
         pkg.identity.edition = valid.to_owned();
-        validate_bundle_manifest(&BundleManifest::from(&pkg)).expect("valid edition must validate");
+        validate_bundle_manifest(&pkg).expect("valid edition must validate");
     }
 
     for invalid in ["", "2026", "Balbus", " balbus ", "unknown"] {
         let mut pkg = stub_package();
         pkg.identity.edition = invalid.to_owned();
-        match validate_bundle_manifest(&BundleManifest::from(&pkg)) {
+        match validate_bundle_manifest(&pkg) {
             Err(FhirPackageError::UnsupportedEdition { found, accepted }) => {
                 assert_eq!(found, invalid);
                 assert_eq!(accepted, radix_lexer::Edition::accepted_names());

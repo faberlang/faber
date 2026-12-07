@@ -6,6 +6,7 @@ use crate::codegen::{Target, generate_from_analyzed};
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::locale::{KeywordSurface, latin_locale_pack};
 use crate::mir::MirLoweringOptions;
+use radix_hir_fhir::encode_package_msgpack;
 
 fn analyze(name: &str, source: &str) -> AnalyzedModule {
     analyze_with(name, source, Config::default().with_latin_locale())

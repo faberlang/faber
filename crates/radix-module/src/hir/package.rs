@@ -34,7 +34,7 @@ use crate::hir::{
 };
 use crate::semantic::format_faber_type;
 use handroll::{FxHashMap, FxHashSet};
-use radix_hir_fhir::{FhirPackageModule, SCHEMA_VERSION};
+use radix_hir_fhir::{FhirPackageModule, SCHEMA_VERSION, decode_package_msgpack};
 use radix_types::DeviceMode;
 use serde::{Deserialize, Serialize};
 
@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 /// `load_package` uses `MessagePack`.
 pub use radix_hir_fhir::{
     FhirPackage, FhirPackageError, LibraryImportWire, LocalLinkWire, PACKAGE_SCHEMA_VERSION, PackageDependencyWire,
-    PackageIdentityWire, decode_package_msgpack, encode_package_msgpack,
+    PackageIdentityWire,
 };
 
 /// Compiler crate version used for exact device-body compatibility checks and cache identity.
