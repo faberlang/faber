@@ -53,25 +53,27 @@ mod ordered;
 pub(super) fn ensure_scan_types(hir: &radix_hir::HirModule, types: &mut TypeTable) {
     // Separate immutable HIR traversal from the mutable type-table extension pass.
     /// Pending key/result type IDs, all relative to the arena supplied to this pass.
-    struct Collect(Vec<(Vec<TypeId>, TypeId)>);
+    struct Collect(Vec<(Vec<TypeId>, TypeId, bool)>);
     impl HirVisitor for Collect {
         /// Include nested scans too; a containing scan does not own their accumulator maps.
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if let HirExpressionKind::Scan { group: Some(group), .. } = &expr.kind
+            if let HirExpressionKind::Scan { group: Some(group), directive, .. } = &expr.kind
                 && let Some(result) = expr.ty
             {
                 let keys = radix_hir::reduction_group_keys(group)
                     .iter()
                     .filter_map(|key| key.ty)
                     .collect();
-                self.0.push((keys, result));
+                self.0
+                    .push((keys, result, *directive == radix_hir::HirFilumDirective::Ordered));
             }
             radix_hir::visit::walk_expr(self, expr);
         }
     }
     let mut collector = Collect(Vec::new());
     radix_hir::visit::walk_program(&mut collector, hir);
-    for (keys, result) in collector.0 {
+    let integer = types.primitive(Primitive::Int);
+    for (keys, result, ordered) in collector.0 {
         let Type::Tensor(element, _) = types.get(result) else {
             continue;
         };
@@ -82,6 +84,9 @@ pub(super) fn ensure_scan_types(hir: &radix_hir::HirModule, types: &mut TypeTabl
             types.intern(Type::Tuple(keys))
         };
         types.intern(Type::Map(key, element));
+        if ordered {
+            types.intern(Type::Map(key, integer));
+        }
     }
 }
 
@@ -134,13 +139,6 @@ impl FunctionBuilder<'_> {
         } {
             return self.lower_device_scan_expr(expr);
         }
-        if ordered && (group.is_some() || !matches!(op, HirReductionOp::Sum | HirReductionOp::Product)) {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                "ordered thread scan with grouping or a non-arithmetic operator on the host",
-            ));
-            return None;
-        }
         if matches!(order, radix_hir::HirSortDirection::Param(_)) {
             self.errors
                 .push(MirError::not_yet(expr.span, "scan_order_unsupported"));
@@ -183,22 +181,19 @@ impl FunctionBuilder<'_> {
         };
         let accumulator_ty = MirType::semantic(*result_element);
         let term_ty = scan_term_type(body)?;
-        if ordered
-            && (term_ty != accumulator_ty
-                || !matches!(
-                    self.normalized_type(*result_element),
-                    Type::SizedNumeric(
-                        Primitive::Float,
-                        radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
-                    ) | Type::Primitive(Primitive::Float)
-                ))
-        {
-            self.errors.push(MirError::not_yet(
-                span,
-                "ordered thread scan with another accumulator type on the host",
-            ));
-            return None;
-        }
+        let combine = if ordered {
+            let combine = ordered::ScanCombine::new(self, *op, accumulator_ty);
+            if (term_ty != accumulator_ty && *op != HirReductionOp::Count) || combine.is_none() {
+                self.errors.push(MirError::not_yet(
+                    span,
+                    "ordered thread scan with another accumulator type on the host",
+                ));
+                return None;
+            }
+            combine
+        } else {
+            None
+        };
         let integer = MirType::semantic(self.types.primitive(Primitive::Int));
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
@@ -233,6 +228,24 @@ impl FunctionBuilder<'_> {
         for bound in &bounds {
             length = self.binary_temp(MirBinOp::Mul, length, bound.clone(), integer, span);
         }
+        let grouped_schedule =
+            if let (Some(group), Some(domain), Some(combine)) = (group, group_domain, combine.clone()) {
+                let groups = domain.key_domains.iter().try_fold(1i64, |groups, domain| {
+                    let (_, extent) = super::scan_device::scan_device_key_domain(*domain)?;
+                    groups.checked_mul(i64::try_from(extent).ok()?)
+                });
+                let Some(groups) = groups else {
+                    self.errors.push(MirError::not_yet(
+                        span,
+                        "ordered thread scan with an oversized group domain on the host",
+                    ));
+                    return None;
+                };
+                let key_ty = self.scan_key_type(group)?;
+                Some(ordered::GroupCarries::new(self, key_ty, groups, length.clone(), combine, span)?)
+            } else {
+                None
+            };
         let saved_bindings = self.bindings.clone();
         let coordinate_ty = coordinates
             .first()
@@ -278,7 +291,9 @@ impl FunctionBuilder<'_> {
         };
         self.assign(
             MirPlace::temp(bucket.accumulator),
-            MirOperand::Constant(initial.clone()),
+            combine
+                .as_ref()
+                .map_or_else(|| MirOperand::Constant(initial.clone()), ordered::ScanCombine::identity),
             accumulator_ty,
             span,
         );
@@ -296,33 +311,24 @@ impl FunctionBuilder<'_> {
             span,
         );
         // Only observed keys consume host state; a wide finite key domain need not be allocated.
-        let state = if let Some(group) = group {
-            let key_types: Vec<_> = radix_hir::reduction_group_keys(group)
-                .iter()
-                .map(|key| key.ty)
-                .collect::<Option<_>>()?;
-            let key_ty = if key_types.len() == 1 {
-                key_types[0]
-            } else {
-                self.types.find_equal(&Type::Tuple(key_types))?
-            };
+        let state = if let Some(group) = group.as_deref().filter(|_| !ordered) {
+            let key_ty = self.scan_key_type(group)?;
             let map_ty = self
                 .types
                 .find_equal(&Type::Map(key_ty, accumulator_ty.semantic_id()))?;
-            Some((
-                self.construct_temp(
-                    MirAggregateKind::Map,
-                    MirAggregateFields::Keyed(Vec::new()),
-                    MirType::semantic(map_ty),
-                    span,
-                ),
-                key_ty,
+            Some(self.construct_temp(
+                MirAggregateKind::Map,
+                MirAggregateFields::Keyed(Vec::new()),
+                MirType::semantic(map_ty),
+                span,
             ))
         } else {
             None
         };
-        let schedule =
-            ordered.then(|| ordered::ScanCarries::new(self, *op, initial.clone(), accumulator_ty, integer, span));
+        let schedule = combine
+            .clone()
+            .filter(|_| group.is_none())
+            .map(|combine| ordered::ScanCarries::new(self, combine, integer, span));
         let index = self.push_temp(integer, span);
         let descending = *order == HirSortDirection::Descending;
         let start = if descending {
@@ -396,21 +402,25 @@ impl FunctionBuilder<'_> {
         self.switch_to(yielded);
         // Evaluate the key after the term, with its coordinate and element bindings still live.
         // A new key resets the bucket; an existing key reloads its own previous prefix state.
-        let key = if let (Some(group), Some((state, key_ty))) = (group, &state) {
+        let key = if let Some(group) = group {
             let keys = radix_hir::reduction_group_keys(group)
                 .iter()
                 .map(|key| self.lower_expr_value(key))
                 .collect::<Option<Vec<_>>>()?;
-            let key = if keys.len() == 1 {
+            Some(if keys.len() == 1 {
                 keys[0].clone()
             } else {
                 self.construct_temp(
                     MirAggregateKind::Tuple,
                     MirAggregateFields::Ordered(keys.into_iter().map(MirAggregateItem::Operand).collect()),
-                    MirType::semantic(*key_ty),
+                    MirType::semantic(self.scan_key_type(group)?),
                     span,
                 )
-            };
+            })
+        } else {
+            None
+        };
+        if let (Some(state), Some(key)) = (&state, &key) {
             // Membership is the grouped bucket's `seen` bit. Only the accumulator persists in
             // the map; extrema recover their comparison score from that same stored prefix.
             let already_present = self.runtime_call_value(
@@ -450,7 +460,20 @@ impl FunctionBuilder<'_> {
             }
             self.terminate_current(MirTerminatorKind::Goto(ready), span);
             self.switch_to(ready);
-            Some(key)
+        }
+        let grouped_carry = if let (Some(schedule), Some(key)) = (&grouped_schedule, &key) {
+            let mut ordinal = MirOperand::Temp(index);
+            if descending {
+                let end = self.binary_temp(
+                    MirBinOp::Sub,
+                    length.clone(),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                    integer,
+                    span,
+                );
+                ordinal = self.binary_temp(MirBinOp::Sub, end, ordinal, integer, span);
+            }
+            Some(schedule.begin(self, key, ordinal, bucket.accumulator, span))
         } else {
             None
         };
@@ -458,9 +481,13 @@ impl FunctionBuilder<'_> {
         // Keep both stores at this source coordinate, including during descending traversal.
         let publish = |builder: &mut Self| {
             let prefix = MirOperand::Temp(bucket.accumulator);
-            schedule
-                .as_ref()
-                .map_or_else(|| prefix.clone(), |schedule| schedule.apply(builder, prefix.clone(), span))
+            if let Some(schedule) = &schedule {
+                schedule.apply(builder, prefix, span)
+            } else if let (Some(carry), Some(combine)) = (&grouped_carry, &combine) {
+                combine.apply(builder, carry.clone(), prefix, span)
+            } else {
+                prefix
+            }
         };
         if *total == HirScanTotal::Exclusive {
             let prefix = publish(self);
@@ -485,7 +512,13 @@ impl FunctionBuilder<'_> {
             dynamic_output: None,
             element: None,
         };
-        self.combine_reduction_bucket(&fold, &bucket, MirOperand::Place(MirPlace::local(term_local)), span);
+        let term = MirOperand::Place(MirPlace::local(term_local));
+        if let Some(combine) = combine.as_ref().filter(|_| *op != HirReductionOp::Count) {
+            let value = combine.apply(self, MirOperand::Temp(bucket.accumulator), term, span);
+            self.assign(MirPlace::temp(bucket.accumulator), value, accumulator_ty, span);
+        } else {
+            self.combine_reduction_bucket(&fold, &bucket, term, span);
+        }
         if *total == HirScanTotal::Inclusive {
             let prefix = publish(self);
             self.runtime_call_value(
@@ -495,13 +528,16 @@ impl FunctionBuilder<'_> {
                 span,
             );
         }
-        if let (Some((state, _)), Some(key)) = (state, key) {
+        if let (Some(state), Some(key)) = (state, &key) {
             self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Put),
-                vec![state, key, MirOperand::Temp(bucket.accumulator)],
+                vec![state, key.clone(), MirOperand::Temp(bucket.accumulator)],
                 vacuum,
                 span,
             );
+        }
+        if let (Some(schedule), Some(key)) = (grouped_schedule, key) {
+            schedule.save(self, &key, MirOperand::Temp(bucket.accumulator), span);
         }
         if let Some(schedule) = schedule {
             schedule.advance(self, bucket.accumulator, span);
@@ -518,6 +554,17 @@ impl FunctionBuilder<'_> {
         self.switch_to(after);
         self.bindings = saved_bindings;
         Some(output)
+    }
+
+    fn scan_key_type(&self, group: &HirExpression) -> Option<TypeId> {
+        let types = radix_hir::reduction_group_keys(group)
+            .iter()
+            .map(|key| key.ty)
+            .collect::<Option<Vec<_>>>()?;
+        match types.as_slice() {
+            [key] => Some(*key),
+            _ => self.types.find_equal(&Type::Tuple(types)),
+        }
     }
 
     /// Construct the ordered integer array consumed by tensor shape/index runtime calls.

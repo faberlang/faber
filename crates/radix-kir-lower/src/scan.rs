@@ -61,7 +61,7 @@
 //! Sum, product, max, min, count, all and any scans, forward or reverse,
 //! ungrouped or grouped, whose term is the source element, a total i32-to-f32
 //! conversion, or a proven non-faulting f32 computation with scalar captures
-//! (except sum); an extremum scan
+//! (computed sums require an explicitly ordered site); an extremum scan
 //! is inclusive only. A reverse scan
 //! visits positions from last to first: traversal index `t` reads and writes
 //! position `count - 1 - t`, and the order above holds over `t`. A grouped
@@ -209,7 +209,7 @@ pub const KEY_VAR_SPAN: u32 = 10_000;
 
 /// The most summary slots (`groups * chunks`) a grouped scan keeps: its chunk
 /// is the larger of [`BLOCK`] and what keeps the table within this.
-pub const SUMMARY_SLOTS: u64 = 1 << 22;
+pub const SUMMARY_SLOTS: u64 = radix_mir::abi::kernel_vocabulary::SCAN_SUMMARY_SLOTS;
 
 fn refuse(recipe: &'static str) -> LowerError {
     LowerError::NotYet { recipe }
@@ -646,7 +646,7 @@ fn build_with_schedule(
     if spec.source.0 == spec.output.0 {
         return Err(impossible_shape("a scan whose output is its source"));
     }
-    if spec.term.is_some() && spec.op == ScanOp::Sum {
+    if !ordered && spec.term.is_some() && spec.op == ScanOp::Sum {
         return Err(refuse(
             "a computed floating-point scan sum without an exact accumulator",
         ));
@@ -1540,7 +1540,8 @@ fn term_conversion(
 ///
 /// The body must be exactly the scan and its return. Terms may be identity,
 /// a supported conversion, or a non-faulting f32 computation with scalar
-/// captures. Computed sums remain refused until exact accumulation exists.
+/// captures. A computed sum uses the fixed schedule only at an ordered site;
+/// an ordinary CPU sum may instead use the exact accumulator.
 ///
 /// # Errors
 ///

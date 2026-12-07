@@ -254,7 +254,8 @@ impl FunctionBuilder<'_> {
             }
             None => (None, Vec::new()),
         };
-        let grouped_scalar_op = group.is_some() && matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
+        let grouped_scalar_op = group.is_some()
+            && (matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min) || (ordered && op == Op::Product));
         // The coordinate-tuple result form exists only for an ungrouped grid arg extremum; its
         // rank comes from the reduction's own source. Any other op, a grouped reduction, or a
         // non-grid form keeps the scalar/tensor rules, so a tuple result there is refused here

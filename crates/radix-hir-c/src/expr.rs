@@ -774,7 +774,7 @@ impl Emitter<'_> {
                 }
             }
             HirExpressionKind::Reduction { filum: Some(radix_hir::HirFilumDirective::Ordered), .. } => {
-                Err(not_yet("ordered thread reduction"))
+                Err(crate::error::ordered_reduction())
             }
             HirExpressionKind::Reduction {
                 source,

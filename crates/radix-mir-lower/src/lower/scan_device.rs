@@ -430,7 +430,7 @@ fn scan_mir_reduce_op(op: HirReductionOp) -> Option<MirReduceOp> {
 /// integer range, checked arithmetic overflowed, or the extent cannot fit `u64`; no error is added.
 /// The inclusive `+ 1` is significant: a singleton domain has extent one, and the full unsigned
 /// 64-bit range cannot be represented as an extent even though each endpoint is representable.
-fn scan_device_key_domain(domain: HirScanKeyDomain) -> Option<(i128, u64)> {
+pub(super) fn scan_device_key_domain(domain: HirScanKeyDomain) -> Option<(i128, u64)> {
     let (min, max) = match domain {
         HirScanKeyDomain::IntegerRange { min, max } => (min, max),
         HirScanKeyDomain::IntegerWidth(width) => width.integer_range()?,

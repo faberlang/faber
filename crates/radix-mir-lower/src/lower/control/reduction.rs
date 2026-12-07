@@ -11,6 +11,9 @@ use super::{
     ReductionFoldContext, Span, Symbol, Type, TypeId, i64s_from_literal_index, reduction_coordinate_type,
 };
 
+use crate::lower::ordered_reduction::{DynamicPartials, HostFoldPlan, HostPartials};
+use std::sync::Arc;
+
 /// Issue id for a joined reduction head the MIR range walk cannot align.
 const REDUCTA_LOCKSTEP_UNSUPPORTED: &str = "reducta_lockstep_unsupported";
 const REDUCTION_RANK_ZERO_UNSUPPORTED: &str = "reducta_rank_zero_not_lowered";
@@ -148,7 +151,7 @@ struct ReductionBucketSetup {
 }
 
 struct TensorReductionWalk<'a> {
-    ordered: Option<crate::lower::ordered_reduction::HostPartials>,
+    ordered: Option<HostFoldPlan>,
     op: radix_hir::HirReductionOp,
     source_place: &'a MirPlace,
     bounds: &'a [MirOperand],
@@ -550,19 +553,39 @@ impl<'a> FunctionBuilder<'a> {
             Op::First => MirType::semantic(element),
             Op::Max | Op::Min | Op::ArgMax | Op::ArgMin | Op::Param(_) => term_ty,
         };
+        let needs_tree = ordered && matches!(op, Op::Sum | Op::Product);
+        if needs_tree && identity.is_some() {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "ordered thread reduction with an explicit identity",
+            ));
+            return None;
+        }
+        // These operators already combine by an order-independent law (extrema
+        // retain the lowest source ordinal on ties). Only arithmetic needs partials.
         if ordered
-            && (group.is_some()
-                || !matches!(op, Op::Sum | Op::Product)
-                || identity.is_some()
-                || term_ty != accumulator_ty
-                || !matches!(
-                    self.normalized_type(accumulator_ty.semantic_id()),
-                    Type::Primitive(Primitive::Float)
-                        | Type::SizedNumeric(
-                            Primitive::Float,
-                            radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
-                        )
-                ))
+            && (matches!(op, Op::First | Op::Param(_))
+                || needs_tree
+                    && (term_ty != accumulator_ty
+                        || !matches!(
+                            self.normalized_type(accumulator_ty.semantic_id()),
+                            Type::Primitive(Primitive::Float | Primitive::Int)
+                                | Type::SizedNumeric(
+                                    Primitive::Float,
+                                    radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
+                                )
+                                | Type::SizedNumeric(
+                                    Primitive::Int,
+                                    radix_types::NumericWidth::I8
+                                        | radix_types::NumericWidth::I16
+                                        | radix_types::NumericWidth::I32
+                                        | radix_types::NumericWidth::I64
+                                        | radix_types::NumericWidth::U8
+                                        | radix_types::NumericWidth::U16
+                                        | radix_types::NumericWidth::U32
+                                        | radix_types::NumericWidth::U64
+                                )
+                        )))
         {
             self.errors.push(MirError::not_yet(
                 expr.span,
@@ -625,17 +648,34 @@ impl<'a> FunctionBuilder<'a> {
                 zero.clone()
             }
         };
-        let partials = if ordered {
-            Some(crate::lower::ordered_reduction::HostPartials::new(
-                self,
-                initial.clone(),
-                accumulator_ty,
-                op,
-                bounds.clone(),
-                expr.span,
-            )?)
-        } else {
+        let partials = if !needs_tree {
             None
+        } else if let Some(output) = &dynamic_output {
+            let group_bounds = dynamic_axes
+                .iter()
+                .map(|axis| bounds[*axis].clone())
+                .collect();
+            Some(HostFoldPlan::Dynamic(Arc::new(DynamicPartials::new(
+                self,
+                result_ty,
+                accumulator_ty,
+                output.clone(),
+                group_bounds,
+                bounds.clone(),
+                initial.clone(),
+                if op == Op::Product {
+                    MirBinOp::Mul
+                } else {
+                    MirBinOp::Add
+                },
+                expr.span,
+            )?)))
+        } else {
+            Some(HostFoldPlan::Static(
+                (0..bucket_count)
+                    .map(|_| HostPartials::new(self, initial.clone(), accumulator_ty, op, bounds.clone(), expr.span))
+                    .collect::<Option<Arc<[_]>>>()?,
+            ))
         };
         let buckets = self.initialize_reduction_buckets(ReductionBucketSetup {
             op,
@@ -683,8 +723,20 @@ impl<'a> FunctionBuilder<'a> {
             span: expr.span,
         })?;
         self.switch_to(after);
-        if let Some(partials) = partials {
-            return Some(partials.finish(self, expr.span));
+        match partials {
+            Some(HostFoldPlan::Static(partials)) if group.is_none() => {
+                return Some(partials[0].finish(self, expr.span));
+            }
+            Some(HostFoldPlan::Static(partials)) => {
+                for (partial, bucket) in partials.iter().zip(&buckets) {
+                    let value = partial.finish(self, expr.span);
+                    self.assign(MirPlace::temp(bucket.accumulator), value, accumulator_ty, expr.span);
+                }
+            }
+            Some(HostFoldPlan::Dynamic(partials)) => {
+                partials.finish(self, expr.span)?;
+            }
+            None => {}
         }
         self.finish_tensor_reduction(TensorReductionResult {
             op,
@@ -709,7 +761,7 @@ impl<'a> FunctionBuilder<'a> {
         facts: TensorReductionTypes,
     ) -> Option<TensorGroupPlan> {
         use radix_hir::HirReductionOp as Op;
-        let ReductionExpr { op, group, identity, coordinates, expr, .. } = reduction;
+        let ReductionExpr { op, group, identity, coordinates, expr, filum, .. } = reduction;
         let TensorReductionTypes { rank, matrix, accumulator_ty, integer, element } = facts;
         let literal_group_dims: Option<Vec<usize>> = if group.is_some() {
             let Type::Tensor(_, shape) = self.normalized_type(expr.ty?) else {
@@ -724,7 +776,8 @@ impl<'a> FunctionBuilder<'a> {
             Some(Vec::new())
         };
         let dynamic_group = group.is_some() && literal_group_dims.is_none();
-        if dynamic_group && op != Op::Sum {
+        let ordered_product = op == Op::Product && filum == Some(radix_hir::HirFilumDirective::Ordered);
+        if dynamic_group && op != Op::Sum && !ordered_product {
             self.errors
                 .push(MirError::not_yet(expr.span, "dynamic grouped reduction currently supports sum"));
             return None;
@@ -851,7 +904,7 @@ impl<'a> FunctionBuilder<'a> {
             return None;
         }
         // A grouped reduction a device runs as a whole-grid collective.
-        let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
+        let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min) || (ordered && op == Op::Product);
         // A grouped reduction selected as the kernel's lane region takes the grid form even
         // without a `thread lane` term: its term is then the element itself.
         if group.is_some()
@@ -2028,10 +2081,6 @@ impl<'a> FunctionBuilder<'a> {
         let Some(fold) = self.scopes.return_target.reduction_fold().cloned() else {
             return;
         };
-        if let Some(partials) = &fold.ordered {
-            partials.fold(self, &fold.coordinates, fold.coordinate_ty, value, span);
-            return;
-        }
         if let Some(group) = &fold.group {
             // Compare keys per axis: flattening unchecked keys could alias a valid bucket.
             let mut keys = Vec::new();
@@ -2042,6 +2091,10 @@ impl<'a> FunctionBuilder<'a> {
                 keys.push(key);
             }
             let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+            if let Some(HostFoldPlan::Dynamic(partials)) = &fold.ordered {
+                partials.fold(self, keys, &fold.coordinates, fold.coordinate_ty, value, span);
+                return;
+            }
             if let Some(output) = &fold.dynamic_output {
                 let Some(key_ty) = radix_hir::reduction_group_keys(group)
                     .first()
@@ -2122,7 +2175,11 @@ impl<'a> FunctionBuilder<'a> {
                     span,
                 );
                 self.switch_to(selected);
-                self.combine_reduction_bucket(&fold, bucket, value.clone(), span);
+                if let Some(HostFoldPlan::Static(partials)) = &fold.ordered {
+                    partials[index].fold(self, &fold.coordinates, fold.coordinate_ty, value.clone(), span);
+                } else {
+                    self.combine_reduction_bucket(&fold, bucket, value.clone(), span);
+                }
                 self.terminate_open_current(MirTerminatorKind::Goto(join), span);
                 self.switch_to(next);
             }
@@ -2145,6 +2202,8 @@ impl<'a> FunctionBuilder<'a> {
             }
             self.terminate_open_current(MirTerminatorKind::Unreachable, span);
             self.switch_to(join);
+        } else if let Some(HostFoldPlan::Static(partials)) = &fold.ordered {
+            partials[0].fold(self, &fold.coordinates, fold.coordinate_ty, value, span);
         } else if let Some(bucket) = fold.buckets.first() {
             self.combine_reduction_bucket(&fold, bucket, value, span);
         }

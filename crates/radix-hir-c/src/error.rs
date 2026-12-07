@@ -58,6 +58,19 @@ pub(crate) fn reduction_binder_conversion_refusal() -> CodegenError {
     )
 }
 
+/// Neither C grid callbacks nor the host expression emitter implement this fold.
+pub(crate) fn ordered_reduction() -> CodegenError {
+    let construct = "ordered thread reduction";
+    CodegenError::not_yet(
+        format!("unsupported on target c: {construct}"),
+        vec![
+            DiagnosticArg::new("issue", "ordered_thread_reduction"),
+            DiagnosticArg::new("construct", construct),
+            DiagnosticArg::new("target", "c"),
+        ],
+    )
+}
+
 /// Issue slug used by this leaf's unsupported-construct errors.
 ///
 /// This identifies the rejection family; `construct` distinguishes individual refusals.

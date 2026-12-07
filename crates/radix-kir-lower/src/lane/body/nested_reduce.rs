@@ -436,6 +436,9 @@ impl Body<'_> {
         args: &[MirOperand],
         cpu: bool,
     ) -> Result<(), LowerError> {
+        if reduction.ordered && reduction.group.is_some() {
+            return Err(not_yet("an ordered nested reduction with per-key grouping"));
+        }
         if self.mode.inline_depth() > 0 {
             return Err(not_yet("a nested reduction inside an inlined call"));
         }

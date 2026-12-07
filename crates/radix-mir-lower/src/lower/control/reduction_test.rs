@@ -561,6 +561,26 @@ fn reduction_identity_failure_rolls_back_source_emission_and_success_commits() {
             conversion: None,
             expr: &expr,
         };
+        if valid {
+            // General tensor syntax has no explicit scalar initializer, but
+            // lowerers also consume typed HIR carrying that field.
+            let explicit = HirExpression { kind: HirExpressionKind::Literal(HirLiteral::Int(7)), ..identity };
+            for op in [radix_hir::HirReductionOp::Sum, radix_hir::HirReductionOp::Product] {
+                let mut ordered = builder.reduction_snapshot();
+                let result = ordered.lower_reduction_expr(ReductionExpr {
+                    op,
+                    filum: Some(radix_hir::HirFilumDirective::Ordered),
+                    identity: Some(&explicit),
+                    ..reduction
+                });
+                assert!(result.is_none());
+                assert_eq!(
+                    ordered.errors[0].issue,
+                    "unsupported_mir_lowering_ordered_thread_reduction_with_an_explicit_identity_not_yet"
+                );
+                assert!(ordered.blocks[0].statements.is_empty());
+            }
+        }
         if !valid {
             let mut unprotected = builder.reduction_snapshot();
             assert!(unprotected.lower_reduction_expr_staged(reduction).is_none());

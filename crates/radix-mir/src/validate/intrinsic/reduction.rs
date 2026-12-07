@@ -13,11 +13,11 @@ use crate::{
 use radix_lexer::Span;
 use radix_types::{Primitive, Type, i64s_from_literal_index};
 
-fn is_grouped_grid_reduce_op(op: MirReduceOp) -> bool {
+fn is_grouped_grid_reduce_op(op: &MirFilumReduceOp) -> bool {
     matches!(
-        op,
+        op.op,
         MirReduceOp::Sum | MirReduceOp::Count | MirReduceOp::Max | MirReduceOp::Min
-    )
+    ) || (op.ordered && op.op == MirReduceOp::Product)
 }
 
 struct FilumGroupContext<'a> {
@@ -32,7 +32,7 @@ impl Validator<'_, '_> {
     /// Numeric scalar reductions are valid in every `filum` form, including the
     /// declared host reduction used to preserve exact integer intermediates.
     /// Boolean results require a grid/nested lane form, and grouped grid
-    /// sum/count/max/min are the only tensor-valued results. These checks do not
+    /// sum/count/max/min and an ordered group product can return tensors. These checks do not
     /// re-analyze term bodies or prove runtime extents/keys stay in range.
     /// Grid/nested term helpers are checked only for a function-constant operand here.
     /// Group helpers also have their parameter count and result type checked, but their
@@ -131,7 +131,7 @@ impl Validator<'_, '_> {
     ) {
         let group = group_ctx.group;
         if op.form != MirFilumForm::Grid
-            || !is_grouped_grid_reduce_op(op.op)
+            || !is_grouped_grid_reduce_op(op)
             || group.keys.is_empty()
             || group.keys.len() != group.dimensions.len()
         {
@@ -195,11 +195,13 @@ impl Validator<'_, '_> {
     fn is_valid_filum_group_element(&self, reduce_op: MirReduceOp, element_ty: MirType) -> bool {
         let result_element = self.type_kind(element_ty);
         match reduce_op {
-            MirReduceOp::Sum | MirReduceOp::Max | MirReduceOp::Min => matches!(
-                result_element,
-                Type::Primitive(Primitive::Float | Primitive::Int)
-                    | Type::SizedNumeric(Primitive::Float | Primitive::Int, _)
-            ),
+            MirReduceOp::Sum | MirReduceOp::Product | MirReduceOp::Max | MirReduceOp::Min => {
+                matches!(
+                    result_element,
+                    Type::Primitive(Primitive::Float | Primitive::Int)
+                        | Type::SizedNumeric(Primitive::Float | Primitive::Int, _)
+                )
+            }
             MirReduceOp::Count => matches!(
                 result_element,
                 Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
@@ -295,7 +297,7 @@ impl Validator<'_, '_> {
                 matches!(op.form, MirFilumForm::Grid | MirFilumForm::Nested)
             }
             Type::Tensor(_, _) if op.group.is_some() => {
-                op.form == MirFilumForm::Grid && is_grouped_grid_reduce_op(op.op)
+                op.form == MirFilumForm::Grid && is_grouped_grid_reduce_op(op)
             }
             _ => false,
         };

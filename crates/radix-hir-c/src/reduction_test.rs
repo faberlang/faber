@@ -2189,8 +2189,24 @@ main {
 #[test]
 fn thread_ordered_grid_reduction_refuses_by_name() {
     let body = "@ public\nkernel total(tensor<f32, [4]> xs) → f32 { return reduce via sum from xs at [i] thread ordered let x { return x } }\nmain {}";
-    assert_eq!(
-        crate::test_support::rejected(body),
-        "ordered thread reduction"
-    );
+    let result = crate::test_support::compile_c("ordered.fab", &crate::test_support::inline(body));
+    assert!(result.output.is_none());
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|d| d.code == Some("E1765"))
+        .unwrap_or_else(|| panic!("expected a C emitter refusal: {:?}", result.diagnostics));
+    for (name, value) in [
+        ("issue", "ordered_thread_reduction_not_yet"),
+        ("construct", "ordered thread reduction"),
+        ("target", "c"),
+    ] {
+        assert!(
+            diagnostic
+                .args
+                .iter()
+                .any(|arg| arg.name == name && arg.value == value),
+            "{diagnostic:?}"
+        );
+    }
 }

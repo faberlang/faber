@@ -122,11 +122,6 @@ impl Emitter<'_> {
         &mut self,
         expression: &HirExpression,
     ) -> Result<Operand, CodegenError> {
-        if let Some(error) =
-            crate::error::reduction_binder_conversion_refusal_if_carried(expression)
-        {
-            return Err(error);
-        }
         let HirExpressionKind::Reduction {
             op,
             source,
@@ -141,6 +136,14 @@ impl Emitter<'_> {
         else {
             return Err(not_yet("grid reduction outside the C floating subset"));
         };
+        if *filum == Some(radix_hir::HirFilumDirective::Ordered) {
+            return Err(crate::error::ordered_reduction());
+        }
+        if let Some(error) =
+            crate::error::reduction_binder_conversion_refusal_if_carried(expression)
+        {
+            return Err(error);
+        }
         if !matches!(
             op,
             HirReductionOp::Sum
@@ -525,7 +528,7 @@ pub(crate) fn classify_kernel(
         facts.visit_block(body);
     }
     if facts.ordered {
-        return Ok(KernelPlan::Refused("ordered thread reduction"));
+        return Err(crate::error::ordered_reduction());
     }
     if facts.grids > 0 {
         return Ok(if function.err_ty.is_some() || facts.unverified {

@@ -2,25 +2,49 @@
 //! ascending partials by ordinal, then the fixed halving tree combines them.
 use super::{
     FunctionBuilder, HirExpression, HirExpressionKind, MirAggregateFields, MirAggregateItem, MirAggregateKind,
-    MirBinOp, MirConstant, MirOperand, MirPlace, MirTerminatorKind, MirType, Primitive, Span, TypeTable,
+    MirBinOp, MirConstant, MirOperand, MirPlace, MirTerminatorKind, MirType, Primitive, Span, Type, TypeTable,
 };
 use radix_hir::{HirFilumDirective, HirModule, HirReductionOp, visit::HirVisitor};
 use radix_mir::{MirLocalId, MirProjection, abi::kernel_vocabulary::GRID_REDUCE_WORKGROUP};
+use radix_types::{IndexExpr, IndexId};
+use std::sync::Arc;
+
+#[path = "ordered_reduction_dynamic.rs"]
+mod dynamic;
+pub(super) use dynamic::DynamicPartials;
+
+#[derive(Clone)]
+pub(super) enum HostFoldPlan {
+    Static(Arc<[HostPartials]>),
+    Dynamic(Arc<DynamicPartials>),
+}
 
 pub(super) fn ensure_partial_types(hir: &HirModule, types: &mut TypeTable) {
     struct Visitor<'a>(&'a mut TypeTable);
     impl HirVisitor for Visitor<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if matches!(
-                expr.kind,
-                HirExpressionKind::Reduction {
-                    filum: Some(HirFilumDirective::Ordered),
-                    op: HirReductionOp::Sum | HirReductionOp::Product,
-                    group: None,
-                    ..
-                }
-            ) && let Some(ty) = expr.ty
+            if let HirExpressionKind::Reduction {
+                filum: Some(HirFilumDirective::Ordered),
+                op: HirReductionOp::Sum | HirReductionOp::Product,
+                group,
+                ..
+            } = &expr.kind
+                && let Some(mut ty) = expr.ty
             {
+                if group.is_some()
+                    && let Type::Tensor(element, shape) = *self.0.get(ty)
+                {
+                    ty = element;
+                    if radix_types::i64s_from_literal_index(shape, self.0).is_none() {
+                        let mut axes = shape_axes(self.0, shape);
+                        axes.push(
+                            self.0
+                                .intern_index(IndexExpr::Literal(u64::from(GRID_REDUCE_WORKGROUP))),
+                        );
+                        let shape = self.0.intern_index(IndexExpr::Tuple(axes));
+                        self.0.tensor_with_shape(element, shape);
+                    }
+                }
                 self.0.array(ty);
             }
             radix_hir::visit::walk_expr(self, expr);
@@ -86,19 +110,7 @@ impl HostPartials {
         value: MirOperand,
         span: Span,
     ) {
-        // Reduce the row-major ordinal modulo P as we construct it; this also
-        // keeps the indexing independent of whether a filtered term contributed.
-        let integer = MirType::semantic(builder.types.primitive(Primitive::Int));
-        let mut slot = int(0);
-        for (coord, bound) in coordinates.iter().zip(&self.bounds) {
-            let bound = builder.binary_temp(MirBinOp::Mod, bound.clone(), int(GRID_REDUCE_WORKGROUP), integer, span);
-            let coordinate = MirOperand::Place(MirPlace::local(*coord));
-            let coordinate =
-                builder.binary_temp(MirBinOp::Mod, coordinate, int(GRID_REDUCE_WORKGROUP), coordinate_ty, span);
-            let extended = builder.binary_temp(MirBinOp::Mul, slot, bound, integer, span);
-            let ordinal = builder.binary_temp(MirBinOp::Add, extended, coordinate, integer, span);
-            slot = builder.binary_temp(MirBinOp::Mod, ordinal, int(GRID_REDUCE_WORKGROUP), integer, span);
-        }
+        let slot = source_slot(builder, coordinates, &self.bounds, coordinate_ty, span);
         let place = self.at(slot);
         let combined = builder.binary_temp(self.op, MirOperand::Place(place.clone()), value, self.ty, span);
         builder.assign(place, combined, self.ty, span);
@@ -139,6 +151,37 @@ impl HostPartials {
             stride /= 2;
         }
         MirOperand::Place(self.at(int(0)))
+    }
+}
+
+fn source_slot(
+    builder: &mut FunctionBuilder<'_>,
+    coordinates: &[MirLocalId],
+    bounds: &[MirOperand],
+    coordinate_ty: MirType,
+    span: Span,
+) -> MirOperand {
+    // Reduce the row-major ordinal modulo P as we construct it; this also
+    // keeps the indexing independent of whether a filtered term contributed.
+    let integer = MirType::semantic(builder.types.primitive(Primitive::Int));
+    let mut slot = int(0);
+    for (coord, bound) in coordinates.iter().zip(bounds) {
+        let bound = builder.binary_temp(MirBinOp::Mod, bound.clone(), int(GRID_REDUCE_WORKGROUP), integer, span);
+        let coordinate = MirOperand::Place(MirPlace::local(*coord));
+        let coordinate =
+            builder.binary_temp(MirBinOp::Mod, coordinate, int(GRID_REDUCE_WORKGROUP), coordinate_ty, span);
+        let extended = builder.binary_temp(MirBinOp::Mul, slot, bound, integer, span);
+        let ordinal = builder.binary_temp(MirBinOp::Add, extended, coordinate, integer, span);
+        slot = builder.binary_temp(MirBinOp::Mod, ordinal, int(GRID_REDUCE_WORKGROUP), integer, span);
+    }
+    slot
+}
+
+fn shape_axes(types: &TypeTable, shape: IndexId) -> Vec<IndexId> {
+    if let IndexExpr::Tuple(axes) = types.get_index(shape) {
+        axes.clone()
+    } else {
+        vec![shape]
     }
 }
 

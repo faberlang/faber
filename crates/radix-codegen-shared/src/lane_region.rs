@@ -6,8 +6,8 @@
 //! It constructs no MIR, renders no diagnostics, stores no persistent analysis, and performs no I/O.
 
 use radix_hir::{
-    HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirReductionOp, HirStatement,
-    HirStatementKind,
+    HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirFilumDirective, HirForMode,
+    HirReductionOp, HirStatement, HirStatementKind,
 };
 use radix_lexer::Span;
 
@@ -229,19 +229,21 @@ pub fn next_head_clause(
 
 /// A grouped reduction a device runs as one whole-grid collective: `sum`, `count`, `max` or
 /// `min`, with or without a `thread lane let … { … }` term (without one, the term is the
-/// element itself).
+/// element itself). An explicitly ordered product uses the defined grid tree too.
 fn grouped_grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
-    matches!(
-        &expr.kind,
-        HirExpressionKind::Reduction {
-            op: HirReductionOp::Sum
-                | HirReductionOp::Count
-                | HirReductionOp::Max
-                | HirReductionOp::Min,
-            group: Some(_),
-            ..
-        }
-    )
+    let HirExpressionKind::Reduction {
+        op,
+        group: Some(_),
+        filum,
+        ..
+    } = &expr.kind
+    else {
+        return None;
+    };
+    (matches!(
+        op,
+        HirReductionOp::Sum | HirReductionOp::Count | HirReductionOp::Max | HirReductionOp::Min
+    ) || (*op == HirReductionOp::Product && *filum == Some(HirFilumDirective::Ordered)))
     .then_some(expr)
 }
 

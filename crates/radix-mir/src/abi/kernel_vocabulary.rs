@@ -33,6 +33,9 @@ pub const SCAN_BLOCK_ELEMENTS: u64 = 64;
 /// Blocks in one carry group of a defined two-level scan.
 pub const SCAN_GROUP_BLOCKS: u64 = 256;
 
+/// Maximum target size of the grouped scan summary table, in cells.
+pub const SCAN_SUMMARY_SLOTS: u64 = 1 << 22;
+
 /// Logical byte fields of a grid-reduction or scan summary record.
 ///
 /// Algebraic operators carry only a value. Ordered extrema also carry a `seen` flag; argument

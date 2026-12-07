@@ -1517,8 +1517,10 @@ pub fn grid_spec(
     determinism: Determinism,
     target: &Target,
 ) -> Result<GridReduceSpec, LowerError> {
-    if operands.ordered && operands.group.is_some() {
-        return Err(refuse("an ordered thread reduction with per-key grouping"));
+    if operands.ordered && operands.group.is_some() && operands.cpu_only_group_key {
+        return Err(refuse(
+            "an ordered thread reduction whose key is not proven to land in its bucket",
+        ));
     }
     if target.kind != radix_kir::TargetKind::Cranelift {
         if operands.cpu_only_group_copy {
@@ -1536,7 +1538,8 @@ pub fn grid_spec(
             MirReduceOp::Min => Some(f64::INFINITY),
             _ => None,
         };
-        if operands.group.is_some()
+        if !operands.ordered
+            && operands.group.is_some()
             && expected.is_some()
             && operands.group_empty.is_some()
             && operands.group_empty != expected
@@ -1652,8 +1655,8 @@ pub fn grid_spec(
     }
     // A grouped extremum folds any number family: a float follows the NaN law
     // (a number beats a NaN) and an integer compares directly, its empty
-    // buckets answered from its `coalesce` constant. A GPU target still
-    // refuses it above: its fallback must be the identity the fold seeds.
+    // buckets answered from its `coalesce` constant. On a GPU the ordinary
+    // grouped recipe still requires its native identity as the fallback.
     if operands.group.is_some()
         && output_elem
             != operands
@@ -1746,7 +1749,8 @@ pub fn lower_grid_kernel(
     tier: KernelTier,
     determinism: Determinism,
 ) -> Result<Vec<Program>, LowerError> {
-    if operands.group.is_some()
+    if !operands.ordered
+        && operands.group.is_some()
         && operands.op == MirReduceOp::Sum
         && (operands.declared_body || operands.cpu_only_group_copy || operands.cpu_only_group_key)
     {

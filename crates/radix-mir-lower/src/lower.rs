@@ -3305,7 +3305,7 @@ struct ReductionBucket {
 /// returns.
 #[derive(Clone)]
 struct ReductionFoldContext {
-    ordered: Option<ordered_reduction::HostPartials>,
+    ordered: Option<ordered_reduction::HostFoldPlan>,
     op: radix_hir::HirReductionOp,
     term_ty: MirType,
     accumulator_ty: MirType,

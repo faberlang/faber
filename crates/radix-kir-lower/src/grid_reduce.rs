@@ -192,6 +192,9 @@ use radix_kir::{
 };
 use std::collections::HashMap;
 
+#[path = "grid_ordered_group.rs"]
+mod ordered_group;
+
 /// Lanes of every workgroup of both stages.
 pub const GRID_LANES: u32 = 256;
 
@@ -646,11 +649,6 @@ fn is_arg(op: FoldOp) -> bool {
 }
 
 fn check(spec: &GridReduceSpec) -> Result<(), LowerError> {
-    if spec.ordered && spec.group.is_some() {
-        return Err(LowerError::NotYet {
-            recipe: "an ordered thread reduction with per-key grouping",
-        });
-    }
     let shape = |reason| LowerError::Shape {
         reason,
         class: crate::RefusalClass::Impossible,
@@ -1522,8 +1520,12 @@ pub fn build(
     tier: KernelTier,
 ) -> Result<Program, LowerError> {
     check(spec)?;
-    if spec.group.is_some() {
-        return build_grouped(spec, target, tier);
+    if let Some(group) = &spec.group {
+        return if spec.ordered {
+            ordered_group::build(spec, group, target, tier)
+        } else {
+            build_grouped(spec, target, tier)
+        };
     }
     let mut program = ProgramBuilder::new(&spec.name, target, tier);
     program.determinism(spec.determinism);
