@@ -8382,3 +8382,12 @@ help = "omite el introductor repetido tras la coma, p. ej. `{casu} Add {sit} l, 
 [diagnostics.E1870]
 message = "`{vel}` requiere un valor opcional (`T ∪ {nihil}`), no un índice con corchetes `x[k]`"
 help = "el índice `x[k]` falla si falta la clave; usa `x.get(k) {vel} default` en su lugar"
+
+[diagnostics.E1871]
+message = "el sufijo `!` aislado no es un operador de desempaquetado en Faber"
+help = "restringe con `si x ≢ nulo`, usa `x suplir default` o acceso no nulo `x!.field` / `x![i]` / `x!()`"
+
+[diagnostics.E1872]
+message = "Faber declara tipos de registro con nombre usando `clase`, no `record` ni `struct`"
+help = "escribe `clase Name { sea T field }` (cada campo requiere `sea`, `mutable` o `constante`) o el estructural `registro<field: T>`"
+

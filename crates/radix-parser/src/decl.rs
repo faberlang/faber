@@ -146,6 +146,10 @@ impl Parser {
             return Err(error);
         }
 
+        if let Some(error) = self.record_type_declaration_error() {
+            return Err(error);
+        }
+
         let kind = match self.peek().kind {
             TokenKind::LBrace => StmtKind::Block(self.parse_block()?),
             TokenKind::Therefore => return Err(self.therefore_wrong_context_error()),
@@ -299,6 +303,27 @@ impl Parser {
         }
         Some(ParseError::from_id(
             DiagnosticId::ForeignDeclarationHabit,
+            ParseErrorKind::DeclarationInvalid,
+            self.current_span(),
+        ))
+    }
+
+    /// Recognize mainstream `record Name { ... }` / `struct Name { ... }` type declarations.
+    fn record_type_declaration_error(&self) -> Option<ParseError> {
+        let TokenKind::Ident(_) = self.peek().kind else {
+            return None;
+        };
+        let word = self.current_word();
+        if !matches!(word.as_str(), "record" | "struct") {
+            return None;
+        }
+        if !matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+            || self.peek_at(2).kind != TokenKind::LBrace
+        {
+            return None;
+        }
+        Some(ParseError::from_id(
+            DiagnosticId::RecordDeclKeywordUseClass,
             ParseErrorKind::DeclarationInvalid,
             self.current_span(),
         ))
@@ -2481,6 +2506,17 @@ impl Parser {
         let type_params = self.parse_generic_params()?;
         self.expect_issue(&TokenKind::Eq, DiagnosticId::TypeAliasValueSeparator)?;
         let ty = self.parse_type()?;
+        if let TypeExprKind::Named(ref head, ref args) = ty.kind
+            && args.is_empty()
+            && matches!(self.interner.resolve(head.name), "record" | "struct")
+            && self.check(&TokenKind::LBrace)
+        {
+            return Err(ParseError::from_id(
+                DiagnosticId::RecordDeclKeywordUseClass,
+                ParseErrorKind::DeclarationInvalid,
+                ty.span,
+            ));
+        }
 
         Ok(StmtKind::TypeAlias(TypeAliasDecl {
             name,

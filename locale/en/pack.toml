@@ -8543,3 +8543,12 @@ help = "omit the repeated introducer after the comma, e.g. `{casu} Add {sit} l, 
 [diagnostics.E1870]
 message = "`{vel}` requires an optional (`T ∪ {nihil}`), not a bracket index `x[k]`"
 help = "bracket indexing `x[k]` traps when absent; use `x.get(k) {vel} default` instead"
+
+[diagnostics.E1871]
+message = "bare postfix `!` is not an unwrap operator in Faber"
+help = "narrow with `if x ≢ null`, provide a fallback with `x coalesce default`, or use non-null access `x!.field` / `x![i]` / `x!()`"
+
+[diagnostics.E1872]
+message = "Faber declares named record types with `class`, not `record` or `struct`"
+help = "write `class Name { let T field }` (every field needs `let`, `mut`, or `const`), or use structural `record<field: T>`"
+

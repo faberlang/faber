@@ -8417,3 +8417,12 @@ help = "省去逗號後重複的引導詞，例如 `{casu} Add {sit} l, r`"
 [diagnostics.E1870]
 message = "`{vel}` 需要可選值（`T ∪ {nihil}`），不能用於方括號索引 `x[k]`"
 help = "缺少鍵值時 `x[k]` 會中止執行；請改用 `x.get(k) {vel} default`"
+
+[diagnostics.E1871]
+message = "單獨的後綴 `!` 在 Faber 中不是解包運算子"
+help = "請使用 `若 x ≢ 缺失` 窄化、使用 `x 或取 default` 提供預設值，或使用非空存取 `x!.field` / `x![i]` / `x!()`"
+
+[diagnostics.E1872]
+message = "Faber 使用 `類型` 宣告具名記錄型別，而不是 `record` 或 `struct`"
+help = "請寫作 `類型 Name { 設為 T field }`（每個欄位都需要 `設為`、`可變` 或 `定值`），或使用結構化型別 `記錄<field: T>`"
+

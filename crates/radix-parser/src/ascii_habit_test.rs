@@ -263,3 +263,41 @@ fn union_pipe_does_not_consume_following_byte_literal() {
     );
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
 }
+
+#[test]
+fn postfix_bang_unwrap_rejected_and_recovers_without_call_error() {
+    let call_result = errors("incipit { xs.append(entry!) }");
+    assert_eq!(call_result.errors.len(), 1, "{:?}", call_result.errors);
+    assert_eq!(
+        call_result.errors[0].diagnostic_id,
+        Some(DiagnosticId::PostfixBangUnwrapRejected)
+    );
+
+    assert_habit(
+        "incipit { sit int x ← entry! }",
+        DiagnosticId::PostfixBangUnwrapRejected,
+        &[],
+    );
+
+    let neq = errors("incipit { si a != b { nulla } }");
+    assert!(
+        neq.errors
+            .iter()
+            .all(|e| e.diagnostic_id != Some(DiagnosticId::PostfixBangUnwrapRejected)),
+        "!= must stay a comparison diagnostic: {:?}",
+        neq.errors
+    );
+    assert_clean("incipit { sit int x ← entry!.val }");
+}
+
+#[test]
+fn record_and_struct_type_declarations_suggest_class() {
+    for source in [
+        "record LogEntry { level: string }",
+        "struct LogEntry { level: string }",
+        "typus LogEntry = record { level: string }",
+    ] {
+        assert_habit(source, DiagnosticId::RecordDeclKeywordUseClass, &[]);
+    }
+    assert_clean("genus LogEntry { sit textus level }");
+}

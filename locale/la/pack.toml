@@ -8226,3 +8226,12 @@ help = "omitte introductorem repetitum post comma, e.g. `{casu} Add {sit} l, r`"
 [diagnostics.E1870]
 message = "`{vel}` valorem optionalem (`T ∪ {nihil}`) requirit, non indicem `x[k]`"
 help = "index `x[k]` deficit cum clavis abest; utere `x.accipe(k) {vel} praedefinitum`"
+
+[diagnostics.E1871]
+message = "postfixum nudum `!` non est operator evolutionis in Faber"
+help = "coangusta per `si x ≢ nulla`, praebe subsidium per `x vel default`, aut utere accessu non-nullo `x!.campus` / `x![i]` / `x!()`"
+
+[diagnostics.E1872]
+message = "Faber typos datorum nominatos per `genus` declarat, non per `record` aut `struct`"
+help = "scribe `genus Nomen { sit T campus }` (omnis campus `sit`, `varia`, aut `fixum` requirit), aut utere `ratio<campus: T>`"
+

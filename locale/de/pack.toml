@@ -8382,3 +8382,12 @@ help = "lasse das wiederholte Schlüsselwort nach dem Komma weg, z. B. `{casu} A
 [diagnostics.E1870]
 message = "`{vel}` erwartet einen optionalen Wert (`T ∪ {nihil}`), keinen Klammerindex `x[k]`"
 help = "Klammerindizierung `x[k]` bricht bei Fehlen ab; verwende stattdessen `x.get(k) {vel} default`"
+
+[diagnostics.E1871]
+message = "ein alleinstehendes Postfix-`!` ist in Faber kein Unwrap-Operator"
+help = "schränke mit `wenn x ≢ null` ein, nutze `x sonstwert default` oder Nicht-Null-Zugriff `x!.field` / `x![i]` / `x!()`"
+
+[diagnostics.E1872]
+message = "Faber deklariert benannte Datensatztypen mit `klasse`, nicht mit `record` oder `struct`"
+help = "schreibe `klasse Name { sei T field }` (jedes Feld braucht `sei`, `änderbar` oder `konstante`) oder strukturelles `datensatz<field: T>`"
+

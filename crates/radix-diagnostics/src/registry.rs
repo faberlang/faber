@@ -2049,6 +2049,8 @@ define_diagnostic_registry! {
     (FieldDefaultAssignInitializer, "E1868", Error),
     (PatternBinderRepeatedIntroducer, "E1869", Error),
     (CoalesceOnBracketIndex, "E1870", Error),
+    (PostfixBangUnwrapRejected, "E1871", Error),
+    (RecordDeclKeywordUseClass, "E1872", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

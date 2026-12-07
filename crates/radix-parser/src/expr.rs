@@ -1799,6 +1799,7 @@ impl Parser {
                 || self.check(&TokenKind::BangDot)
                 || self.check(&TokenKind::BangBracket)
                 || self.check(&TokenKind::BangParen)
+                || (self.check(&TokenKind::Bang) && !self.bang_eq_ascii_pair())
                 || self.check_keyword(&TokenKind::Verte)
                 || has_conversion_postfix;
             if has_postfix {
@@ -1877,6 +1878,14 @@ impl Parser {
                     PostfixFamily::NonNull,
                     PostfixPayload::Call,
                 )?;
+            } else if self.check(&TokenKind::Bang) && !self.bang_eq_ascii_pair() {
+                let bang_span = self.current_span();
+                self.advance();
+                self.errors.push(ParseError::from_id(
+                    DiagnosticId::PostfixBangUnwrapRejected,
+                    ParseErrorKind::ExpressionInvalid,
+                    bang_span,
+                ));
             } else if self.check_keyword(&TokenKind::Verte) {
                 expr = self.parse_ascription_postfix(start, expr)?;
             } else if has_conversion_postfix {
