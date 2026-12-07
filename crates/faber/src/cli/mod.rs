@@ -474,6 +474,9 @@ pub enum Command {
     /// Check or verify Faber libraries
     Library(LibraryArgs),
 
+    /// Lift foreign source to Faber source using an installed lifter
+    Lift(faber_cli::lift::LiftArgs),
+
     /// Show resolved library home, probing provenance, and availability
     Doctor(DoctorArgs),
 
@@ -1322,6 +1325,15 @@ pub struct LibraryArgs {
 /// Library subcommands under `faber library`.
 #[derive(Subcommand, Debug)]
 pub enum LibraryCommand {
+    /// Install a local development plugin link
+    Install(crate::commands::library_links::InstallArgs),
+    /// List managed development plugin links
+    List,
+    /// Refresh a managed development plugin link
+    Update(crate::commands::library_links::UpdateArgs),
+    /// Remove managed development plugin links
+    Remove(crate::commands::library_links::RemoveArgs),
+
     /// Check a named library from the library home (dev checkout root only)
     #[command(long_about = CHECK_LIBRARY_LONG_ABOUT)]
     Check(CheckLibraryArgs),

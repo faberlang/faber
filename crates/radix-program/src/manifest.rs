@@ -48,6 +48,16 @@ pub struct FaberManifest {
     #[serde(default)]
     pub library: Option<ManifestLibrary>,
 
+    /// Optional executable plugin roles.
+    #[serde(default)]
+    pub emitter: Option<ManifestEmitter>,
+    /// Optional source lifter role.
+    #[serde(default)]
+    pub lifter: Option<ManifestLifter>,
+    /// Optional workspace member declarations.
+    #[serde(default)]
+    pub workspace: Option<ManifestWorkspace>,
+
     /// Build settings accepted by the current package compiler.
     #[serde(default)]
     pub build: ManifestBuild,
@@ -147,6 +157,34 @@ pub struct ManifestLibrary {
     /// Validated to the same segment shape as a package name (ASCII letters,
     /// digits, `_`, `-`).
     pub provider: String,
+}
+
+/// Egress plugin declaration; consumers must validate its paths before use.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestEmitter {
+    /// External target name.
+    pub target: String,
+    /// Plugin entry path relative to the package.
+    pub entry: String,
+}
+
+/// Ingress plugin declaration; consumers must validate its paths before use.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestLifter {
+    /// Foreign source language.
+    pub language: String,
+    /// Plugin entry path relative to the package.
+    pub entry: String,
+}
+
+/// Workspace members, relative to the workspace root.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestWorkspace {
+    /// Package member paths.
+    pub members: Vec<String>,
 }
 
 /// `[build]` metadata accepted by the package command surface.

@@ -1,0 +1,121 @@
+use super::*;
+
+#[cfg(unix)]
+fn plugin(dir: &Path, name: &str, target: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(format!("faber-emit-{name}.fab"));
+    let caps = format!(
+        r#"{{"protocol_version":1,"target":"{target}","output_extension":"x","input_tiers":[{{"tier":"hir","schema_version":{}}}]}}"#,
+        radix_hir_fhir::SCHEMA_VERSION
+    );
+    std::fs::write(&path, format!("#!/bin/sh\nprintf '%s' '{caps}'\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn local_link_lifecycle_refuses_collisions_and_bad_capabilities() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let source = plugin(dir.path(), "odin", "odin");
+    install_link(&home, &source).unwrap();
+    let active = home.join("emitters/faber-emit-odin");
+    assert_eq!(
+        std::fs::canonicalize(&active).unwrap(),
+        source.canonicalize().unwrap()
+    );
+    assert_eq!(
+        records(&home).unwrap(),
+        vec![(
+            "odin".to_string(),
+            "faber-emit-".to_string(),
+            source.canonicalize().unwrap()
+        )]
+    );
+    assert!(install_link(&home, &source).is_err());
+    assert_eq!(
+        std::fs::canonicalize(&active).unwrap(),
+        source.canonicalize().unwrap()
+    );
+    let bad = plugin(dir.path(), "basic", "wrong");
+    assert!(install_link(&home, &bad).is_err());
+    assert!(!home.join("emitters/faber-emit-basic").exists());
+    remove_link(&home, "odin").unwrap();
+    assert!(records(&home).unwrap().is_empty());
+    assert!(!active.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn reserved_targets_and_unmanaged_files_are_never_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let reserved = plugin(dir.path(), "clif", "clif");
+    assert!(install_link(&home, &reserved).is_err());
+    let source = plugin(dir.path(), "odin", "odin");
+    std::fs::create_dir_all(home.join("emitters")).unwrap();
+    let active = home.join("emitters/faber-emit-odin");
+    std::fs::write(&active, "unmanaged").unwrap();
+    assert!(install_link(&home, &source).is_err());
+    assert_eq!(std::fs::read_to_string(active).unwrap(), "unmanaged");
+    assert!(records(&home).unwrap().is_empty());
+    assert!(remove_link(&home, "../odin").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn lifter_link_is_discoverable_and_removed_without_touching_source() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let source = dir.path().join("faber-lift-wenyan.fab");
+    std::fs::write(&source, "#!/bin/sh\nprintf '+++ faber\\n'\n").unwrap();
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).unwrap();
+    install_link(&home, &source).unwrap();
+    let active = home.join("lifters/faber-lift-wenyan");
+    assert_eq!(
+        std::fs::canonicalize(&active).unwrap(),
+        source.canonicalize().unwrap()
+    );
+    remove_link(&home, "wenyan").unwrap();
+    assert!(!active.exists());
+    assert!(source.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn paired_links_require_disambiguation_for_removal() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    install_link(&home, &plugin(dir.path(), "wenyan", "wenyan")).unwrap();
+    let lifter = dir.path().join("faber-lift-wenyan.fab");
+    std::fs::write(&lifter, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&lifter, std::fs::Permissions::from_mode(0o755)).unwrap();
+    install_link(&home, &lifter).unwrap();
+    assert!(remove_link(&home, "wenyan").is_err());
+    remove_link(&home, "faber-lift-wenyan").unwrap();
+    assert!(home.join("emitters/faber-emit-wenyan").exists());
+    remove_link(&home, "wenyan").unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn existing_destination_is_checked_before_running_plugin() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let source = dir.path().join("faber-emit-odin.fab");
+    let marker = dir.path().join("executed");
+    std::fs::write(
+        &source,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(home.join("emitters")).unwrap();
+    std::fs::write(home.join("emitters/faber-emit-odin"), "unmanaged").unwrap();
+    assert!(install_link(&home, &source).is_err());
+    assert!(!marker.exists());
+}

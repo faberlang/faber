@@ -30,6 +30,9 @@ pub mod input_shape;
 pub mod io_buf;
 /// Ambient library-home selection and provider checkout classification.
 pub mod library;
+/// Discovery and execution of foreign-source lifters.
+#[path = "commands/lift.rs"]
+pub mod lift;
 
 mod reference_parse;
 

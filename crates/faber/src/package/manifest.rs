@@ -30,7 +30,8 @@ use serde::Deserialize;
 
 use radix::program::library::is_valid_provider_segment;
 use radix::program::manifest::{
-    ManifestBuild, ManifestLibrary, ManifestPackage, ManifestPaths, ManifestReader, ManifestTarget,
+    ManifestBuild, ManifestEmitter, ManifestLibrary, ManifestLifter, ManifestPackage,
+    ManifestPaths, ManifestReader, ManifestTarget, ManifestWorkspace,
     manifest_build_target_for_edition, manifest_edition, reject_retired_manifest_aliases,
     resolve_package_diagnostic_policy, validate_diagnostics_table, validate_target_tables,
 };
@@ -57,6 +58,16 @@ pub struct FaberManifest {
     /// Source-library provider metadata; `None` is allowed for binaries, but not libraries.
     #[serde(default)]
     pub library: Option<ManifestLibrary>,
+
+    /// Optional egress plugin declaration.
+    #[serde(default)]
+    pub emitter: Option<ManifestEmitter>,
+    /// Optional ingress plugin declaration.
+    #[serde(default)]
+    pub lifter: Option<ManifestLifter>,
+    /// Optional workspace member declarations.
+    #[serde(default)]
+    pub workspace: Option<ManifestWorkspace>,
 
     /// Build settings; an absent section defaults to a binary with no explicit target.
     /// Package validation still requires a binary entry path.

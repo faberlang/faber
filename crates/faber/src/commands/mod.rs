@@ -89,6 +89,7 @@ pub mod host;
 mod import_clause_format_test;
 /// Package scaffolding without invoking compiler phases.
 pub(crate) mod init;
+pub(crate) mod library_links;
 #[cfg(test)]
 #[path = "locale_lanes_test.rs"]
 mod locale_lanes_test;
@@ -626,9 +627,14 @@ fn dispatch(command: Command) {
         Command::Skill(args) => skills::run(args),
         Command::Targets => cmd_targets(),
         Command::Library(args) => match args.command {
+            crate::cli::LibraryCommand::Install(args) => library_links::install(args),
+            crate::cli::LibraryCommand::List => library_links::list(),
+            crate::cli::LibraryCommand::Update(args) => library_links::update(args),
+            crate::cli::LibraryCommand::Remove(args) => library_links::remove(args),
             crate::cli::LibraryCommand::Check(check_args) => cmd_check_library(&check_args),
             crate::cli::LibraryCommand::Verify(verify_args) => cmd_verify_library(verify_args),
         },
+        Command::Lift(args) => faber_cli::lift::run(args),
         Command::Doctor(_) => cmd_doctor(),
         Command::Doc(args) => {
             validate_diagnostic_args(&args.diagnostics);

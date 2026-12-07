@@ -496,3 +496,62 @@ fn hyginus_retires_reader_table_and_typescript_target_aliases() {
         Target::HirTypeScript
     );
 }
+
+#[test]
+fn manifest_plugin_roles_can_coexist_with_library() {
+    let source = r#"
+[package]
+name = "hybrid"
+[library]
+provider = "hybrid"
+[emitter]
+target = "odin"
+entry = "emit.fab"
+[lifter]
+language = "wenyan"
+entry = "lift.fab"
+[workspace]
+members = ["odin", "basic"]
+[reader]
+locale = "en"
+"#;
+    let manifest: FaberManifest = toml::from_str(source).unwrap();
+    assert_eq!(manifest.library.unwrap().provider, "hybrid");
+    assert_eq!(manifest.emitter.unwrap().target, "odin");
+    assert_eq!(manifest.lifter.unwrap().language, "wenyan");
+    assert_eq!(manifest.workspace.unwrap().members, ["odin", "basic"]);
+    assert_eq!(manifest.locale.locale.as_deref(), Some("en"));
+    assert!(
+        toml::from_str::<FaberManifest>(&source.replace("entry = \"lift.fab\"", "entry = 42"))
+            .is_err()
+    );
+}
+
+#[test]
+fn product_and_compiler_read_combined_plugin_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("faber.toml");
+    fs::write(
+        &path,
+        r#"
+[package]
+name = "hybrid"
+[library]
+provider = "hybrid"
+[emitter]
+target = "odin"
+entry = "emit.fab"
+[lifter]
+language = "wenyan"
+entry = "lift.fab"
+"#,
+    )
+    .unwrap();
+    let compiler = read_manifest(&path).unwrap();
+    let product = faber_cli::package::read_manifest(&path).unwrap();
+    assert_eq!(compiler.emitter.unwrap().entry, "emit.fab");
+    assert_eq!(product.emitter.unwrap().entry, "emit.fab");
+    assert_eq!(compiler.lifter.unwrap().language, "wenyan");
+    assert_eq!(product.lifter.unwrap().language, "wenyan");
+    assert_eq!(product.library.unwrap().provider, "hybrid");
+}
