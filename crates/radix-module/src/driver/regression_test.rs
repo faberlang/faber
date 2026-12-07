@@ -295,17 +295,19 @@ fn tensor_type_roundtrips_in_long_form_through_faber_codegen() {
 
 #[test]
 #[cfg(feature = "hir-faber")]
-fn do_do_while_roundtrips_through_faber_codegen() {
+fn guarded_itera_roundtrips_through_faber_codegen() {
     let source = r"incipit {
   varia _ counter ← 0
-  fac {
+  varia bivalens first ← verum
+  itera ∞ dum first aut counter ≺ 3 {
+    first ← falsum
     counter ← counter + 1
     nota counter
-  } dum counter ≺ 3
+  }
 }";
     let output = super::faber_roundtrip(source);
-    assert!(output.contains("fac {"));
-    assert!(output.contains("} dum counter ≺ 3"));
+    assert!(output.contains("itera ∞ dum first aut counter ≺ 3"));
+    assert!(output.contains("counter ← counter + 1"));
 }
 
 #[test]
@@ -1883,7 +1885,7 @@ fn rust_output_avoids_redundant_parentheses_in_common_contexts() {
 incipit {
   varia numerus x ← 1
   x ← x + 10
-  dum x ≻ 0 {
+  itera ∞ dum x ≻ 0 {
     si x ≻ 5 {
       nota sum(x * 2, x + 1)
       rumpe

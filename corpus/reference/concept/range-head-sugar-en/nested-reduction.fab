@@ -39,13 +39,16 @@ main {
     print true ≡ (reduce via all exclusive negative let i { return i ≻ 0 })
     mut int n ← 0
 
-    do {
+    mut bool first ← true
+
+    for ∞ while first or n ≺ (reduce via count exclusive 2) {
+        first ← false
         n ↑
 
         if n ≡ 1 { continue }
 
         print n
-    } while n ≺ (reduce via count exclusive 2)
+    }
 
     let Checks checks ← Checks {
         second = before(),

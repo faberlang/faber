@@ -18,7 +18,11 @@ incipit {
 
     fac machina purus generis { tacet }
 
-    fac purus { tacet } dum falsum
+    itera ∞ {
+        fac purus { tacet }
+
+        rumpe
+    }
 
     fac immutata { tacet } cape err { tacet }
 

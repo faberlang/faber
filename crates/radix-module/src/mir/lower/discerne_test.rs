@@ -125,9 +125,9 @@ incipit {
 }
 
 #[test]
-fn lowers_dum_to_condition_body_and_after_blocks() {
+fn lowers_itera_to_condition_body_and_after_blocks() {
     let dump = dump_source(
-        "functio totalis(numerus n) → numerus { varia numerus i ← 0 varia numerus total ← 0 dum i ≺ n { total ← total + i i ← i + 1 } redde total }",
+        "functio totalis(numerus n) → numerus { varia numerus i ← 0 varia numerus total ← 0 itera ∞ dum i ≺ n { total ← total + i i ← i + 1 } redde total }",
     );
 
     assert_eq!(
@@ -140,6 +140,7 @@ function f0 -> ty#1 {
     let _0: ty#1
     var _1: ty#1
     var _2: ty#1
+    var _3: ty#1
   temps:
     %0: ty#3
     %1: ty#1
@@ -149,38 +150,39 @@ function f0 -> ty#1 {
   bb0:
     _1 = const int 0: ty#1
     _2 = const int 0: ty#1
+    _3 = const int 0: ty#1
     goto bb1
   bb1:
     %0 = _1 < _0: ty#3
-    branch %0 bb2 bb3
+    branch %0 bb4 bb3
   bb2:
+    goto bb1
+  bb3:
+    return _2
+  bb4:
     %1 = _2 + _1: ty#1
     %2 = runtime convert runtime ty#1 -> ty#1(%1) -> ty#1
     _2 = %2: ty#1
     %3 = _1 + const int 1: ty#1
     %4 = runtime convert runtime ty#1 -> ty#1(%3) -> ty#1
     _1 = %4: ty#1
-    goto bb1
-  bb3:
-    return _2
+    goto bb2
 }
 "
     );
 }
 
 #[test]
-fn verum_dum_tail_return_lowers_valid_mir() {
-    // `while true { ... return i }` never exits through its condition, so the
-    // loop's after-block is dead. The implicit function return must not land
-    // there: a `return` in that block is rejected for a value-returning
-    // function.
+fn unbounded_itera_english_tail_return_lowers_valid_mir() {
+    // An unbounded iteration cannot fall through. A value-returning function
+    // must not acquire a reachable implicit return without a value.
     let dump = dump_source(
         r#"+++
 locale = "en"
 +++
 fn f() → int {
     mut int i ← 0
-    while true {
+    for ∞ {
         i ← i + 1
         if i ≡ 3 {
             return i
@@ -196,7 +198,7 @@ main {
 }
 
 #[test]
-fn verum_dum_loop_in_vacuum_main_stays_valid() {
+fn unbounded_itera_in_vacuum_main_stays_valid() {
     // An intentional infinite loop in a void function still lowers: the sealed
     // after-block must not be the only terminator path.
     let dump = dump_source(
@@ -204,7 +206,7 @@ fn verum_dum_loop_in_vacuum_main_stays_valid() {
 locale = "en"
 +++
 main {
-    while true {
+    for ∞ {
         print "x"
     }
 }
@@ -214,13 +216,10 @@ main {
 }
 
 #[test]
-fn verum_fac_dum_tail_return_lowers_valid_mir() {
-    // `fac { ... } dum verum` is the do-while spelling of `while true`: the
-    // loop never exits through its synthesized test, so the after-block is
-    // dead. The implicit function return must not land there, or a
-    // value-returning function fails MIR validation.
+fn unbounded_itera_tail_return_lowers_valid_mir() {
+    // An unbounded iteration has no exit path; a tail return must still lower.
     let dump = dump_source(
-        r"functio f() → numerus { varia numerus i ← 0 fac { i ← i + 1 si i ≡ 4 ergo redde i * 10 } dum verum } incipit { nota f() }",
+        r"functio f() → numerus { varia numerus i ← 0 itera ∞ { i ← i + 1 si i ≡ 4 ergo redde i * 10 } } incipit { nota f() }",
     );
     assert!(dump.contains("bb0:"), "valid lowered dump must be emitted:\n{dump}");
 }
@@ -258,22 +257,22 @@ fn rejects_statement_level_stream_ad_for_mir() {
 #[test]
 fn loop_rumpe_target_wins_over_enclosing_fac() {
     let dump = dump_source(
-        "functio praecedentia() → numerus { fac { varia numerus x ← 0 dum x ≺ 3 { x ← x + 1 si x ≡ 2 ergo rumpe } redde x } cape err { redde 0 } }",
+        "functio praecedentia() → numerus { fac { varia numerus x ← 0 itera ∞ dum x ≺ 3 { x ← x + 1 si x ≡ 2 ergo rumpe } redde x } cape err { redde 0 } }",
     );
-    // The rumpe inside the dum loop must resolve to the dum loop's exit (the
+    // The rumpe inside the itera loop must resolve to the itera loop's exit (the
     // `redde x` after the loop, which is bb6 in this dump), not to the enclosing
     // fac's cape/error path (bb1/bb2/bb3).  We verify by checking that the block
     // containing the rumpe targets the loop-exit block, not any fac-internal block.
     assert!(
-        dump.contains("bb7:\n    goto bb6"),
-        "rumpe must break to the dum loop exit, not the enclosing fac catch\n{dump}"
+        dump.contains("bb8:\n    goto bb6"),
+        "rumpe must break to the itera loop exit, not the enclosing fac catch\n{dump}"
     );
 }
 
 #[test]
 fn lowers_rumpe_and_perge_to_loop_targets() {
     let dump = dump_source(
-        "functio primus(numerus n) → numerus { varia numerus i ← 0 dum i ≺ n { i ← i + 1 si i ≺ 3 ergo perge rumpe } redde i }",
+        "functio primus(numerus n) → numerus { varia numerus i ← 0 itera ∞ dum i ≺ n { i ← i + 1 si i ≺ 3 ergo perge rumpe } redde i }",
     );
 
     assert_eq!(
@@ -285,6 +284,7 @@ function f0 -> ty#1 {
   locals:
     let _0: ty#1
     var _1: ty#1
+    var _2: ty#1
   temps:
     %0: ty#3
     %1: ty#1
@@ -292,21 +292,24 @@ function f0 -> ty#1 {
     %3: ty#3
   bb0:
     _1 = const int 0: ty#1
+    _2 = const int 0: ty#1
     goto bb1
   bb1:
     %0 = _1 < _0: ty#3
-    branch %0 bb2 bb3
+    branch %0 bb4 bb3
   bb2:
+    goto bb1
+  bb3:
+    return _1
+  bb4:
     %1 = _1 + const int 1: ty#1
     %2 = runtime convert runtime ty#1 -> ty#1(%1) -> ty#1
     _1 = %2: ty#1
     %3 = _1 < const int 3: ty#3
-    branch %3 bb4 bb5
-  bb3:
-    return _1
-  bb4:
-    goto bb1
+    branch %3 bb5 bb6
   bb5:
+    goto bb2
+  bb6:
     goto bb3
 }
 "
@@ -316,11 +319,11 @@ function f0 -> ty#1 {
 #[test]
 fn lowers_perge_inside_fac_to_enclosing_loop_head() {
     // Ruling R3: `perge` passes through a plain `fac` block to the enclosing
-    // loop. The perge edge must goto the dum head (bb1), never the cape block.
+    // loop. The perge edge must goto the iteration head, never the cape block.
     let dump = dump_source(
-        "functio f(numerus n) → numerus { varia numerus i ← 0 dum i ≺ n { i ← i + 1 fac { si i ≡ 2 ergo perge } cape err { redde 0 } } redde i }",
+        "functio f(numerus n) → numerus { varia numerus i ← 0 itera ∞ dum i ≺ n { i ← i + 1 fac { si i ≡ 2 ergo perge } cape err { redde 0 } } redde i }",
     );
-    assert!(dump.contains("bb1:\n    %0 = _1 < _0"), "dum head must be bb1: {dump}");
+    assert!(dump.contains("bb1:\n    %0 = _1 < _0"), "iteration head must be bb1: {dump}");
     let perge_edges = dump.matches("goto bb1").count();
     assert!(
         perge_edges >= 2,
@@ -329,23 +332,21 @@ fn lowers_perge_inside_fac_to_enclosing_loop_head() {
 }
 
 #[test]
-fn lowers_perge_inside_fac_dum_to_the_condition_test() {
-    // Ruling R3 (where `perge` lands): in `fac { } dum c`, `perge` goes to the
-    // end of the body, so `c` is tested. The perge edge must goto the block
-    // that evaluates the condition, never back to the body head.
+fn lowers_perge_to_guard_after_first_trip() {
+    // The first-trip flag preserves post-test behavior, and perge must return
+    // to the guard before starting another trip.
     let dump = dump_source(
-        "functio f(numerus n) → numerus { varia numerus i ← 0 fac { i ← i + 1 si i ≡ 2 ergo perge } dum i ≺ n redde i }",
+        "functio f(numerus n) → numerus { varia numerus i ← 0 varia bivalens first ← verum itera ∞ dum first aut i ≺ n { first ← falsum
+ i ← i + 1 si i ≡ 2 ergo perge } redde i }",
     );
-    let cond_block = dump
-        .split("\n  bb")
-        .find(|block| block.contains("_1 < _0"))
-        .and_then(|block| block.split(':').next())
-        .unwrap_or_else(|| panic!("condition block: {dump}"));
-    let cond_edge = format!("goto bb{cond_block}\n");
+    assert!(dump.contains("bb1:\n    branch _2 bb5 bb4"), "{dump}");
+    assert!(dump.contains("bb4:\n    %1 = _1 < _0"), "{dump}");
+    assert!(dump.contains("bb7:\n    _2 = const bool false"), "{dump}");
+    assert!(dump.contains("bb2:\n    goto bb1"), "{dump}");
     assert_eq!(
-        dump.matches(&cond_edge).count(),
+        dump.matches("goto bb2\n").count(),
         2,
-        "fallthrough and perge both reach the condition test (bb{cond_block}): {dump}"
+        "fallthrough and perge both return to the guard: {dump}"
     );
 }
 
@@ -1333,12 +1334,12 @@ functio safe() → numerus { fac { redde fail() } cape err { redde 0 } }
 }
 
 #[test]
-fn lowers_dum_cape_iace_to_handler_and_loop_exit() {
+fn lowers_itera_cape_iace_to_handler_and_loop_exit() {
     let dump = dump_source(
-        r#"functio loop(bivalens ready) → numerus { varia numerus x ← 0 dum ready { iace "bad" } cape err { x ← 1 } redde x }"#,
+        r#"functio loop(bivalens ready) → numerus { varia numerus x ← 0 itera ∞ dum ready { iace "bad" } cape err { x ← 1 } redde x }"#,
     );
 
-    assert!(dump.contains("branch _0 bb4 bb5"));
+    assert!(dump.contains("branch _0 bb6 bb5"), "{dump}");
     assert!(dump.contains("_2 = %0: ty#0\n    goto bb1"));
     assert!(dump.contains("bb1:\n    _1 = const int 1: ty#1\n    goto bb2"));
     assert!(dump.contains("bb2:\n    return _1"));

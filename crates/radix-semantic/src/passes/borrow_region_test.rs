@@ -300,7 +300,7 @@ fn while_back_edge_releases_mutable_borrow_before_source_write() {
     let source = r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
-    dum xs.longitudo() ≺ 5 {
+    itera ∞ dum xs.longitudo() ≺ 5 {
         varia in lista<numerus> view ← xs
         nota view.longitudo()
         xs.appende(4)
@@ -321,12 +321,12 @@ fn loop_break_releases_mutable_borrow_before_source_write() {
     let source = r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
-    fac {
+    itera ∞ {
         varia in lista<numerus> view ← xs
         nota view.longitudo()
         xs.appende(4)
         rumpe
-    } dum verum
+    }
 }
 ";
 
@@ -342,7 +342,7 @@ fn cyclic_release_does_not_weaken_conflict_when_borrow_still_live() {
         r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
-    dum xs.longitudo() ≺ 5 {
+    itera ∞ dum xs.longitudo() ≺ 5 {
         varia in lista<numerus> view ← xs
         xs.appende(4)
         nota view.longitudo()
@@ -369,7 +369,7 @@ fn production_path_consumes_the_handoff_table() {
         r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
-    dum xs.longitudo() ≺ 5 {
+    itera ∞ dum xs.longitudo() ≺ 5 {
         varia in lista<numerus> view ← xs
         nota view.longitudo()
         xs.appende(4)
@@ -842,14 +842,16 @@ incipit {
     varia lista<numerus> xs ← [1, 2, 3]
     varia numerus n ← 0
     varia in lista<numerus> view ← xs
-    fac {
+    varia bivalens first ← verum
+    itera ∞ dum first aut view.longitudo() ≺ 10 {
+        first ← falsum
         n ← n + 1
         si n ≺ 3 {
             xs.appende(4)
             perge
         }
         rumpe
-    } dum view.longitudo() ≺ 10
+    }
 }
 ",
     );
@@ -1589,7 +1591,7 @@ functio usatur(() → numerus f) → numerus {
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
     varia in lista<numerus> view ← xs
-    dum usatur(() → numerus ∴ view.longitudo()) ≺ 5 {
+    itera ∞ dum usatur(() → numerus ∴ view.longitudo()) ≺ 5 {
         xs.appende(4)
     }
 }
@@ -1925,7 +1927,7 @@ incipit {
     de lista<numerus, magnitudo 4> cur ← a
     de lista<numerus, magnitudo 4> v ← a
     varia numerus i ← 0
-    dum i ≺ 2 {
+    itera ∞ dum i ≺ 2 {
         v ← cur
         cur ← b
         i ← i + 1

@@ -3,11 +3,11 @@ embed = true
 term = "idonea"
 explains = ["idonea"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "itera_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt", "nota_stmt"]
 category = "kernel"
 canonical = true
 summary = "Eligible blocks retain regular do control flow while marking active placement permission."
-syntax = "do eligible <block> catch <name> <block> while <condition>"
+syntax = "do eligible <block> catch <name> <block>"
 related = ["fac", "cape", "omnia", "machina"]
 locale = "en"
 
@@ -37,15 +37,21 @@ main {
     print f(4)
     mut int i ← 0
 
-    do eligible {
-        i ↑
+    mut bool first ← true
 
-        if i ≺ 3 {
-            continue
+    for ∞ while first or i ≺ 3 {
+        first ← false
+
+        do eligible {
+            i ↑
+
+            if i ≺ 3 {
+                continue
+            }
+
+            print i
         }
-
-        print i
-    } while i ≺ 3
+    }
 }
 
 +++ text stdout

@@ -92,11 +92,11 @@ fn rejects_non_exhaustive_value_match_without_trailing_return() {
 
 #[test]
 fn rejects_loop_with_break_is_not_diverging() {
-    // A `dum` loop is not a proof of divergence: it may run zero times, so the
+    // A guarded iteration is not a proof of divergence: it may run zero times, so the
     // function must still return after it.
     assert_rejects(
         "functio loopy(numerus n) → numerus {
-            dum n ≻ 0 {
+            itera ∞ dum n ≻ 0 {
                 n ← n - 1
             }
         }",
@@ -283,11 +283,11 @@ fn rejects_early_throw_but_later_fallthrough() {
 #[test]
 fn rejects_while_true_with_break_in_if_catch() {
     // F-053: `contains_rumpe` must walk `then_catch` on the `Si` expression
-    // arm. A `rumpe` inside the catch block of a `si` inside a `dum verum`
+    // arm. A `rumpe` inside the catch block of a `si` inside an unbounded
     // loop means the loop is not provably diverging.
     assert_rejects(
         "functio f() → numerus {
-            dum verum {
+            itera ∞ {
                 si verum {
                     nota 1
                 } cape err {
@@ -301,11 +301,11 @@ fn rejects_while_true_with_break_in_if_catch() {
 #[test]
 fn rejects_while_true_with_break_in_closure_body() {
     // F-078: `contains_rumpe_expr` must walk `Clausura` bodies. A `rumpe`
-    // inside a closure nested in a `dum verum` loop means the loop is not
+    // inside a closure nested in an unbounded loop means the loop is not
     // provably diverging, so the enclosing function must reject.
     assert_rejects(
         "functio f() → numerus {
-            dum verum {
+            itera ∞ {
                 sit _ g ← functio (numerus x) → vacuum { fac { rumpe } }
             }
         }",
@@ -343,12 +343,14 @@ fn rejects_record_method_when_only_one_branch_returns() {
 
 #[test]
 fn rejects_try_while_conditional_tail_return() {
-    // A non-constant do-while condition can exit before the body returns.
+    // The guard can exit after the first trip before the body returns.
     assert_rejects(
         "functio f(numerus n) → numerus {
-            fac {
+            varia bivalens first ← verum
+            itera ∞ dum first aut n ≻ 0 {
+                first ← falsum
                 si n ≻ 0 ergo redde 1
-            } dum n ≻ 0
+            }
         }",
     );
 }
@@ -359,9 +361,9 @@ fn rejects_try_while_true_with_break_in_body() {
     // its end without returning.
     assert_rejects(
         "functio f() → numerus {
-            fac {
+            itera ∞ {
                 rumpe
-            } dum verum
+            }
         }",
     );
 }

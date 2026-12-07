@@ -926,6 +926,11 @@ fn expr_exits(
         HirExpressionKind::While(cond, body) => {
             is_literal_true(cond) && !contains_rumpe_block(body)
         }
+        HirExpressionKind::For {
+            iter, guard, body, ..
+        } if radix_hir::is_unbounded_intervallum(iter) => {
+            guard.is_none() && !contains_rumpe_block(body)
+        }
         HirExpressionKind::Match {
             scrutinees, arms, ..
         } => {
@@ -1134,7 +1139,9 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 }
                 self.visit_expr(iter);
                 self.mark_assigned(*binding);
-                self.promise_loop(true, |checker| {
+                let may_exit_at_head =
+                    guard.is_some() || !radix_hir::is_unbounded_intervallum(iter);
+                self.promise_loop(may_exit_at_head, |checker| {
                     let prelude_end = (*guard_prelude_len).min(block.statements.len());
                     for stmt in &block.statements[..prelude_end] {
                         checker.visit_stmt(stmt);

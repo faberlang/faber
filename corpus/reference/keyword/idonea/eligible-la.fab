@@ -2,11 +2,11 @@
 embed = true
 term = "idonea"
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "itera_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt", "nota_stmt"]
 category = "kernel"
 canonical = false
 summary = "Eligible blocks retain regular do control flow while marking active placement permission."
-syntax = "fac idonea <block> cape <name> <block> dum <condition>"
+syntax = "fac idonea <block> cape <name> <block>"
 related = ["fac", "cape", "omnia", "machina"]
 locale = "la"
 
@@ -21,9 +21,15 @@ incipit {
 
     varia numerus i ← 0
 
-    fac idonea {
-        i ↑
-    } dum i ≺ 2
+    varia bivalens first ← verum
+
+    itera ∞ dum first aut i ≺ 2 {
+        first ← falsum
+
+        fac idonea {
+            i ↑
+        }
+    }
 
     nota i
 }

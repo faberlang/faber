@@ -2671,7 +2671,7 @@ incipit {
     si a.b {
         y ↤ \"2\" ⊥ 0
     }
-    dum running {
+    itera ∞ dum running {
         z ← z + 1
     }
     itera ex xs {
@@ -2694,7 +2694,7 @@ incipit {
     assert_eq!(body.statements.len(), 5);
     assert!(matches!(body.statements[0].kind, StmtKind::If(_)));
     assert!(matches!(body.statements[1].kind, StmtKind::If(_)));
-    assert!(matches!(body.statements[2].kind, StmtKind::While(_)));
+    assert!(matches!(body.statements[2].kind, StmtKind::For(_)));
     assert!(matches!(body.statements[3].kind, StmtKind::For(_)));
     assert!(matches!(body.statements[4].kind, StmtKind::Switch(_)));
 }
@@ -2845,7 +2845,7 @@ functio step() {
     si t ≢ finge Token.EOF {
         pos ← pos + 1
     }
-    dum peek() ≡ finge Token.Plus aut peek() ≡ finge Token.Minus {
+    itera ∞ dum peek() ≡ finge Token.Plus aut peek() ≡ finge Token.Minus {
         consume()
     }
     si t ≡ (finge Token.Num { value ← 1 }) {
@@ -2855,4 +2855,34 @@ functio step() {
 "#,
     );
     assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let StmtKind::Func(func) = &result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected function");
+    };
+    let body = func.body.as_ref().expect("function body");
+    assert_eq!(body.statements.len(), 3);
+    assert!(matches!(body.statements[0].kind, StmtKind::If(_)));
+    assert!(matches!(body.statements[2].kind, StmtKind::If(_)));
+    let StmtKind::For(loop_stmt) = &body.statements[1].kind else {
+        panic!("expected guarded iteration");
+    };
+    assert_eq!(
+        loop_stmt.guard.as_ref().unwrap().polarity,
+        radix_syntax::ForGuardPolarity::While
+    );
+    let radix_syntax::IfBody::Block(loop_body) = &loop_stmt.body else {
+        panic!("expected loop block");
+    };
+    let [statement] = &loop_body.statements[..] else {
+        panic!("expected one loop statement");
+    };
+    let StmtKind::Expr(expr) = &statement.kind else {
+        panic!("expected call statement");
+    };
+    let ExprKind::Call(call) = &expr.expr.kind else {
+        panic!("expected call");
+    };
+    let ExprKind::Ident(callee) = &call.callee.kind else {
+        panic!("expected named call");
+    };
+    assert_eq!(result.interner.resolve(callee.name), "consume");
 }

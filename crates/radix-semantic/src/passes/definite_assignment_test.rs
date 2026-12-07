@@ -549,21 +549,21 @@ functio pick() → numerus {
 }
 
 #[test]
-fn accepts_fixum_late_init_assigned_inside_dum_loop() {
-    // EDGE: path-insensitive 3a treats a `dum` body as having run once, so a
+fn accepts_fixum_late_init_assigned_inside_unbounded_iteration() {
+    // EDGE: path-insensitive 3a treats an unbounded iteration body as having run once, so a
     // deferred fixum assigned inside the loop reads as initialized afterward.
     let result = crate::test_support::analyze_source_la(
         r"
 functio pick() → numerus {
     sit numerus value
-    dum verum { value ← 1 }
+    itera ∞ { value ← 1 }
     redde value
 }
 ",
     );
     if result.is_err() {
         let errors = result.diagnostics.clone();
-        panic!("expected fixum late-init assigned in dum loop to pass 3a: {errors:?}");
+        panic!("expected fixum late-init assigned in iteration to pass 3a: {errors:?}");
     }
 }
 
@@ -1064,7 +1064,7 @@ functio pick() → numerus {
     sit numerus x
     fac { x ← 1 } cape err { mori "bad" }
     sit numerus y
-    fac { y ← 2 } cape err { dum verum { tacet } }
+    fac { y ← 2 } cape err { itera ∞ { tacet } }
     redde x + y
 }
 "#,
@@ -1109,7 +1109,7 @@ fn handled_assignment_loop_with_break_falls_through() {
 functio pick(bivalens cond) → numerus {
     varia numerus value
     fac { value ← 1 } cape err {
-        dum verum { si cond { rumpe } }
+        itera ∞ { si cond { rumpe } }
     }
     redde value
 }
@@ -1119,6 +1119,54 @@ functio pick(bivalens cond) → numerus {
         &result.diagnostics,
         SemanticErrorKind::UseBeforeInit,
         DiagnosticId::PossiblyUninitialized,
+    );
+}
+
+#[test]
+fn handled_assignment_guarded_unbounded_loop_may_fall_through() {
+    let result = crate::test_support::analyze_source_la(
+        r#"
+functio pick(bivalens cond) → numerus {
+    varia numerus value
+    fac { value ← 1 } cape err {
+        itera ∞ dum cond { tacet }
+    }
+    redde value
+}
+"#,
+    );
+    expect_structured_error(
+        &result.diagnostics,
+        SemanticErrorKind::UseBeforeInit,
+        DiagnosticId::PossiblyUninitialized,
+    );
+}
+
+#[test]
+fn failable_promise_unbounded_iteration_has_no_zero_trip_exit() {
+    let case = include_str!(
+        "../../../../corpus/behavior/typecheck/accepts-failable-promise-infinite-loop/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let result = crate::test_support::analyze_source_la(source);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn failable_promise_guarded_iteration_retains_zero_trip_diagnostic() {
+    let case = include_str!(
+        "../../../../corpus/behavior/typecheck/rejects-failable-promise-zero-trip/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let result = crate::test_support::analyze_source_la(source);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::FailablePromiseDropped)),
+        "{:?}",
+        result.diagnostics
     );
 }
 

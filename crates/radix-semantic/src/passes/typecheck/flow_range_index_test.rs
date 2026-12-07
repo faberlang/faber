@@ -674,7 +674,7 @@ fn a_while_that_empties_the_list_kills_the_proof_made_before_it() {
     let source = list_fn(
         "varia lista<numerus> xs, numerus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() {
-        dum xs.longitudo() ≻ 0 {
+        itera ∞ dum xs.longitudo() ≻ 0 {
             xs.detrahe()
         }
         n ← xs[i]
@@ -688,7 +688,7 @@ fn a_while_that_calls_out_kills_the_proof_made_before_it() {
     let source = list_fn(
         "varia lista<numerus> xs, numerus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() {
-        dum n ≺ 3 {
+        itera ∞ dum n ≺ 3 {
             n ← g(n)
         }
         n ← xs[i]
@@ -702,7 +702,7 @@ fn a_while_that_only_reads_keeps_the_proof_made_before_it() {
     let source = list_fn(
         "varia lista<numerus> xs, numerus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() {
-        dum n ≺ xs.longitudo() {
+        itera ∞ dum n ≺ xs.longitudo() {
             n ← n + 1
         }
         n ← xs[i]
@@ -747,7 +747,7 @@ fn a_loop_binding_assigned_in_the_body_loses_its_proof_after_the_loop() {
         "lista<numerus> xs, numerus i",
         "    varia numerus j ← 0
     si j ≺ xs.longitudo() {
-        dum n ≺ 3 {
+        itera ∞ dum n ≺ 3 {
             j ← j + 5
             n ← n + 1
         }

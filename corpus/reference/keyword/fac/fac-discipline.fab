@@ -7,7 +7,7 @@ category = "error"
 canonical = false
 summary = "Disciplines compose on do blocks and closure bodies."
 syntax = "do pure readonly static <block>"
-related = ["fac", "cape", "dum"]
+related = ["fac", "cape"]
 locale = "en"
 
 +++ faber
@@ -18,7 +18,11 @@ main {
 
     do device pure static { pass }
 
-    do pure { pass } while false
+    for ∞ {
+        do pure { pass }
+
+        break
+    }
 
     do readonly { pass } catch err { pass }
 

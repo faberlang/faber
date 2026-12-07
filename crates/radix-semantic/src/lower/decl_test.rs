@@ -110,9 +110,9 @@ fn mutable_local_inside_if_is_impure() {
 }
 
 #[test]
-fn mutation_inside_while_is_impure() {
+fn mutation_inside_guarded_iteration_is_impure() {
     assert_body_is_impure(
-        "    while c.degrees ≺ 1.0 {
+        "    for ∞ while c.degrees ≺ 1.0 {
         c.degrees ← c.degrees + 1.0
     }",
     );
@@ -128,11 +128,12 @@ fn mutation_inside_iteration_is_impure() {
 }
 
 #[test]
-fn mutation_inside_try_while_loop_is_impure() {
+fn mutation_inside_do_in_iteration_is_impure() {
     assert_body_is_impure(
-        "    do {
-        c.degrees ← 1.0
-    } while c.degrees ≺ 1.0",
+        "    for ∞ {
+        do { c.degrees ← 1.0 }
+        break
+    }",
     );
 }
 

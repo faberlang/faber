@@ -97,11 +97,11 @@ fn parity_check(source: &str, label: &str) -> Parity {
 fn divergence_corpus() -> Vec<(&'static str, &'static str)> {
     vec![
         (
-            "dum back-edge release-before-write",
+            "iteration back-edge release-before-write",
             r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
-    dum xs.longitudo() ≺ 5 {
+    itera ∞ dum xs.longitudo() ≺ 5 {
         varia in lista<numerus> view ← xs
         nota view.longitudo()
         xs.appende(4)
@@ -114,12 +114,12 @@ incipit {
             r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
-    fac {
+    itera ∞ {
         varia in lista<numerus> view ← xs
         nota view.longitudo()
         xs.appende(4)
         rumpe
-    } dum verum
+    }
 }
 ",
         ),
@@ -129,7 +129,7 @@ incipit {
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
     varia in lista<numerus> view ← xs
-    dum view.longitudo() ≺ 5 {
+    itera ∞ dum view.longitudo() ≺ 5 {
         xs.appende(4)
     }
 }
@@ -141,10 +141,10 @@ incipit {
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
     varia numerus i ← 0
-    dum i ≺ 2 {
+    itera ∞ dum i ≺ 2 {
         varia in lista<numerus> view ← xs
         varia numerus j ← 0
-        dum j ≺ 2 {
+        itera ∞ dum j ≺ 2 {
             nota view.longitudo()
             j ← j + 1
         }
@@ -160,7 +160,7 @@ incipit {
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
     varia numerus i ← 0
-    dum i ≺ 3 {
+    itera ∞ dum i ≺ 3 {
         varia in lista<numerus> view ← xs
         nota view.longitudo()
         xs.appende(4)
@@ -188,7 +188,7 @@ incipit {
             r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
-    dum xs.longitudo() ≺ 5 {
+    itera ∞ dum xs.longitudo() ≺ 5 {
         varia in lista<numerus> view ← xs
         xs.appende(4)
         nota view.longitudo()
