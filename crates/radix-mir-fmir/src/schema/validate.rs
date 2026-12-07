@@ -53,7 +53,7 @@ pub(crate) fn validate_wire_program(
     validate_wire_permute_facts(wire)?;
     validate_wire_reduced_projections(wire)?;
     validate_wire_scatter_add_facts(wire)?;
-    validate_wire_group_axes(wire)?;
+    validate_wire_lane_axes(wire)?;
     validate_wire_buffer_shapes(wire)?;
     Ok(())
 }
@@ -144,17 +144,47 @@ fn validate_wire_permute_facts(
     Ok(())
 }
 
-/// Group plans own a nonempty prefix of the source rank and cannot contain a nested workgroup.
-fn validate_wire_group_axes(wire: &WireDeviceProgram) -> Result<(), crate::error::FmirImageError> {
+/// Check the shape of the carried domain before interpreting its launch plan.
+fn validate_wire_lane_axes(wire: &WireDeviceProgram) -> Result<(), crate::error::FmirImageError> {
     for kernel in &wire.kernels {
-        if let WireCollectionKernelPlan::LaneGrid(plan) = &kernel.plan
-            && let Some(axes) = plan.group_outer_axes
+        let WireCollectionKernelPlan::LaneGrid(plan) = &kernel.plan else {
+            continue;
+        };
+        if let Some(axes) = plan.group_outer_axes
             && (axes == 0 || axes > plan.rank || plan.nested_workgroup.is_some())
         {
             return Err(wire_invalid(format!(
                 "kernel '{}' has invalid group axes or nested workgroup",
                 kernel.entry
             )));
+        }
+        if !plan.head_axes.is_empty()
+            && (plan.group_outer_axes.is_some() || plan.nested_workgroup.is_some())
+        {
+            return Err(wire_invalid(format!(
+                "kernel '{}' has a cooperative lane product",
+                kernel.entry
+            )));
+        }
+        for axis in &plan.head_axes {
+            if let super::WireLaneGridAxis::Tensor { resource, axis, .. } = *axis {
+                let valid = usize::try_from(resource)
+                    .ok()
+                    .and_then(|index| kernel.resources.get(index))
+                    .is_some_and(|resource| {
+                        resource
+                            .version
+                            .shape
+                            .as_ref()
+                            .is_none_or(|shape| usize::from(axis) < shape.len())
+                    });
+                if !valid {
+                    return Err(wire_invalid(format!(
+                        "kernel '{}' has a lane product axis outside its resources",
+                        kernel.entry
+                    )));
+                }
+            }
         }
     }
     Ok(())

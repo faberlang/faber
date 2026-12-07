@@ -122,6 +122,27 @@ impl HirVisitor for Ends {
                 self.visit_block(body);
                 self.targets.pop();
             }
+            HirExpressionKind::ForLockstep {
+                thread: Some(_),
+                sources,
+                guard,
+                filter,
+                body,
+                ..
+            } => {
+                for source in sources {
+                    self.visit_expr(source);
+                }
+                self.targets.push(Target::Thread);
+                if let Some(guard) = guard {
+                    self.visit_expr(&guard.cond);
+                }
+                if let Some(filter) = filter {
+                    self.visit_expr(filter);
+                }
+                self.visit_block(body);
+                self.targets.pop();
+            }
             // Every other loop form is sequential inside the lane: a `rumpe`
             // in one of them leaves only that loop.
             HirExpressionKind::For { .. }

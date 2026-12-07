@@ -718,6 +718,9 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if self.is_lane_region(expr) {
+            if radix_codegen_shared::lane_region::lockstep_lane_head(expr) {
+                return self.lower_lockstep_lane_head(expr);
+            }
             return self.lower_lane_form_itera(coordinates, binding, name, iter, body, expr);
         }
         if self.is_device_lowering()

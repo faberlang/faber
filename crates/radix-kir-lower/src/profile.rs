@@ -104,6 +104,7 @@ pub fn lower_kernel(
             rank,
             nested_workgroup,
             group_outer_axes,
+            head_axes,
         } => {
             let kernel = LaneKernel {
                 name: &unit.entry,
@@ -117,7 +118,17 @@ pub fn lower_kernel(
                 recoverable: &recoverable,
                 checked_slots: &checked_slots,
             };
-            if let Some(axes) = group_outer_axes {
+            if !head_axes.is_empty() {
+                crate::lane::lower_lane_head_kernel(
+                    &kernel,
+                    prelaunch,
+                    target,
+                    tier,
+                    determinism,
+                    1,
+                    head_axes,
+                )
+            } else if let Some(axes) = group_outer_axes {
                 crate::lane::lower_group_prefix_kernel_with_prelaunch_and_buffer_alignment(
                     &kernel,
                     prelaunch,

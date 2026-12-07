@@ -67,6 +67,8 @@ use radix_types::{IndexExpr, Type, TypeTable};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
+#[path = "lane_head_plan.rs"]
+mod lane_head_plan;
 #[path = "loop_occurrences.rs"]
 mod loop_occurrences;
 
@@ -1980,12 +1982,13 @@ impl<'a> KernelBuilder<'a> {
         // single-lane recognition still have priority. Keep the whole-function ABI throughout.
         // Decomposition would rebuild generic input parameters in read order, which can disagree
         // with the original buffer indices (for example when a body first reads its second input).
-        let group_region =
-            self.device_function_metadata
-                .get(&function.id)
-                .is_some_and(|metadata| {
-                    metadata.lane_region_mode == radix_mir::device::MirThreadRegionMode::Group
-                });
+        use radix_mir::device::MirThreadRegionMode;
+        let mode = self
+            .device_function_metadata
+            .get(&function.id)
+            .map(|metadata| metadata.lane_region_mode);
+        let group_region = mode == Some(MirThreadRegionMode::Group);
+        let head_product = mode == Some(MirThreadRegionMode::LaneProduct);
         // A group body must never be selected as a scan or a recipe instead of
         // passing through group preflight and cooperative lowering.
         if group_region && radix_mir::abi::scan_node(function).is_some() {
@@ -1999,7 +2002,7 @@ impl<'a> KernelBuilder<'a> {
             && !crate::kernel_decomposition::requires_static_expansion(function)
             // Computed resident sources need a preceding materialization kernel.
             && !computed_resident
-            && let Ok(plan) = if group_region { Ok(None) } else { kernel_plan_for_function(function, signature, validation) }
+            && let Ok(plan) = if group_region || head_product { Ok(None) } else { kernel_plan_for_function(function, signature, validation) }
             && (options.shared_input_gemv || !matches!(plan, Some(CollectionKernelPlan::SharedInputGemv(_))))
             && !matches!(plan, Some(CollectionKernelPlan::Permute(_) | CollectionKernelPlan::Indexed(_) | CollectionKernelPlan::IntegerCrossEntropy(_)))
             // A scalar reduction recipe only emits its result, not stores to caller buffers.
@@ -2037,7 +2040,7 @@ impl<'a> KernelBuilder<'a> {
         {
             let plan = match plan {
                 Some(plan) => plan,
-                None => match (if group_region {
+                None => match (if group_region || head_product {
                     Ok(None)
                 } else {
                     scan_plan(function, signature, validation)
@@ -2052,6 +2055,7 @@ impl<'a> KernelBuilder<'a> {
                         signature,
                         validation,
                         group_region,
+                        head_product,
                         self.device_function_metadata
                             .get(&function.id)
                             .and_then(|metadata| metadata.group_outer_axes),
@@ -2101,6 +2105,14 @@ impl<'a> KernelBuilder<'a> {
             return Err(DeviceProgramBuildError::KernelAbi {
                 function: function.id,
                 detail: "thread group region cannot be decomposed into flat kernels".to_owned(),
+            });
+        }
+
+        if head_product {
+            return Err(DeviceProgramBuildError::KernelAbi {
+                function: function.id,
+                detail: "a lockstep lane head cannot be decomposed into separate kernels"
+                    .to_owned(),
             });
         }
 
@@ -4267,6 +4279,7 @@ fn lane_grid_plan(
     signature: &MirKernelSignature,
     validation: &MirValidationContext<'_>,
     group_region: bool,
+    head_product: bool,
     group_outer_axes: Option<u8>,
     lane_domain_local: Option<MirLocalId>,
     lane_domain_field: Option<Symbol>,
@@ -4357,11 +4370,21 @@ fn lane_grid_plan(
     } else {
         None
     };
+    let head_axes = if head_product {
+        lane_head_plan::head_axes(function, &resources)?
+            .ok_or_else(|| "lockstep lane head is missing its product guard".to_owned())?
+    } else {
+        Vec::new()
+    };
+    if !head_axes.is_empty() && (group_region || nested_workgroup.is_some()) {
+        return Err("a lockstep lane head has no cooperative launch form".to_owned());
+    }
     Ok(Some(CollectionKernelPlan::LaneGrid {
         source_resource,
         rank,
         nested_workgroup,
         group_outer_axes,
+        head_axes,
     }))
 }
 

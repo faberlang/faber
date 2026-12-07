@@ -418,6 +418,20 @@ impl KernelLaunchPlan {
         function: &MirFunction,
     ) -> Self {
         let mut launch = Self::from_signature_and_function(signature, function);
+        if let crate::kernel_plan::CollectionKernelPlan::LaneGrid { head_axes, .. } = plan
+            && !head_axes.is_empty()
+            && let Ok(count) = super::launch_geometry::lane_head_elements(head_axes, &[])
+        {
+            launch.dispatch_size = MirKernelDispatchSize {
+                x: count,
+                y: 1,
+                z: 1,
+            };
+            launch.workgroup = generic_1d_workgroup(signature, Some(plan));
+            launch.workgroup_count =
+                collection_op_workgroup_count(function, launch.dispatch_size, launch.workgroup);
+            return launch;
+        }
         if let crate::kernel_plan::CollectionKernelPlan::LaneGrid {
             nested_workgroup,
             group_outer_axes,

@@ -105,14 +105,6 @@ pub fn select_lane_region(
         };
         (LaneRegionKind::Reduction, *filum)
     } else {
-        let HirExpressionKind::For {
-            filum: Some(_),
-            mode: HirForMode::From,
-            ..
-        } = &first.kind
-        else {
-            return Ok(None);
-        };
         (LaneRegionKind::Iteration, true)
     };
     Ok(Some(LaneRegionSelection {
@@ -165,8 +157,12 @@ fn tail_lane_loop(expr: &HirExpression) -> Option<&HirExpression> {
             filum: Some(_),
             mode: HirForMode::From,
             ..
+        } | HirExpressionKind::ForLockstep {
+            thread: Some(_),
+            ..
         }
-    ) {
+    ) || lockstep_lane_head(expr)
+    {
         return Some(expr);
     }
     // `x ← reduce …` and `out ⇇ reduce …` both hand the reduction's result to a destination;
@@ -178,6 +174,57 @@ fn tail_lane_loop(expr: &HirExpression) -> Option<&HirExpression> {
         _ => expr,
     };
     grid_reduction_from_expr(candidate).map(|_| candidate)
+}
+
+/// Find a lockstep clause on the generated same-domain spine of this loop head.
+/// The prefix contains only the current clause's binder prelude.
+pub fn lockstep_lane_head(mut expr: &HirExpression) -> bool {
+    let Some(domain) = iteration_thread(expr) else {
+        return false;
+    };
+    loop {
+        match &expr.kind {
+            HirExpressionKind::ForLockstep { .. } => return true,
+            HirExpressionKind::For {
+                body,
+                guard_prelude_len,
+                ..
+            } => {
+                let Some(next) = next_head_clause(body, *guard_prelude_len, domain) else {
+                    return false;
+                };
+                expr = next;
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Thread directive of an iteration, irrespective of its source carrier.
+pub fn iteration_thread(expr: &HirExpression) -> Option<radix_hir::HirFilum> {
+    match &expr.kind {
+        HirExpressionKind::For { filum, .. } => *filum,
+        HirExpressionKind::ForLockstep { thread, .. } => *thread,
+        _ => None,
+    }
+}
+
+/// The next clause is the sole statement after the binder prelude and shares the directive.
+pub fn next_head_clause(
+    body: &HirBlock,
+    prelude: usize,
+    thread: radix_hir::HirFilum,
+) -> Option<&HirExpression> {
+    if body.expr.is_some() {
+        return None;
+    }
+    let [stmt] = body.statements.get(prelude..)? else {
+        return None;
+    };
+    let HirStatementKind::Expr(expr) = &stmt.kind else {
+        return None;
+    };
+    (iteration_thread(expr) == Some(thread)).then_some(expr)
 }
 
 /// A grouped reduction a device runs as one whole-grid collective: `sum`, `count`, `max` or

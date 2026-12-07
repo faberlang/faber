@@ -51,7 +51,12 @@ use super::{
     MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind,
     NumericWidth, OpenBlock, Primitive, Span, Symbol, Type, TypeId, TypeTable,
 };
-use radix_codegen_shared::lane_region::{LaneRegionError, grid_reduction_from_expr, select_lane_region};
+use radix_codegen_shared::lane_region::{
+    LaneRegionError, grid_reduction_from_expr, iteration_thread, select_lane_region,
+};
+
+#[path = "lane_product.rs"]
+mod lane_product;
 
 /// Split a device reduction's binder-conversion fields.
 ///
@@ -83,9 +88,7 @@ pub const LANE_FORM_SECOND_REGION_ISSUE: &str = "lane_form_second_region";
 pub const LANE_FORM_POST_LOOP_ISSUE: &str = "lane_form_post_loop_statement";
 /// Stable issue identifier for a lockstep walk that carries a `thread lane`.
 ///
-/// Device lowering selects lane regions from ordinary `Itera` loops only; a
-/// lockstep axis has no lane execution yet and is refused instead of running
-/// as a sequential walk with its directive dropped.
+/// Unsupported lockstep lane shapes are refused instead of executing serially.
 pub const LANE_FORM_LOCKSTEP_LANE_ISSUE: &str = "lane_form_lockstep_lane";
 /// Issue identifier used by `control` when a kernel call-default is not a recognized tensor read.
 ///
@@ -161,6 +164,8 @@ pub(super) struct LaneRegion {
     pub source_local: Option<MirLocalId>,
     /// Field on `source_local` when the lane loop iterates a tensor field of a class parameter.
     pub source_field: Option<Symbol>,
+    /// The selected region uses a whole-head product rather than one source shape.
+    pub head_product: bool,
     /// Whether this region is the whole-grid reduction the enclosing body returns as its result.
     pub returned_grid_reduction: bool,
 }
@@ -173,9 +178,7 @@ fn group_nested_lane_site(body: &HirBlock) -> Option<(Span, &'static str)> {
     impl HirVisitor for Sites {
         fn visit_expr(&mut self, expr: &HirExpression) {
             if self.0.is_none()
-                && matches!(&expr.kind,
-                    HirExpressionKind::For { filum: Some(filum), .. }
-                        if filum.mode == radix_hir::HirFilumMode::Lane)
+                && iteration_thread(expr).is_some_and(|thread| thread.mode == radix_hir::HirFilumMode::Lane)
             {
                 self.0 = Some((expr.span, "thread group region containing a nested lane loop"));
             }
@@ -238,10 +241,7 @@ impl FunctionBuilder<'_> {
             }
         };
         let first = selection.expression;
-        let mode = match &first.kind {
-            HirExpressionKind::For { filum: Some(filum), .. } => filum.mode,
-            _ => radix_hir::HirFilumMode::Lane,
-        };
+        let mode = iteration_thread(first).map_or(radix_hir::HirFilumMode::Lane, |thread| thread.mode);
         let returned_reduction = Self::returned_ungrouped_reduction(body, first);
         if self.returned_reduction_has_no_grid_form(first, returned_reduction, role) {
             return;
@@ -270,6 +270,7 @@ impl FunctionBuilder<'_> {
             coordinate_locals: None,
             source_local: None,
             source_field: None,
+            head_product: false,
             returned_grid_reduction: returned_reduction,
         });
     }

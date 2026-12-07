@@ -345,7 +345,10 @@ impl ShapeScan<'_> {
 impl HirVisitor for ShapeScan<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            HirExpressionKind::For { filum: Some(_), .. } => self.sink.report(
+            HirExpressionKind::For { filum: Some(_), .. }
+            | HirExpressionKind::ForLockstep {
+                thread: Some(_), ..
+            } => self.sink.report(
                 ISSUE_LANE_LOOP_NOT_BUILT,
                 expr.span,
                 &[("construct", "filum")],

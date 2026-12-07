@@ -302,6 +302,38 @@ pub fn lower_lane_kernel_with_prelaunch_and_buffer_alignment(
         false,
         None,
         None,
+        &[],
+        buffer_alignment,
+    )
+}
+
+/// Lower a flat lane launch over an explicit whole-head product.
+///
+/// # Errors
+/// Refuses empty axis metadata, cooperative bodies, or an unsupported resource/body form.
+pub fn lower_lane_head_kernel(
+    kernel: &LaneKernel<'_>,
+    prelaunch: Option<&MirFunction>,
+    target: &Target,
+    tier: KernelTier,
+    determinism: Determinism,
+    buffer_alignment: u32,
+    axes: &[crate::kernel_plan::LaneGridAxis],
+) -> Result<Program, LowerError> {
+    if axes.is_empty() || kernel.nested_workgroup.is_some() {
+        return Err(internal("invalid whole-head lane launch"));
+    }
+    lower_shaped(
+        kernel,
+        prelaunch,
+        target,
+        tier,
+        determinism,
+        single::Shape::Grid,
+        false,
+        None,
+        None,
+        axes,
         buffer_alignment,
     )
 }
@@ -413,6 +445,7 @@ pub fn lower_group_prefix_kernel_with_prelaunch_and_buffer_alignment(
         false,
         None,
         Some(group_axes),
+        &[],
         buffer_alignment,
     )
 }
@@ -513,6 +546,7 @@ pub fn lower_spanned_lane_kernel_with_prelaunch_and_buffer_alignment(
         false,
         None,
         None,
+        &[],
         buffer_alignment,
     )?;
     if let Err(errors) = radix_kir::validate(&unspanned, target) {
@@ -533,6 +567,7 @@ pub fn lower_spanned_lane_kernel_with_prelaunch_and_buffer_alignment(
         true,
         None,
         None,
+        &[],
         buffer_alignment,
     )
 }
@@ -555,6 +590,7 @@ pub(crate) fn single_lane_stage(
         false,
         Some(reduced),
         None,
+        &[],
         1,
     )?;
     let stage = program
@@ -583,6 +619,7 @@ fn lower_shaped(
     windowed: bool,
     reduced_read: Option<ReducedRead>,
     group_axes: Option<u8>,
+    head_axes: &[crate::kernel_plan::LaneGridAxis],
     buffer_alignment: u32,
 ) -> Result<Program, LowerError> {
     let group = group_axes.is_some();
@@ -668,7 +705,8 @@ fn lower_shaped(
         kernel,
         &mut bindings,
         &mut params,
-        target.kind != TargetKind::Cranelift
+        !head_axes.is_empty()
+            || target.kind != TargetKind::Cranelift
             || !tier.allows_unchecked_indexing()
             || matches!(shape, single::Shape::Cooperative { .. }),
         matches!(
@@ -688,8 +726,16 @@ fn lower_shaped(
     }
     let (launch, lanes) = match shape {
         single::Shape::Grid => {
-            let (launch, lanes) = launch(kernel, &bindings)?;
-            (launch, Some(lanes))
+            let total = if head_axes.is_empty() {
+                domain_total(kernel, &bindings, kernel.rank)?
+            } else {
+                lane_head_size(kernel, &bindings, head_axes)?
+            };
+            let width = Size::lit(LANE_WORKGROUP);
+            (
+                Launch::linear(width.clone(), total.clone().div_ceil(width)),
+                Some(total),
+            )
         }
         single::Shape::Cooperative { width } => {
             // One workgroup per outer coordinate, so the group count is the outer-extent
@@ -1600,6 +1646,45 @@ fn launch(kernel: &LaneKernel<'_>, bindings: &Bindings) -> Result<(Launch, Size)
         ),
         total,
     ))
+}
+
+fn lane_head_size(
+    kernel: &LaneKernel<'_>,
+    bindings: &Bindings,
+    axes: &[crate::kernel_plan::LaneGridAxis],
+) -> Result<Size, LowerError> {
+    use crate::kernel_plan::LaneGridAxis;
+    let resources: Vec<_> = kernel
+        .signature
+        .resources_by_binding()
+        .filter(|resource| resource.kind == MirKernelResourceKind::StorageBuffer)
+        .collect();
+    axes.iter().try_fold(Size::lit(1), |total, axis| {
+        let extent = match *axis {
+            LaneGridAxis::Literal(n) => Size::lit(u64::from(n)),
+            LaneGridAxis::Tensor {
+                resource,
+                axis,
+                inclusive,
+            } => {
+                let binding = resources
+                    .get(resource)
+                    .ok_or_else(|| internal("missing lane-head resource"))?
+                    .binding;
+                let buffer = param_name(binding);
+                if !bindings.buffers.extents.contains(&(buffer.clone(), axis)) {
+                    return Err(internal("unbound lane-head tensor extent"));
+                }
+                let extent = Size::extent(&buffer, axis);
+                if inclusive {
+                    extent.plus(Size::lit(1))
+                } else {
+                    extent
+                }
+            }
+        };
+        Ok(total.times(extent))
+    })
 }
 
 /// The product of the domain tensor's first `axes` extents: the outer coordinates a

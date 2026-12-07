@@ -59,6 +59,7 @@ pub(super) fn check_lockstep_expr(
     mutable: bool,
     guard_prelude_len: usize,
     carried_head: bool,
+    threaded: bool,
     guard: Option<&mut radix_hir::HirLoopGuard>,
     filter: Option<&mut HirExpression>,
     body: &mut HirBlock,
@@ -243,9 +244,10 @@ pub(super) fn check_lockstep_expr(
                 .with_arg("actual", actual.to_string()),
             );
         } else if lengths.iter().any(Option::is_none)
-            && !(sources
-                .iter()
-                .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
+            && !(!threaded
+                && sources
+                    .iter()
+                    .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
                 && (!carried_head || carried_range_target)
                 && (guarded_range_target
                     || (carried_head && checker.config.target.supports_python_range_lockstep())
@@ -258,7 +260,8 @@ pub(super) fn check_lockstep_expr(
                             }
                         )
                     })))
-            && !(checker.config.target.guards_mixed_range_lockstep()
+            && !(!threaded
+                && checker.config.target.guards_mixed_range_lockstep()
                 && !carried_head
                 && sources
                     .iter()
@@ -277,9 +280,22 @@ pub(super) fn check_lockstep_expr(
         }
     }
 
+    let mut coordinate_types = vec![number; coordinates.len()];
+    if threaded
+        && tensor_shapes_proven
+        && let Some(first_ty) = sources.first().and_then(|first| first.ty)
+    {
+        if checker.body.posture.is_air_function() || checker.body.posture.is_nucleum_entry() {
+            checker.kernel_apud_coordinates(first_ty, &mut coordinate_types);
+        }
+        super::tensor_index::record_coordinate_binder_extents(checker, first_ty, coordinates);
+    }
     checker.push_scope();
-    for (def_id, _) in coordinates {
-        checker.insert_binding(*def_id, number);
+    for ((def_id, _), ty) in coordinates.iter().zip(coordinate_types) {
+        checker.insert_binding(*def_id, ty);
+        if threaded {
+            checker.loop_facts.dimension_binders.insert(*def_id);
+        }
     }
     for ((def_id, _), element) in bindings.iter().zip(element_tys.iter()) {
         checker.insert_binding_with_scalar(*def_id, *element, false, mutable);

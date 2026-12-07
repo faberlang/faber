@@ -25,4 +25,4 @@ radix-types = { path = "../radix-types" }
 # module compiler. Cargo allows this dev-dependency cycle (radix-module
 # depends on this crate through its default-off `hir-c` feature). `mir-core`
 # is listed because radix-module does not build without it.
-radix-module = { path = "../radix-module", default-features = false, features = ["hir-c", "mir-core"] }
+radix-module = { path = "../radix-module", default-features = false, features = ["hir-c", "mir-core", "test-support"] }

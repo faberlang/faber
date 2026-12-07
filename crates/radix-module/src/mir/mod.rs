@@ -185,6 +185,10 @@ mod device_block_erase_test;
 #[path = "grid_reduce_test.rs"]
 mod grid_reduce_test;
 
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "lockstep_lane_head_test.rs"]
+mod lockstep_lane_head_test;
+
 #[cfg(test)]
 #[path = "control_coverage_test.rs"]
 mod control_coverage_test;

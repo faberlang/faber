@@ -648,6 +648,7 @@ fn check_shifted_rank_two_kir(case: &str, expected: &[[f32; 6]]) {
         rank,
         nested_workgroup,
         group_outer_axes: None,
+        ..
     } = &unit.plan
     else {
         unreachable!()

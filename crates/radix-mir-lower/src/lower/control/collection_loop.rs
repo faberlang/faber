@@ -345,7 +345,7 @@ impl FunctionBuilder<'_> {
 
     // Structural equality is evidence only for definite axes, never holes or
     // ranges that merely describe independent possible extents.
-    fn device_lockstep_shape_is_definite(&self, shape: IndexId) -> bool {
+    pub(in crate::lower) fn device_lockstep_shape_is_definite(&self, shape: IndexId) -> bool {
         fn axis(types: &radix_types::TypeTable, id: IndexId) -> bool {
             use radix_types::IndexExpr;
             if radix_types::evaluate_index_dimension(id, types).is_err() {
@@ -873,17 +873,11 @@ impl FunctionBuilder<'_> {
         body: &HirBlock,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        // Device lowering selects lane regions from ordinary `Itera` loops
-        // only: a lockstep axis is refused instead of running as a sequential
-        // walk that drops its directive. Host lowering keeps plain-loop
-        // semantics, as it does for every lane loop.
+        if self.is_lane_region(expr) {
+            return self.lower_lockstep_lane_head(expr);
+        }
         if self.is_device_lowering() && matches!(&expr.kind, HirExpressionKind::ForLockstep { thread: Some(_), .. }) {
-            self.errors.push(MirError {
-                message: "a lockstep walk carrying a `thread lane` has no lane lowering yet".to_owned(),
-                issue: super::super::lane_form::LANE_FORM_LOCKSTEP_LANE_ISSUE.to_owned(),
-                span: expr.span,
-                definition_span: None,
-            });
+            return self.refuse_lockstep_lane(expr.span, "lockstep lane is not the selected launch region");
         }
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {

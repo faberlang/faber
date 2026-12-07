@@ -274,7 +274,7 @@ impl TypeChecker<'_> {
                 filter,
                 body,
                 mutable,
-                thread: _,
+                thread,
             } => {
                 let in_comma_head = self.is_active_comma_head_clause(expr.id);
                 if in_comma_head {
@@ -307,6 +307,7 @@ impl TypeChecker<'_> {
                             .carried_reduce_stack
                             .last()
                             .is_some_and(|(_, ids)| ids.contains(&expr.id)),
+                        thread.is_some(),
                         guard.as_mut(),
                         filter.as_deref_mut(),
                         body,
@@ -329,6 +330,7 @@ impl TypeChecker<'_> {
                             .carried_reduce_stack
                             .last()
                             .is_some_and(|(_, ids)| ids.contains(&expr.id)),
+                        thread.is_some(),
                         guard.as_mut(),
                         filter.as_deref_mut(),
                         body,

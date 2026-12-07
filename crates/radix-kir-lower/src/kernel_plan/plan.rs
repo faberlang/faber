@@ -28,6 +28,20 @@ use radix_mir::MirScalarLayout;
 use radix_mir::abi::CollectionOpContract;
 use radix_mir::abi::recipe_shape::PlanEpsilon;
 
+/// One factor of a whole-head lane grid, independent of any output shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaneGridAxis {
+    /// Statically known extent, including an empty zero-origin range.
+    Literal(u32),
+    /// An axis of a storage-buffer parameter, optionally extended by one for
+    /// an inclusive zero-origin range over that size.
+    Tensor {
+        resource: usize,
+        axis: u8,
+        inclusive: bool,
+    },
+}
+
 /// Kernel admission vocabulary owned by [`radix_mir::abi::kernel_vocabulary`], re-exported here and
 /// through [`crate::kernel_plan`] for the plan builders and their consumers.
 pub use radix_mir::abi::kernel_vocabulary::{
@@ -161,6 +175,9 @@ pub enum CollectionKernelPlan {
         rank: u8,
         nested_workgroup: Option<u32>,
         group_outer_axes: Option<u8>,
+        /// For a whole head, one factor per axis in outer-to-inner order.
+        /// Empty uses the original single-tensor domain described above.
+        head_axes: Vec<LaneGridAxis>,
     },
     /// Sequential kernel with exactly one thread and no `Lane` builtin or over-launch guard. A
     /// tensor written by the body may also be read by that same sequential body.

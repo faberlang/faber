@@ -1067,6 +1067,23 @@ pub struct WireLaneGridPlan {
     /// cooperative one-workgroup-per-coordinate launch; absent for a lane launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_outer_axes: Option<u8>,
+    /// Explicit axes of a whole-head lane grid; empty for a single-tensor domain.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub head_axes: Vec<WireLaneGridAxis>,
+}
+
+/// A literal or tensor-derived axis in a carried lane product.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum WireLaneGridAxis {
+    /// Known extent.
+    Literal(u32),
+    /// A resource axis, including its endpoint for an inclusive interval.
+    Tensor {
+        resource: u64,
+        axis: u8,
+        inclusive: bool,
+    },
 }
 
 /// Grid-reduce plan, the mirror of

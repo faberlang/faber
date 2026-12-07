@@ -83,6 +83,7 @@ fn a_plan_with_a_payload_is_refused_under_its_recipe_name() {
         rank: 2,
         nested_workgroup: None,
         group_outer_axes: None,
+        head_axes: vec![],
     };
     assert_eq!(
         lower_plan(&lane, &Target::cranelift(), KernelTier::Default),

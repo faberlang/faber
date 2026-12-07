@@ -4352,6 +4352,7 @@ fn lane_grid_plan_is_selected_for_the_lane_form_shape() {
             rank: 2,
             nested_workgroup: None,
             group_outer_axes: None,
+            head_axes: vec![],
         }
     );
     assert_eq!(kernel.resources[0].buffer.name, "other");
@@ -4386,6 +4387,7 @@ fn lane_grid_plan_is_selected_for_the_lane_form_shape() {
             rank: 2,
             nested_workgroup: None,
             group_outer_axes: Some(2),
+            head_axes: vec![],
         }
     );
 

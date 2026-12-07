@@ -347,7 +347,11 @@ impl TypeChecker<'_> {
     /// store keep the by-name refusal until each is verified against their own
     /// suite. The driver selects the erasing targets through
     /// `PassConfig::erase_coordinate_ranges`; this pass never names them.
-    fn kernel_apud_coordinates(&mut self, dispatch_ty: TypeId, coordinate_types: &mut [TypeId]) {
+    pub(super) fn kernel_apud_coordinates(
+        &mut self,
+        dispatch_ty: TypeId,
+        coordinate_types: &mut [TypeId],
+    ) {
         if self.config.erase_coordinate_ranges {
             let coordinate = self.width_type(radix_types::NumericWidth::I32);
             self.types.array(coordinate);

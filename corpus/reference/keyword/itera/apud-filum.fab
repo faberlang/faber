@@ -27,9 +27,9 @@ locale = "en"
 # Common mistakes:
 #   • using the lane name inside the body — it is not a runtime binding; the
 #     coordinates from `at` are the loop-visible values
-#   • a lockstep clause (`from a with b`) may carry `thread lane` as one axis
-#     of its head; a lockstep lane nested inside a lane loop, and device lane
-#     execution of a lockstep axis, are not lowered yet
+#   • a lockstep clause (`from a with b`) adds one axis to the whole head;
+#     its sources must have provably equal extents and share one coordinate
+#   • a non-thread lockstep loop inside a lane body is not proved
 #
 # See also: apud, itera, ex, filum, thread
 # =============================================================================

@@ -28,7 +28,7 @@ use radix_lexer::{Interner, Span, Symbol};
 use radix_types::NumericWidth;
 use serde::{Deserialize, Serialize};
 
-/// Authored mode of a selected thread region.
+/// Execution form of a selected thread region.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirThreadRegionMode {
     /// One logical invocation per element.
@@ -36,6 +36,8 @@ pub enum MirThreadRegionMode {
     Lane,
     /// One workgroup per outer coordinate.
     Group,
+    /// One invocation per tuple of the explicit whole-head product in the MIR guard.
+    LaneProduct,
 }
 
 /// Explicit device facts for a source-derived or source-less function.

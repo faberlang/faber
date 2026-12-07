@@ -554,6 +554,73 @@ locale = "en"
 }
 
 #[test]
+fn lockstep_head_matches_plain_nested_loops_in_cpu_device_package() {
+    let directory = tempfile::tempdir().expect("create lockstep-head package");
+    let source = directory.path().join("src");
+    fs::create_dir_all(&source).expect("create source directory");
+    let exemplar = include_str!("../../../corpus/reference/keyword/itera/filum-lockstep-head.fab");
+    let (program, expected) = exemplar
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("+++ text stdout\n")
+        .unwrap();
+    fs::write(source.join("main.fab"), program).expect("write source");
+    fs::write(
+        directory.path().join("faber.toml"),
+        r#"[package]
+name = "lockstep-lane-head"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write manifest");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
+        .arg(directory.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    assert!(stdout.ends_with(expected), "stdout={stdout:?}");
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(
+        launches.len(),
+        4,
+        "all compared kernels must launch through KIR: {kir}"
+    );
+    assert!(
+        launches
+            .iter()
+            .all(|launch| launch["target"] == "cranelift"),
+        "{kir}"
+    );
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
+    assert!(
+        kir.get("old_path")
+            .is_none_or(|rows| rows.as_array().is_some_and(Vec::is_empty)),
+        "unexpected KIR fallback: {kir}"
+    );
+}
+
+#[test]
 fn dynamic_shape_comma_head_and_rank2_shaped_loop_run_through_cpu_kir() {
     let directory = tempfile::tempdir().expect("create dynamic comma-head package");
     let source = directory.path().join("src");

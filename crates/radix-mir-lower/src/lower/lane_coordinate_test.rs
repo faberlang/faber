@@ -34,6 +34,7 @@ fn call_argument_materializes_the_typed_view_of_an_admitted_lane_coordinate() {
         coordinate_locals: Some((coordinate_local, MirLocalId(coordinate_local.0 + 1))),
         source_local: None,
         source_field: None,
+        head_product: false,
         returned_grid_reduction: false,
     });
     let argument = HirExpression {
@@ -86,6 +87,7 @@ fn lane_coordinate_adapter_preserves_ranged_and_witness_ranged_i32_views() {
         coordinate_locals: Some((coordinate_local, MirLocalId(coordinate_local.0 + 1))),
         source_local: None,
         source_field: None,
+        head_product: false,
         returned_grid_reduction: false,
     });
     let place_operand = MirOperand::Place(MirPlace::local(coordinate_local));

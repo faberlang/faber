@@ -1,0 +1,70 @@
++++ toml
+embed = true
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "kernel_decl", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "filum_clause", "range_expr", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A lockstep clause contributes one shared axis to the whole thread lane head."
+syntax = "for from a with b, exclusive 3 at [i, j] thread lane let x with y, r { out[[i, j]] ← x + y }"
+related = ["apud", "itera", "ex", "filum", "thread"]
+locale = "en"
+
++++ faber
+# Two aligned sources of length two and a range of length three give six
+# lanes, not twelve. A range can be either the outer or the inner axis.
+
+@ public
+kernel aligned_first(ti32[2] a, ti32[2] b, mut ti32[2, 3] out) → void {
+    for from a with b, exclusive 3 at [i, j] thread lane let x with y, r {
+        out[[i, j]] ← x * 10 + y + j
+    }
+}
+
+@ public
+kernel plain_aligned_first(ti32[2] a, ti32[2] b, mut ti32[2, 3] out) → void {
+    for from a at [i] let x {
+        for exclusive 3 at [j] let r {
+            out[[i, j]] ← x * 10 + b[i] + j
+        }
+    }
+}
+
+@ public
+kernel range_first(ti32[2] a, ti32[2] b, mut ti32[3, 2] out) → void {
+    for exclusive 3, from a with b at [i, j] thread lane let r, x with y {
+        out[[i, j]] ← x * 10 + y + i
+    }
+}
+
+@ public
+kernel plain_range_first(ti32[2] a, ti32[2] b, mut ti32[3, 2] out) → void {
+    for exclusive 3 at [i] let r {
+        for from a at [j] let x {
+            out[[i, j]] ← x * 10 + b[j] + i
+        }
+    }
+}
+
+main {
+    let ti32[2] a ← [10, 20] ↦ tensor<i32, [2]>
+    let ti32[2] b ← [4, 9] ↦ tensor<i32, [2]>
+    mut ti32[2, 3] aligned ← ti32[2, 3] {}
+    mut ti32[2, 3] plain_aligned ← ti32[2, 3] {}
+    mut ti32[3, 2] ranged ← ti32[3, 2] {}
+    mut ti32[3, 2] plain_ranged ← ti32[3, 2] {}
+    aligned_first(a, b, mut aligned)
+    plain_aligned_first(a, b, mut plain_aligned)
+    range_first(a, b, mut ranged)
+    plain_range_first(a, b, mut plain_ranged)
+    print aligned
+    print plain_aligned
+    print ranged
+    print plain_ranged
+}
+
++++ text stdout
+[104, 105, 106, 209, 210, 211]
+[104, 105, 106, 209, 210, 211]
+[104, 209, 105, 210, 106, 211]
+[104, 209, 105, 210, 106, 211]

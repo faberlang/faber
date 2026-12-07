@@ -49,6 +49,7 @@ fn units() -> Vec<KernelUnit> {
                 rank: 1,
                 nested_workgroup: None,
                 group_outer_axes: None,
+                head_axes: vec![],
             },
         ),
         unit("single", CollectionKernelPlan::SingleLane),

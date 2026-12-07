@@ -773,6 +773,24 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
             rank: plan.rank,
             nested_workgroup: plan.nested_workgroup,
             group_outer_axes: plan.group_outer_axes,
+            head_axes: plan
+                .head_axes
+                .iter()
+                .map(|axis| match *axis {
+                    super::WireLaneGridAxis::Literal(n) => {
+                        radix_kir_lower::kernel_plan::LaneGridAxis::Literal(n)
+                    }
+                    super::WireLaneGridAxis::Tensor {
+                        resource,
+                        axis,
+                        inclusive,
+                    } => radix_kir_lower::kernel_plan::LaneGridAxis::Tensor {
+                        resource: usize::try_from(resource).unwrap_or(usize::MAX),
+                        axis,
+                        inclusive,
+                    },
+                })
+                .collect(),
         },
         WireCollectionKernelPlan::GridReduce(plan) => wire_grid_reduce_plan(plan),
         WireCollectionKernelPlan::Scan(plan) => CollectionKernelPlan::Scan {

@@ -212,7 +212,8 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// Readers without KIR support refuse class records instead of admitting them unchecked.
 /// Version `22 → 23` adds static permutation materialization facts.
 /// Version `23 → 24` widens KIR slab origins and fault records, and carries wide buffer facts.
-pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 24;
+/// Version `24 → 25` carries explicit whole-head lane-grid axes.
+pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 25;
 
 /// The version ratchet of the optional distributed execution section. The
 /// section carries its own nested version, admitted fail-closed before any

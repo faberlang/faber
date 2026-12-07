@@ -529,3 +529,51 @@ pub fn compile_fail(session: &Session, name: &str, source: &str) -> CompileResul
     );
     result
 }
+
+/// Raw emitter fixture: analyze an ordinary aligned walk, then set its directive
+/// directly so semantic admission cannot hide a silent drop in an emitter.
+///
+/// # Panics
+/// The plain fixture must analyze and produce exactly one lockstep statement.
+pub fn raw_threaded_lockstep(
+    target: Target,
+) -> (crate::driver::AnalyzedModule, radix_hir::HirStatement, radix_hir::HirStatement) {
+    use radix_hir::{
+        DefId, HirBlock, HirCatch, HirExpression, HirExpressionKind as E, HirFilum, HirFilumMode, HirId, HirStatement,
+        HirStatementKind as S,
+    };
+    let source = "+++\nlocale = \"en\"\n+++\nmain { for from [1, 2] with [3, 4] let a with b { pass } }";
+    let mut unit = crate::driver::analyze_source(&test_session(target), "aligned-walk.fab", source, Default::default())
+        .expect("analyze the unthreaded walk");
+    let mut stmt = unit.hir.entry.as_ref().unwrap().statements[0].clone();
+    let S::Expr(walk) = &mut stmt.kind else {
+        panic!("expected loop statement");
+    };
+    let E::ForLockstep { thread, .. } = &mut walk.kind else {
+        panic!("expected lockstep");
+    };
+    *thread = Some(HirFilum { mode: HirFilumMode::Lane, domain: 7 });
+    let span = walk.span;
+    let ty = walk.ty;
+    let binding_name = unit.interner.intern("failure");
+    let handled = HirStatement {
+        id: HirId(1000),
+        kind: S::Expr(HirExpression {
+            id: HirId(1001),
+            ty,
+            span,
+            kind: E::Handled {
+                body: HirBlock::simple(vec![stmt.clone()], None, span),
+                catch: Box::new(HirCatch {
+                    binding_def_id: DefId(1000),
+                    binding_name,
+                    binding_ty: None,
+                    body: HirBlock::simple(Vec::new(), None, span),
+                    span,
+                }),
+            },
+        }),
+        span,
+    };
+    (unit, stmt, handled)
+}

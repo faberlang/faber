@@ -593,6 +593,7 @@ fn group_lane_static_launch_keeps_one_workgroup_per_coordinate() {
         rank: 1,
         nested_workgroup: None,
         group_outer_axes: Some(1),
+        head_axes: vec![],
     };
     let launch = plan_launch(&signature, &group, MirCollectionOp::TensorAdd);
     assert_eq!(
@@ -605,6 +606,7 @@ fn group_lane_static_launch_keeps_one_workgroup_per_coordinate() {
         rank: 1,
         nested_workgroup: None,
         group_outer_axes: None,
+        head_axes: vec![],
     };
     let lane_launch = plan_launch(&signature, &lane, MirCollectionOp::TensorAdd);
     assert_ne!(lane_launch.workgroup, launch.workgroup);

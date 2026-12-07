@@ -310,6 +310,7 @@ fn representative_plans() -> [CollectionKernelPlan; KNOWN_VARIANTS.len()] {
             rank: 2,
             nested_workgroup: None,
             group_outer_axes: None,
+            head_axes: vec![],
         },
         CollectionKernelPlan::SingleLane,
         CollectionKernelPlan::GridReduce {

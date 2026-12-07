@@ -102,3 +102,22 @@ fn the_wire_schema_version_covers_the_lockstep_thread_directive() {
         );
     }
 }
+
+#[test]
+fn lockstep_thread_rejects_the_immediately_previous_schema_in_both_codecs() {
+    let previous = SCHEMA_VERSION - 1;
+    let mut artifact = artifact_with(7);
+    artifact.schema_version = previous;
+    let bytes = crate::decode::encode(&artifact).expect("encode old schema header");
+    assert!(matches!(
+        crate::decode::decode(&bytes),
+        Err(HirArtifactError::UnsupportedSchemaVersion { found, expected })
+            if found == previous && expected == SCHEMA_VERSION
+    ));
+    let bytes = crate::msgpack::encode_msgpack(&artifact).expect("encode old schema field");
+    assert!(matches!(
+        crate::msgpack::decode_msgpack(&bytes),
+        Err(crate::msgpack::MsgpackError::UnsupportedSchemaVersion { found, expected })
+            if found == previous && expected == SCHEMA_VERSION
+    ));
+}

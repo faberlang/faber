@@ -26,7 +26,8 @@
 //! `kernel_plan` for algorithm admission and partition policies.
 
 use crate::kernel_plan::{
-    CollectionKernelPlan, MatMulDims, RowOpDims, RowReductionFacts, matmul_class_for_extents,
+    CollectionKernelPlan, LaneGridAxis, MatMulDims, RowOpDims, RowReductionFacts,
+    matmul_class_for_extents,
 };
 use radix_mir::abi::{
     MirKernelDispatchSize, MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind,
@@ -304,6 +305,7 @@ pub fn geometry_for_call(
             rank,
             nested_workgroup,
             group_outer_axes,
+            head_axes,
         } => {
             // The lowering-carried source resource defines the lane domain; choosing the first
             // read or written buffer instead can dispatch the wrong number of lanes.
@@ -347,7 +349,12 @@ pub fn geometry_for_call(
                     "group dispatch overflows",
                 );
             }
-            generic_1d(unit, counts[*source_resource])
+            let elements = if head_axes.is_empty() {
+                counts[*source_resource]
+            } else {
+                lane_head_elements(head_axes, shapes)?
+            };
+            generic_1d(unit, elements)
         }
         // One thread, one group: the body is sequential. The call-site shapes
         // do not shape the launch.
@@ -1134,6 +1141,46 @@ fn generic_1d(unit: &KernelUnit, elements: u64) -> Result<CallGeometry, Geometry
     };
     let workgroup = generic_1d_workgroup(&signature, plan);
     finish(dispatch, workgroup)
+}
+
+/// Resolve an explicit head product from the same shapes used to bind the kernel.
+///
+/// # Errors
+/// An axis is absent or its checked extent product overflows.
+pub fn lane_head_elements(
+    axes: &[LaneGridAxis],
+    shapes: &[Vec<u64>],
+) -> Result<u64, GeometryError> {
+    let bad_axis = || {
+        GeometryError::new(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            vec![(
+                "reason",
+                "lockstep lane head extent is missing or overflows".to_owned(),
+            )],
+        )
+    };
+    let extents = axes
+        .iter()
+        .map(|axis| match *axis {
+            LaneGridAxis::Literal(count) => Some(u64::from(count)),
+            LaneGridAxis::Tensor {
+                resource,
+                axis,
+                inclusive,
+            } => shapes
+                .get(resource)?
+                .get(usize::from(axis))?
+                .checked_add(u64::from(inclusive)),
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(bad_axis)?;
+    if extents.contains(&0) {
+        return Ok(0);
+    }
+    extents.into_iter().try_fold(1_u64, |count, extent| {
+        count.checked_mul(extent).ok_or_else(bad_axis)
+    })
 }
 
 /// Clone a matmul plan and resolve its runtime body class from the first two operand shapes.

@@ -101,6 +101,7 @@ pub fn lower_single_lane_kernel_with_prelaunch_and_buffer_alignment(
         false,
         None,
         None,
+        &[],
         buffer_alignment,
     )
 }

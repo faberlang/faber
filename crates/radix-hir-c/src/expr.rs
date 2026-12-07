@@ -5664,6 +5664,9 @@ pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::Loop(_) => "loop",
         HirExpressionKind::While(..) => "while loop",
         HirExpressionKind::For { .. } => "iteration loop",
+        HirExpressionKind::ForLockstep {
+            thread: Some(_), ..
+        } => "thread lane on a lockstep walk",
         HirExpressionKind::ForLockstep { .. } => "lockstep iteration loop",
         HirExpressionKind::ForFields { .. } => "concrete field walk iteration loop",
         HirExpressionKind::MapFields { .. } => "concrete field map expression",

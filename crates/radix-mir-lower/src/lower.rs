@@ -2010,12 +2010,13 @@ fn group_outer_axes(region: Option<lane_form::LaneRegion>) -> Option<u8> {
         .filter(|count| *count > 0)
 }
 
-/// Translate a selected region's authored mode into the device metadata carrier.
+/// Translate the selected region's execution form into device metadata.
 fn thread_region_mode(region: Option<lane_form::LaneRegion>) -> radix_mir::device::MirThreadRegionMode {
-    match region.map(|region| region.mode) {
-        Some(radix_hir::HirFilumMode::Group) => radix_mir::device::MirThreadRegionMode::Group,
-        Some(radix_hir::HirFilumMode::Lane) => radix_mir::device::MirThreadRegionMode::Lane,
-        None => radix_mir::device::MirThreadRegionMode::Lane,
+    use radix_mir::device::MirThreadRegionMode;
+    match region {
+        Some(region) if region.head_product => MirThreadRegionMode::LaneProduct,
+        Some(region) if region.mode == radix_hir::HirFilumMode::Group => MirThreadRegionMode::Group,
+        _ => MirThreadRegionMode::Lane,
     }
 }
 

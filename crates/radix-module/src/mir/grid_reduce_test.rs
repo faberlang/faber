@@ -247,7 +247,13 @@ fn a_loop_kernel_still_plans_a_lane_grid() {
     let (program, _) = device_program(LOOP_KERNEL);
     assert_eq!(
         program.kernels[0].plan,
-        CollectionKernelPlan::LaneGrid { source_resource: 0, rank: 2, nested_workgroup: None, group_outer_axes: None }
+        CollectionKernelPlan::LaneGrid {
+            source_resource: 0,
+            rank: 2,
+            nested_workgroup: None,
+            group_outer_axes: None,
+            head_axes: vec![],
+        }
     );
 }
 
@@ -266,6 +272,7 @@ fn a_nested_reduce_plans_one_cooperative_workgroup_per_outer_coordinate() {
             rank: 2,
             nested_workgroup: Some(radix_kir_lower::kernel_plan::GRID_REDUCE_WORKGROUP),
             group_outer_axes: None,
+            head_axes: vec![],
         }
     );
     let launch = &program.kernels[0].launch;

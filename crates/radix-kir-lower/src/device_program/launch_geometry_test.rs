@@ -784,6 +784,7 @@ fn lane_grid(rank: u8) -> KernelUnit {
             rank,
             nested_workgroup: None,
             group_outer_axes: None,
+            head_axes: vec![],
         },
         vec![resource(0, Read, None), resource(1, Write, None)],
     )
@@ -797,6 +798,7 @@ fn nested_lane_grid(rank: u8, workgroup: u32) -> KernelUnit {
             rank,
             nested_workgroup: Some(workgroup),
             group_outer_axes: None,
+            head_axes: vec![],
         },
         vec![resource(0, Read, None), resource(1, Write, None)],
     )
@@ -810,6 +812,7 @@ fn group_lane_grid_geometry_uses_named_source_coordinates() {
             rank: 1,
             nested_workgroup: None,
             group_outer_axes: Some(1),
+            head_axes: vec![],
         },
         vec![
             resource(0, MirKernelResourceAccess::Read, None),
@@ -894,6 +897,7 @@ fn lane_grid_is_not_admitted_to_the_generic_1d_list() {
             rank: 2,
             nested_workgroup: None,
             group_outer_axes: None,
+            head_axes: vec![],
         }
     ));
     assert!(crate::device_program::is_generic_1d_plan(
@@ -995,6 +999,7 @@ fn nested_lane_grid_geometry_uses_the_named_source_not_the_first_resource() {
             rank: 2,
             nested_workgroup: Some(256),
             group_outer_axes: None,
+            head_axes: vec![],
         },
         vec![
             resource(0, Read, None),
@@ -1699,4 +1704,27 @@ fn direct_gemv_effective_launch_keeps_64_lanes_and_retiles_rows() {
             GEOMETRY_SHAPE_NOT_COVERED
         );
     }
+}
+
+#[test]
+fn lane_head_geometry_counts_each_aligned_axis_once() {
+    use crate::kernel_plan::LaneGridAxis::{Literal, Tensor};
+    let axes = [
+        Tensor {
+            resource: 1,
+            axis: 0,
+            inclusive: false,
+        },
+        Literal(3),
+    ];
+    assert_eq!(
+        super::lane_head_elements(&axes, &[vec![99], vec![2]]).unwrap(),
+        6
+    );
+    assert_eq!(
+        super::lane_head_elements(&axes, &[vec![99], vec![0]]).unwrap(),
+        0
+    );
+    assert!(super::lane_head_elements(&axes, &[vec![99]]).is_err());
+    assert!(super::lane_head_elements(&axes, &[vec![99], vec![u64::MAX]]).is_err());
 }

@@ -2356,18 +2356,26 @@ impl HirVisitor for BodyProof<'_> {
                 coordinates,
                 bindings,
                 body,
+                guard,
+                filter,
                 ..
             } if !sources.is_empty() && !bindings.is_empty() && self.scope.frames.is_empty() => {
                 let coords = coordinates_of(coordinates);
+                self.enter_loop(coords.clone(), bindings[0].0, &sources[0], body);
                 for source in sources {
                     self.fetch(source, coords.clone());
                     self.receiver(source);
                 }
-                self.enter_loop(coords, bindings[0].0, &sources[0], body);
                 let owner = self.loops.len() - 1;
                 self.loops[owner]
                     .owned
                     .extend(bindings[1..].iter().map(|(def, _)| *def));
+                if let Some(guard) = guard {
+                    self.visit_expr(&guard.cond);
+                }
+                if let Some(filter) = filter {
+                    self.visit_expr(filter);
+                }
                 self.visit_block(body);
                 self.stack.pop();
             }
@@ -2640,6 +2648,8 @@ struct ProveInput<'a, 'm> {
     aligned: &'a [HirExpression],
     /// Element bindings of the aligned sources, lane-private like the first.
     extra_bindings: &'a [DefId],
+    guard: Option<&'a HirExpression>,
+    filter: Option<&'a HirExpression>,
     coords: &'a [(DefId, Symbol)],
     binding: DefId,
     mutable: bool,
@@ -2671,6 +2681,8 @@ fn collect_accesses(proof: &mut BodyProof<'_>, input: &ProveInput<'_, '_>) {
         source,
         aligned,
         extra_bindings,
+        guard,
+        filter,
         coords,
         binding,
         mutable,
@@ -2690,6 +2702,13 @@ fn collect_accesses(proof: &mut BodyProof<'_>, input: &ProveInput<'_, '_>) {
             proof.receiver(extra);
         }
         proof.fetch(source, own);
+        proof.receiver(source);
+        if let Some(guard) = guard {
+            proof.visit_expr(guard);
+        }
+        if let Some(filter) = filter {
+            proof.visit_expr(filter);
+        }
         proof.visit_block(body);
         proof.stack.pop();
         return;
@@ -2719,15 +2738,24 @@ fn collect_accesses(proof: &mut BodyProof<'_>, input: &ProveInput<'_, '_>) {
             *kind,
         ) {
             proof.range_stack.push(range);
+            if let Some(filter) = filter {
+                proof.visit_expr(filter);
+            }
             proof.visit_block(body);
             proof.range_stack.pop();
         } else {
+            if let Some(filter) = filter {
+                proof.visit_expr(filter);
+            }
             proof.visit_block(body);
         }
     } else {
         let own = coordinates_of(coords);
         proof.enter_loop(own.clone(), binding, source, body);
         proof.fetch(source, own);
+        if let Some(filter) = filter {
+            proof.visit_expr(filter);
+        }
         proof.visit_block(body);
     }
 }
@@ -3004,19 +3032,23 @@ impl HirVisitor for Loops<'_> {
                 bindings,
                 body,
                 mutable,
+                guard,
+                filter,
                 ..
             } if !sources.is_empty() && !bindings.is_empty() => {
-                Some((sources, coordinates, bindings, body, mutable))
+                Some((sources, coordinates, bindings, body, mutable, guard, filter))
             }
             _ => None,
         };
-        if let Some((sources, coordinates, bindings, body, mutable)) = lockstep {
+        if let Some((sources, coordinates, bindings, body, mutable, guard, filter)) = lockstep {
             let extra_bindings: Vec<DefId> = bindings[1..].iter().map(|(def, _)| *def).collect();
             self.errors.extend(prove(ProveInput {
                 body,
                 source: &sources[0],
                 aligned: &sources[1..],
                 extra_bindings: &extra_bindings,
+                guard: guard.as_ref().map(|guard| guard.cond.as_ref()),
+                filter: filter.as_deref(),
                 coords: coordinates,
                 binding: bindings[0].0,
                 mutable: *mutable,
@@ -3036,6 +3068,7 @@ impl HirVisitor for Loops<'_> {
             iter,
             body,
             mutable,
+            filter,
             ..
         } = &expr.kind
         {
@@ -3044,6 +3077,8 @@ impl HirVisitor for Loops<'_> {
                 source: iter,
                 aligned: &[],
                 extra_bindings: &[],
+                guard: None,
+                filter: filter.as_deref(),
                 coords: coordinates,
                 binding: *binding,
                 mutable: *mutable,
@@ -3204,6 +3239,27 @@ impl HirVisitor for ThreadReturns {
                 // The source executes before this lane exists, so it cannot return from it.
                 self.visit_expr(iter);
                 self.lane_nested_depths.push(self.nested_body_depth);
+                self.visit_block(body);
+                self.lane_nested_depths.pop();
+            }
+            HirExpressionKind::ForLockstep {
+                thread: Some(_),
+                sources,
+                guard,
+                filter,
+                body,
+                ..
+            } => {
+                for source in sources {
+                    self.visit_expr(source);
+                }
+                self.lane_nested_depths.push(self.nested_body_depth);
+                if let Some(guard) = guard {
+                    self.visit_expr(&guard.cond);
+                }
+                if let Some(filter) = filter {
+                    self.visit_expr(filter);
+                }
                 self.visit_block(body);
                 self.lane_nested_depths.pop();
             }

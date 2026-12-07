@@ -642,6 +642,7 @@ fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_
             coordinate_locals: None,
             source_local: None,
             source_field: None,
+            head_product: false,
             returned_grid_reduction: false,
         });
         let lowered =
@@ -675,6 +676,7 @@ fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_
         coordinate_locals: None,
         source_local: None,
         source_field: None,
+        head_product: false,
         returned_grid_reduction: false,
     });
     let lowered =
@@ -701,6 +703,7 @@ fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_
         coordinate_locals: None,
         source_local: None,
         source_field: None,
+        head_product: false,
         returned_grid_reduction: false,
     });
     let lowered =
@@ -1331,6 +1334,7 @@ fn grid_reduction_lockstep_is_not_dropped_by_conversion_routes() {
             coordinate_locals: None,
             source_local: None,
             source_field: None,
+            head_product: false,
             returned_grid_reduction: false,
         });
         assert!(
@@ -1756,6 +1760,7 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
             coordinate_locals: None,
             source_local: None,
             source_field: None,
+            head_product: false,
             returned_grid_reduction: false,
         });
         let outer = make_loop(

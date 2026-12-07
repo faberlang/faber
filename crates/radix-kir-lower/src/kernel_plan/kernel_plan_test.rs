@@ -1297,6 +1297,7 @@ fn lane_grid_validates_nested_workgroup_width() {
             rank: 1,
             nested_workgroup: Some(workgroup_x),
             group_outer_axes: None,
+            head_axes: vec![],
         };
         assert_eq!(
             plan.validate().expect_err("invalid nested width"),
@@ -1312,6 +1313,7 @@ fn lane_grid_validates_group_axes_and_nested_exclusion() {
         rank,
         nested_workgroup,
         group_outer_axes,
+        head_axes: vec![],
     };
     assert!(make(2, Some(2), None).validate().is_ok());
     assert!(make(2, Some(1), None).validate().is_ok());
