@@ -53,7 +53,7 @@ fn reduction(id: u32, op: HirReductionOp, group: bool, span: Span) -> HirExpress
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: group.then(|| Box::new(expression(93, HirExpressionKind::Empty, span))),
-            filum: true,
+            filum: Some(radix_hir::HirFilumDirective::Lane),
             binding: None,
             filter: None,
             body: None,
@@ -324,7 +324,7 @@ fn grouped_sum_count_max_and_min_are_selected_in_local_and_return_positions() {
     // Without a `thread lane` binder the region has no lane name.
     let mut unbound = reduction(50, HirReductionOp::Max, true, Span::new(1, 3));
     if let HirExpressionKind::Reduction { filum, .. } = &mut unbound.kind {
-        *filum = false;
+        *filum = None;
     }
     let unbound_block = block(
         vec![statement(
@@ -397,7 +397,7 @@ fn an_ungrouped_reduction_is_selected_in_the_return_position() {
     // Only a `thread lane` reduction is a grid: a sequential one stays an ordinary fold.
     let mut sequential = reduction(62, HirReductionOp::Max, false, span);
     if let HirExpressionKind::Reduction { filum, .. } = &mut sequential.kind {
-        *filum = false;
+        *filum = None;
     }
     assert!(
         select_lane_region(&block(

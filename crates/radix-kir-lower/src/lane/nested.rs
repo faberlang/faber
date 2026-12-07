@@ -103,12 +103,19 @@ fn group_preflight(kernel: &LaneKernel<'_>) -> Result<(), LowerError> {
             };
             match &call.intrinsic {
                 MirIntrinsic::ThreadReduce(reduction) => {
-                    let form = if reduction.form == MirFilumForm::Nested {
+                    let form = if reduction.ordered {
+                        "a thread group region containing an ordered reduction"
+                    } else if reduction.form == MirFilumForm::Nested {
                         "a thread group region containing a nested lane reduction"
                     } else {
                         "a thread group region containing a lane reduction"
                     };
                     return Err(unsupported(form));
+                }
+                MirIntrinsic::Scan(scan) if scan.ordered => {
+                    return Err(unsupported(
+                        "a thread group region containing a nested ordered scan",
+                    ));
                 }
                 MirIntrinsic::Scan(_) => {
                     return Err(unsupported(

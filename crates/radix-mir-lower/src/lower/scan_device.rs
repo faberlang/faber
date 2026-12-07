@@ -57,7 +57,17 @@ impl FunctionBuilder<'_> {
     /// types, invalid group domains or key reads, and shared captures. State is not rolled back.
     pub(super) fn lower_device_scan_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         let HirExpressionKind::Scan {
-            op, total, source, coordinates, group, group_domain, order, binding, body, ..
+            op,
+            total,
+            source,
+            coordinates,
+            group,
+            group_domain,
+            order,
+            binding,
+            body,
+            directive,
+            ..
         } = &expr.kind
         else {
             return None;
@@ -203,6 +213,7 @@ impl FunctionBuilder<'_> {
 
         let declaration = MirScanOp {
             op: scan_op,
+            ordered: *directive == radix_hir::HirFilumDirective::Ordered,
             total: match total {
                 HirScanTotal::Inclusive => MirScanTotal::Inclusive,
                 HirScanTotal::Exclusive => MirScanTotal::Exclusive,

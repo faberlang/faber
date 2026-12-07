@@ -377,3 +377,48 @@ fn tensor_permute_round_trips_binary_and_text() {
         ["TensorPermute"] = serde_json::json!([1, 1]);
     assert!(serde_json::from_value::<MirProgram>(value).is_err());
 }
+
+#[test]
+fn thread_ordered_collective_codec_test() {
+    use radix_mir::{
+        MirFilumForm, MirFilumReduceOp, MirIntrinsic, MirLocalId, MirReduceOp, MirScanOp,
+        MirScanTotal, MirType,
+    };
+    let ty = MirType::semantic(radix_types::TypeId(0));
+    for ordered in [false, true] {
+        let operations = [
+            MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                ordered,
+                op: MirReduceOp::Sum,
+                form: MirFilumForm::Grid,
+                filum_binder: None,
+                term_binder: MirLocalId(0),
+                term_binder_name: None,
+                coordinates: vec![],
+                lane_width: 256,
+                term_body: vec![],
+                term_captures: None,
+                term_result: MirLocalId(0),
+                term_ty: ty,
+                group: None,
+            }),
+            MirIntrinsic::Scan(MirScanOp {
+                ordered,
+                op: MirReduceOp::Sum,
+                total: MirScanTotal::Exclusive,
+                reverse: true,
+                rank: 1,
+                term_ty: ty,
+                result_element_ty: ty,
+                term_captures: 0,
+                group: None,
+            }),
+        ];
+        for op in operations {
+            let portable = postcard::to_allocvec(&op).unwrap();
+            assert_eq!(postcard::from_bytes::<MirIntrinsic>(&portable).unwrap(), op);
+            let json = serde_json::to_vec(&op).unwrap();
+            assert_eq!(serde_json::from_slice::<MirIntrinsic>(&json).unwrap(), op);
+        }
+    }
+}

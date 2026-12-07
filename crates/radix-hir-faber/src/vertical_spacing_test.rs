@@ -230,3 +230,33 @@ fn vertical_spacing_if_with_body_comment_keeps_boundary() {
         assert_eq!(output, format(&output, locale));
     }
 }
+
+#[test]
+fn thread_clause_emit_test_source_round_trip() {
+    for (locale, reduce, scan, clause) in [
+        (
+            "en",
+            "@ kernel\nfn total(tensor<f32, [4]> xs, f32 ordered) → f32 { return reduce via sum from xs at [i] thread MODE let x { return x + ordered } }",
+            "@ kernel\nfn prefix(tensor<f32, [4]> xs, f32 ordered) → tensor<f32, [4]> { return scan via sum from xs at [i] thread MODE let x { return x + ordered } }",
+            "thread",
+        ),
+        (
+            "la",
+            "@ nucleum\nfunctio total(tensor<f32, [4]> xs, f32 ordered) → f32 { redde reducta via summa ex xs apud [i] filum MODE sit x { redde x + ordered } }",
+            "@ nucleum\nfunctio prefix(tensor<f32, [4]> xs, f32 ordered) → tensor<f32, [4]> { redde scan via summa ex xs apud [i] filum MODE sit x { redde x + ordered } }",
+            "filum",
+        ),
+    ] {
+        for source in [reduce, scan] {
+            for directive in ["lane", "ordered"] {
+                let output = format(&source.replace("MODE", directive), locale);
+                assert!(
+                    output.contains(&format!("{clause} {directive}")),
+                    "{output}"
+                );
+                assert!(output.contains("x + ordered"), "{output}");
+                assert_eq!(output, format(&output, locale));
+            }
+        }
+    }
+}

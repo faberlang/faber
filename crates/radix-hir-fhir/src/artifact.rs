@@ -998,7 +998,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 152 adds the authored closure `then` presentation mark.
 /// Version 153 adds associated-size supply presentation marks.
 /// Version 154 adds the lockstep walk's thread-lane directive.
-pub const SCHEMA_VERSION: u32 = 154;
+// Version 155 carries the authored collective thread directive on reductions and scans.
+pub const SCHEMA_VERSION: u32 = 155;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

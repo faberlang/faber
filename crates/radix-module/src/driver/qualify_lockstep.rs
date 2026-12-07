@@ -109,7 +109,7 @@ impl HirVisitor for LockstepScan<'_> {
                         && coordinates.is_empty()
                         && walk_coordinates.is_empty()
                         && group.is_none()
-                        && !*filum
+                        && filum.is_none()
                         && matches!(
                             op,
                             radix_hir::HirReductionOp::Sum
@@ -123,14 +123,18 @@ impl HirVisitor for LockstepScan<'_> {
                         )
                 }
                 target if target.is_mir_backed() => {
-                    range_kinds && coordinates.is_empty() && walk_coordinates.is_empty() && group.is_none() && !*filum
+                    range_kinds
+                        && coordinates.is_empty()
+                        && walk_coordinates.is_empty()
+                        && group.is_none()
+                        && filum.is_none()
                 }
                 Target::HirC => {
                     range_led
                         && coordinates.is_empty()
                         && walk_coordinates.len() <= 1
                         && group.is_none()
-                        && !*filum
+                        && filum.is_none()
                         && identity.is_none()
                         && matches!(
                             op,
@@ -154,7 +158,7 @@ impl HirVisitor for LockstepScan<'_> {
                         && coordinates.is_empty()
                         && walk_coordinates.is_empty()
                         && group.is_none()
-                        && !*filum
+                        && filum.is_none()
                         && filter.is_none()
                         && !*mutable
                         && matches!(
@@ -183,7 +187,7 @@ impl HirVisitor for LockstepScan<'_> {
                         && coordinates.is_empty()
                         && walk_coordinates.is_empty()
                         && group.is_none()
-                        && !*filum
+                        && filum.is_none()
                         && filter.is_none()
                         && !*mutable
                 }
@@ -198,7 +202,7 @@ impl HirVisitor for LockstepScan<'_> {
                         && coordinates.is_empty()
                         && walk_coordinates.is_empty()
                         && group.is_none()
-                        && !*filum
+                        && filum.is_none()
                         && !*mutable
                         && matches!(
                             op,
@@ -229,7 +233,7 @@ impl HirVisitor for LockstepScan<'_> {
                         && coordinates.is_empty()
                         && walk_coordinates.len() <= 1
                         && group.is_none()
-                        && !*filum
+                        && filum.is_none()
                         && identity.is_none()
                         && prelude.is_empty()
                         && raw_binding.is_none()

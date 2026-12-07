@@ -216,6 +216,7 @@ fn thread_reduce_is_a_target_policy_rejection() {
     let numerus = ty(&types, Primitive::Int);
     let fractus = ty(&types, Primitive::Float);
     let filum = MirFilumReduceOp {
+        ordered: false,
         op: MirReduceOp::Sum,
         form: MirFilumForm::Declared,
         term_ty: numerus,

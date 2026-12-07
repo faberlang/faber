@@ -86,7 +86,7 @@ fn lockstep_reduction(ys_init: Option<HirExpression>, integer: radix_types::Type
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: None,
-            filum: false,
+            filum: None,
             binding: Some((FIRST, Symbol(4))),
             filter: None,
             body: Some(body),

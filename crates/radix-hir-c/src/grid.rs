@@ -150,7 +150,7 @@ impl Emitter<'_> {
                 | HirReductionOp::ArgMax
                 | HirReductionOp::ArgMin
         ) || group.is_some()
-            || !filum
+            || filum.is_none()
             || identity.is_some()
             || coordinates.is_empty()
         {
@@ -498,12 +498,20 @@ pub(crate) fn classify_kernel(
     #[derive(Default)]
     struct KernelFacts {
         grids: usize,
+        ordered: bool,
         unverified: bool,
     }
     impl HirVisitor for KernelFacts {
         fn visit_expr(&mut self, expr: &HirExpression) {
             match &expr.kind {
-                HirExpressionKind::Reduction { filum: true, .. } => self.grids += 1,
+                HirExpressionKind::Reduction {
+                    filum: Some(radix_hir::HirFilumDirective::Lane),
+                    ..
+                } => self.grids += 1,
+                HirExpressionKind::Reduction {
+                    filum: Some(radix_hir::HirFilumDirective::Ordered),
+                    ..
+                } => self.ordered = true,
                 HirExpressionKind::For { filum: Some(_), .. }
                 | HirExpressionKind::Throw(_)
                 | HirExpressionKind::Scan { .. } => self.unverified = true,
@@ -515,6 +523,9 @@ pub(crate) fn classify_kernel(
     let mut facts = KernelFacts::default();
     if let Some(body) = &function.body {
         facts.visit_block(body);
+    }
+    if facts.ordered {
+        return Ok(KernelPlan::Refused("ordered thread reduction"));
     }
     if facts.grids > 0 {
         return Ok(if function.err_ty.is_some() || facts.unverified {

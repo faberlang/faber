@@ -345,6 +345,7 @@ fn representative_plans() -> [CollectionKernelPlan; KNOWN_VARIANTS.len()] {
 fn dummy_distributed_sum() -> DistributedSumPlan {
     DistributedSumPlan {
         thread: radix_mir::MirFilumReduceOp {
+            ordered: false,
             op: radix_mir::MirReduceOp::Sum,
             form: radix_mir::MirFilumForm::Declared,
             term_ty: radix_mir::MirType::semantic(radix_types::TypeId(0)),

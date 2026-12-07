@@ -28,6 +28,12 @@ impl KernelLowerer<'_, '_> {
         args: &[MirOperand],
     ) -> Result<(), String> {
         use radix_mir::MirReduceOp;
+        if op.ordered {
+            return Err(
+                "ordered thread reduction is not supported by the native CPU kernel route"
+                    .to_owned(),
+            );
+        }
         if op.form == radix_mir::MirFilumForm::Declared {
             return self.lower_declared_sum(destination, op, args);
         }

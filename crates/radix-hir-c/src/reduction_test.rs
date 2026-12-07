@@ -1736,7 +1736,7 @@ fn reduction_with(
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: None,
-            filum: false,
+            filum: None,
             binding: Some((radix_hir::DefId(31), interner.intern("k"))),
             filter: None,
             body: Some(radix_hir::HirBlock {
@@ -2165,4 +2165,13 @@ main {
 "#;
     let code = crate::test_support::program("first-f64", &crate::test_support::inline(source));
     assert_eq!(crate::test_support::run_c_code(&code), "2.5\nnone\n");
+}
+
+#[test]
+fn thread_ordered_grid_reduction_refuses_by_name() {
+    let body = "@ public\nkernel total(tensor<f32, [4]> xs) → f32 { return reduce via sum from xs at [i] thread ordered let x { return x } }\nmain {}";
+    assert_eq!(
+        crate::test_support::rejected(body),
+        "ordered thread reduction"
+    );
 }

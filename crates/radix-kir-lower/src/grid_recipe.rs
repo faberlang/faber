@@ -1480,7 +1480,7 @@ fn analyze_grid_operands(
         }
     };
     Ok(GridOperands {
-        ordered: false,
+        ordered: reduce.ordered,
         declared_body: reduce.term_captures.is_none(),
         term,
         group,
@@ -1517,6 +1517,9 @@ pub fn grid_spec(
     determinism: Determinism,
     target: &Target,
 ) -> Result<GridReduceSpec, LowerError> {
+    if operands.ordered && operands.group.is_some() {
+        return Err(refuse("an ordered thread reduction with per-key grouping"));
+    }
     if target.kind != radix_kir::TargetKind::Cranelift {
         if operands.cpu_only_group_copy {
             return Err(refuse(
@@ -1686,6 +1689,7 @@ pub fn grid_spec(
         GridCombine::TwoStage
     };
     Ok(GridReduceSpec {
+        ordered: operands.ordered,
         name: name.to_owned(),
         op: match operands.op {
             MirReduceOp::Sum | MirReduceOp::Count => FoldOp::Sum,

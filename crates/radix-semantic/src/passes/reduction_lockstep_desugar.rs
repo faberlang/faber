@@ -69,7 +69,7 @@ impl HirVisitorMut for Rewriter<'_> {
         if lockstep.is_empty()
             || body.is_none()
             || group.is_some()
-            || filum
+            || filum.is_some()
             || tensor_shape(source.ty, self.types).is_none()
         {
             expr.kind = HirExpressionKind::Reduction {

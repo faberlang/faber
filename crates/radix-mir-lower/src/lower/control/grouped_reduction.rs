@@ -114,8 +114,8 @@ impl FunctionBuilder<'_> {
     /// The directive binds no authored name, so the node always reports the
     /// pre-interned lane word; `None` without a context interner and for a
     /// reduction without an authored `thread lane`.
-    fn lane_binder_symbol(&self, filum: bool) -> Option<Symbol> {
-        if !filum {
+    fn lane_binder_symbol(&self, filum: Option<radix_hir::HirFilumDirective>) -> Option<Symbol> {
+        if filum != Some(radix_hir::HirFilumDirective::Lane) {
             return None;
         }
         self.context
@@ -153,6 +153,14 @@ impl FunctionBuilder<'_> {
             identity,
             conversion,
         } = *request;
+        let ordered = filum == Some(radix_hir::HirFilumDirective::Ordered);
+        if ordered && form == MirFilumForm::Declared {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "ordered thread reduction without a defined device region",
+            ));
+            return None;
+        }
         if filter.is_some() {
             let message = if matches!(op, Op::Max | Op::Min | Op::ArgMax | Op::ArgMin | Op::First) {
                 "filtered extrema reduction has no device KIR lowering yet"
@@ -401,6 +409,7 @@ impl FunctionBuilder<'_> {
         let declaration = MirFilumReduceOp {
             op: reduce_op,
             form,
+            ordered,
             filum_binder: self.lane_binder_symbol(filum),
             term_binder: binder_local,
             term_binder_name: binder_name,
@@ -804,6 +813,7 @@ impl FunctionBuilder<'_> {
         let declaration = MirFilumReduceOp {
             op,
             form,
+            ordered: filum == Some(radix_hir::HirFilumDirective::Ordered),
             filum_binder: self.lane_binder_symbol(filum),
             term_binder: binder_local,
             term_binder_name: binder_name,

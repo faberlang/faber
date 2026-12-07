@@ -196,7 +196,7 @@ use std::collections::HashMap;
 pub const GRID_LANES: u32 = 256;
 
 /// The partial count of both stages' fold order.
-pub const GRID_FOLD_PARTIALS: u32 = 256;
+pub const GRID_FOLD_PARTIALS: u32 = radix_mir::abi::kernel_vocabulary::GRID_REDUCE_WORKGROUP;
 
 /// The canonical block size of a float sum or product grid reduction on the CPU.
 ///
@@ -230,6 +230,8 @@ pub enum GridCombine {
 /// Everything a grid-reduce program is built from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GridReduceSpec {
+    /// Pin the halving tree even on targets with a legacy canonical float order.
+    pub ordered: bool,
     pub name: String,
     pub op: FoldOp,
     /// The element type of the source buffer: `F32` or `F64` when the term is
@@ -644,10 +646,20 @@ fn is_arg(op: FoldOp) -> bool {
 }
 
 fn check(spec: &GridReduceSpec) -> Result<(), LowerError> {
+    if spec.ordered && spec.group.is_some() {
+        return Err(LowerError::NotYet {
+            recipe: "an ordered thread reduction with per-key grouping",
+        });
+    }
     let shape = |reason| LowerError::Shape {
         reason,
         class: crate::RefusalClass::Impossible,
     };
+    if spec.ordered && spec.combine != GridCombine::TwoStage {
+        return Err(shape(
+            "an ordered grid reduction without the two-stage combine",
+        ));
+    }
     let value_ty = spec
         .term
         .as_ref()
@@ -1621,7 +1633,8 @@ fn grid_layout(spec: &GridReduceSpec, target: &Target) -> Result<GridLayout, Low
     let decimal_sum = spec.value == crate::lane::ReduceValue::D64 && spec.op == FoldOp::Sum;
     // The CPU's float sum and product use the reference runner's canonical order: fixed
     // 1,024-element blocks folded left to right, then the block partials left to right.
-    let canonical_float = target.kind == TargetKind::Cranelift
+    let canonical_float = !spec.ordered
+        && target.kind == TargetKind::Cranelift
         && matches!(spec.op, FoldOp::Sum | FoldOp::Product)
         && compute.is_float();
     let slot_count = if canonical_float {

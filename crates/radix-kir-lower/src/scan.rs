@@ -120,7 +120,7 @@ pub const GROUP_LANES: u32 = 256;
 
 /// The elements one lane scans in the first stage. Provisional: set by
 /// measurement when the product's scans move to these programs.
-pub const BLOCK: u64 = 64;
+pub const BLOCK: u64 = radix_mir::abi::kernel_vocabulary::SCAN_BLOCK_ELEMENTS;
 
 /// The blocks whose totals one group folds in the two-level carry order.
 /// Chosen as one workgroup of [`GROUP_LANES`] blocks (16,384 elements): one
@@ -129,7 +129,7 @@ pub const BLOCK: u64 = 64;
 /// carry is no deeper than a workgroup, while the group carry is one entry per
 /// group instead of one per block. It is order data, not a launch decision,
 /// so the bits do not depend on the device.
-pub const GROUP_BLOCKS: u64 = 256;
+pub const GROUP_BLOCKS: u64 = radix_mir::abi::kernel_vocabulary::SCAN_GROUP_BLOCKS;
 
 /// The window parameter every stage reads: the runtime's `[first, end)`
 /// workgroup units.
@@ -634,6 +634,15 @@ fn unit(kernel: &mut KernelBuilder, units: Expr) -> (Expr, Expr) {
     reason = "three stages of one scan, written once"
 )]
 pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Program, LowerError> {
+    build_with_schedule(spec, target, tier, false)
+}
+
+fn build_with_schedule(
+    spec: &ScanSpec,
+    target: &Target,
+    tier: KernelTier,
+    ordered: bool,
+) -> Result<Program, LowerError> {
     if spec.source.0 == spec.output.0 {
         return Err(impossible_shape("a scan whose output is its source"));
     }
@@ -648,7 +657,8 @@ pub fn build(spec: &ScanSpec, target: &Target, tier: KernelTier) -> Result<Progr
     check(spec)?;
     // The serial carry makes this route newly available on targets without a
     // barrier. A blocked f32 sum is not the language's exact prefix sum.
-    if spec.op == ScanOp::Sum
+    if !ordered
+        && spec.op == ScanOp::Sum
         && spec.carrier == ScalarType::F32
         && matches!(spec.order, ScanOrder::TwoLevel { .. })
         && !target.supports(Feature::WorkgroupBarrier)
@@ -1400,6 +1410,8 @@ fn build_grouped(
 /// own resources and shapes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScanOperands {
+    /// Require the fixed KIR schedule rather than a target shortcut.
+    pub ordered: bool,
     pub source: u32,
     pub output: u32,
     /// The destination cell's numeric store policy.
@@ -1633,6 +1645,7 @@ pub fn scan_operands(
         None => return Err(shape("a scan call with another operand list")),
     };
     Ok(ScanOperands {
+        ordered: scan.ordered,
         source,
         group,
         output: signature.output.binding,
@@ -1949,7 +1962,8 @@ pub fn lower_scan_kernel(
     determinism: Determinism,
 ) -> Result<Vec<Program>, LowerError> {
     let spec = scan_spec(name, plan, operands, elems, determinism)?;
-    if target.kind == radix_kir::TargetKind::Cranelift
+    if !operands.ordered
+        && target.kind == radix_kir::TargetKind::Cranelift
         && spec.op == ScanOp::Sum
         && spec.carrier == ScalarType::F32
     {
@@ -1964,7 +1978,12 @@ pub fn lower_scan_kernel(
             operands.output_policy,
         )?]);
     }
-    Ok(vec![build(&spec, target, tier)?])
+    Ok(vec![build_with_schedule(
+        &spec,
+        target,
+        tier,
+        operands.ordered,
+    )?])
 }
 
 #[cfg(test)]

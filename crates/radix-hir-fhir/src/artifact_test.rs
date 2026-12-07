@@ -122,6 +122,8 @@ fn generic_call_ids_round_trip_and_reject_dangling_sites() {
 
     // No identity is permitted for producers that cannot supply a call node.
     artifact.resolved_generic_calls[0].call_id = None;
+    let decoded = crate::decode(&crate::encode(&artifact).unwrap()).unwrap();
+    assert_eq!(decoded.resolved_generic_calls[0].call_id, None);
 }
 
 #[test]
@@ -230,7 +232,7 @@ fn reduction_node_round_trips_through_fhir_validation() {
             coordinates: Vec::new(),
             walk_coordinates: vec![(radix_types::DefId(45), radix_lexer::Symbol(1))],
             group: None,
-            filum: false,
+            filum: None,
             binding: Some((radix_types::DefId(46), radix_lexer::Symbol(1))),
             filter: None,
             body: Some(HirBlock::simple(
@@ -629,7 +631,7 @@ fn reduction_prelude_witness_covers_round_trips_and_malformed_wire() {
                 coordinates: Vec::new(),
                 walk_coordinates: Vec::new(),
                 group: None,
-                filum: false,
+                filum: None,
                 binding: Some((DefId(46), radix_lexer::Symbol(1))),
                 filter: None,
                 body: Some(HirBlock::simple(
@@ -1023,7 +1025,7 @@ fn lockstep_reduction_prelude_witnesses_validate_per_binder_pairs() {
                 coordinates: Vec::new(),
                 walk_coordinates: Vec::new(),
                 group: None,
-                filum: false,
+                filum: None,
                 binding: Some((DefId(46), Symbol(1))),
                 filter: None,
                 body: Some(HirBlock::simple(

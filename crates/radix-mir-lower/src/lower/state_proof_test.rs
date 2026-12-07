@@ -108,6 +108,7 @@ const SCOPE_OPS: [ScopeOp; 21] = [
 fn dummy_fold() -> ReductionFoldContext {
     let ty = MirType::semantic(TypeId(0));
     ReductionFoldContext {
+        ordered: None,
         op: radix_hir::HirReductionOp::Sum,
         term_ty: ty,
         accumulator_ty: ty,

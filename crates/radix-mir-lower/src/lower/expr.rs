@@ -637,7 +637,7 @@ pub trait HirExpressionLoweringVisitor {
         lockstep: &[HirReductionLockstep],
         coordinates: &[(DefId, Symbol)],
         group: Option<&HirExpression>,
-        filum: bool,
+        filum: Option<radix_hir::HirFilumDirective>,
         binding: Option<&(DefId, Symbol)>,
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
@@ -828,7 +828,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
             && self.device.lane.is_some()
             && matches!(
                 &lhs.kind,
-                HirExpressionKind::Reduction { filum: true, group: None, op, .. }
+                HirExpressionKind::Reduction { filum: Some(_), group: None, op, .. }
                     if !matches!(op, radix_hir::HirReductionOp::First | radix_hir::HirReductionOp::Param(_))
             )
         {
@@ -1313,7 +1313,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         lockstep: &[HirReductionLockstep],
         coordinates: &[(DefId, Symbol)],
         group: Option<&HirExpression>,
-        filum: bool,
+        filum: Option<radix_hir::HirFilumDirective>,
         binding: Option<&(DefId, Symbol)>,
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,

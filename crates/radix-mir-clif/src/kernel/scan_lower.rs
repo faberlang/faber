@@ -15,6 +15,11 @@ impl KernelLowerer<'_, '_> {
         op: &radix_mir::MirScanOp,
         args: &[MirOperand],
     ) -> Result<(), String> {
+        if op.ordered {
+            return Err(
+                "ordered thread scan is not supported by the native CPU kernel route".to_owned(),
+            );
+        }
         if op.op != radix_mir::MirReduceOp::Sum
             || !carrier_of(self.types, op.result_element_ty)?.is_float()
         {

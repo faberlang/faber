@@ -482,7 +482,7 @@ fn lockstep_reduction_emits_localized_and_sources_and_binders() {
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: None,
-            filum: false,
+            filum: None,
             binding: Some((DefId(3), x)),
             filter: None,
             body: Some(HirBlock::simple(
@@ -535,7 +535,7 @@ fn reduction_result_and_is_parenthesized_in_both_locales() {
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: None,
-            filum: false,
+            filum: None,
             binding: None,
             filter: None,
             body: None,

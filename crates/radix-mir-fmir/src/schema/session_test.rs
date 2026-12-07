@@ -573,6 +573,6 @@ fn session_section_version_ratchet_is_declared() {
     assert_eq!(EXECUTOR_PLAN_V2_VERSION, 2);
     assert_eq!(LEGACY_EXECUTOR_PLAN_SECTION_VERSION, 1);
     assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 24);
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 33);
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 35);
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
 }

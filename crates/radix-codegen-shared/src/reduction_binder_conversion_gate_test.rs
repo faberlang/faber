@@ -45,7 +45,7 @@ fn reduction(carried: Option<Carried>) -> HirExpression {
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: None,
-            filum: false,
+            filum: None,
             binding: Some((DefId(10), Symbol(10))),
             filter: matches!(carried, Some(Carried::PreludeWithFilter))
                 .then(|| Box::new(literal(4, 1))),

@@ -94,6 +94,7 @@ mod kernel_eligibility;
 pub mod lane_form;
 /// Local generic instantiation and concrete shape finalization.
 pub mod monomorphize;
+mod ordered_reduction;
 /// Generic instantiation after package identity and arena merging.
 pub mod package_instantiate;
 /// Addressable expression projection and nullable-place adaptation.
@@ -640,6 +641,7 @@ pub fn lower_analyzed_unit(
     types.ordering_contract = unit.types.ordering_contract;
     bounded_byte_instantiation::ensure_byte_index_type(&mut types);
     scan::ensure_scan_types(unit.hir, &mut types);
+    ordered_reduction::ensure_partial_types(unit.hir, &mut types);
     ensure_activation_f64_work_types(unit.hir, unit.interner, &mut types);
     ensure_map_iteration_array_types(&mut types);
     ensure_set_transform_snapshot_array_types(&mut types);
@@ -3303,6 +3305,7 @@ struct ReductionBucket {
 /// returns.
 #[derive(Clone)]
 struct ReductionFoldContext {
+    ordered: Option<ordered_reduction::HostPartials>,
     op: radix_hir::HirReductionOp,
     term_ty: MirType,
     accumulator_ty: MirType,

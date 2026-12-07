@@ -24,6 +24,7 @@ fn tensor_walk_restores_shadowed_binding_and_enclosing_fold_on_success_and_failu
             coordinates: Vec::new(),
         };
         builder.scopes.return_target = ReturnTarget::ReductionFold(Box::new(ReductionFoldContext {
+            ordered: None,
             op: radix_hir::HirReductionOp::First,
             term_ty: ty,
             accumulator_ty: ty,
@@ -47,6 +48,7 @@ fn tensor_walk_restores_shadowed_binding_and_enclosing_fold_on_success_and_failu
         let body = HirBlock::simple(Vec::new(), None, span);
         // Zero rank rejects after installing the nested binding and fold; a matrix walk completes.
         let result = builder.emit_tensor_reduction_walk(TensorReductionWalk {
+            ordered: None,
             op: radix_hir::HirReductionOp::Sum,
             source_place: &source,
             bounds: if valid { &bounds } else { &[] },
@@ -188,7 +190,7 @@ fn dynamic_group_rejects_invalid_keys_before_source_emission() {
             lockstep: &[],
             coordinates: &[(DefId(21), Symbol(21)), (DefId(22), Symbol(22))],
             group: Some(&group),
-            filum: false,
+            filum: None,
             binding: None,
             filter: None,
             body: None,
@@ -283,7 +285,7 @@ fn dynamic_group_accepts_a_coordinate_within_source_rank() {
         lockstep: &[],
         coordinates: &[(DefId(21), Symbol(21))],
         group: Some(&key),
-        filum: false,
+        filum: None,
         binding: None,
         filter: None,
         body: None,
@@ -315,7 +317,7 @@ fn zero_rank_tensor_walk_rejects_before_emitting_source() {
         lockstep: &[],
         coordinates: &[],
         group: None,
-        filum: false,
+        filum: None,
         binding: None,
         filter: None,
         body: None,
@@ -355,7 +357,7 @@ fn matrix_walk_refuses_unavailable_dimensions_before_source_emission() {
         lockstep: &[],
         coordinates: &[],
         group: None,
-        filum: false,
+        filum: None,
         binding: None,
         filter: None,
         body: None,
@@ -390,7 +392,7 @@ fn tensor_walk_missing_index_type_is_rejected_before_source_emission() {
         lockstep: &[],
         coordinates: &[],
         group: None,
-        filum: false,
+        filum: None,
         binding: None,
         filter: None,
         body: None,
@@ -425,6 +427,7 @@ fn tensor_walk_records_walk_closed_diagnostic_when_prelude_closes_the_block() {
         coordinates: Vec::new(),
     };
     builder.scopes.return_target = ReturnTarget::ReductionFold(Box::new(ReductionFoldContext {
+        ordered: None,
         op: radix_hir::HirReductionOp::Sum,
         term_ty: ty,
         accumulator_ty: ty,
@@ -469,6 +472,7 @@ fn tensor_walk_records_walk_closed_diagnostic_when_prelude_closes_the_block() {
     // The 2x2 matrix leaf assigns the element without the host TensorGet call; the prelude
     // then closes the block and the walk must refuse with its named diagnostic.
     let result = builder.emit_tensor_reduction_walk(TensorReductionWalk {
+        ordered: None,
         op: radix_hir::HirReductionOp::Sum,
         source_place: &source,
         bounds: &bounds,
@@ -549,7 +553,7 @@ fn reduction_identity_failure_rolls_back_source_emission_and_success_commits() {
             lockstep: &[],
             coordinates: &[],
             group: None,
-            filum: false,
+            filum: None,
             binding: None,
             filter: None,
             body: None,
@@ -706,7 +710,7 @@ fn reduction_walk_failure_discards_emitted_loop_and_restores_enclosing_scope() {
         lockstep: &[],
         coordinates: &[],
         group: None,
-        filum: false,
+        filum: None,
         binding: Some(&(DefId(1), Symbol(1))),
         filter: None,
         body: Some(&body),
@@ -815,7 +819,7 @@ fn reduction_identity_preserves_throw_and_panic_divergence() {
             lockstep: &[],
             coordinates: &[],
             group: None,
-            filum: false,
+            filum: None,
             binding: None,
             filter: None,
             body: None,
@@ -889,7 +893,7 @@ fn reduction_rejects_silent_failure_after_one_conditional_arm_diverges() {
         lockstep: &[],
         coordinates: &[],
         group: None,
-        filum: false,
+        filum: None,
         binding: None,
         filter: None,
         body: None,

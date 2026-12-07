@@ -2268,6 +2268,7 @@ fn kernel_helper_thread_declaration_follows_the_alpha_rename() {
         assign(MirPlace::local(MirLocalId(3)), 1, MirOperand::Temp(radix_mir::MirTempId(0))),
     ];
     let filum = MirFilumReduceOp {
+        ordered: false,
         op: MirReduceOp::Sum,
         form: MirFilumForm::Declared,
         filum_binder: None,

@@ -10,7 +10,7 @@
 //! The result is a tensor with the source tensor/matrix shape and the operator's output
 //! element type. Coordinates receive the coordinate integer type
 //! (`i32` in a kernel), not an accumulator-element type; `sit` receives the source element.
-//! The `thread lane` directive binds nothing, so no binder is typed for it.
+//! The thread directive binds nothing, so no binder is typed for it.
 //! Grouped scans additionally write a source-ordered `HirScanGroupDomain` onto the node only
 //! when every key passes the integer/domain checks. Ungrouped scans leave that field `None`;
 //! for a grouped scan, `None` means the proof failed. Existing domain data is always cleared.
@@ -35,7 +35,7 @@ use radix_types::{NumericWidth, Primitive, Type};
 ///
 /// The source must resolve through access markers to a tensor or matrix. Coordinate arity is
 /// checked as an explicit `apud` list, even when empty. `binding` receives the source element
-/// type; the `thread lane` directive binds nothing. The group is checked before
+/// type; the thread directive binds nothing. The group is checked before
 /// the element binding is introduced. The caller supplies analysis-local IDs and the node's
 /// actual `group_domain` slot, which is cleared before any check, including early failures.
 ///
@@ -54,7 +54,7 @@ use radix_types::{NumericWidth, Primitive, Type};
 ///
 /// # Diagnostics
 ///
-/// Appends errors for non-kernel placement, invalid coordinate counts or terms, unsupported
+/// Appends errors for lane scans outside kernels, invalid coordinate counts or terms, unsupported
 /// positional operators, exclusive min/max (no identity seed), missing expected type on a
 /// symbolic policy parameter, and invalid keys/domains.
 /// A non-shaped source returns the error type before group/body traversal. Failed group-domain
@@ -70,6 +70,7 @@ pub(super) fn check_scan_expr(
     coordinates: &[(radix_hir::DefId, Symbol)],
     group: Option<&mut Box<HirExpression>>,
     group_domain: &mut Option<HirScanGroupDomain>,
+    directive: radix_hir::HirFilumDirective,
     binding: (radix_hir::DefId, Symbol),
     body: &mut HirBlock,
     expected: Option<TypeId>,
@@ -126,7 +127,7 @@ pub(super) fn check_scan_expr(
             .with_arg("actual", actual.to_string()),
         ),
     }
-    if !checker.body.posture.is_nucleum_entry() {
+    if directive == radix_hir::HirFilumDirective::Lane && !checker.body.posture.is_nucleum_entry() {
         checker.error_id(
             SemanticErrorKind::TypeMismatch,
             radix_diagnostics::DiagnosticId::ScanThreadRequiresKernelKernel,
@@ -145,8 +146,7 @@ pub(super) fn check_scan_expr(
 
     checker.push_scope();
     // Coordinates are `i32` inside a kernel (the device index width) and
-    // `numerus` elsewhere; the scan itself is kernel-only, so the `numerus`
-    // arm only accompanies the kernel-placement diagnostic above.
+    // the host's default integer elsewhere.
     let coordinate_ty = if checker.body.posture.is_nucleum_entry() {
         checker.width_type(NumericWidth::I32)
     } else {

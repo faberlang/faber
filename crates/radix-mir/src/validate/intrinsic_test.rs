@@ -17,6 +17,7 @@ fn declared_filum_reduction_accepts_exact_integer_scalar_results() {
     let tensor_type = MirType::semantic(types.tensor_with_shape(i8_type, shape));
     let i8_mir_type = MirType::semantic(i8_type);
     let op = crate::MirFilumReduceOp {
+        ordered: false,
         op: crate::MirReduceOp::Sum,
         form: crate::MirFilumForm::Declared,
         filum_binder: None,
@@ -248,6 +249,7 @@ fn grid_arg_program(
     function_return: MirType,
 ) -> MirProgram {
     let op = crate::MirFilumReduceOp {
+        ordered: false,
         op: crate::MirReduceOp::ArgMax,
         form: crate::MirFilumForm::Grid,
         filum_binder: None,

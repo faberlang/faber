@@ -2997,6 +2997,7 @@ fn an_optional_grid_reduce_result_uses_its_scalar_payload_layout() {
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
                 intrinsic: MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
+                    ordered: false,
                     op: crate::MirReduceOp::ArgMax,
                     form: crate::MirFilumForm::Grid,
                     filum_binder: None,
@@ -3043,6 +3044,7 @@ fn rank_two_arg_grid_signature_uses_two_coordinate_cells() {
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
                 intrinsic: MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
+                    ordered: false,
                     op: crate::MirReduceOp::ArgMax,
                     form: crate::MirFilumForm::Grid,
                     filum_binder: None,
@@ -3116,6 +3118,7 @@ fn an_optional_sized_scalar_grid_result_is_refused_by_the_kernel_cell_predicate(
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
                 intrinsic: MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
+                    ordered: false,
                     op: crate::MirReduceOp::ArgMax,
                     form: crate::MirFilumForm::Grid,
                     filum_binder: None,
@@ -3162,6 +3165,7 @@ fn an_optional_non_scalar_grid_result_is_refused_by_name() {
             destination: Some(MirPlace::local(MirLocalId(1))),
             call: MirRuntimeCall {
                 intrinsic: MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
+                    ordered: false,
                     op: crate::MirReduceOp::Max,
                     form: crate::MirFilumForm::Grid,
                     filum_binder: None,

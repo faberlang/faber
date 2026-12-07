@@ -1199,15 +1199,23 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// Refuse collective directives that cannot yet be executed safely.
-    pub(super) fn refuse_group_reduction(&mut self, directive: &radix_syntax::Ident) {
-        let diagnostic = match self.interner.resolve(directive.name) {
-            "group" => Some(DiagnosticId::LaneGroupReductionMode),
-            "ordered" => Some(DiagnosticId::ThreadOrderedCollectiveNotBuilt),
-            _ => None,
-        };
-        if let Some(diagnostic) = diagnostic {
-            self.error_with_args_at(diagnostic, Vec::new(), directive.span);
+    /// Translate the collective directive without resolving it as a name.
+    pub(super) fn collective_directive(
+        &mut self,
+        word: &radix_syntax::Ident,
+    ) -> radix_hir::HirFilumDirective {
+        use radix_hir::HirFilumDirective;
+        match self.interner.resolve(word.name) {
+            "ordered" => HirFilumDirective::Ordered,
+            "group" => {
+                self.error_with_args_at(
+                    DiagnosticId::LaneGroupReductionMode,
+                    Vec::new(),
+                    word.span,
+                );
+                HirFilumDirective::Lane
+            }
+            _ => HirFilumDirective::Lane,
         }
     }
 

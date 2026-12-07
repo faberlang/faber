@@ -144,6 +144,7 @@ fn run_grouped(
         MirType::semantic(f32_ty)
     };
     let filum = MirFilumReduceOp {
+        ordered: false,
         op,
         form: MirFilumForm::Grid,
         filum_binder: None,
@@ -241,6 +242,7 @@ fn run_ungrouped_with_op(
         }]
     };
     let filum = MirFilumReduceOp {
+        ordered: false,
         op,
         form,
         filum_binder: None,
@@ -441,6 +443,7 @@ fn flat_nested_host_sum_invokes_the_term_helper_and_accumulates_exactly() {
         MirOperand::Place(MirPlace::local(MirLocalId(0))),
     ));
     let filum = MirFilumReduceOp {
+        ordered: false,
         op: MirReduceOp::Sum,
         form: MirFilumForm::Nested,
         filum_binder: None,

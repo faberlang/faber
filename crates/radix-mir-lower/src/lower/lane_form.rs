@@ -172,29 +172,47 @@ pub(super) struct LaneRegion {
 
 /// Find a nested lane site before a group region can be lowered as a uniform body.
 /// Semantic independence permits group-to-lane nests, but execution of their lane sites is not yet supported.
-fn group_nested_lane_site(body: &HirBlock) -> Option<(Span, &'static str)> {
-    #[derive(Default)]
-    struct Sites(Option<(Span, &'static str)>);
+pub(super) fn group_nested_lane_site(body: &HirBlock, ordered_only: bool) -> Option<(Span, &'static str)> {
+    struct Sites {
+        found: Option<(Span, &'static str)>,
+        ordered_only: bool,
+    }
     impl HirVisitor for Sites {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if self.0.is_none()
-                && iteration_thread(expr).is_some_and(|thread| thread.mode == radix_hir::HirFilumMode::Lane)
-            {
-                self.0 = Some((expr.span, "thread group region containing a nested lane loop"));
+            use radix_hir::HirFilumDirective::{Lane, Ordered};
+            if self.found.is_some() {
+                return;
             }
-            if self.0.is_none() && matches!(&expr.kind, HirExpressionKind::Reduction { filum: true, .. }) {
-                self.0 = Some((expr.span, "thread group region containing a nested lane reduction"));
+            let refusal = match &expr.kind {
+                HirExpressionKind::Reduction { filum: Some(Ordered), .. } => {
+                    Some("thread group region containing a nested ordered reduction")
+                }
+                HirExpressionKind::Scan { directive: Ordered, .. } => {
+                    Some("thread group region containing a nested ordered scan")
+                }
+                HirExpressionKind::Reduction { filum: Some(Lane), .. } if !self.ordered_only => {
+                    Some("thread group region containing a nested lane reduction")
+                }
+                HirExpressionKind::Scan { directive: Lane, .. } if !self.ordered_only => {
+                    Some("thread group region containing a nested lane scan")
+                }
+                _ if !self.ordered_only
+                    && iteration_thread(expr).is_some_and(|thread| thread.mode == radix_hir::HirFilumMode::Lane) =>
+                {
+                    Some("thread group region containing a nested lane loop")
+                }
+                _ => None,
+            };
+            if let Some(refusal) = refusal {
+                self.found = Some((expr.span, refusal));
+            } else {
+                radix_hir::visit::walk_expr(self, expr);
             }
-            // Scans always carry an implicit lane directive in HIR.
-            if self.0.is_none() && matches!(&expr.kind, HirExpressionKind::Scan { .. }) {
-                self.0 = Some((expr.span, "thread group region containing a nested lane scan"));
-            }
-            radix_hir::visit::walk_expr(self, expr);
         }
     }
-    let mut sites = Sites::default();
+    let mut sites = Sites { found: None, ordered_only };
     sites.visit_block(body);
-    sites.0
+    sites.found
 }
 
 impl FunctionBuilder<'_> {
@@ -377,7 +395,7 @@ impl FunctionBuilder<'_> {
             source: tensor,
             lockstep,
             coordinates,
-            filum: true,
+            filum: Some(directive),
             binding,
             filter,
             body,
@@ -408,7 +426,7 @@ impl FunctionBuilder<'_> {
                     source: tensor,
                     group: None,
                     coordinates,
-                    filum: true,
+                    filum: Some(*directive),
                     binding: binding.as_ref(),
                     filter: filter.as_deref(),
                     body: body.as_ref(),
@@ -449,7 +467,7 @@ impl FunctionBuilder<'_> {
             source,
             lockstep,
             coordinates,
-            filum: true,
+            filum: Some(directive),
             binding,
             filter,
             body,
@@ -484,7 +502,7 @@ impl FunctionBuilder<'_> {
                 source,
                 group: None,
                 coordinates,
-                filum: true,
+                filum: Some(*directive),
                 binding: binding.as_ref(),
                 filter: filter.as_deref(),
                 body: body.as_ref(),
@@ -579,7 +597,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let region = self.device.lane?;
         if region.mode == radix_hir::HirFilumMode::Group {
-            if let Some((site, form)) = group_nested_lane_site(body) {
+            if let Some((site, form)) = group_nested_lane_site(body, false) {
                 self.errors.push(MirError::not_yet(site, form));
                 return None;
             }
@@ -1067,7 +1085,7 @@ impl FunctionBuilder<'_> {
                 source,
                 coordinates: reduce_coordinates,
                 group: None,
-                filum: false,
+                filum: None,
                 binding: Some((inner, _)),
                 body: Some(term_body),
                 identity: None,

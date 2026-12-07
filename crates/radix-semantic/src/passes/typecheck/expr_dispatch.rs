@@ -480,6 +480,7 @@ impl TypeChecker<'_> {
                 coordinates,
                 group,
                 group_domain,
+                directive,
                 binding,
                 body,
                 ..
@@ -491,6 +492,7 @@ impl TypeChecker<'_> {
                 coordinates,
                 group.as_mut(),
                 group_domain,
+                *directive,
                 *binding,
                 body,
                 expected,

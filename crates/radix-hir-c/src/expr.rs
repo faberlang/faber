@@ -639,8 +639,8 @@ impl Emitter<'_> {
         let mean = matches!(
             tail.kind,
             HirExpressionKind::Binary(HirBinOp::HadamardDiv, ref numerator, ref denominator)
-                if matches!(numerator.kind, HirExpressionKind::Reduction { group: Some(_), filum: false, .. })
-                    && matches!(denominator.kind, HirExpressionKind::Reduction { group: Some(_), filum: false, .. })
+                if matches!(numerator.kind, HirExpressionKind::Reduction { group: Some(_), filum: None, .. })
+                    && matches!(denominator.kind, HirExpressionKind::Reduction { group: Some(_), filum: None, .. })
         );
         if !mean && !matches!(tail.kind, HirExpressionKind::Reduction { .. }) {
             return Err(not_yet("block expression outside reduction"));
@@ -773,6 +773,9 @@ impl Emitter<'_> {
                     _ => self.empty_list(expr),
                 }
             }
+            HirExpressionKind::Reduction { filum: Some(radix_hir::HirFilumDirective::Ordered), .. } => {
+                Err(not_yet("ordered thread reduction"))
+            }
             HirExpressionKind::Reduction {
                 source,
                 lockstep,
@@ -799,7 +802,7 @@ impl Emitter<'_> {
                         | radix_hir::HirReductionOp::First
                 )
                 && group.is_none()
-                && !filum
+                && filum.is_none()
                 && (matches!(source.kind, HirExpressionKind::Range { .. })
                     || (prelude.is_empty() && raw_binding.is_none()
                         && lockstep.is_empty()
@@ -838,12 +841,12 @@ impl Emitter<'_> {
             } => Err(not_yet("filtered reduction")),
             HirExpressionKind::Reduction {
                 op: radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin,
-                filum: false,
+                filum: None,
                 ..
             } => self.tensor_arg_extremum_reduction(expr),
             HirExpressionKind::Reduction {
                 op: radix_hir::HirReductionOp::Max | radix_hir::HirReductionOp::Min,
-                filum: false,
+                filum: None,
                 group: None,
                 binding: None,
                 body: None,
@@ -860,10 +863,10 @@ impl Emitter<'_> {
             {
                 self.tensor_extremum_reduction(expr)
             }
-            HirExpressionKind::Reduction { filum: true, .. } => self.grid_float_reduction(expr),
+            HirExpressionKind::Reduction { filum: Some(radix_hir::HirFilumDirective::Lane), .. } => self.grid_float_reduction(expr),
             HirExpressionKind::Reduction {
                 group: Some(_),
-                filum: false,
+                filum: None,
                 source,
                 ..
             } if source.ty.is_some_and(|ty| {
@@ -5120,7 +5123,7 @@ impl Emitter<'_> {
             radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin
         ) || !coordinates.is_empty()
             || group.is_some()
-            || *filum
+            || filum.is_some()
             || binding.is_some()
             || body.is_some()
             || identity.is_some()

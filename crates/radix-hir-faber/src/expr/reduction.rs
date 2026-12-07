@@ -141,11 +141,7 @@ impl crate::FaberCodegen<'_> {
             writer.write(" ");
             self.write_expr_prec_env(group, 12, env, writer);
         }
-        self.write_reduction_thread_clause(
-            thread_clause.then_some(radix_hir::HirFilumDirective::Lane),
-            env.surface,
-            writer,
-        );
+        self.write_reduction_thread_clause(*thread_clause, env.surface, writer);
         let extra_binders: Vec<(DefId, Symbol)> =
             lockstep.iter().map(|item| item.binding).collect();
         if let (Some((_, binder)), Some(body)) = (*binding, body.as_ref()) {
@@ -392,6 +388,7 @@ impl crate::FaberCodegen<'_> {
             coordinates,
             group,
             order,
+            directive,
             binding,
             body,
             ..
@@ -441,12 +438,7 @@ impl crate::FaberCodegen<'_> {
         if let Some(id) = order.keyword_id() {
             writer.write(env.surface.contextual_keyword(id));
         }
-        // The grammar requires `thread lane` on every scan, so the clause is unconditional.
-        self.write_reduction_thread_clause(
-            Some(radix_hir::HirFilumDirective::Lane),
-            env.surface,
-            writer,
-        );
+        self.write_reduction_thread_clause(Some(*directive), env.surface, writer);
         writer.write(" ");
         writer.write(loop_binder_keyword(false, env.surface));
         writer.write(" ");

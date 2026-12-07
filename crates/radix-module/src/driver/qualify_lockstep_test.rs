@@ -57,7 +57,7 @@ fn analyzed(target: Target) -> AnalyzedModule {
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: None,
-            filum: false,
+            filum: None,
             binding: Some((DefId(304), Symbol(10))),
             filter: None,
             body: Some(HirBlock::simple(

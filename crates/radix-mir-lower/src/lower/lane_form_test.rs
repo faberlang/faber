@@ -60,7 +60,7 @@ impl GridReductionFixture {
                 coordinates: vec![(self.coordinate_def, Symbol(3))],
                 walk_coordinates: vec![],
                 group: None,
-                filum: true,
+                filum: Some(radix_hir::HirFilumDirective::Lane),
                 binding: None,
                 filter: None,
                 body: None,
@@ -157,7 +157,7 @@ impl GridReductionFixture {
                 coordinates: vec![(self.coordinate_def, Symbol(3))],
                 walk_coordinates: vec![],
                 group: None,
-                filum: true,
+                filum: Some(radix_hir::HirFilumDirective::Lane),
                 binding: Some(authored),
                 filter: None,
                 body: Some(body),
@@ -859,7 +859,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
                     coordinates: vec![],
                     walk_coordinates: vec![],
                     group: None,
-                    filum: false,
+                    filum: None,
                     binding: Some((k, radix_lexer::Symbol(11))),
                     filter: None,
                     body: Some(term_body),
@@ -1369,7 +1369,7 @@ fn typed_reduction(op: HirReductionOp, result_ty: TypeId, tensor_ty: TypeId) -> 
             coordinates: vec![(DefId(91), Symbol(3))],
             walk_coordinates: vec![],
             group: None,
-            filum: true,
+            filum: Some(radix_hir::HirFilumDirective::Lane),
             binding: None,
             filter: None,
             body: None,
@@ -1709,6 +1709,7 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
             source: Box::new(source.clone()),
             coordinates: vec![],
             group: None,
+            directive: radix_hir::HirFilumDirective::Lane,
             group_domain: None,
             order: radix_hir::HirSortDirection::Ascending,
             binding: (DefId(93), Symbol(5)),
@@ -1717,19 +1718,37 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
         ty: None,
         span,
     };
+    let mut ordered_reduction = nested_reduction.clone();
+    let HirExpressionKind::Reduction { filum, .. } = &mut ordered_reduction.kind else {
+        unreachable!()
+    };
+    *filum = Some(radix_hir::HirFilumDirective::Ordered);
+    let mut ordered_scan = nested_scan.clone();
+    let HirExpressionKind::Scan { directive, .. } = &mut ordered_scan.kind else {
+        unreachable!()
+    };
+    *directive = radix_hir::HirFilumDirective::Ordered;
     let hidden_scan = make_loop(None, block(nested_scan.clone()));
     let mut ordinary_reduction = nested_reduction.clone();
     if let HirExpressionKind::Reduction { filum, .. } = &mut ordinary_reduction.kind {
-        *filum = false;
+        *filum = None;
     } else {
         unreachable!();
     }
     // A sequential loop does not hide a lane site, and is not itself one.
     let hidden = make_loop(None, block(nested_loop.clone()));
     let ordinary = make_loop(None, empty);
-    assert!(group_nested_lane_site(&block(ordinary)).is_none());
-    assert!(group_nested_lane_site(&block(ordinary_reduction)).is_none());
+    assert!(group_nested_lane_site(&block(ordinary), false).is_none());
+    assert!(group_nested_lane_site(&block(ordinary_reduction), false).is_none());
     for (site, expected) in [
+        (
+            ordered_reduction,
+            "unsupported_mir_lowering_thread_group_region_containing_a_nested_ordered_reduction_not_yet",
+        ),
+        (
+            ordered_scan,
+            "unsupported_mir_lowering_thread_group_region_containing_a_nested_ordered_scan_not_yet",
+        ),
         (
             nested_loop,
             "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_loop_not_yet",

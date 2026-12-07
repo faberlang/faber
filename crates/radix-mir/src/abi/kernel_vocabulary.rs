@@ -27,6 +27,12 @@ pub const GRID_REDUCE_WORKGROUP: u32 = 256;
 /// Default maximum source-workgroup rows in whole-grid-reduction scratch, per output bucket.
 pub const GRID_REDUCE_PARTIALS_CAP: u32 = 1024;
 
+/// Elements in each block of a defined scan.
+pub const SCAN_BLOCK_ELEMENTS: u64 = 64;
+
+/// Blocks in one carry group of a defined two-level scan.
+pub const SCAN_GROUP_BLOCKS: u64 = 256;
+
 /// Logical byte fields of a grid-reduction or scan summary record.
 ///
 /// Algebraic operators carry only a value. Ordered extrema also carry a `seen` flag; argument

@@ -52,6 +52,7 @@ fn renamed_mir_variants_keep_existing_serialized_tags() {
         serde_json::json!({"TensorLimes": {"Builtin": "Clamp"}}),
     );
     let reduction = MirIntrinsic::ThreadReduce(crate::MirFilumReduceOp {
+        ordered: false,
         op: crate::MirReduceOp::Sum,
         form: crate::MirFilumForm::Declared,
         filum_binder: None,

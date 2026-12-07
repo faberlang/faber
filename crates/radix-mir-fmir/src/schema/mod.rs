@@ -111,7 +111,8 @@ mod host_execution_project_test;
 // Version 32 adds the serialized MirVectorOp::IntDot variant.
 // Version 33 adds the text-list join collection operation.
 // Version 34 records authored over-128-bit integer provenance in type snapshots.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 34;
+// Version 35 records authored ordering on MIR reductions and scans.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 35;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

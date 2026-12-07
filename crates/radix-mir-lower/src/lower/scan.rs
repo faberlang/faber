@@ -37,6 +37,9 @@ use radix_hir::visit::HirVisitor;
 use radix_hir::{HirReductionOp, HirScanTotal, HirSortDirection};
 use radix_types::i64s_from_literal_index;
 
+#[path = "scan_ordered.rs"]
+mod ordered;
+
 /// Intern the sparse accumulator-map types needed by grouped scans in `hir`.
 ///
 /// Called before function construction with the lowering-owned copy of the analyzed type table.
@@ -107,15 +110,37 @@ impl FunctionBuilder<'_> {
     /// A coordinate list longer than the literal shape can index past the bounds vector during CFG
     /// construction. Semantic coordinate-arity checking must exclude this malformed HIR.
     pub(super) fn lower_scan_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
-        if !self.is_host_kernel_lowering() {
-            return self.lower_device_scan_expr(expr);
-        }
         let HirExpressionKind::Scan {
-            op, total, source, coordinates, group, group_domain, order, binding, body, ..
+            op,
+            total,
+            source,
+            coordinates,
+            group,
+            group_domain,
+            order,
+            binding,
+            body,
+            directive,
+            ..
         } = &expr.kind
         else {
             return None;
         };
+        let ordered = *directive == radix_hir::HirFilumDirective::Ordered;
+        if if ordered {
+            self.is_device_lowering()
+        } else {
+            !self.is_host_kernel_lowering()
+        } {
+            return self.lower_device_scan_expr(expr);
+        }
+        if ordered && (group.is_some() || !matches!(op, HirReductionOp::Sum | HirReductionOp::Product)) {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "ordered thread scan with grouping or a non-arithmetic operator on the host",
+            ));
+            return None;
+        }
         if matches!(order, radix_hir::HirSortDirection::Param(_)) {
             self.errors
                 .push(MirError::not_yet(expr.span, "scan_order_unsupported"));
@@ -158,6 +183,22 @@ impl FunctionBuilder<'_> {
         };
         let accumulator_ty = MirType::semantic(*result_element);
         let term_ty = scan_term_type(body)?;
+        if ordered
+            && (term_ty != accumulator_ty
+                || !matches!(
+                    self.normalized_type(*result_element),
+                    Type::SizedNumeric(
+                        Primitive::Float,
+                        radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
+                    ) | Type::Primitive(Primitive::Float)
+                ))
+        {
+            self.errors.push(MirError::not_yet(
+                span,
+                "ordered thread scan with another accumulator type on the host",
+            ));
+            return None;
+        }
         let integer = MirType::semantic(self.types.primitive(Primitive::Int));
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
@@ -280,6 +321,8 @@ impl FunctionBuilder<'_> {
         } else {
             None
         };
+        let schedule =
+            ordered.then(|| ordered::ScanCarries::new(self, *op, initial.clone(), accumulator_ty, integer, span));
         let index = self.push_temp(integer, span);
         let descending = *order == HirSortDirection::Descending;
         let start = if descending {
@@ -311,7 +354,7 @@ impl FunctionBuilder<'_> {
                 span,
             )
         } else {
-            self.binary_temp(MirBinOp::Lt, MirOperand::Temp(index), length, boolean, span)
+            self.binary_temp(MirBinOp::Lt, MirOperand::Temp(index), length.clone(), boolean, span)
         };
         self.terminate_current(
             MirTerminatorKind::Branch { condition: in_range, then_block: step, else_block: after },
@@ -413,15 +456,23 @@ impl FunctionBuilder<'_> {
         };
         // Exclusive scans publish the previous prefix; inclusive scans publish after the fold.
         // Keep both stores at this source coordinate, including during descending traversal.
+        let publish = |builder: &mut Self| {
+            let prefix = MirOperand::Temp(bucket.accumulator);
+            schedule
+                .as_ref()
+                .map_or_else(|| prefix.clone(), |schedule| schedule.apply(builder, prefix.clone(), span))
+        };
         if *total == HirScanTotal::Exclusive {
+            let prefix = publish(self);
             self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::TensorSet),
-                vec![output.clone(), indexes.clone(), MirOperand::Temp(bucket.accumulator)],
+                vec![output.clone(), indexes.clone(), prefix],
                 vacuum,
                 span,
             );
         }
         let fold = ReductionFoldContext {
+            ordered: None,
             op: *op,
             term_ty,
             accumulator_ty,
@@ -436,9 +487,10 @@ impl FunctionBuilder<'_> {
         };
         self.combine_reduction_bucket(&fold, &bucket, MirOperand::Place(MirPlace::local(term_local)), span);
         if *total == HirScanTotal::Inclusive {
+            let prefix = publish(self);
             self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::TensorSet),
-                vec![output.clone(), indexes, MirOperand::Temp(bucket.accumulator)],
+                vec![output.clone(), indexes, prefix],
                 vacuum,
                 span,
             );
@@ -450,6 +502,9 @@ impl FunctionBuilder<'_> {
                 vacuum,
                 span,
             );
+        }
+        if let Some(schedule) = schedule {
+            schedule.advance(self, bucket.accumulator, span);
         }
         let next = self.binary_temp(
             if descending { MirBinOp::Sub } else { MirBinOp::Add },

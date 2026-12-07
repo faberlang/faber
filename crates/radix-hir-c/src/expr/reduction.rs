@@ -114,7 +114,7 @@ impl Emitter<'_> {
             || (walk_coordinates.len() > 1 && !(indexed_tensor && walk_coordinates.len() == 2))
             || (lockstep.is_empty() && !walk_coordinates.is_empty() && !indexed_tensor)
             || group.is_some()
-            || *filum
+            || filum.is_some()
             || identity.is_some()
         {
             return Err(not_yet("reduction outside the C range-sum subset"));

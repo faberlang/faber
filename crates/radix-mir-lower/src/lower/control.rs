@@ -263,8 +263,8 @@ struct FilumTermFunction<'a> {
     op: MirReduceOp,
     form: MirFilumForm,
     coordinates: &'a [(DefId, Symbol)],
-    /// Authored `thread lane` directive; `false` for a plain fold helper.
-    filum: bool,
+    /// Authored directive, or none for a plain fold helper.
+    filum: Option<radix_hir::HirFilumDirective>,
     /// Absent for an unnamed element parameter; a local is still allocated.
     binding: Option<&'a (DefId, Symbol)>,
     /// Binder-conversion prelude with its raw element binder; the parameter carries
@@ -448,8 +448,8 @@ pub(super) struct FilumReduceLowering<'a> {
     pub(super) group: Option<&'a HirExpression>,
     /// Axis binders in source-coordinate order; empty means none were provided.
     pub(super) coordinates: &'a [(DefId, Symbol)],
-    /// Authored `thread lane` directive; `false` for a flat host reduction without one.
-    pub(super) filum: bool,
+    /// Authored directive, or none for a plain reduction.
+    pub(super) filum: Option<radix_hir::HirFilumDirective>,
     /// Optional named element binder; `None` still gives the node an internal local.
     pub(super) binding: Option<&'a (DefId, Symbol)>,
     /// Optional filter guard (`si <cond>`), combined from repeatable clauses.
@@ -732,6 +732,14 @@ impl FunctionBuilder<'_> {
         if !self.is_vacuum(ty) {
             self.errors
                 .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
+            return None;
+        }
+        if !self.is_device_lowering()
+            && radix_codegen_shared::lane_region::iteration_thread(expr)
+                .is_some_and(|mode| mode.mode == radix_hir::HirFilumMode::Group)
+            && let Some((span, feature)) = super::lane_form::group_nested_lane_site(body, true)
+        {
+            self.errors.push(MirError::not_yet(span, feature));
             return None;
         }
         if !self.is_device_lowering()

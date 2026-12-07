@@ -369,6 +369,12 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 self.eval_tensor_lift(*op, &call.args, call.return_ty, span)
             }
             MirIntrinsic::Pow => self.eval_float_pow(&call.args, span),
+            MirIntrinsic::Scan(op) if op.ordered => {
+                Err(RunnerError::not_yet(span, "ordered thread scan"))
+            }
+            MirIntrinsic::ThreadReduce(op) if op.ordered => {
+                Err(RunnerError::not_yet(span, "ordered thread reduction"))
+            }
             MirIntrinsic::Scan(op) => self.eval_scan(op, &call.args, span),
             MirIntrinsic::HostLaneLaunch(launch) => self.eval_host_lane_launch(launch, call, span),
             MirIntrinsic::ThreadReduce(op)

@@ -419,9 +419,10 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
 /// grouping, or body stays `None`, and no coordinates yields an empty list;
 /// typecheck determines which combinations are valid for the chosen operator.
 fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) -> HirExpressionKind {
-    if let Some(directive) = &reduction.filum {
-        lowerer.refuse_group_reduction(directive);
-    }
+    let directive = reduction
+        .filum
+        .as_ref()
+        .map(|word| lowerer.collective_directive(word));
     let source = Box::new(lower_expr(lowerer, &reduction.source));
     let lockstep_sources = reduction
         .lockstep
@@ -448,7 +449,6 @@ fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) ->
         .map(|e| Box::new(lower_expr(lowerer, e)));
     // The `filum` word is a directive, not a binding: it enters no scope, so a
     // body reference resolves outside the head (an outer `lane` stays itself).
-    let thread = reduction.filum.is_some();
     let mut prelude = Vec::new();
     let mut raw_binding = None;
     let binding = reduction.binding.as_ref().map(|ident| {
@@ -548,7 +548,7 @@ fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) ->
         coordinates,
         walk_coordinates: Vec::new(),
         group,
-        filum: thread,
+        filum: directive,
         binding,
         filter,
         body,
@@ -602,9 +602,8 @@ fn lower_carried_reducta(
 ///
 /// The source lowers outside the scan-local scope. Coordinates become visible
 /// to grouping, then a fresh synthetic `DefId` for the element binding becomes
-/// visible to the body. The grammar-required `thread lane` directive binds
-/// nothing and is carried by no field. `group_domain: None` means no
-/// finite grouping-domain fact has been established yet; typecheck owns it.
+/// visible to the body. The required thread directive binds nothing.
+/// `group_domain: None` means no finite grouping-domain fact has been established yet; typecheck owns it.
 /// No grouping expression is represented by `group: None`.
 /// Typecheck rejects operators that are not supported by scans.
 fn lower_scan(
@@ -612,7 +611,7 @@ fn lower_scan(
     scan: &radix_syntax::ScanExpr,
     scan_id: radix_hir::HirId,
 ) -> HirExpressionKind {
-    lowerer.refuse_group_reduction(&scan.filum);
+    let directive = lowerer.collective_directive(&scan.filum);
     let source = Box::new(lower_expr(lowerer, &scan.source));
     lowerer.push_scope();
     let coordinates = scan
@@ -695,6 +694,7 @@ fn lower_scan(
         group,
         group_domain: None,
         order,
+        directive,
         binding: (binding_id, binding_name),
         body,
     }

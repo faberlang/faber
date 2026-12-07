@@ -2287,6 +2287,8 @@ impl MirFilumForm {
 /// inliner replays. The axis count is `coordinates.len()`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirFilumReduceOp {
+    /// Whether this site requires the defined collective schedule.
+    pub ordered: bool,
     /// The reduction operator.
     pub op: MirReduceOp,
     /// Declared sum, whole-grid lane region, or nested lane-region reduction.
@@ -2363,6 +2365,8 @@ pub enum MirScanTotal {
 /// Typed scan facts carried by [`MirIntrinsic::Scan`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirScanOp {
+    /// Whether this site requires the defined collective schedule.
+    pub ordered: bool,
     /// The same closed operation family used by reductions. Arg operations
     /// are rejected before MIR lowering.
     pub op: MirReduceOp,

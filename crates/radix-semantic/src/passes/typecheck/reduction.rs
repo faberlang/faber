@@ -433,7 +433,7 @@ impl TypeChecker<'_> {
                 .collect(),
             walk_coordinates: Vec::new(),
             group: Some(Box::new(group)),
-            filum: false,
+            filum: None,
             binding: None,
             filter: None,
             body: None,
@@ -553,7 +553,7 @@ impl TypeChecker<'_> {
                         .collect(),
                     walk_coordinates: Vec::new(),
                     group: Some(Box::new(count_group)),
-                    filum: false,
+                    filum: None,
                     binding: Some((binding_id, coordinate_names[0])),
                     filter: None,
                     body: Some(body),
@@ -909,7 +909,7 @@ pub(super) fn check_reduction_expr(
     coordinates: &[(DefId, Symbol)],
     walk_coordinates: &mut Vec<(DefId, Symbol)>,
     group: Option<&mut Box<HirExpression>>,
-    thread: bool,
+    directive: Option<radix_hir::HirFilumDirective>,
     binding: Option<(DefId, Symbol)>,
     filter: Option<&mut HirExpression>,
     body: Option<&mut HirBlock>,
@@ -920,6 +920,7 @@ pub(super) fn check_reduction_expr(
     expected_group_rank: Option<usize>,
     span: Span,
 ) -> TypeId {
+    let thread = directive.is_some();
     if !lockstep.is_empty() && (group.is_some() || thread) {
         checker.error_id(
             SemanticErrorKind::LoweringError,
@@ -1106,7 +1107,9 @@ pub(super) fn check_reduction_expr(
         ),
     }
     if thread {
-        if !checker.body.posture.is_nucleum_entry() {
+        if directive == Some(radix_hir::HirFilumDirective::Lane)
+            && !checker.body.posture.is_nucleum_entry()
+        {
             checker.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::ReductionLaneRequiresKernelKernel,

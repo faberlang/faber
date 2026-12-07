@@ -3,6 +3,24 @@ use super::*;
 use radix_hir::*;
 use radix_types::TypeTable;
 
+fn thread_directive(directive: HirFilumDirective) -> Sexp {
+    Sexp::Symbol(
+        match directive {
+            HirFilumDirective::Lane => "lane",
+            HirFilumDirective::Ordered => "ordered",
+        }
+        .into(),
+    )
+}
+
+fn read_thread_directive(value: &Sexp) -> Result<HirFilumDirective, HirArtifactError> {
+    match value {
+        Sexp::Symbol(word) if word == "lane" => Ok(HirFilumDirective::Lane),
+        Sexp::Symbol(word) if word == "ordered" => Ok(HirFilumDirective::Ordered),
+        _ => Err(invalid("invalid collective thread directive")),
+    }
+}
+
 fn binding(v: &(DefId, Symbol), i: &Interner) -> Result<Sexp, HirArtifactError> {
     Ok(node(
         "binding",
@@ -233,7 +251,7 @@ pub(super) fn encode_reduce(v: &HirExpressionKind, i: &Interner) -> Result<Sexp,
                 bindings(coordinates, i)?,
                 bindings(walk_coordinates, i)?,
                 optional_expr(group, i)?,
-                Sexp::Bool(*filum),
+                filum.map_or(Sexp::Nil, thread_directive),
                 b.as_ref().map_or(Ok(Sexp::Nil), |b| binding(b, i))?,
                 optional_expr(filter, i)?,
                 body.as_ref().map_or(Ok(Sexp::Nil), |b| block(b, i))?,
@@ -253,6 +271,7 @@ pub(super) fn encode_reduce(v: &HirExpressionKind, i: &Interner) -> Result<Sexp,
             group,
             group_domain: domain,
             order,
+            directive,
             binding: b,
             body,
         } => Ok(node(
@@ -271,6 +290,7 @@ pub(super) fn encode_reduce(v: &HirExpressionKind, i: &Interner) -> Result<Sexp,
                 optional_expr(group, i)?,
                 group_domain(domain),
                 direction(order, i),
+                thread_directive(*directive),
                 binding(b, i)?,
                 block(body, i)?,
             ],
@@ -343,7 +363,7 @@ pub(super) fn decode_reduce(
                 coords,
                 walk,
                 group,
-                Sexp::Bool(filum),
+                filum,
                 b,
                 filter,
                 body,
@@ -359,7 +379,11 @@ pub(super) fn decode_reduce(
             coordinates: read_bindings(coords, i)?,
             walk_coordinates: read_bindings(walk, i)?,
             group: read_optional_expr(group, i, types)?,
-            filum: *filum,
+            filum: if matches!(filum, Sexp::Nil) {
+                None
+            } else {
+                Some(read_thread_directive(filum)?)
+            },
             binding: if matches!(b, Sexp::Nil) {
                 None
             } else {
@@ -380,7 +404,21 @@ pub(super) fn decode_reduce(
                 Some(read_binding(raw, i)?)
             },
         },
-        ("scan", [o, total, source, coords, group, domain, order, b, body]) => {
+        (
+            "scan",
+            [
+                o,
+                total,
+                source,
+                coords,
+                group,
+                domain,
+                order,
+                directive,
+                b,
+                body,
+            ],
+        ) => {
             let total = match total {
                 Sexp::Symbol(s) if s == "inclusive" => HirScanTotal::Inclusive,
                 Sexp::Symbol(s) if s == "exclusive" => HirScanTotal::Exclusive,
@@ -394,6 +432,7 @@ pub(super) fn decode_reduce(
                 group: read_optional_expr(group, i, types)?,
                 group_domain: read_group_domain(domain)?,
                 order: read_direction(order, i)?,
+                directive: read_thread_directive(directive)?,
                 binding: read_binding(b, i)?,
                 body: read_block(body, i, types)?,
             }

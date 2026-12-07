@@ -103,7 +103,7 @@ pub fn select_lane_region(
         let HirExpressionKind::Reduction { filum, .. } = &reduction.kind else {
             return Ok(None);
         };
-        (LaneRegionKind::Reduction, *filum)
+        (LaneRegionKind::Reduction, filum.is_some())
     } else {
         (LaneRegionKind::Iteration, true)
     };
@@ -127,7 +127,7 @@ pub fn grid_reduction_from_expr(expr: &HirExpression) -> Option<&HirExpression> 
     matches!(
         &reduction.kind,
         HirExpressionKind::Reduction {
-            filum: true,
+            filum: Some(_),
             group: None,
             ..
         }

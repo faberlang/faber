@@ -672,7 +672,7 @@ fn expression_codec_reduction_and_scan() {
             coordinates: vec![binding],
             walk_coordinates: vec![raw],
             group: Some(Box::new(value())),
-            filum: true,
+            filum: Some(radix_hir::HirFilumDirective::Lane),
             binding: Some(binding),
             filter: Some(Box::new(value())),
             body: Some(block(
@@ -694,7 +694,7 @@ fn expression_codec_reduction_and_scan() {
             coordinates: vec![],
             walk_coordinates: vec![],
             group: None,
-            filum: false,
+            filum: None,
             binding: None,
             filter: None,
             body: None,
@@ -712,6 +712,7 @@ fn expression_codec_reduction_and_scan() {
             source: Box::new(value()),
             coordinates: vec![binding],
             group: Some(Box::new(value())),
+            directive: radix_hir::HirFilumDirective::Lane,
             group_domain: Some(HirScanGroupDomain {
                 key_domains: vec![
                     HirScanKeyDomain::IntegerRange { min: -3, max: 7 },
@@ -726,7 +727,17 @@ fn expression_codec_reduction_and_scan() {
             ),
         },
     );
-    for e in vec![reduction, bare, scan] {
+    let mut ordered_reduction = reduction.clone();
+    let HirExpressionKind::Reduction { filum, .. } = &mut ordered_reduction.kind else {
+        unreachable!()
+    };
+    *filum = Some(radix_hir::HirFilumDirective::Ordered);
+    let mut ordered_scan = scan.clone();
+    let HirExpressionKind::Scan { directive, .. } = &mut ordered_scan.kind else {
+        unreachable!()
+    };
+    *directive = radix_hir::HirFilumDirective::Ordered;
+    for e in [reduction, bare, scan, ordered_reduction, ordered_scan] {
         let wire = encode_hir_expression(&e, &i).unwrap();
         assert_eq!(decode_hir_expression(&wire, &mut i, &types).unwrap(), e);
         let mut other = Interner::new();
@@ -752,7 +763,7 @@ fn expression_codec_rejects_malformed_reduction_and_scan_nesting() {
             coordinates: vec![],
             walk_coordinates: vec![],
             group: None,
-            filum: false,
+            filum: None,
             binding: Some(binding),
             filter: None,
             body: Some(block(
@@ -773,6 +784,7 @@ fn expression_codec_rejects_malformed_reduction_and_scan_nesting() {
             source: Box::new(value()),
             coordinates: vec![],
             group: None,
+            directive: radix_hir::HirFilumDirective::Lane,
             group_domain: None,
             order: HirSortDirection::Ascending,
             binding,
@@ -802,7 +814,15 @@ fn expression_codec_rejects_malformed_reduction_and_scan_nesting() {
     let Sexp::List(ref mut kind) = top[4] else {
         panic!()
     };
-    kind[9] = node("block", []);
+    let mut missing_directive = kind.clone();
+    missing_directive.remove(8);
+    let mut missing = top.clone();
+    missing[4] = Sexp::List(missing_directive);
+    assert!(decode_hir_expression(&Sexp::List(missing), &mut i, &types).is_err());
+    let Sexp::List(ref mut kind) = top[4] else {
+        unreachable!()
+    };
+    kind[10] = node("block", []);
     assert!(matches!(
         decode_hir_expression(&Sexp::List(top), &mut i, &types),
         Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
@@ -829,7 +849,7 @@ fn expression_codec_rejects_malformed_reduction_and_scan_nesting() {
             coordinates: vec![],
             walk_coordinates: vec![],
             group: None,
-            filum: false,
+            filum: None,
             binding: Some(binding),
             filter: None,
             body: Some(block(

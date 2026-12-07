@@ -1320,7 +1320,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
                     coordinates: Vec::new(),
                     walk_coordinates: Vec::new(),
                     group: None,
-                    filum: false,
+                    filum: None,
                     binding: Some((DefId(5), sym_conversion_mid)),
                     filter: None,
                     body: Some(HirBlock {
@@ -1567,7 +1567,7 @@ mod reduction_prelude_freshen_test {
                 coordinates: vec![],
                 walk_coordinates: vec![],
                 group: None,
-                filum: false,
+                filum: None,
                 binding: Some((DefId(2), Symbol(2))),
                 filter: None,
                 body: None,
@@ -1660,7 +1660,7 @@ mod reduction_prelude_remap_test {
                 coordinates: vec![],
                 walk_coordinates: vec![],
                 group: None,
-                filum: false,
+                filum: None,
                 binding: Some((DefId(6), sym_binder)),
                 filter: None,
                 body: Some(HirBlock::simple(

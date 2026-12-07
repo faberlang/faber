@@ -2921,9 +2921,9 @@ pub enum HirExpressionKind {
         /// Grouping key, when the reduction is grouped.
         group: Option<Box<HirExpression>>,
 
-        /// Authored `thread lane` directive (`filum_clause`), carried as data,
+        /// Authored thread directive, carried as data,
         /// not a binding: it defines no name and nothing enters the body scope.
-        filum: bool,
+        filum: Option<HirFilumDirective>,
 
         /// Element binding; present exactly when `body` is.
         binding: Option<(DefId, Symbol)>,
@@ -3018,9 +3018,10 @@ pub enum HirExpressionKind {
         /// Scan direction.
         order: HirSortDirection,
 
-        /// Element binding visible in the body. The grammar-required `thread
-        /// lane` directive is carried as no field: it binds nothing, and
-        /// every lowered `Scan` was authored with the clause.
+        /// Required thread directive. It binds no name.
+        directive: HirFilumDirective,
+
+        /// Element binding visible in the body.
         binding: (DefId, Symbol),
 
         /// Per-element body.

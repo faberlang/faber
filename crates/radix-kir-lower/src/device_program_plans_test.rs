@@ -5424,6 +5424,7 @@ fn speculative_verification_version_skew_fails_closed() {
 
 fn thread_declaration(lane_width: u32) -> radix_mir::MirFilumReduceOp {
     radix_mir::MirFilumReduceOp {
+        ordered: false,
         op: radix_mir::MirReduceOp::Sum,
         form: radix_mir::MirFilumForm::Declared,
         term_ty: MirType::semantic(radix_types::TypeId(0)),

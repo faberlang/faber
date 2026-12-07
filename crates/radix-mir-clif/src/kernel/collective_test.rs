@@ -245,6 +245,7 @@ fn with_request_ids_width<T>(
         Probe::LiftPair { op } => Some(MirIntrinsic::TensorLift(op)),
         Probe::CollectionSum => Some(MirIntrinsic::Collection(MirCollectionOp::Sum)),
         Probe::DeclaredSum => Some(MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+            ordered: false,
             op: MirReduceOp::Sum,
             form: MirFilumForm::Declared,
             filum_binder: None,
@@ -365,6 +366,7 @@ fn with_request_ids_width<T>(
                 });
             }
             Some(MirIntrinsic::Scan(MirScanOp {
+                ordered: false,
                 op: MirReduceOp::Sum,
                 total: if exclusive {
                     MirScanTotal::Exclusive

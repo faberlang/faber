@@ -52,7 +52,7 @@ pub(in crate::lower) struct ReductionExpr<'a> {
     pub lockstep: &'a [HirReductionLockstep],
     pub coordinates: &'a [(DefId, Symbol)],
     pub group: Option<&'a HirExpression>,
-    pub filum: bool,
+    pub filum: Option<radix_hir::HirFilumDirective>,
     pub binding: Option<&'a (DefId, Symbol)>,
     pub filter: Option<&'a HirExpression>,
     pub body: Option<&'a HirBlock>,
@@ -148,6 +148,7 @@ struct ReductionBucketSetup {
 }
 
 struct TensorReductionWalk<'a> {
+    ordered: Option<crate::lower::ordered_reduction::HostPartials>,
     op: radix_hir::HirReductionOp,
     source_place: &'a MirPlace,
     bounds: &'a [MirOperand],
@@ -380,7 +381,7 @@ impl<'a> FunctionBuilder<'a> {
             lockstep: _,
             coordinates,
             group,
-            filum: _,
+            filum,
             binding,
             filter,
             body,
@@ -454,8 +455,9 @@ impl<'a> FunctionBuilder<'a> {
         // The whole-tensor extremum shortcut yields a plain value. An optional result (a source
         // not proven non-empty, no identity) takes the sequential fold below, which keeps the
         // `seen` flag and yields `none` for an empty source.
+        let ordered = filum == Some(radix_hir::HirFilumDirective::Ordered);
         let optional_result = matches!(self.types.get(expr.ty?), Type::Option(_)) && identity.is_none();
-        if group.is_none() && body.is_none() && !optional_result {
+        if !ordered && group.is_none() && body.is_none() && !optional_result {
             let collection = match op {
                 Op::Max => Some(MirCollectionOp::TensorMax),
                 Op::Min => Some(MirCollectionOp::TensorMin),
@@ -548,6 +550,26 @@ impl<'a> FunctionBuilder<'a> {
             Op::First => MirType::semantic(element),
             Op::Max | Op::Min | Op::ArgMax | Op::ArgMin | Op::Param(_) => term_ty,
         };
+        if ordered
+            && (group.is_some()
+                || !matches!(op, Op::Sum | Op::Product)
+                || identity.is_some()
+                || term_ty != accumulator_ty
+                || !matches!(
+                    self.normalized_type(accumulator_ty.semantic_id()),
+                    Type::Primitive(Primitive::Float)
+                        | Type::SizedNumeric(
+                            Primitive::Float,
+                            radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
+                        )
+                ))
+        {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "ordered thread reduction with another host fold shape",
+            ));
+            return None;
+        }
         let TensorGroupPlan { dynamic: dynamic_group, dimensions: group_dims, axes: dynamic_axes } = self
             .plan_tensor_reduction(
                 reduction,
@@ -603,6 +625,18 @@ impl<'a> FunctionBuilder<'a> {
                 zero.clone()
             }
         };
+        let partials = if ordered {
+            Some(crate::lower::ordered_reduction::HostPartials::new(
+                self,
+                initial.clone(),
+                accumulator_ty,
+                op,
+                bounds.clone(),
+                expr.span,
+            )?)
+        } else {
+            None
+        };
         let buckets = self.initialize_reduction_buckets(ReductionBucketSetup {
             op,
             count: bucket_count,
@@ -623,6 +657,7 @@ impl<'a> FunctionBuilder<'a> {
         };
         let after = self.fresh_block(expr.span);
         self.emit_tensor_reduction_walk(TensorReductionWalk {
+            ordered: partials.clone(),
             op,
             source_place: &source_place,
             bounds: &bounds,
@@ -648,6 +683,9 @@ impl<'a> FunctionBuilder<'a> {
             span: expr.span,
         })?;
         self.switch_to(after);
+        if let Some(partials) = partials {
+            return Some(partials.finish(self, expr.span));
+        }
         self.finish_tensor_reduction(TensorReductionResult {
             op,
             grouped: group.is_some(),
@@ -759,6 +797,22 @@ impl<'a> FunctionBuilder<'a> {
             conversion,
             expr,
         } = reduction;
+        let ordered = filum == Some(radix_hir::HirFilumDirective::Ordered);
+        if ordered {
+            if !self.is_device_lowering()
+                && !matches!(source.kind, radix_hir::HirExpressionKind::Range { .. })
+                && lockstep.is_empty()
+            {
+                return Some(ReductionRoute::Sequential); // The host walk feeds defined partials.
+            }
+            if !self.is_device_lowering() || self.device.lane.is_none() {
+                self.errors.push(MirError::not_yet(
+                    expr.span,
+                    "ordered thread reduction outside a supported fold region",
+                ));
+                return None;
+            }
+        }
         // A written range is walked by the range loop; the checker refused every clause a
         // range cannot carry (coordinates, groups, lanes, positional operators).
         if matches!(source.kind, radix_hir::HirExpressionKind::Range { .. }) {
@@ -770,7 +824,7 @@ impl<'a> FunctionBuilder<'a> {
                 && (!coordinates.is_empty()
                     || has_walk_coordinates
                     || group.is_some()
-                    || filum
+                    || filum.is_some()
                     || (conversion.is_none() && lockstep.iter().any(|extra| extra.raw_binding.is_some())))
             {
                 self.errors.push(MirError {
@@ -800,7 +854,12 @@ impl<'a> FunctionBuilder<'a> {
         let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
         // A grouped reduction selected as the kernel's lane region takes the grid form even
         // without a `thread lane` term: its term is then the element itself.
-        if group.is_some() && !filum && grouped_grid_op && self.is_device_lowering() && self.is_lane_region(expr) {
+        if group.is_some()
+            && filum.is_none()
+            && grouped_grid_op
+            && self.is_device_lowering()
+            && self.is_lane_region(expr)
+        {
             return self
                 .lower_filum_reduce_expr(
                     &FilumReduceLowering {
@@ -809,7 +868,7 @@ impl<'a> FunctionBuilder<'a> {
                         source,
                         group,
                         coordinates,
-                        filum: false,
+                        filum: None,
                         binding,
                         filter,
                         body,
@@ -822,7 +881,7 @@ impl<'a> FunctionBuilder<'a> {
         }
         // Device lane regions need reduction nodes; host kernels keep sequential folds.
         // Outside grid regions, only ungrouped sums select the declared recipe.
-        if filum && self.is_device_lowering() && (group.is_none() || grouped_grid_op) {
+        if filum.is_some() && self.is_device_lowering() && (group.is_none() || grouped_grid_op) {
             let form = if self.is_lane_region(expr) {
                 MirFilumForm::Grid
             } else if self.device.lane.is_some() {
@@ -851,7 +910,7 @@ impl<'a> FunctionBuilder<'a> {
                     .map(ReductionRoute::Lowered);
             }
         }
-        if self.is_device_lowering() && filum && group.is_some() {
+        if self.is_device_lowering() && filum.is_some() && group.is_some() {
             self.errors.push(MirError::not_yet(
                 expr.span,
                 if grouped_grid_op {
@@ -904,11 +963,17 @@ impl<'a> FunctionBuilder<'a> {
                 )
                 .map(ReductionRoute::Lowered);
         }
+        if ordered {
+            self.errors
+                .push(MirError::not_yet(expr.span, "ordered thread reduction"));
+            return None;
+        }
         Some(ReductionRoute::Sequential)
     }
 
     fn emit_tensor_reduction_walk(&mut self, walk: TensorReductionWalk<'_>) -> Option<()> {
         let TensorReductionWalk {
+            ordered,
             op,
             source_place,
             bounds,
@@ -975,6 +1040,7 @@ impl<'a> FunctionBuilder<'a> {
                     .insert(id, LocalBinding { local: element_local, ty: MirType::semantic(element) });
             }
             let fold = ReductionFoldContext {
+                ordered,
                 op,
                 term_ty,
                 accumulator_ty,
@@ -1517,6 +1583,7 @@ impl<'a> FunctionBuilder<'a> {
         );
         let bucket = ReductionBucket { accumulator, score, seen, coordinates: Vec::new() };
         let fold = ReductionFoldContext {
+            ordered: None,
             op,
             term_ty,
             accumulator_ty,
@@ -1961,6 +2028,10 @@ impl<'a> FunctionBuilder<'a> {
         let Some(fold) = self.scopes.return_target.reduction_fold().cloned() else {
             return;
         };
+        if let Some(partials) = &fold.ordered {
+            partials.fold(self, &fold.coordinates, fold.coordinate_ty, value, span);
+            return;
+        }
         if let Some(group) = &fold.group {
             // Compare keys per axis: flattening unchecked keys could alias a valid bucket.
             let mut keys = Vec::new();

@@ -74,7 +74,7 @@ fn reduction(
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: None,
-            filum: false,
+            filum: None,
             binding: Some((BINDER, Symbol(6))),
             filter: Some(Box::new(path(EXTRA, 22, elem))),
             body: Some(body),
@@ -417,7 +417,7 @@ fn grouped_and_thread_lockstep_remain_for_qualification() {
             panic!()
         };
         *group = grouped.then(|| Box::new(path(FIRST, 13, elem)));
-        *filum = thread;
+        *filum = thread.then_some(radix_hir::HirFilumDirective::Lane);
         let mut hir = module(original);
         desugar(&mut hir, &mut types, &mut Interner::new());
         let HirStatementKind::Expr(expr) = &hir.entry.as_ref().unwrap().statements[0].kind else {

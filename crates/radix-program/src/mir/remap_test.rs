@@ -53,6 +53,7 @@ fn reduction_declaration_symbols_keep_their_text_after_module_merge() {
     let types = TypeTable::new();
     let mut call = MirRuntimeCall {
         intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+            ordered: true,
             op: radix_mir::MirReduceOp::Sum,
             form: radix_mir::MirFilumForm::Declared,
             term_ty: radix_mir::MirType::semantic(radix_types::TypeId(0)),
@@ -86,6 +87,7 @@ fn reduction_declaration_symbols_keep_their_text_after_module_merge() {
     let MirIntrinsic::ThreadReduce(reduction) = call.intrinsic else {
         panic!("reduction identity changed")
     };
+    assert!(reduction.ordered);
     let reduction_binder = reduction.filum_binder.expect("reduction binder name");
     assert_eq!(target.resolve(reduction_binder), "filum_f");
     let term_binder = reduction.term_binder_name.expect("term binder name");

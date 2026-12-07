@@ -15,6 +15,7 @@ use radix_kir::{
 
 fn spec(op: FoldOp, elem: ScalarType) -> GridReduceSpec {
     GridReduceSpec {
+        ordered: false,
         name: "plan".into(),
         op,
         elem,
