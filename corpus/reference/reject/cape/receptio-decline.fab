@@ -2,14 +2,14 @@
 embed = true
 term = "cape"
 kind = "reject"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "dum_stmt", "itera_stmt", "cape_clause", "si_stmt", "iace_stmt", "fac_stmt", "redde_stmt", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "cape_clause", "si_stmt", "iace_stmt", "fac_stmt", "redde_stmt", "expression", "literal", "nota_stmt"]
 category = "kernel"
 canonical = false
-summary = "cape AIR decline rows: whole-loop dum/itera cape stays out under the loop-spectrum causes, a rethrow from a recovery arm declines (rethrow_in_recovery)."
-syntax = "dum <cond> { … } cape <err> { … }"
+summary = "cape AIR decline rows: whole-loop guarded/range itera cape stays out under the loop-spectrum causes, a rethrow from a recovery arm declines (rethrow_in_recovery)."
+syntax = "itera ∞ dum <cond> { … } cape <err> { … }"
 related = ["cape", "dum", "itera", "iace", "receptio-air"]
 locale = "la"
-diagnostics = ["E1593", "E1601", "E1613", "E1617"]
+diagnostics = ["E1601", "E1613", "E1617"]
 
 [case.expect]
 check_only = true
@@ -21,9 +21,9 @@ check_only = true
 # =============================================================================
 #
 # Decline rows (reject reason in each comment):
-#   1. whole-loop cape on `dum` — one trailing cape wraps the whole loop
+#   1. whole-loop cape on guarded `itera` — one trailing cape wraps the whole loop
 #      (never re-armed per iteration), and the loop spectrum stays an AIR
-#      keep-out: SEM059 dum_loop. A loop statement has no normal-exit
+#      keep-out: SEM059 itera_loop. A loop statement has no normal-exit
 #      value, so the recovery arm also fails the outer-type rule:
 #      SEM059 recovery_type_mismatch
 #   2. whole-loop cape on `itera` — same per-loop attachment, same
@@ -43,10 +43,10 @@ check_only = true
 # See also: cape, dum, itera, iace, receptio-air
 # =============================================================================
 
-# 1. whole-loop cape on dum — loop-spectrum keep-out
+# 1. whole-loop cape on guarded itera — loop-spectrum keep-out
 @ radix lane "air"
 functio custos_dum(bivalens pergo) → vacuum {
-    dum pergo {
+    itera ∞ dum pergo {
         iace "x"
     } cape err { }
 }

@@ -717,14 +717,14 @@ functio g(bivalens bad) → numerus {
 }
 
 #[test]
-fn ar2_dum_itera_cape_wrap_the_whole_loop_once() {
+fn ar2_guarded_and_range_itera_cape_wrap_the_whole_loop_once() {
     // Per-loop attachment: exactly one trailing `Handled` wraps the whole
-    // `dum`/`itera` expression; the loop itself carries no handler field.
+    // `itera` expression; the loop itself carries no handler field.
     let facts = ar2_facts(
         r"
 functio h(numerus n) → numerus {
     sit numerus total ← 0
-    dum n ≻ 0 {
+    itera ∞ dum n ≻ 0 {
         total ← 1
     } cape err { redde 0 }
 
@@ -737,8 +737,8 @@ functio h(numerus n) → numerus {
     );
 
     assert_eq!(facts.handled, 2, "one Handled per loop cape");
-    assert_eq!(facts.handled_wrapping_dum, 1);
-    assert_eq!(facts.handled_wrapping_itera, 1);
+    assert_eq!(facts.handled_wrapping_dum, 0);
+    assert_eq!(facts.handled_wrapping_itera, 2);
     assert_eq!(
         facts.si_then_catch, 0,
         "loop cape never rides Si.then_catch"
@@ -811,21 +811,21 @@ functio f(bivalens bad) → numerus ⇥ textus {
 #[test]
 fn air_lane_declines_whole_loop_cape_under_loop_spectrum_causes() {
     // Loop keep-out: the containing form's own ruling applies — a cape on
-    // `dum`/`itera` declines under the loop-spectrum cause, not as an
+    // guarded/range `itera` declines under the loop-spectrum cause, not as an
     // admitted handler.
-    let dum = air_errors(
+    let guarded = air_errors(
         r#"
 @ radix lane "air"
 functio d(numerus n) → numerus {
     varia numerus total ← 0
-    dum n ≻ 0 {
+    itera ∞ dum n ≻ 0 {
         total ← 1
     } cape err { redde 0 }
     redde total
 }
 "#,
     );
-    expect_air_diagnostic(&dum, DiagnosticId::WhileLoop);
+    expect_air_diagnostic(&guarded, DiagnosticId::ForLoopLoop);
 
     let itera = air_errors(
         r#"

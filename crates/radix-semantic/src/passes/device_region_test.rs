@@ -245,9 +245,9 @@ fn a_condition_on_a_device_read_is_refused() {
 }
 
 #[test]
-fn a_data_dependent_while_is_target_specific() {
+fn a_data_dependent_guarded_iteration_is_target_specific() {
     let source = region_program(
-        "    do device {\n        bump(z, mut t, 1)\n        while t[[0]] ≺ 1.0 {\n            bump(z, mut t, 1)\n        }\n    }",
+        "    do device {\n        bump(z, mut t, 1)\n        for exclusive 100 let step while t[[0]] ≺ 1.0 {\n            bump(z, mut t, 1)\n        }\n    }",
     );
     let cpu = analyze_for_target(&source, Target::MirStepper);
     assert!(cpu.is_ok(), "CPU-device diagnostics: {:?}", cpu.diagnostics);

@@ -192,11 +192,15 @@ fn condition(i32 step) → bool {
 }
 main {
     mut i32 step ← 0
-    do eligible {
-        step ← step + 1
-        print probe(10 + step)
-        continue
-    } while condition(step)
+    mut bool first ← true
+    for ∞ while first or condition(step) {
+        first ← false
+        do eligible {
+            step ← step + 1
+            print probe(10 + step)
+            continue
+        }
+    }
     print probe(4)
 }
 ");
@@ -214,10 +218,14 @@ fn condition(i32 step) → bool {
 main {
     do eligible {
         mut i32 step ← 0
-        do eligible {
-            step ← step + 1
-            print probe(10 + step)
-        } while condition(step)
+        mut bool first ← true
+        for ∞ while first or condition(step) {
+            first ← false
+            do eligible {
+                step ← step + 1
+                print probe(10 + step)
+            }
+        }
     }
     print probe(4)
 }
