@@ -3130,6 +3130,106 @@ fn host_lane_launch_is_capable_with_its_body_reachable() {
     assert!(verdict.is_capable(), "{verdict:?}");
 }
 
+#[test]
+fn reachable_from_with_device_skips_dispatch_target_bodies_but_keeps_prelaunch_and_host_calls() {
+    use radix_mir::{MirCallee, MirKernelShaderStage, MirValidationContext, ValidatedMir};
+
+    let types = TypeTable::new();
+    let void_ty = ty(&types, Primitive::Void);
+    let mut program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Call {
+                destination: None,
+                callee: MirCallee::Function(MirFunctionId(1)),
+                args: Vec::new(),
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let mut kernel_entry = program.functions[0].clone();
+    kernel_entry.id = MirFunctionId(1);
+    kernel_entry.shader_stage = Some(MirKernelShaderStage::Compute);
+    kernel_entry.blocks[0].statements = vec![MirStatement {
+        kind: MirStatementKind::Call {
+            destination: None,
+            callee: MirCallee::Function(MirFunctionId(2)),
+            args: Vec::new(),
+        },
+        span: sample_span(),
+    }];
+
+    let mut device_helper = kernel_entry.clone();
+    device_helper.id = MirFunctionId(2);
+    device_helper.blocks[0].statements.clear();
+
+    let mut prelaunch = program.functions[0].clone();
+    prelaunch.id = MirFunctionId(3);
+    prelaunch.blocks[0].statements.clear();
+
+    program
+        .functions
+        .extend([kernel_entry, device_helper, prelaunch]);
+
+    let mut route = crate::capability::DeviceRoute::default();
+    route.dispatch_targets.insert(MirFunctionId(1));
+    route
+        .prelaunch_checks
+        .insert(MirFunctionId(1), MirFunctionId(3));
+
+    let reachable = crate::capability::reachable_from_with_device(
+        &program,
+        Some(MirFunctionId(0)),
+        Some(&route),
+    );
+    assert!(reachable.contains(&MirFunctionId(0)));
+    assert!(reachable.contains(&MirFunctionId(1)));
+    assert!(reachable.contains(&MirFunctionId(3)));
+    assert!(!reachable.contains(&MirFunctionId(2)));
+
+    let mut host_calls_helper = program.clone();
+    host_calls_helper.functions[0].blocks[0]
+        .statements
+        .push(MirStatement {
+            kind: MirStatementKind::Call {
+                destination: None,
+                callee: MirCallee::Function(MirFunctionId(2)),
+                args: Vec::new(),
+            },
+            span: sample_span(),
+        });
+
+    let validated = ValidatedMir::new(program, MirValidationContext::new(&types))
+        .expect("valid device-dispatched MIR");
+    let interner = Interner::new();
+    let verdict = crate::capability::classify_clif_reachable(
+        &validated,
+        Some(MirFunctionId(0)),
+        &interner,
+        Some(&route),
+    );
+    assert!(verdict.is_capable(), "{verdict:?}");
+
+    // A direct host call to the unadmitted helper kernel must still be rejected.
+    let validated_bad = ValidatedMir::new(host_calls_helper, MirValidationContext::new(&types))
+        .expect("valid host-call MIR");
+    let bad_verdict = crate::capability::classify_clif_reachable(
+        &validated_bad,
+        Some(MirFunctionId(0)),
+        &interner,
+        Some(&route),
+    );
+    assert!(!bad_verdict.is_capable());
+}
+
 #[path = "capability_elementary_math_test.rs"]
 mod capability_elementary_math_test;
 

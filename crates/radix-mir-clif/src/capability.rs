@@ -446,6 +446,14 @@ pub fn reachable_from_with_device(
         if let Some(prelaunch) = device.and_then(|route| route.prelaunch_checks.get(&id).copied()) {
             work.push(prelaunch);
         }
+        // WHY: An admitted device dispatch target executes on the device session, never on the
+        // host; `ClifCapability::visit_function` checks only its marshaled signature and
+        // `lower_module` routes host calls through the device bridge without lowering its body.
+        // Walking its body here pulls device-only helper kernels (such as scalar decode helpers
+        // in imported library modules) into host reachability and spuriously rejects them.
+        if device.is_some_and(|route| route.dispatch_targets.contains(&id)) {
+            continue;
+        }
         let Some(function) = program.functions.iter().find(|function| function.id == id) else {
             continue;
         };
