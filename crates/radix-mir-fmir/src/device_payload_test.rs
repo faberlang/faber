@@ -3732,6 +3732,7 @@ fn kir_class(
         target: TargetId::new(target),
         selection,
         stages: vec![StageRecord {
+            no_buffer_reads: false,
             wide_buffers: Vec::new(),
             entry: format!("{name}_main"),
             launch: Launch::linear(Size::lit(128), rows.clone()),

@@ -52,6 +52,9 @@ pub struct StageRecord {
     /// Buffers whose flat element indices do not narrow to 32 bits.
     #[serde(default)]
     pub wide_buffers: Vec<String>,
+    /// True only when the kernel body proves it has no buffer reads.
+    #[serde(default)]
+    pub no_buffer_reads: bool,
 }
 
 /// A [`DispatchRecord`] with every extent resolved to a binding slot: the
@@ -165,6 +168,7 @@ impl DispatchRecord {
                     bindings: printed.bindings.clone(),
                     span: stage.span.clone(),
                     wide_buffers: stage.wide_buffers.clone(),
+                    no_buffer_reads: stage_has_no_buffer_reads(stage),
                 })
             })
             .collect::<Result<_, _>>()?;
@@ -201,6 +205,29 @@ impl DispatchRecord {
                 .collect(),
         }
     }
+}
+
+fn stage_has_no_buffer_reads(stage: &crate::program::Stage) -> bool {
+    use crate::ir::{Expr, Stmt};
+    let Some(kernel) = stage.kernel() else {
+        return false;
+    };
+    let mut safe = true;
+    crate::walk::for_each_stmt(&kernel.body, &mut |stmt| {
+        // These operations read implicitly, beyond ordinary expression loads.
+        if matches!(
+            stmt,
+            Stmt::Atomic { .. } | Stmt::FragLoad { .. } | Stmt::Fold(_) | Stmt::Scan(_)
+        ) {
+            safe = false;
+        }
+    });
+    crate::walk::for_each_expr_in_block(&kernel.body, &mut |expr| {
+        if matches!(expr, Expr::Load { .. } | Expr::PackedLoad { .. }) {
+            safe = false;
+        }
+    });
+    safe
 }
 
 impl StageRecord {

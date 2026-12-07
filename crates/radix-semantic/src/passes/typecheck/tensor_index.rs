@@ -2686,13 +2686,18 @@ pub(super) fn record_coordinate_binder_extents(
 /// classification suppresses the warning, including an out-of-range result that the
 /// caller must report as an error. This diagnostic does not itself create a runtime
 /// proof; `flow_range_index` independently records accesses that lowering may trust.
+/// Silent in a kernel whose `unsafe` tier drops the index checks the checker
+/// cannot prove: nothing stays checked there, so the advisory would name a
+/// compare the backend does not emit.
+///
 /// Never an error.
 pub(super) fn warn_unproven_kernel_index(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
     index: &HirExpression,
 ) {
-    if !checker.body.posture.is_nucleum_entry() {
+    if !checker.body.posture.is_nucleum_entry() || checker.body.posture.allows_unchecked_indexing()
+    {
         return;
     }
     let Some(extents) = tensor_axis_extents(checker, receiver_ty) else {

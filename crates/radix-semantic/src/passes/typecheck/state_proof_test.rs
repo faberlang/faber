@@ -271,6 +271,7 @@ fn apply_body_op(rt: &mut BodyRuntime, model: &mut BodyModel, op: BodyOp) {
                 is_kernel,
                 air_lane,
                 CallableSuspension::from_flags(is_async, is_generator),
+                false,
                 ret,
                 err,
             );
@@ -448,6 +449,9 @@ fn rebuild_body_runtime(model: &BodyModel) -> BodyRuntime {
                 nucleum_entry: s.nucleum_entry,
                 air_lane: s.air,
                 suspension,
+                // The model carries no kernel tier; the tier is constant per
+                // frame and every transition above it is a plain inherit.
+                unchecked_indexing: false,
             }
         } else {
             BodyPosture::Host {

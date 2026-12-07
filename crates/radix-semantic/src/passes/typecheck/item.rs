@@ -162,10 +162,17 @@ impl TypeChecker<'_> {
                 tc.insert_binding(param.def_id, param.ty);
             }
 
+            // The `unsafe` tier drops the index checks the checker cannot
+            // prove, so an unproven index there is not advisory.
+            let unchecked_indexing = func.is_kernel
+                && tc.interner.is_some_and(|interner| {
+                    radix_hir::kernel_tier_of(annotations, interner).allows_unchecked_indexing()
+                });
             let frame = BodyFrame::for_function(
                 func.is_kernel,
                 tc.air_lane_defs.contains(&def_id),
                 CallableSuspension::from_flags(func.is_async, func.is_generator),
+                unchecked_indexing,
                 func.ret_ty,
                 func.err_ty,
             );

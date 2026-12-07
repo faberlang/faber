@@ -127,6 +127,9 @@ pub(crate) enum BodyPosture {
         nucleum_entry: bool,
         air_lane: bool,
         suspension: CallableSuspension,
+        /// The kernel declaration's `unsafe` tier drops the index checks the
+        /// compiler cannot prove, so checks it elides are not advisory.
+        unchecked_indexing: bool,
     },
 }
 
@@ -152,12 +155,14 @@ impl BodyPosture {
         is_kernel: bool,
         air_lane: bool,
         suspension: CallableSuspension,
+        unchecked_indexing: bool,
     ) -> Self {
         if is_kernel {
             Self::Device {
                 nucleum_entry: true,
                 air_lane,
                 suspension,
+                unchecked_indexing,
             }
         } else {
             Self::Host {
@@ -170,7 +175,8 @@ impl BodyPosture {
     /// Posture for a nested body (closure or `praefixum` block).
     ///
     /// Explicit inherit-vs-reset contract:
-    /// - Inherits: device execution domain, `nucleum_entry`, and `air_lane`.
+    /// - Inherits: device execution domain, `nucleum_entry`, `air_lane`, and the
+    ///   kernel declaration's unchecked-indexing tier.
     /// - Resets: `MainEntry` becomes `Host { air_lane: false }`; suspension always
     ///   resets to [`CallableSuspension::Sync`].
     #[must_use]
@@ -187,11 +193,13 @@ impl BodyPosture {
             Self::Device {
                 nucleum_entry,
                 air_lane,
+                unchecked_indexing,
                 ..
             } => Self::Device {
                 nucleum_entry,
                 air_lane,
                 suspension: CallableSuspension::Sync,
+                unchecked_indexing,
             },
         }
     }
@@ -228,6 +236,18 @@ impl BodyPosture {
     pub(crate) const fn is_nucleum_entry(self) -> bool {
         match self {
             Self::Device { nucleum_entry, .. } => nucleum_entry,
+            Self::MainEntry { .. } | Self::Host { .. } => false,
+        }
+    }
+
+    /// Whether the active body is a kernel whose `unsafe` tier drops unproven
+    /// index checks.
+    #[must_use]
+    pub(crate) const fn allows_unchecked_indexing(self) -> bool {
+        match self {
+            Self::Device {
+                unchecked_indexing, ..
+            } => unchecked_indexing,
             Self::MainEntry { .. } | Self::Host { .. } => false,
         }
     }
@@ -384,11 +404,12 @@ impl<T: Copy, V: Copy + PartialEq> BodyFrame<T, V> {
         is_kernel: bool,
         air_lane: bool,
         suspension: CallableSuspension,
+        unchecked_indexing: bool,
         ret_ty: Option<T>,
         err_ty: Option<T>,
     ) -> Self {
         Self {
-            posture: BodyPosture::for_function(is_kernel, air_lane, suspension),
+            posture: BodyPosture::for_function(is_kernel, air_lane, suspension, unchecked_indexing),
             return_channel: match ret_ty {
                 Some(ty) => ReturnChannel::Expected(ty),
                 None => ReturnChannel::Disallowed,

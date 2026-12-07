@@ -188,6 +188,7 @@ fn a_record_names_a_tensor_outside_the_index_domain() {
     let mut class = record("wide", None, 32);
     class.stages.push(radix_kir::StageRecord {
         wide_buffers: Vec::new(),
+        no_buffer_reads: false,
         entry: "k".into(),
         launch: radix_kir::Launch::linear(Size::lit(1), Size::lit(1)),
         bindings: vec![Binding {
@@ -231,6 +232,7 @@ fn a_stage_record_holding_a_constants_block_round_trips() {
     .unwrap();
     class.stages.push(radix_kir::StageRecord {
         wide_buffers: Vec::new(),
+        no_buffer_reads: false,
         entry: "k".into(),
         launch: radix_kir::Launch::linear(Size::lit(1), Size::lit(1)),
         bindings: vec![Binding {
@@ -322,4 +324,56 @@ fn tiled_stride_resolves_by_binding_slot() {
             .eval(&missing)
             .is_err()
     );
+}
+
+#[test]
+fn record_proves_absence_of_reads_conservatively() {
+    use radix_kir::ir::{Expr, Stmt};
+    use radix_kir::program::StageWork;
+    let (mut program, printed) = class("reads", None, 32);
+    let StageWork::Kernel(kernel) = &mut program.stages[0].work else {
+        unreachable!()
+    };
+    kernel.body = vec![store_f32("out", thread_x(), Expr::f32(0.0))];
+    assert!(DispatchRecord::new(&program, &printed).unwrap().stages[0].no_buffer_reads);
+    let StageWork::Kernel(kernel) = &mut program.stages[0].work else {
+        unreachable!()
+    };
+    kernel.domain = radix_kir::program::KernelDomain::Lane;
+    kernel.params.push(radix_kir::Param::Scalar {
+        name: "index".into(),
+        ty: radix_kir::ScalarType::I64.into(),
+    });
+    kernel.body = vec![Stmt::If {
+        cond: Expr::compare(radix_kir::ir::CompareOp::Eq, thread_x(), lit(0)),
+        then_block: vec![store_f32(
+            "out",
+            thread_x(),
+            load_f32("in", Expr::ScalarOf("index".into())),
+        )],
+        else_block: vec![],
+    }];
+    assert!(!DispatchRecord::new(&program, &printed).unwrap().stages[0].no_buffer_reads);
+    assert!(radix_kir::lane_read_windows(&program.stages[0]).is_empty());
+    let StageWork::Kernel(kernel) = &mut program.stages[0].work else {
+        unreachable!()
+    };
+    kernel.body = vec![Stmt::Atomic {
+        op: radix_kir::ir::AtomicOp::Add,
+        target: buf("out", thread_x()),
+        value: lit(1),
+        expected: None,
+        scope: radix_kir::ir::Scope::Device,
+        order: radix_kir::ir::MemoryOrder::Relaxed,
+        result: None,
+    }];
+    assert!(!DispatchRecord::new(&program, &printed).unwrap().stages[0].no_buffer_reads);
+    let mut serialized =
+        serde_json::to_value(DispatchRecord::new(&program, &printed).unwrap()).unwrap();
+    serialized["stages"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("no_buffer_reads");
+    let old: DispatchRecord = serde_json::from_value(serialized).unwrap();
+    assert!(!old.stages[0].no_buffer_reads);
 }

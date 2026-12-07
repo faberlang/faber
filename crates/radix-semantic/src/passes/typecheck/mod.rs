@@ -1612,6 +1612,7 @@ impl TypeChecker<'_> {
                 nucleum_entry: false,
                 air_lane: false,
                 suspension: CallableSuspension::Sync,
+                unchecked_indexing: false,
             }
         } else {
             BodyPosture::default_host()

@@ -327,3 +327,37 @@ functio k(tensor<f32, [8]> src) → f32 ∪ nihil {
     );
     assert_eq!(unproven_count(source), 0);
 }
+
+#[test]
+fn kernel_index_warning_is_silent_in_an_unsafe_tier_kernel() {
+    // `@ nucleum intutus` drops the checks the checker cannot prove, so no
+    // compare stays checked and the advisory would name a check it elides.
+    let arithmetic = r"
+@ nucleum intutus
+functio k(tensor<f32, [8]> src, tensor<f32, [8]> dst) → vacuum {
+    itera ex src apud [i] filum lane sit v {
+        dst[i + 1] ← v
+    }
+}
+";
+    assert_eq!(unproven_count(arithmetic), 0);
+    let parameter = r"
+@ nucleum intutus
+functio k(tensor<f32, [8]> src, numerus j) → f32 ∪ nihil {
+    redde src[j]
+}
+";
+    assert_eq!(unproven_count(parameter), 0);
+}
+
+#[test]
+fn kernel_index_warning_survives_the_relaxed_tier() {
+    // Only the unsafe tier elides index checks; `laxus` still checks them.
+    let source = r"
+@ nucleum laxus
+functio k(tensor<f32, [8]> src, numerus j) → f32 ∪ nihil {
+    redde src[j]
+}
+";
+    assert_eq!(unproven_count(source), 1);
+}
