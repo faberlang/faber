@@ -1271,6 +1271,24 @@ pub(super) unsafe extern "C" fn tensor_empty(arena: *const Arena) -> i64 {
     })
 }
 
+/// Identify the unshaped seed without confusing it with a backed rank-zero scalar.
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn tensor_unbacked_seed(arena: *const Arena, handle: i64) -> i64 {
+    // SAFETY: the run owns this arena and registry.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let tensor = tensor.borrow();
+        i64::from(
+            tensor.shape.is_empty()
+                && tensor.data.is_empty()
+                && tensor.offset == 0
+                && tensor.edge_base.is_none()
+                && tensor.edge_ops.is_empty(),
+        )
+    })
+}
+
 /// Open a root frame of `words` zeroed words for the calling function.
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn frame_enter(arena: *const Arena, words: i64) -> *mut i64 {

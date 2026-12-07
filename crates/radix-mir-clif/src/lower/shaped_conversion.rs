@@ -80,6 +80,29 @@ impl FunctionLower<'_, '_> {
             }
             _ => return Err(Decline::new("shaped conversion source representation")),
         };
+        // An unbacked rank-zero seed has a logical length of one but no cell to read.
+        // Preserve that seed rather than materializing a scalar or indexing its empty backing.
+        let seed_join = if plan.kind.is_some() {
+            let is_seed = self
+                .call_runtime(&abi::device::TENSOR_UNBACKED_SEED, &[source])?
+                .ok_or_else(|| Decline::new("seed predicate"))?;
+            let seed = self.builder.create_block();
+            let materialize = self.builder.create_block();
+            let join = self.builder.create_block();
+            self.builder.append_block_param(join, types::I64);
+            self.builder
+                .ins()
+                .brif(is_seed, seed, &[], materialize, &[]);
+            self.builder.switch_to_block(seed);
+            let empty = self
+                .call_runtime(&abi::device::TENSOR_EMPTY, &[])?
+                .ok_or_else(|| Decline::new("empty tensor handle"))?;
+            self.builder.ins().jump(join, &[BlockArg::Value(empty)]);
+            self.builder.switch_to_block(materialize);
+            Some(join)
+        } else {
+            None
+        };
         let length = self
             .call_runtime(length_symbol, &[source])?
             .expect("cell count");
@@ -139,7 +162,12 @@ impl FunctionLower<'_, '_> {
                 &abi::device::TENSOR_FROM_FLAT,
                 &[result, shape, kind, zero_tag, zero, zero_tag],
             )?;
-            self.finish_collection(destination, (value, Rep::Tensor))
+            let value = value.ok_or_else(|| Decline::new("tensor from flat handle"))?;
+            let join = seed_join.ok_or_else(|| Decline::new("tensor seed join"))?;
+            self.builder.ins().jump(join, &[BlockArg::Value(value)]);
+            self.builder.switch_to_block(join);
+            let value = self.builder.block_params(join)[0];
+            self.finish_collection(destination, (Some(value), Rep::Tensor))
         } else {
             self.finish_collection(destination, (Some(result), Rep::List))
         }

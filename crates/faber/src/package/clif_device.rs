@@ -2263,6 +2263,10 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_GET.name, tensor_get as *const u8),
         (device::TENSOR_GET_RANK1.name, tensor_get_rank1 as *const u8),
         (device::TENSOR_INDEX.name, tensor_index as *const u8),
+        (
+            device::TENSOR_UNBACKED_SEED.name,
+            cells::tensor_unbacked_seed as *const u8,
+        ),
         (device::TENSOR_GET_OPT.name, tensor_get_opt as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
         (device::TENSOR_FILL.name, tensor_fill as *const u8),

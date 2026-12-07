@@ -1715,6 +1715,17 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_empty(arena: *const Arena) -> i6
     unsafe { register(arena, Tensor::empty(allocator(arena)), &[]) }
 }
 
+/// The object runtime's empty aggregate has a backed default cell, not an unbacked seed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_unbacked_seed(
+    arena: *const Arena,
+    handle: i64,
+) -> i64 {
+    // SAFETY: the live arena owns the tensor registry; validate the handle.
+    unsafe { host(arena) }.slot(handle);
+    0
+}
+
 /// Checked read: the element bits carry the value form of the call site's type.
 ///
 /// # Safety

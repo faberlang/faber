@@ -211,3 +211,47 @@ fn complex_f64_tensor_reads_and_flatten_encode_runtime_cells() {
     // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+#[test]
+fn unbacked_seed_is_distinct_from_a_backed_rank_zero_scalar() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("rank-zero-seed"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: the lists and arena are live during this entry.
+        unsafe {
+            faber_rt_clif::__faber_clif_v1_list_push(arena, flat, abi::TAG_INT as i32, 42);
+            let seed = tensor_empty(arena);
+            let scalar = tensor_from_flat(arena, flat, shape, device::DENSE_KIND_I64, 0, 0, 0);
+            let empty_shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            let no_cells = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            faber_rt_clif::__faber_clif_v1_list_push(arena, empty_shape, abi::TAG_INT as i32, 0);
+            let empty_axis = tensor_from_flat(
+                arena,
+                no_cells,
+                empty_shape,
+                device::DENSE_KIND_I64,
+                0,
+                0,
+                0,
+            );
+            assert_eq!(tensor_unbacked_seed(arena, seed), 1);
+            assert_eq!(tensor_unbacked_seed(arena, scalar), 0);
+            assert_eq!(tensor_unbacked_seed(arena, empty_axis), 0);
+            assert_eq!(tensor_index(arena, scalar, 0), 42);
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry follows the runtime ABI.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}

@@ -54,6 +54,22 @@ fn element(arena: *const Arena, handle: i64, index: &[i64]) -> f64 {
     f64::from_bits(bits as u64)
 }
 
+#[test]
+fn object_tensor_seed_predicate_preserves_backed_rank_zero_cells() {
+    let arena = arena();
+    // SAFETY: all handles belong to the live test arena.
+    unsafe {
+        let empty = super::__faber_clif_v1_tensor_empty(arena);
+        let scalar = f64_tensor(arena, 3.5, &[]);
+        assert_eq!(super::__faber_clif_v1_tensor_unbacked_seed(arena, empty), 0);
+        assert_eq!(
+            super::__faber_clif_v1_tensor_unbacked_seed(arena, scalar),
+            0
+        );
+        assert_eq!(element(arena, scalar, &[]), 3.5);
+    }
+}
+
 /// Linear projections preserve scalar carriers at every rank and allocate no arena cells.
 #[test]
 fn tensor_linear_index_matches_coordinate_reads_without_allocating() {

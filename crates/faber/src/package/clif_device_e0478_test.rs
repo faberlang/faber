@@ -140,3 +140,24 @@ reference_cpu_jit_case!(
     "keyword/scan/grouped-and-descending.fab"
 );
 reference_cpu_jit_case!(reference_cpu_jit_plain_scan, "keyword/scan/scan.fab");
+
+reference_cpu_jit_case!(
+    reference_cpu_jit_tensor_conversion,
+    "operator-group/conversion/tensor.fab"
+);
+
+#[test]
+fn rank_zero_and_backed_tensor_casts_cpu() {
+    if let Some(path) = std::env::var_os(CHILD) {
+        run_reference_case(Path::new(&path));
+        return;
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/shaped-conversio/rank-zero-casts/main.fab");
+    let source = std::fs::read_to_string(&path).expect("behavior fixture");
+    let expected = source
+        .split_once("+++ text stdout\n")
+        .expect("stdout section")
+        .1;
+    assert_child_stdout("rank_zero_and_backed_tensor_casts_cpu", &path, expected);
+}

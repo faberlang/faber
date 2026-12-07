@@ -3070,6 +3070,12 @@ pub mod device {
         params: &[I64, I64],
         ret: Some(I64),
     };
+    /// Whether a rank-zero tensor is the unbacked empty seed.
+    pub const TENSOR_UNBACKED_SEED: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_unbacked_seed",
+        params: &[I64],
+        ret: Some(I64),
+    };
     /// Optional read (handle, index list) -> boxed optional element. A valid coordinate returns
     /// a tagged present value; an out-of-range or wrong-rank coordinate returns null, matching
     /// the runner's optional tensor read. Malformed coordinate cells still fail by name.
@@ -4299,6 +4305,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_CREATE,
     device::TENSOR_GET,
     device::TENSOR_INDEX,
+    device::TENSOR_UNBACKED_SEED,
     device::TENSOR_GET_OPT,
     device::TENSOR_SET,
     device::TENSOR_COPY_INTO,
