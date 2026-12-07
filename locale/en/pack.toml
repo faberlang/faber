@@ -3237,7 +3237,7 @@ help = "start the range at literal 0 and omit its step"
 
 [diagnostics.E0648]
 message = "{filum} iteration requires a single source"
-help = "only lockstep series and multi-binder range clauses are refused with {filum}"
+help = "a multi-binder range clause cannot carry {filum}; a lockstep clause can"
 
 [diagnostics.E0649]
 message = "lockstep binder pattern is not supported"

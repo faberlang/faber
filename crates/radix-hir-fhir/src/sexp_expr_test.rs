@@ -300,6 +300,7 @@ fn expression_codec_for_family() {
                 filter: None,
                 body: body(),
                 mutable: false,
+                thread: None,
             },
         ),
         expr(

@@ -1573,6 +1573,7 @@ fn converted_binder_witness_codec_and_validation() {
                 filter: None,
                 body,
                 mutable: false,
+                thread: None,
             }
         };
         let bytes = crate::encode(&multi).unwrap();
@@ -1702,6 +1703,7 @@ fn for_and_lockstep_guards_round_trip_and_validate_prelude_len() {
             filter: Some(Box::new(bool_lit(24, true))),
             body: HirBlock::simple(Vec::new(), None, Span::default()),
             mutable: false,
+            thread: None,
         },
         ty: Some(void_ty),
         span: Span::default(),

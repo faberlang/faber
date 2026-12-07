@@ -619,6 +619,7 @@ fn ordered_lockstep_ranges_preserve_zero_provenance() {
             filter: None,
             body: HirBlock::simple(vec![], None, Span::default()),
             mutable: false,
+            thread: None,
         },
     }));
     let postcard = decode(&encode(&artifact).unwrap()).unwrap();

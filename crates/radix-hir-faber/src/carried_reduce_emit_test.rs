@@ -192,6 +192,7 @@ fn lockstep_and_comma_nest_with_at_and_stop_emit_en_and_la() {
                 Span::default(),
             ),
             mutable: false,
+            thread: None,
         },
         ty: None,
         span: Span::default(),

@@ -81,6 +81,12 @@ pub const LANE_FORM_SECOND_REGION_ISSUE: &str = "lane_form_second_region";
 /// The rejection points at the trailing work and attaches the region's definition span. No-ops
 /// and valueless returns are exempt; reductions permit post-node work through their own recipe.
 pub const LANE_FORM_POST_LOOP_ISSUE: &str = "lane_form_post_loop_statement";
+/// Stable issue identifier for a lockstep walk that carries a `thread lane`.
+///
+/// Device lowering selects lane regions from ordinary `Itera` loops only; a
+/// lockstep axis has no lane execution yet and is refused instead of running
+/// as a sequential walk with its directive dropped.
+pub const LANE_FORM_LOCKSTEP_LANE_ISSUE: &str = "lane_form_lockstep_lane";
 /// Issue identifier used by `control` when a kernel call-default is not a recognized tensor read.
 ///
 /// The checked tensor-read recipe avoids a general failable device call; other call-default

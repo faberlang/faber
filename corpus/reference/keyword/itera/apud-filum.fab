@@ -27,8 +27,9 @@ locale = "en"
 # Common mistakes:
 #   • using the lane name inside the body — it is not a runtime binding; the
 #     coordinates from `at` are the loop-visible values
-#   • combining `thread` with a lockstep clause (`from a and b`) — lockstep
-#     series still refuse a lane clause
+#   • a lockstep clause (`from a with b`) may carry `thread lane` as one axis
+#     of its head; a lockstep lane nested inside a lane loop, and device lane
+#     execution of a lockstep axis, are not lowered yet
 #
 # See also: apud, itera, ex, filum, thread
 # =============================================================================

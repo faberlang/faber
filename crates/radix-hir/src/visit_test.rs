@@ -760,6 +760,7 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
                         filter: None,
                         body: tail(28),
                         mutable: false,
+                        thread: None,
                     },
                 ),
                 expr(

@@ -360,6 +360,7 @@ fn direct_lockstep_error(
                 filter: None,
                 body: HirBlock::simple(Vec::new(), None, span),
                 mutable: false,
+                thread: None,
             },
             ty: Some(numerus),
             span,
@@ -1017,6 +1018,7 @@ fn lockstep_from_nested(source: &str) -> Result<String, CodegenError> {
         filter: None,
         body: inner_body.clone(),
         mutable: false,
+        thread: None,
     };
     crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
         .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)

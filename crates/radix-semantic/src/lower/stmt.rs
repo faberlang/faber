@@ -1817,8 +1817,8 @@ impl Lowerer<'_> {
     /// lowering the next clause and threading the one shared lane domain id.
     /// The leaf is the authored body; every preceding clause receives the next
     /// loop as its body, so the leftmost clause is outermost. The shared lane
-    /// domain binds nothing; lockstep and `IteraRange` nodes still refuse the
-    /// clause because they cannot carry per-loop lane metadata.
+    /// domain binds nothing; a lockstep clause carries it as its one axis,
+    /// while a malformed `IteraRange` clause still refuses it.
     fn lower_nested_itera_clause(
         &mut self,
         iter_stmt: &IteraLowerInput<'_>,
@@ -2069,14 +2069,8 @@ impl Lowerer<'_> {
             };
         }
 
-        if let Some(lane) = iter_stmt.filum.as_ref() {
-            self.error_with_args_at(
-                radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
-                Vec::new(),
-                lane.span,
-            );
-            return error_expr(self, self.current_span);
-        }
+        // A lockstep clause is one axis of the whole-head lane: it carries the
+        // head's shared lane domain and fetches every source at one coordinate.
         let Some(lowered_bindings) = self.lower_itera_name_bindings(
             bindings,
             iter_stmt
@@ -2126,6 +2120,7 @@ impl Lowerer<'_> {
                 filter,
                 body,
                 mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
+                thread: lane,
             },
             ty: None,
             span,
@@ -2134,10 +2129,10 @@ impl Lowerer<'_> {
 
     /// Lower a lockstep series with ordered source, coordinate, and element lists.
     ///
-    /// Pattern/wildcard binders diagnose `itera_lockstep_binder_pattern_unsupported`;
-    /// a `filum` clause diagnoses `itera_thread_requires_single_source`. Both return
-    /// an error expression before lowering sources or the body. This node carries
-    /// only name bindings, not per-binder patterns or lane metadata.
+    /// Pattern/wildcard binders diagnose `itera_lockstep_binder_pattern_unsupported`
+    /// and return an error expression before lowering sources or the body. This
+    /// node carries only name bindings, not per-binder patterns; a declared
+    /// `filum` clause rides along as the loop's lane metadata.
     ///
     /// Sources lower in the enclosing scope, before coordinates and elements are
     /// bound in the temporary body scope, as for nested lockstep clauses. The
@@ -2145,16 +2140,9 @@ impl Lowerer<'_> {
     /// equality and coordinate cardinality are left to typecheck; this helper
     /// neither truncates nor pads mismatched lists.
     fn lower_lockstep_itera(&mut self, iter_stmt: &IteraLowerInput<'_>) -> HirExpression {
-        // The series node carries no lane-binder metadata; a declared `filum`
-        // clause declines whole instead of silently dropping the binder.
-        if let Some(lane) = iter_stmt.filum {
-            self.error_with_args_at(
-                radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
-                Vec::new(),
-                lane.span,
-            );
-            return error_expr(self, self.current_span);
-        }
+        // A standalone threaded lockstep mints its own lane domain: the
+        // clause is the whole head and so its one axis.
+        let thread = iter_stmt.filum.map(|dir| self.mint_filum(dir));
         let clause = &iter_stmt.clauses[0];
         let Some(bindings) = self.lower_itera_name_bindings(
             &iter_stmt.bindings[0],
@@ -2210,6 +2198,7 @@ impl Lowerer<'_> {
                 filter,
                 body,
                 mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
+                thread,
             },
             ty: None,
             span: self.current_span,

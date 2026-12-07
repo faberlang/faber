@@ -274,6 +274,7 @@ impl TypeChecker<'_> {
                 filter,
                 body,
                 mutable,
+                thread: _,
             } => {
                 let in_comma_head = self.is_active_comma_head_clause(expr.id);
                 if in_comma_head {

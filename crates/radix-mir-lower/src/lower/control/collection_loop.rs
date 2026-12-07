@@ -873,6 +873,18 @@ impl FunctionBuilder<'_> {
         body: &HirBlock,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        // Device lowering selects lane regions from ordinary `Itera` loops
+        // only: a lockstep axis is refused instead of running as a sequential
+        // walk that drops its directive. Host lowering keeps plain-loop
+        // semantics, as it does for every lane loop.
+        if self.is_device_lowering() && matches!(&expr.kind, HirExpressionKind::ForLockstep { thread: Some(_), .. }) {
+            self.errors.push(MirError {
+                message: "a lockstep walk carrying a `thread lane` has no lane lowering yet".to_owned(),
+                issue: super::super::lane_form::LANE_FORM_LOCKSTEP_LANE_ISSUE.to_owned(),
+                span: expr.span,
+                definition_span: None,
+            });
+        }
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
             self.errors

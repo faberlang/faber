@@ -148,6 +148,42 @@ fn boolean(v: &Sexp) -> Result<bool, HirArtifactError> {
     }
 }
 
+/// One authored thread directive: `(thread <mode> <domain>)`, or nil when absent.
+fn encode_thread(filum: &Option<HirFilum>) -> Result<Sexp, HirArtifactError> {
+    Ok(match filum {
+        None => Sexp::Nil,
+        Some(f) => node(
+            "thread",
+            [
+                Sexp::Symbol(
+                    match f.mode {
+                        HirFilumMode::Lane => "lane",
+                        HirFilumMode::Group => "group",
+                    }
+                    .into(),
+                ),
+                encode_u64(f.domain.into()),
+            ],
+        ),
+    })
+}
+
+fn read_thread(filum: &Sexp) -> Result<Option<HirFilum>, HirArtifactError> {
+    if matches!(filum, Sexp::Nil) {
+        return Ok(None);
+    }
+    let f = children(filum, "thread", 2)?;
+    let mode = match &f[0] {
+        Sexp::Symbol(s) if s == "lane" => HirFilumMode::Lane,
+        Sexp::Symbol(s) if s == "group" => HirFilumMode::Group,
+        _ => return Err(invalid("unknown thread mode")),
+    };
+    Ok(Some(HirFilum {
+        mode,
+        domain: index_number(&f[1])?,
+    }))
+}
+
 pub(super) fn encode_loop(v: &HirExpressionKind, i: &Interner) -> Result<Sexp, HirArtifactError> {
     use HirExpressionKind as K;
     match v {
@@ -165,22 +201,7 @@ pub(super) fn encode_loop(v: &HirExpressionKind, i: &Interner) -> Result<Sexp, H
             body,
             mutable,
         } => {
-            let filum = match filum {
-                None => Sexp::Nil,
-                Some(f) => node(
-                    "thread",
-                    [
-                        Sexp::Symbol(
-                            match f.mode {
-                                HirFilumMode::Lane => "lane",
-                                HirFilumMode::Group => "group",
-                            }
-                            .into(),
-                        ),
-                        encode_u64(f.domain.into()),
-                    ],
-                ),
-            };
+            let filum = encode_thread(filum)?;
             Ok(node(
                 "for",
                 [
@@ -218,6 +239,7 @@ pub(super) fn encode_loop(v: &HirExpressionKind, i: &Interner) -> Result<Sexp, H
             filter,
             body,
             mutable,
+            thread,
         } => Ok(node(
             "for-lockstep",
             [
@@ -232,6 +254,7 @@ pub(super) fn encode_loop(v: &HirExpressionKind, i: &Interner) -> Result<Sexp, H
                 optional_expr(filter, i)?,
                 block(body, i)?,
                 Sexp::Bool(*mutable),
+                encode_thread(thread)?,
             ],
         )),
         K::ForRange {
@@ -350,20 +373,7 @@ pub(super) fn decode_loop(
                 Sexp::Symbol(s) if s == "range" => HirForMode::Range,
                 _ => return Err(invalid("unknown iteration mode")),
             };
-            let filum = if matches!(filum, Sexp::Nil) {
-                None
-            } else {
-                let f = children(filum, "thread", 2)?;
-                let mode = match &f[0] {
-                    Sexp::Symbol(s) if s == "lane" => HirFilumMode::Lane,
-                    Sexp::Symbol(s) if s == "group" => HirFilumMode::Group,
-                    _ => return Err(invalid("unknown thread mode")),
-                };
-                Some(HirFilum {
-                    mode,
-                    domain: index_number(&f[1])?,
-                })
-            };
+            let filum = read_thread(filum)?;
             let binding_ty = if matches!(ty, Sexp::Nil) {
                 None
             } else {
@@ -388,18 +398,30 @@ pub(super) fn decode_loop(
                 mutable: boolean(mutable)?,
             }
         }
-        ("for-lockstep", [sources, coords, bindings, prelude, g, filter, body, mutable]) => {
-            K::ForLockstep {
-                sources: read_expressions(sources, i, types)?,
-                coordinates: read_bindings(coords, i)?,
-                bindings: read_bindings(bindings, i)?,
-                guard_prelude_len: len(prelude)?,
-                guard: read_guard(g, i, types)?,
-                filter: read_optional_expr(filter, i, types)?,
-                body: read_block(body, i, types)?,
-                mutable: boolean(mutable)?,
-            }
-        }
+        (
+            "for-lockstep",
+            [
+                sources,
+                coords,
+                bindings,
+                prelude,
+                g,
+                filter,
+                body,
+                mutable,
+                thread,
+            ],
+        ) => K::ForLockstep {
+            sources: read_expressions(sources, i, types)?,
+            coordinates: read_bindings(coords, i)?,
+            bindings: read_bindings(bindings, i)?,
+            guard_prelude_len: len(prelude)?,
+            guard: read_guard(g, i, types)?,
+            filter: read_optional_expr(filter, i, types)?,
+            body: read_block(body, i, types)?,
+            mutable: boolean(mutable)?,
+            thread: read_thread(thread)?,
+        },
         ("for-range", [ranges, bindings, body, mutable]) => K::ForRange {
             ranges: read_expressions(ranges, i, types)?,
             bindings: read_bindings(bindings, i)?,

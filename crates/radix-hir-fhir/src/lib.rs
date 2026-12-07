@@ -78,6 +78,8 @@ mod implied_range_test;
 #[cfg(test)]
 mod insere_node_test;
 #[cfg(test)]
+mod lockstep_thread_test;
+#[cfg(test)]
 mod ordo_order_test;
 #[cfg(test)]
 mod ranged_int_test;

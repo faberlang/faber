@@ -1027,6 +1027,7 @@ fn carried_dispatch_runs_the_shared_lockstep_length_proof() {
                 filter: None,
                 body: HirBlock::simple(Vec::new(), None, span()),
                 mutable: false,
+                thread: None,
             },
         )
     };

@@ -2928,7 +2928,7 @@ help = "intervallum a `0` litterali incipe et gradum omitte"
 
 [diagnostics.E0648]
 message = "iteratio `{filum}` unum fontem requirit"
-help = "series simultaneae et clausulae intervalli multi-ligaminis tantum cum `{filum}` recusantur"
+help = "clausula intervalli multi-ligaminis cum `{filum}` recusatur; series simultanea admititur"
 
 [diagnostics.E0649]
 message = "exemplar ligaminis iterationis simultaneae non sustinetur"

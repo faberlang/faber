@@ -2347,6 +2347,30 @@ impl HirVisitor for BodyProof<'_> {
                 self.bounds(ranges.iter());
                 self.visit_block(body);
             }
+            // A threaded lockstep clause nested in a lane is one more axis of
+            // the chain: every aligned source is read at its own coordinate,
+            // which composes after the enclosing loops like an ordinary nest.
+            HirExpressionKind::ForLockstep {
+                thread: Some(_),
+                sources,
+                coordinates,
+                bindings,
+                body,
+                ..
+            } if !sources.is_empty() && !bindings.is_empty() && self.scope.frames.is_empty() => {
+                let coords = coordinates_of(coordinates);
+                for source in sources {
+                    self.fetch(source, coords.clone());
+                    self.receiver(source);
+                }
+                self.enter_loop(coords, bindings[0].0, &sources[0], body);
+                let owner = self.loops.len() - 1;
+                self.loops[owner]
+                    .owned
+                    .extend(bindings[1..].iter().map(|(def, _)| *def));
+                self.visit_block(body);
+                self.stack.pop();
+            }
             HirExpressionKind::ForLockstep { .. } | HirExpressionKind::ForFields { .. } => {
                 self.decline(expr.span, "unproved_loop_form");
             }
@@ -2612,6 +2636,10 @@ impl WrittenAccesses {
 struct ProveInput<'a, 'm> {
     body: &'a HirBlock,
     source: &'a HirExpression,
+    /// Further aligned sources of a lockstep lane, fetched at the same coordinate.
+    aligned: &'a [HirExpression],
+    /// Element bindings of the aligned sources, lane-private like the first.
+    extra_bindings: &'a [DefId],
     coords: &'a [(DefId, Symbol)],
     binding: DefId,
     mutable: bool,
@@ -2641,11 +2669,31 @@ fn collect_accesses(proof: &mut BodyProof<'_>, input: &ProveInput<'_, '_>) {
     let ProveInput {
         body,
         source,
+        aligned,
+        extra_bindings,
         coords,
         binding,
         mutable,
         ..
     } = *input;
+    // A lockstep lane is one axis: every aligned source is read at the lane's
+    // own coordinate and every element binding is lane-private.
+    if !aligned.is_empty() {
+        let own = coordinates_of(coords);
+        proof.enter_loop(own.clone(), binding, source, body);
+        let owner = proof.loops.len() - 1;
+        proof.loops[owner]
+            .owned
+            .extend(extra_bindings.iter().copied());
+        for extra in aligned {
+            proof.fetch(extra, own.clone());
+            proof.receiver(extra);
+        }
+        proof.fetch(source, own);
+        proof.visit_block(body);
+        proof.stack.pop();
+        return;
+    }
     if let HirExpressionKind::Range {
         start,
         end,
@@ -2946,7 +2994,42 @@ struct Loops<'a> {
 }
 impl HirVisitor for Loops<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::For {
+        // A lockstep lane is one axis of the head: every aligned source is
+        // read at one coordinate and each element binding is lane-private.
+        let lockstep = match &expr.kind {
+            HirExpressionKind::ForLockstep {
+                thread: Some(_),
+                sources,
+                coordinates,
+                bindings,
+                body,
+                mutable,
+                ..
+            } if !sources.is_empty() && !bindings.is_empty() => {
+                Some((sources, coordinates, bindings, body, mutable))
+            }
+            _ => None,
+        };
+        if let Some((sources, coordinates, bindings, body, mutable)) = lockstep {
+            let extra_bindings: Vec<DefId> = bindings[1..].iter().map(|(def, _)| *def).collect();
+            self.errors.extend(prove(ProveInput {
+                body,
+                source: &sources[0],
+                aligned: &sources[1..],
+                extra_bindings: &extra_bindings,
+                coords: coordinates,
+                binding: bindings[0].0,
+                mutable: *mutable,
+                aliases: self.aliases,
+                module: self.module,
+                types: self.types,
+                interner: self.interner,
+                numeric_params: self.numeric_params,
+            }));
+            let mut ends = ends::Ends::new();
+            ends.visit_block(body);
+            self.errors.extend(ends.errors);
+        } else if let HirExpressionKind::For {
             filum: Some(_),
             coordinates,
             binding,
@@ -2959,6 +3042,8 @@ impl HirVisitor for Loops<'_> {
             self.errors.extend(prove(ProveInput {
                 body,
                 source: iter,
+                aligned: &[],
+                extra_bindings: &[],
                 coords: coordinates,
                 binding: *binding,
                 mutable: *mutable,
@@ -2986,6 +3071,10 @@ impl HirVisitor for NeedsProof {
         if matches!(
             expr.kind,
             HirExpressionKind::For { filum: Some(_), .. }
+                | HirExpressionKind::ForLockstep {
+                    thread: Some(_),
+                    ..
+                }
                 | HirExpressionKind::Reduction { body: Some(_), .. }
                 | HirExpressionKind::CarriedReduce { .. }
                 | HirExpressionKind::Scan { .. }
@@ -3247,6 +3336,7 @@ impl HirVisitor for NestedGroups {
     fn visit_expr(&mut self, expr: &HirExpression) {
         let filum = match &expr.kind {
             HirExpressionKind::For { filum, .. } => *filum,
+            HirExpressionKind::ForLockstep { thread, .. } => *thread,
             _ => None,
         };
         if let Some(filum) = filum {

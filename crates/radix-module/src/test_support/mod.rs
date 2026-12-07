@@ -170,6 +170,54 @@ pub fn test_session_la(target: Target) -> Session {
     )
 }
 
+/// Check a raw emitter's refusal after adding lane metadata to a supported carried fold.
+///
+/// # Panics
+///
+/// Panics if the plain fixture does not analyze and emit, or its threaded variant
+/// does not fail with the requested issue.
+#[track_caller]
+pub fn assert_threaded_carried_lockstep_refused(
+    target: Target,
+    issue: &str,
+    emit: impl Fn(&crate::driver::AnalyzedModule) -> Result<(), crate::codegen::CodegenError>,
+) {
+    use radix_hir::visit::{HirVisitorMut, walk_expr_mut};
+    use radix_hir::{HirExpression, HirExpressionKind as E, HirFilum, HirFilumMode};
+
+    struct ThreadFold(usize);
+    impl HirVisitorMut for ThreadFold {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if let E::CarriedReduce { nest, .. } = &mut expr.kind
+                && let E::ForLockstep { thread, .. } = &mut nest.kind
+            {
+                *thread = Some(HirFilum { mode: HirFilumMode::Lane, domain: 7 });
+                self.0 += 1;
+            }
+            walk_expr_mut(self, expr);
+        }
+    }
+
+    let source =
+        include_str!("../../../../corpus/reference/concept/range-head-sugar-en/invalid-carried-aligned-length.fab");
+    let mut analyzed =
+        crate::driver::analyze_source(&test_session(target), "aligned-fold.fab", source, Default::default())
+            .expect("analyze the plain carried fold");
+    emit(&analyzed).expect("the plain carried fold must emit");
+
+    let mut inject = ThreadFold(0);
+    inject.visit_program_mut(&mut analyzed.hir);
+    assert_eq!(inject.0, 1, "fixture must have one aligned carried fold");
+    let error = emit(&analyzed).expect_err("thread directive must not become a sequential fold");
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == issue),
+        "{error:?}"
+    );
+}
+
 /// Resolve and create the shared Cargo test temporary root.
 ///
 /// Prefers `CARGO_TARGET_TMPDIR` verbatim, trusting Cargo/the caller to supply a managed location.

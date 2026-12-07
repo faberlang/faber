@@ -2464,6 +2464,14 @@ pub enum HirExpressionKind {
         body: HirBlock,
         /// Whether the source declared the element binders `varia`.
         mutable: bool,
+        /// Authored `thread lane` directive, carried as data like the
+        /// [`HirExpressionKind::For`] lane field. The lockstep clause is one
+        /// axis of the whole-head lane: every source is fetched at the same
+        /// coordinate and the loop owns one element per source. A standalone
+        /// threaded lockstep mints its own domain; a clause of a comma head
+        /// shares that head's domain. `None` is an ordinary sequential walk.
+        #[serde(default)]
+        thread: Option<HirFilum>,
     },
 
     /// Concrete field walk `itera ex <subject> apud [name] <value>`.

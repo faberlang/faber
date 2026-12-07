@@ -258,6 +258,7 @@ fn row_loops_count_one_each() {
             filter: None,
             body: body_block.clone(),
             mutable: false,
+            thread: None,
         })]),
         2,
         "IteraLockstep"

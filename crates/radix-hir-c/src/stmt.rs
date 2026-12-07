@@ -1069,7 +1069,11 @@ impl Emitter<'_> {
                 filter,
                 body,
                 mutable,
+                thread,
             } => {
+                if thread.is_some() {
+                    return Err(unsupported("thread lane on a lockstep walk"));
+                }
                 let materialized = radix_codegen_shared::for_guards::materialize_for_guards(
                     body,
                     *guard_prelude_len,

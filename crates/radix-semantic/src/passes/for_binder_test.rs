@@ -1785,7 +1785,9 @@ functio walk(tensor<numerus, [4]> ys) → vacuum {
 }
 
 #[test]
-fn declines_filum_clause_on_lockstep_series() {
+fn lockstep_lane_clause_keeps_the_equal_extent_law() {
+    // The lane clause now rides the lockstep node instead of being refused by
+    // lowering; the equal-extent law still applies to the aligned sources.
     test_support::assert_rejects_with_id_la(
         r"
 functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
@@ -1794,7 +1796,7 @@ functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
     }
 }
 ",
-        radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
+        radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
     );
 }
 
@@ -1811,8 +1813,7 @@ functio grid_walk(numerus m, numerus n) → vacuum {
 
 #[test]
 fn nested_multi_binder_range_still_refuses_filum() {
-    // `IteraRange` and lockstep nodes cannot carry per-loop lane metadata, so
-    // a nested clause that binds several values still refuses the lane.
+    // A single range with multiple binders is still a malformed product clause.
     test_support::assert_rejects_with_id_la(
         r"
 functio bad() → vacuum {
@@ -1822,13 +1823,17 @@ functio bad() → vacuum {
 ",
         radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
     );
+}
+
+#[test]
+fn nested_lockstep_lane_keeps_the_equal_extent_law() {
     test_support::assert_rejects_with_id_la(
         r"
 functio declined(numerus n, lista<numerus> left, lista<numerus> right) → vacuum {
     itera ante n, ex left cum right filum lane sit i, a cum b { }
 }
 ",
-        radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
+        radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
     );
 }
 

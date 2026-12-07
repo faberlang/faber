@@ -975,6 +975,7 @@ fn for_until_and_filter_guards_preserve_head_order() {
             filter: Some(Box::new(path(114, DefId(6)))),
             body: HirBlock::simple(Vec::new(), None, Span::default()),
             mutable: false,
+            thread: None,
         },
         ty: None,
         span: Span::default(),
@@ -999,6 +1000,7 @@ fn for_until_and_filter_guards_preserve_head_order() {
             filter: Some(Box::new(path(119, DefId(6)))),
             body: HirBlock::simple(Vec::new(), None, Span::default()),
             mutable: false,
+            thread: None,
         },
         ty: None,
         span: Span::default(),
@@ -1008,4 +1010,48 @@ fn for_until_and_filter_guards_preserve_head_order() {
         rendered_lockstep_while.starts_with("for from xs with ys let x with y while done if ok {"),
         "lockstep loop must preserve `while` verbatim before `if`: {rendered_lockstep_while}"
     );
+}
+
+#[test]
+fn mixed_lane_head_with_distinct_domains_stays_nested() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let n = interner.intern("n");
+    let mut outer = nested_threaded_loops(4, &mut interner, false);
+    let HirExpressionKind::For { body, .. } = &mut outer.kind else {
+        panic!("outer loop")
+    };
+    let HirStatementKind::Expr(inner) = &mut body.statements[0].kind else {
+        panic!("nested loop")
+    };
+    let HirExpressionKind::For {
+        iter,
+        filum,
+        binding,
+        binding_name,
+        body,
+        ..
+    } = &inner.kind
+    else {
+        panic!("inner loop")
+    };
+    inner.kind = HirExpressionKind::ForLockstep {
+        sources: vec![(**iter).clone(), range(50, false, DefId(1), false)],
+        coordinates: Vec::new(),
+        bindings: vec![(*binding, *binding_name), (DefId(7), interner.intern("k"))],
+        guard_prelude_len: 0,
+        guard: None,
+        filter: None,
+        body: body.clone(),
+        mutable: false,
+        thread: *filum,
+    };
+    let names = FxHashMap::from_iter([(DefId(1), n)]);
+    let codegen = FaberCodegen::new(&types, &interner);
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(&outer, &names, &EnglishSurface, &mut writer);
+    let emitted = writer.finish();
+    assert_eq!(emitted.matches("thread lane").count(), 2, "{emitted}");
+    assert_eq!(emitted.matches("for range").count(), 2, "{emitted}");
+    assert!(!emitted.contains(", range"), "{emitted}");
 }

@@ -230,3 +230,18 @@ fn english_mutable_lockstep_roundtrips() {
     let result = radix_semantic::analyze(&program, &config, &mut reparsed.interner);
     assert!(result.success(), "{:?}\n{emitted}", result.diagnostics);
 }
+
+#[test]
+fn mixed_lane_heads_roundtrip_in_both_orders() {
+    for (clauses, binders) in [
+        ("ante 2 cum ante 2, ante 3", "a ↦ fractus cum b, c"),
+        ("ante 3, ante 2 cum ante 2", "c, a cum b ↦ fractus"),
+    ] {
+        let head = format!("itera {clauses} apud [i, j] filum lane sit {binders}");
+        let source = format!("incipit {{ {head} {{ tacet }} }}");
+        let emitted = emit(&source);
+        assert!(emitted.contains(&head), "{emitted}");
+        assert_eq!(emitted.matches("filum lane").count(), 1, "{emitted}");
+        assert_eq!(emit(&emitted), emitted);
+    }
+}

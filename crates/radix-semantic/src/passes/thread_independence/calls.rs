@@ -972,6 +972,11 @@ impl HirVisitor for ReductionTerms<'_> {
                 iter,
                 ..
             } => self.visit_expr(iter),
+            HirExpressionKind::ForLockstep {
+                thread: Some(_),
+                sources,
+                ..
+            } => sources.iter().for_each(|source| self.visit_expr(source)),
             HirExpressionKind::Reduction {
                 coordinates,
                 walk_coordinates,
@@ -1939,6 +1944,16 @@ impl HirVisitor for EffectScan<'_> {
                 ..
             } => {
                 self.visit_expr(iter);
+                return;
+            }
+            HirExpressionKind::ForLockstep {
+                thread: Some(_),
+                sources,
+                ..
+            } => {
+                for source in sources {
+                    self.visit_expr(source);
+                }
                 return;
             }
             HirExpressionKind::Call(callee, _, args, _) => match &callee.kind {

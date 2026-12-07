@@ -997,7 +997,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 151 adds distinct shaped conversion and assignment expressions with glyph spans.
 /// Version 152 adds the authored closure `then` presentation mark.
 /// Version 153 adds associated-size supply presentation marks.
-pub const SCHEMA_VERSION: u32 = 153;
+/// Version 154 adds the lockstep walk's thread-lane directive.
+pub const SCHEMA_VERSION: u32 = 154;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

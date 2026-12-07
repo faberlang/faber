@@ -13,12 +13,35 @@ use radix_hir::visit::{
     HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_stmt, walk_stmt_mut,
 };
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirFieldStep, HirForMode, HirLocal,
-    HirLoopGuard, HirLoopGuardPolarity, HirOwnerRef, HirRangeKind, HirStatement, HirStatementKind,
-    HirTypeSite, HirTypeSlot,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirFieldStep, HirFilum, HirForMode,
+    HirLocal, HirLoopGuard, HirLoopGuardPolarity, HirOwnerRef, HirRangeKind, HirStatement,
+    HirStatementKind, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Span, Symbol, TokenKind};
 use radix_types::TypeId;
+
+struct LaneClause<'a> {
+    expr: &'a HirExpression,
+    thread: HirFilum,
+    mutable: bool,
+    body: &'a HirBlock,
+    coordinates: &'a [(DefId, Symbol)],
+    guard: Option<&'a HirLoopGuard>,
+    filter: Option<&'a HirExpression>,
+    kind: LaneClauseKind<'a>,
+}
+
+enum LaneClauseKind<'a> {
+    Single {
+        mode: HirForMode,
+        source: &'a HirExpression,
+        binder: (DefId, Symbol),
+    },
+    Lockstep {
+        sources: &'a [HirExpression],
+        binders: &'a [(DefId, Symbol)],
+    },
+}
 
 /// Localized loop-binder keyword (`sit` / `varia`) for single-word binder slots.
 pub(super) fn loop_binder_keyword(mutable: bool, surface: &impl KeywordSurface) -> &str {
@@ -270,8 +293,8 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        if let Some((chain, final_body)) = self.filum_comma_chain(expr) {
-            self.write_filum_comma_chain_expr(&chain, final_body, env, writer);
+        if let Some(chain) = self.filum_comma_chain(expr) {
+            self.write_filum_comma_chain_expr(&chain, env, writer);
             return;
         }
         self.write_single_itera_expr(expr, env, writer);
@@ -280,102 +303,74 @@ impl crate::FaberCodegen<'_> {
     /// Emit a collapsed comma-head `itera ... filum lane let b0, b1 { ... }` loop.
     fn write_filum_comma_chain_expr<S: KeywordSurface>(
         &self,
-        chain: &[&HirExpression],
-        final_body: &HirBlock,
+        chain: &[LaneClause<'_>],
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        let Some(first) = chain.first() else {
-            return;
-        };
-        let HirExpressionKind::For {
-            filum: thread_clause,
-            mutable,
-            ..
-        } = &first.kind
-        else {
+        let (Some(first), Some(last)) = (chain.first(), chain.last()) else {
             return;
         };
         writer.write(env.surface.keyword(TokenKind::Itera));
         writer.write(" ");
-        for (index, nested) in chain.iter().enumerate() {
+        let mut chain_coords = Vec::new();
+        for (index, clause) in chain.iter().enumerate() {
             if index > 0 {
                 writer.write(", ");
             }
-            if let HirExpressionKind::For { mode, iter, .. } = &nested.kind {
-                self.write_itera_clause_source(*mode, iter, env, writer);
+            match clause.kind {
+                LaneClauseKind::Single { mode, source, .. } => {
+                    self.write_itera_clause_source(mode, source, env, writer);
+                }
+                LaneClauseKind::Lockstep { sources, .. } => {
+                    self.write_lockstep_sources(sources, env, writer);
+                }
             }
-        }
-        let mut chain_coords = Vec::new();
-        for nested in chain {
-            if let HirExpressionKind::For { coordinates, .. } = &nested.kind {
-                chain_coords.extend(coordinates.iter().copied());
-            }
-            if let Some(witness) = self.range_coord_for(nested) {
+            chain_coords.extend_from_slice(clause.coordinates);
+            if let Some(witness) = self.range_coord_for(clause.expr) {
                 chain_coords.push((witness.local, witness.name));
             }
         }
         self.write_apud_coordinates(&chain_coords, env.surface, writer);
-        self.write_thread_clause(thread_clause.map(|f| f.mode), env.surface, writer);
+        self.write_thread_clause(Some(first.thread.mode), env.surface, writer);
         writer.write(" ");
-        write_loop_binder_marker(writer, *mutable, env.surface);
+        write_loop_binder_marker(writer, first.mutable, env.surface);
         writer.write(" ");
-        for (index, nested) in chain.iter().enumerate() {
+        for (index, clause) in chain.iter().enumerate() {
             if index > 0 {
                 writer.write(", ");
             }
-            if let HirExpressionKind::For {
-                binding,
-                binding_name,
-                body,
-                ..
-            } = &nested.kind
-            {
-                self.write_itera_binder(nested, *binding, *binding_name, body, env, writer);
-            }
-        }
-        if let Some(last) = chain.last()
-            && let HirExpressionKind::For { guard, filter, .. } = &last.kind
-        {
-            self.write_loop_guards(guard.as_ref(), filter.as_deref(), env, writer);
-        }
-        writer.writeln(" {");
-        let range_skip = usize::from(
-            chain
-                .last()
-                .is_some_and(|last| self.range_coord_for(last).is_some()),
-        );
-        let Some(last) = chain.last() else { return };
-        let conversion_skip = if let HirExpressionKind::For {
-            binding,
-            binding_name,
-            body,
-            ..
-        } = &last.kind
-        {
-            if let Some((_, _, index)) = self.itera_conversion(last, *binding, *binding_name, body)
-            {
-                if index != range_skip {
-                    self.record_type_emission_error(CodegenError::impossible(
-                        "misplaced loop binder conversion",
-                        vec![],
-                    ));
-                    0
-                } else {
-                    1
+            match clause.kind {
+                LaneClauseKind::Single {
+                    binder: (def, name),
+                    ..
+                } => {
+                    self.write_itera_binder(clause.expr, def, name, clause.body, env, writer);
                 }
-            } else {
-                0
+                LaneClauseKind::Lockstep { binders, .. } => {
+                    self.write_lockstep_binders(clause.expr, binders, clause.body, env, writer);
+                }
             }
-        } else {
+        }
+        self.write_loop_guards(last.guard, last.filter, env, writer);
+        writer.writeln(" {");
+        let prefix = self.lane_clause_prefix(last).unwrap_or_else(|| {
+            self.record_type_emission_error(CodegenError::impossible(
+                "misplaced loop binder conversion",
+                vec![],
+            ));
             0
+        });
+        let start = if matches!(last.kind, LaneClauseKind::Single { .. }) {
+            prefix
+                + self
+                    .destructure_run(&last.body.statements[prefix..])
+                    .map_or(0, |(binding, _)| binding.stmt_ids.len())
+        } else {
+            prefix
         };
-        let prefix = range_skip + conversion_skip;
-        let pattern = self.destructure_run(&final_body.statements[prefix..]);
-        let start = prefix + pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
         writer.indented(|writer| {
-            self.write_block_from(final_body, start, env.names, env.surface, writer);
-            self.write_block_end_trivia(final_body, writer);
+            self.write_block_from(last.body, start, env.names, env.surface, writer);
+            self.write_block_end_trivia(last.body, writer);
         });
         writer.write("}");
     }
@@ -465,21 +460,63 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
+        if let Some(chain) = self.filum_comma_chain(expr) {
+            self.write_filum_comma_chain_expr(&chain, env, writer);
+            return;
+        }
         let HirExpressionKind::ForLockstep {
             sources,
             coordinates,
             bindings,
+            guard_prelude_len: _,
             guard,
             filter,
             body,
             mutable,
-            ..
+            thread,
         } = &expr.kind
         else {
             return;
         };
         writer.write(env.surface.keyword(TokenKind::Itera));
         writer.write(" ");
+        self.write_lockstep_sources(sources, env, writer);
+        if let Some((_, coordinate_name)) = coordinates.first() {
+            writer.write(" ");
+            writer.write(env.surface.keyword(TokenKind::Apud));
+            writer.write(" [");
+            writer.write(&self.symbol_to_string(*coordinate_name));
+            writer.write("]");
+        }
+        self.write_thread_clause(thread.map(|f| f.mode), env.surface, writer);
+        if bindings.iter().any(|(binder, name)| {
+            self.presentation
+                .loops
+                .converted_binders
+                .contains_key(&(expr.id, *binder))
+                || !self.is_synthetic_itera_binder(*name)
+        }) {
+            writer.write(" ");
+            write_loop_binder_marker(writer, *mutable, env.surface);
+            writer.write(" ");
+            self.write_lockstep_binders(expr, bindings, body, env, writer);
+        }
+        let start = self.itera_series_skip(expr, bindings, body);
+        self.write_loop_guards(guard.as_ref(), filter.as_deref(), env, writer);
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            self.write_block_from(body, start, env.names, env.surface, writer);
+            self.write_block_end_trivia(body, writer);
+        });
+        writer.write("}");
+    }
+
+    fn write_lockstep_sources<S: KeywordSurface>(
+        &self,
+        sources: &[HirExpression],
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
         let range_head = sources
             .first()
             .is_some_and(|source| matches!(source.kind, HirExpressionKind::Range { .. }));
@@ -506,42 +543,26 @@ impl crate::FaberCodegen<'_> {
                 );
             }
         }
-        if let Some((_, coordinate_name)) = coordinates.first() {
-            writer.write(" ");
-            writer.write(env.surface.keyword(TokenKind::Apud));
-            writer.write(" [");
-            writer.write(&self.symbol_to_string(*coordinate_name));
-            writer.write("]");
-        }
-        if bindings.iter().any(|(binder, name)| {
-            self.presentation
-                .loops
-                .converted_binders
-                .contains_key(&(expr.id, *binder))
-                || !self.is_synthetic_itera_binder(*name)
-        }) {
-            writer.write(" ");
-            write_loop_binder_marker(writer, *mutable, env.surface);
-            writer.write(" ");
-            let sep = format!(
-                " {} ",
-                env.surface.contextual_keyword(radix_lexer::KeywordId::Cum)
-            );
-            for (index, (binder, name)) in bindings.iter().enumerate() {
-                if index > 0 {
-                    writer.write(&sep);
-                }
-                self.write_itera_binder(expr, *binder, *name, body, env, writer);
+    }
+
+    fn write_lockstep_binders<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        bindings: &[(DefId, Symbol)],
+        body: &HirBlock,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let sep = format!(
+            " {} ",
+            env.surface.contextual_keyword(radix_lexer::KeywordId::Cum)
+        );
+        for (index, (binder, name)) in bindings.iter().enumerate() {
+            if index > 0 {
+                writer.write(&sep);
             }
+            self.write_itera_binder(expr, *binder, *name, body, env, writer);
         }
-        let start = self.itera_series_skip(expr, bindings, body);
-        self.write_loop_guards(guard.as_ref(), filter.as_deref(), env, writer);
-        writer.writeln(" {");
-        writer.indented(|writer| {
-            self.write_block_from(body, start, env.names, env.surface, writer);
-            self.write_block_end_trivia(body, writer);
-        });
-        writer.write("}");
     }
 
     /// Emit a field-walk `itera ex source apud [field_name] sit field_val { ... }` loop.
@@ -853,90 +874,90 @@ impl crate::FaberCodegen<'_> {
         (first.id == witness.stmt_id).then_some(witness)
     }
 
-    /// Collect a comma-head chain only when every nested node represents the
-    /// same lane domain and its containing block consists solely of that next loop
-    /// (after any synthesized range `apud` coordinate local).
-    fn filum_comma_chain<'a>(
-        &self,
-        expression: &'a HirExpression,
-    ) -> Option<(Vec<&'a HirExpression>, &'a HirBlock)> {
-        let HirExpressionKind::For {
-            filum: Some(lane),
-            mutable,
-            binding,
-            binding_name,
-            ..
-        } = &expression.kind
-        else {
-            return None;
+    fn lane_clause<'a>(&self, expr: &'a HirExpression) -> Option<LaneClause<'a>> {
+        let printable = |def, name| {
+            !self.is_synthetic_itera_binder(name)
+                || self
+                    .presentation
+                    .loops
+                    .converted_binders
+                    .contains_key(&(expr.id, def))
         };
-        if self.is_synthetic_itera_binder(*binding_name)
-            && !self
-                .presentation
-                .loops
-                .converted_binders
-                .contains_key(&(expression.id, *binding))
-        {
-            return None;
-        }
-        let lane = lane.domain;
-        let mutable = *mutable;
-        let mut current = expression;
-        let mut chain = Vec::new();
-        let mut final_body = None;
-        while let HirExpressionKind::For {
-            filum: Some(current_lane),
-            mutable: current_mutable,
-            binding,
-            binding_name,
-            body,
-            ..
-        } = &current.kind
-        {
-            if current_lane.domain != lane
-                || *current_mutable != mutable
-                || (self.is_synthetic_itera_binder(*binding_name)
-                    && !self
-                        .presentation
-                        .loops
-                        .converted_binders
-                        .contains_key(&(current.id, *binding)))
+        let (thread, mutable, body, coordinates, guard, filter, kind) = match &expr.kind {
+            HirExpressionKind::For {
+                filum: Some(thread),
+                mutable,
+                binding,
+                binding_name,
+                body,
+                coordinates,
+                guard,
+                filter,
+                mode,
+                iter,
+                ..
+            } if printable(*binding, *binding_name) => (
+                thread,
+                mutable,
+                body,
+                coordinates,
+                guard,
+                filter,
+                LaneClauseKind::Single {
+                    mode: *mode,
+                    source: iter,
+                    binder: (*binding, *binding_name),
+                },
+            ),
+            HirExpressionKind::ForLockstep {
+                thread: Some(thread),
+                mutable,
+                bindings,
+                body,
+                coordinates,
+                guard,
+                filter,
+                sources,
+                ..
+            } if !bindings.is_empty()
+                && bindings.iter().all(|&(def, name)| printable(def, name)) =>
             {
-                break;
+                (
+                    thread,
+                    mutable,
+                    body,
+                    coordinates,
+                    guard,
+                    filter,
+                    LaneClauseKind::Lockstep {
+                        sources,
+                        binders: bindings,
+                    },
+                )
             }
-            chain.push(current);
-            final_body = Some(body);
-            let Some(nested) = self.next_matching_filum_itera(current, body, lane, mutable) else {
-                break;
-            };
-            current = nested;
-        }
-        (chain.len() > 1)
-            .then_some(final_body)
-            .flatten()
-            .map(|body| (chain, body))
+            _ => return None,
+        };
+        Some(LaneClause {
+            expr,
+            thread: *thread,
+            mutable: *mutable,
+            body,
+            coordinates,
+            guard: guard.as_ref(),
+            filter: filter.as_deref(),
+            kind,
+        })
     }
 
-    /// Return the sole nested `Itera` matching `(lane, mutable)` inside `body`, if any.
-    fn next_matching_filum_itera<'a>(
-        &self,
-        current: &HirExpression,
-        body: &'a HirBlock,
-        lane: u32,
-        mutable: bool,
-    ) -> Option<&'a HirExpression> {
-        if body.expr.is_some() || body.breakable.is_some() {
-            return None;
-        }
-        let mut skip = usize::from(self.range_coord_for(current).is_some());
-        if let HirExpressionKind::For {
-            binding,
-            binding_name,
-            ..
-        } = &current.kind
-        {
-            if let Some((_, _, index)) =
-                self.itera_conversion(current, *binding, *binding_name, body)
+    /// Count the leading statements re-sugared as coordinates or binder conversions.
+    fn lane_clause_prefix(&self, clause: &LaneClause<'_>) -> Option<usize> {
+        let mut skip = usize::from(self.range_coord_for(clause.expr).is_some());
+        let binders = match &clause.kind {
+            LaneClauseKind::Single { binder, .. } => std::slice::from_ref(binder),
+            LaneClauseKind::Lockstep { binders, .. } => binders,
+        };
+        for &(def, name) in binders {
+            if let Some((_, _, index)) = self.itera_conversion(clause.expr, def, name, clause.body)
             {
                 if index != skip {
                     return None;
@@ -944,34 +965,38 @@ impl crate::FaberCodegen<'_> {
                 skip += 1;
             }
         }
-        let [statement] = body.statements.get(skip..)? else {
-            return None;
-        };
-        let HirStatementKind::Expr(nested) = &statement.kind else {
-            return None;
-        };
-        let HirExpressionKind::For {
-            filum: Some(nested_lane),
-            mutable: nested_mutable,
-            binding: nested_def,
-            binding_name: nested_binding,
-            ..
-        } = &nested.kind
-        else {
-            return None;
-        };
-        if nested_lane.domain != lane
-            || *nested_mutable != mutable
-            || (self.is_synthetic_itera_binder(*nested_binding)
-                && !self
-                    .presentation
-                    .loops
-                    .converted_binders
-                    .contains_key(&(nested.id, *nested_def)))
-        {
-            return None;
+        Some(skip)
+    }
+
+    /// Collect contiguous clauses of one lane domain, never crossing authored statements.
+    fn filum_comma_chain<'a>(&self, expression: &'a HirExpression) -> Option<Vec<LaneClause<'a>>> {
+        let mut chain = vec![self.lane_clause(expression)?];
+        while let Some(current) = chain.last() {
+            if current.guard.is_some()
+                || current.filter.is_some()
+                || current.body.expr.is_some()
+                || current.body.breakable.is_some()
+            {
+                break;
+            }
+            let Some(skip) = self.lane_clause_prefix(current) else {
+                break;
+            };
+            let Some([statement]) = current.body.statements.get(skip..) else {
+                break;
+            };
+            let HirStatementKind::Expr(nested) = &statement.kind else {
+                break;
+            };
+            let Some(next) = self.lane_clause(nested) else {
+                break;
+            };
+            if next.thread != current.thread || next.mutable != current.mutable {
+                break;
+            }
+            chain.push(next);
         }
-        Some(nested)
+        (chain.len() > 1).then_some(chain)
     }
 
     /// Emit one source clause of an `itera` head, preserving authored implied ranges.
