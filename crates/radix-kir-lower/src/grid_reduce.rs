@@ -807,6 +807,13 @@ fn contains_fault(block: &[Stmt]) -> bool {
     })
 }
 
+#[path = "grid_reduce_aligned.rs"]
+mod aligned;
+
+#[cfg(test)]
+#[path = "grid_reduce_aligned_test.rs"]
+mod aligned_tests;
+
 #[cfg(test)]
 #[path = "grid_reduce_fault_test.rs"]
 mod fault_walk_tests;
@@ -1095,9 +1102,10 @@ fn safe_statement(stmt: &Stmt, vars: &mut HashMap<VarId, bool>, term: &TermStage
 }
 
 /// Whether a term's per-element value is one pure expression over a fold
-/// element's index: no captures at all (if in doubt, none: a captured tensor
-/// read with an unproven index or a zero divisor faults) and bounded statements
-/// with expressions proven non-faulting. A float fold takes float arithmetic; an
+/// element's index: no captures but aligned reads of captured tensors (if in
+/// doubt, none: a captured tensor read with an unproven index or a zero
+/// divisor faults) and bounded statements with expressions proven
+/// non-faulting. A float fold takes float arithmetic; an
 /// integer fold also admits checked arithmetic on integer operands the
 /// interval proof bounds — typed constants of any width, element lanes,
 /// bindings and branch merges — with every intermediate inside ruling 17's
@@ -1105,23 +1113,37 @@ fn safe_statement(stmt: &Stmt, vars: &mut HashMap<VarId, bool>, term: &TermStage
 /// forms reduce to the signed word, which an `i64` fold always holds while a
 /// `u64` fold takes only range-proven values. Possible overflow or a zero
 /// divisor keeps the stage.
-fn fusable(term: &TermStage, elem: ScalarType) -> Option<Expr> {
-    if !term.captures.is_empty() || !no_fault_or_tensor_capture(term) {
+fn fusable(term: &TermStage, spec: &GridReduceSpec) -> Option<FusedValue> {
+    let elem = spec.elem;
+    // A read of the source at the element's own coordinates becomes a
+    // placeholder the fold element reads at its own index.
+    let static_count = match spec.count {
+        Size::Literal(n) => Some(n),
+        _ => None,
+    };
+    let (block, reads) = aligned::aligned_block(term, &spec.input, static_count)?;
+    if contains_fault(&block) {
         return None;
     }
+    let lanes = (0..term.element_lanes).map(|lane| VarId(term.element.0 + u32::from(lane)));
     let free: Vec<VarId> = term
         .coords
         .iter()
         .copied()
-        .chain((0..term.element_lanes).map(|lane| VarId(term.element.0 + u32::from(lane))))
+        .chain(lanes.clone())
+        .chain(reads.iter().map(|(var, _)| *var))
         .collect();
-    let float_vars: Vec<VarId> = if term.element_scalar.is_float() {
-        (0..term.element_lanes)
-            .map(|lane| VarId(term.element.0 + u32::from(lane)))
-            .collect()
+    let mut float_vars: Vec<VarId> = if term.element_scalar.is_float() {
+        lanes.clone().collect()
     } else {
         Vec::new()
     };
+    float_vars.extend(
+        reads
+            .iter()
+            .filter(|(_, buffer)| tensor_capture(term, buffer).is_some_and(|elem| elem.is_float()))
+            .map(|(var, _)| *var),
+    );
     // The element lanes load cells of `elem` and convert to the term's element
     // type. Only a conversion that cannot fault (an exact widening, or a float
     // destination under a plain policy) lets the lanes carry their type's
@@ -1140,7 +1162,7 @@ fn fusable(term: &TermStage, elem: ScalarType) -> Option<Expr> {
             _ => false,
         }
     };
-    let ranges = element_range
+    let ranges: HashMap<VarId, (i128, i128)> = element_range
         .filter(|_| convert_safe)
         .map(|range| {
             (0..term.element_lanes)
@@ -1151,8 +1173,18 @@ fn fusable(term: &TermStage, elem: ScalarType) -> Option<Expr> {
     if !convert_safe {
         return None;
     }
+    // An aligned read loads a cell of its capture, so it carries that type's
+    // range into the proof.
+    let ranges: HashMap<VarId, (i128, i128)> = ranges
+        .into_iter()
+        .chain(reads.iter().filter_map(|(var, buffer)| {
+            tensor_capture(term, buffer)
+                .and_then(radix_kir::semantics::integer_range)
+                .map(|range| (*var, range))
+        }))
+        .collect();
     let value = crate::lane::term_value_expr(
-        &term.block,
+        &block,
         &term.value,
         &HashMap::new(),
         &free,
@@ -1179,7 +1211,24 @@ fn fusable(term: &TermStage, elem: ScalarType) -> Option<Expr> {
             _ => return None,
         }
     }
-    Some(value)
+    Some(FusedValue { value, reads })
+}
+
+/// A term's value as one expression over its fold element, with the
+/// placeholders of its aligned captured-tensor reads ([`aligned::placeholder`]).
+struct FusedValue {
+    value: Expr,
+    reads: Vec<(VarId, String)>,
+}
+
+/// The cell type of the captured tensor a term reads under `buffer`.
+fn tensor_capture(term: &TermStage, buffer: &str) -> Option<ScalarType> {
+    term.captures.iter().find_map(|capture| match capture {
+        TermCapture::Tensor { name, elem, .. } if name == buffer => Some(*elem),
+        TermCapture::Tensor { .. } | TermCapture::Scalar { .. } | TermCapture::Record { .. } => {
+            None
+        }
+    })
 }
 
 /// A fusable term over a fold element: the term's statements inlined into one
@@ -1196,6 +1245,9 @@ struct FusedTerm {
     value_scalar: ScalarType,
     input: String,
     extents: Vec<Expr>,
+    /// The aligned captured-tensor reads: each placeholder reads its tensor's
+    /// cell at the fold element's own index.
+    reads: Vec<(VarId, String)>,
     compute: ScalarType,
 }
 
@@ -1209,6 +1261,9 @@ impl FusedTerm {
     /// type.
     fn at(&self, index: &Expr) -> Expr {
         let mut outer = HashMap::new();
+        for (var, buffer) in &self.reads {
+            outer.insert(*var, load(buffer_at(buffer, index.clone())));
+        }
         for (var, coord) in self
             .coords
             .iter()
@@ -1762,7 +1817,7 @@ fn declare_scratches(
 /// How a computed term reaches the fold: fused into the fold's element, fused
 /// into phase 1's lanes, or written once per element to a `terms` scratch.
 struct TermPlan {
-    fused: Option<Expr>,
+    fused: Option<FusedValue>,
     stmt_fused: bool,
     terms: Option<radix_kir::build::ScratchRef>,
 }
@@ -1774,13 +1829,14 @@ fn plan_terms(
     compute: ScalarType,
 ) -> TermPlan {
     let arg = is_arg(spec.op);
-    // A term that computes either fuses into the fold's element (no captures,
-    // one pure non-faulting expression per element: no `terms` scratch and
-    // no stage) or, when its statements cannot fault
+    // A term that computes either fuses into the fold's element (no capture
+    // but the source read at the element's own coordinates, one pure
+    // non-faulting expression per element: no `terms` scratch and no stage)
+    // or, when its statements cannot fault
     // and it captures no tensor, runs inside phase 1 over its fold partial's
     // own positions, or is written out once per element, ahead of the fold.
     let fused = if target.kind != TargetKind::Cranelift && !arg {
-        spec.term.as_ref().and_then(|term| fusable(term, spec.elem))
+        spec.term.as_ref().and_then(|term| fusable(term, spec))
     } else {
         None
     };
@@ -1956,10 +2012,19 @@ fn emit_reduction_stage(
     // one-expression element, and the `terms` scratch and stage disappear.
     // Its coordinate expressions name the source's axes, declared here.
     let fused = match (spec.term.as_ref(), plan.fused.as_ref()) {
-        (Some(term), Some(value)) => {
+        (Some(term), Some(fused)) => {
             let mut extents = Vec::with_capacity(usize::from(rank_of(term)));
             for axis in 0..rank_of(term) {
                 extents.push(convert(kernel.extent(&spec.input, axis), ScalarType::U64));
+            }
+            // Each aligned read binds its capture to the fold's stage.
+            for capture in &term.captures {
+                if let TermCapture::Tensor { name, elem, .. } = capture
+                    && name != &spec.input
+                    && fused.reads.iter().any(|(_, buffer)| buffer == name)
+                {
+                    kernel.buffer(name, *elem, Access::Read);
+                }
             }
             Some(FusedTerm {
                 coords: term.coords.clone(),
@@ -1967,10 +2032,11 @@ fn emit_reduction_stage(
                 elem: spec.elem,
                 element_scalar: term.element_scalar,
                 element_lanes: term.element_lanes,
-                value: value.clone(),
+                value: fused.value.clone(),
                 value_scalar: term.value_scalar,
                 input: spec.input.clone(),
                 extents,
+                reads: fused.reads.clone(),
                 compute: layout.compute,
             })
         }

@@ -1,0 +1,467 @@
+//! Aligned reads of a reduction term's captured tensors: a read at the
+//! element's own coordinates, the row-major linearization of the term's
+//! coordinates over the captured tensor's extents, behind that tensor's own
+//! bounds guards. Only a read of the reduction's own source is admitted: the
+//! coordinates are the source's, so the read names the fold element's own
+//! cell and its guards never fire. A read of any other captured tensor may
+//! leave that tensor's cells (the term body may index a kernel tensor the
+//! lockstep source rule did not shape-check), so it keeps the stage.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use radix_kir::ScalarType;
+use radix_kir::VarId;
+use radix_kir::ir::Expr;
+use radix_kir::ir::{ArithOp, CompareOp, Constant, Place, Stmt};
+
+use super::{TERM_VAR_BASE, TermCapture, TermStage};
+
+/// A factor of a symbolic index: the element's coordinate on an axis, or a
+/// captured tensor's extent on one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Factor {
+    Coord(u8),
+    Extent(String, u8),
+}
+
+/// A symbolic index: a polynomial over [`Factor`]s, each sorted monomial with
+/// its coefficient.
+type Poly = BTreeMap<Vec<Factor>, i128>;
+
+fn add(a: Poly, b: Poly, sign: i128) -> Poly {
+    let mut sum = a;
+    for (monomial, coefficient) in b {
+        *sum.entry(monomial).or_default() += sign * coefficient;
+    }
+    sum.retain(|_, coefficient| *coefficient != 0);
+    sum
+}
+
+fn mul(a: &Poly, b: &Poly) -> Poly {
+    let mut product = Poly::new();
+    for (left, x) in a {
+        for (right, y) in b {
+            let mut monomial = left.clone();
+            monomial.extend(right.iter().cloned());
+            monomial.sort();
+            *product.entry(monomial).or_default() += x * y;
+        }
+    }
+    product.retain(|_, coefficient| *coefficient != 0);
+    product
+}
+
+fn one(monomial: Vec<Factor>, coefficient: i128) -> Poly {
+    [(monomial, coefficient)].into_iter().collect()
+}
+
+/// The symbolic index of an expression over the bindings `env`: extents,
+/// integer constants, and their sums and products under exact 64-bit
+/// conversions. Anything else has no symbol.
+fn symbol(expr: &Expr, env: &HashMap<VarId, Poly>) -> Option<Poly> {
+    match expr {
+        Expr::Const(Constant::Int { value, .. }) => Some(one(Vec::new(), *value)),
+        Expr::Var(var) => env.get(var).cloned(),
+        Expr::ExtentOf { buffer, axis } => {
+            Some(one(vec![Factor::Extent(buffer.clone(), *axis)], 1))
+        }
+        // A coordinate (below its axis's `u32` extent) and an extent widen
+        // exactly into 64 bits, as do their products and sums inside the
+        // index domain.
+        Expr::Convert { value, to, .. } if matches!(to, ScalarType::I64 | ScalarType::U64) => {
+            symbol(value, env)
+        }
+        Expr::Arith(ArithOp::Add, a, b) => Some(add(symbol(a, env)?, symbol(b, env)?, 1)),
+        Expr::Arith(ArithOp::Sub, a, b) => Some(add(symbol(a, env)?, symbol(b, env)?, -1)),
+        Expr::Arith(ArithOp::Mul, a, b) => Some(mul(&symbol(a, env)?, &symbol(b, env)?)),
+        _ => None,
+    }
+}
+
+fn axis(axis: usize) -> u8 {
+    u8::try_from(axis).unwrap_or(u8::MAX)
+}
+
+/// The row-major position of the element's coordinates in a tensor of `rank`
+/// axes: `Σ coord(k) · Π extent(m)` for `m` above `k`.
+fn aligned_poly(buffer: &str, rank: usize) -> Poly {
+    let mut poly = Poly::new();
+    for k in 0..rank {
+        let mut monomial = vec![Factor::Coord(axis(k))];
+        for m in k + 1..rank {
+            monomial.push(Factor::Extent(buffer.to_owned(), axis(m)));
+        }
+        monomial.sort();
+        poly.insert(monomial, 1);
+    }
+    poly
+}
+
+/// The element count of a captured tensor: the product of its axes' extents.
+fn count_poly(buffer: &str, axes: usize) -> Poly {
+    let mut monomial: Vec<_> = (0..axes)
+        .map(|m| Factor::Extent(buffer.to_owned(), axis(m)))
+        .collect();
+    monomial.sort();
+    one(monomial, 1)
+}
+
+/// The placeholder an aligned read's value is bound to in the block the fusion
+/// evaluates: below the term's own ids, so it collides with no term variable,
+/// and substituted before any stage is built.
+pub(crate) fn placeholder(read: usize) -> VarId {
+    VarId(TERM_VAR_BASE - 1 - u32::try_from(read).unwrap_or(u32::MAX))
+}
+
+/// The term's block with every captured-tensor read at the element's own
+/// coordinates bound to a placeholder, the dead guards and the index
+/// arithmetic only they read removed; plus each placeholder and the tensor it
+/// reads. `None` when a captured tensor is read anywhere else, a guard is not
+/// an aligned read's own, or a fault remains.
+pub(super) fn aligned_block(
+    term: &TermStage,
+    source: &str,
+    static_count: Option<u64>,
+) -> Option<(Vec<Stmt>, Vec<(VarId, String)>)> {
+    let rank = term.coords.len();
+    // Every captured tensor a read may name; only the source's own reads fuse.
+    let buffers: Vec<(String, usize)> = term
+        .captures
+        .iter()
+        .filter_map(|capture| match capture {
+            TermCapture::Tensor { name, axes, .. } => Some((name.clone(), axes.len())),
+            TermCapture::Scalar { .. } | TermCapture::Record { .. } => None,
+        })
+        .collect();
+    if buffers.is_empty() {
+        return Some((term.block.clone(), Vec::new()));
+    }
+    // Any other captured tensor keeps the whole term in its stage, read or
+    // not: the stage is the form its captures were lowered for.
+    if buffers.iter().any(|(buffer, _)| buffer != source) {
+        return None;
+    }
+    // A symbol must denote the same binding wherever it is used. Exclude
+    // variables written more than once, including writes in control flow.
+    let mut rebound = HashSet::new();
+    find_rebound(&term.block, &mut HashSet::new(), &mut rebound);
+    let position = aligned_poly(source, rank);
+    let count = count_poly(source, rank);
+    // Pass A: recognize guards and loads with the bindings in scope at each
+    // statement. A binding created later cannot justify an earlier guard.
+    let mut env: HashMap<VarId, Poly> = term
+        .coords
+        .iter()
+        .enumerate()
+        .map(|(k, coord)| (*coord, one(vec![Factor::Coord(axis(k))], 1)))
+        .collect();
+    let mut bindings = HashMap::new();
+    let mut aligned_indices = HashSet::new();
+    let mut aligned_loads = Vec::new();
+    let mut guards = Vec::new();
+    let mut loads = 0;
+    for (at, stmt) in term.block.iter().enumerate() {
+        reads_of_stmt(stmt, &mut |expr| {
+            if let Expr::Load {
+                from: Place::Buffer { param, .. },
+                ..
+            } = expr
+                && buffers.iter().any(|(buffer, _)| buffer == param)
+            {
+                loads += 1;
+            }
+        });
+        let (var, value) = match stmt {
+            Stmt::Let { var, value } | Stmt::Assign { var, value } => (*var, value),
+            Stmt::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                if let Some((index, limit)) = guard_of(
+                    cond,
+                    then_block,
+                    else_block,
+                    &env,
+                    &position,
+                    &count,
+                    static_count,
+                ) {
+                    guards.push((at, index, limit));
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if let Some((index, buffer)) = aligned_load(value, &buffers, source, rank, &env) {
+            aligned_indices.insert(index);
+            aligned_loads.push((at, var, buffer));
+        }
+        if !rebound.contains(&var)
+            && let Some(poly) = symbol(value, &env)
+        {
+            bindings.insert(var, value.clone());
+            env.insert(var, poly);
+        } else {
+            env.remove(&var);
+        }
+    }
+    // Every captured-tensor load is an aligned top-level one; any other read
+    // of a capture keeps the stage.
+    if loads != aligned_loads.len() {
+        return None;
+    }
+    // Pass B: the aligned loads take placeholders, their guards go, and so
+    // does the index arithmetic nothing else reads.
+    let mut block = term.block.clone();
+    let mut reads = Vec::new();
+    for (at, var, buffer) in aligned_loads {
+        reads.push((placeholder(reads.len()), buffer));
+        let placeholder = placeholder(reads.len() - 1);
+        block[at] = match &block[at] {
+            Stmt::Let { var: let_var, .. } if *let_var == var => Stmt::Let {
+                var,
+                value: Expr::Var(placeholder),
+            },
+            Stmt::Assign { .. } => Stmt::Assign {
+                var,
+                value: Expr::Var(placeholder),
+            },
+            _ => return None,
+        };
+    }
+    let mut arithmetic = HashSet::new();
+    let mut drop_guards = vec![false; block.len()];
+    for (at, index, limit) in guards {
+        if !aligned_indices.contains(&index) {
+            continue;
+        }
+        let mut vars = HashSet::from([index]);
+        read_vars_of(limit, &mut |var| {
+            vars.insert(var);
+        });
+        closure(&vars, &bindings, &mut arithmetic);
+        drop_guards[at] = true;
+    }
+    let mut kept = Vec::with_capacity(block.len());
+    for (stmt, drop) in block.into_iter().zip(drop_guards) {
+        if !drop {
+            kept.push(stmt);
+        }
+    }
+    prune(&mut kept, &arithmetic);
+    (!super::contains_fault(&kept)).then_some((kept, reads))
+}
+
+/// The value that loads the source at the element's own coordinates: the
+/// variable the load indexes and the source. Any other captured tensor keeps
+/// its stage.
+fn aligned_load(
+    value: &Expr,
+    buffers: &[(String, usize)],
+    source: &str,
+    rank: usize,
+    env: &HashMap<VarId, Poly>,
+) -> Option<(VarId, String)> {
+    let Expr::Load {
+        from: Place::Buffer { param, index },
+        ..
+    } = value
+    else {
+        return None;
+    };
+    if param != source {
+        return None;
+    }
+    let (buffer, axes) = buffers.iter().find(|(buffer, _)| buffer == param)?;
+    if *axes != rank {
+        return None;
+    }
+    let Expr::Var(index) = index.as_ref() else {
+        return None;
+    };
+    (env.get(index) == Some(&aligned_poly(buffer, rank))).then_some((*index, buffer.clone()))
+}
+
+/// Only a single definition can have one symbolic value for both guard and
+/// load. Count possible writes even in branches and loops.
+fn find_rebound(block: &[Stmt], seen: &mut HashSet<VarId>, rebound: &mut HashSet<VarId>) {
+    for stmt in block {
+        match stmt {
+            Stmt::Let { var, .. } | Stmt::Assign { var, .. } => {
+                if !seen.insert(*var) {
+                    rebound.insert(*var);
+                }
+            }
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                find_rebound(then_block, seen, rebound);
+                find_rebound(else_block, seen, rebound);
+            }
+            Stmt::For { body, .. } | Stmt::Loop { body } => find_rebound(body, seen, rebound),
+            _ => {}
+        }
+    }
+}
+
+/// A guard against zero or the source's element count, on an index already
+/// proven aligned at the guard.
+fn guard_of<'a>(
+    cond: &'a Expr,
+    then_block: &[Stmt],
+    else_block: &[Stmt],
+    env: &HashMap<VarId, Poly>,
+    position: &Poly,
+    count: &Poly,
+    static_count: Option<u64>,
+) -> Option<(VarId, &'a Expr)> {
+    let [Stmt::Fault(_)] = then_block else {
+        return None;
+    };
+    if !else_block.is_empty() {
+        return None;
+    }
+    let Expr::Compare(op @ (CompareOp::Lt | CompareOp::Ge), index, limit) = cond else {
+        return None;
+    };
+    let Expr::Var(var) = index.as_ref() else {
+        return None;
+    };
+    if env.get(var) != Some(position) {
+        return None;
+    }
+    let bounds = if *op == CompareOp::Lt {
+        matches!(limit.as_ref(), Expr::Const(Constant::Int { value: 0, .. }))
+    } else {
+        matches!(limit.as_ref(), Expr::Const(Constant::Int { value, .. })
+            if static_count.map(i128::from) == Some(*value))
+            || symbol(limit, env).as_ref() == Some(count)
+    };
+    bounds.then_some((*var, limit))
+}
+
+/// The variables an aligned read's index arithmetic reads, through their own
+/// bindings.
+fn closure(vars: &HashSet<VarId>, bindings: &HashMap<VarId, Expr>, into: &mut HashSet<VarId>) {
+    for var in vars {
+        if !into.insert(*var) {
+            continue;
+        }
+        if let Some(value) = bindings.get(var) {
+            read_vars_of(value, &mut |read| {
+                if !into.contains(&read) {
+                    closure(&[read].into_iter().collect(), bindings, into);
+                }
+            });
+        }
+    }
+}
+
+/// Remove the aligned reads' dead index arithmetic: a binding goes only when
+/// it is one of theirs and no remaining statement reads it. Every other
+/// statement keeps its place, faulting or not.
+fn prune(block: &mut Vec<Stmt>, arithmetic: &HashSet<VarId>) {
+    loop {
+        let mut read = HashSet::new();
+        for stmt in block.iter() {
+            reads_of_stmt(stmt, &mut |expr| {
+                if let Expr::Var(var) = expr {
+                    read.insert(*var);
+                }
+            });
+        }
+        let before = block.len();
+        block.retain(|stmt| match stmt {
+            Stmt::Let { var, .. } | Stmt::Assign { var, .. } | Stmt::Var { var, .. } => {
+                !arithmetic.contains(var) || read.contains(var)
+            }
+            _ => true,
+        });
+        if block.len() == before {
+            return;
+        }
+    }
+}
+
+/// Every expression of a statement, nested blocks included.
+fn reads_of_block(stmts: &[Stmt], f: &mut impl FnMut(&Expr)) {
+    for stmt in stmts {
+        reads_of_stmt(stmt, f);
+    }
+}
+
+fn reads_of_stmt(stmt: &Stmt, f: &mut impl FnMut(&Expr)) {
+    match stmt {
+        Stmt::Let { value, .. } | Stmt::Assign { value, .. } => reads_of_expr(value, f),
+        Stmt::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            reads_of_expr(cond, f);
+            reads_of_block(then_block, f);
+            reads_of_block(else_block, f);
+        }
+        Stmt::For { from, to, body, .. } => {
+            reads_of_expr(from, f);
+            reads_of_expr(to, f);
+            reads_of_block(body, f);
+        }
+        Stmt::Loop { body } => reads_of_block(body, f),
+        Stmt::Store { target, value, .. } => {
+            reads_of_expr(target.index(), f);
+            reads_of_expr(value, f);
+        }
+        Stmt::Atomic {
+            target,
+            value,
+            expected,
+            ..
+        } => {
+            reads_of_expr(target.index(), f);
+            reads_of_expr(value, f);
+            if let Some(expected) = expected {
+                reads_of_expr(expected, f);
+            }
+        }
+        Stmt::FragFill { value, .. } => reads_of_expr(value, f),
+        Stmt::FragLoad { from, pitch, .. }
+        | Stmt::FragStore {
+            to: from, pitch, ..
+        } => {
+            reads_of_expr(from.index(), f);
+            reads_of_expr(pitch, f);
+        }
+        Stmt::Fault(record) => {
+            if let Some(detail) = &record.detail {
+                reads_of_expr(detail, f);
+            }
+        }
+        Stmt::Var { .. }
+        | Stmt::Break
+        | Stmt::Return
+        | Stmt::Barrier
+        | Stmt::Fence { .. }
+        | Stmt::Fold(_)
+        | Stmt::Scan(_)
+        | Stmt::TileMma { .. } => {}
+    }
+}
+
+fn reads_of_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
+    f(expr);
+    for child in expr.children() {
+        reads_of_expr(child, f);
+    }
+}
+
+fn read_vars_of(expr: &Expr, f: &mut impl FnMut(VarId)) {
+    reads_of_expr(expr, &mut |expr| {
+        if let Expr::Var(var) = expr {
+            f(*var);
+        }
+    });
+}
