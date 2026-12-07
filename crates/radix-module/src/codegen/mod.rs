@@ -506,6 +506,9 @@ pub fn generate_from_analyzed_with_host(
             ],
         });
     }
+    let deprecated_console = analysis
+        .resolver()
+        .deprecated_io_console(analysis.interner());
     let console_read = analysis
         .resolver()
         .deprecated_io_console(analysis.interner())
@@ -578,7 +581,7 @@ pub fn generate_from_analyzed_with_host(
         }
         Target::HirGo => generate_go_from_analyzed(analysis, hir, module_name, host_worker_count, console_read),
         Target::HirSwift => generate_swift_from_analyzed(analysis, hir, output_mode, module_name, host_worker_count),
-        Target::HirPython => generate_python_from_analyzed(analysis, hir, host_worker_count),
+        Target::HirPython => generate_python_from_analyzed(analysis, hir, host_worker_count, deprecated_console),
         Target::HirC => generate_c_from_analyzed(analysis, hir, host_worker_count),
         #[cfg(feature = "hir-faber")]
         Target::HirFaber => faber::generate_from_analyzed(analysis, surface),
@@ -2531,8 +2534,11 @@ fn generate_python_from_analyzed(
     analysis: &dyn CodegenAnalysis,
     hir: &HirModule,
     host_worker_count: Option<crate::driver::HostWorkerCount>,
+    deprecated_console: Option<crate::hir::DefId>,
 ) -> Result<crate::Output, CodegenError> {
     let mut r#gen = python::PythonCodegen::new(hir, analysis.types(), analysis.interner());
+    python::register_python_imports(&mut r#gen, analysis);
+    r#gen.set_deprecated_console(deprecated_console);
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_failable_facts(&failable_facts(analysis.function_facts()));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
@@ -2550,6 +2556,7 @@ fn generate_python_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
     _hir: &HirModule,
     _host_worker_count: Option<crate::driver::HostWorkerCount>,
+    _deprecated_console: Option<crate::hir::DefId>,
 ) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirPython))
 }
