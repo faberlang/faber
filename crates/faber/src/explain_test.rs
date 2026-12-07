@@ -614,3 +614,36 @@ fn english_explain_pages_strip_corpus_harness_boilerplate_and_latin_headers() {
     let import_page = registry.render_query("import", false).unwrap().unwrap();
     assert!(!import_page.contains("importa —"), "{import_page}");
 }
+
+#[test]
+fn english_explain_strips_leading_dot_trailing_parens_and_folds_case() {
+    let registry = Registry::load_for_locale(Some("en")).expect("en registry");
+    for (query, expected_term, expected_guidance) in [
+        (".substring", "string", "slice"),
+        ("splitn", "string", "split"),
+        ("join(", "list", "join"),
+        ("TOUPPER", "string", "uppercase"),
+        (".ToUpper(", "string", "uppercase"),
+        ("Map", "map", "map<K, V>"),
+        ("Result", "trapped", "⇥"),
+        ("error", "trapped", "do"),
+        ("get", "map", "get(k)"),
+        ("unwrap_or", "coalesce", "coalesce"),
+        ("?", "?.", "T ∪ none"),
+    ] {
+        let lookup = registry
+            .lookup(query)
+            .unwrap_or_else(|| panic!("expected lookup for {query}"));
+        let term = match &lookup {
+            Lookup::Exact(entry) | Lookup::Alias { entry, .. } => entry.term.as_str(),
+            Lookup::Legacy { canonical, .. } => canonical.term.as_str(),
+            other => panic!("unexpected lookup for {query}: {other:?}"),
+        };
+        assert_eq!(term, expected_term, "query {query}");
+        let rendered = render_plain(&lookup);
+        assert!(
+            rendered.contains(expected_guidance),
+            "query {query} page should mention {expected_guidance:?}:\n{rendered}"
+        );
+    }
+}

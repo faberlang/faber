@@ -8,6 +8,7 @@ category = "type"
 canonical = true
 summary = "Null-safe member, index, and call access."
 syntax = "<expression>?.<name> | <expression>?[<expression>] | <expression>?(<args>)"
+aliases = ["?"]
 related = ["?.", "?[", "?(", "vel", "sponte"]
 locale = "en"
 
@@ -19,6 +20,7 @@ locale = "en"
 # What this teaches:
 #   • Optional chaining — `?.` accesses fields only when the receiver is present, returning `null` otherwise.
 #   • Index and call safety — `?[ ]` for safe index access, `?( )` for safe call on optional values.
+#   • Using `?` in Faber — optional types are written `T ∪ none` (not `T?`), optional fallbacks use `x coalesce default`, and bare `?` in a binding slot (`let int ? ← expr`) is the discard name hole.
 #
 # Common mistakes:
 #   • Chaining too deeply — each `?.` that hits `null` short-circuits, making debugging harder.

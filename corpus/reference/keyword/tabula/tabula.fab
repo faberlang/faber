@@ -8,7 +8,7 @@ category = "map"
 canonical = true
 summary = "Built-in key/value map type: literals, bracket access, and the map method surface."
 syntax = "map<K, V> | m[k] | m.get(k) | m.put(k, v) | m.keys() | m.values() | m.length()"
-aliases = ["map", "dictionary", "delete"]
+aliases = ["map", "dictionary", "delete", "get"]
 related = ["lista", "copia", "∷", "itera"]
 locale = "en"
 
@@ -22,7 +22,7 @@ locale = "en"
 #   • Map literals — empty map via `vacua`, then populating with index assignment
 #   • the full method surface:
 #       length() / is_empty()          size queries
-#       get(k)                         value as V ∪ none
+#       get(k)                         value as V ∪ none (also on lists and strings; pair with `coalesce default`)
 #       put(k, v)                      insert or replace
 #       has(k)                         key membership
 #       delete(k)                      remove a key

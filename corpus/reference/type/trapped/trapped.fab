@@ -8,7 +8,7 @@ category = "error"
 canonical = true
 summary = "The result of a capture boundary: trap { ... } reifies the error channel into a value read by match."
 syntax = "trapped<R, T>"
-aliases = ["fault"]
+aliases = ["fault", "error", "result"]
 related = ["discerne", "iace", "cape"]
 locale = "en"
 
@@ -27,6 +27,7 @@ locale = "en"
 #     legal — the variants carry the discrimination, not the types.
 #   • trap catches only the ⇥ channel — panic stays fatal.
 #   • Standard-library faults (`fault`) — I/O and library error types (such as `IoFault`) live in `norma:fault` (`faber doc norma:fault`) and travel on the `⇥` error channel, handled with `do`/`catch`, `⊥`, or `trap { ... }`.
+#   • Result / error handling — instead of a `Result<R, T>` wrapper type, failable functions declare `→ R ⇥ T`, callers handle errors with `do`/`catch`, `call() ⊥ default`, or reify them into `trapped<R, T>` with `trap { ... }`.
 #
 # Common mistakes:
 #   • Expecting trap to catch panic or adfirma — it never does.

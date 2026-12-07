@@ -461,6 +461,138 @@ impl Registry {
     /// alias. `None` means no key, no resolvable replacement for a bare legacy key, or no member
     /// parent, not an I/O or locale-loading error.
     pub fn lookup(&self, query: &str) -> Option<Lookup<'_>> {
+        if let Some(lookup) = self.lookup_raw(query) {
+            return Some(lookup);
+        }
+
+        let stripped = strip_lookup_affixes(query);
+        if !stripped.is_empty()
+            && stripped != query
+            && let Some(lookup) = self.lookup_raw(stripped)
+        {
+            return Some(lookup);
+        }
+
+        if let Some(lookup) = self.lookup_case_insensitive(query) {
+            return Some(lookup);
+        }
+
+        if !stripped.is_empty()
+            && stripped != query
+            && let Some(lookup) = self.lookup_case_insensitive(stripped)
+        {
+            return Some(lookup);
+        }
+
+        None
+    }
+
+    fn lookup_case_insensitive(&self, query: &str) -> Option<Lookup<'_>> {
+        if let Some((_, &index)) = self
+            .terms
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(query))
+        {
+            let entry = &self.entries[index];
+            if entry.canonical {
+                return Some(Lookup::Exact(entry));
+            }
+            let canonical_term = entry.canonical_term.as_deref()?;
+            let canonical = self
+                .terms
+                .get(canonical_term)
+                .map(|idx| &self.entries[*idx])?;
+            return Some(Lookup::Legacy {
+                query: query.to_owned(),
+                entry,
+                canonical,
+            });
+        }
+
+        if let Some((_, &index)) = self
+            .aliases
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(query))
+        {
+            return Some(Lookup::Alias {
+                query: query.to_owned(),
+                entry: &self.entries[index],
+            });
+        }
+
+        if let Some(lookup) = self.lookup_member_case_insensitive(query) {
+            return Some(lookup);
+        }
+
+        let lower = query.to_ascii_lowercase();
+        if lower != query
+            && let Some(lookup) = lookup_norma_module(&lower)
+        {
+            return Some(lookup);
+        }
+
+        if let Some((_, &legacy_index)) = self
+            .legacy
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(query))
+        {
+            let entry = &self.entries[legacy_index];
+            let canonical_term = entry.canonical_term.as_deref()?;
+            let canonical = self
+                .terms
+                .get(canonical_term)
+                .map(|idx| &self.entries[*idx])?;
+            return Some(Lookup::Legacy {
+                query: query.to_owned(),
+                entry,
+                canonical,
+            });
+        }
+
+        if let Some((head, tail)) = query.split_once(' ') {
+            let tail = tail.trim();
+            if !head.is_empty() && !tail.is_empty() && !tail.contains(' ') {
+                let dotted = format!("{head}.{tail}");
+                if let Some(lookup) = self.lookup_member_case_insensitive(&dotted) {
+                    return Some(lookup);
+                }
+            }
+        }
+
+        None
+    }
+
+    fn lookup_member_case_insensitive(&self, query: &str) -> Option<Lookup<'_>> {
+        let trimmed = query.strip_suffix("()").unwrap_or(query);
+        let (parent_key, method) = trimmed.rsplit_once('.')?;
+        if parent_key.is_empty() || method.is_empty() {
+            return None;
+        }
+
+        let index = self
+            .terms
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(parent_key))
+            .or_else(|| {
+                self.aliases
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(parent_key))
+            })
+            .map(|(_, &idx)| idx)?;
+        let parent = &self.entries[index];
+        if !parent.canonical {
+            return None;
+        }
+
+        Some(Lookup::Member {
+            query: query.to_owned(),
+            parent,
+            method: method.to_owned(),
+            documented: entry_documents_member(parent, method),
+        })
+    }
+
+    fn lookup_raw(&self, query: &str) -> Option<Lookup<'_>> {
         // Exact terms win over aliases and legacy spellings. A non-canonical exact term still
         // resolves as legacy so the caller can display the replacement contract instead of treating
         // old syntax as current.
@@ -997,6 +1129,20 @@ struct JsonMember<'a> {
 }
 
 /// Match `norma:<module>` or `norma:<module>.<member>` (optionally with `()`).
+/// Strip a single leading `.` (such as `.substring`) and trailing `()` or `(` (such as `join(`)
+/// for fallback lookup after exact resolution misses.
+fn strip_lookup_affixes(query: &str) -> &str {
+    let without_dot = query
+        .strip_prefix('.')
+        .filter(|rest| !rest.is_empty() && !rest.starts_with('.'))
+        .unwrap_or(query);
+    without_dot
+        .strip_suffix("()")
+        .or_else(|| without_dot.strip_suffix('('))
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(without_dot)
+}
+
 fn lookup_norma_module<'a>(query: &str) -> Option<Lookup<'a>> {
     let rest = query.strip_prefix("norma:")?;
     let trimmed = rest.strip_suffix("()").unwrap_or(rest);

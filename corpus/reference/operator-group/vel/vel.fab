@@ -8,7 +8,7 @@ category = "logic"
 canonical = true
 summary = "Provides a default when the left side holds `null`."
 syntax = "<expression> vel <expression>"
-aliases = ["nullish coalescing"]
+aliases = ["nullish coalescing", "unwrap_or"]
 related = ["nihil"]
 locale = "en"
 
@@ -43,6 +43,7 @@ test "vel chains to the first non-nihil value" {
 #   • Nullish coalescing — `vel` supplies a fallback when the left operand holds `null` (the `none` type's value)
 #   • Chaining — multiple `vel` expressions fall through until the first non-`null` value
 #   • Short-circuit — like `et`/`aut`, the right operand runs only when the left holds `null`
+#   • Unwrap with fallback (`unwrap_or`) — `x coalesce default` unwraps an optional `T ∪ none` value; for a failable `⇥` call, use `call() ⊥ default` instead
 #
 # Common mistakes:
 #   • confusing vel (nullish coalescing, checks for `null` only) with aut (logical OR), or using vel for conversio recovery instead of ⇥

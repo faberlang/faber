@@ -8,7 +8,7 @@ category = "literal"
 canonical = true
 summary = "Built-in string type: quoted literals, template application, and the text method surface."
 syntax = "\"<text>\" | \"<text>\"(<argument>, …) | s.length() | s.uppercase() | s.split(sep) | s[i]"
-aliases = ["\"...\"", "len", "size", "upper", "uppercase", "toUpper", "to_upper", "concat", "text", "trim", "to_string"]
+aliases = ["\"...\"", "len", "size", "upper", "uppercase", "toUpper", "to_upper", "concat", "text", "trim", "to_string", "substring", "splitn"]
 related = ["block-string", "§", "textus", "char", "list", "set"]
 locale = "en"
 
@@ -21,7 +21,8 @@ locale = "en"
 #   • double-quoted string literals `"..."` — the standard textus syntax
 #   • template application with `§` placeholders — `"Salve, §!"(nomen)`
 #   • query methods — `s.length()`, `s.is_empty()`, `s.contains(x)`,
-#     `s.starts_with(p)`, `s.ends_with(p)`, `s.slice(from, to)`
+#     `s.starts_with(p)`, `s.ends_with(p)`, `s.slice(from, to)` (substring, or
+#     unchecked `s[from ‥ to]`)
 #   • transform methods — `s.uppercase()`, `s.lowercase()`, `s.trim()`,
 #     `s.replace(from, to)`; they return an unbounded string
 #   • split and join — `s.split(sep)` returns a list of strings;
