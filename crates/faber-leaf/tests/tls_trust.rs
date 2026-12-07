@@ -84,6 +84,15 @@ fn server(dir: &Path, protocol: &'static str) -> (u16, thread::JoinHandle<()>) {
                     );
                 }
             }
+            "redirect" => {
+                let mut buf = [0; 4096];
+                let n = tls.read(&mut buf).unwrap();
+                assert!(
+                    String::from_utf8_lossy(&buf[..n])
+                        .contains("Authorization: Bearer test-secret")
+                );
+                write!(tls, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/asset\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            }
             "tcp" => {
                 let _ = tls.write_all(b"ok");
             }
@@ -116,6 +125,18 @@ fn tls_trust_child() {
         assert!(result.is_err());
     }
     join.join().unwrap();
+    if trusted {
+        let (port, join) = server(dir, "redirect");
+        let err = http::fetch_https(
+            &format!("https://localhost:{port}/"),
+            &[("Authorization".into(), "Bearer test-secret".into())],
+            1024,
+        )
+        .unwrap_err();
+        assert!(format!("{err}").contains("HTTPS required"));
+        assert!(!format!("{err}").contains("test-secret"));
+        join.join().unwrap();
+    }
     let (port, join) = server(dir, "tcp");
     let id = match tcp::serve(
         "caelum:necte",

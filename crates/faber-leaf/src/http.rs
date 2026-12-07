@@ -748,7 +748,31 @@ pub fn fetch(
     headers: &[(String, String)],
     max_body: usize,
 ) -> Result<Fetched, LeafError> {
+    fetch_inner(url, headers, max_body, false)
+}
+
+/// Fetch over HTTPS only, including every redirect. Suitable for bearer credentials.
+///
+/// # Errors
+/// Returns an error for insecure URLs, redirects, or transport failures.
+pub fn fetch_https(
+    url: &str,
+    headers: &[(String, String)],
+    max_body: usize,
+) -> Result<Fetched, LeafError> {
+    fetch_inner(url, headers, max_body, true)
+}
+
+fn fetch_inner(
+    url: &str,
+    headers: &[(String, String)],
+    max_body: usize,
+    https_only: bool,
+) -> Result<Fetched, LeafError> {
     const ROUTE: &str = "http:fetch";
+    if https_only && !url.starts_with("https://") {
+        return Err(LeafError::invalid_argument(ROUTE, "HTTPS required"));
+    }
     let mut url = url.to_owned();
     let original_authority = authority_of(&url)
         .ok_or_else(|| LeafError::invalid_argument(ROUTE, format!("invalid URL `{url}`")))?;
@@ -775,6 +799,12 @@ pub fn fetch(
                     format!("redirect from `{url}` carries no usable `Location`"),
                 ));
             };
+            if https_only && !next.starts_with("https://") {
+                return Err(LeafError::invalid_argument(
+                    ROUTE,
+                    "HTTPS required for redirects",
+                ));
+            }
             if authority_of(&next).is_some_and(|authority| authority != original_authority) {
                 hop_headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
             }

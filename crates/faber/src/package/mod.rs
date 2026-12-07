@@ -85,6 +85,8 @@ mod embedded_locale;
 pub(crate) mod embedded_runtime;
 #[cfg(feature = "hir-fhir")]
 mod fhir;
+/// GitHub source package downloads.
+pub mod github_install;
 #[cfg(feature = "hir-go")]
 mod go_build;
 #[cfg(feature = "hir-go")]

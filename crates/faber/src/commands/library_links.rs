@@ -7,8 +7,11 @@ use std::path::{Path, PathBuf};
 
 #[derive(clap::Args, Debug)]
 pub(crate) struct InstallArgs {
-    /// Local source-library directory (remote and executable packages are not yet supported).
+    /// Local source-library directory or GitHub package spec.
     spec: Option<String>,
+    /// Replace a managed GitHub library of the same identity.
+    #[arg(long)]
+    force: bool,
     /// Select a declared member of a local workspace.
     #[arg(long)]
     member: Option<String>,
@@ -229,7 +232,19 @@ pub(crate) fn install(args: InstallArgs) {
             }
             let path = Path::new(&spec);
             if !path.is_dir() {
-                return Err("only local library directories are currently supported".into());
+                if args.member.is_some() {
+                    return Err("--member requires a local workspace path".into());
+                }
+                return faber_cli::package::github_install::resolve_and_install(&spec, |source| {
+                    faber_cli::package::local_install::install_github_with_force(
+                        &home()?,
+                        source,
+                        args.force,
+                    )
+                });
+            }
+            if args.force {
+                return Err("--force is only supported for GitHub libraries".into());
             }
             return match args.member {
                 Some(member) => {
@@ -237,6 +252,9 @@ pub(crate) fn install(args: InstallArgs) {
                 }
                 None => faber_cli::package::local_install::install(&home()?, path),
             };
+        }
+        if args.force {
+            return Err("--force is only supported for GitHub libraries".into());
         }
         if args.member.is_some() {
             return Err("--member requires a workspace path".into());
@@ -255,9 +273,14 @@ pub(crate) fn list() {
     report((|| {
         let home = home()?;
         for (provider, name, version, source) in faber_cli::package::local_install::list(&home)? {
+            let source = source.display().to_string();
+            let origin = if source.starts_with("github:") {
+                source
+            } else {
+                format!("local:{source}")
+            };
             println!(
-                "{name}\tlibrary:{provider}\t{version}\tlocal:{}\t{}",
-                source.display(),
+                "{name}\tlibrary:{provider}\t{version}\t{origin}\t{}",
                 home.join("libraries").join(&provider).display()
             );
         }

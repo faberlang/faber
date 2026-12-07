@@ -789,3 +789,15 @@ fn fetch_refuses_a_redirect_without_location() {
     server.join().expect("server");
     assert!(error.to_string().contains("Location"), "{error}");
 }
+
+#[test]
+fn fetch_https_rejects_plaintext_before_connecting() {
+    let err = super::fetch_https(
+        "http://127.0.0.1:1/",
+        &[("Authorization".into(), "Bearer secret".into())],
+        1024,
+    )
+    .unwrap_err();
+    assert!(format!("{err}").contains("HTTPS required"));
+    assert!(!format!("{err}").contains("secret"));
+}

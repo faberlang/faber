@@ -26,6 +26,14 @@ struct Receipt {
     installed_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace: Option<WorkspaceSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    github: Option<GithubOrigin>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GithubOrigin {
+    spec: super::github_install::GithubSpec,
+    commit: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -170,7 +178,7 @@ fn copy_tree(source: &Path, dest: &Path) -> Result<(), String> {
 pub fn workspace_member(root: &Path, member: &str) -> Result<PathBuf, String> {
     #[derive(Deserialize)]
     struct WorkspaceRoot {
-        workspace: radix::program::manifest::ManifestWorkspace,
+        workspace: Option<radix::program::manifest::ManifestWorkspace>,
     }
     let path = Path::new(member);
     if member.is_empty()
@@ -197,13 +205,25 @@ pub fn workspace_member(root: &Path, member: &str) -> Result<PathBuf, String> {
     }
     #[cfg(not(unix))]
     if !std::fs::symlink_metadata(&manifest)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                "workspace is not declared".to_string()
+            } else {
+                e.to_string()
+            }
+        })?
         .file_type()
         .is_file()
     {
         return Err("workspace manifest must be a regular file".into());
     }
-    let file = options.open(manifest).map_err(|e| e.to_string())?;
+    let file = options.open(manifest).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "workspace is not declared".to_string()
+        } else {
+            e.to_string()
+        }
+    })?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.len() > 1024 * 1024 {
         return Err("workspace manifest must be a regular file of at most 1 MiB".into());
@@ -217,7 +237,8 @@ pub fn workspace_member(root: &Path, member: &str) -> Result<PathBuf, String> {
     }
     let parsed: WorkspaceRoot =
         toml::from_str(&text).map_err(|e| format!("invalid workspace manifest: {e}"))?;
-    if !parsed.workspace.members.iter().any(|item| item == member) {
+    let workspace = parsed.workspace.ok_or("workspace is not declared")?;
+    if !workspace.members.iter().any(|item| item == member) {
         return Err("workspace member is not declared".into());
     }
     let mut selected = root.clone();
@@ -272,6 +293,7 @@ fn validate(root: &Path) -> Result<Receipt, String> {
         sha256: String::new(),
         installed_at: 0,
         workspace: None,
+        github: None,
     })
 }
 
@@ -392,7 +414,23 @@ pub fn list(home: &Path) -> Result<Vec<(String, String, String, PathBuf)>, Strin
             continue;
         };
         if let Ok((receipt, _)) = read_receipt(home, &provider) {
-            result.push((provider, receipt.name, receipt.version, receipt.source));
+            let source = match &receipt.github {
+                Some(origin) => PathBuf::from(format!(
+                    "github:{}/{}{}@{}#{}",
+                    origin.spec.owner,
+                    origin.spec.repo,
+                    origin
+                        .spec
+                        .member
+                        .as_ref()
+                        .map(|m| format!("/{m}"))
+                        .unwrap_or_default(),
+                    origin.spec.reference.as_deref().unwrap_or("HEAD"),
+                    origin.commit
+                )),
+                None => receipt.source,
+            };
+            result.push((provider, receipt.name, receipt.version, source));
         }
     }
     result.sort();
@@ -404,6 +442,7 @@ fn stage(
     home: &Path,
     source: &Path,
     workspace: Option<WorkspaceSelection>,
+    github: Option<GithubOrigin>,
 ) -> Result<(Receipt, PathBuf), String> {
     // Member selection already returned an absolute path beneath the workspace. Do not
     // canonicalize it again: a concurrently substituted symlink could redirect the copy.
@@ -441,6 +480,7 @@ fn stage(
     )
     .map_err(|diagnostics| format!("library source validation failed: {diagnostics:?}"))?;
     receipt.workspace = workspace;
+    receipt.github = github;
     receipt.sha256 = snapshot_digest(&snapshot)?;
     receipt.installed_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -486,7 +526,7 @@ fn mutation_lock(home: &Path) -> Result<std::fs::File, String> {
 
 #[cfg(unix)]
 pub fn install(home: &Path, source: &Path) -> Result<(), String> {
-    install_selected(home, source, None)
+    install_selected(home, source, None, None, false)
 }
 
 /// Install a declared workspace library and retain the member selection for updates.
@@ -501,7 +541,95 @@ pub fn install_workspace(home: &Path, root: &Path, member: &str) -> Result<(), S
             root,
             member: member.to_owned(),
         }),
+        None,
+        false,
     )
+}
+
+/// Install a GitHub source library pinned to a resolved commit.
+///
+/// # Errors
+/// Returns an error when fetching, validating, or activating the package fails.
+#[cfg(unix)]
+pub fn install_github(home: &Path, spec: &super::github_install::GithubSpec) -> Result<(), String> {
+    install_github_with_force(home, spec, false)
+}
+
+/// Install a GitHub library, optionally replacing the same managed identity.
+///
+/// # Errors
+/// Returns an error when fetching, validating, or activating the package fails.
+#[cfg(unix)]
+pub fn install_github_with_force(
+    home: &Path,
+    spec: &super::github_install::GithubSpec,
+    force: bool,
+) -> Result<(), String> {
+    let (_temp, source, commit) = super::github_install::download(spec)?;
+    install_selected(
+        home,
+        &source,
+        None,
+        Some(GithubOrigin {
+            spec: spec.clone(),
+            commit,
+        }),
+        force,
+    )
+}
+
+/// Install using an injected GitHub request transport.
+///
+/// # Errors
+/// Returns an error when fetching, validating, or activating the package fails.
+#[cfg(unix)]
+pub fn install_github_using(
+    home: &Path,
+    spec: &super::github_install::GithubSpec,
+    request: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    install_github_using_force(home, spec, false, request)
+}
+
+/// Install a GitHub library with an injected transport and optional replacement.
+///
+/// # Errors
+/// Returns an error when fetching, validating, or activating the package fails.
+#[cfg(unix)]
+pub fn install_github_using_force(
+    home: &Path,
+    spec: &super::github_install::GithubSpec,
+    force: bool,
+    request: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    let (_temp, source, commit) = super::github_install::download_using(spec, request)?;
+    install_selected(
+        home,
+        &source,
+        None,
+        Some(GithubOrigin {
+            spec: spec.clone(),
+            commit,
+        }),
+        force,
+    )
+}
+
+#[cfg(not(unix))]
+pub fn install_github(
+    _home: &Path,
+    _spec: &super::github_install::GithubSpec,
+) -> Result<(), String> {
+    Err("GitHub library installation is only supported on Unix".into())
+}
+
+#[cfg(not(unix))]
+pub fn install_github_with_force(
+    _home: &Path,
+    _spec: &super::github_install::GithubSpec,
+    _force: bool,
+) -> Result<(), String> {
+    Err("GitHub library installation is only supported on Unix".into())
 }
 
 #[cfg(unix)]
@@ -509,6 +637,8 @@ fn install_selected(
     home: &Path,
     source: &Path,
     workspace: Option<WorkspaceSelection>,
+    github: Option<GithubOrigin>,
+    force: bool,
 ) -> Result<(), String> {
     use std::os::unix::fs::symlink;
     if !home.is_absolute() {
@@ -517,24 +647,32 @@ fn install_selected(
     let _lock = mutation_lock(home)?;
     let receipt = validate(source)?;
     if list(home)?.iter().any(|(provider, name, _, _)| {
-        name == &receipt.name || provider == &receipt.name || name == &receipt.provider
+        !(force && provider == &receipt.provider && name == &receipt.name)
+            && (name == &receipt.name || provider == &receipt.name || name == &receipt.provider)
     }) {
         return Err("package name is already installed".into());
     }
     let libraries = home.join("libraries");
     std::fs::create_dir_all(&libraries).map_err(|e| e.to_string())?;
     let active = libraries.join(&receipt.provider);
-    match std::fs::symlink_metadata(&active) {
+    let previous = match std::fs::symlink_metadata(&active) {
+        Ok(_) if force => {
+            let (old, dir) = read_receipt(home, &receipt.provider)?;
+            if old.name != receipt.name {
+                return Err("installed package identity differs".into());
+            }
+            Some(dir)
+        }
         Ok(_) => {
             return Err(format!(
                 "library destination already exists: {}",
                 active.display()
             ));
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.to_string()),
-    }
-    let (copied, stored) = stage(home, source, workspace)?;
+    };
+    let (copied, stored) = stage(home, source, workspace, github)?;
     if copied.provider != receipt.provider
         || copied.name != receipt.name
         || copied.version != receipt.version
@@ -542,29 +680,84 @@ fn install_selected(
         cleanup(&stored);
         return Err("package changed during installation".into());
     }
-    if let Err(e) = symlink(stored.join("source"), &active) {
+    let activation = (|| -> Result<(), String> {
+        if let Some(old_dir) = &previous {
+            let temp = tempfile::Builder::new()
+                .prefix(".replace-")
+                .tempdir_in(&libraries)
+                .map_err(|e| e.to_string())?;
+            let link = temp.path().join("active");
+            symlink(stored.join("source"), &link).map_err(|e| e.to_string())?;
+            if std::fs::read_link(&active).map_err(|e| e.to_string())? != old_dir.join("source") {
+                return Err("active library changed during replacement".into());
+            }
+            // POSIX rename atomically replaces the symlink itself, not its target.
+            std::fs::rename(link, &active).map_err(|e| e.to_string())?;
+        } else {
+            symlink(stored.join("source"), &active).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })();
+    if activation.is_err() {
         cleanup(&stored);
-        return Err(format!("cannot activate library: {e}"));
+    } else if let Some(old_dir) = previous {
+        cleanup(&old_dir);
     }
-    Ok(())
+    activation
 }
 
 #[cfg(unix)]
 pub fn update(home: &Path, provider: &str) -> Result<(), String> {
+    update_using_downloader(home, provider, super::github_install::download)
+}
+
+/// Update a managed library using an injected GitHub request transport.
+///
+/// # Errors
+/// Returns an error on fetch, validation, or activation failure, preserving the active snapshot.
+#[cfg(unix)]
+pub fn update_github_using(
+    home: &Path,
+    provider: &str,
+    request: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    update_using_downloader(home, provider, |spec| {
+        super::github_install::download_using(spec, request)
+    })
+}
+
+#[cfg(unix)]
+fn update_using_downloader(
+    home: &Path,
+    provider: &str,
+    download_github: impl FnOnce(
+        &super::github_install::GithubSpec,
+    ) -> Result<(tempfile::TempDir, PathBuf, String), String>,
+) -> Result<(), String> {
     use std::os::unix::fs::symlink;
     let _lock = mutation_lock(home)?;
     let (old, old_dir) = read_receipt(home, provider)?;
-    let source = match &old.workspace {
-        Some(selection) => {
-            let selected = workspace_member(&selection.root, &selection.member)?;
-            if selected != old.source {
-                return Err("workspace member location changed".into());
+    let mut download = None;
+    let mut github = old.github.clone();
+    let source = if let Some(origin) = &mut github {
+        let (temp, source, commit) = download_github(&origin.spec)?;
+        origin.commit = commit;
+        download = Some(temp);
+        source
+    } else {
+        match &old.workspace {
+            Some(selection) => {
+                let selected = workspace_member(&selection.root, &selection.member)?;
+                if selected != old.source {
+                    return Err("workspace member location changed".into());
+                }
+                selected
             }
-            selected
+            None => old.source.clone(),
         }
-        None => old.source.clone(),
     };
-    let (new, stored) = stage(home, &source, old.workspace)?;
+    let (new, stored) = stage(home, &source, old.workspace, github)?;
+    drop(download);
     let result = (|| {
         if new.provider != old.provider || new.name != old.name {
             return Err("updated package identity changed".into());
