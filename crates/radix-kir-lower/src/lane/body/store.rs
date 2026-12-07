@@ -460,9 +460,9 @@ impl Body<'_> {
         index: Expr,
         stored: Expr,
     ) -> Result<(), LowerError> {
-        // A recovered i32 floor is selected as a word and widened only for
-        // the lane carrier. Both arms fit an i32 cell, including a trapping
-        // cell, so its range check and the redundant round trip can be omitted.
+        // A recovered i32 floor is widened only for the lane carrier. A
+        // word conversion, or a select of word arms, fits even a trapping
+        // i32 cell, so omit its redundant check and round trip.
         let mut store_policy = buffer.cell.policy;
         let stored = match stored {
             Expr::Convert {
@@ -475,9 +475,17 @@ impl Body<'_> {
                     buffer.cell.policy,
                     StorePolicy::Plain | StorePolicy::Trapping
                 )
-                && matches!(value.as_ref(), Expr::Select { then, otherwise, .. }
+                && (matches!(
+                    value.as_ref(),
+                    Expr::Convert {
+                        to: ScalarType::I32,
+                        policy: StorePolicy::Plain,
+                        ..
+                    }
+                ) || matches!(value.as_ref(), Expr::Select { then, otherwise, .. }
                         if matches!(then.as_ref(), Expr::Convert { to: ScalarType::I32, policy: StorePolicy::Saturating, .. })
-                            && matches!(otherwise.as_ref(), Expr::Const(Constant::Int { ty: ScalarType::I32, .. }))) =>
+                            && matches!(otherwise.as_ref(), Expr::Const(Constant::Int { ty: ScalarType::I32, .. })
+                                | Expr::Convert { to: ScalarType::I32, policy: StorePolicy::Plain, .. }))) =>
             {
                 store_policy = StorePolicy::Plain;
                 *value

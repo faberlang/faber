@@ -295,6 +295,7 @@ impl Body<'_> {
             mode,
             value,
             FAULT_FATAL_ARITHMETIC,
+            false,
         )
     }
 

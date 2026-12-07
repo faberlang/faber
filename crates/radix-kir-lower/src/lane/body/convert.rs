@@ -170,7 +170,7 @@ impl Body<'_> {
                 self.convert_int_to_int(conversion, value, to, witness_policy, witness_bounds)?
             }
             (Carrier::F32 | Carrier::F64, to) if to.is_int() => {
-                return self.float_to_int(destination, conversion, value);
+                return self.float_to_int(destination, conversion, value, operand);
             }
             (from, to) => {
                 return Err(not_yet(format!("a conversion from {from:?} to {to:?}")));
@@ -463,6 +463,120 @@ impl Body<'_> {
         }
     }
 
+    // Intra-block, backwards proof only. Each dependency is read at the point
+    // of its defining statement, so later writes cannot invalidate its value.
+    // Unknown calls and projections stop the proof; no CFG or loop facts are assumed.
+    fn f32_interval(
+        &self,
+        operand: &MirOperand,
+        before: usize,
+        budget: &mut usize,
+    ) -> Option<(f64, f64)> {
+        use radix_mir::{
+            MirCollectionOp, MirIntrinsic, MirPlaceBase, MirStatementKind, MirValueKind,
+        };
+        *budget = budget.checked_sub(1)?;
+        let place = match operand {
+            MirOperand::Constant(MirConstant::Float(v)) => {
+                let v = *v as f32;
+                return v.is_finite().then_some((f64::from(v), f64::from(v)));
+            }
+            MirOperand::Place(place) if place.projections.is_empty() => place.clone(),
+            MirOperand::Temp(id) => MirPlace::temp(*id),
+            _ => return None,
+        };
+        let block = self.function().blocks.get(self.at.0)?;
+        for (index, statement) in block.statements[..before].iter().enumerate().rev() {
+            let destination = match &statement.kind {
+                MirStatementKind::Assign { place, .. } => Some(place),
+                MirStatementKind::RuntimeCall { destination, call } => {
+                    if !matches!(
+                        &call.intrinsic,
+                        MirIntrinsic::Convert(c) if c.recovery_block.is_none()
+                    ) && !matches!(
+                        call.intrinsic,
+                        MirIntrinsic::Collection(
+                            MirCollectionOp::Minimum | MirCollectionOp::Maximum
+                        )
+                    ) {
+                        return None;
+                    }
+                    destination.as_ref()
+                }
+                // Calls may mutate an aliased slot.
+                MirStatementKind::Call { .. } => return None,
+                MirStatementKind::Construct { destination, .. } => Some(destination),
+            };
+            let Some(destination) = destination else {
+                continue;
+            };
+            if !destination.projections.is_empty() {
+                return None;
+            }
+            if destination.base != place.base {
+                continue;
+            }
+            return match &statement.kind {
+                MirStatementKind::Assign { value, .. }
+                    if matches!(
+                        self.types().get(resolve(self.types(), value.ty)),
+                        Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
+                    ) =>
+                {
+                    match &value.kind {
+                        MirValueKind::Operand(value) => self.f32_interval(value, index, budget),
+                        _ => None,
+                    }
+                }
+                MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+                    MirIntrinsic::Convert(c)
+                        if matches!(
+                            self.types().get(resolve(self.types(), c.target_ty)),
+                            Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
+                        ) && carrier(self.types(), c.source_ty)
+                            .ok()
+                            .is_some_and(|c| c.is_int()) =>
+                    {
+                        // Every integer carrier, including u64, converts to finite f32.
+                        Some((-18446744073709551616.0, 18446744073709551616.0))
+                    }
+                    MirIntrinsic::Collection(
+                        op @ (MirCollectionOp::Minimum | MirCollectionOp::Maximum),
+                    ) if matches!(
+                        self.types().get(resolve(self.types(), call.return_ty)),
+                        Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
+                    ) =>
+                    {
+                        let [a, b] = call.args.as_slice() else {
+                            return None;
+                        };
+                        let (al, ah) = self.f32_interval(a, index, budget)?;
+                        let (bl, bh) = self.f32_interval(b, index, budget)?;
+                        if *op == MirCollectionOp::Minimum {
+                            Some((al.min(bl), ah.min(bh)))
+                        } else {
+                            Some((al.max(bl), ah.max(bh)))
+                        }
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+        }
+        // Only a non-parameter trapping local is guaranteed finite at every read.
+        if let MirPlaceBase::Local(id) = place.base
+            && !self.function().params.iter().any(|p| p.local == id)
+            && let Ok(ty) = self.place_type(&place)
+            && matches!(
+                crate::lane::types::policy_float(self.types(), ty),
+                Some((radix_types::FloatPolicy::Trapping, NumericWidth::F32))
+            )
+        {
+            return Some((-(f32::MAX as f64), f32::MAX as f64));
+        }
+        None
+    }
+
     /// Float to integer, rounded by the named mode, taking the recovery value
     /// when the rounded value is outside the target's range (NaN included).
     fn float_to_int(
@@ -470,10 +584,27 @@ impl Body<'_> {
         destination: &MirPlace,
         conversion: &MirConversion,
         value: Val,
+        operand: &MirOperand,
     ) -> Result<(), LowerError> {
         let mode = self
             .rounding_mode(&conversion.params)?
             .unwrap_or(RoundMode::Trunc);
+        let proven = value.carrier == Carrier::F32
+            && matches!(mode, RoundMode::Floor)
+            // Do not elide an eager fallback read that can emit a bounds fault.
+            && conversion.recovery.as_ref().is_some_and(|fallback| match fallback {
+                MirOperand::Place(place) => place.projections.is_empty(),
+                MirOperand::Constant(_) | MirOperand::Temp(_) | MirOperand::Value(_) => true,
+            })
+            && matches!(
+                self.types()
+                    .get(resolve(self.types(), conversion.target_ty)),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::I32)
+            )
+            && self.call_stack.len() == 1
+            && self
+                .f32_interval(operand, self.at.1, &mut 128)
+                .is_some_and(|(lo, hi)| lo >= -2147483648.0 && hi < 2147483648.0);
         if value.carrier == Carrier::F32
             && matches!(
                 self.types()
@@ -499,6 +630,7 @@ impl Body<'_> {
             mode,
             value,
             fault_code,
+            proven,
         )
     }
 
@@ -513,6 +645,7 @@ impl Body<'_> {
         mode: RoundMode,
         value: Val,
         fault_code: u32,
+        proven: bool,
     ) -> Result<(), LowerError> {
         // An `f32` source is rounded and compared as binary32 even on a target
         // that supports binary64: the rounded value and every integer bound are
@@ -575,6 +708,22 @@ impl Body<'_> {
                 }
             }
             let input = self.bind(wide).expr;
+            if proven {
+                let narrowed = Expr::Convert {
+                    value: Box::new(expr::math1(MathFn::Floor, input)),
+                    to: ScalarType::I32,
+                    policy: StorePolicy::Plain,
+                    rounding: Rounding::TowardZero,
+                };
+                return self.store_place(
+                    destination,
+                    Val {
+                        expr: convert_with(narrowed, target.scalar(), StorePolicy::Plain),
+                        carrier: target,
+                    },
+                    RangeCheck::Required,
+                );
+            }
             let fits = expr::and(
                 expr::ge(input.clone(), flit(low)),
                 expr::lt(input.clone(), flit(high)),
@@ -585,14 +734,31 @@ impl Body<'_> {
                 policy: StorePolicy::Saturating,
                 rounding: Rounding::TowardZero,
             };
-            let result = if let MirOperand::Constant(MirConstant::Int(fallback)) = recovery
-                && i32::try_from(*fallback).is_ok()
-            {
-                let selected = expr::select(
-                    fits,
-                    narrowed,
-                    expr::lit_int(ScalarType::I32, i128::from(*fallback)),
-                );
+            let fallback_fits = match recovery {
+                MirOperand::Constant(MirConstant::Int(value)) => i32::try_from(*value).is_ok(),
+                MirOperand::Place(place)
+                    if place.projections.is_empty()
+                        && matches!(place.base, radix_mir::MirPlaceBase::Local(id)
+                            if !self.function().params.iter().any(|p| p.local == id)) =>
+                {
+                    self.place_type(place)
+                        .ok()
+                        .and_then(|ty| plain_int_range(self.types(), ty))
+                        .is_some_and(|(lo, hi)| lo >= i32::MIN as i128 && hi <= i32::MAX as i128)
+                }
+                _ => false,
+            };
+            let result = if fallback_fits {
+                let fallback = match recovery {
+                    MirOperand::Constant(MirConstant::Int(value)) => {
+                        expr::lit_int(ScalarType::I32, i128::from(*value))
+                    }
+                    _ => {
+                        let value = self.operand(recovery, Some(target))?;
+                        convert_with(value.expr, ScalarType::I32, StorePolicy::Plain)
+                    }
+                };
+                let selected = expr::select(fits, narrowed, fallback);
                 convert_with(selected, target.scalar(), StorePolicy::Plain)
             } else {
                 let fallback = self.operand(recovery, Some(target))?;
