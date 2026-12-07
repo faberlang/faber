@@ -457,11 +457,138 @@ fn widened_product_fallback_computes_narrow_inputs() {
 }
 
 #[test]
-fn widened_product_refines_only_exact_f32_widenings() {
-    let target = Target::nvptx_sm80();
+fn non_exact_widening_keeps_its_stage_and_the_ordinary_product() {
+    for split_recipes in [false, true] {
+        for body in [Body::Temps, Body::Locals, Body::Transposed] {
+            for (narrow, scalar, one_bits, two_bits) in [
+                (NumericWidth::F16, ScalarType::F16, 0x3c00_u16, 0x4000_u16),
+                (NumericWidth::BF16, ScalarType::Bf16, 0x3f80_u16, 0x4000_u16),
+            ] {
+                let (program, kernels, emissions, _) =
+                    widened_program(split_recipes, narrow, NumericWidth::F64, [2, 2, 2], body)
+                        .unwrap();
+                assert_eq!(program.launches.len(), 2, "the widening is staged");
+                let [widen, product] = kernels.as_slice() else {
+                    panic!("expected a widening stage and a product")
+                };
+                let [widen_emission, product_emission] = emissions.as_slice() else {
+                    panic!("expected two emissions")
+                };
+                assert_eq!(widen.plan, CollectionKernelPlan::Elementwise);
+                // The product binds the widened buffers only: no narrow buffer
+                // reaches it, and nothing rides it.
+                let types =
+                    TypeTable::from_snapshot(product_emission.types.clone().unwrap()).unwrap();
+                let elems = crate::profile_resources::resource_elems(product, &types);
+                let elements: Vec<_> = product
+                    .resources
+                    .iter()
+                    .map(|r| elems[&r.binding.binding])
+                    .collect();
+                assert_eq!(
+                    elements,
+                    [ScalarType::F64, ScalarType::F64, ScalarType::F64]
+                );
+                let operands = product_operands(product_emission, &product.plan).unwrap();
+                assert!(!operands.left_widened && !operands.right_widened);
+                // The product is the ordinary f64 one, refused as such: never the
+                // widening's refusal.
+                let error =
+                    classes(product, product_emission, &elems, &Target::nvptx_sm80()).unwrap_err();
+                assert!(
+                    !matches!(&error, crate::LowerError::NotYet { recipe } if *recipe == WIDENED_PRODUCT_REFUSAL),
+                    "{error:?}"
+                );
+                assert!(
+                    product
+                        .resources
+                        .iter()
+                        .filter(|r| r.access == radix_mir::abi::MirKernelResourceAccess::Read)
+                        .all(|input| widen.resources.iter().any(|r| {
+                            r.buffer.id == input.buffer.id
+                                && r.access == radix_mir::abi::MirKernelResourceAccess::Write
+                        })),
+                    "the product reads what the widening stage writes"
+                );
+                // The widening stage computes the widened inputs exactly.
+                let widen_types =
+                    TypeTable::from_snapshot(widen_emission.types.clone().unwrap()).unwrap();
+                assert_eq!(
+                    crate::profile_resources::resource_elems(widen, &widen_types)
+                        .values()
+                        .copied()
+                        .collect::<Vec<_>>(),
+                    [scalar, scalar, ScalarType::F64, ScalarType::F64]
+                );
+                let context = MirValidationContext::new(&widen_types);
+                let lane = crate::lane::LaneKernel {
+                    name: "widen_f64",
+                    function: &widen_emission.function,
+                    signature: &widen_emission.signature,
+                    context: &context,
+                    domain: 0,
+                    rank: 2,
+                    nested_workgroup: None,
+                    functions: &[],
+                    recoverable: &[],
+                    checked_slots: &[],
+                };
+                let kir = crate::lane::lower_tensor_kernel(
+                    &lane,
+                    &widen.plan,
+                    &Target::nvptx_sm80(),
+                    KernelTier::Default,
+                    Determinism::Bounded,
+                )
+                .unwrap();
+                let mut memory = Memory::new()
+                    .with_buffer(
+                        "b0",
+                        Buffer::from_bytes(scalar, one_bits.to_le_bytes().repeat(4)),
+                    )
+                    .with_buffer(
+                        "b1",
+                        Buffer::from_bytes(scalar, two_bits.to_le_bytes().repeat(4)),
+                    );
+                for binding in 2..=3 {
+                    memory = memory
+                        .with_buffer(&format!("b{binding}"), Buffer::zeroed(ScalarType::F64, 4));
+                }
+                run(&kir, &mut memory).unwrap();
+                let wide = |binding: &str| {
+                    memory
+                        .buffer(binding)
+                        .unwrap()
+                        .bytes()
+                        .chunks_exact(8)
+                        .map(|bytes| f64::from_le_bytes(bytes.try_into().unwrap()))
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(wide("b2"), vec![1.0; 4], "{narrow:?} {body:?}");
+                assert_eq!(wide("b3"), vec![2.0; 4], "{narrow:?} {body:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn product_spec_refuses_a_riding_widening_the_classes_cannot_apply() {
+    // The constructor never stages a non-exact widening on its product; a
+    // caller that binds one anyway is refused by name.
     let (_, unit, emission, elems) =
-        widened_product(true, NumericWidth::F16, NumericWidth::F64, [16, 16, 8]).unwrap();
-    let error = classes(&unit, &emission, &elems, &target).unwrap_err();
+        widened_product(true, NumericWidth::F16, NumericWidth::F32, [16, 16, 8]).unwrap();
+    let operands = product_operands(&emission, &unit.plan).unwrap();
+    let mut widened = elems.clone();
+    widened.insert(operands.left, ScalarType::F64);
+    let error = product_spec(
+        "widened_product",
+        &unit.plan,
+        operands,
+        None,
+        &widened,
+        Determinism::Bounded,
+    )
+    .unwrap_err();
     let crate::LowerError::NotYet { recipe } = &error else {
         panic!("{error:?}")
     };

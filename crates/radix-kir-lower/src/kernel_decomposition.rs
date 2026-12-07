@@ -656,7 +656,8 @@ pub fn decompose_kernel_function_split(
                             }))
             })
     });
-    let shared_product_widening = crate::product_recipe::has_shared_product_widening(function);
+    let shared_product_widening =
+        crate::product_recipe::has_shared_product_widening(function, validation.types.as_table());
     let needs_shared_snapshot = shared_product_widening
         && block.statements.iter().any(|statement| {
             matches!(
@@ -769,8 +770,10 @@ pub fn decompose_kernel_function_split(
     };
     // The shaped widenings that feed one matrix product and nothing else:
     // `src ↠ f32` emits nothing once the product reads the narrow buffer in
-    // their place. A widening anything else reads keeps its own stage.
-    let riding_widenings = crate::product_recipe::product_only_widenings(function);
+    // their place. A widening anything else reads, or one the classes cannot
+    // apply as they load, keeps its own stage.
+    let riding_widenings =
+        crate::product_recipe::riding_widenings(function, validation.types.as_table());
     let split_recipes = split_recipes || shared_product_widening;
     let rides_product = |statement: &MirStatement| {
         crate::product_recipe::resident_widening(statement).is_some_and(|(base, _)| {

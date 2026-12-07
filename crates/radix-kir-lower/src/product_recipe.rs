@@ -36,7 +36,7 @@ use crate::recipes::buffer_name;
 use radix_kir::{Determinism, KernelTier, Program, ScalarType, Size, Target};
 use radix_mir::{
     MirCollectionOp, MirIntrinsic, MirKernelResource, MirKernelResourceKind, MirOperand, MirPlace,
-    MirPlaceBase, MirStatementKind, MirTerminatorKind,
+    MirPlaceBase, MirStatementKind, MirTerminatorKind, MirType,
 };
 use std::collections::BTreeMap;
 
@@ -165,9 +165,10 @@ pub(crate) fn widened_source(
 
 /// The shaped widenings of `function` whose result feeds one matrix product
 /// and nothing else: the slot they write, and the narrow local they read.
-/// Only these ride their product, which reads the narrow buffer in their
-/// place; a widening that anything else reads (another statement, a
-/// terminator, a second product) keeps its own stage and is materialized.
+/// Only these can ride their product, which reads the narrow buffer in their
+/// place ([`riding_widenings`]); a widening that anything else reads (another
+/// statement, a terminator, a second product) keeps its own stage and is
+/// materialized.
 pub(crate) fn product_only_widenings(
     function: &radix_mir::MirFunction,
 ) -> BTreeMap<Slot, radix_mir::MirLocalId> {
@@ -223,11 +224,61 @@ pub(crate) fn product_only_widenings(
         .collect()
 }
 
-/// Whether a product reads a widening that also has another observer. Such a
-/// widening must be published before the product, never discarded by fusion.
-pub(crate) fn has_shared_product_widening(function: &radix_mir::MirFunction) -> bool {
+/// The product-only widenings that ride their product: those the classes
+/// apply exactly as they load ([`exact_widening`]). Any other product-only
+/// widening keeps its own stage like a shared one: the product then reads
+/// the widened buffer through the ordinary path.
+pub(crate) fn riding_widenings(
+    function: &radix_mir::MirFunction,
+    types: &radix_types::TypeTable,
+) -> BTreeMap<Slot, radix_mir::MirLocalId> {
+    let only = product_only_widenings(function);
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| {
+            let (base, source, conversion) = resident_widening_conversion(statement)?;
+            let slot = slot_of_place(&MirPlace {
+                base,
+                projections: Vec::new(),
+            })?;
+            (only.contains_key(&slot) && exact_widening(types, conversion))
+                .then_some((slot, source))
+        })
+        .collect()
+}
+
+/// Whether a shaped widening is one the product classes apply as they load:
+/// an `f16` or `bf16` tensor widened exactly into `f32`.
+fn exact_widening(types: &radix_types::TypeTable, conversion: &radix_mir::MirConversion) -> bool {
+    use radix_types::{NumericWidth, Primitive, Type, shaped_conversion::ShapedFamily};
+    let element = |ty: MirType| match radix_types::shaped_conversion::parts(types, ty.semantic_id())
+    {
+        Some((ShapedFamily::Tensor, elem, _)) => Some(types.get(types.peel_access_marker(elem).1)),
+        _ => None,
+    };
+    matches!(
+        (element(conversion.source_ty), element(conversion.target_ty)),
+        (
+            Some(Type::SizedNumeric(
+                Primitive::Float,
+                NumericWidth::F16 | NumericWidth::BF16
+            )),
+            Some(Type::SizedNumeric(Primitive::Float, NumericWidth::F32))
+        )
+    )
+}
+
+/// Whether a product reads a widening that does not ride it: one another
+/// statement also reads, or one the classes cannot apply as they load. Such
+/// a widening must be published before the product, never discarded by fusion.
+pub(crate) fn has_shared_product_widening(
+    function: &radix_mir::MirFunction,
+    types: &radix_types::TypeTable,
+) -> bool {
     let all = widenings_of(function);
-    let riding = product_only_widenings(function);
+    let riding = riding_widenings(function, types);
     let residents = radix_mir::resident_transpose::structural_resident_transposes(function);
     function
         .blocks
@@ -261,6 +312,17 @@ pub(crate) fn has_shared_product_widening(function: &radix_mir::MirFunction) -> 
 pub(crate) fn resident_widening(
     statement: &radix_mir::MirStatement,
 ) -> Option<(radix_mir::MirPlaceBase, radix_mir::MirLocalId)> {
+    resident_widening_conversion(statement).map(|(base, source, _)| (base, source))
+}
+
+/// [`resident_widening`], with the conversion itself.
+fn resident_widening_conversion(
+    statement: &radix_mir::MirStatement,
+) -> Option<(
+    radix_mir::MirPlaceBase,
+    radix_mir::MirLocalId,
+    &radix_mir::MirConversion,
+)> {
     let MirStatementKind::RuntimeCall {
         destination,
         call:
@@ -286,7 +348,7 @@ pub(crate) fn resident_widening(
     let [source] = args.as_slice() else {
         return None;
     };
-    operand_local(source).map(|local| (destination.base.clone(), local))
+    operand_local(source).map(|local| (destination.base.clone(), local, conversion))
 }
 
 /// Whether the plan is a form this recipe takes; otherwise the form's name.

@@ -2002,9 +2002,13 @@ impl<'a> KernelBuilder<'a> {
             && !crate::kernel_decomposition::requires_static_expansion(function)
             // Computed resident sources need a preceding materialization kernel.
             && !computed_resident
-            // A shared widening needs its own buffer even when optional recipe
-            // splitting is disabled; the whole product cannot publish it.
-            && !crate::product_recipe::has_shared_product_widening(function)
+            // A widening the product does not ride (shared, or not one the
+            // classes apply as they load) needs its own buffer even when optional
+            // recipe splitting is disabled; the whole product cannot publish it.
+            && !crate::product_recipe::has_shared_product_widening(
+                function,
+                validation.types.as_table(),
+            )
             && let Ok(plan) = if group_region || head_product { Ok(None) } else { kernel_plan_for_function(function, signature, validation) }
             && (options.shared_input_gemv || !matches!(plan, Some(CollectionKernelPlan::SharedInputGemv(_))))
             && !matches!(plan, Some(CollectionKernelPlan::Permute(_) | CollectionKernelPlan::Indexed(_) | CollectionKernelPlan::IntegerCrossEntropy(_)))
