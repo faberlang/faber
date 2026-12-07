@@ -1578,8 +1578,20 @@ pub struct ExplainArgs {
     pub category: Option<String>,
 
     /// Term, alias, legacy spelling, or diagnostic code to explain
-    #[arg(conflicts_with_all = ["search", "list", "codes", "category"])]
-    pub term: Option<String>,
+    #[arg(value_name = "TERM", conflicts_with_all = ["search", "list", "codes", "category"])]
+    pub term: Vec<String>,
+}
+
+impl ExplainArgs {
+    /// Join positional term words into one lookup query, or `None` when no term was supplied.
+    #[must_use]
+    pub fn term_query(&self) -> Option<String> {
+        if self.term.is_empty() {
+            None
+        } else {
+            Some(self.term.join(" "))
+        }
+    }
 }
 
 /// Arguments for `faber repl`; execution requires a source build with cargo feature

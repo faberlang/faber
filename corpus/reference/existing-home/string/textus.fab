@@ -8,7 +8,7 @@ category = "literal"
 canonical = true
 summary = "Built-in string type: quoted literals, template application, and the text method surface."
 syntax = "\"<text>\" | \"<text>\"(<argument>, …) | s.length() | s.uppercase() | s.split(sep) | s[i]"
-aliases = ["\"...\"", "len", "size", "upper", "uppercase", "toUpper", "to_upper", "concat", "text"]
+aliases = ["\"...\"", "len", "size", "upper", "uppercase", "toUpper", "to_upper", "concat", "text", "trim", "to_string"]
 related = ["block-string", "§", "textus", "char", "list", "set"]
 locale = "en"
 

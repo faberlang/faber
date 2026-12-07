@@ -8,7 +8,7 @@ category = "map"
 canonical = true
 summary = "Built-in key/value map type: literals, bracket access, and the map method surface."
 syntax = "map<K, V> | m[k] | m.get(k) | m.put(k, v) | m.keys() | m.values() | m.length()"
-aliases = ["map", "dictionary"]
+aliases = ["map", "dictionary", "delete"]
 related = ["lista", "copia", "∷", "itera"]
 locale = "en"
 

@@ -78,11 +78,11 @@ fn all_entries_validate() {
         manifest.canonical_terms.len() + manifest.legacy_terms.len()
     );
     // The private workspace also pins the exact count (270 explained terms plus
-    // 20 legacy redirects), so an exemplum dropped from both the registry and
+    // 22 legacy redirects), so an exemplum dropped from both the registry and
     // the manifest still fails here. The public export strips private exempla,
     // so there only the check above applies.
     if private_workspace() {
-        assert_eq!(registry.entries().len(), 290);
+        assert_eq!(registry.entries().len(), 292);
     }
 
     for entry in registry.entries() {
@@ -525,4 +525,92 @@ fn explain_is_alias_resolves_and_est_wording() {
     let est = render_plain(&registry.lookup("est").expect("est resolves"));
     assert!(est.contains("is none"));
     assert!(!est.contains("est null"));
+}
+
+#[test]
+fn wave2_aliases_unicode_lookalikes_and_norma_redirects_resolve() {
+    let registry = Registry::load_for_locale(Some("en")).expect("en registry");
+
+    for (alias, expected_term, expected_guidance) in [
+        ("trim", "string", "trim()"),
+        ("to_string", "string", "↦ string"),
+        ("join", "list", "join(sep)"),
+        ("remove_at", "list", "remove_first()"),
+        ("delete", "map", "delete(k)"),
+        ("cast", "↦", "↦"),
+        ("try_parse", "↦", "try_parse"),
+        ("fault", "trapped", "norma:fault"),
+        ("main args", "args", "main args"),
+    ] {
+        let lookup = registry
+            .lookup(alias)
+            .unwrap_or_else(|| panic!("expected lookup for {alias}"));
+        match &lookup {
+            Lookup::Alias { entry, .. } => {
+                assert_eq!(entry.term, expected_term, "alias {alias}")
+            }
+            other => panic!("expected alias for {alias}, got {other:?}"),
+        }
+        let rendered = render_plain(&lookup);
+        assert!(
+            rendered.contains(expected_guidance),
+            "alias {alias} page should explain {expected_guidance:?}:\n{rendered}"
+        );
+    }
+
+    assert!(matches!(
+        registry.lookup("≠"),
+        Some(Lookup::Legacy { canonical, .. }) if canonical.term == "≢"
+    ));
+    assert!(matches!(
+        registry.lookup("⇔"),
+        Some(Lookup::Legacy { canonical, .. }) if canonical.term == "≡"
+    ));
+
+    // Multi-word member fallback (`string split` -> `string.split`).
+    assert!(matches!(
+        registry.lookup("string split"),
+        Some(Lookup::Member { parent, method, .. }) if parent.term == "string" && method == "split"
+    ));
+
+    // `norma:<module>` and `norma:<module>.<member>` redirect to `faber doc norma:<module>`.
+    for query in [
+        "norma:console",
+        "norma:console.print",
+        "norma:fs.read_file()",
+    ] {
+        let lookup = registry
+            .lookup(query)
+            .unwrap_or_else(|| panic!("expected norma redirect for {query}"));
+        let plain = render_plain(&lookup);
+        assert!(plain.contains("faber doc norma:"), "{query}: {plain}");
+        let json = render_json(&lookup).expect("json renders");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+        assert_eq!(value["resolved_via"], "norma_module");
+    }
+}
+
+#[test]
+fn english_explain_pages_strip_corpus_harness_boilerplate_and_latin_headers() {
+    let registry = Registry::load_for_locale(Some("en")).expect("en registry");
+    for term in ["public", "exit", "import"] {
+        let rendered = registry
+            .render_query(term, false)
+            .expect("render")
+            .unwrap_or_else(|| panic!("expected entry for {term}"));
+        assert!(!rendered.contains("GRAMMAR:"), "{term}: {rendered}");
+        assert!(!rendered.contains("EXPECTED OUTPUT:"), "{term}: {rendered}");
+        assert!(!rendered.contains("BACKEND:"), "{term}: {rendered}");
+        assert!(!rendered.contains("Harness compiles"), "{term}: {rendered}");
+        assert!(
+            !rendered.contains("Requires module layout:"),
+            "{term}: {rendered}"
+        );
+    }
+    let public_page = registry.render_query("public", false).unwrap().unwrap();
+    assert!(!public_page.contains("publica —"), "{public_page}");
+    let exit_page = registry.render_query("exit", false).unwrap().unwrap();
+    assert!(!exit_page.contains("exitus —"), "{exit_page}");
+    let import_page = registry.render_query("import", false).unwrap().unwrap();
+    assert!(!import_page.contains("importa —"), "{import_page}");
 }

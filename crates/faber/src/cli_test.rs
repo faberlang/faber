@@ -1299,9 +1299,19 @@ fn cli_parses_diagnostics_locale_on_explain() {
     };
     assert_eq!(args.diagnostics_locale.as_deref(), Some("zh-Hans"));
     assert_eq!(
-        args.term.as_deref(),
+        args.term_query().as_deref(),
         Some("SEM010.initializer_annotation_mismatch")
     );
+}
+
+#[test]
+fn cli_parses_explain_multi_word_term() {
+    let explain = Cli::try_parse_from(["faber", "explain", "main", "args"])
+        .expect("parse multi-word explain term");
+    let Some(crate::cli::Command::Explain(args)) = explain.command else {
+        panic!("expected explain subcommand");
+    };
+    assert_eq!(args.term_query().as_deref(), Some("main args"));
 }
 
 #[test]
@@ -1312,7 +1322,7 @@ fn cli_parses_explain_json_term() {
         panic!("expected explain subcommand");
     };
     assert!(json_args.json);
-    assert_eq!(json_args.term.as_deref(), Some("nihil"));
+    assert_eq!(json_args.term_query().as_deref(), Some("nihil"));
 }
 
 #[test]
@@ -1323,7 +1333,7 @@ fn cli_parses_explain_search() {
         panic!("expected explain subcommand");
     };
     assert_eq!(search_args.search.as_deref(), Some("host"));
-    assert!(search_args.term.is_none());
+    assert!(search_args.term_query().is_none());
 }
 
 #[test]
@@ -1333,7 +1343,7 @@ fn cli_parses_explain_list() {
         panic!("expected explain subcommand");
     };
     assert!(list_args.list);
-    assert!(list_args.term.is_none());
+    assert!(list_args.term_query().is_none());
 }
 
 #[test]
@@ -1361,7 +1371,7 @@ fn cli_parses_explain_category() {
         panic!("expected explain subcommand");
     };
     assert_eq!(category_args.category.as_deref(), Some("diagnostics"));
-    assert!(category_args.term.is_none());
+    assert!(category_args.term_query().is_none());
 }
 
 #[test]
@@ -1440,7 +1450,7 @@ fn cli_parses_explain_codes_with_json_and_diagnostics_locale() {
     assert!(args.codes);
     assert!(args.json);
     assert_eq!(args.diagnostics_locale.as_deref(), Some("la"));
-    assert!(args.term.is_none());
+    assert!(args.term_query().is_none());
 
     let conflict = Cli::try_parse_from(["faber", "explain", "--codes", "E0001"])
         .expect_err("codes and term should conflict");
@@ -1479,7 +1489,7 @@ fn cli_rejects_explain_diagnostics_locale_without_term() {
         .expect_err("diagnostic locale requires a term");
     let rendered = error.to_string();
     assert!(rendered.contains("required arguments were not provided"));
-    assert!(rendered.contains("<TERM>") || rendered.contains("<term>"));
+    assert!(rendered.contains("<TERM") || rendered.contains("<term"));
 }
 
 #[test]
@@ -1496,7 +1506,7 @@ fn cli_parses_explain_diagnostics_locale_with_term() {
         panic!("expected explain subcommand");
     };
     assert_eq!(args.diagnostics_locale.as_deref(), Some("th-TH"));
-    assert_eq!(args.term.as_deref(), Some("SEM010"));
+    assert_eq!(args.term_query().as_deref(), Some("SEM010"));
 }
 
 #[test]

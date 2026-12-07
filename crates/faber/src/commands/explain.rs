@@ -90,7 +90,7 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
         return;
     }
 
-    let Some(term) = args.term else {
+    let Some(term) = args.term_query() else {
         eprintln!("error: no explain query was provided");
         eprintln!();
         eprintln!("Usage:");

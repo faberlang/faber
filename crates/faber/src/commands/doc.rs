@@ -264,12 +264,17 @@ pub fn cmd_doc(command: &DocCommand) {
             for diagnostic in &diagnostics {
                 if diagnostic.diagnostic_id()
                     == Some(radix::module::diagnostics::DiagnosticId::UnknownLibraryModule)
-                    && let Some(hint) = diagnostic
+                {
+                    if let Some(builtin_hint) = unknown_norma_module_hint(&command.input) {
+                        eprintln!("hint: {builtin_hint}");
+                    }
+                    if let Some(hint) = diagnostic
                         .args
                         .iter()
                         .find(|arg| arg.name == "available_modules")
-                {
-                    eprintln!("hint: Available modules: {}", hint.value);
+                    {
+                        eprintln!("hint: Available modules: {}", hint.value);
+                    }
                 }
             }
             faber_cli::exit_status::exit_for_diagnostics(&diagnostics);
@@ -292,6 +297,29 @@ pub fn cmd_doc(command: &DocCommand) {
         }
     } else {
         print!("{}", render_text(&files));
+    }
+}
+
+/// Suggest built-in docs or skills when a caller asks `faber doc norma:<name>` for a built-in
+/// type or CLI concept that is not a Norma module.
+pub(crate) fn unknown_norma_module_hint(input: &Path) -> Option<String> {
+    let raw = input.to_str()?;
+    let module = raw.strip_prefix("norma:")?.trim().to_ascii_lowercase();
+    match module.as_str() {
+        "string" | "str" | "char" | "list" | "array" | "map" | "dict" | "set" | "range" => {
+            Some(format!(
+                "`{module}` is a built-in type, not a Norma module; run `faber explain {module}` or `faber skill read faber-collections`"
+            ))
+        }
+        "collections" => Some(
+            "collections (`list`, `map`, `set`, `string`) are built-in types; run `faber skill read faber-collections` or `faber explain list`"
+                .to_owned(),
+        ),
+        "args" | "argv" | "cli" => Some(
+            "CLI arguments are bound with `main args args { ... }` or `norma:process.argv()`; run `faber doc norma:process` or `faber skill read faber-packages`"
+                .to_owned(),
+        ),
+        _ => None,
     }
 }
 

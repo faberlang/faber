@@ -179,6 +179,19 @@ pub enum Lookup<'a> {
         /// Whether `parent` already names `method` in its own reference text.
         documented: bool,
     },
+
+    /// Query named a Norma standard-library module or member, such as `norma:console` or
+    /// `norma:console.print`. Redirects directly to `faber doc norma:<module>`.
+    NormaModule {
+        /// Original user query.
+        query: String,
+
+        /// Full `norma:<module>` module path.
+        module: String,
+
+        /// Optional member name following `.` (without trailing `()`).
+        member: Option<String>,
+    },
 }
 
 /// Ranked search result.
@@ -378,6 +391,7 @@ impl Registry {
             | Lookup::Alias { entry, .. }
             | Lookup::Member { parent: entry, .. } => &entry.term,
             Lookup::Legacy { canonical, .. } => &canonical.term,
+            Lookup::NormaModule { module, .. } => module,
         };
         let locale = self.locale().unwrap_or("unknown");
         if json {
@@ -479,18 +493,36 @@ impl Registry {
             return Some(lookup);
         }
 
-        let legacy_index = self.legacy.get(query)?;
-        let entry = &self.entries[*legacy_index];
-        let canonical_term = entry.canonical_term.as_deref()?;
-        let canonical = self
-            .terms
-            .get(canonical_term)
-            .map(|index| &self.entries[*index])?;
-        Some(Lookup::Legacy {
-            query: query.to_owned(),
-            entry,
-            canonical,
-        })
+        if let Some(lookup) = lookup_norma_module(query) {
+            return Some(lookup);
+        }
+
+        if let Some(legacy_index) = self.legacy.get(query) {
+            let entry = &self.entries[*legacy_index];
+            let canonical_term = entry.canonical_term.as_deref()?;
+            let canonical = self
+                .terms
+                .get(canonical_term)
+                .map(|index| &self.entries[*index])?;
+            return Some(Lookup::Legacy {
+                query: query.to_owned(),
+                entry,
+                canonical,
+            });
+        }
+
+        // Multi-word fallback such as `string split` -> `string.split`.
+        if let Some((head, tail)) = query.split_once(' ') {
+            let tail = tail.trim();
+            if !head.is_empty() && !tail.is_empty() && !tail.contains(' ') {
+                let dotted = format!("{head}.{tail}");
+                if let Some(lookup) = self.lookup_member(&dotted) {
+                    return Some(lookup);
+                }
+            }
+        }
+
+        None
     }
 
     /// Resolve `<type>.<member>` (or `<type>.<member>()`) to the canonical type entry.
@@ -770,6 +802,17 @@ pub fn render_json(lookup: &Lookup<'_>) -> Result<String, ExplainError> {
             method,
             documented: *documented,
         }),
+        Lookup::NormaModule {
+            query,
+            module,
+            member,
+        } => serde_json::to_string_pretty(&serde_json::json!({
+            "query": query,
+            "resolved_via": "norma_module",
+            "module": module,
+            "member": member,
+            "doc_command": format!("faber doc {module}"),
+        })),
     }
     .map_err(|err| ExplainError::new(format!("failed to render JSON: {err}")))
 }
@@ -951,6 +994,25 @@ struct JsonMember<'a> {
     method: &'a str,
     /// Whether the parent page's own text names the method.
     documented: bool,
+}
+
+/// Match `norma:<module>` or `norma:<module>.<member>` (optionally with `()`).
+fn lookup_norma_module<'a>(query: &str) -> Option<Lookup<'a>> {
+    let rest = query.strip_prefix("norma:")?;
+    let trimmed = rest.strip_suffix("()").unwrap_or(rest);
+    let (module_name, member) = match trimmed.split_once('.') {
+        Some((mod_name, mem)) if !mod_name.is_empty() && !mem.is_empty() => {
+            (mod_name, Some(mem.to_owned()))
+        }
+        Some(_) => return None,
+        None if !trimmed.is_empty() => (trimmed, None),
+        None => return None,
+    };
+    Some(Lookup::NormaModule {
+        query: query.to_owned(),
+        module: format!("norma:{module_name}"),
+        member,
+    })
 }
 
 /// Match calls in syntax and explicitly labelled method-reference bullets, not examples or mistakes.

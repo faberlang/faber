@@ -103,9 +103,12 @@ impl Projection {
         match body.find("```fab") {
             Some(split) => {
                 let (prose, rest) = body.split_at(split);
-                format!("{}{rest}", rewrite_prose(prose, &self.words))
+                format!(
+                    "{}{rest}",
+                    rewrite_prose_with_bare_words(prose, &self.words, Some(5))
+                )
             }
-            None => rewrite_prose(body, &self.words),
+            None => rewrite_prose_with_bare_words(body, &self.words, Some(5)),
         }
     }
 }

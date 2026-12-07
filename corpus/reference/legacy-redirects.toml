@@ -17,6 +17,16 @@ canonical = "≢"
 message = "Legacy inequality spelling; use ≢ in Faber source."
 
 [[redirects]]
+term = "≠"
+canonical = "≢"
+message = "Unicode inequality lookalike; use ≢ in Faber source."
+
+[[redirects]]
+term = "⇔"
+canonical = "≡"
+message = "Not a Faber operator; use ≡ for equality or ≢ for inequality in Faber source."
+
+[[redirects]]
 term = "<="
 canonical = "≼"
 message = "Legacy less-than-or-equal spelling; use ≼ in Faber source."

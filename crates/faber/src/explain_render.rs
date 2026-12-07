@@ -38,7 +38,34 @@ pub fn render_lookup_plain(lookup: &Lookup<'_>) -> String {
             method,
             documented,
         } => render_member(query, parent, method, *documented),
+        Lookup::NormaModule {
+            query,
+            module,
+            member,
+        } => render_norma_module(query, module, member.as_deref()),
     }
+}
+
+/// Lay out a pointer for `norma:<module>` or `norma:<module>.<member>` queries.
+fn render_norma_module(query: &str, module: &str, member: Option<&str>) -> String {
+    let mut out = String::new();
+    header(&mut out, module);
+    let name = format!("{module} - Norma standard-library module");
+    section(&mut out, "NAME", [name.as_str()]);
+    section(&mut out, "KIND", ["stdlib / norma"]);
+    let short_name = module.strip_prefix("norma:").unwrap_or(module);
+    let syntax = format!("import from \"{module}\" let {short_name}");
+    section(&mut out, "SYNTAX", [syntax.as_str()]);
+    let description = match member {
+        Some(member) => format!(
+            "`{query}` refers to `{member}` in standard-library module `{module}`.\nRun `faber doc {module}` for live signatures, or `faber doc norma` for the full module index."
+        ),
+        None => format!(
+            "`{module}` is a Norma standard-library module.\nRun `faber doc {module}` for live signatures, or `faber doc norma` for the full module index."
+        ),
+    };
+    section(&mut out, "DESCRIPTION", [description.as_str()]);
+    out
 }
 
 /// Lay out a member reference: the parent type's normal page, then a METHOD section naming the
@@ -207,19 +234,43 @@ fn description_text(entry: &Entry) -> String {
     prose
 }
 
-/// Remove every triple-backtick-delimited block, irrespective of language tag. Leading indentation
-/// is allowed on fences; unmatched opening fences hide the remaining text. Inline markup is
-/// retained rather than interpreted as Markdown.
+/// Remove every triple-backtick-delimited block, irrespective of language tag, as well as
+/// internal corpus-harness metadata sections (`GRAMMAR:`, `EXPECTED OUTPUT:`, `BACKEND:`,
+/// `Harness compiles`, `Requires module layout`). Leading indentation is allowed on fences;
+/// unmatched opening fences hide the remaining text. Inline markup is retained rather than
+/// interpreted as Markdown.
 fn body_without_code_blocks(body: &str) -> String {
     let mut out = String::new();
     let mut in_code = false;
+    let mut skipping_meta = false;
 
     for line in body.lines() {
-        if line.trim_start().starts_with("```") {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
             in_code = !in_code;
+            skipping_meta = false;
             continue;
         }
         if in_code {
+            continue;
+        }
+        if is_corpus_meta_heading(trimmed) {
+            skipping_meta = true;
+            continue;
+        }
+        if skipping_meta {
+            if trimmed.is_empty()
+                || trimmed.starts_with("===")
+                || trimmed.starts_with("What this teaches:")
+                || trimmed.starts_with("Common mistakes:")
+                || trimmed.starts_with("See also:")
+            {
+                skipping_meta = false;
+            } else {
+                continue;
+            }
+        }
+        if is_corpus_meta_line(trimmed) {
             continue;
         }
         if !out.is_empty() {
@@ -229,6 +280,16 @@ fn body_without_code_blocks(body: &str) -> String {
     }
 
     out.trim().to_owned()
+}
+
+fn is_corpus_meta_heading(trimmed: &str) -> bool {
+    trimmed.starts_with("GRAMMAR:")
+        || trimmed.starts_with("EXPECTED OUTPUT:")
+        || trimmed.starts_with("BACKEND:")
+}
+
+fn is_corpus_meta_line(trimmed: &str) -> bool {
+    trimmed.starts_with("Requires module layout:") || trimmed.starts_with("Harness compiles ")
 }
 
 /// Preserve logical line breaks inside sections without wrapping or interpreting markup.

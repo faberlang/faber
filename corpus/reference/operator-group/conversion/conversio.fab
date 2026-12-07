@@ -8,7 +8,7 @@ category = "conversion"
 canonical = true
 summary = "Converts a value; `↠` is planned element conversion preserving container shape and is not yet implemented."
 syntax = "<expression> ↦ <type> [⊥ <recovery>] | <expression> ↠ <element-type> [via <policy>] [⊥ <recovery>]"
-aliases = ["convert", "conversio"]
+aliases = ["convert", "conversio", "cast", "try_parse"]
 related = ["∷", "⊥"]
 locale = "en"
 
@@ -21,6 +21,7 @@ locale = "en"
 #   • Shaped conversion — `value ↠ ElemType` converts elements while preserving container family and shape, with optional `via` and `⊥` tails. Fixed-rank numeric tensors, vectors and matrices are planned; parsing and execution are not implemented.
 #   • Core conversion — the `↦` operator converts between types with explicit parsing (textus→numerus) and coercion (numerus→textus).
 #   • Default with `⊥` — the `⊥` operator supplies a default value when conversion fails at runtime (`⇥` only names error types).
+#   • Safe parsing (`try_parse`) — parse strings to numbers with `s ↦ int ⊥ default` or `do { let int n ↤ s } catch err { ... }`; for optional JSON parsing use `json.try_parse(wire)` from `norma:json` (`faber doc norma:json`).
 #   • Chaining — `↦` composes left-to-right for roundtrip conversions.
 #
 # Common mistakes:

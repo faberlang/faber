@@ -1,4 +1,25 @@
-use super::{DocFile, DocItem, document_program, render_json, render_text};
+use super::{
+    DocFile, DocItem, document_program, render_json, render_text, unknown_norma_module_hint,
+};
+
+#[test]
+fn unknown_norma_module_hint_guides_builtin_types_and_args() {
+    for builtin in ["norma:string", "norma:map", "norma:list", "norma:set"] {
+        let hint = unknown_norma_module_hint(std::path::Path::new(builtin))
+            .unwrap_or_else(|| panic!("expected hint for {builtin}"));
+        assert!(hint.contains("faber explain"), "{builtin}: {hint}");
+        assert!(hint.contains("faber-collections"), "{builtin}: {hint}");
+    }
+    let collections = unknown_norma_module_hint(std::path::Path::new("norma:collections"))
+        .expect("collections hint");
+    assert!(collections.contains("faber-collections"), "{collections}");
+
+    let args = unknown_norma_module_hint(std::path::Path::new("norma:args")).expect("args hint");
+    assert!(args.contains("main args args"), "{args}");
+    assert!(args.contains("norma:process"), "{args}");
+
+    assert!(unknown_norma_module_hint(std::path::Path::new("norma:totally_unknown")).is_none());
+}
 
 /// Parse a Latin-surface body and document it (no frontmatter, no package).
 fn doc_for(source: &str) -> DocFile {

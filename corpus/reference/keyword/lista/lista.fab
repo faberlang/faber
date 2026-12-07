@@ -8,7 +8,7 @@ category = "list"
 canonical = true
 summary = "Built-in ordered list type: literals, indexed access, and the collection method surface."
 syntax = "list<T> | [<element>, …] | xs.append(x) | xs.length() | xs[i] | xs.slice(from, to)"
-aliases = ["array", "list"]
+aliases = ["array", "list", "join", "remove_at"]
 related = ["tabula", "copia", "∷", "itera"]
 locale = "en"
 
@@ -29,7 +29,7 @@ locale = "en"
 #       contains(x) / position(x)      membership queries
 #       append(x) / extend(xs)         growth
 #       insert(i, x) / swap(i, j)      in-place checked edits
-#       remove_first() / remove_last() removal
+#       remove_first() / remove_last() removal (no `remove_at(i)`: rebuild via `slice`, `filter`, or a `for` loop)
 #       sort() / sorted() / reverse()  ordering
 #       filter(f) / map(f) / reduce(f, seed)  bulk transforms
 #       find(f) / any(f) / all(f)      predicate queries
