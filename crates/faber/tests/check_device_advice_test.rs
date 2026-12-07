@@ -35,7 +35,8 @@ fn faber_check(args: &[&str], package: &Path) -> (String, Option<i32>) {
     )
 }
 
-/// The advice lines of `stderr`: `info[I0001..I0007]` rows excluding `I0003` (`device_eligibility`).
+/// The split-advice lines of `stderr`: `info[I0004..I0007]`, excluding the kernel
+/// tier/region `I0001` rows and `I0003` (`device_eligibility`).
 fn advice(stderr: &str) -> Vec<&str> {
     stderr
         .lines()
@@ -44,7 +45,7 @@ fn advice(stderr: &str) -> Vec<&str> {
                 line.strip_prefix("info[")
                     .and_then(|rest| rest.split_once(']'))
                     .map(|(code, _)| code),
-                Some("I0001" | "I0002" | "I0004" | "I0005" | "I0006" | "I0007")
+                Some("I0002" | "I0004" | "I0005" | "I0006" | "I0007")
             )
         })
         .collect()
@@ -64,12 +65,33 @@ fn library_recipes_are_advised_as_not_splitting_across_metal_partitions() {
     // the lane simplifier rebuilds its neighbour-read offset index, so KIR
     // admits it and it splits by its lanes. Only `residual_add` is not split.
     assert_eq!(rows.len(), 1, "{stderr}");
-    for (kernel, entry) in [("residual_add", "k0")] {
+    // Compact output omits the named arguments; verify the same CLI advice in JSON.
+    assert!(
+        rows[0].starts_with("info[I0005]"),
+        "residual_add (k0) is advised as not splitting:\n{stderr}"
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("check")
+        .args(["--device=metal", "--partitions=2", "--json"])
+        .arg(acceptance("a1-rungs"))
+        .output()
+        .expect("device JSON advice check");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("JSON stdout");
+    let rows: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON row"))
+        .filter(|row: &serde_json::Value| {
+            row["kind"] == "diagnostic" && row["data"]["code"] == "I0005"
+        })
+        .collect();
+    assert_eq!(rows.len(), 1, "{stdout}");
+    let args = rows[0]["data"]["args"].as_array().expect("diagnostic args");
+    for (name, value) in [("kernel", "residual_add"), ("entry", "k0")] {
         assert!(
-            rows.iter().any(|row| row.starts_with("info[I0005]")
-                && row.contains(&format!("`{kernel}`"))
-                && row.contains(&format!("`{entry}`"))),
-            "{kernel} ({entry}) is advised as not splitting:\n{stderr}"
+            args.iter()
+                .any(|arg| arg["name"] == name && arg["value"] == value),
+            "missing {name}={value}: {stdout}"
         );
     }
 }
@@ -152,15 +174,15 @@ fn a_metal_check_prints_no_sync_audit() {
 }
 
 /// The placement table (need, S4) names every multi-element buffer of
-/// the KIR launch image. A split lane grid's write-only output is a slab
-/// candidate when the image states its slab origin; since cc4c190cdd the plan
-/// keeps a candidate a replica while its full replica fits the smallest
-/// partition's budget, and an unknown budget also keeps it a replica, named as
-/// such; inspection opens no device, so `u` is a replica with the unknown
-/// budget named. Any binding that needs the buffer whole keeps it a
-/// replica and names the forcing binding: here `t` is written by the lane grid
-/// `fill_lane` but read and written whole by the single-lane kernel `bump`, so
-/// it is forced by that binding.
+/// the KIR launch image. A split lane grid's output and a GEMV's weight rows and
+/// output are slab candidates when the image states their slab origins; since
+/// cc4c190cdd the plan keeps a candidate a replica while its full replica fits
+/// the smallest partition's budget, and an unknown budget also keeps it a
+/// replica, named as such; inspection opens no device, so `a`, `o`, `u` and `w`
+/// are replicas with the unknown budget named. Any binding that needs the buffer
+/// whole keeps it a replica and names the forcing binding: here `t` is written
+/// by the lane grid `fill_lane` but read and written whole by the single-lane
+/// kernel `bump`, so it is forced by that binding.
 #[test]
 fn a_cuda_check_prints_the_placement_table() {
     let (stderr, code) = faber_check(
@@ -178,11 +200,11 @@ fn a_cuda_check_prints_the_placement_table() {
     assert_eq!(
         table,
         vec![
-            "a: replica",
-            "o: replica",
+            "a: replica, budget unknown",
+            "o: replica, budget unknown",
             "t: replica, forced_by bump (binding 1, single-lane)",
             "u: replica, budget unknown",
-            "w: replica",
+            "w: replica, budget unknown",
             "x: replica",
         ],
         "{stderr}"
@@ -338,7 +360,11 @@ fn transform(f32 value) → f32 { return value * 2.0 }
             .as_array()
             .expect("reasons")
             .iter()
-            .any(|reason| reason["rule"] == "legality" && reason["code"] == "SEM008")
+            .any(|reason| {
+                reason["rule"] == "legality"
+                    && reason["code"] == "E0678"
+                    && reason["issue"].is_null()
+            })
     );
     std::fs::remove_file(file).expect("remove source");
     std::fs::remove_dir(root).expect("remove scratch");

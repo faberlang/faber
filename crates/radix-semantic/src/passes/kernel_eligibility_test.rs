@@ -4,6 +4,7 @@ use super::kernel_eligibility::{
     pure_static_helpers, pure_static_scalar_f32_helpers, scalar_f32_helpers,
 };
 use crate::test_support::{AnalyzedFixture, analyze_ok_la, analyze_source_la};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
 
 fn report(fixture: &AnalyzedFixture) -> KernelEligibilityReport {
@@ -690,6 +691,38 @@ fn generic<size N>(tensor<f32, [N]> a) → void { return }
             "{name} must retain its host meaning"
         );
     }
+}
+
+#[test]
+fn eligibility_diagnostics_prefer_the_typed_registry_code_over_the_kind_fallback() {
+    use super::kernel_eligibility::EligibilityDiagnostic;
+    use crate::{SemanticError, SemanticErrorKind};
+    use radix_lexer::Span;
+
+    let typed = SemanticError::from_id(
+        DiagnosticId::KernelHostEffect,
+        SemanticErrorKind::LoweringError,
+        Span { start: 3, end: 9 },
+    )
+    .with_arg("operation", "scribe");
+    let diagnostic = EligibilityDiagnostic::from(typed);
+    assert_eq!(diagnostic.code, DiagnosticId::KernelHostEffect.code());
+    assert_eq!(diagnostic.issue, None);
+    assert_eq!(diagnostic.span, Span { start: 3, end: 9 });
+    assert_eq!(
+        diagnostic.args,
+        [("operation".to_owned(), "scribe".to_owned())]
+    );
+
+    let legacy =
+        SemanticError::structured(SemanticErrorKind::LoweringError, Span { start: 1, end: 2 })
+            .with_arg("issue", "legacy_issue");
+    let diagnostic = EligibilityDiagnostic::from(legacy);
+    assert_eq!(
+        diagnostic.code,
+        crate::semantic_spec(SemanticErrorKind::LoweringError).code
+    );
+    assert_eq!(diagnostic.issue.as_deref(), Some("legacy_issue"));
 }
 
 #[test]

@@ -64,7 +64,8 @@ impl EligibilityStatus {
 }
 
 /// Owned structured legality diagnostic retained in an eligibility row, without localized prose.
-/// Conversion from `SemanticError` preserves argument order and values, including the issue arg.
+/// Conversion from `SemanticError` preserves the typed registry identity when present, otherwise
+/// falls back to the catalog code for the error kind, and retains argument order and values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EligibilityDiagnostic {
     /// Diagnostic catalog code selected from the source error's kind.
@@ -81,7 +82,10 @@ pub struct EligibilityDiagnostic {
 impl From<SemanticError> for EligibilityDiagnostic {
     fn from(error: SemanticError) -> Self {
         Self {
-            code: crate::semantic_spec(error.kind).code.to_owned(),
+            code: error.diagnostic_id.map_or_else(
+                || crate::semantic_spec(error.kind).code.to_owned(),
+                |id| id.code().to_owned(),
+            ),
             issue: error.issue().map(str::to_owned),
             span: error.span,
             args: error

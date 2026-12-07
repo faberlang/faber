@@ -44,8 +44,8 @@ fn device_eligibility_report_status_reasons_dependencies_and_mode_independence()
             .reasons
             .iter()
             .any(|reason| reason.rule == "legality"
-                && reason.code.as_deref() == Some("SEM008")
-                && reason.issue.is_some())
+                && reason.code.as_deref() == Some("E0678")
+                && reason.issue.is_none())
     );
     assert_eq!(find("wide").status, "unproven");
     assert_eq!(find("generic").status, "conditional");
