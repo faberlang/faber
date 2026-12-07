@@ -86,9 +86,9 @@ fn rust_if_with_catch_has_no_unsupported_error() {
 
 #[test]
 fn rust_while_with_catch_has_no_unsupported_error() {
-    let (program, _) = parse_program("functio f() → vacuum { dum verum { perge } cape err { tacet } }\n");
+    let (program, _) = parse_program("functio f() → vacuum { itera ∞ dum verum { perge } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
-    assert!(errors.is_empty(), "dum cape should emit; got: {errors:?}");
+    assert!(errors.is_empty(), "itera cape should emit; got: {errors:?}");
 }
 
 #[test]
