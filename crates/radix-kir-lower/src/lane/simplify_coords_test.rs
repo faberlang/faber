@@ -349,6 +349,109 @@ fn lane_coordinates_hoisted_within_their_enclosing_guard() {
 }
 
 #[test]
+fn bounded_global_lane_addition_moves_out_of_the_counted_loop() {
+    use radix_kir::build::{KernelBuilder, ProgramBuilder};
+    use radix_kir::{KernelTier, Target};
+    use radix_kir_oracle::{Buffer, Memory};
+
+    let lane_var = VarId(200);
+    let counter = VarId(201);
+    let body = vec![Stmt::For {
+        var: counter,
+        from: int(0),
+        to: int(2),
+        step: Size::lit(1),
+        law: None,
+        body: vec![
+            Stmt::Let {
+                var: lane_var,
+                value: to_i64(lane()),
+            },
+            store("b2", Expr::Var(lane_var), Expr::Var(lane_var)),
+        ],
+    }];
+    let launch = Launch::linear(Size::lit(32), Size::lit(2));
+    let optimized = simplify(body.clone(), &params(), Some(&launch));
+    assert!(
+        matches!(optimized.first(), Some(Stmt::Let { var, .. }) if *var == lane_var),
+        "{optimized:#?}"
+    );
+    let loop_body = optimized
+        .iter()
+        .find_map(|s| match s {
+            Stmt::For { body, .. } => Some(body),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        !loop_body
+            .iter()
+            .any(|s| matches!(s, Stmt::Let { var, .. } if *var == lane_var)),
+        "{optimized:#?}"
+    );
+    let run_body = |body: Block| {
+        let target = Target::metal();
+        let mut k = KernelBuilder::new("lane_hoist");
+        for param in params() {
+            k.param(param);
+        }
+        for stmt in body {
+            k.push(stmt);
+        }
+        let mut p = ProgramBuilder::new("lane_hoist", &target, KernelTier::Unsafe);
+        p.stage(k.finish(), launch.clone());
+        let mut memory = Memory::new().with_buffer("b2", Buffer::zeroed(ScalarType::I64, 64));
+        let result = radix_kir_oracle::run(&p.build(), &mut memory).unwrap();
+        assert!(result.fault.is_none());
+        (0..64)
+            .map(|i| memory.buffer("b2").unwrap().read(i).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run_body(body), run_body(optimized));
+}
+
+#[test]
+fn unsafe_loop_range_fault_is_removed_only_for_proven_counter_bounds() {
+    use radix_kir::build::{KernelBuilder, ProgramBuilder};
+    use radix_kir::printer::Printer;
+    use radix_kir::{FAULT_FATAL_ARITHMETIC, KernelTier, Target};
+    use radix_kir_msl::kir::MetalPrinter;
+
+    for bounded in [true, false] {
+        let target = Target::metal();
+        let mut k = KernelBuilder::new("counter_check");
+        let end = k.scalar("end", ScalarType::I64);
+        let out = k.buffer("out", ScalarType::I64, Access::Write);
+        k.for_range(
+            int(0),
+            if bounded { int(64) } else { end },
+            Size::lit(1),
+            |k, i| {
+                let outside = Expr::arith(
+                    ArithOp::Or,
+                    Expr::compare(CompareOp::Lt, i.clone(), int(i32::MIN.into())),
+                    Expr::compare(CompareOp::Gt, i.clone(), int(i32::MAX.into())),
+                );
+                k.if_then(outside, |k| k.fault(FAULT_FATAL_ARITHMETIC, None));
+                k.store(out.at(expr::thread_x()), i);
+            },
+        );
+        let mut kernel = k.finish();
+        let launch = Launch::linear(Size::lit(1), Size::lit(1));
+        kernel.body = simplify(kernel.body, &kernel.params, Some(&launch));
+        let mut p = ProgramBuilder::new("counter_check", &target, KernelTier::Unsafe);
+        p.stage(kernel, launch);
+        let printed = MetalPrinter.print(&p.build(), &target).expect("prints");
+        let text = printed.artifact.text().unwrap();
+        assert_eq!(
+            text.contains("kir_fault_write(kir_fault"),
+            !bounded,
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn masked_lane_binding_moves_out_of_loop_without_moving_varying_work() {
     use radix_kir::build::{KernelBuilder, ProgramBuilder};
     use radix_kir::printer::Printer;

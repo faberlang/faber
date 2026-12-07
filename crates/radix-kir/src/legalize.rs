@@ -533,6 +533,21 @@ impl<'a> State<'a> {
                                     continue;
                                 }
                                 StorePolicyKind::Trapping => {
+                                    // No fault can be observed if the whole value
+                                    // interval fits the effective cell range. Keep
+                                    // evaluation at the store and state the narrowing.
+                                    if effective_range(to, policy.bounds()).is_some_and(
+                                        |(lo, hi)| self.facts.proven_in(&value, lo, hi),
+                                    ) {
+                                        out.push(Stmt::Store {
+                                            target,
+                                            value: convert_carrier(value, from, to),
+                                            width,
+                                            policy: StorePolicy::Plain,
+                                            align,
+                                        });
+                                        continue;
+                                    }
                                     let (check, source) =
                                         self.store_range_check(value, from, to, policy.bounds());
                                     out.push(Stmt::Let {
