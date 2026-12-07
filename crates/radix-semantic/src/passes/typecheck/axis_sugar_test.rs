@@ -47,3 +47,12 @@ incipit { }";
         analyzed.presentation.loops.axis_sugar
     );
 }
+
+#[test]
+fn integer_axis_mean_accepts_static_and_dynamic_shapes() {
+    crate::test_support::assert_accepts_la(
+        "functio fixed(ti32[2, 3] g) → tf64[2] { redde g.mean(axis 1) }\n\
+functio dynamic<magnitudo R, magnitudo C>(ti32[R, C] g) → tf64[R] { redde g.mean(axis 1) }\n\
+functio dynamic_f32<magnitudo R, magnitudo C>(tf32[R, C] g) → tf32[R] { redde g.mean(axis 1) }",
+    );
+}

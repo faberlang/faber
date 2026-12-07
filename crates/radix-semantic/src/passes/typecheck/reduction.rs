@@ -598,14 +598,14 @@ impl TypeChecker<'_> {
                 ))
             } else {
                 let result_value = self.synthesized(
-                    HirExpressionKind::Conversion {
+                    HirExpressionKind::ShapedConversion(radix_hir::HirShapedConversion {
+                        operator_span: span,
                         source: Box::new(quotient),
-                        target: radix_hir::HirConversionTarget::Type(result),
+                        target_element: result_element,
                         params: Vec::new(),
                         recovery: None,
-                        route: None,
-                        implicit: None,
-                    },
+                        span,
+                    }),
                     span,
                 );
                 HirExpressionKind::Block(radix_hir::HirBlock::simple(
@@ -626,23 +626,20 @@ impl TypeChecker<'_> {
                     self.axis_reduction_results.insert(sum.id, result);
                     self.axis_reduction_ranks.insert(sum.id, kept.len());
                     // The summed integer tensor becomes `fractus` through the
-                    // ordinary tensor element `↦` row before division.
+                    // shape-preserving element conversion before division.
                     let numerator = match mean_float_element {
                         None => sum,
-                        Some(float_element) => {
-                            let target = self.types.tensor_with_shape(float_element, result_shape);
-                            self.synthesized(
-                                HirExpressionKind::Conversion {
-                                    source: Box::new(sum),
-                                    target: radix_hir::HirConversionTarget::Type(target),
-                                    params: Vec::new(),
-                                    recovery: None,
-                                    route: None,
-                                    implicit: None,
-                                },
+                        Some(float_element) => self.synthesized(
+                            HirExpressionKind::ShapedConversion(radix_hir::HirShapedConversion {
+                                operator_span: span,
+                                source: Box::new(sum),
+                                target_element: float_element,
+                                params: Vec::new(),
+                                recovery: None,
                                 span,
-                            )
-                        }
+                            }),
+                            span,
+                        ),
                     };
                     let count = self.synthesized(
                         HirExpressionKind::Literal(radix_hir::HirLiteral::Float(

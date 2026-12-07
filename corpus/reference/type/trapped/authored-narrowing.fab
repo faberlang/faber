@@ -41,7 +41,7 @@ main {
 
     let tensor<i16, [2]> wide ← [100, 100] ↦ tensor<i16, [2]>
     let _ tensor_thrown ← trap {
-        (wide + wide) ↦ tensor<i8, [2]>
+        (wide + wide) ↠ i8
     }
 
     match tensor_thrown {
@@ -55,7 +55,7 @@ main {
 
     let tensor<i16, [2]> narrow ← [1, 2] ↦ tensor<i16, [2]>
     let _ tensor_returned ← trap {
-        (narrow + narrow) ↦ tensor<i8, [2]>
+        (narrow + narrow) ↠ i8
     }
 
     match tensor_returned {

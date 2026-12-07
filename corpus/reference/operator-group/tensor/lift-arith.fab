@@ -19,13 +19,13 @@ locale = "en"
 #   • Lifting — a scalar operator applied per element: `a + 1.0`, `10.0 - a`, `a * 0.5`
 #   • `* / %` lift only against a scalar; a tensor times a tensor is `⊙` (elementwise) or `⋅` (contraction)
 #   • Division has two kinds — `/` floors on integers, `÷` is true division (16-bit and narrower integers give f32)
-#   • Integer results follow the scalar range rule and width applies at the store: `/` on `i16` is typed `i32` (the bound is [-M, M]), so storing it back into an `i16` tensor narrows at the store like a scalar, checked implicitly; the explicit `↦` stays optional; `%` by a positive constant is non-negative and fits a wider tensor directly
+#   • Integer results follow the scalar range rule and width applies at the store: `/` on `i16` is typed `i32` (the bound is [-M, M]), so storing it back into an `i16` tensor narrows at the store like a scalar, checked implicitly; the explicit `↠` is available; `%` by a positive constant is non-negative and fits a wider tensor directly
 #   • Extrema — `a ⊔ b` and `a ⊓ b` pick the larger or smaller element of two same-shape tensors
-#   • Widths follow the scalar rules: an untyped constant takes part by value, a family crossing needs `↦`
+#   • Widths follow the scalar rules: an untyped constant takes part by value, a tensor element family crossing needs `↠`
 #
 # Common mistakes:
 #   • writing `a * b` for an elementwise product — use `a ⊙ b`
-#   • mixing a float scalar with an integer tensor (`n * 0.5`) — convert the tensor with `↦` first
+#   • mixing a float scalar with an integer tensor (`n * 0.5`) — convert the tensor with `↠` first
 #   • expecting tensors of different shapes to stretch — shapes must be identical
 #
 # See also: tensor, ⊙, ÷
@@ -37,7 +37,7 @@ locale = "en"
 # runner's answer for one element is the answer for the whole tensor. An integer
 # result is typed by the scalar range rule and is stored per element into the
 # declared tensor; a result wider than the declared element narrows at the store,
-# checked implicitly like a scalar (an explicit `↦` stays optional).
+# checked implicitly like a scalar (an explicit `↠` is available).
 #
 # EXPECTED stdout:
 #   [2.0, 3.0, 4.0, 5.0]
@@ -78,7 +78,7 @@ main {
     print negated_out
     let list<i16> flat_n ← [1, 2, 3, 4]
     mut tensor<i16, [4]> n ← flat_n ↦ tensor<i16, [4]>
-    let tensor<i16, [4]> floored ← n / 2 ↦ tensor<i16, [4]>
+    let tensor<i16, [4]> floored ← (n / 2) ↠ i16
     let list<i16> floored_out ← floored.flatten()
     print floored_out
     let tensor<i16, [4]> floored_implicit ← n / 2

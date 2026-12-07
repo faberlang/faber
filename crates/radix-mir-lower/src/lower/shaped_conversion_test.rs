@@ -242,3 +242,33 @@ fn shaped_fallback_emits_for_policies_defaults_and_all_host_families() {
         });
     }
 }
+
+#[test]
+fn reference_tensor_conversions_lower_and_emit_for_clif() {
+    use super::range_lockstep_pipeline_test::with_lowered_case_mode_and_interner;
+    for case in [
+        include_str!("../../../../corpus/reference/method/tensor/axis-int-mean.fab"),
+        include_str!("../../../../corpus/reference/operator-group/tensor/lift-arith.fab"),
+        include_str!("../../../../corpus/reference/type/trapped/authored-narrowing.fab"),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ text stdout")
+            .unwrap()
+            .0;
+        with_lowered_case_mode_and_interner(source, "en", true, false, |validated, interner| {
+            let casts = casts(validated.program(), validated.validation().types.as_table());
+            assert!(
+                casts
+                    .iter()
+                    .any(|cast| cast.flavor == MirConversionFlavor::Shaped),
+                "{casts:?}"
+            );
+            let object = radix_mir_clif::emit_object_with_device(validated, interner, &Default::default())
+                .expect("tensor conversion host emission");
+            assert!(!object.bytes.is_empty());
+        });
+    }
+}
