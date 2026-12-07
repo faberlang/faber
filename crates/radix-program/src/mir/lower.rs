@@ -1993,17 +1993,17 @@ fn merge_tensor_edge_policy_metadata(
     }
     for site in &incoming.generic_sorts {
         if !target.generic_sorts.contains(site) {
-            target.generic_sorts.push(*site);
+            target.generic_sorts.push(site.clone());
         }
     }
     for site in &incoming.generic_tensor_policies {
         if !target.generic_tensor_policies.contains(site) {
-            target.generic_tensor_policies.push(*site);
+            target.generic_tensor_policies.push(site.clone());
         }
     }
     for site in &incoming.generic_tensor_policy_helpers {
         if !target.generic_tensor_policy_helpers.contains(site) {
-            target.generic_tensor_policy_helpers.push(*site);
+            target.generic_tensor_policy_helpers.push(site.clone());
         }
     }
     for site in &incoming.generic_axis_permutations {

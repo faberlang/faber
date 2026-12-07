@@ -55,20 +55,6 @@ pub(crate) fn canonical_builtin_policy_word(
     }
 }
 
-/// True when `word` is a sort direction or bisect bound key written in another
-/// locale than `locale_pack`: the pack does not recognize the spelling, but the
-/// spelling is a canonical Latin key. Such a key is internally identical to one
-/// produced by canonicalizing a valid localized declaration, so only the site
-/// that still holds the authored spelling and its pack can seal it.
-pub(crate) fn is_foreign_direction_spelling(
-    word: &str,
-    locale_pack: Option<&crate::locale::LocalePack>,
-) -> bool {
-    locale_pack.is_some()
-        && canonical_direction_policy_word(word, locale_pack).is_none()
-        && is_canonical_direction_key(word)
-}
-
 /// True when `word` is a canonical sort direction or bisect bound key.
 pub(crate) fn is_canonical_direction_key(word: &str) -> bool {
     matches!(
@@ -96,26 +82,11 @@ pub(crate) fn canonicalize_direction_symbol(
     }
 }
 
-/// Canonicalize a sort direction, bisect bound, or reduction policy symbol through
-/// `locale_pack`, leaving ordinary domain members untouched.
-pub(crate) fn canonicalize_policy_symbol(
-    sym: Symbol,
-    interner: &mut Interner,
-    locale_pack: Option<&crate::locale::LocalePack>,
-) -> Symbol {
-    let direction = canonicalize_direction_symbol(sym, interner, locale_pack);
-    let word = interner.resolve(direction).to_owned();
-    match canonical_builtin_policy_word(&word, locale_pack) {
-        Some(canonical) => interner.intern(canonical),
-        None => direction,
-    }
-}
-
-/// Canonicalize policy words inside a descriptor's scoped domain and default so
-/// cross-locale imports and calls compare locale-independent Latin keys.
+/// Canonicalize an unrestricted policy default when no scoped domain is present.
 ///
-/// An unrestricted reduction default keeps its authored identity: no domain supplies a
-/// fixed identity, so reader-locale sealing validates that spelling at the call.
+/// Scoped policy domains (both inline `[...]` lists and named `enum` domains) keep
+/// their authored member and default spellings as literal identifiers; built-in
+/// consumers interpret forwarded words contextually at the use site.
 pub(crate) fn canonicalize_policy_descriptor(
     descriptor: &mut GenericParamDescriptor,
     interner: &mut Interner,
@@ -123,26 +94,11 @@ pub(crate) fn canonicalize_policy_descriptor(
     listed: bool,
     named: bool,
 ) {
-    let scoped = listed;
-    if let Some(domain) = &mut descriptor.domain {
-        for member in &mut domain.members {
-            *member = if listed {
-                canonicalize_policy_symbol(*member, interner, locale_pack)
-            } else if named {
-                *member
-            } else {
-                canonicalize_direction_symbol(*member, interner, locale_pack)
-            };
-        }
+    if listed || named {
+        return;
     }
     if let Some(SemanticGenericParamDefault::PolicyName(member)) = &mut descriptor.default {
-        *member = if scoped {
-            canonicalize_policy_symbol(*member, interner, locale_pack)
-        } else if named {
-            *member
-        } else {
-            canonicalize_direction_symbol(*member, interner, locale_pack)
-        };
+        *member = canonicalize_direction_symbol(*member, interner, locale_pack);
     }
 }
 /// Resolve one written domain and validate its member list and default.

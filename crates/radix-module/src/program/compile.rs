@@ -3899,29 +3899,20 @@ fn interface_generic_params(
                 Some(crate::syntax::GenericParamDefault::Size { value, .. }) => {
                     Some(InterfaceGenericParamDefault::Magnitudo(*value))
                 }
-                Some(crate::syntax::GenericParamDefault::Policy(member, _)) => Some(InterfaceGenericParamDefault::Via(
-                    if matches!(param.domain, Some(crate::syntax::TypeParamDomain::Named(_))) {
+                Some(crate::syntax::GenericParamDefault::Policy(member, _)) => {
+                    Some(InterfaceGenericParamDefault::Via(if param.domain.is_some() {
                         interner.resolve(member.name).to_owned()
                     } else {
-                        canonicalize_policy_member(
-                            interner.resolve(member.name),
-                            if matches!(param.domain, Some(crate::syntax::TypeParamDomain::Members(_))) {
-                                ctx.locale_pack.as_ref()
-                            } else {
-                                None
-                            },
-                        )
-                    },
-                )),
+                        canonicalize_policy_member(interner.resolve(member.name), ctx.locale_pack.as_ref())
+                    }))
+                }
                 Some(crate::syntax::GenericParamDefault::Type(_)) | None => None,
             },
             domain: match &param.domain {
                 Some(crate::syntax::TypeParamDomain::Members(members)) => Some(
                     members
                         .iter()
-                        .map(|member| {
-                            canonicalize_policy_member(interner.resolve(member.name), ctx.locale_pack.as_ref())
-                        })
+                        .map(|member| interner.resolve(member.name).to_owned())
                         .collect(),
                 ),
                 Some(crate::syntax::TypeParamDomain::Named(ident)) => {
@@ -3960,9 +3951,7 @@ fn interface_callable_params(
                 Some(crate::syntax::TypeParamDomain::Members(members)) => Some(
                     members
                         .iter()
-                        .map(|member| {
-                            canonicalize_policy_member(interner.resolve(member.name), ctx.locale_pack.as_ref())
-                        })
+                        .map(|member| interner.resolve(member.name).to_owned())
                         .collect(),
                 ),
                 None => None,
@@ -3985,20 +3974,11 @@ fn interface_callable_params(
                         Some(InterfaceGenericParamDefault::Magnitudo(*value))
                     }
                     Some(crate::syntax::GenericParamDefault::Policy(member, _)) => {
-                        Some(InterfaceGenericParamDefault::Via(
-                            if matches!(param.domain, Some(crate::syntax::TypeParamDomain::Named(_))) {
-                                interner.resolve(member.name).to_owned()
-                            } else {
-                                canonicalize_policy_member(
-                                    interner.resolve(member.name),
-                                    if matches!(param.domain, Some(crate::syntax::TypeParamDomain::Members(_))) {
-                                        ctx.locale_pack.as_ref()
-                                    } else {
-                                        None
-                                    },
-                                )
-                            },
-                        ))
+                        Some(InterfaceGenericParamDefault::Via(if param.domain.is_some() {
+                            interner.resolve(member.name).to_owned()
+                        } else {
+                            canonicalize_policy_member(interner.resolve(member.name), ctx.locale_pack.as_ref())
+                        }))
                     }
                     None => None,
                 },
@@ -4233,17 +4213,10 @@ fn interface_type_from_type_expr(
                                     .and_then(|slots| slots.get(index))
                                     .copied()
                                     .flatten();
-                                let value = if slot == Some(false) {
+                                let value = if slot.is_some() {
                                     spelling.to_owned()
                                 } else {
-                                    canonicalize_policy_member(
-                                        spelling,
-                                        if slot == Some(true) {
-                                            ctx.locale_pack.as_ref()
-                                        } else {
-                                            None
-                                        },
-                                    )
+                                    canonicalize_policy_member(spelling, ctx.locale_pack.as_ref())
                                 };
                                 crate::file_interface::InterfacePolicyArg::Policy(value)
                             };

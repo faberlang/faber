@@ -189,7 +189,13 @@ impl FunctionBuilder<'_> {
             expr.span,
         );
         if let Some(policy_param) = deferred_policy {
-            self.record_deferred_tensor_policy(&value, super::MirTensorPolicyOp::RopeLayout, policy_param, expr.span)?;
+            self.record_deferred_tensor_policy(
+                &value,
+                super::MirTensorPolicyOp::RopeLayout,
+                policy_param,
+                expr.id,
+                expr.span,
+            )?;
         }
         Some(value)
     }
@@ -872,7 +878,7 @@ impl FunctionBuilder<'_> {
                     expr.span,
                 );
                 if self
-                    .record_deferred_sort_direction(&sorted, policy_param, expr.span)
+                    .record_deferred_sort_direction(&sorted, policy_param, expr.id, expr.span)
                     .is_none()
                 {
                     return Some(Err(()));

@@ -1458,7 +1458,7 @@ impl super::FaberCodegen<'_> {
                             if index > 0 {
                                 writer.write(", ");
                             }
-                            writer.write(&self.scoped_policy_word(*member, surface));
+                            writer.write(&self.symbol_to_string(*member));
                         }
                         writer.write("]");
                     }
@@ -1474,11 +1474,7 @@ impl super::FaberCodegen<'_> {
                         writer.write(&value.to_string());
                     }
                     SemanticGenericParamDefault::PolicyName(member) => {
-                        if matches!(param.domain, Some(HirTypeParamDomain::Members(_))) {
-                            writer.write(&self.scoped_policy_word(*member, surface));
-                        } else {
-                            writer.write(&self.symbol_to_string(*member));
-                        }
+                        writer.write(&self.symbol_to_string(*member));
                     }
                     SemanticGenericParamDefault::Policy(radix_types::GenericPolicyArg::Policy(
                         member,

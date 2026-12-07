@@ -3240,13 +3240,9 @@ impl Lowerer<'_> {
     ) -> radix_hir::HirPolicyPattern {
         match pattern {
             radix_syntax::Pattern::Wildcard(_) => radix_hir::HirPolicyPattern::Wildcard,
-            radix_syntax::Pattern::Ident(ident, None) => radix_hir::HirPolicyPattern::Member(
-                super::policy_domain::canonicalize_direction_symbol(
-                    ident.name,
-                    self.interner,
-                    self.locale_pack,
-                ),
-            ),
+            radix_syntax::Pattern::Ident(ident, None) => {
+                radix_hir::HirPolicyPattern::Member(ident.name)
+            }
             radix_syntax::Pattern::Type(ty, None)
                 if matches!(
                     &ty.kind,
@@ -3256,13 +3252,7 @@ impl Lowerer<'_> {
                 let radix_syntax::TypeExprKind::Named(ident, _) = &ty.kind else {
                     return radix_hir::HirPolicyPattern::Wildcard;
                 };
-                radix_hir::HirPolicyPattern::Member(
-                    super::policy_domain::canonicalize_direction_symbol(
-                        ident.name,
-                        self.interner,
-                        self.locale_pack,
-                    ),
-                )
+                radix_hir::HirPolicyPattern::Member(ident.name)
             }
             radix_syntax::Pattern::Or(alternatives) => radix_hir::HirPolicyPattern::Or(
                 alternatives

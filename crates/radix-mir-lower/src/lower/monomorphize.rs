@@ -1304,6 +1304,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 source,
                 destination: pending.destination,
                 policy_argument,
+                policy_map: pending.policy_map,
             });
         }
         templates
@@ -1340,6 +1341,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 source,
                 destination: pending.destination,
                 policy_argument,
+                policy_map: pending.policy_map,
                 op: pending.op,
             });
         }
@@ -1367,6 +1369,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 helper: pending.function,
                 destination: pending.destination,
                 policy_param: pending.policy_param,
+                policy_map: pending.policy_map,
                 op: pending.op,
             });
         }
@@ -2413,15 +2416,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         {
             return Some(bound);
         }
-        let canonical = match word {
-            "asc" => radix_lexer::KeywordId::Ascendens.canonical_key(),
-            "desc" => radix_lexer::KeywordId::Descendens.canonical_key(),
-            _ => word,
-        };
-        self.lowerer
-            .interner
-            .lookup(canonical)
-            .or_else(|| self.lowerer.interner.lookup(word))
+        self.lowerer.interner.lookup(word)
     }
 
     /// Bind explicitly supplied `magnitudo` arguments in declaration order.
@@ -2924,8 +2919,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             .lowerer
             .deferred_sort_directions
             .iter()
-            .copied()
             .filter(|pending| pending.function == template_id)
+            .cloned()
             .collect();
         if pending.is_empty() {
             return true;
@@ -2952,16 +2947,13 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 return false;
             };
             let word = self.lowerer.interner.resolve(policy_sym);
-            let descending = match radix_lexer::KeywordId::from_canonical_key(word) {
-                Some(radix_lexer::KeywordId::Ascendens) => false,
-                Some(radix_lexer::KeywordId::Descendens) => true,
-                _ => {
-                    self.lowerer.errors.push(MirError::not_yet(
-                        site.span,
-                        format!("unknown list sort direction policy `{word}`"),
-                    ));
-                    return false;
-                }
+            let canonical_word = super::runtime::canonicalize_deferred_policy_word(word, &site.policy_map);
+            let Some(descending) = super::runtime::sort_direction_descending(canonical_word) else {
+                self.lowerer.errors.push(MirError::not_yet(
+                    site.span,
+                    format!("unknown list sort direction policy `{word}`"),
+                ));
+                return false;
             };
             if let Err(error) =
                 super::tensor_edge::apply_deferred_sort_direction(function, site.destination, descending, span)
@@ -2984,8 +2976,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             .lowerer
             .deferred_tensor_policies
             .iter()
-            .copied()
             .filter(|pending| pending.function == template_id)
+            .cloned()
             .collect();
         if pending.is_empty() {
             return true;
@@ -3018,9 +3010,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 return false;
             };
             let word = self.lowerer.interner.resolve(policy_sym);
-            if let Err(error) =
-                super::tensor_edge::specialize_deferred_tensor_policy(function, site.destination, site.op, word, span)
-            {
+            let canonical_word = super::runtime::canonicalize_deferred_policy_word(word, &site.policy_map);
+            if let Err(error) = super::tensor_edge::specialize_deferred_tensor_policy(
+                function,
+                site.destination,
+                site.op,
+                canonical_word,
+                span,
+            ) {
                 self.lowerer.errors.push(error);
                 return false;
             }
@@ -3039,8 +3036,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             .lowerer
             .deferred_tensor_policies
             .iter()
-            .copied()
             .filter(|pending| pending.function == original_id)
+            .cloned()
             .collect();
         for site in pending {
             let Some(&policy_sym) = policy_bindings.get(&site.policy_param) else {
@@ -3060,9 +3057,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 return false;
             };
             let word = self.lowerer.interner.resolve(policy_sym);
-            if let Err(error) =
-                super::tensor_edge::specialize_deferred_tensor_policy(function, site.destination, site.op, word, span)
-            {
+            let canonical_word = super::runtime::canonicalize_deferred_policy_word(word, &site.policy_map);
+            if let Err(error) = super::tensor_edge::specialize_deferred_tensor_policy(
+                function,
+                site.destination,
+                site.op,
+                canonical_word,
+                span,
+            ) {
                 self.lowerer.errors.push(error);
                 return false;
             }

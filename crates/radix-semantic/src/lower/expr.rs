@@ -956,11 +956,7 @@ impl Lowerer<'_> {
         {
             return HirExpressionKind::PolicyTest {
                 param: lhs_ident.name,
-                member: super::policy_domain::canonicalize_direction_symbol(
-                    rhs_ident.name,
-                    self.interner,
-                    self.locale_pack,
-                ),
+                member: rhs_ident.name,
                 negated: bin.op == radix_syntax::BinOp::NotEq,
                 member_span: rhs_ident.span,
             };

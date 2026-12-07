@@ -138,25 +138,11 @@ impl TypeChecker<'_> {
         let mut type_params = HirTypeParam::descriptors(&func.type_params);
         if let Some(interner) = self.interner {
             for (descriptor, param) in type_params.iter_mut().zip(&func.type_params) {
-                if matches!(
-                    param.domain,
-                    Some(radix_hir::HirTypeParamDomain::Named { .. })
-                ) {
+                // Scoped policy domains (inline `[...]` lists and named `enum`s) keep
+                // their authored literal spellings; only unrestricted defaults canonicalize
+                // direction words.
+                if param.domain.is_some() {
                     continue;
-                }
-                if let Some(domain) = &mut descriptor.domain {
-                    for member in &mut domain.members {
-                        let word = interner.resolve(*member);
-                        if let Some(canonical) =
-                            crate::lower::policy_domain::canonical_direction_policy_word(
-                                word,
-                                self.config.locale_pack,
-                            )
-                            && let Some(sym) = interner.lookup(canonical)
-                        {
-                            *member = sym;
-                        }
-                    }
                 }
                 if let Some(radix_types::SemanticGenericParamDefault::PolicyName(member)) =
                     &mut descriptor.default

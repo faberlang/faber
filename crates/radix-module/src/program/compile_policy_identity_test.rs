@@ -73,19 +73,26 @@ fn write_arabic_provider(root: &std::path::Path, declarations: &str) {
 }
 
 #[test]
-fn english_reduction_does_not_select_an_arabic_ordinary_member() {
+fn english_reduction_selects_arabic_provider_literal_member() {
     let (_temp, root) = temp_dir("arabic-ordinary-reduction-member");
-    // `sum` is an ordinary policy word in Arabic; only the reader's own locale
-    // decides that the English spelling `sum` names the builtin reduction.
+    // Listed `[...]` domains preserve their authored literal identifiers across
+    // locales, so both English and Arabic callers select `sum` literally and
+    // reject localized or canonical aliases outside the declared list.
     write_arabic_provider(&root, "@ عام\nدالة tag<عبر V ∈ [sum]>(i32 x) → i32 {\n    أعد x\n}\n");
     let session = crate::driver::Session::new(frontmatter_locale_config());
 
     let consumer = root.join("main.fab");
     let source = "+++\nlocale = \"en\"\n+++\nimport from \"./lib\" lib\nmain { print lib.tag<via sum>(1) }\n";
     fs::write(&consumer, source).unwrap();
-    let errors = super::super::analyze_prepared_program_path(&session, &consumer, source)
+    let unit = super::super::analyze_prepared_program_path(&session, &consumer, source)
+        .expect("an English caller selects the literal `sum` member");
+    assert!(!unit.diagnostics.iter().any(|d| d.is_error()), "{:?}", unit.diagnostics);
+    assert_eq!(policy_witnesses(&unit), ["sum"]);
+
+    let bad_source = "+++\nlocale = \"en\"\n+++\nimport from \"./lib\" lib\nmain { print lib.tag<via summa>(1) }\n";
+    let errors = super::super::analyze_prepared_program_path(&session, &consumer, bad_source)
         .err()
-        .expect("the English reduction is not the Arabic provider's ordinary member");
+        .expect("canonical alias `summa` is outside `[sum]`");
     assert!(
         errors
             .iter()
@@ -93,8 +100,6 @@ fn english_reduction_does_not_select_an_arabic_ordinary_member() {
         "{errors:?}"
     );
 
-    // The ordinary member stays available to a reader whose locale leaves the
-    // spelling alone.
     let arabic_consumer = root.join("arabic.fab");
     let arabic_source = "+++\nlocale = \"ar\"\n+++\nاستورد من \"./lib\" lib\nبداية { اعرض lib.tag<عبر sum>(1) }\n";
     fs::write(&arabic_consumer, arabic_source).unwrap();
@@ -105,10 +110,10 @@ fn english_reduction_does_not_select_an_arabic_ordinary_member() {
 }
 
 #[test]
-fn english_reduction_binds_the_builtin_identity_behind_a_shadowing_member() {
+fn listed_domain_keeps_english_and_arabic_spellings_distinct() {
     let (_temp, root) = temp_dir("arabic-shadowing-ordinary-member");
-    // The provider lists an ordinary `sum` beside its localized reduction
-    // `المجموع`; both survive as distinct members, `sum` and `summa`.
+    // The provider lists both `sum` and `المجموع`; both survive as distinct
+    // literal members without collapsing into a canonical builtin identity.
     write_arabic_provider(&root, "@ عام\nدالة tag<عبر V ∈ [sum, المجموع]>(i32 x) → i32 {\n    أعد x\n}\n");
     let session = crate::driver::Session::new(frontmatter_locale_config());
 
@@ -116,37 +121,33 @@ fn english_reduction_binds_the_builtin_identity_behind_a_shadowing_member() {
     let source = "+++\nlocale = \"en\"\n+++\nimport from \"./lib\" lib\nmain { print lib.tag<via sum>(1) }\n";
     fs::write(&consumer, source).unwrap();
     let unit = super::super::analyze_prepared_program_path(&session, &consumer, source)
-        .expect("the English reduction selects the provider's reduction member");
+        .expect("the English caller selects the literal `sum` member");
     assert!(!unit.diagnostics.iter().any(|d| d.is_error()), "{:?}", unit.diagnostics);
-    assert_eq!(
-        policy_witnesses(&unit),
-        ["summa"],
-        "the English spelling `sum` names the builtin identity, not the ordinary `sum` member"
-    );
+    assert_eq!(policy_witnesses(&unit), ["sum"]);
 
     let arabic_consumer = root.join("arabic.fab");
     let arabic_source = "+++\nlocale = \"ar\"\n+++\nاستورد من \"./lib\" lib\nبداية { اعرض lib.tag<عبر المجموع>(1) }\n";
     fs::write(&arabic_consumer, arabic_source).unwrap();
     let unit = super::super::analyze_prepared_program_path(&session, &arabic_consumer, arabic_source)
-        .expect("the Arabic reduction member resolves to its builtin identity");
+        .expect("the Arabic caller selects the literal `المجموع` member");
     assert!(!unit.diagnostics.iter().any(|d| d.is_error()), "{:?}", unit.diagnostics);
-    assert_eq!(policy_witnesses(&unit), ["summa"]);
+    assert_eq!(policy_witnesses(&unit), ["المجموع"]);
 
     let arabic_ordinary = root.join("arabic-ordinary.fab");
     let arabic_ordinary_source =
         "+++\nlocale = \"ar\"\n+++\nاستورد من \"./lib\" lib\nبداية { اعرض lib.tag<عبر sum>(1) }\n";
     fs::write(&arabic_ordinary, arabic_ordinary_source).unwrap();
     let unit = super::super::analyze_prepared_program_path(&session, &arabic_ordinary, arabic_ordinary_source)
-        .expect("an Arabic caller selects the ordinary member beside the reduction");
+        .expect("an Arabic caller selects the literal `sum` member");
     assert!(!unit.diagnostics.iter().any(|d| d.is_error()), "{:?}", unit.diagnostics);
     assert_eq!(policy_witnesses(&unit), ["sum"]);
 }
 
 #[test]
-fn english_reduction_does_not_select_an_ordinary_nominal_member() {
+fn listed_nominal_member_selects_literally_across_locales() {
     let (_temp, root) = temp_dir("ordinary-nominal-member");
-    // `sum` is an ordinary word in the Latin provider locale, so its listed
-    // domain stores that member literally rather than as the reduction.
+    // Listed nominal domains preserve their authored literal members across
+    // locales, so an English caller selects `sum` literally and rejects `summa`.
     fs::write(
         root.join("lib.fab"),
         "+++\nlocale = \"la\"\n+++\n@ publica\ngenus Box<via V ∈ [sum]> {\n    varia numerus x\n}\n",
@@ -157,9 +158,14 @@ fn english_reduction_does_not_select_an_ordinary_nominal_member() {
     let consumer = root.join("main.fab");
     let source = "+++\nlocale = \"en\"\n+++\nimport from \"./lib\" lib\nfn hold(lib.Box<via sum> box) → i32 {\n    return 1\n}\nmain { }\n";
     fs::write(&consumer, source).unwrap();
-    let errors = super::super::analyze_prepared_program_path(&session, &consumer, source)
+    let unit = super::super::analyze_prepared_program_path(&session, &consumer, source)
+        .expect("the English caller selects the literal `sum` nominal member");
+    assert!(!unit.diagnostics.iter().any(|d| d.is_error()), "{:?}", unit.diagnostics);
+
+    let bad = source.replace("via sum", "via summa");
+    let errors = super::super::analyze_prepared_program_path(&session, &consumer, &bad)
         .err()
-        .expect("the English reduction is not the provider's ordinary member");
+        .expect("canonical alias `summa` is outside `[sum]`");
     assert!(
         errors
             .iter()

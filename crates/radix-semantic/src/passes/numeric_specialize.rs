@@ -259,6 +259,9 @@ pub fn materialize_checked(
             locale_pack,
         ));
         if errors.is_empty() {
+            canonicalize_specialized_intrinsic_policies(hir, &report, types, interner, locale_pack);
+        }
+        if errors.is_empty() {
             errors.extend(check_instance_local_constants(
                 hir,
                 &mut report,
@@ -283,6 +286,149 @@ pub fn materialize_checked(
     *hir = staged_hir;
     *lanes = staged_lanes;
     Ok(report)
+}
+
+/// Normalize concrete builtin policy words substituted into intrinsic method
+/// calls inside newly materialized instances (`scatter`, `sort`, `sorted`,
+/// `argsort`, `topk`, `bisect`).
+///
+/// Listed `[...]` policy domains keep their authored literal spellings in
+/// declarations, specialization keys, and pattern matching; built-in intrinsic
+/// consumers interpret those words contextually in the owning unit's active
+/// locale pack and hand canonical carriers to downstream AIR/MIR/codegen passes.
+fn canonicalize_specialized_intrinsic_policies(
+    hir: &mut HirModule,
+    report: &AirSpecializationReport,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    locale_pack: Option<&crate::LocalePack>,
+) {
+    if report.instance_defs.is_empty() {
+        return;
+    }
+    let instances: FxHashSet<DefId> = report.instance_defs.iter().map(|(_, def)| *def).collect();
+    let mut normalizer = IntrinsicPolicyNormalizer {
+        types,
+        interner,
+        locale_pack,
+        remaining_policy_params: FxHashSet::default(),
+    };
+    for item in &mut hir.items {
+        if instances.contains(&item.def_id)
+            && let radix_hir::HirItemKind::Function(function) = &mut item.kind
+        {
+            normalizer.remaining_policy_params = function
+                .type_params
+                .iter()
+                .filter(|param| param.kind == radix_syntax::GenericParamKind::Policy)
+                .map(|param| param.name)
+                .collect();
+            normalizer.visit_function_mut(function);
+        }
+    }
+}
+
+struct IntrinsicPolicyNormalizer<'a> {
+    types: &'a mut TypeTable,
+    interner: &'a mut Interner,
+    locale_pack: Option<&'a crate::LocalePack>,
+    remaining_policy_params: FxHashSet<radix_lexer::Symbol>,
+}
+
+impl IntrinsicPolicyNormalizer<'_> {
+    fn canonical_word_for_method(
+        &self,
+        receiver_ty: Option<radix_types::TypeId>,
+        method: radix_lexer::Symbol,
+        word: &str,
+    ) -> Option<&'static str> {
+        let method_id =
+            radix_intrinsics::IntrinsicId::from_canonical_key(self.interner.resolve(method))?;
+        let receiver_kind = receiver_ty.map(|ty| {
+            let (_, inner) = self.types.peel_access_marker(ty);
+            self.types.get(inner)
+        });
+        match method_id {
+            radix_intrinsics::IntrinsicId::Scatter
+                if matches!(receiver_kind, Some(Type::Tensor(_, _))) =>
+            {
+                crate::lower::policy_domain::canonical_builtin_policy_word(word, self.locale_pack)
+            }
+            radix_intrinsics::IntrinsicId::Sort
+            | radix_intrinsics::IntrinsicId::Sorted
+            | radix_intrinsics::IntrinsicId::Argsort
+            | radix_intrinsics::IntrinsicId::TopK
+                if matches!(
+                    receiver_kind,
+                    Some(Type::Array(_) | Type::BoundedArray { .. })
+                ) =>
+            {
+                crate::lower::policy_domain::canonical_direction_policy_word(word, self.locale_pack)
+                    .filter(|canonical| {
+                        matches!(
+                            radix_lexer::KeywordId::from_canonical_key(canonical),
+                            Some(
+                                radix_lexer::KeywordId::Ascendens
+                                    | radix_lexer::KeywordId::Descendens
+                            )
+                        )
+                    })
+            }
+            radix_intrinsics::IntrinsicId::Bisect
+                if matches!(
+                    receiver_kind,
+                    Some(Type::Array(_) | Type::BoundedArray { .. })
+                ) =>
+            {
+                crate::lower::policy_domain::canonical_direction_policy_word(word, self.locale_pack)
+                    .filter(|canonical| {
+                        matches!(
+                            radix_lexer::KeywordId::from_canonical_key(canonical),
+                            Some(
+                                radix_lexer::KeywordId::Inferior | radix_lexer::KeywordId::Superior
+                            )
+                        )
+                    })
+            }
+            _ => None,
+        }
+    }
+}
+
+impl HirVisitorMut for IntrinsicPolicyNormalizer<'_> {
+    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        if let HirExpressionKind::MethodCall(receiver, method, type_args, _, _) = &mut expr.kind {
+            let receiver_ty = receiver.ty;
+            let method_sym = *method;
+            for ty in type_args.iter_mut() {
+                let Type::Param(sym) = *self.types.get(*ty) else {
+                    continue;
+                };
+                let Some(word) = radix_types::parse_explicit_policy(self.interner.resolve(sym))
+                    .map(str::to_owned)
+                else {
+                    continue;
+                };
+                if self
+                    .interner
+                    .lookup(&word)
+                    .is_some_and(|operand| self.remaining_policy_params.contains(&operand))
+                {
+                    continue;
+                }
+                if let Some(canonical) =
+                    self.canonical_word_for_method(receiver_ty, method_sym, &word)
+                    && canonical != word
+                {
+                    let marked = self
+                        .interner
+                        .intern(&radix_types::spell_explicit_policy(canonical));
+                    *ty = self.types.intern(Type::Param(marked));
+                }
+            }
+        }
+        walk_expr_mut(self, expr);
+    }
 }
 
 /// Validate concrete conversion `via` policy bindings substituted by specialization

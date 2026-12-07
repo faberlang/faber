@@ -385,6 +385,7 @@ fn synthetic_helper_tensor_policy_resolves_from_parent_bindings() {
                 helper: helper_id,
                 destination: crate::lower::MirTensorPolicyDestination::Temp(destination),
                 policy_param: layout,
+                policy_map: Vec::new(),
                 op: policy_op,
             }],
             tensor_edge_policy_providers: vec![],

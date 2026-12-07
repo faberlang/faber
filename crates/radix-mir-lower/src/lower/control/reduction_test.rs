@@ -628,6 +628,7 @@ fn reduction_transaction_publishes_queues_only_with_its_cfg() {
                             function: MirFunctionId(0),
                             destination: MirTempId(0),
                             policy_param: Symbol(1),
+                            policy_map: Vec::new(),
                             span,
                         });
                     inner
@@ -654,6 +655,7 @@ fn reduction_transaction_publishes_queues_only_with_its_cfg() {
                             function: MirFunctionId(0),
                             destination: MirTensorPolicyDestination::Temp(MirTempId(0)),
                             policy_param: Symbol(1),
+                            policy_map: Vec::new(),
                             op: MirTensorPolicyOp::RopeLayout,
                             span,
                         });
@@ -1018,6 +1020,7 @@ fn reduction_transaction_refuses_each_post_exit_queue_append() {
                         function: MirFunctionId(0),
                         destination: MirTempId(0),
                         policy_param: Symbol(1),
+                        policy_map: Vec::new(),
                         span,
                     }),
                 2 => staged
@@ -1030,6 +1033,7 @@ fn reduction_transaction_refuses_each_post_exit_queue_append() {
                         function: MirFunctionId(0),
                         destination: MirTensorPolicyDestination::Temp(MirTempId(0)),
                         policy_param: Symbol(1),
+                        policy_map: Vec::new(),
                         op: MirTensorPolicyOp::RopeLayout,
                         span,
                     }),
@@ -1099,6 +1103,7 @@ fn poisoned_deferred_queue_rejects_publication_without_partial_commit() {
                 function: MirFunctionId(0),
                 destination: MirTempId(0),
                 policy_param: Symbol(1),
+                policy_map: Vec::new(),
                 span,
             });
         Some(())

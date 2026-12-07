@@ -1305,41 +1305,9 @@ impl Lowerer<'_> {
             None => {
                 if self.is_declared_policy_param(ident.name) {
                     radix_types::GenericPolicyArg::Param(ident.name)
-                } else if domain
-                    .is_some_and(|domain| domain.kind == radix_types::PolicyDomainKind::Named)
-                {
-                    // Enum variants are literal identities, not locale policy keys.
-                    radix_types::GenericPolicyArg::Policy(ident.name)
-                } else if domain.is_some_and(|domain| domain.contains(ident.name))
-                    // A reader spelling the active locale resolves is a reduction or
-                    // sort direction identity, never an ordinary member that shares
-                    // its spelling: let the canonical branch below bind it.
-                    && super::policy_domain::canonical_direction_policy_word(
-                        self.interner.resolve(ident.name),
-                        self.locale_pack,
-                    )
-                    .is_none()
-                    && super::policy_domain::canonical_builtin_policy_word(
-                        self.interner.resolve(ident.name),
-                        self.locale_pack,
-                    )
-                    .is_none()
-                    && !super::policy_domain::is_foreign_direction_spelling(
-                        self.interner.resolve(ident.name),
-                        self.locale_pack,
-                    )
-                    && !(self.locale_pack.is_some()
-                        && super::policy_domain::canonical_builtin_policy_word(
-                            self.interner.resolve(ident.name),
-                            self.locale_pack,
-                        )
-                        .is_none()
-                        && super::policy_domain::canonical_builtin_policy_word(
-                            self.interner.resolve(ident.name),
-                            None,
-                        )
-                        .is_some())
-                {
+                } else if domain.is_some() {
+                    // Both named enum domains and inline `[...]` listed domains
+                    // compare their members as literal authored identities.
                     radix_types::GenericPolicyArg::Policy(ident.name)
                 } else {
                     let word = self.interner.resolve(ident.name).to_owned();
@@ -1357,8 +1325,8 @@ impl Lowerer<'_> {
                             || super::policy_domain::canonical_builtin_policy_word(&word, None)
                                 .is_some())
                     {
-                        // Seal foreign-locale direction and reduction keys before
-                        // canonical keys enter the type table.
+                        // Seal foreign-locale direction and reduction keys on
+                        // unrestricted policy slots before canonical keys enter the type table.
                         self.push_error(
                             radix_diagnostics::DiagnosticId::GenericPolicyArgInvalid,
                             crate::SemanticErrorKind::OperandTypesInvalid,

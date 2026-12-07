@@ -1455,14 +1455,7 @@ impl PackageInstantiate<'_> {
         {
             return Some(bound);
         }
-        let canonical = match word {
-            "asc" => radix_lexer::KeywordId::Ascendens.canonical_key(),
-            "desc" => radix_lexer::KeywordId::Descendens.canonical_key(),
-            _ => word,
-        };
-        self.interner
-            .lookup(canonical)
-            .or_else(|| self.interner.lookup(word))
+        self.interner.lookup(word)
     }
 
     /// Decode a size marker carried as a lowered `Type::Param`; ordinary types yield `None`.
@@ -2236,8 +2229,8 @@ impl PackageInstantiate<'_> {
         let sites: Vec<MirSortDirectionTemplate> = self
             .sort_direction_templates
             .iter()
-            .copied()
             .filter(|site| site.source == key.source)
+            .cloned()
             .collect();
         for site in sites {
             let Some(&policy_sym) = key.policy_args.get(site.policy_argument) else {
@@ -2248,14 +2241,11 @@ impl PackageInstantiate<'_> {
                 return false;
             };
             let word = self.interner.resolve(policy_sym);
-            let descending = match radix_lexer::KeywordId::from_canonical_key(word) {
-                Some(radix_lexer::KeywordId::Ascendens) => false,
-                Some(radix_lexer::KeywordId::Descendens) => true,
-                _ => {
-                    self.errors
-                        .push(MirError::not_yet(span, format!("unknown list sort direction policy `{word}`")));
-                    return false;
-                }
+            let canonical_word = super::runtime::canonicalize_deferred_policy_word(word, &site.policy_map);
+            let Some(descending) = super::runtime::sort_direction_descending(canonical_word) else {
+                self.errors
+                    .push(MirError::not_yet(span, format!("unknown list sort direction policy `{word}`")));
+                return false;
             };
             if let Err(error) =
                 super::tensor_edge::apply_deferred_sort_direction(function, site.destination, descending, span)
@@ -2276,8 +2266,8 @@ impl PackageInstantiate<'_> {
         let sites: Vec<MirTensorPolicyTemplate> = self
             .tensor_policy_templates
             .iter()
-            .copied()
             .filter(|site| site.source == key.source)
+            .cloned()
             .collect();
         for site in sites {
             let Some(&policy_sym) = key.policy_args.get(site.policy_argument) else {
@@ -2288,9 +2278,14 @@ impl PackageInstantiate<'_> {
                 return false;
             };
             let word = self.interner.resolve(policy_sym);
-            if let Err(error) =
-                super::tensor_edge::specialize_deferred_tensor_policy(function, site.destination, site.op, word, span)
-            {
+            let canonical_word = super::runtime::canonicalize_deferred_policy_word(word, &site.policy_map);
+            if let Err(error) = super::tensor_edge::specialize_deferred_tensor_policy(
+                function,
+                site.destination,
+                site.op,
+                canonical_word,
+                span,
+            ) {
                 self.errors.push(error);
                 return false;
             }
@@ -2311,8 +2306,8 @@ impl PackageInstantiate<'_> {
         let sites: Vec<MirTensorPolicyHelperTemplate> = self
             .tensor_policy_helper_templates
             .iter()
-            .copied()
             .filter(|site| site.helper == helper)
+            .cloned()
             .collect();
         for site in sites {
             let Some(&policy_sym) = policy_bindings.get(&site.policy_param) else {
@@ -2330,9 +2325,14 @@ impl PackageInstantiate<'_> {
                 return false;
             };
             let word = self.interner.resolve(policy_sym);
-            if let Err(error) =
-                super::tensor_edge::specialize_deferred_tensor_policy(function, site.destination, site.op, word, span)
-            {
+            let canonical_word = super::runtime::canonicalize_deferred_policy_word(word, &site.policy_map);
+            if let Err(error) = super::tensor_edge::specialize_deferred_tensor_policy(
+                function,
+                site.destination,
+                site.op,
+                canonical_word,
+                span,
+            ) {
                 self.errors.push(error);
                 return false;
             }

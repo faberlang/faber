@@ -336,16 +336,6 @@ pub fn snapshot_interface_generic_params_with_identity(
         .collect()
 }
 
-fn canonicalize_snapshot_policy_member(word: &str) -> String {
-    match word {
-        "asc" => radix_lexer::KeywordId::Ascendens.canonical_key().to_owned(),
-        "desc" => radix_lexer::KeywordId::Descendens
-            .canonical_key()
-            .to_owned(),
-        _ => word.to_owned(),
-    }
-}
-
 fn snapshot_generic_param_default(
     default: &SemanticGenericParamDefault,
     types: &TypeTable,
@@ -362,13 +352,13 @@ fn snapshot_generic_param_default(
             Ok(InterfaceGenericParamDefault::Magnitudo(*value))
         }
         SemanticGenericParamDefault::PolicyName(member) => Ok(InterfaceGenericParamDefault::Via(
-            canonicalize_snapshot_policy_member(interner.resolve(*member)),
+            interner.resolve(*member).to_owned(),
         )),
         SemanticGenericParamDefault::Policy(
             radix_types::GenericPolicyArg::Policy(member)
             | radix_types::GenericPolicyArg::Param(member),
         ) => Ok(InterfaceGenericParamDefault::Via(
-            canonicalize_snapshot_policy_member(interner.resolve(*member)),
+            interner.resolve(*member).to_owned(),
         )),
         // A policy default is a spelled member; a hole has no witness.
         SemanticGenericParamDefault::Policy(radix_types::GenericPolicyArg::Infer(_)) => {
@@ -425,9 +415,7 @@ pub(super) fn snapshot_interface_callable_inner(
                         domain
                             .members
                             .iter()
-                            .map(|member| {
-                                canonicalize_snapshot_policy_member(interner.resolve(*member))
-                            })
+                            .map(|member| interner.resolve(*member).to_owned())
                             .collect()
                     }),
                     domain_named: matches!(

@@ -1988,7 +1988,7 @@ main {
     let int ? ← m.index.length()
 }
 "#,
-            DiagnosticId::GenericPolicyArgInvalid,
+            DiagnosticId::PolicyArgOutsideDomain,
         ),
     ] {
         let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
@@ -2076,10 +2076,9 @@ main {{ let int a ← tag(1)
 
 #[test]
 fn forwarded_bisect_domain_seals_foreign_bound_spelling() {
-    // A list domain that names the Latin upper bound in an English file holds a
-    // foreign spelling that survives canonicalization unchanged, so raw symbol
-    // membership alone would let it match bisect's canonical `superior` member.
-    // Forwarding must refuse it exactly as a direct `via superior` argument does.
+    // A list domain that names the Latin upper bound in an English file keeps
+    // that literal identifier in the declaration, so forwarding it to bisect
+    // refuses it against bisect's active-locale bound vocabulary.
     for source in [
         r#"fn search<via Bound ∈ [superior]>(list<int> xs) → int {
     return xs.bisect<via Bound>(1)
@@ -2089,12 +2088,10 @@ main { }"#,
     return xs.bisect<via Bound>(1)
 }
 main { }"#,
-        // Mixed domain: English `lower` canonicalizes while `superior` stays foreign.
         r#"fn search<via Bound ∈ [lower, superior]>(list<int> xs) → int {
     return xs.bisect<via Bound>(1)
 }
 main { }"#,
-        // The default supplies the foreign spelling when the call omits a witness.
         r#"fn search<via Bound ∈ [lower, superior] = superior>(list<int> xs) → int {
     return xs.bisect<via Bound>(1)
 }
@@ -2108,7 +2105,7 @@ main {
 main { }"#,
     ] {
         let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
-        rejects_with_id(&fixture, DiagnosticId::GenericPolicyArgInvalid);
+        rejects_with_id(&fixture, DiagnosticId::PolicyDomainNotSubset);
     }
 
     // Mirror the seal in Latin: an English bound spelling is foreign there. It
@@ -2206,7 +2203,7 @@ fn forwarded_genus_bisect_domain_seals_foreign_bound_spelling() {
 main { }"#,
         en_pass_config(),
     );
-    rejects_with_id(&genus, DiagnosticId::GenericPolicyArgInvalid);
+    rejects_with_id(&genus, DiagnosticId::PolicyDomainNotSubset);
 
     let genus_default = crate::test_support::analyze_source_with_config(
         r#"class Search<via Bound ∈ [lower, superior] = superior> {
@@ -2217,7 +2214,7 @@ main { }"#,
 main { }"#,
         en_pass_config(),
     );
-    rejects_with_id(&genus_default, DiagnosticId::GenericPolicyArgInvalid);
+    rejects_with_id(&genus_default, DiagnosticId::PolicyDomainNotSubset);
 
     // The same refusal holds in Latin for an English bound spelling, whether
     // the genus domain forwards it or its default supplies it.
@@ -2253,7 +2250,7 @@ incipit { }"#,
 }
 
 #[test]
-fn listed_reduction_domains_carry_canonical_identity_into_exports() {
+fn listed_reduction_domains_preserve_literal_identity_into_exports() {
     let pack =
         crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
             .unwrap();
@@ -2294,14 +2291,14 @@ main { }"#,
         .expect("fold");
     assert_eq!(
         members(function.type_params[0].domain.as_ref().expect("domain")),
-        ["summa", "factum"]
+        ["sum", "product"]
     );
     let Some(radix_types::SemanticGenericParamDefault::PolicyName(default)) =
         function.type_params[0].default
     else {
         panic!("expected a policy default")
     };
-    assert_eq!(resolve(default), "summa");
+    assert_eq!(resolve(default), "sum");
 
     let scores = fixture.interner.lookup("Scores").expect("Scores");
     let def_id = fixture.result.resolver.lookup(scores).expect("Scores def");
@@ -2317,13 +2314,13 @@ main { }"#,
             .iter()
             .map(|member| resolve(*member))
             .collect::<Vec<_>>(),
-        ["summa", "maxima"]
+        ["sum", "max"]
     );
     let Some(radix_types::SemanticGenericParamDefault::PolicyName(default)) = descriptor.default
     else {
         panic!("expected a descriptor policy default")
     };
-    assert_eq!(resolve(default), "summa");
+    assert_eq!(resolve(default), "sum");
 }
 
 #[test]
@@ -2367,7 +2364,7 @@ fn listed_reduction_policy_seals_foreign_canonical_spelling() {
         "fn tag<via V ∈ [sum]>(int x) → int { return x }\nfn forward<via W ∈ [summa]>(int x) → int { return tag<via W>(x) }\nmain { }",
         en_pass_config(),
     );
-    rejects_with_id(&forwarded, DiagnosticId::GenericPolicyArgInvalid);
+    rejects_with_id(&forwarded, DiagnosticId::PolicyDomainNotSubset);
 }
 
 #[test]
@@ -2490,7 +2487,7 @@ fn target<via V ∈ [sum]>(Box<via V> box) → int { return box.x }
 fn listed_reduction_nominal_seals_foreign_key() {
     let source = "class Box<via V ∈ [sum]> { mut int x }\nmain { let Box<via summa> box ← Box<via summa> { x = 1 } }";
     let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
-    rejects_with_id(&fixture, DiagnosticId::GenericPolicyArgInvalid);
+    rejects_with_id(&fixture, DiagnosticId::PolicyArgOutsideDomain);
 }
 
 #[test]
@@ -2501,4 +2498,189 @@ fn forward<via V ∈ Strategy>(int x) → int { return target<via V>(x) }
 main { }"#;
     let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
     rejects_with_id(&fixture, DiagnosticId::PolicyDomainNotSubset);
+}
+
+#[test]
+fn listed_domain_with_builtin_word_matches_and_tests_literally() {
+    let source = r#"
+fn summarize<via Mode ∈ [sum, peak] = sum>(list<f64> xs) → f64 {
+    match Mode {
+        case sum {
+            mut f64 total ← 0.0
+            for from xs let v { total ← total + v }
+            return total
+        }
+        case peak {
+            mut f64 best ← 0.0
+            for from xs let v {
+                if v ≻ best { best ← v }
+            }
+            return best
+        }
+    }
+}
+
+fn is_sum<via Mode ∈ [sum, peak] = sum>() → bool {
+    return Mode ≡ sum
+}
+
+main {
+    let list<f64> xs ← [1.0, 4.0, 2.0]
+    let f64 a ← summarize(xs)
+    let f64 b ← summarize<via sum>(xs)
+    let f64 c ← summarize<via peak>(xs)
+    let bool d ← is_sum()
+    let bool e ← is_sum<via peak>()
+    print a, b, c, d, e
+}
+"#;
+    let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
+    accepts(&fixture);
+
+    // Canonical Latin `summa` is not the English listed member `sum` in `match` or `≡`.
+    let bad_case = r#"
+fn summarize<via Mode ∈ [sum, peak] = sum>(int x) → int {
+    match Mode {
+        case summa { return x }
+        case peak { return x }
+    }
+}
+main { }
+"#;
+    rejects_with_id(
+        &crate::test_support::analyze_source_with_config(bad_case, en_pass_config()),
+        DiagnosticId::PolicyArgOutsideDomain,
+    );
+
+    let bad_test = r#"
+fn is_sum<via Mode ∈ [sum, peak] = sum>() → bool {
+    return Mode ≡ summa
+}
+main { }
+"#;
+    rejects_with_id(
+        &crate::test_support::analyze_source_with_config(bad_test, en_pass_config()),
+        DiagnosticId::PolicyArgOutsideDomain,
+    );
+}
+
+#[test]
+fn listed_domain_keeps_distinct_localized_spellings_separate() {
+    let source = r#"
+fn pick_reduction<via R ∈ [sum, summa] = sum>() → int {
+    match R {
+        case sum { return 1 }
+        case summa { return 2 }
+    }
+}
+
+fn pick_direction<via D ∈ [asc, ascendens] = asc>() → int {
+    if D ≡ asc { return 1 }
+    if D ≡ ascendens { return 2 }
+    return 0
+}
+
+fn pick_bound<via B ∈ [lower, inferior] = lower>() → int {
+    match B {
+        case lower { return 1 }
+        case inferior { return 2 }
+    }
+}
+
+main {
+    print pick_reduction(), pick_reduction<via sum>(), pick_reduction<via summa>()
+    print pick_direction(), pick_direction<via asc>(), pick_direction<via ascendens>()
+    print pick_bound(), pick_bound<via lower>(), pick_bound<via inferior>()
+}
+"#;
+    let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
+    accepts(&fixture);
+}
+
+#[test]
+fn listed_domain_forwarding_validates_contextually_at_builtin_consumers() {
+    let valid = r#"
+fn fold<via Op ∈ [sum, product] = sum>(tf32[4] xs) → f32 {
+    return reduce via Op from xs let x { return x }
+}
+
+fn order<via Dir ∈ [asc, desc] = asc>(list<int> xs) → list<int> {
+    let list<int> a ← sort via Dir from xs
+    let list<int> b ← a.sorted<via Dir>()
+    let list<int> idx ← b.argsort<via Dir>()
+    let [vals, top_idx] ← b.topk<via Dir>(1)
+    let int ? ← idx.length() + vals.length() + top_idx.length()
+    return b
+}
+
+fn search<via Bound ∈ [lower, upper] = lower>(list<int> xs) → int {
+    return xs.bisect<via Bound>(2)
+}
+
+fn scatter_fwd<via Op ∈ [sum, product] = sum>(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] values) → tf32[2, 3] {
+    return x.scatter<via Op>(axis 1, ids, values)
+}
+
+main {
+    let tf32[4] ts ← empty
+    let f32 ? ← fold(ts) + fold<via product>(ts)
+    let list<int> xs ← [3, 1, 2]
+    let int ? ← order(xs).length() + order<via desc>(xs).length() + search(xs) + search<via upper>(xs)
+    let tf32[2, 3] x ← empty
+    let tensor<i32, [2]> ids ← empty
+    let tf32[2, 2] values ← empty
+    let tf32[2, 3] ? ← scatter_fwd(x, ids, values)
+    let tf32[2, 3] ? ← scatter_fwd<via product>(x, ids, values)
+}
+"#;
+    accepts(&crate::test_support::analyze_source_with_config(
+        valid,
+        en_pass_config(),
+    ));
+
+    // Forwarding a foreign or unsupported spelling to a built-in consumer is
+    // rejected at the consumer site without mutating the declared domain.
+    for (source, expected) in [
+        (
+            r#"
+fn order_bad<via Dir ∈ [asc, ascendens]>(list<int> xs) → list<int> {
+    return xs.sorted<via Dir>()
+}
+main { }
+"#,
+            DiagnosticId::PolicyDomainNotSubset,
+        ),
+        (
+            r#"
+fn topk_bad<via Dir ∈ [asc, peak]>(list<int> xs) → tuple<list<int>, list<int>> {
+    return xs.topk<via Dir>(1)
+}
+main { }
+"#,
+            DiagnosticId::PolicyDomainNotSubset,
+        ),
+        (
+            r#"
+fn argsort_bad<via Dir ∈ [asc, descendens]>(list<int> xs) → list<int> {
+    return xs.argsort<via Dir>()
+}
+main { }
+"#,
+            DiagnosticId::PolicyDomainNotSubset,
+        ),
+        (
+            r#"
+fn scatter_bad<via Op ∈ [sum, summa]>(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] values) → tf32[2, 3] {
+    return x.scatter<via Op>(axis 1, ids, values)
+}
+main { }
+"#,
+            DiagnosticId::PolicyDomainNotSubset,
+        ),
+    ] {
+        rejects_with_id(
+            &crate::test_support::analyze_source_with_config(source, en_pass_config()),
+            expected,
+        );
+    }
 }

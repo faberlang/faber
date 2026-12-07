@@ -2759,19 +2759,19 @@ main {
     assert!(
         specialized_names
             .iter()
-            .any(|name| name == "order_copy__ascendens"),
+            .any(|name| name == "order_copy__asc"),
         "ascending specialized clone missing: {specialized_names:?}"
     );
     assert!(
         specialized_names
             .iter()
-            .any(|name| name == "order_copy__descendens"),
+            .any(|name| name == "order_copy__desc"),
         "descending specialized clone missing: {specialized_names:?}"
     );
     assert!(
         specialized_names
             .iter()
-            .any(|name| name == "order_in_place__descendens"),
+            .any(|name| name == "order_in_place__desc"),
         "in-place descending specialized clone missing: {specialized_names:?}"
     );
     let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");

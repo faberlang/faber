@@ -1958,21 +1958,23 @@ struct PendingTensorLimes {
 
 /// A placeholder `MirCollectionOp::Sort` call in a generic template awaiting its concrete
 /// `via Dir` direction witness (`ascendens` / `descendens`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct PendingSortDirection {
     function: MirFunctionId,
     destination: MirTempId,
     policy_param: Symbol,
+    policy_map: Vec<(String, radix_lexer::KeywordId)>,
     span: Span,
 }
 
-/// A placeholder `.rope` or `.softmax` collection call in a generic template awaiting its
-/// concrete `<via>` layout or mask witness.
-#[derive(Debug, Clone, Copy)]
+/// A placeholder `.rope`, `.softmax`, `.attention`, or `.scatter` collection call in a
+/// generic template awaiting its concrete `<via>` policy witness.
+#[derive(Debug, Clone)]
 struct PendingTensorPolicy {
     function: MirFunctionId,
     destination: MirTensorPolicyDestination,
     policy_param: Symbol,
+    policy_map: Vec<(String, radix_lexer::KeywordId)>,
     op: MirTensorPolicyOp,
     span: Span,
 }

@@ -5645,7 +5645,7 @@ locale = "ar"
 +++
 استورد من "./lib" lib
 دالة call(tf32[2, 3] x, موتر<i32, [2]> ids, tf32[2, 2] values) → tf32[2, 3] {
-    أعد lib.update<عبر المجموع>(x, ids, values)
+    أعد lib.update<عبر summa>(x, ids, values)
 }
 "#;
     fs::write(&consumer, source).unwrap();
@@ -5665,16 +5665,18 @@ locale = "ar"
         None => panic!("missing provider"),
     }
     assert!(unit.types.resolved_generic_calls.iter().any(|row| matches!(row.policy_argument(&unit.interner, "V"), Some(radix_types::GenericPolicyArg::Policy(sym)) if unit.interner.resolve(sym) == "summa")), "{:?}", unit.types.resolved_generic_calls);
-    let bad = source.replace("المجموع", "تصاعدي");
-    let errors = super::analyze_prepared_program_path(&session, &consumer, &bad)
-        .err()
-        .expect("direction is outside the reduction domain");
-    assert!(
-        errors
-            .iter()
-            .any(|d| d.diagnostic_id == Some(DiagnosticId::PolicyArgOutsideDomain)),
-        "{errors:?}"
-    );
+    for invalid in ["المجموع", "تصاعدي"] {
+        let bad = source.replace("summa", invalid);
+        let errors = super::analyze_prepared_program_path(&session, &consumer, &bad)
+            .err()
+            .expect("non-literal or foreign word is outside the declared domain");
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::PolicyArgOutsideDomain)),
+            "{invalid}: {errors:?}"
+        );
+    }
 }
 
 #[test]
@@ -5699,14 +5701,14 @@ locale = "ar"
 +++
 استورد من "./lib" lib
 
-دالة forward<عبر V ∈ [المجموع]>(عدد x) → عدد {
+دالة forward<عبر V ∈ [sum]>(عدد x) → عدد {
     أعد lib.wrapper<عبر V>(x)
 }
 
 بداية {
-    اعرض lib.wrapper<عبر المجموع>(7)
-    اعرض lib.wrapper<عبر الأقصى>(9)
-    اعرض forward<عبر المجموع>(8)
+    اعرض lib.wrapper<عبر sum>(7)
+    اعرض lib.wrapper<عبر max>(9)
+    اعرض forward<عبر sum>(8)
     اعرض lib.wrapper(3)
 }
 "#;
@@ -5720,7 +5722,7 @@ locale = "ar"
             ),
     );
     let unit = super::analyze_prepared_program_path(&session, &consumer, source)
-        .expect("English reduction domain must resolve for an Arabic reader");
+        .expect("English listed domain must resolve literally for an Arabic reader");
     assert!(!unit.diagnostics.iter().any(|d| d.is_error()), "{:?}", unit.diagnostics);
     let witnesses = unit
         .types
@@ -5731,22 +5733,24 @@ locale = "ar"
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert!(witnesses.contains(&"summa"), "{witnesses:?}");
-    assert!(witnesses.contains(&"maxima"), "{witnesses:?}");
+    assert!(witnesses.contains(&"sum"), "{witnesses:?}");
+    assert!(witnesses.contains(&"max"), "{witnesses:?}");
     assert!(unit.types.resolved_generic_calls.iter().flat_map(|row| &row.bindings).any(|binding| {
         binding.source == radix_types::GenericBindingSource::Defaulted
-            && matches!(binding.witness, radix_types::GenericWitness::Policy(radix_types::GenericPolicyArg::Policy(sym)) if unit.interner.resolve(sym) == "summa")
-    }), "missing provider-resolved default");
-    let bad = source.replace("lib.wrapper<عبر المجموع>", "lib.wrapper<عبر تصاعدي>");
-    let errors = super::analyze_prepared_program_path(&session, &consumer, &bad)
-        .err()
-        .expect("a direction is outside the reduction domain");
-    assert!(
-        errors
-            .iter()
-            .any(|d| d.diagnostic_id == Some(DiagnosticId::PolicyArgOutsideDomain)),
-        "{errors:?}"
-    );
+            && matches!(binding.witness, radix_types::GenericWitness::Policy(radix_types::GenericPolicyArg::Policy(sym)) if unit.interner.resolve(sym) == "sum")
+    }), "missing provider-resolved literal default");
+    for invalid in ["المجموع", "تصاعدي"] {
+        let bad = source.replace("lib.wrapper<عبر sum>", &format!("lib.wrapper<عبر {invalid}>"));
+        let errors = super::analyze_prepared_program_path(&session, &consumer, &bad)
+            .err()
+            .expect("localized or unrelated word is outside the literal listed domain");
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::PolicyArgOutsideDomain)),
+            "{invalid}: {errors:?}"
+        );
+    }
 }
 
 #[test]
@@ -5793,7 +5797,7 @@ fn listed<via V ∈ [sum] = sum>(Listed<via sum> x) → int { return 0 }
     )
     .expect("parse declarations");
     let interface = super::file_interface_for_program_with_access_markers(&program, &interner, None, true, Some(&pack));
-    for (class, function, expected) in [("Named", "named", "sum"), ("Listed", "listed", "summa")] {
+    for (class, function, expected) in [("Named", "named", "sum"), ("Listed", "listed", "sum")] {
         let FileExportKind::Struct(nominal) = &interface.exports[class].kind else {
             panic!("nominal")
         };
@@ -5840,7 +5844,7 @@ fn listed<via V ∈ [sum] = sum>(Listed<via sum> x) → int { return 0 }
     let InterfaceTypeSnapshot::Applied(_, args) = &positioned.params[0].ty else {
         panic!("applied")
     };
-    assert_eq!(args[1], InterfaceAppliedArg::Via(InterfacePolicyArg::Policy("summa".into())));
+    assert_eq!(args[1], InterfaceAppliedArg::Via(InterfacePolicyArg::Policy("sum".into())));
     let FileExportKind::Struct(named_nominal) = &interface.exports["Named"].kind else {
         panic!("Named")
     };

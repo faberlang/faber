@@ -192,7 +192,7 @@ pub struct MirTensorLimesTemplate {
 }
 
 /// One deferred `sort<via Dir>()` / `sorted<via Dir>()` call located in a generic MIR template.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirSortDirectionTemplate {
     /// Template source identity, rewritten to the package namespace at link.
     pub source: DefId,
@@ -200,6 +200,8 @@ pub struct MirSortDirectionTemplate {
     pub destination: MirTempId,
     /// Zero-based index among policy arguments in `MirMonomorphizationKey::policy_args`.
     pub policy_argument: usize,
+    /// Semantic-checked mapping from authored literal domain spellings to canonical keywords.
+    pub policy_map: Vec<(String, radix_lexer::KeywordId)>,
 }
 
 /// Which tensor intrinsic collection operation awaits a concrete `<via>` policy witness.
@@ -224,8 +226,9 @@ pub enum MirTensorPolicyDestination {
     Local(MirLocalId),
 }
 
-/// One deferred `.rope<size D, via Layout>` or `.softmax<via Mask>` call located in a generic MIR template.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One deferred `.rope<size D, via Layout>`, `.softmax<via Mask>`, or `.scatter<via Op>`
+/// call located in a generic MIR template.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirTensorPolicyTemplate {
     /// Template source identity, rewritten to the package namespace at link.
     pub source: DefId,
@@ -233,16 +236,18 @@ pub struct MirTensorPolicyTemplate {
     pub destination: MirTensorPolicyDestination,
     /// Zero-based index among policy arguments in `MirMonomorphizationKey::policy_args`.
     pub policy_argument: usize,
-    /// Which tensor policy operation (`RopeLayout` or `SoftmaxMask`) this site dispatches.
+    /// Semantic-checked mapping from authored literal domain spellings to canonical keywords.
+    pub policy_map: Vec<(String, radix_lexer::KeywordId)>,
+    /// Which tensor policy operation this site dispatches.
     pub op: MirTensorPolicyOp,
 }
 
-/// One deferred `.rope<size D, via Layout>` or `.softmax<via Mask>` call located in a
-/// source-less synthetic helper.
+/// One deferred `.rope<size D, via Layout>`, `.softmax<via Mask>`, or `.scatter<via Op>`
+/// call located in a source-less synthetic helper.
 ///
 /// Such a helper has no template source, so its site travels with the helper's function identity
 /// and resolves from the enclosing instance's policy bindings when the helper is cloned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirTensorPolicyHelperTemplate {
     /// Helper function identity, shifted with the helper's body when a package appends it.
     pub helper: MirFunctionId,
@@ -250,7 +255,9 @@ pub struct MirTensorPolicyHelperTemplate {
     pub destination: MirTensorPolicyDestination,
     /// Enclosing policy parameter, resolved from the parent instance's policy bindings.
     pub policy_param: Symbol,
-    /// Which tensor policy operation (`RopeLayout` or `SoftmaxMask`) this site dispatches.
+    /// Semantic-checked mapping from authored literal domain spellings to canonical keywords.
+    pub policy_map: Vec<(String, radix_lexer::KeywordId)>,
+    /// Which tensor policy operation this site dispatches.
     pub op: MirTensorPolicyOp,
 }
 

@@ -969,7 +969,7 @@ impl FunctionBuilder<'_> {
                         expr_ty,
                         expr.span,
                     );
-                    self.record_deferred_sort_direction(&sorted, policy_param, expr.span)?;
+                    self.record_deferred_sort_direction(&sorted, policy_param, expr.id, expr.span)?;
                     return Some(sorted);
                 }
                 ListSortDirection::Ascending => {}
@@ -1338,7 +1338,7 @@ impl FunctionBuilder<'_> {
         }
         let value = self.runtime_call_value(MirIntrinsic::Collection(op), lowered_args, call_ty, expr.span);
         if let Some((policy_op, policy_param)) = deferred_tensor_policy {
-            self.record_deferred_tensor_policy(&value, policy_op, policy_param, expr.span)?;
+            self.record_deferred_tensor_policy(&value, policy_op, policy_param, expr.id, expr.span)?;
         }
         if call_ty != expr_ty && self.types.nullable_inner(expr_ty.semantic_id()) == Some(call_ty.semantic_id()) {
             return Some(self.assign_temp(MirValueKind::Option(MirOptionOp::Some(value)), expr_ty, expr.span));
@@ -1759,7 +1759,13 @@ impl FunctionBuilder<'_> {
         );
         let result = MirOperand::Place(MirPlace::local(local));
         if let Some(param) = deferred {
-            self.record_deferred_tensor_policy(&result, super::MirTensorPolicyOp::AttentionMask, param, expr.span)?;
+            self.record_deferred_tensor_policy(
+                &result,
+                super::MirTensorPolicyOp::AttentionMask,
+                param,
+                expr.id,
+                expr.span,
+            )?;
         }
         Some(result)
     }
@@ -1839,7 +1845,7 @@ impl FunctionBuilder<'_> {
             expr.span,
         );
         if let Some(param) = forwarded {
-            self.record_deferred_tensor_policy(&result, super::MirTensorPolicyOp::Scatter, param, expr.span)?;
+            self.record_deferred_tensor_policy(&result, super::MirTensorPolicyOp::Scatter, param, expr.id, expr.span)?;
         }
         Some(result)
     }
@@ -1939,6 +1945,7 @@ impl FunctionBuilder<'_> {
         value: &MirOperand,
         op: super::MirTensorPolicyOp,
         policy_param: Symbol,
+        call_id: radix_hir::HirId,
         span: Span,
     ) -> Option<()> {
         let destination = match value {
@@ -1953,11 +1960,18 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        let policy_map = self
+            .types
+            .forwarded_builtin_policy_words
+            .get(&call_id.0)
+            .cloned()
+            .unwrap_or_default();
         if let Ok(mut queue) = self.context.tensor_edges.pending_tensor_policies.lock() {
             queue.push(super::PendingTensorPolicy {
                 function: self.signature.parent_function_id,
                 destination,
                 policy_param,
+                policy_map,
                 op,
                 span,
             });
@@ -2016,12 +2030,13 @@ impl FunctionBuilder<'_> {
             for &ty in generic_args {
                 if let Type::Param(symbol) = self.types.get(ty)
                     && let Some(word) = radix_types::parse_explicit_policy(interner.resolve(*symbol))
+                    && let Some(descending) = sort_direction_descending(word)
                 {
-                    match radix_lexer::KeywordId::from_canonical_key(word) {
-                        Some(radix_lexer::KeywordId::Ascendens) => return Some(ListSortDirection::Ascending),
-                        Some(radix_lexer::KeywordId::Descendens) => return Some(ListSortDirection::Descending),
-                        _ => {}
-                    }
+                    return Some(if descending {
+                        ListSortDirection::Descending
+                    } else {
+                        ListSortDirection::Ascending
+                    });
                 }
             }
         }
@@ -2031,10 +2046,10 @@ impl FunctionBuilder<'_> {
             radix_lexer::KeywordId::Ascendens.canonical_key()
         };
         match self.resolved_catalog_policy_word(call_id, "direction", default) {
-            Ok(word) => match radix_lexer::KeywordId::from_canonical_key(&word) {
-                Some(radix_lexer::KeywordId::Ascendens) => Some(ListSortDirection::Ascending),
-                Some(radix_lexer::KeywordId::Descendens) => Some(ListSortDirection::Descending),
-                _ => {
+            Ok(word) => match sort_direction_descending(&word) {
+                Some(false) => Some(ListSortDirection::Ascending),
+                Some(true) => Some(ListSortDirection::Descending),
+                None => {
                     self.errors
                         .push(MirError::not_yet(span, format!("unknown list direction policy `{word}`")));
                     None
@@ -2067,21 +2082,17 @@ impl FunctionBuilder<'_> {
             for &ty in generic_args {
                 if let Type::Param(symbol) = self.types.get(ty)
                     && let Some(word) = radix_types::parse_explicit_policy(interner.resolve(*symbol))
+                    && let Some(upper) = bisect_bound_upper(word)
                 {
-                    match radix_lexer::KeywordId::from_canonical_key(word) {
-                        Some(radix_lexer::KeywordId::Superior) => return Some(true),
-                        Some(radix_lexer::KeywordId::Inferior) => return Some(false),
-                        _ => {}
-                    }
+                    return Some(upper);
                 }
             }
         }
         let default_lower = radix_lexer::KeywordId::Inferior.canonical_key();
         match self.resolved_catalog_policy_word(call_id, "direction", default_lower) {
-            Ok(word) => match radix_lexer::KeywordId::from_canonical_key(&word) {
-                Some(radix_lexer::KeywordId::Superior) => Some(true),
-                Some(radix_lexer::KeywordId::Inferior) => Some(false),
-                _ => {
+            Ok(word) => match bisect_bound_upper(&word) {
+                Some(upper) => Some(upper),
+                None => {
                     self.errors.push(MirError::not_yet(
                         span,
                         format!("unknown list bisect direction policy `{word}`"),
@@ -2112,6 +2123,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         sorted: &MirOperand,
         policy_param: Symbol,
+        call_id: radix_hir::HirId,
         span: Span,
     ) -> Option<()> {
         let MirOperand::Temp(destination) = *sorted else {
@@ -2121,11 +2133,18 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         };
+        let policy_map = self
+            .types
+            .forwarded_builtin_policy_words
+            .get(&call_id.0)
+            .cloned()
+            .unwrap_or_default();
         if let Ok(mut queue) = self.context.tensor_edges.pending_sort_directions.lock() {
             queue.push(super::PendingSortDirection {
                 function: self.signature.parent_function_id,
                 destination,
                 policy_param,
+                policy_map,
                 span,
             });
             Some(())
@@ -2512,14 +2531,43 @@ mod extremum_width_test;
 #[path = "runtime/imaginary_postfix_test.rs"]
 mod imaginary_postfix_test;
 
+/// Resolve an authored or canonical policy spelling against a semantic-checked
+/// per-site map, returning its canonical keyword key when present.
+pub(super) fn canonicalize_deferred_policy_word<'a>(
+    word: &'a str,
+    policy_map: &[(String, radix_lexer::KeywordId)],
+) -> &'a str {
+    policy_map
+        .iter()
+        .find_map(|(authored, key)| (authored == word).then_some(key.canonical_key()))
+        .unwrap_or(word)
+}
+
+/// Map a canonical sort-direction policy key to its descending flag.
+pub(super) fn sort_direction_descending(word: &str) -> Option<bool> {
+    match radix_lexer::KeywordId::from_canonical_key(word) {
+        Some(radix_lexer::KeywordId::Ascendens) => Some(false),
+        Some(radix_lexer::KeywordId::Descendens) => Some(true),
+        _ => None,
+    }
+}
+
+/// Map a canonical bisect-bound policy key to its upper-bound flag.
+pub(super) fn bisect_bound_upper(word: &str) -> Option<bool> {
+    match radix_lexer::KeywordId::from_canonical_key(word) {
+        Some(radix_lexer::KeywordId::Inferior) => Some(false),
+        Some(radix_lexer::KeywordId::Superior) => Some(true),
+        _ => None,
+    }
+}
+
 /// MIR policy codes shared by direct and specialized device scatter calls.
 pub(super) fn scatter_policy_code(word: &str) -> Option<i64> {
-    use radix_lexer::KeywordId;
-    match KeywordId::from_canonical_key(word)? {
-        KeywordId::Summa => Some(1),
-        KeywordId::Factum => Some(2),
-        KeywordId::Maxima => Some(3),
-        KeywordId::Minima => Some(4),
+    match radix_lexer::KeywordId::from_canonical_key(word) {
+        Some(radix_lexer::KeywordId::Summa) => Some(1),
+        Some(radix_lexer::KeywordId::Factum) => Some(2),
+        Some(radix_lexer::KeywordId::Maxima) => Some(3),
+        Some(radix_lexer::KeywordId::Minima) => Some(4),
         _ => None,
     }
 }

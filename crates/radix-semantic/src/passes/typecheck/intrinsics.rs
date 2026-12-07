@@ -654,19 +654,37 @@ fn reject_tensor_policy_args(
             .lookup(word)
             .is_some_and(|operand| checker.is_policy_param_symbol(operand));
         if is_forwarded {
+            let is_scatter =
+                IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Scatter);
+            let mut canonical_map: Vec<(String, radix_lexer::KeywordId)> = Vec::new();
             let subset = interner
                 .lookup(word)
                 .and_then(|operand| checker.fn_scope.generics.policy_domains.get(&operand))
                 .is_some_and(|domain| {
-                    domain.members.iter().all(|member| {
-                        let word = interner.resolve(*member);
-                        let key = crate::lower::policy_domain::canonical_builtin_policy_word(
-                            word,
-                            checker.config.locale_pack,
-                        )
-                        .unwrap_or(word);
-                        entry.admits_via_word(key)
-                    })
+                    !domain.members.is_empty()
+                        && domain.members.iter().all(|member| {
+                            let member_word = interner.resolve(*member);
+                            if is_scatter {
+                                crate::lower::policy_domain::canonical_builtin_policy_word(
+                                    member_word,
+                                    checker.config.locale_pack,
+                                )
+                                .filter(|key| entry.admits_via_word(key))
+                                .and_then(radix_lexer::KeywordId::from_canonical_key)
+                                .is_some_and(|keyword| {
+                                    canonical_map.push((member_word.to_owned(), keyword));
+                                    true
+                                })
+                            } else {
+                                let key =
+                                    crate::lower::policy_domain::canonical_builtin_policy_word(
+                                        member_word,
+                                        checker.config.locale_pack,
+                                    )
+                                    .unwrap_or(member_word);
+                                entry.admits_via_word(key)
+                            }
+                        })
                 });
             if !subset {
                 checker.invalid_operand_types_with_args(
@@ -676,6 +694,15 @@ fn reject_tensor_policy_args(
                 );
                 checker.typecheck_call_arg_exprs(args);
                 return true;
+            }
+            if is_scatter
+                && !canonical_map.is_empty()
+                && let Some(call_id) = checker.shape_site.call
+            {
+                checker
+                    .types
+                    .forwarded_builtin_policy_words
+                    .insert(call_id.0, canonical_map);
             }
             continue;
         }
@@ -763,6 +790,7 @@ fn reject_sort_policy_args(
                 continue;
             }
             if checker.is_policy_param_symbol(operand) {
+                let mut canonical_map: Vec<(String, radix_lexer::KeywordId)> = Vec::new();
                 let subset = checker
                     .fn_scope
                     .generics
@@ -771,16 +799,14 @@ fn reject_sort_policy_args(
                     .is_some_and(|domain| {
                         !domain.members.is_empty()
                             && domain.members.iter().all(|member| {
-                                let word = interner.resolve(*member);
-                                let canonical =
-                                    canonical_policy_word(word, checker.config.locale_pack)
-                                        .or_else(|| {
-                                            crate::lower::policy_domain::is_canonical_direction_key(
-                                                word,
-                                            )
-                                            .then_some(word)
-                                        });
-                                canonical.is_some_and(|canonical| entry.admits_via_word(canonical))
+                                let member_word = interner.resolve(*member);
+                                canonical_policy_word(member_word, checker.config.locale_pack)
+                                    .filter(|canonical| entry.admits_via_word(canonical))
+                                    .and_then(radix_lexer::KeywordId::from_canonical_key)
+                                    .is_some_and(|keyword| {
+                                        canonical_map.push((member_word.to_owned(), keyword));
+                                        true
+                                    })
                             })
                     });
                 if !subset {
@@ -792,6 +818,14 @@ fn reject_sort_policy_args(
                     checker.typecheck_call_arg_exprs(args);
                     return true;
                 }
+                if !canonical_map.is_empty()
+                    && let Some(call_id) = checker.shape_site.call
+                {
+                    checker
+                        .types
+                        .forwarded_builtin_policy_words
+                        .insert(call_id.0, canonical_map);
+                }
                 continue;
             }
         }
@@ -800,6 +834,94 @@ fn reject_sort_policy_args(
         if !admitted {
             checker
                 .invalid_operand_types(radix_diagnostics::DiagnosticId::OrdinaPolicyInvalid, span);
+            checker.typecheck_call_arg_exprs(args);
+            return true;
+        }
+    }
+    false
+}
+
+/// Validate explicit `<via Word>` arguments on list `biseca` (`bisect`) rows.
+///
+/// Accepts the active pack's spellings of `inferior` / `superior` or a forwarded
+/// enclosing `<via Bound>` parameter whose literal domain members all resolve in
+/// the active pack to those bound words.
+fn reject_bisect_policy_args(
+    checker: &mut TypeChecker<'_>,
+    entry: &MethodIntrinsic,
+    explicit_type_args: &[TypeId],
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> bool {
+    let Some(interner) = checker.interner else {
+        return false;
+    };
+    for &ty in explicit_type_args {
+        let Type::Param(symbol) = checker.types.get(ty) else {
+            continue;
+        };
+        let spelling = interner.resolve(*symbol);
+        let Some(word) = radix_types::parse_explicit_policy(spelling) else {
+            continue;
+        };
+        if word == "_" {
+            continue;
+        }
+        if let Some(operand) = interner.lookup(word) {
+            if matches!(
+                checker.fn_scope.generics.enclosing_kind(operand),
+                Some(radix_syntax::GenericParamKind::Type | radix_syntax::GenericParamKind::Size)
+            ) {
+                continue;
+            }
+            if checker.is_policy_param_symbol(operand) {
+                let mut canonical_map: Vec<(String, radix_lexer::KeywordId)> = Vec::new();
+                let subset = checker
+                    .fn_scope
+                    .generics
+                    .policy_domains
+                    .get(&operand)
+                    .is_some_and(|domain| {
+                        !domain.members.is_empty()
+                            && domain.members.iter().all(|member| {
+                                let member_word = interner.resolve(*member);
+                                canonical_policy_word(member_word, checker.config.locale_pack)
+                                    .filter(|canonical| entry.admits_via_word(canonical))
+                                    .and_then(radix_lexer::KeywordId::from_canonical_key)
+                                    .is_some_and(|keyword| {
+                                        canonical_map.push((member_word.to_owned(), keyword));
+                                        true
+                                    })
+                            })
+                    });
+                if !subset {
+                    checker.invalid_operand_types_with_args(
+                        radix_diagnostics::DiagnosticId::PolicyDomainNotSubset,
+                        span,
+                        &[("policy", word.to_owned())],
+                    );
+                    checker.typecheck_call_arg_exprs(args);
+                    return true;
+                }
+                if !canonical_map.is_empty()
+                    && let Some(call_id) = checker.shape_site.call
+                {
+                    checker
+                        .types
+                        .forwarded_builtin_policy_words
+                        .insert(call_id.0, canonical_map);
+                }
+                continue;
+            }
+        }
+        let admitted = canonical_policy_word(word, checker.config.locale_pack)
+            .is_some_and(|canonical| entry.admits_via_word(canonical));
+        if !admitted {
+            checker.invalid_operand_types_with_args(
+                radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain,
+                span,
+                &[("policy", word.to_owned())],
+            );
             checker.typecheck_call_arg_exprs(args);
             return true;
         }
@@ -1762,9 +1884,17 @@ fn validate_intrinsic_method_generics(
     if matches!(entry.receiver, IntrinsicReceiver::List)
         && matches!(
             IntrinsicId::from_canonical_key(entry.faber_name),
-            Some(IntrinsicId::Sort) | Some(IntrinsicId::Sorted)
+            Some(
+                IntrinsicId::Sort | IntrinsicId::Sorted | IntrinsicId::Argsort | IntrinsicId::TopK
+            )
         )
         && reject_sort_policy_args(checker, entry, explicit_type_args, args, span)
+    {
+        return false;
+    }
+    if matches!(entry.receiver, IntrinsicReceiver::List)
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Bisect)
+        && reject_bisect_policy_args(checker, entry, explicit_type_args, args, span)
     {
         return false;
     }
@@ -2069,22 +2199,7 @@ fn check_registered_intrinsic(
         // Catalog generics use the shared signature binder. Nongeneric rows
         // retain the specialized paths so receiver-owned shape parameters are
         // not mistaken for call-local variables.
-        let mut type_params = interned_catalog_generics(checker, entry.generic);
-        // Preserve the bisect row's finite policy domain in the signature so
-        // direct and forwarded policies are checked by the generic binder.
-        if matches!(entry.receiver, IntrinsicReceiver::List)
-            && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Bisect)
-            && let Some(param) = type_params.first_mut()
-            && let Some(interner) = checker.interner
-        {
-            param.domain = Some(radix_types::PolicyDomain::listed(
-                entry
-                    .valid_via_words
-                    .iter()
-                    .filter_map(|word| interner.lookup(word))
-                    .collect(),
-            ));
-        }
+        let type_params = interned_catalog_generics(checker, entry.generic);
         let sig = FuncSig {
             type_params,
             params,

@@ -229,6 +229,16 @@ pub struct TypeTable {
     /// checks bound words against the real conversion checker's verdicts.
     /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
     pub conversion_policy_verdicts: FxHashMap<u32, u16>,
+    /// Semantic canonicalization maps for forwarded `<via P>` policy arguments
+    /// at built-in intrinsic consumers (`sort`, `sorted`, `argsort`, `topk`,
+    /// `bisect`, `scatter`), keyed by the call expression's `HirId.0`.
+    ///
+    /// Each entry maps an authored literal member in `P`'s declared domain to
+    /// its canonical `KeywordId` resolved through the owning unit's active
+    /// locale pack during typechecking, so downstream MIR monomorphization and
+    /// package instantiation never hard-code locale spellings.
+    /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
+    pub forwarded_builtin_policy_words: FxHashMap<u32, Vec<(String, radix_lexer::KeywordId)>>,
 }
 
 /// Opaque serialized view of a [`TypeTable`] for MIR images.
@@ -467,6 +477,7 @@ impl TypeTable {
             field_walk_instance_names: FxHashMap::default(),
             field_walk_instance_templates: FxHashMap::default(),
             conversion_policy_verdicts: FxHashMap::default(),
+            forwarded_builtin_policy_words: FxHashMap::default(),
         };
 
         for prim in REQUIRED_PRIMITIVES {
@@ -1095,6 +1106,7 @@ impl TypeTable {
             field_walk_instance_names: FxHashMap::default(),
             field_walk_instance_templates: FxHashMap::default(),
             conversion_policy_verdicts: FxHashMap::default(),
+            forwarded_builtin_policy_words: FxHashMap::default(),
         })
     }
 

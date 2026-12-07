@@ -478,17 +478,11 @@ impl super::FaberCodegen<'_> {
                         }
                         radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(
                             sym,
-                        )) => {
-                            let raw = self.symbol_to_string(*sym);
-                            let rendered = match radix_lexer::KeywordId::from_canonical_key(&raw) {
-                                Some(
-                                    id @ (radix_lexer::KeywordId::Ascendens
-                                    | radix_lexer::KeywordId::Descendens),
-                                ) => surface.contextual_keyword(id).to_owned(),
-                                _ => raw,
-                            };
-                            format!("{} {}", surface.keyword(TokenKind::Via), rendered)
-                        }
+                        )) => format!(
+                            "{} {}",
+                            surface.keyword(TokenKind::Via),
+                            self.symbol_to_string(*sym)
+                        ),
                         radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Param(
                             sym,
                         )) => format!(
@@ -1837,17 +1831,11 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
     ) -> String {
         match policy {
-            radix_types::GenericPolicyArg::Policy(sym) => {
-                let raw = self.symbol_to_string(sym);
-                let rendered = match radix_lexer::KeywordId::from_canonical_key(&raw) {
-                    Some(
-                        id @ (radix_lexer::KeywordId::Ascendens
-                        | radix_lexer::KeywordId::Descendens),
-                    ) => surface.contextual_keyword(id).to_owned(),
-                    _ => raw,
-                };
-                format!("{} {}", surface.keyword(TokenKind::Via), rendered)
-            }
+            radix_types::GenericPolicyArg::Policy(sym) => format!(
+                "{} {}",
+                surface.keyword(TokenKind::Via),
+                self.symbol_to_string(sym)
+            ),
             radix_types::GenericPolicyArg::Param(sym) => format!(
                 "{} {}",
                 surface.keyword(TokenKind::Via),
