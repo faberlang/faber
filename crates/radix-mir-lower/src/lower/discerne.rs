@@ -284,6 +284,67 @@ impl FunctionBuilder<'_> {
                 ));
                 return None;
             };
+            if let HirPattern::Variant(variant, _) = pattern {
+                let variant = *variant;
+                let then_id = self.fresh_block(arm.span);
+                let else_id = self.fresh_block(arm.span);
+                let condition = self.variant_probe_condition(variant, &value, arm.span)?;
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition, then_block: then_id, else_block: else_id },
+                    arm.span,
+                );
+                self.switch_to(then_id);
+                // The subject can be a union containing the variant's parent enum.
+                // Narrow only on the successful tag edge before projecting its fields.
+                let Some(parent) = self
+                    .context
+                    .frozen
+                    .enums
+                    .variant_parents
+                    .get(&variant)
+                    .copied()
+                else {
+                    self.errors
+                        .push(MirError::missing_type(arm.span, "variant parent enum"));
+                    return None;
+                };
+                let member = match self.normalized_type(scrutinee_ty) {
+                    Type::Union(members) => {
+                        let mut matches = members.iter().copied().filter(|member| {
+                            let ty = self.normalized_type(*member);
+                            let ty = if let Type::Applied(base, _) = ty {
+                                self.normalized_type(*base)
+                            } else {
+                                ty
+                            };
+                            matches!(ty, Type::Enum(def) if *def == parent)
+                        });
+                        let first = matches.next();
+                        if matches.next().is_some() { None } else { first }
+                    }
+                    _ => Some(scrutinee_ty),
+                };
+                let Some(member) = member else {
+                    self.errors.push(MirError::unsupported(
+                        arm.span,
+                        "variant parent is not a unique subject union member",
+                    ));
+                    return None;
+                };
+                let member_ty = MirType::semantic(member);
+                let narrowed = MirPlace::temp(self.push_temp(member_ty, arm.span));
+                self.assign(
+                    narrowed.clone(),
+                    MirOperand::Place(scrutinee_place.clone()),
+                    member_ty,
+                    arm.span,
+                );
+                self.bind_variant_payload(pattern, &narrowed, member_ty, arm.span)?;
+                self.lower_type_test_arm_body(arm, destination.clone(), result_ty)?;
+                reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), arm.span);
+                self.switch_to(else_id);
+                continue;
+            }
             let (ty, binding) = match pattern {
                 HirPattern::TypeTest { ty, binding, .. } => (*ty, binding),
                 HirPattern::Family { resolved: Some(ty), binding, .. } => (*ty, binding),

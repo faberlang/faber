@@ -3268,3 +3268,33 @@ fn size_generic_lane_hash_proves_its_thread_lane_extent() {
 
 #[path = "kernel_requirements_conversion_test.rs"]
 mod conversion_test;
+
+#[test]
+fn reference_lockstep_lane_head_ranges() {
+    let case = include_str!("../../../../corpus/reference/keyword/itera/filum-lockstep-head.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    let fixture = analyze_en(source);
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    for name in [
+        "aligned_first",
+        "range_first",
+        "plain_aligned_first",
+        "plain_range_first",
+    ] {
+        let row = target_row(&fixture, name, Target::MirMetal);
+        assert!(
+            !row.failures.iter().any(|failure| matches!(
+                failure,
+                KernelRequirementFailure::UnsupportedIntegerRange { .. }
+            )),
+            "{name}: {:?}",
+            row.failures
+        );
+    }
+}

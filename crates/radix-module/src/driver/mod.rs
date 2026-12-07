@@ -4433,3 +4433,7 @@ mod faber_annotation_tests;
 #[cfg(all(test, feature = "hir-rust"))]
 #[path = "rust_carried_range_test.rs"]
 mod rust_carried_range_tests;
+
+#[cfg(test)]
+#[path = "reference_regression_test.rs"]
+mod reference_regression_test;
