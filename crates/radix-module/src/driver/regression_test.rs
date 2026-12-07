@@ -2179,6 +2179,50 @@ fn awaited_optional_policy_store_emits_one_go_pointer() {
     assert!(!output.code.contains("**uint8"), "{}", output.code);
 }
 
+/// The generic identity call in the optional-policy-store case returns the
+/// pointer carrier Go itself infers at the call site. Reading the declared
+/// type parameter instead of the call's instantiation wrapped that pointer in
+/// a plain `uint8` local, which Go refuses to build.
+#[cfg(feature = "hir-go")]
+#[test]
+fn generic_optional_policy_store_emits_pointer_passthrough() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/concept/store-policy/optional-policy-store.fab");
+    let result = crate::program::compile_cli_path(&path, false, Target::HirGo);
+
+    assert!(result.success(), "Go emission failed: {:?}", result.diagnostics);
+    let Some(crate::Output::Go(output)) = result.output else {
+        panic!("expected Go output");
+    };
+    assert!(output.code.contains("l_g := id(l_present)"), "{}", output.code);
+    assert!(!output.code.contains("var v uint8 = id("), "{}", output.code);
+}
+
+/// A generic call whose recorded instantiation is a plain value still wraps
+/// when it lands in an optional slot: only the instantiation moves the carrier,
+/// never the destination alone.
+#[cfg(feature = "hir-go")]
+#[test]
+fn generic_plain_value_into_optional_slot_still_wraps() {
+    let session = test_session_en(Target::HirGo);
+    let source = r#"fn pid<T>(T x) → T {
+    return x
+}
+
+main {
+    let u8 ∪ none y ← pid(5)
+    print y
+}"#;
+    let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
+
+    assert!(result.success(), "Go emission failed: {:?}", result.diagnostics);
+    let Some(crate::Output::Go(output)) = result.output else {
+        panic!("expected Go output");
+    };
+    assert!(output.code.contains("func() *uint8 { var v uint8 = "), "{}", output.code);
+    assert!(!output.code.contains("l_y := pid(5)"), "{}", output.code);
+}
+
 /// The stderr sibling of the annotation exemplar: `console.err ⇇ item` lowers
 /// to the raw stderr write, never the unbound namespace receiver.
 #[test]
