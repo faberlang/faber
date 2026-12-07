@@ -92,8 +92,24 @@ fn gate_admits_fhir_faber_rust_c_python_typescript_and_mir_targets() {
 }
 
 #[test]
+fn gate_admits_unused_implied_swift_loop() {
+    assert!(reject_unbounded_range_loop(&module_with_unbounded_loop(), Target::HirSwift).is_ok());
+}
+
+#[test]
 fn gate_refuses_secondary_source_emitters() {
-    let hir = module_with_unbounded_loop();
+    let mut hir = module_with_unbounded_loop();
+    let HirStatementKind::Expr(loop_expr) = &mut hir.entry.as_mut().unwrap().statements[0].kind
+    else {
+        panic!()
+    };
+    let HirExpressionKind::For { iter, .. } = &mut loop_expr.kind else {
+        panic!()
+    };
+    let HirExpressionKind::Range { implied_start, .. } = &mut iter.kind else {
+        panic!()
+    };
+    *implied_start = false;
     for target in [Target::HirSwift] {
         let err = reject_unbounded_range_loop(&hir, target)
             .expect_err("secondary source emitter must refuse unbounded range loop by name");

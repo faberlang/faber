@@ -252,10 +252,16 @@ impl Target {
         )
     }
 
+    /// Whether this is the Swift source emitter.
+    #[must_use]
+    pub const fn is_swift(self) -> bool {
+        matches!(self, Self::HirSwift)
+    }
+
     /// Whether this target lowers scalar written-range lockstep reductions.
     #[must_use]
     pub const fn supports_swift_range_reduction_lockstep(self) -> bool {
-        matches!(self, Self::HirSwift)
+        self.is_swift()
     }
 
     /// Whether carried aligned range emitters check dynamic lengths before walking.
