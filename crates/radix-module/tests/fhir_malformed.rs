@@ -4,9 +4,16 @@
 
 use radix_hir_fhir::{HirArtifact, HirArtifactError, ProviderCarriageEntryWire, ProviderUnitWire};
 use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
-use radix_module::hir::{artifact::load_fhir, serialize::from_analyzed};
+use radix_module::hir::serialize::from_analyzed;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+// Keep existing binary corruption cases at the decoder boundary while migrating to text.
+fn load_fhir(bytes: &[u8]) -> Result<radix_module::driver::AnalyzedModule, HirArtifactError> {
+    let artifact = radix_hir_fhir::decode(bytes)?;
+    let text = radix_hir_fhir::encode_sexp(&artifact)?;
+    radix_module::hir::artifact::load_package_unit_sexp(&text)
+}
 
 fn artifact() -> HirArtifact {
     let pack =

@@ -21,8 +21,14 @@ use radix_hir_fhir::{
     FunctionFactTableWire, FunctionProvenanceTableWire, ResolverSnapshot, SCHEMA_VERSION, SourceIdentity,
 };
 use radix_lexer::Symbol;
-use radix_module::hir::artifact::load_fhir;
 use radix_types::{DefId, TypeId, TypeTable};
+
+// Keep existing binary corruption cases at the decoder boundary while migrating to text.
+fn load_fhir(bytes: &[u8]) -> Result<radix_module::driver::AnalyzedModule, HirArtifactError> {
+    let artifact = radix_hir_fhir::decode(bytes)?;
+    let text = radix_hir_fhir::encode_sexp(&artifact)?;
+    radix_module::hir::artifact::load_package_unit_sexp(&text)
+}
 
 // ── Shared helpers (duplicated from crates/radix/src/hir/artifact.rs tests) ──
 
@@ -371,7 +377,10 @@ fn hir_artifact_adversarial_dangling_comment_symbol() {
 /// Schema-v2 no-trivia artifact path stays deterministic byte-for-byte.
 #[test]
 fn hir_artifact_adversarial_no_trivia_determinism() {
-    let artifact = minimal_test_artifact();
+    let mut artifact = minimal_test_artifact();
+    let id = DefId(radix_types::USER_DEF_ID_BASE);
+    artifact.hir.items[0].def_id = id;
+    artifact.kernel_eligibility.functions[0].0 = id;
     let bytes1 = serialize_artifact(&artifact);
     let bytes2 = serialize_artifact(&artifact);
     assert_eq!(bytes1, bytes2, "no-trivia serialization must be deterministic");

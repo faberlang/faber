@@ -7,6 +7,11 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+// Keep binary corruption fixtures exercising the legacy decoder until migrated to text.
+fn load_fhir(bytes: &[u8]) -> Result<AnalyzedModule, HirArtifactError> {
+    reconstruct_unit(radix_hir_fhir::decode(bytes)?)
+}
+
 struct LibraryHomeOverride(Option<PathBuf>);
 
 impl LibraryHomeOverride {
@@ -409,8 +414,8 @@ fn display_tokens_survive_the_fhir_round_trip() {
         let original =
             analyze_source(&session, name, source, AnalyzeRequest::default()).expect("display-token fixture analyzes");
         let artifact = from_analyzed(&original, name, name);
-        let bytes = postcard::to_allocvec(&artifact).expect("serialize display-token artifact");
-        let loaded = load_fhir(&bytes).expect("display-token artifact must load");
+        let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize display-token artifact");
+        let loaded = load_package_unit_sexp(&bytes).expect("display-token artifact must load");
 
         assert_eq!(
             loaded.display_tokens, original.display_tokens,
@@ -608,8 +613,8 @@ fn embed_local_static_loads() {
     let original =
         analyze_source(&session, &name, &source, AnalyzeRequest::default()).expect("insere-local fixture analyzes");
     let artifact = from_analyzed(&original, &name, &name);
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize insere-local artifact");
-    load_fhir(&bytes).expect("insere-local artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize insere-local artifact");
+    load_package_unit_sexp(&bytes).expect("insere-local artifact must load");
 }
 
 #[test]
@@ -681,8 +686,8 @@ fn finite_nan_scalar_round_trips() {
     }
 
     let artifact = from_analyzed(&original, &name, &name);
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize finite-nan artifact");
-    load_fhir(&bytes).expect("finite-nan artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize finite-nan artifact");
+    load_package_unit_sexp(&bytes).expect("finite-nan artifact must load");
 }
 
 #[test]
@@ -714,13 +719,13 @@ fn serve_typed_round_trips() {
     let conversation = original.resolver.builtin_sermo_def_id();
     assert!(conversation.is_some(), "serve-typed registers the conversation builtin");
     assert_eq!(artifact.conversation_constructor, conversation);
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize serve-typed artifact");
-    let decoded = radix_hir_fhir::decode(&bytes).expect("serve-typed artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize serve-typed artifact");
+    let decoded = radix_hir_fhir::decode_sexp(&bytes).expect("serve-typed artifact must load");
     assert_eq!(
         decoded.conversation_constructor, conversation,
         "the recorded conversation constructor must survive the wire"
     );
-    load_fhir(&bytes).expect("serve-typed artifact must load");
+    load_package_unit_sexp(&bytes).expect("serve-typed artifact must load");
 }
 
 #[test]
@@ -742,8 +747,8 @@ fn bytes_zero_argument_type_form_survives_the_fhir_round_trip() {
     let original =
         analyze_source(&session, "octeti.fab", source, AnalyzeRequest::default()).expect("octeti fixture analyzes");
     let artifact = from_analyzed(&original, "octeti", "octeti.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize octeti artifact");
-    load_fhir(&bytes).expect("octeti artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize octeti artifact");
+    load_package_unit_sexp(&bytes).expect("octeti artifact must load");
 }
 
 #[test]
@@ -764,8 +769,8 @@ fn tensor_shape_witness_normalization_round_trips_record_alias() {
     let original = analyze_source(&session, "tensor-alias.fab", source, AnalyzeRequest::default())
         .expect("tensor record alias analyzes");
     let artifact = from_analyzed(&original, "tensor-alias", "tensor-alias.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize tensor alias artifact");
-    load_fhir(&bytes).expect("normalized tensor alias artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize tensor alias artifact");
+    load_package_unit_sexp(&bytes).expect("normalized tensor alias artifact must load");
 }
 
 #[test]
@@ -794,8 +799,8 @@ fn closure_parameter_hole_survives_the_fhir_round_trip() {
     let original = analyze_source(&session, "replace-closure.fab", source, AnalyzeRequest::default())
         .expect("replace-closure fixture analyzes");
     let artifact = from_analyzed(&original, "replace-closure", "replace-closure.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize replace-closure artifact");
-    load_fhir(&bytes).expect("replace-closure artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize replace-closure artifact");
+    load_package_unit_sexp(&bytes).expect("replace-closure artifact must load");
 }
 
 #[test]
@@ -843,8 +848,8 @@ fn transparent_alias_annotation_survives_the_fhir_round_trip() {
     let original = analyze_source(&session, "transparent-alias.fab", source, AnalyzeRequest::default())
         .expect("transparent alias fixture analyzes");
     let artifact = from_analyzed(&original, "transparent-alias", "transparent-alias.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize transparent alias artifact");
-    load_fhir(&bytes).expect("transparent alias artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize transparent alias artifact");
+    load_package_unit_sexp(&bytes).expect("transparent alias artifact must load");
 }
 
 #[test]
@@ -866,8 +871,8 @@ fn union_alias_annotation_survives_the_fhir_round_trip() {
     let original = analyze_source(&session, "union-alias.fab", source, AnalyzeRequest::default())
         .expect("union alias fixture analyzes");
     let artifact = from_analyzed(&original, "union-alias", "union-alias.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize union alias artifact");
-    load_fhir(&bytes).expect("union alias artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize union alias artifact");
+    load_package_unit_sexp(&bytes).expect("union alias artifact must load");
 }
 
 #[test]
@@ -889,8 +894,8 @@ fn transparent_generic_alias_annotation_survives_the_fhir_round_trip() {
     let original = analyze_source(&session, "generic-alias.fab", source, AnalyzeRequest::default())
         .expect("generic alias fixture analyzes");
     let artifact = from_analyzed(&original, "generic-alias", "generic-alias.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize generic alias artifact");
-    load_fhir(&bytes).expect("generic alias artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize generic alias artifact");
+    load_package_unit_sexp(&bytes).expect("generic alias artifact must load");
 }
 
 #[test]
@@ -916,8 +921,8 @@ fn alias_chain_round_trips() {
     let original =
         analyze_source(&session, &name, &source, AnalyzeRequest::default()).expect("alias-chain fixture analyzes");
     let artifact = from_analyzed(&original, &name, &name);
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize alias-chain artifact");
-    load_fhir(&bytes).expect("alias-chain artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize alias-chain artifact");
+    load_package_unit_sexp(&bytes).expect("alias-chain artifact must load");
 }
 
 #[test]
@@ -963,8 +968,8 @@ fn class_union_alias_survives_the_fhir_round_trip() {
     let original =
         analyze_source(&session, "overlap.fab", source, AnalyzeRequest::default()).expect("overlap fixture analyzes");
     let artifact = from_analyzed(&original, "overlap", "overlap.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize overlap artifact");
-    load_fhir(&bytes).expect("overlap artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize overlap artifact");
+    load_package_unit_sexp(&bytes).expect("overlap artifact must load");
 }
 
 #[test]
@@ -987,8 +992,8 @@ fn inferred_constructor_map_survives_the_fhir_round_trip() {
     let original = analyze_source(&session, "inferred-constructor-map.fab", source, AnalyzeRequest::default())
         .expect("inferred constructor map fixture analyzes");
     let artifact = from_analyzed(&original, "inferred-constructor-map", "inferred-constructor-map.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize inferred constructor artifact");
-    load_fhir(&bytes).expect("inferred constructor artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize inferred constructor artifact");
+    load_package_unit_sexp(&bytes).expect("inferred constructor artifact must load");
 }
 
 #[test]
@@ -1010,8 +1015,8 @@ fn class_ascribed_literal_survives_the_fhir_round_trip() {
     let original = analyze_source(&session, "ascribed-literal.fab", source, AnalyzeRequest::default())
         .expect("genus ascribed-literal fixture analyzes");
     let artifact = from_analyzed(&original, "ascribed-literal", "ascribed-literal.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize ascribed-literal artifact");
-    load_fhir(&bytes).expect("ascribed-literal artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize ascribed-literal artifact");
+    load_package_unit_sexp(&bytes).expect("ascribed-literal artifact must load");
 }
 
 #[test]
@@ -1033,8 +1038,8 @@ fn class_inferred_constructor_survives_the_fhir_round_trip() {
     let original = analyze_source(&session, "inferred-constructor.fab", source, AnalyzeRequest::default())
         .expect("genus inferred-constructor fixture analyzes");
     let artifact = from_analyzed(&original, "inferred-constructor", "inferred-constructor.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize inferred-constructor artifact");
-    load_fhir(&bytes).expect("inferred-constructor artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize inferred-constructor artifact");
+    load_package_unit_sexp(&bytes).expect("inferred-constructor artifact must load");
 }
 
 #[test]
@@ -1055,8 +1060,8 @@ fn class_inferred_constructor_optional_survives_the_fhir_round_trip() {
     let original = analyze_source(&session, "inferred-constructor-optional.fab", source, AnalyzeRequest::default())
         .expect("genus inferred-constructor-optional fixture analyzes");
     let artifact = from_analyzed(&original, "inferred-constructor-optional", "inferred-constructor-optional.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize inferred-constructor-optional artifact");
-    load_fhir(&bytes).expect("inferred-constructor-optional artifact must load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize inferred-constructor-optional artifact");
+    load_package_unit_sexp(&bytes).expect("inferred-constructor-optional artifact must load");
 }
 
 #[test]
@@ -1081,12 +1086,12 @@ fn fhir_artifact_keeps_inferred_set_literal_hole() {
     let original = analyze_source(&session, "inferred-set-literal.fab", source, AnalyzeRequest::default())
         .expect("inferred set-literal fixture analyzes");
     let artifact = from_analyzed(&original, "inferred-set-literal", "inferred-set-literal.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize inferred set-literal artifact");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize inferred set-literal artifact");
     // The validator must recognize the inferred-constructor ascription site.
     // The separate hole-slot legality check may still reject an `_` record at
     // a non-`Declared` slot (tracked separately), but the failure must never
     // be an unknown type slot.
-    match load_fhir(&bytes) {
+    match load_package_unit_sexp(&bytes) {
         Ok(_) => {}
         Err(HirArtifactError::InvalidPresentation { issue, .. }) => {
             assert_ne!(
@@ -1101,7 +1106,7 @@ fn fhir_artifact_keeps_inferred_set_literal_hole() {
     // serialized, not dropped: the loader's decode already proved the wire is
     // structurally sound above.
     let wire: HirArtifact =
-        postcard::from_bytes(&bytes).expect("serialized inferred set-literal artifact must round-trip");
+        radix_hir_fhir::decode_sexp(&bytes).expect("serialized inferred set-literal artifact must round-trip");
     let presentation = &wire.presentation;
     let holes: Vec<_> = presentation
         .authored_types

@@ -114,10 +114,10 @@ fn lockstep_thread_rejects_the_immediately_previous_schema_in_both_codecs() {
         Err(HirArtifactError::UnsupportedSchemaVersion { found, expected })
             if found == previous && expected == SCHEMA_VERSION
     ));
-    let bytes = crate::msgpack::encode_msgpack(&artifact).expect("encode old schema field");
+    let bytes = format!("(artifact (header {previous} {}))", artifact.shape_hash);
     assert!(matches!(
-        crate::msgpack::decode_msgpack(&bytes),
-        Err(crate::msgpack::MsgpackError::UnsupportedSchemaVersion { found, expected })
+        crate::decode_sexp(&bytes),
+        Err(HirArtifactError::UnsupportedSchemaVersion { found, expected })
             if found == previous && expected == SCHEMA_VERSION
     ));
 }

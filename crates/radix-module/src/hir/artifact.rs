@@ -1,7 +1,7 @@
 //! Rebuild one analyzed module and its companion arenas from FHIR bytes.
 //!
-//! `load_fhir` delegates schema-version, wire-shape, and referential-integrity gates to
-//! [`radix_hir_fhir::decode`], then reconstructs runtime lookup structures. The package loader uses
+//! The text loader delegates schema-version, wire-shape, and referential-integrity gates to
+//! [`radix_hir_fhir::decode_sexp`], then reconstructs runtime lookup structures. The package loader uses
 //! the same reconstruction path after validating its envelope. Snapshot construction is the inverse
 //! adapter in [`crate::hir::serialize`]; format definitions and codecs remain in `radix_hir_fhir`.
 //!
@@ -322,50 +322,13 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
     }
 }
 
-// ---------------------------------------------------------------------------
-// load_fhir
-// ---------------------------------------------------------------------------
-
-/// Load a single-unit postcard artifact as an owned analyzed module, without frontend re-entry.
-///
-/// The format decoder rejects unsupported schema versions and wire-shape hashes before accepting
-/// the payload, then validates references and trailing bytes. Ordered symbols, type/index IDs,
-/// resolver definitions, HIR, presentation, and carried facts retain their original relationships;
-/// type caches and resolved-use lookup maps are rebuilt. Resolver import state is restored into
-/// an otherwise fresh resolver; builtin registrations and ordinary lexical symbol state are not
-/// recreated. The returned resolver is suitable for the carried emission lookups, not new source
-/// analysis or continued ID allocation.
-///
-/// Original diagnostics and source identity are not returned on `AnalyzedModule`. Some metadata is
-/// initialized empty rather than recomputed; see the module header. Recovery nodes and missing
-/// optional expression types can survive decoding, so success establishes format and reconstruction
-/// acceptance, not semantic validity or permission to emit on a particular target. The caller must
-/// obtain bytes from a producer whose analysis it trusts; the stored source identity is not checked
-/// against source contents. No filesystem access, diagnostic reporting, or tool execution occurs.
-/// Resource bounds for arbitrarily large or deeply nested artifacts are not verified: decoding
-/// allocates owned data, and reconstruction recursively visits provider units and symbolic ranges.
-///
-/// # Errors
-///
-/// Returns `HirArtifactError` for truncated or malformed bytes, unsupported schema or wire shape,
-/// trailing bytes, failed referential integrity, or an invalid type snapshot in the unit or a
-/// nested provider. Header rejection precedes payload integrity checks; the function returns no
-/// partially reconstructed module on any error.
-pub fn load_fhir(bytes: &[u8]) -> Result<AnalyzedModule, HirArtifactError> {
-    // Decode must precede reconstruction: the constructors below rely on validated arena indices.
-    let artifact = radix_hir_fhir::decode(bytes)?;
-    reconstruct_unit(artifact)
-}
-
 /// Load a single-unit S-expression artifact as an owned analyzed module, without frontend re-entry.
 ///
 /// The text codec checks the unit schema version and wire-shape hash, decodes exactly one
-/// `(artifact ...)` document, and runs the same referential-integrity walk as [`load_fhir`]
-/// before this adapter rebuilds live arenas through [`reconstruct_unit`]. Both loaders share
-/// that reconstruction path, so arena, side-table, presentation, and carried-fact behavior is
-/// identical between the postcard and S-expression forms after acceptance. Success establishes
-/// format and reconstruction acceptance, not semantic validity, target permission, or source
-/// authenticity. Unlike the postcard loader and codec, this analyzed-unit adapter conservatively
+/// `(artifact ...)` document, and runs the referential-integrity walk before this adapter
+/// rebuilds live arenas through [`reconstruct_unit`]. Success establishes format and
+/// reconstruction acceptance, not semantic validity, target permission, or source
+/// authenticity. This analyzed-unit adapter conservatively
 /// rejects untyped executable expressions other than paths in the unit or its providers. Paths
 /// can be untyped assignment places after successful analysis.
 ///
