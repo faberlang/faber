@@ -8401,3 +8401,19 @@ help = "请在所有字段均可见的位置使用 map"
 [diagnostics.E1866]
 message = "选择性导入需要花括号绑定"
 help = "请写 `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"
+
+[diagnostics.E1867]
+message = "类型必须写在名称之前；`:` 不能用于分隔名称和类型"
+help = "将类型写在名称前，例如 `{functio} greet({textus} name)`，而不是 `{functio} greet(name: {textus})`"
+
+[diagnostics.E1868]
+message = "`{genus}` 字段的默认值使用 `=`，而不是 `←`"
+help = "为字段默认值写 `{varia} T name = value`，或在构造 `{genus}` 时传入 `{{ name ← value }`"
+
+[diagnostics.E1869]
+message = "在模式绑定列表前只需写一次 `{sit}` 或 `{varia}`"
+help = "省去逗号后重复的引导词，例如 `{casu} Add {sit} l, r`"
+
+[diagnostics.E1870]
+message = "`{vel}` 需要可选值（`T ∪ {nihil}`），不能用于方括号索引 `x[k]`"
+help = "缺失时 `x[k]` 会中止运行；请改用 `x.get(k) {vel} default`"

@@ -8366,3 +8366,19 @@ help = "use map donde todos los campos sean visibles"
 [diagnostics.E1866]
 message = "La importación selectiva requiere una vinculación entre llaves"
 help = "Escribe `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"
+
+[diagnostics.E1867]
+message = "el tipo debe ir antes del nombre; `:` no separa el nombre de su tipo"
+help = "escribe el tipo antes del nombre, p. ej. `{functio} greet({textus} name)` en lugar de `{functio} greet(name: {textus})`"
+
+[diagnostics.E1868]
+message = "un valor predeterminado de campo `{genus}` usa `=`, no `←`"
+help = "escribe `{varia} T name = value` para un valor predeterminado, u omítelo y pasa `{{ name ← value }` al construir `{genus}`"
+
+[diagnostics.E1869]
+message = "escribe `{sit}` o `{varia}` una sola vez antes de la lista de enlaces del patrón"
+help = "omite el introductor repetido tras la coma, p. ej. `{casu} Add {sit} l, r`"
+
+[diagnostics.E1870]
+message = "`{vel}` requiere un valor opcional (`T ∪ {nihil}`), no un índice con corchetes `x[k]`"
+help = "el índice `x[k]` falla si falta la clave; usa `x.get(k) {vel} default` en su lugar"

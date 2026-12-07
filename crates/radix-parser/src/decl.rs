@@ -1771,16 +1771,21 @@ impl Parser {
 
             let rest = self.eat_keyword_ident(TokenKind::Ceteri);
             let axis = self.parse_axis_marker();
-            let ty = self.parse_type_before_name()?;
+            let parsed_ty = self.parse_type_before_name()?;
 
-            let name = if self.check(&TokenKind::Question) {
+            let (ty, name) = if self.check(&TokenKind::Colon) {
+                self.recover_colon_typed_binding(parsed_ty)?
+            } else if self.check(&TokenKind::Question) {
                 let span = self.advance().span;
-                Ident {
-                    name: self.interner.intern("?"),
-                    span,
-                }
+                (
+                    parsed_ty,
+                    Ident {
+                        name: self.interner.intern("?"),
+                        span,
+                    },
+                )
             } else {
-                self.parse_param_name()?
+                (parsed_ty, self.parse_param_name()?)
             };
             self.note_value_binding(&name);
 
@@ -1829,6 +1834,32 @@ impl Parser {
         }
 
         Ok(params)
+    }
+
+    /// Diagnose a mainstream `name: Type` binding and recover `(Type, name)` so the
+    /// enclosing parameter list or class body continues parsing without cascading errors.
+    fn recover_colon_typed_binding(
+        &mut self,
+        parsed_ty: TypeExpr,
+    ) -> Result<(TypeExpr, Ident), ParseError> {
+        let colon_span = self.advance().span;
+        self.errors.push(ParseError::from_id(
+            DiagnosticId::ParameterNameColonType,
+            ParseErrorKind::DeclarationInvalid,
+            parsed_ty.span.merge(colon_span),
+        ));
+        let mut actual_ty = self.parse_type()?;
+        if actual_ty.mode.is_none() {
+            actual_ty.mode = parsed_ty.mode;
+        }
+        let name = match parsed_ty.kind {
+            TypeExprKind::Named(ident, args) if args.is_empty() => ident,
+            _ => Ident {
+                name: self.interner.intern("_"),
+                span: parsed_ty.span,
+            },
+        };
+        Ok((actual_ty, name))
     }
 
     /// Collect recognized trailing function modifiers in source order, leaving the next token.
@@ -2055,8 +2086,12 @@ impl Parser {
                 self.current_span(),
             ));
         }
-        let ty = self.parse_type()?;
-        let name = self.parse_param_name()?;
+        let parsed_ty = self.parse_type()?;
+        let (ty, name) = if self.check(&TokenKind::Colon) {
+            self.recover_colon_typed_binding(parsed_ty)?
+        } else {
+            (parsed_ty, self.parse_param_name()?)
+        };
         let sponte = self.parse_post_name_marker();
         let is_const = modifier == Some(FieldModifier::Const) && !retired;
         let init = if self.eat(&TokenKind::Eq) {
@@ -2067,6 +2102,16 @@ impl Parser {
             // recovery resumes after the member.
             self.errors.push(ParseError::from_id(
                 DiagnosticId::ConstMemberAssignInitializer,
+                ParseErrorKind::DeclarationInvalid,
+                self.current_span(),
+            ));
+            self.advance();
+            Some(Box::new(self.parse_expression()?))
+        } else if self.check(&TokenKind::Assign) {
+            // `mut T x ← e` / `let T x ← e`: field defaults use `=`, not `←`.
+            // Consume `← expr` so recovery resumes cleanly at the next member.
+            self.errors.push(ParseError::from_id(
+                DiagnosticId::FieldDefaultAssignInitializer,
                 ParseErrorKind::DeclarationInvalid,
                 self.current_span(),
             ));

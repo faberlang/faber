@@ -8401,3 +8401,19 @@ help = "ใช้ map ในที่ที่มองเห็นทุกฟ�
 [diagnostics.E1866]
 message = "การนำเข้าแบบเลือกต้องมีการผูกในวงเล็บปีกกา"
 help = "เขียน `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"
+
+[diagnostics.E1867]
+message = "ชนิดต้องอยู่หน้าชื่อ; `:` ไม่ได้ใช้คั่นชื่อกับชนิด"
+help = "เขียนชนิดไว้หน้าชื่อ เช่น `{functio} greet({textus} name)` แทน `{functio} greet(name: {textus})`"
+
+[diagnostics.E1868]
+message = "ค่าเริ่มต้นของฟิลด์ `{genus}` ใช้ `=` ไม่ใช่ `←`"
+help = "เขียน `{varia} T name = value` สำหรับค่าเริ่มต้น หรือระบุ `{{ name ← value }` ตอนสร้าง `{genus}`"
+
+[diagnostics.E1869]
+message = "เขียน `{sit}` หรือ `{varia}` เพียงครั้งเดียวหน้ารายการผูกค่าในรูปแบบ"
+help = "ตัดคำนำหน้าที่ซ้ำหลังจุลภาคออก เช่น `{casu} Add {sit} l, r`"
+
+[diagnostics.E1870]
+message = "`{vel}` ต้องใช้กับค่าทางเลือก (`T ∪ {nihil}`) ไม่ใช่การอ้างดัชนีด้วยวงเล็บเหลี่ยม `x[k]`"
+help = "การใช้ `x[k]` จะหยุดทำงานเมื่อไม่พบค่า ให้ใช้ `x.get(k) {vel} default` แทน"

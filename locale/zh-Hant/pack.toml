@@ -8401,3 +8401,19 @@ help = "請在所有欄位皆可見的位置使用 map"
 [diagnostics.E1866]
 message = "選擇性匯入需要大括號綁定"
 help = "請寫 `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"
+
+[diagnostics.E1867]
+message = "型別必須寫在名稱之前；`:` 不能用來分隔名稱與型別"
+help = "請將型別寫在名稱前，例如 `{functio} greet({textus} name)`，而非 `{functio} greet(name: {textus})`"
+
+[diagnostics.E1868]
+message = "`{genus}` 欄位的預設值使用 `=`，而非 `←`"
+help = "請為欄位預設值寫 `{varia} T name = value`，或在建構 `{genus}` 時提供 `{{ name ← value }`"
+
+[diagnostics.E1869]
+message = "在模式繫結清單前只需寫一次 `{sit}` 或 `{varia}`"
+help = "省去逗號後重複的引導詞，例如 `{casu} Add {sit} l, r`"
+
+[diagnostics.E1870]
+message = "`{vel}` 需要可選值（`T ∪ {nihil}`），不能用於方括號索引 `x[k]`"
+help = "缺少鍵值時 `x[k]` 會中止執行；請改用 `x.get(k) {vel} default`"

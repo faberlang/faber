@@ -108,3 +108,35 @@ fn tensor_extremum_methods_follow_static_nonempty_proof() {
         [Some(DiagnosticId::ExpressionTypeMismatch)]
     );
 }
+
+#[test]
+fn bracket_index_coalesce_points_to_optional_get() {
+    let map_src =
+        "main {\n    mut map<string, int> m ← empty\n    let int n ← m[\"a\"] coalesce 0\n}\n";
+    assert_eq!(
+        error_ids(map_src),
+        [Some(DiagnosticId::CoalesceOnBracketIndex)]
+    );
+
+    let list_src = "main {\n    let list<int> xs ← [1, 2]\n    let int n ← xs[0] coalesce 0\n}\n";
+    assert_eq!(
+        error_ids(list_src),
+        [Some(DiagnosticId::CoalesceOnBracketIndex)]
+    );
+
+    let str_src = "main {\n    let string s ← \"hi\"\n    let char c ← s[0] coalesce '?'\n}\n";
+    assert_eq!(
+        error_ids(str_src),
+        [Some(DiagnosticId::CoalesceOnBracketIndex)]
+    );
+}
+
+#[test]
+fn map_get_error_default_reports_infallible_call_default() {
+    let source =
+        "main {\n    mut map<string, int> m ← empty\n    let int ∪ none n ← m.get(\"a\") ⊥ 0\n}\n";
+    assert_eq!(
+        error_ids(source),
+        [Some(DiagnosticId::CallDefaultOnInfallibleCall)]
+    );
+}

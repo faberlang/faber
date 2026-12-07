@@ -8401,3 +8401,19 @@ help = "استخدم map حيث تكون جميع الحقول مرئية"
 [diagnostics.E1866]
 message = "يتطلب الاستيراد الانتقائي ربطًا بين قوسين"
 help = "اكتب `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"
+
+[diagnostics.E1867]
+message = "يجب أن يأتي النوع قبل الاسم؛ الرمز `:` لا يفصل الاسم عن نوعه"
+help = "اكتب النوع قبل الاسم، مثل `{functio} greet({textus} name)` بدلاً من `{functio} greet(name: {textus})`"
+
+[diagnostics.E1868]
+message = "القيمة الافتراضية لحقل `{genus}` تستخدم `=` وليس `←`"
+help = "اكتب `{varia} T name = value` لقيمة افتراضية، أو احذفها ومرّر `{{ name ← value }` عند بناء `{genus}`"
+
+[diagnostics.E1869]
+message = "اكتب `{sit}` أو `{varia}` مرة واحدة قبل قائمة ارتباطات النمط"
+help = "احذف المُقدِّم المكرر بعد الفاصلة، مثل `{casu} Add {sit} l, r`"
+
+[diagnostics.E1870]
+message = "`{vel}` يتطلب قيمة اختيارية (`T ∪ {nihil}`) وليس فهرسة بالأقواس `x[k]`"
+help = "الفهرسة `x[k]` تتوقف عند الغياب؛ استخدم `x.get(k) {vel} default` بدلاً من ذلك"

@@ -8401,3 +8401,19 @@ help = "map का उपयोग वहाँ करें जहाँ सभ
 [diagnostics.E1866]
 message = "चयनात्मक आयात के लिए ब्रेस में बंधन आवश्यक है"
 help = "लिखें `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"
+
+[diagnostics.E1867]
+message = "प्रकार नाम से पहले आना चाहिए; `:` नाम और प्रकार को अलग नहीं करता"
+help = "नाम से पहले प्रकार लिखें, जैसे `{functio} greet(name: {textus})` के बजाय `{functio} greet({textus} name)`"
+
+[diagnostics.E1868]
+message = "`{genus}` फ़ील्ड के डिफ़ॉल्ट मान के लिए `=` का उपयोग होता है, `←` का नहीं"
+help = "डिफ़ॉल्ट मान के लिए `{varia} T name = value` लिखें, या `{genus}` बनाते समय `{{ name ← value }` दें"
+
+[diagnostics.E1869]
+message = "पैटर्न बाइंडिंग सूची से पहले `{sit}` या `{varia}` केवल एक बार लिखें"
+help = "कॉमा के बाद दोहराया गया कीवर्ड हटाएँ, जैसे `{casu} Add {sit} l, r`"
+
+[diagnostics.E1870]
+message = "`{vel}` के लिए वैकल्पिक मान (`T ∪ {nihil}`) आवश्यक है, ब्रैकेट इंडेक्स `x[k]` नहीं"
+help = "अनुपस्थिति पर `x[k]` रुक जाता है; इसके बजाय `x.get(k) {vel} default` का उपयोग करें"

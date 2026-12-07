@@ -8366,3 +8366,19 @@ help = "utilisez map où tous les champs sont visibles"
 [diagnostics.E1866]
 message = "Une importation sélective exige une liaison entre accolades"
 help = "Écrivez `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"
+
+[diagnostics.E1867]
+message = "le type doit précéder le nom ; `:` ne sépare pas un nom de son type"
+help = "écrivez le type avant le nom, par ex. `{functio} greet({textus} name)` au lieu de `{functio} greet(name: {textus})`"
+
+[diagnostics.E1868]
+message = "une valeur par défaut de champ `{genus}` utilise `=`, pas `←`"
+help = "écrivez `{varia} T name = value` pour une valeur par défaut, ou omettez-la et passez `{{ name ← value }` à la construction de `{genus}`"
+
+[diagnostics.E1869]
+message = "écrivez `{sit}` ou `{varia}` une seule fois avant la liste des liaisons du motif"
+help = "omettez l'introducteur répété après la virgule, par ex. `{casu} Add {sit} l, r`"
+
+[diagnostics.E1870]
+message = "`{vel}` attend une valeur optionnelle (`T ∪ {nihil}`), pas un accès par crochets `x[k]`"
+help = "l'indexation `x[k]` interrompt en cas d'absence ; utilisez `x.get(k) {vel} default` à la place"

@@ -1915,7 +1915,7 @@ help = "scribe unum `scopus ⇇ valor` per sententiam; `⇇` nullum fructum ad c
 
 [diagnostics.E0394]
 message = "praedefinitum `⊥` vocationem fallibilem aut conversionem `↦ T` vel `↤` sequitur"
-help = "pone `⊥` statim post vocationem aut conversionem cui praedefinitum dat; utere `{capta}` ad errorem inspiciendum"
+help = "pone `⊥` statim post vocationem fallibilem (`⇥`) aut conversionem (`↦`/`↤`), vel utere `{capta}` ad errorem inspiciendum; pro valore optionali aut clavi absente utere `.accipe(k) {vel} praedefinitum`"
 
 [diagnostics.E0395]
 message = "expressio aut per `⇥` propagat aut per `⊥` praedefinit, numquam utrumque"
@@ -4792,7 +4792,7 @@ help = "terminos et passum intervalli litteralibus integris scribe ut latitudo s
 
 [diagnostics.E1115]
 message = "defectus `⊥` in vocatione quae deficere non potest"
-help = "remove defectum `⊥`; solum vocatio cuius signatura `⇥` habet deficere potest"
+help = "remove defectum `⊥`; solum vocatio cuius signatura `⇥` habet deficere potest — pro valore optionali (`T ∪ {nihil}`) ut `.accipe(k)`, utere `{vel} praedefinitum`"
 
 [diagnostics.E1116]
 message = "defectus optionalis in vocatione quae deficere potest; exitus eius non est optionalis"
@@ -8210,3 +8210,19 @@ help = "utere mapa ubi omnes campi generis visibiles sunt"
 [diagnostics.E1866]
 message = "importatio selectiva nexum uncinis inclusum requirit"
 help = "scribe `{importa} {ex} \"./eval\" {sit} {{ eval, parse }` (vel `{importa} {ex} \"norma:console\" {sit} {{ print }`)"
+
+[diagnostics.E1867]
+message = "typus ante nomen venire debet; `:` nomen a typo suo non separat"
+help = "scribe typum ante nomen, e.g. `{functio} saluta({textus} nomen)` pro `{functio} saluta(nomen: {textus})`"
+
+[diagnostics.E1868]
+message = "praedefinitum campi `{genus}` per `=` scribitur, non `←`"
+help = "scribe `{varia} T nomen = valor` pro praedefinito campi, aut omitte et da `{{ nomen ← valor }` in constructione `{genus}`"
+
+[diagnostics.E1869]
+message = "scribe `{sit}` aut `{varia}` semel ante indicem nexuum exemplaris"
+help = "omitte introductorem repetitum post comma, e.g. `{casu} Add {sit} l, r`"
+
+[diagnostics.E1870]
+message = "`{vel}` valorem optionalem (`T ∪ {nihil}`) requirit, non indicem `x[k]`"
+help = "index `x[k]` deficit cum clavis abest; utere `x.accipe(k) {vel} praedefinitum`"

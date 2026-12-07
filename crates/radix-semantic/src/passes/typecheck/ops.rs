@@ -618,7 +618,7 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::None) => self.check_expr(rhs),
             _ => {
                 let rhs_ty = self.check_expr(rhs);
-                self.refuse_coalesce_on_plain_operand(lhs_ty, lhs.span);
+                self.refuse_coalesce_on_plain_operand(lhs, lhs_ty);
                 self.common_type_with_consts(
                     (lhs_ty, None),
                     (rhs_ty, Self::const_join_range(rhs)),
@@ -631,9 +631,11 @@ impl TypeChecker<'_> {
     /// Refuse `coalesce` on a plain left operand, which is never none.
     ///
     /// Error types, unresolved inference variables, and generic parameters are
-    /// skipped: their optionality is not known here. The diagnostic accompanies the
-    /// result type the caller still joins.
-    fn refuse_coalesce_on_plain_operand(&mut self, lhs_ty: TypeId, span: radix_lexer::Span) {
+    /// skipped: their optionality is not known here. When the left operand is a
+    /// bracket index on a map, ledger, list, or text carrier (whose `.get(k)`
+    /// returns an optional), emit the targeted `CoalesceOnBracketIndex` guidance;
+    /// other plain operands retain `ExpressionTypeMismatch`.
+    fn refuse_coalesce_on_plain_operand(&mut self, lhs: &HirExpression, lhs_ty: TypeId) {
         let resolved = self.resolve_inferred_type(lhs_ty);
         if resolved == self.error_type
             || self.is_infer(resolved)
@@ -641,11 +643,28 @@ impl TypeChecker<'_> {
         {
             return;
         }
-        self.error_id(
-            SemanticErrorKind::TypeMismatch,
-            radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
-            span,
-        );
+        let is_optional_get_index = match &lhs.kind {
+            HirExpressionKind::Index(object, _) => object.ty.is_some_and(|obj_ty| {
+                matches!(
+                    self.types.get(self.resolve_inferred_type(obj_ty)),
+                    Type::Map(..)
+                        | Type::Ledger(..)
+                        | Type::Array(..)
+                        | Type::BoundedArray { .. }
+                        | Type::RangedArray { .. }
+                        | Type::Primitive(Primitive::String | Primitive::Ascii)
+                        | Type::BoundedString { .. }
+                        | Type::BoundedAscii { .. }
+                )
+            }),
+            _ => false,
+        };
+        let diagnostic_id = if is_optional_get_index {
+            radix_diagnostics::DiagnosticId::CoalesceOnBracketIndex
+        } else {
+            radix_diagnostics::DiagnosticId::ExpressionTypeMismatch
+        };
+        self.error_id(SemanticErrorKind::TypeMismatch, diagnostic_id, lhs.span);
     }
 
     fn reject_coalesce_on_failable_call(

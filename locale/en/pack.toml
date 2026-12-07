@@ -2206,7 +2206,7 @@ help = "write one `target ⇇ value` per statement; '⇇' has no result to chain
 
 [diagnostics.E0394]
 message = "`⊥` default follows a failable call or a conversion `↦ T` or `↤`"
-help = "put `⊥` right after the call or conversion it defaults; use {capta} to inspect the error"
+help = "put `⊥` right after a failable call (`⇥`) or conversion (`↦`/`↤`), or use {capta} to inspect the error; for an optional value or missing map/list key, use `.get(k) {vel} default` instead"
 
 [diagnostics.E0395]
 message = "an expression either propagates with `⇥` or defaults with `⊥`, never both"
@@ -5107,7 +5107,7 @@ help = "write the range bounds and step as integer literals so the slice width i
 
 [diagnostics.E1115]
 message = "`⊥` default on a call that cannot fail"
-help = "remove the `⊥` default; only a call whose signature has `⇥` can fail"
+help = "remove the `⊥` default; only a call whose signature has `⇥` can fail — for an optional value (`T ∪ {nihil}`) such as `.get(k)`, use `{vel} default` instead"
 
 [diagnostics.E1116]
 message = "optional default on a call that can fail; its result is not optional"
@@ -8527,3 +8527,19 @@ help = "map only where every instance field is visible"
 [diagnostics.E1866]
 message = "selective import requires a braced binding"
 help = "write `{importa} {ex} \"./eval\" {sit} {{ eval, parse }` (or `{importa} {ex} \"norma:console\" {sit} {{ print }`)"
+
+[diagnostics.E1867]
+message = "type must come before name; `:` does not separate a name from its type"
+help = "write the type before the name, e.g. `{functio} greet({textus} name)` instead of `{functio} greet(name: {textus})`"
+
+[diagnostics.E1868]
+message = "a {genus} field default uses `=`, not `←`"
+help = "write `{varia} T name = value` for a field default, or omit it and supply `{{ name ← value }` when constructing the {genus}"
+
+[diagnostics.E1869]
+message = "write `{sit}` or `{varia}` once before the pattern binding list"
+help = "omit the repeated introducer after the comma, e.g. `{casu} Add {sit} l, r`"
+
+[diagnostics.E1870]
+message = "`{vel}` requires an optional (`T ∪ {nihil}`), not a bracket index `x[k]`"
+help = "bracket indexing `x[k]` traps when absent; use `x.get(k) {vel} default` instead"

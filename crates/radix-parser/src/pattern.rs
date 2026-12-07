@@ -245,6 +245,25 @@ impl Parser {
     fn parse_pattern_bind_list(&mut self) -> Result<Vec<ExtractField>, ParseError> {
         let mut bindings = Vec::new();
         loop {
+            // Reject a repeated `let`/`mut` after `,` (e.g. `case Add let l, let r`)
+            // with a targeted diagnostic instead of consuming `let` as a field name
+            // and failing on `r` with a misleading missing-comma error.
+            if !bindings.is_empty()
+                && (self.check_keyword_ident(TokenKind::Sit)
+                    || self.check_keyword_ident(TokenKind::Varia))
+                && matches!(
+                    self.peek_at(1).kind,
+                    TokenKind::Ident(_) | TokenKind::Question
+                )
+                && self.keyword_ident_at(1) != Some(TokenKind::Ut)
+            {
+                self.errors.push(ParseError::from_id(
+                    DiagnosticId::PatternBinderRepeatedIntroducer,
+                    ParseErrorKind::Unexpected,
+                    self.current_span(),
+                ));
+                self.advance();
+            }
             // `?` is the positional name hole: this slot matches and binds nothing.
             let name = if self.check(&TokenKind::Question) {
                 let span = self.advance().span;

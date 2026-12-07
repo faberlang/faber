@@ -8366,3 +8366,19 @@ help = "verwenden Sie map, wo alle Felder sichtbar sind"
 [diagnostics.E1866]
 message = "Selektiver Import benötigt eine Bindung in geschweiften Klammern"
 help = "Schreibe `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"
+
+[diagnostics.E1867]
+message = "der Typ steht vor dem Namen; `:` trennt keinen Namen von seinem Typ"
+help = "schreibe den Typ vor den Namen, z. B. `{functio} greet({textus} name)` statt `{functio} greet(name: {textus})`"
+
+[diagnostics.E1868]
+message = "ein Feld-Standardwert in `{genus}` verwendet `=`, nicht `←`"
+help = "schreibe `{varia} T name = value` für einen Standardwert oder gib `{{ name ← value }` beim Erzeugen von `{genus}` an"
+
+[diagnostics.E1869]
+message = "schreibe `{sit}` oder `{varia}` nur einmal vor die Muster-Bindungsliste"
+help = "lasse das wiederholte Schlüsselwort nach dem Komma weg, z. B. `{casu} Add {sit} l, r`"
+
+[diagnostics.E1870]
+message = "`{vel}` erwartet einen optionalen Wert (`T ∪ {nihil}`), keinen Klammerindex `x[k]`"
+help = "Klammerindizierung `x[k]` bricht bei Fehlen ab; verwende stattdessen `x.get(k) {vel} default`"

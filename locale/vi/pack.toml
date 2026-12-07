@@ -8401,3 +8401,19 @@ help = "dùng map ở nơi tất cả các trường đều hiển thị"
 [diagnostics.E1866]
 message = "Nhập chọn lọc cần liên kết trong dấu ngoặc nhọn"
 help = "Viết `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"
+
+[diagnostics.E1867]
+message = "kiểu phải đứng trước tên; `:` không ngăn cách tên với kiểu của nó"
+help = "viết kiểu trước tên, ví dụ `{functio} greet({textus} name)` thay vì `{functio} greet(name: {textus})`"
+
+[diagnostics.E1868]
+message = "giá trị mặc định của trường `{genus}` dùng `=`, không dùng `←`"
+help = "viết `{varia} T name = value` cho giá trị mặc định, hoặc bỏ qua và truyền `{{ name ← value }` khi khởi tạo `{genus}`"
+
+[diagnostics.E1869]
+message = "chỉ viết `{sit}` hoặc `{varia}` một lần trước danh sách ràng buộc mẫu"
+help = "bỏ từ khóa lặp lại sau dấu phẩy, ví dụ `{casu} Add {sit} l, r`"
+
+[diagnostics.E1870]
+message = "`{vel}` yêu cầu giá trị tùy chọn (`T ∪ {nihil}`), không phải chỉ mục ngoặc vuông `x[k]`"
+help = "truy cập `x[k]` sẽ dừng chương trình khi vắng mặt; hãy dùng `x.get(k) {vel} default`"

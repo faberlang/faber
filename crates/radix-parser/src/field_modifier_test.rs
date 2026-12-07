@@ -399,3 +399,69 @@ fn class_const_size_supply_requires_an_equal_initializer() {
         0
     );
 }
+
+#[test]
+fn colon_typed_params_and_fields_diagnose_and_recover() {
+    let params_src =
+        "functio saluta(nomen: textus, altus: bivalens) → textus {\n    redde nomen\n}";
+    let parsed = parse_program_la(params_src);
+    let ids: Vec<_> = parsed
+        .errors
+        .iter()
+        .filter_map(|e| e.diagnostic_id)
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            radix_diagnostics::DiagnosticId::ParameterNameColonType,
+            radix_diagnostics::DiagnosticId::ParameterNameColonType,
+        ]
+    );
+    assert!(parsed.program.is_some());
+
+    let field_src = "genus Punctum {\n    sit x: numerus\n}";
+    let parsed_field = parse_program_la(field_src);
+    let field_ids: Vec<_> = parsed_field
+        .errors
+        .iter()
+        .filter_map(|e| e.diagnostic_id)
+        .collect();
+    assert_eq!(
+        field_ids,
+        vec![radix_diagnostics::DiagnosticId::ParameterNameColonType]
+    );
+}
+
+#[test]
+fn non_const_field_arrow_default_diagnoses_and_recovers() {
+    let source = "genus Cursor {\n    varia numerus pos ← 0\n    sit textus src\n}";
+    let parsed = parse_program_la(source);
+    let ids: Vec<_> = parsed
+        .errors
+        .iter()
+        .filter_map(|e| e.diagnostic_id)
+        .collect();
+    assert_eq!(
+        ids,
+        vec![radix_diagnostics::DiagnosticId::FieldDefaultAssignInitializer]
+    );
+}
+
+#[test]
+fn repeated_let_or_mut_in_case_bindings_diagnoses_and_recovers() {
+    let source = "discerne expr {\n    casu Add sit l, sit r {\n        redde l\n    }\n    casu Sub varia a, varia b {\n        redde a\n    }\n}";
+    let parsed = parse_program_la(source);
+    let ids: Vec<_> = parsed
+        .errors
+        .iter()
+        .filter_map(|e| e.diagnostic_id)
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            radix_diagnostics::DiagnosticId::PatternBinderRepeatedIntroducer,
+            radix_diagnostics::DiagnosticId::PatternBinderRepeatedIntroducer,
+        ]
+    );
+    assert!(parsed.program.is_some());
+}

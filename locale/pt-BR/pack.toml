@@ -8366,3 +8366,19 @@ help = "use map onde todos os campos sejam visíveis"
 [diagnostics.E1866]
 message = "A importação seletiva exige uma vinculação entre chaves"
 help = "Escreva `{importa} {ex} \"./eval\" {sit} {{ eval, parse }`"
+
+[diagnostics.E1867]
+message = "o tipo deve vir antes do nome; `:` não separa o nome de seu tipo"
+help = "escreva o tipo antes do nome, por ex. `{functio} greet({textus} name)` em vez de `{functio} greet(name: {textus})`"
+
+[diagnostics.E1868]
+message = "o valor padrão de um campo `{genus}` usa `=`, não `←`"
+help = "escreva `{varia} T name = value` para um valor padrão, ou omita-o e forneça `{{ name ← value }` ao construir `{genus}`"
+
+[diagnostics.E1869]
+message = "escreva `{sit}` ou `{varia}` apenas uma vez antes da lista de vínculos do padrão"
+help = "omita o introdutor repetido após a vírgula, por ex. `{casu} Add {sit} l, r`"
+
+[diagnostics.E1870]
+message = "`{vel}` exige um valor opcional (`T ∪ {nihil}`), não um índice com colchetes `x[k]`"
+help = "a indexação `x[k]` interrompe quando ausente; use `x.get(k) {vel} default` em vez disso"

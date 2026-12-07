@@ -1471,3 +1471,47 @@ fn selective_import_guidance_uses_each_reader_surface() {
         );
     }
 }
+
+#[test]
+fn en_map_lookup_error_default_and_coalesce_guidance() {
+    let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).expect("English pack");
+
+    let index_default = "main {\n    mut map<string, int> m ← empty\n    let int n ← m[\"a\"] ⊥ 0\n}\n";
+    let parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(index_default, &pack));
+    let error = parsed
+        .errors
+        .iter()
+        .find(|e| e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::DefaultRequiresFailable))
+        .expect("E0394 on m[\"a\"] ⊥ 0");
+    let diagnostic = crate::diagnostics::from_parse_error("input.fab", index_default, error);
+    let rendered = render_plain_with_pack(&diagnostic, &pack).expect("render E0394");
+    assert!(rendered.contains(".get(k) coalesce default"), "{rendered}");
+
+    let get_default = "main {\n    mut map<string, int> m ← empty\n    let int ∪ none n ← m.get(\"a\") ⊥ 0\n}\n";
+    let mut parsed_get = radix_parser::parse(radix_lexer::lex_with_locale_pack(get_default, &pack));
+    let program_get = parsed_get.program.expect("program");
+    let mut config = crate::semantic::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(pack.clone());
+    let analyzed = crate::semantic::analyze(&program_get, &config, &mut parsed_get.interner);
+    let diag = analyzed
+        .diagnostics
+        .iter()
+        .find(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::CallDefaultOnInfallibleCall))
+        .expect("E1115 on m.get(\"a\") ⊥ 0");
+    let diagnostic = crate::diagnostics::from_semantic_error("input.fab", get_default, diag);
+    let rendered = render_plain_with_pack(&diagnostic, &pack).expect("render E1115");
+    assert!(rendered.contains("coalesce default"), "{rendered}");
+
+    let index_coalesce = "main {\n    mut map<string, int> m ← empty\n    let int n ← m[\"a\"] coalesce 0\n}\n";
+    let mut parsed_idx = radix_parser::parse(radix_lexer::lex_with_locale_pack(index_coalesce, &pack));
+    let program_idx = parsed_idx.program.expect("program");
+    let analyzed = crate::semantic::analyze(&program_idx, &config, &mut parsed_idx.interner);
+    let diag = analyzed
+        .diagnostics
+        .iter()
+        .find(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::CoalesceOnBracketIndex))
+        .expect("E1870 on m[\"a\"] coalesce 0");
+    let diagnostic = crate::diagnostics::from_semantic_error("input.fab", index_coalesce, diag);
+    let rendered = render_plain_with_pack(&diagnostic, &pack).expect("render E1870");
+    assert!(rendered.contains("x.get(k) coalesce default"), "{rendered}");
+}
