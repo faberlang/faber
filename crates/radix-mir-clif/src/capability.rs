@@ -942,6 +942,7 @@ impl<'a> ClifCapability<'a> {
             // stencil state tensor crosses the bridge; its host element reads still decline.
             Type::Tensor(element, _) if self.device.is_some() => {
                 (crate::lower::tensor_kind_code(self.types, *element).is_none()
+                    && self.types.complex_float_format(*element).is_none()
                     && crate::lower::dense_vector_lanes(self.types, *element).is_none()
                     && crate::lower::optional_tensor_kind_code(self.types, *element).is_none()
                     && crate::lower::record_tensor_kind_code(self.types, *element).is_none()

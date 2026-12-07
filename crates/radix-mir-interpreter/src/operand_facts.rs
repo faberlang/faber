@@ -7,6 +7,14 @@ use super::{
     holds_interval, holds_littera, round_float, tuple_parts, value,
 };
 
+fn normalize_complex_zero(value: Value, types: &TypeTable, ty: TypeId) -> Value {
+    if matches!(value, Value::Int(0)) && types.complex_float_format(ty).is_some() {
+        Value::Complex(0.0, 0.0)
+    } else {
+        value
+    }
+}
+
 impl<H: Host + ?Sized> Runner<'_, H> {
     /// `TensorExtent`: the carrier's extent on `axis`, read from its shape.
     pub(crate) fn eval_tensor_extent(
@@ -147,6 +155,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// Collection values stay untouched here so a list copy keeps its `Rc`.
     /// List/vector/matrix *elements* round in `eval_construct`.
     pub(crate) fn apply_declared_float_width(&self, value: Value, ty: TypeId) -> Value {
+        // MIR uses an integer zero constant for the zero value of complex elements.
+        // Both the generic and fast move paths pass through this typed normalization.
+        let value = normalize_complex_zero(value, self.types, ty);
         if let Value::Complex(re, im) = value {
             if let Some(format) = self.types.complex_float_format(ty) {
                 let (r, i) = radix_types::complex_math::round_pair(re, im, format);
@@ -202,3 +213,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "operand_facts_test.rs"]
+mod complex_zero_test;

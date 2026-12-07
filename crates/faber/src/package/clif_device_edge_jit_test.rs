@@ -456,3 +456,253 @@ fn custom_edge_jit_generated_remap_traps_with_the_interpreter_identity() {
         "trap identity: {stderr:?}"
     );
 }
+
+// The padded TensorFromFlat contract is exercised against both engines below. The bridge's
+// CF64 carrier is deliberately not used as evidence of a narrow logical component format.
+#[cfg(feature = "interpreter")]
+fn narrow_padded_program(
+    types: &mut TypeTable,
+    width: radix_types::NumericWidth,
+    le: radix::module::lexer::Symbol,
+) -> MirProgram {
+    let component = types.sized_numeric(Primitive::Float, width);
+    let element = types.complex(component);
+    let complex = MirType::semantic(element);
+    let list = MirType::semantic(types.array(element));
+    let integer = types.primitive(Primitive::Int);
+    let indices = MirType::semantic(types.array(integer));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
+    let extent = types.intern_index(IndexExpr::Literal(3));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    let place = |id| MirOperand::Place(MirPlace::local(MirLocalId(id)));
+    let mut locals = vec![
+        local(0, complex),
+        local(1, list),
+        local(2, indices),
+        local(3, tensor),
+        local(4, complex),
+        local(5, indices),
+        local(15, MirType::semantic(component)),
+        local(16, MirType::semantic(component)),
+    ];
+    let mut statements = vec![
+        assign(
+            MirPlace::local(MirLocalId(15)),
+            1,
+            MirType::semantic(component),
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(1.5))),
+        ),
+        assign(
+            MirPlace::local(MirLocalId(16)),
+            2,
+            MirType::semantic(component),
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(-2.0))),
+        ),
+        construct(
+            0,
+            complex,
+            MirAggregateKind::Complex,
+            vec![
+                MirAggregateItem::Operand(place(15)),
+                MirAggregateItem::Operand(place(16)),
+            ],
+        ),
+        construct(
+            1,
+            list,
+            MirAggregateKind::Array,
+            vec![MirAggregateItem::Operand(place(0))],
+        ),
+        construct(
+            2,
+            indices,
+            MirAggregateKind::Array,
+            items(&[MirConstant::Int(3)]),
+        ),
+        construct(3, tensor, MirAggregateKind::Tensor, Vec::new()),
+        assign(
+            MirPlace::local(MirLocalId(4)),
+            0,
+            complex,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+        ),
+        call(
+            Some(3),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+            vec![place(3), place(1), place(2), place(4)],
+            tensor,
+        ),
+        call(
+            Some(5),
+            MirIntrinsic::Collection(MirCollectionOp::TensorShape),
+            vec![place(3)],
+            indices,
+        ),
+        call(
+            None,
+            MirIntrinsic::Diagnostic(MirDiagnosticKind::Print),
+            vec![place(5)],
+            unit,
+        ),
+    ];
+    // Read each cell through generated TensorGet and serialize it at its declared component
+    // width. The byte image distinguishes f16 from bf16 as well as from float[4,3].
+    let byte = types.bits(radix_types::BitsWidth::B8);
+    let bytes = MirType::semantic(types.array(byte));
+    for index in 0..3 {
+        let index_local = 6 + index * 3;
+        let cell = index_local + 1;
+        let encoded = index_local + 2;
+        locals.extend([
+            local(index_local, indices),
+            local(cell, complex),
+            local(encoded, bytes),
+        ]);
+        statements.push(construct(
+            index_local,
+            indices,
+            MirAggregateKind::Array,
+            items(&[MirConstant::Int(i64::from(index))]),
+        ));
+        statements.push(call(
+            Some(cell),
+            MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+            vec![place(3), place(index_local)],
+            complex,
+        ));
+        statements.push(call(
+            None,
+            MirIntrinsic::Diagnostic(MirDiagnosticKind::Print),
+            vec![place(cell)],
+            unit,
+        ));
+        statements.push(call(
+            Some(encoded),
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: complex,
+                target_ty: bytes,
+                params: vec![le],
+                recovery: None,
+                recovery_block: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![place(cell)],
+            bytes,
+        ));
+        statements.push(call(
+            None,
+            MirIntrinsic::Diagnostic(MirDiagnosticKind::Print),
+            vec![place(encoded)],
+            unit,
+        ));
+    }
+    locals.sort_by_key(|local| local.id.0);
+    MirProgram {
+        functions: vec![function(1, Vec::new(), locals, statements, None, unit)],
+    }
+}
+
+#[cfg(feature = "interpreter")]
+#[test]
+fn narrow_complex_padded_fill_matches_interpreter() {
+    use radix_types::{FloatFormat, NumericWidth};
+
+    const CHILD: &str = "FABER_NARROW_PADDED_PARITY";
+    let cases = [
+        (
+            NumericWidth::F16,
+            "[0x00, 0x3e, 0x00, 0xc0]",
+            "[0x00, 0x00, 0x00, 0x00]",
+        ),
+        (
+            NumericWidth::BF16,
+            "[0xc0, 0x3f, 0x00, 0xc0]",
+            "[0x00, 0x00, 0x00, 0x00]",
+        ),
+        (
+            NumericWidth::FloatBits(FloatFormat::new(true, 4, 3).unwrap()),
+            "[0x3c, 0xc0]",
+            "[0x00, 0x00]",
+        ),
+    ];
+    let child = std::env::var(CHILD)
+        .ok()
+        .map(|s| s.parse::<usize>().unwrap());
+    let selected = child.map_or(0..cases.len(), |i| i..i + 1);
+    for index in selected {
+        let (width, first_bytes, zero_bytes) = cases[index];
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let le = interner.intern("le");
+        let program = narrow_padded_program(&mut types, width, le);
+        let mut context = MirValidationContext::new(&types);
+        context.interner = MirInterner::Borrowed(&interner);
+        let validated = ValidatedMir::new(program, context).expect("padded MIR validates");
+        if child.is_some() {
+            let mut symbols = faber_rt_clif::runtime_symbols();
+            symbols.extend(bridge_symbols());
+            let route = radix_mir_clif::capability::DeviceRoute::default();
+            let image = radix_mir_clif::emit_jit_function(
+                &validated,
+                &interner,
+                &symbols,
+                Some(&route),
+                MirFunctionId(1),
+            )
+            .expect("padded MIR JIT emission");
+            install_host_tensors(
+                Vec::new(),
+                PathBuf::from("narrow-padded-parity"),
+                FailureRendering {
+                    mode: radix::services::DiagnosticMode::Normal,
+                    pack: None,
+                },
+            );
+            // SAFETY: the production runtime owns the arena and the JIT image remains live.
+            let status = unsafe { faber_rt_clif::run_program(Vec::new(), image.incipit()) };
+            BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+            assert_eq!(status, 0);
+            return;
+        }
+        let expected = vec![
+            "[3]",
+            "1.5 - 2.0i",
+            first_bytes,
+            "0.0 + 0.0i",
+            zero_bytes,
+            "0.0 + 0.0i",
+            zero_bytes,
+        ];
+        let mut host = radix_mir_values::BufferHost::default();
+        let outcome =
+            radix_mir_interpreter::run_function_with_stats(&validated, MirFunctionId(1), &mut host)
+                .expect("interpreter setup");
+        outcome.result.expect("interpreter execution");
+        assert_eq!(host.stdout_lines, expected, "interpreter case {index}");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                &format!(
+                    "{}::narrow_complex_padded_fill_matches_interpreter",
+                    module_path!().split_once("::").expect("crate module").1
+                ),
+                "--nocapture",
+            ])
+            .env(CHILD, index.to_string())
+            .output()
+            .expect("run JIT child");
+        let stdout = String::from_utf8(output.stdout).expect("UTF-8 output");
+        assert!(
+            output.status.success(),
+            "JIT case {index}: {stdout} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            stdout.contains(&format!("{}\n", expected.join("\n"))),
+            "JIT case {index}: {stdout:?}"
+        );
+    }
+}
