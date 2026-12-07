@@ -1,0 +1,42 @@
++++ toml
+embed = true
+locale = "en"
+term = "discerne family record and variant"
+kind = "keyword"
+category = "branch"
+grammar = ["discerne_stmt", "pattern", "type_pattern"]
+summary = "A record family arm does not select a tagged union variant."
+syntax = "case record as <binding> { ... }"
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
++++ faber
+union Message {
+    Number { int n },
+    Empty
+}
+
+fn read_member(record<y: int> ∪ Message value) → int {
+    match value {
+        case record as r { return r.y }
+        case Number let n { return n }
+        case Empty { return 0 }
+    }
+
+    return -1
+}
+
+main {
+    let record<y: int> anon ← record<y: int> { y = 7 }
+    let Message number ← variant Number { n = 3 } ∷ Message
+    let Message empty ← variant Empty ∷ Message
+    print read_member(anon)
+    print read_member(number)
+    print read_member(empty)
+}
+
++++ text stdout
+7
+3
+0
