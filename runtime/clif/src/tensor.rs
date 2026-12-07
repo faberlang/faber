@@ -2765,7 +2765,17 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
         }
     }
     // SAFETY: live arena for the call.
-    unsafe { tensor_from_image(arena, image.len(), |index| image[index], shape, kind, flags) }
+    unsafe {
+        tensor_from_image(
+            arena,
+            image.len(),
+            |index| image[index],
+            shape,
+            kind,
+            None,
+            flags,
+        )
+    }
 }
 
 /// Decode a checked byte-view window into a dense tensor; the view-source twin
@@ -2815,6 +2825,54 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_tensor(
             },
             shape,
             kind,
+            None,
+            flags,
+        )
+    }
+}
+
+/// Decode the visible image of an immutable byte-list carrier without copying it.
+///
+/// # Safety
+/// `kind` and `handle` identify a live immutable byte-list backing; `shape` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_tensor(
+    arena: *const Arena,
+    carrier_kind: i64,
+    handle: *const u8,
+    shape: *mut List,
+    kind: i64,
+    flags: i32,
+) -> i64 {
+    let carrier = crate::list::ByteListCarrier {
+        kind: carrier_kind,
+        handle,
+    };
+    let Some(image) = (unsafe { carrier.view() }) else {
+        crate::exact_trap("invalid byte-list carrier");
+    };
+    let encoded_kind = kind;
+    let kind = kind_from_code(kind);
+    let shape = unsafe { index_list(shape, ERR_ACCIPE_INVALID_INDEX) };
+    let Some(count) = tensor_shape_element_count(&shape) else {
+        exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic)
+    };
+    if count.checked_mul(encoded_element_width(Some(encoded_kind), kind)) != Some(image.len()) {
+        return 0;
+    }
+    unsafe {
+        tensor_from_image(
+            arena,
+            image.len(),
+            |index| {
+                image
+                    .get(index as i64)
+                    .unwrap_or_else(|| crate::exact_trap("invalid byte-list index"))
+                    as u8
+            },
+            shape,
+            kind,
+            Some(encoded_kind),
             flags,
         )
     }
@@ -2826,6 +2884,15 @@ fn dense_element_width(kind: DenseKind) -> usize {
         DenseKind::F32 | DenseKind::I32 | DenseKind::U32 => 4,
         DenseKind::F64 | DenseKind::I64 | DenseKind::U64 => 8,
         DenseKind::U8 | DenseKind::Bool => 1,
+    }
+}
+
+/// The encoded width can be narrower than the tensor's dense backing.
+fn encoded_element_width(code: Option<i64>, kind: DenseKind) -> usize {
+    match code {
+        Some(10) => 1,
+        Some(11 | 12) => 2,
+        _ => dense_element_width(kind),
     }
 }
 
@@ -2841,12 +2908,13 @@ unsafe fn tensor_from_image(
     image_at: impl Fn(usize) -> u8,
     shape: Vec<i64>,
     kind: DenseKind,
+    encoded_kind: Option<i64>,
     flags: i32,
 ) -> i64 {
     let Some(count) = tensor_shape_element_count(&shape) else {
         exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic)
     };
-    let width = dense_element_width(kind);
+    let width = encoded_element_width(encoded_kind, kind);
     if count > image_len / width {
         return 0;
     }
@@ -2865,6 +2933,11 @@ unsafe fn tensor_from_image(
                 TrapKind::ProgramLogic,
             );
         }
+        let word = match encoded_kind {
+            Some(10) => (word as u8 as i8 as i64) as u64,
+            Some(11) => (word as u16 as i16 as i64) as u64,
+            _ => word,
+        };
         typed.push(word);
     }
     // SAFETY: live arena for the call.

@@ -1612,12 +1612,48 @@ impl FunctionBuilder<'_> {
             None,
         );
         let mut nested_args = Vec::with_capacity(helper_param_tys.len());
-        for ty in &helper_param_tys {
+        for (index, ty) in helper_param_tys.iter().enumerate() {
             let param = nested.next_local_id();
+            // Dense tensor decoding only reads its byte source. Borrow it even when the
+            // caller owns the list, so an existing byte carrier crosses this helper intact.
+            let dense_tensor = match nested.normalized_type(target) {
+                Type::Tensor(element, _) => matches!(
+                    nested.normalized_type(*element),
+                    Type::Primitive(Primitive::Int | Primitive::Float)
+                        | Type::SizedNumeric(
+                            Primitive::Int,
+                            radix_types::NumericWidth::I8
+                                | radix_types::NumericWidth::U8
+                                | radix_types::NumericWidth::I16
+                                | radix_types::NumericWidth::U16
+                                | radix_types::NumericWidth::I32
+                                | radix_types::NumericWidth::U32
+                                | radix_types::NumericWidth::I64
+                                | radix_types::NumericWidth::U64
+                        )
+                        | Type::SizedNumeric(
+                            Primitive::Float,
+                            radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
+                        )
+                        | Type::Bits(
+                            radix_types::BitsWidth::B8 | radix_types::BitsWidth::B32 | radix_types::BitsWidth::B64
+                        )
+                ),
+                _ => false,
+            };
+            let mode = if index == 0
+                && dense_tensor
+                && matches!(nested.types.get(ty.semantic_id()), Type::Array(element)
+                    if matches!(nested.types.get(*element), Type::Bits(radix_types::BitsWidth::B8)))
+            {
+                MirParamMode::Ref
+            } else {
+                MirParamMode::Owned
+            };
             nested
                 .storage
                 .params
-                .push(MirParam { local: param, name: None, ty: *ty, mode: MirParamMode::Owned, span });
+                .push(MirParam { local: param, name: None, ty: *ty, mode, span });
             nested
                 .storage
                 .locals

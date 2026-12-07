@@ -84,6 +84,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(list, __faber_clif_v1_byte_view_read_scalar),
         sym!(list, __faber_clif_v1_byte_view_bytes),
         sym!(tensor, __faber_clif_v1_byte_view_tensor),
+        sym!(tensor, __faber_clif_v1_byte_list_tensor),
         sym!(list, __faber_clif_v1_byte_list_get),
         sym!(list, __faber_clif_v1_byte_list_get_opt),
         sym!(list, __faber_clif_v1_byte_list_contains),

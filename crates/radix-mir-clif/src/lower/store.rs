@@ -88,11 +88,31 @@ impl FunctionLower<'_, '_> {
             .operand_rep(argument)
             .is_ok_and(|rep| rep == Rep::ByteRef)
         {
+            let destination = destination
+                .ok_or_else(|| Decline::new("byte-list carrier conversion destination"))?;
+            let source = super::byte_ref::referent(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+            );
+            if conversion.store.is_none()
+                && let Some(plan @ super::convert::BytesTensor::Dense { .. }) =
+                    bytes_tensor_conversion(
+                        self.state.input.types,
+                        source,
+                        conversion.target_ty.semantic_id(),
+                    )
+            {
+                return self.bytes_ref_to_tensor_convert(
+                    destination,
+                    conversion,
+                    plan,
+                    argument,
+                    shape,
+                );
+            }
             if shape.is_some() || witness_bounds.is_some() {
                 return Err(Decline::new("byte-list carrier conversion shape"));
             }
-            let destination = destination
-                .ok_or_else(|| Decline::new("byte-list carrier conversion destination"))?;
             return self.byte_ref_convert(destination, conversion, argument);
         }
         if super::matrix::matrix_conversion(

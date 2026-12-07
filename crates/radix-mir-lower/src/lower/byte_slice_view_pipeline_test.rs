@@ -88,6 +88,16 @@ pub(super) fn with_lowered_case<R>(
     emit: bool,
     inspect: impl FnOnce(&MirProgram, &TypeTable) -> R,
 ) -> R {
+    with_lowered_case_inner(source, locale, emit, false, inspect)
+}
+
+fn with_lowered_case_inner<R>(
+    source: &str,
+    locale: &str,
+    emit: bool,
+    run: bool,
+    inspect: impl FnOnce(&MirProgram, &TypeTable) -> R,
+) -> R {
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
@@ -130,6 +140,36 @@ pub(super) fn with_lowered_case<R>(
     if emit {
         let object = radix_mir_clif::emit_object(&lowered.validated, &lowered.interner).expect("CLIF object emission");
         assert!(!object.bytes.is_empty());
+    }
+    if run {
+        use radix_mir_clif::abi;
+        let overrides: &[(&str, *const u8)] = &[
+            (abi::CALL_ENTER.name, test_boundary as *const u8),
+            (abi::CALL_LEAVE.name, test_boundary as *const u8),
+            (abi::SET_DISPLAY_TOKENS.name, test_tokens as *const u8),
+            (abi::device::FRAME_LEAVE.name, test_frame_leave as *const u8),
+            (abi::device::DEVICE_FINISH.name, test_boundary as *const u8),
+            (abi::device::DEVICE_FLUSH.name, test_boundary as *const u8),
+            (abi::LIST_NEW.name, test_list_new as *const u8),
+            (abi::LIST_PUSH.name, test_list_push as *const u8),
+            (abi::PRINT_I64.name, capture_i64 as *const u8),
+            (abi::device::FRAME_ENTER.name, test_frame as *const u8),
+            (abi::device::BYTE_LIST_TENSOR.name, test_byte_tensor as *const u8),
+            (abi::device::TENSOR_GET.name, test_tensor_get as *const u8),
+        ];
+        let mut symbols: Vec<(&str, *const u8)> = abi::RUNTIME_SYMBOLS
+            .iter()
+            .filter(|symbol| !overrides.iter().any(|(name, _)| *name == symbol.name))
+            .map(|symbol| (symbol.name, test_unused as *const u8))
+            .collect();
+        symbols.extend_from_slice(overrides);
+        let jit =
+            radix_mir_clif::emit_jit_with_device(&lowered.validated, &lowered.interner, &symbols, &Default::default())
+                .expect("CLIF JIT emission");
+        OUTPUT.with(|out| out.borrow_mut().clear());
+        let status = unsafe { (jit.incipit())(std::ptr::null()) };
+        assert_eq!(status, 0);
+        OUTPUT.with(|out| assert_eq!(&*out.borrow(), &[67305985, 16909060]));
     }
     let (program, context) = lowered.validated.into_parts();
     inspect(&program, context.types.as_table())
@@ -844,4 +884,84 @@ fn assert_bounded_ref_forwards_handle(source: &str, locale: &str, matches_carrie
             "{locale}: bind the returned handle without copying"
         );
     });
+}
+
+#[test]
+fn byte_list_carrier_tensor_conversion_lowers_through_the_pipeline() {
+    let case = include_str!("../../../../corpus/behavior/byte-list-ref/list-borrow-tensor-decode/main.fab");
+    with_lowered_case_inner(case_body(case), "en", false, true, |_, _| ());
+}
+
+thread_local! {
+    static OUTPUT: std::cell::RefCell<Vec<i64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+unsafe extern "C" fn capture_i64(_: *const std::ffi::c_void, _: i32, value: i64) {
+    OUTPUT.with(|out| out.borrow_mut().push(value));
+}
+
+unsafe extern "C" fn test_unused() {
+    std::process::abort()
+}
+unsafe extern "C" fn test_boundary(_: *const std::ffi::c_void) {}
+unsafe extern "C" fn test_frame_leave(_: *const std::ffi::c_void, _: *mut i64) {}
+unsafe extern "C" fn test_tokens(
+    _: *const std::ffi::c_void,
+    _: *const u8,
+    _: i64,
+    _: *const u8,
+    _: i64,
+    _: *const u8,
+    _: i64,
+    _: *const u8,
+    _: i64,
+) {
+}
+
+thread_local! {
+    static TEST_LISTS: std::cell::RefCell<Vec<Box<Vec<i64>>>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TEST_FRAMES: std::cell::RefCell<Vec<Vec<i64>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+unsafe extern "C" fn test_list_new(_: *const std::ffi::c_void) -> *mut Vec<i64> {
+    TEST_LISTS.with(|lists| {
+        let mut list = Box::new(Vec::new());
+        let ptr = &mut *list as *mut Vec<i64>;
+        lists.borrow_mut().push(list);
+        ptr
+    })
+}
+
+unsafe extern "C" fn test_list_push(_: *const std::ffi::c_void, list: *mut Vec<i64>, _: i32, value: i64) {
+    unsafe { &mut *list }.push(value);
+}
+
+unsafe extern "C" fn test_frame(_: *const std::ffi::c_void, size: i64) -> *mut i64 {
+    TEST_FRAMES.with(|frames| {
+        let mut frame = vec![0_i64; (size as usize).max(1)];
+        let ptr = frame.as_mut_ptr();
+        frames.borrow_mut().push(frame);
+        ptr
+    })
+}
+
+unsafe extern "C" fn test_byte_tensor(
+    _: *const std::ffi::c_void,
+    kind: i64,
+    handle: *const Vec<i64>,
+    shape: *const Vec<i64>,
+    element: i64,
+    flags: i32,
+) -> i64 {
+    assert_eq!(kind, 0);
+    assert_eq!(element, 5);
+    assert_eq!(unsafe { &*shape }, &[1]);
+    let bytes = unsafe { &*handle };
+    assert_eq!(bytes, &[1, 2, 3, 4]);
+    if flags == 0 { 67305985 } else { 16909060 }
+}
+
+unsafe extern "C" fn test_tensor_get(_: *const std::ffi::c_void, tensor: i64, index: *const Vec<i64>) -> i64 {
+    assert_eq!(unsafe { &*index }, &[0]);
+    tensor
 }

@@ -3,7 +3,7 @@
 use super::{
     Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirConversion, MirOperand,
     MirPlace, Rep, SemanticMutability, Type, TypeId, TypeTable, abi,
-    convert::{Failure, Seq},
+    convert::{BytesTensor, Failure, Seq},
     resolve, sequence_conversion, trap_text, types,
 };
 
@@ -20,6 +20,58 @@ pub(super) fn referent(table: &TypeTable, id: TypeId) -> TypeId {
 }
 
 impl FunctionLower<'_, '_> {
+    /// Decode a borrowed carrier's visible bytes directly into a dense tensor.
+    pub(super) fn bytes_ref_to_tensor_convert(
+        &mut self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        plan: BytesTensor,
+        argument: &MirOperand,
+        shape: Option<&MirOperand>,
+    ) -> Lowered<()> {
+        let BytesTensor::Dense { kind, wide } = plan else {
+            return Err(Decline::new("byte-list carrier tensor kind"));
+        };
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => Some(self.scalar(operand)?),
+            _ => None,
+        };
+        let (carrier_kind, handle) = self.byte_ref_operand(argument)?;
+        let big = if wide {
+            self.byte_order_flag(conversion, "tensor from bytes without a byte order")?
+        } else {
+            0
+        };
+        let extents = self.tensor_extents(conversion.target_ty, shape, "tensor from bytes")?;
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let flags = self.builder.ins().iconst(types::I32, big);
+        let result = self
+            .call_runtime(
+                &abi::device::BYTE_LIST_TENSOR,
+                &[carrier_kind, handle, extents, kind, flags],
+            )?
+            .ok_or_else(|| Decline::new("tensor from byte-list carrier result"))?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let failed = self.builder.ins().icmp(IntCC::Equal, result, zero);
+        let converted = self.finish_conversion(
+            result,
+            Some((
+                failed,
+                Failure::Static(trap_text::BYTES_TENSOR_LENGTH_MISMATCH),
+            )),
+            recovery,
+            Rep::Tensor,
+            region,
+        )?;
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Tensor {
+            return Err(Decline::new("result representation mismatch"));
+        }
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
     pub(super) fn byte_ref_convert(
         &mut self,
         destination: &MirPlace,

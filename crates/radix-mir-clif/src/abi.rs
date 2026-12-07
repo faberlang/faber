@@ -3435,6 +3435,12 @@ pub mod device {
         params: &[Ptr, I64, Ptr, I64, I32],
         ret: Some(I64),
     };
+    /// Decode a borrowed byte-list carrier directly into a dense tensor.
+    pub const BYTE_LIST_TENSOR: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_byte_list_tensor",
+        params: &[I64, Ptr, Ptr, I64, I32],
+        ret: Some(I64),
+    };
     /// The element count of a tensor, the product of its extents with rank zero counting one:
     /// (handle) -> count. A product that overflows ends the run as the interpreter's does.
     pub const TENSOR_LENGTH: RuntimeSymbol = RuntimeSymbol {
@@ -4310,6 +4316,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_NARROW_FAILURE,
     device::TENSOR_FROM_BYTES,
     device::BYTE_VIEW_TENSOR,
+    device::BYTE_LIST_TENSOR,
     device::TENSOR_FILL,
     device::TENSOR_FILL_ROW,
     device::TENSOR_DUPLICATE,

@@ -2907,6 +2907,101 @@ fn byte_view_tensor_reads_nested_text_window() {
 }
 
 #[test]
+fn byte_list_tensor_decodes_each_carrier_and_requires_exact_length() {
+    let arena = arena();
+    let source = cell_list(
+        arena,
+        &[(TAG_INT, 1), (TAG_INT, 2), (TAG_INT, 3), (TAG_INT, 4)],
+    );
+    let text = crate::text::text_new(arena, &[1, 2, 3, 4]);
+    let parent = unsafe { crate::list::__faber_clif_v1_byte_list_view(arena, 1, text, 0, 4) };
+    for (kind, handle) in [
+        (0, source.cast_const().cast()),
+        (1, text),
+        (2, parent.cast()),
+    ] {
+        for (flag, expected) in [(0, 0x0403_0201), (1, 0x0102_0304)] {
+            let tensor = unsafe {
+                super::__faber_clif_v1_byte_list_tensor(
+                    arena,
+                    kind,
+                    handle,
+                    shape_list(arena, &[1]),
+                    5,
+                    flag,
+                )
+            };
+            assert_ne!(tensor, 0);
+            assert_eq!(unsafe { host(arena) }.get(tensor).cells.raw(0), expected);
+        }
+        for size in [0, 2] {
+            assert_eq!(
+                unsafe {
+                    super::__faber_clif_v1_byte_list_tensor(
+                        arena,
+                        kind,
+                        handle,
+                        shape_list(arena, &[size]),
+                        5,
+                        0,
+                    )
+                },
+                0
+            );
+        }
+    }
+}
+
+#[test]
+fn byte_list_tensor_decodes_narrow_integer_carriers() {
+    let arena = arena();
+    for (element_kind, bytes, expected_le, expected_be) in [
+        (10, vec![0x80], -128_i64, -128_i64),
+        (11, vec![0x80, 0xff], -128_i64, -32513_i64),
+        (12, vec![0x80, 0xff], 65408_i64, 33023_i64),
+    ] {
+        let cells: Vec<_> = bytes.iter().map(|&b| (TAG_INT, i64::from(b))).collect();
+        let list = cell_list(arena, &cells);
+        let text = crate::text::text_new(arena, &bytes);
+        let window = unsafe {
+            crate::list::__faber_clif_v1_byte_list_view(arena, 1, text, 0, bytes.len() as i64)
+        };
+        for (carrier, handle) in [(0, list.cast_const().cast()), (1, text), (2, window.cast())] {
+            for (flags, expected) in [(0, expected_le), (1, expected_be)] {
+                let tensor = unsafe {
+                    super::__faber_clif_v1_byte_list_tensor(
+                        arena,
+                        carrier,
+                        handle,
+                        shape_list(arena, &[1]),
+                        element_kind,
+                        flags,
+                    )
+                };
+                assert_ne!(tensor, 0);
+                assert_eq!(
+                    unsafe { host(arena) }.get(tensor).cells.raw(0),
+                    expected as u64
+                );
+            }
+            assert_eq!(
+                unsafe {
+                    super::__faber_clif_v1_byte_list_tensor(
+                        arena,
+                        carrier,
+                        handle,
+                        shape_list(arena, &[2]),
+                        element_kind,
+                        0,
+                    )
+                },
+                0
+            );
+        }
+    }
+}
+
+#[test]
 fn tensor_shaped_compare_covers_all_ops_strict_nan_empty_broadcasts_and_zero_allocation() {
     use super::__faber_clif_v1_tensor_shaped_compare;
     use crate::{TAG_TENSOR, TAG_U64};
