@@ -3144,6 +3144,7 @@ impl Scopes<'_> {
         params: &[HirParam],
         numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
         body: &HirBlock,
+        device: bool,
     ) {
         let mut finder = NeedsProof::default();
         finder.visit_block(body);
@@ -3179,6 +3180,7 @@ impl Scopes<'_> {
             self.types,
             self.interner,
             numeric_params,
+            device,
         ));
     }
 }
@@ -3186,7 +3188,7 @@ impl HirVisitor for Scopes<'_> {
     fn visit_block(&mut self, body: &HirBlock) {
         // This hook starts a parameterless alias scope. `check_body` delegates nested traversal
         // to other visitors, so ordinary nested blocks do not lose their enclosing parameters.
-        self.check_body(&[], &FxHashMap::default(), body);
+        self.check_body(&[], &FxHashMap::default(), body, false);
     }
 
     fn visit_function(&mut self, function: &HirFunction) {
@@ -3198,7 +3200,7 @@ impl HirVisitor for Scopes<'_> {
         }
         if let Some(body) = &function.body {
             let numeric_params = numeric_type_params(&function.type_params);
-            self.check_body(&function.params, &numeric_params, body);
+            self.check_body(&function.params, &numeric_params, body, function.is_kernel);
         }
     }
 }
@@ -3449,7 +3451,7 @@ pub(crate) fn check_with_resolver(
         scopes.visit_item(item);
     }
     if let Some(entry) = &hir.entry {
-        scopes.check_body(&[], &FxHashMap::default(), entry);
+        scopes.check_body(&[], &FxHashMap::default(), entry, false);
     }
     let mut thread_returns = ThreadReturns {
         // Faber re-emission preserves analyzed HIR and has no MIR lowering step. Keep all

@@ -27,6 +27,7 @@
 
 use super::kernel_legality::{Env, Sink};
 use super::kernel_legality_body::check_region_body;
+use crate::file_interface::InterfaceDeviceVisibility;
 use crate::{Primitive, SymbolKind, Type, TypeId, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
@@ -413,7 +414,19 @@ pub(super) fn is_shape_method(name: &str) -> bool {
 /// A host function is already refused by name; its result is not device data.
 pub(super) fn is_kernel_callee(env: &Env<'_>, callee: &HirExpression) -> bool {
     match &callee.kind {
-        HirExpressionKind::Path(def_id) => env.facts.kernels.contains_key(def_id),
+        HirExpressionKind::Path(def_id) => {
+            env.facts.kernels.contains_key(def_id)
+                || env
+                    .resolver
+                    .selective_function_import(*def_id)
+                    .is_some_and(|(path, member)| {
+                        env.resolver
+                            .namespace_file_device_contract_canonical(path, member)
+                            .is_some_and(|contract| {
+                                contract.visibility == InterfaceDeviceVisibility::Public
+                            })
+                    })
+        }
         HirExpressionKind::Field(object, member) => is_namespace_kernel(env, object, *member),
         _ => false,
     }
@@ -422,11 +435,13 @@ pub(super) fn is_kernel_callee(env: &Env<'_>, callee: &HirExpression) -> bool {
 /// Source name of a direct or namespace kernel call, or `None` for a host callee.
 pub(super) fn kernel_callee_name(env: &Env<'_>, callee: &HirExpression) -> Option<String> {
     match &callee.kind {
-        HirExpressionKind::Path(def_id) if env.facts.kernels.contains_key(def_id) => env
+        HirExpressionKind::Path(def_id) if is_kernel_callee(env, callee) => env
             .facts
             .names
             .get(def_id)
-            .map(|name| env.interner.resolve(*name).to_owned()),
+            .copied()
+            .or_else(|| env.resolver.get_symbol(*def_id).map(|symbol| symbol.name))
+            .map(|name| env.interner.resolve(name).to_owned()),
         HirExpressionKind::Field(object, member) if is_namespace_kernel(env, object, *member) => {
             Some(env.interner.resolve(*member).to_owned())
         }
@@ -443,8 +458,8 @@ pub(super) fn namespace_kernel_name(
     is_namespace_kernel(env, object, member).then(|| env.interner.resolve(member).to_owned())
 }
 
-/// Accept only a module path with an imported device contract for the named member.
-/// Visibility and callable-role legality are checked by the shared kernel body walk.
+/// Classify public imported kernel results as device data. The shared body walk
+/// reports private kernels and checks callable-role legality.
 fn is_namespace_kernel(env: &Env<'_>, object: &HirExpression, member: Symbol) -> bool {
     let HirExpressionKind::Path(module) = &object.kind else {
         return false;
@@ -455,7 +470,7 @@ fn is_namespace_kernel(env: &Env<'_>, object: &HirExpression, member: Symbol) ->
         .is_some_and(|namespace| {
             env.resolver
                 .namespace_file_device_contract_canonical(namespace.name, member)
-                .is_some()
+                .is_some_and(|contract| contract.visibility == InterfaceDeviceVisibility::Public)
         })
 }
 

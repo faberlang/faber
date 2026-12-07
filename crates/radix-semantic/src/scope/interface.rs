@@ -2191,6 +2191,24 @@ impl Resolver {
         interface.field_walk_templates.get(&key)?.as_ref()
     }
 
+    /// Record the producer identity for a selectively imported function, including aliases.
+    pub fn bind_selective_function_import(
+        &mut self,
+        binding: DefId,
+        path: LexSymbol,
+        member: LexSymbol,
+    ) {
+        self.selective_imports
+            .functions
+            .insert(binding, (path, member));
+    }
+
+    /// Return the producer identity of a selective function binding, if it is an import.
+    #[must_use]
+    pub fn selective_function_import(&self, binding: DefId) -> Option<(LexSymbol, LexSymbol)> {
+        self.selective_imports.functions.get(&binding).copied()
+    }
+
     /// Device (`@ nucleum`) contract of the imported function a post-HIR
     /// canonical member name resolves to; `None` for an ordinary function or
     /// a member that is not a function.

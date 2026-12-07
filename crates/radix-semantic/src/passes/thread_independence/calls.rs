@@ -48,6 +48,28 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Symbol};
 
+// Imported ordinary bodies are not yet linked into this analysis. A device
+// contract identifies a kernel, not an ordinary helper; neither is inferred
+// from a consumer-side purity signature.
+fn non_inlinable_import(resolver: &crate::scope::Resolver, callee: &HirExpression) -> bool {
+    let imported = match &callee.kind {
+        HirExpressionKind::Path(def) => resolver.selective_function_import(*def),
+        HirExpressionKind::Field(object, member) => match &object.kind {
+            HirExpressionKind::Path(def) => resolver
+                .get_symbol(*def)
+                .filter(|symbol| symbol.kind == crate::SymbolKind::Module)
+                .map(|symbol| (symbol.name, *member)),
+            _ => None,
+        },
+        _ => None,
+    };
+    imported.is_some_and(|(path, member)| {
+        resolver
+            .namespace_file_device_contract_canonical(path, member)
+            .is_none()
+    })
+}
+
 /// Maximum number of simultaneously active helper frames in this proof.
 /// A call that would exceed this depth reports `inline_depth_exceeded`;
 /// this bound does not prescribe a backend's inlining policy.
@@ -660,6 +682,11 @@ impl<'a> BodyProof<'a> {
         if is_foreign_callee(callee.ty, self.types) {
             return self.decline_call(expr, "foreign_call_effect");
         }
+        if let Some(resolver) = module.resolver {
+            if non_inlinable_import(resolver, callee) {
+                return self.decline_call(expr, "imported_helper_not_inlinable");
+            }
+        }
         let helper = match &callee.kind {
             HirExpressionKind::Path(def) => module.helpers.get(def).map(|helper| (*def, helper)),
             _ => None,
@@ -693,6 +720,16 @@ impl<'a> BodyProof<'a> {
         let module = self.module;
         if is_foreign_callee(receiver.ty, self.types) {
             return self.decline_call(expr, "foreign_call_effect");
+        }
+        if let HirExpressionKind::Path(def) = &receiver.kind
+            && let Some(resolver) = module.resolver
+            && let Some(symbol) = resolver.get_symbol(*def)
+            && symbol.kind == crate::SymbolKind::Module
+            && resolver
+                .namespace_file_device_contract_canonical(symbol.name, name)
+                .is_none()
+        {
+            return self.decline_call(expr, "imported_helper_not_inlinable");
         }
         match module.resolve_method(receiver, name, self.types) {
             Resolved::Helper(def, helper) => self.inline(expr, def, helper, Some(receiver), args),
@@ -936,6 +973,7 @@ pub(super) fn reduction_term_errors(
     types: &TypeTable,
     interner: &Interner,
     numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+    device: bool,
 ) -> Vec<SemanticError> {
     let mut scan = ReductionTerms {
         aliases,
@@ -943,6 +981,7 @@ pub(super) fn reduction_term_errors(
         types,
         interner,
         numeric_params,
+        device,
         errors: Vec::new(),
     };
     scan.visit_block(body);
@@ -958,6 +997,7 @@ struct ReductionTerms<'a> {
     types: &'a TypeTable,
     interner: &'a Interner,
     numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+    device: bool,
     /// Accumulated call-analysis refusals and writes outside a term's owned storage.
     errors: Vec<SemanticError>,
 }
@@ -1201,6 +1241,7 @@ impl ReductionTerms<'_> {
             types: self.types,
             interner: self.interner,
             owned: owned.defs,
+            device: self.device,
             errors: &mut self.errors,
         };
         purity.visit_block(body);
@@ -1214,6 +1255,7 @@ struct CarriedPurity<'a, 'e> {
     types: &'a TypeTable,
     interner: &'a Interner,
     owned: FxHashSet<DefId>,
+    device: bool,
     errors: &'e mut Vec<SemanticError>,
 }
 
@@ -1288,6 +1330,7 @@ impl CarriedPurity<'_, '_> {
             self.module,
             self.types,
             self.interner,
+            self.device,
         );
         if let Some(reason) = summary.host_effect {
             self.report(span, reason);
@@ -1311,6 +1354,15 @@ impl CarriedPurity<'_, '_> {
     fn check_call(&mut self, callee: &HirExpression, args: &[HirCallArg], span: radix_lexer::Span) {
         if is_foreign_callee(callee.ty, self.types) {
             self.report(span, "foreign_call_effect");
+            return;
+        }
+        if self.device
+            && self
+                .module
+                .resolver
+                .is_some_and(|r| non_inlinable_import(r, callee))
+        {
+            self.report(span, "imported_helper_not_inlinable");
             return;
         }
         if let HirExpressionKind::Path(def_id) = &callee.kind {
@@ -1379,6 +1431,14 @@ impl CarriedPurity<'_, '_> {
             && let Some(sym) = resolver.get_symbol(*def_id)
             && sym.kind == crate::SymbolKind::Module
         {
+            if self.device
+                && resolver
+                    .namespace_file_device_contract_canonical(sym.name, method)
+                    .is_none()
+            {
+                self.report(span, "imported_helper_not_inlinable");
+                return;
+            }
             if resolver.namespace_export_is_pure(sym.name, method) == Some(true) {
                 return;
             }
@@ -1514,6 +1574,7 @@ struct EffectAnalysisCtx<'a> {
     in_progress: FxHashSet<DefId>,
     memo: FxHashMap<DefId, CallableEffectSummary>,
     cycle_approx: FxHashMap<DefId, CallableEffectSummary>,
+    device: bool,
 }
 
 /// Transitively inspect a local function or method body for host effects and mutations
@@ -1530,6 +1591,7 @@ fn analyze_callable_effects(
     module: &Module<'_>,
     types: &TypeTable,
     interner: &Interner,
+    device: bool,
 ) -> CallableEffectSummary {
     let mut ctx = EffectAnalysisCtx {
         module,
@@ -1538,6 +1600,7 @@ fn analyze_callable_effects(
         in_progress: FxHashSet::default(),
         memo: FxHashMap::default(),
         cycle_approx: FxHashMap::default(),
+        device,
     };
     let mut prev = CallableEffectSummary::default();
     loop {
@@ -1676,6 +1739,14 @@ fn analyze_callable_effects_inner(
                 HirExpressionKind::Call(callee, _, args, _) => {
                     if is_foreign_callee(callee.ty, self.ctx.types) {
                         self.set_effect("foreign_call_effect");
+                    } else if self.ctx.device
+                        && self
+                            .ctx
+                            .module
+                            .resolver
+                            .is_some_and(|r| non_inlinable_import(r, callee))
+                    {
+                        self.set_effect("imported_helper_not_inlinable");
                     } else if let HirExpressionKind::Path(callee_def) = &callee.kind {
                         let primal = self
                             .ctx
@@ -1748,7 +1819,14 @@ fn analyze_callable_effects_inner(
                         && let Some(sym) = resolver.get_symbol(*rec_def)
                         && sym.kind == crate::SymbolKind::Module
                     {
-                        if resolver.namespace_export_is_pure(sym.name, *method) != Some(true) {
+                        if self.ctx.device
+                            && resolver
+                                .namespace_file_device_contract_canonical(sym.name, *method)
+                                .is_none()
+                        {
+                            self.set_effect("imported_helper_not_inlinable");
+                        } else if resolver.namespace_export_is_pure(sym.name, *method) != Some(true)
+                        {
                             self.set_effect("host_effect");
                         }
                     } else if let Some(ty) = receiver.ty

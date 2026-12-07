@@ -695,7 +695,7 @@ pub(super) fn resolve_selective_imports(
             continue;
         };
         if !resolver.namespace_has_file_interface(decl.path) {
-            bind_unverified_selective_members(members, resolver, types);
+            bind_unverified_selective_members(decl.path, members, resolver, types);
             continue;
         }
         for member in members {
@@ -706,6 +706,7 @@ pub(super) fn resolve_selective_imports(
 
 /// Bind `ignotum` on every collected member of a selective import with no installed interface.
 fn bind_unverified_selective_members(
+    path: radix_lexer::Symbol,
     members: &[radix_syntax::ImportValueBinding],
     resolver: &mut Resolver,
     types: &mut TypeTable,
@@ -720,6 +721,7 @@ fn bind_unverified_selective_members(
         let Some(def_id) = resolver.lookup(binding.name) else {
             continue;
         };
+        resolver.bind_selective_function_import(def_id, path, member.name.name);
         if let Some(symbol) = resolver.get_symbol_mut(def_id) {
             symbol.ty = Some(ignotum);
         }
@@ -787,6 +789,7 @@ fn bind_selective_function_import(
     resolver: &mut Resolver,
     types: &mut TypeTable,
 ) {
+    resolver.bind_selective_function_import(def_id, path, exported);
     let ty = types.function(sig);
     let gates = resolver
         .namespace_file_unavailable(path, exported)

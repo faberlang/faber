@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use crate::PassConfig;
 use crate::file_interface::{
     FileExport, FileExportKind, FileInterface, InterfaceBodyChannel, InterfaceCallable,
-    InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility, InterfaceParam,
-    InterfaceTypeSnapshot,
+    InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility,
+    InterfaceEligibilityContract, InterfaceEligibilityProof, InterfaceParam, InterfaceTypeSnapshot,
 };
 use crate::locale::LocalePack;
 use crate::passes::visibility_annotation::VisibilityTier;
@@ -428,6 +428,15 @@ fn kernel_contract() -> InterfaceDeviceContract {
 }
 
 fn analyze_imported(body: &str) -> AnalyzedFixture {
+    analyze_imported_with_clause("importa ex \"./lib\" lib", body)
+}
+
+fn analyze_imported_with_clause(clause: &str, body: &str) -> AnalyzedFixture {
+    let source = format!("{clause}\n\nincipit {{\n{body}\n}}\n");
+    analyze_imported_source(&source)
+}
+
+fn analyze_imported_source(source: &str) -> AnalyzedFixture {
     let mut interface = FileInterface::new();
     interface.insert(FileExport {
         name: "kern".to_owned(),
@@ -437,15 +446,58 @@ fn analyze_imported(body: &str) -> AnalyzedFixture {
         name: "plain".to_owned(),
         kind: FileExportKind::Function(callable(None)),
     });
+    let mut proven = callable(None);
+    proven.params[0].ty =
+        InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, crate::NumericWidth::I32);
+    proven.is_pure = true;
+    proven.is_static = true;
+    proven.eligibility = Some(InterfaceEligibilityContract {
+        proof: InterfaceEligibilityProof::PureStaticV1,
+        body: InterfaceBodyChannel::Source,
+    });
+    interface.insert(FileExport {
+        name: "proven".to_owned(),
+        kind: FileExportKind::Function(proven),
+    });
+    interface.insert(FileExport {
+        name: "hidden".to_owned(),
+        kind: FileExportKind::Function(callable(Some(InterfaceDeviceContract {
+            visibility: InterfaceDeviceVisibility::Private,
+            ..kernel_contract()
+        }))),
+    });
+    for (name, visibility) in [
+        ("public_result", InterfaceDeviceVisibility::Public),
+        ("private_result", InterfaceDeviceVisibility::Private),
+    ] {
+        let mut result = callable(Some(InterfaceDeviceContract {
+            visibility,
+            ..kernel_contract()
+        }));
+        result.ret = Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int));
+        interface.insert(FileExport {
+            name: name.to_owned(),
+            kind: FileExportKind::Function(result),
+        });
+    }
     let tiers = BTreeMap::from([
+        ("public_result".to_owned(), VisibilityTier::Public),
+        ("private_result".to_owned(), VisibilityTier::Public),
+        ("hidden".to_owned(), VisibilityTier::Public),
+        ("proven".to_owned(), VisibilityTier::Public),
         ("kern".to_owned(), VisibilityTier::Public),
         ("plain".to_owned(), VisibilityTier::Public),
     ]);
-    let source = format!("importa ex \"./lib\" lib\n\nincipit {{\n{body}\n}}\n");
     test_support::analyze_source_with_import_contract_la(
-        &source,
-        BTreeMap::from([("lib".to_owned(), tiers)]),
-        BTreeMap::from([("lib".to_owned(), interface)]),
+        source,
+        BTreeMap::from([
+            ("lib".to_owned(), tiers.clone()),
+            ("./lib".to_owned(), tiers),
+        ]),
+        BTreeMap::from([
+            ("lib".to_owned(), interface.clone()),
+            ("./lib".to_owned(), interface),
+        ]),
     )
 }
 
@@ -469,4 +521,121 @@ fn an_imported_host_function_is_refused_in_a_region() {
         .unwrap_or_else(|| panic!("missing nucleum_host_call in {:?}", unit.diagnostics));
     assert_eq!(arg(err, "callee"), Some("lib.plain"));
     assert_eq!(arg(err, "reason"), Some("not_a_kernel"));
+}
+
+#[test]
+fn selective_alias_region_calls_distinguish_kernels_from_hosts() {
+    let clause = "importa ex \"./lib\" sit { kern ut launch, plain ut helper }";
+    let kernel =
+        analyze_imported_with_clause(clause, "    fac machina {\n        launch(1)\n    }");
+    assert!(kernel.success(), "{:?}", kernel.diagnostics);
+    let host = analyze_imported_with_clause(clause, "    fac machina {\n        helper(1)\n    }");
+    let err = host
+        .diagnostics
+        .iter()
+        .find(|err| err.diagnostic_id == Some(DiagnosticId::KernelHostCall))
+        .unwrap_or_else(|| panic!("missing host call: {:?}", host.diagnostics));
+    assert_eq!(arg(err, "reason"), Some("not_a_kernel"));
+}
+
+#[test]
+fn imported_private_kernels_cannot_be_launched_in_regions() {
+    for (clause, call) in [
+        ("importa ex \"./lib\" lib", "lib.hidden(1)"),
+        ("importa ex \"./lib\" sit { hidden ut secret }", "secret(1)"),
+    ] {
+        let unit = analyze_imported_with_clause(
+            clause,
+            &format!("    fac machina {{\n        {call}\n    }}"),
+        );
+        assert!(
+            diagnostic_ids(&unit).contains(&DiagnosticId::KernelPrivateHostCall),
+            "{:?}",
+            unit.diagnostics
+        );
+    }
+}
+
+#[test]
+fn imported_ordinary_calls_in_kernel_bodies_fail_closed() {
+    for (clause, call) in [
+        ("importa ex \"./lib\" lib", "lib.plain(1)"),
+        ("importa ex \"./lib\" sit { plain ut helper }", "helper(1)"),
+    ] {
+        let source = format!("{clause}\n@ nucleum\n@ publica\nfunctio k() → vacuum {{ {call} }}");
+        let unit = analyze_imported_source(&source);
+        let error = unit
+            .diagnostics
+            .iter()
+            .find(|e| e.diagnostic_id == Some(DiagnosticId::KernelHostCall))
+            .unwrap_or_else(|| panic!("missing host call: {:?}", unit.diagnostics));
+        assert_eq!(arg(error, "reason"), Some("imported_helper_not_inlinable"));
+    }
+}
+
+#[test]
+fn inferred_local_helper_is_not_a_region_launch() {
+    let mut config = en_config();
+    config.infer_kernel_helpers = true;
+    let unit = analyze_source_with_config(
+        "fn helper(f32 x) → f32 { return x * x }\nmain { do device { helper(1.0) } }",
+        config,
+    );
+    let error = unit
+        .diagnostics
+        .iter()
+        .find(|e| e.diagnostic_id == Some(DiagnosticId::KernelHostCall))
+        .unwrap_or_else(|| panic!("missing host call: {:?}", unit.diagnostics));
+    assert_eq!(arg(error, "reason"), Some("not_a_kernel"));
+}
+
+#[test]
+fn proven_ordinary_import_is_not_a_region_launch() {
+    for (clause, call) in [
+        ("importa ex \"./lib\" lib", "lib.proven(1)"),
+        ("importa ex \"./lib\" sit { proven ut helper }", "helper(1)"),
+    ] {
+        let unit = analyze_imported_with_clause(clause, &format!("fac machina {{ {call} }}"));
+        let error = unit
+            .diagnostics
+            .iter()
+            .find(|e| e.diagnostic_id == Some(DiagnosticId::KernelHostCall))
+            .unwrap_or_else(|| panic!("missing host call: {:?}", unit.diagnostics));
+        assert_eq!(arg(error, "reason"), Some("not_a_kernel"));
+    }
+}
+
+#[test]
+fn private_imports_are_not_classified_as_launch_results() {
+    for (clause, call, public) in [
+        ("importa ex \"./lib\" lib", "lib.public_result(1)", true),
+        ("importa ex \"./lib\" lib", "lib.private_result(1)", false),
+        (
+            "importa ex \"./lib\" sit { public_result ut launch }",
+            "launch(1)",
+            true,
+        ),
+        (
+            "importa ex \"./lib\" sit { private_result ut secret }",
+            "secret(1)",
+            false,
+        ),
+    ] {
+        let unit =
+            analyze_imported_with_clause(clause, &format!("fac machina {{ si {call} ≻ 0 {{ }} }}"));
+        let ids = diagnostic_ids(&unit);
+        assert_eq!(
+            ids.contains(&DiagnosticId::KernelRegionDeviceReadNotBuilt),
+            public,
+            "{call}: {:?}",
+            unit.diagnostics
+        );
+        if !public {
+            assert!(
+                ids.contains(&DiagnosticId::KernelPrivateHostCall),
+                "{call}: {:?}",
+                unit.diagnostics
+            );
+        }
+    }
 }

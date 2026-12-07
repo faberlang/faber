@@ -120,10 +120,8 @@ fn walk_kernel_body(
 ///
 /// The block is kernel code by definition, but it is not a function: no
 /// signature and no lane ABI apply, so the walk starts at the statements
-/// directly. In region mode an imported-namespace callee must be a public
-/// kernel (the call is a launch), while local kernel/helper calls use the same membership
-/// check as function bodies. The local check does not distinguish entry and fragment roles;
-/// namespace fragment contracts are refused in region mode. Call facts are dropped because a
+/// directly. In region mode a call is a launch: imported and local kernels must
+/// be public, while ordinary helpers are refused. Call facts are dropped because a
 /// region contributes no kernel-graph root; launch counting is the device-region pass's own scan.
 pub(super) fn check_region_body(
     env: &Env<'_>,
@@ -413,11 +411,56 @@ impl KernelWalk<'_, '_> {
             );
             return;
         }
-        if self.env.facts.kernels.contains_key(def_id)
-            || self.env.facts.eligible_helpers.contains(def_id)
+        if let Some((path, member)) = self.env.resolver.selective_function_import(*def_id) {
+            let name = self
+                .env
+                .resolver
+                .get_symbol(*def_id)
+                .map(|symbol| self.env.interner.resolve(symbol.name).to_owned())
+                .unwrap_or_else(|| callee_name(self.env, *def_id));
+            let contract = self
+                .env
+                .resolver
+                .namespace_file_device_contract_canonical(path, member);
+            match contract {
+                Some(contract) if contract.role == InterfaceDeviceRole::Kernel => {
+                    if self.region && contract.visibility == InterfaceDeviceVisibility::Private {
+                        self.sink
+                            .report(ISSUE_PRIVATE_HOST_CALL, expr.span, &[("callee", &name)]);
+                    }
+                }
+                _ => self.sink.report(
+                    ISSUE_HOST_CALL,
+                    expr.span,
+                    &[
+                        ("callee", &name),
+                        (
+                            "reason",
+                            if self.region {
+                                "not_a_kernel"
+                            } else {
+                                "imported_helper_not_inlinable"
+                            },
+                        ),
+                    ],
+                ),
+            }
+            return;
+        }
+        if self.region
+            && let Some(kernel) = self.env.facts.kernels.get(def_id)
+            && !kernel.public
+        {
+            let name = callee_name(self.env, *def_id);
+            self.sink
+                .report(ISSUE_PRIVATE_HOST_CALL, expr.span, &[("callee", &name)]);
+        } else if self.env.facts.kernels.contains_key(def_id)
+            || (!self.region && self.env.facts.eligible_helpers.contains(def_id))
         {
             self.callees.push(*def_id);
-        } else if self.env.facts.host_functions.contains(def_id) {
+        } else if self.env.facts.host_functions.contains(def_id)
+            || (self.region && self.env.facts.eligible_helpers.contains(def_id))
+        {
             self.not_a_kernel(expr.span, *def_id);
         }
         // Anything else is a local binding — whether a closure body may run
@@ -471,7 +514,17 @@ impl KernelWalk<'_, '_> {
             _ => self.sink.report(
                 ISSUE_HOST_CALL,
                 span,
-                &[("callee", &qualified), ("reason", "not_a_kernel")],
+                &[
+                    ("callee", &qualified),
+                    (
+                        "reason",
+                        if self.region {
+                            "not_a_kernel"
+                        } else {
+                            "imported_helper_not_inlinable"
+                        },
+                    ),
+                ],
             ),
         }
         true
@@ -512,8 +565,15 @@ impl KernelWalk<'_, '_> {
         else {
             return;
         };
-        if self.env.facts.kernels.contains_key(&target)
-            || self.env.facts.eligible_helpers.contains(&target)
+        if self.region
+            && let Some(kernel) = self.env.facts.kernels.get(&target)
+            && !kernel.public
+        {
+            let name = callee_name(self.env, target);
+            self.sink
+                .report(ISSUE_PRIVATE_HOST_CALL, expr.span, &[("callee", &name)]);
+        } else if self.env.facts.kernels.contains_key(&target)
+            || (!self.region && self.env.facts.eligible_helpers.contains(&target))
         {
             self.callees.push(target);
         } else {
