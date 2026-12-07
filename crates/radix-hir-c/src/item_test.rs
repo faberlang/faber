@@ -1,7 +1,7 @@
 //! File-scope behavior: storage of uncalled functions, the header a signature
 //! needs, and module constants that are built at run time.
 
-use crate::test_support::{emitted, rejected, rejected_construct};
+use crate::test_support::{emitted, rejected_construct};
 
 #[test]
 fn scalar_error_channel_is_refused() {
@@ -76,8 +76,8 @@ fn a_two_parameter_generic_call_is_specialized_per_argument_list() {
 }
 
 #[test]
-fn an_identity_generic_with_a_declared_default_keeps_the_generic_refusal() {
-    let construct =
-        rejected("fn id<T = string>(T x) → T {\n    return x\n}\nmain {\n    print id<int>(42)\n}");
-    assert_eq!(construct, "generic or propagating call");
+fn an_identity_generic_with_a_declared_default_specializes_explicit_calls() {
+    let code =
+        emitted("fn id<T = string>(T x) → T {\n    return x\n}\nmain {\n    print id<int>(42)\n}");
+    assert!(code.contains("f_id_generic_"), "{code}");
 }

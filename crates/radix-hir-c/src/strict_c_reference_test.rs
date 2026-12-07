@@ -178,6 +178,14 @@ fn range_predicate_terms_run_after_the_result_is_known() {
 fn reference_policy_and_keyed_sort_build_under_strict_c() {
     for (name, source) in [
         (
+            "size-law.fab",
+            include_str!("../../../corpus/reference/concept/size-law/size-law.fab"),
+        ),
+        (
+            "signed-param.fab",
+            include_str!("../../../corpus/reference/concept/signed-param/signed-param.fab"),
+        ),
+        (
             "bool-key.fab",
             include_str!("../../../corpus/reference/concept/sort-bool-key-en/bool-key.fab"),
         ),
@@ -209,4 +217,118 @@ fn reference_policy_and_keyed_sort_build_under_strict_c() {
         );
         assert_eq!(String::from_utf8_lossy(&run.stdout), expected, "{name}");
     }
+}
+
+#[test]
+fn inferred_identity_literal_and_defaulted_identity_run() {
+    let source = inline(
+        "fn id<T = string>(T x) → T {\n    return x\n}\nmain {\n    print id(1)\n    print id<string>(\"ok\")\n}",
+    );
+    let run = run_c_output_with(&program("identity.fab", &source), STRICT_FLAGS);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"1\nok\n");
+}
+
+#[test]
+fn creator_sizes_precede_ordinary_arguments_and_are_per_call() {
+    let source = inline(
+        "fn extent<size N, size M>(int x) → int {\n    return N * 100 + M * 10 + x\n}\nmain {\n    print extent<size 2, size 3>(7)\n    print extent<size 0, size 4>(8)\n}",
+    );
+    let run = run_c_output_with(&program("creator.fab", &source), STRICT_FLAGS);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"237\n48\n");
+}
+
+#[test]
+fn inferred_generic_list_store_keeps_the_bound_policy() {
+    let source =
+        include_str!("../../../corpus/reference/concept/store-policy/generic-bound-store.fab")
+            .replace("trapping<u16, 1 ‥ 10>", "trapping<u8>");
+    let run = run_c_output_with(&program("inferred_policy.fab", &source), STRICT_FLAGS);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"255\n200\n7\n200\n255\n");
+}
+
+#[test]
+fn inferred_generic_forwarded_witness_is_specialized() {
+    let source = inline(
+        "fn first<T>(T x, T y) → T {\n    return x\n}\nfn outer<T>(T x, T y) → T {\n    return first(x, y)\n}\nmain {\n    print outer<int>(12, 34)\n}",
+    );
+    let run = run_c_output_with(&program("forwarded.fab", &source), STRICT_FLAGS);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"12\n");
+}
+
+#[test]
+fn inferred_generic_calls_use_each_call_site_witness() {
+    let source = inline(
+        "fn first<T>(T x, T y) → T {\n    return x\n}\nmain {\n    print first(12, 34)\n    print first(\"a\", \"b\")\n    print first(first(56, 78), 90)\n}",
+    );
+    let run = run_c_output_with(&program("inferred_sites.fab", &source), STRICT_FLAGS);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"12\na\n56\n");
+}
+
+#[test]
+fn inferred_identity_evaluates_its_argument_once() {
+    let source = inline(
+        "fn next() → int {\n    print 5\n    return 7\n}\nfn id<T>(T x) → T {\n    return x\n}\nmain {\n    print id(next())\n}",
+    );
+    let run = run_c_output_with(&program("identity_effect.fab", &source), STRICT_FLAGS);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"5\n7\n");
+}
+
+#[test]
+fn static_creator_call_coexists_with_an_arena() {
+    let source = inline(
+        "fn extent<size N>(int x) static → int { return N + x }\nmain {\n    let list<int> xs ← [1, 2]\n    print xs\n    print extent<size 3>(4)\n}",
+    );
+    let run = run_c_output_with(&program("static_creator.fab", &source), STRICT_FLAGS);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"[1, 2]\n7\n");
+}
+
+#[test]
+fn static_creator_with_a_bounded_list_return_keeps_size_argument_order() {
+    let source = inline(
+        "fn make<size N>() static → list<int, size 2> { return [N, 1] }\nmain {\n    let list<int, size 2> xs ← make<size 7>()\n    print xs\n}",
+    );
+    let code = program("creator_sret.fab", &source);
+    assert!(code.contains("faber_sret"), "{code}");
+    let run = run_c_output_with(&code, STRICT_FLAGS);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"[7, 1]\n");
 }

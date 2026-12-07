@@ -136,7 +136,12 @@ impl Emitter<'_> {
             IndexExpr::Runtime(_) => Err(not_yet(
                 "tensor shape runtime extent without a scalar binding",
             )),
-            IndexExpr::Param(_) => Err(not_yet("tensor shape generic parameter without a C value")),
+            IndexExpr::Param(name) => self
+                .current
+                .and_then(|id| self.creator_sizes.get(&id))
+                .and_then(|sizes| sizes.iter().position(|size| size == name))
+                .map(|index| format!("faber_size_{index}"))
+                .ok_or_else(|| not_yet("tensor shape generic parameter without a C value")),
             IndexExpr::LengthRange { .. } => {
                 Err(not_yet("tensor shape length range without a C value"))
             }

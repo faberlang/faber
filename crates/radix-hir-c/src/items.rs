@@ -786,8 +786,8 @@ impl Emitter<'_> {
                     if function.test.is_some() || function.field_walk_template => {}
                 // A generic function has no C body until a supported direct
                 // call instantiates it. A function whose parameters are all
-                // compile-time sizes has one erased body: extents come from its
-                // tensor arguments, so the declaration is emitted like any other.
+                // compile-time sizes has one body. Tensor arguments witness sizes when
+                // available; an entirely unwitnessed creator takes hidden size values.
                 HirItemKind::Function(function) if !function.type_params.is_empty() => {
                     if all_size_params(function) {
                         self.signature(
@@ -799,10 +799,20 @@ impl Emitter<'_> {
                             true,
                             false,
                         )?;
-                        self.size_param_axes.insert(
-                            item.def_id,
-                            size_param_axes(function, self.types),
-                        );
+                        let axes = size_param_axes(function, self.types);
+                        if axes.iter().all(Vec::is_empty) {
+                            if self
+                                .exported_functions
+                                .contains(self.names.resolve_symbol(function.name))
+                            {
+                                return Err(not_yet("exported size creator"));
+                            }
+                            self.creator_sizes.insert(
+                                item.def_id,
+                                function.type_params.iter().map(|param| param.name).collect(),
+                            );
+                        }
+                        self.size_param_axes.insert(item.def_id, axes);
                         functions.push((item.def_id, &**function));
                     } else {
                         self.generics.insert(item.def_id);
@@ -1510,6 +1520,9 @@ impl Emitter<'_> {
             None => "void".to_owned(),
         };
         let mut base_slots = Vec::with_capacity(function.params.len() + 2);
+        if let Some(sizes) = self.creator_sizes.get(&def_id) {
+            base_slots.extend(sizes.iter().map(|_| "int64_t".to_owned()));
+        }
         if let Some(genus) = function.receiver {
             base_slots.push(self.c_type(Ty::Class(function.instance.unwrap_or(genus)))?);
         }
@@ -1628,7 +1641,7 @@ impl Emitter<'_> {
         self.loops = 0;
         self.current = Some(def_id);
         self.returns = ret.map_or(Returns::Void, Returns::Value);
-        let (mut params, param_names) = self.definition_parameters(
+        let (mut params, mut param_names) = self.definition_parameters(
             function,
             &param_types,
             &pointees,
@@ -1636,6 +1649,22 @@ impl Emitter<'_> {
             instance,
             body_takes_arena,
         )?;
+        if let Some(sizes) = self.creator_sizes.get(&def_id) {
+            let offset = usize::from(body_takes_arena);
+            for index in 0..sizes.len() {
+                let name = format!("faber_size_{index}");
+                params.insert(offset + index, format!("int64_t {name}"));
+                self.locals.insert(
+                    function.type_params[index].def_id,
+                    Local {
+                        name: name.clone(),
+                        ty: Ty::Int,
+                        constant: None,
+                    },
+                );
+                param_names.insert(index, name);
+            }
+        }
         if let Some(sret) = &body_sret {
             params.insert(0, format!("{} *faber_sret", sret.c_type()));
         }
@@ -2039,8 +2068,8 @@ impl Emitter<'_> {
     }
 }
 
-/// Whether every generic parameter is a compile-time size, so one erased C
-/// body can serve every call and extents come from tensor arguments.
+/// Whether every generic parameter is a compile-time size, so one C body can
+/// serve calls with tensor-axis witnesses or explicit creator size values.
 fn all_size_params(function: &HirFunction) -> bool {
     !function.type_params.is_empty()
         && function

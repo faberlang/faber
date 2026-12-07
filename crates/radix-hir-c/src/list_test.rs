@@ -75,7 +75,7 @@ fn effectful_and_modular_list_reads_stay_exact() {
     );
     assert!(!modular.contains("faber_add_o"), "{modular}");
     assert!(
-        modular.contains("faber_store_wrapping_u8(faber_add_wide(faber_list_u8_at"),
+        modular.contains("faber_store_wrapping_u8(faber_add_wide(((int64_t)faber_list_u8_at"),
         "{modular}"
     );
 }

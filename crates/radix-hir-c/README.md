@@ -137,17 +137,19 @@ are supported or that the gaps are permanent target limits.
 other float widths (`f16`, `bf16`), policy floats, absent
 options, sized integers, `inf`, text comparison, nested lists,
 other list methods,
-`ref` / `mut` on scalars, size arguments, and generic-genus applications whose arguments are still type parameters that no concrete instance covers,
+`ref` / `mut` on scalars, size arguments outside literal-only creators with no input-axis witnesses, and generic-genus applications whose arguments are still type parameters that no concrete instance covers,
 contracts, shorthand object-literal fields,
 bitwise operators, shifts, other `for` loops (lockstep, map and text sources),
-generic functions outside the per-call specialized subset (including inferred calls other than single-parameter identity calls on a typed local, defaulted generic functions, a generator, async, failable, kernel, command, or test shape, or a signature the concrete arguments cannot classify), async generator methods, failable async generators, async methods, failable async functions, unawaited future values, awaited calls outside the local finite-async subset, graphics-stage/device fragments,
+generic functions outside the per-call specialized subset (including inferred calls without resolved concrete type witnesses, defaulted non-identity generic functions, a generator, async, failable, kernel, command, or test shape, or a signature the concrete arguments cannot classify), async generator methods, failable async generators, async methods, failable async functions, unawaited future values, awaited calls outside the local finite-async subset, graphics-stage/device fragments,
 error-channel and command functions, parameter access markers, captures of mutable bindings or reference parameters,
 the other collections, tensor operations outside the supported scalar/tensor subset, annotations other than visibility/kernel-role markers, imports, `match` values, and every other expression and statement kind. Regex matcher operations outside the POSIX-compatible subset are refused by name. Lane kernels beyond the single-loop chunk-pool row above — fault records and scans on the launch, a range bracket used as a value instead of a binding, a store through a slice alias, and other nested loop kinds — keep their named `lane kernel …` refusals. Async entry bodies run to completion, but awaited operations are limited to direct calls to local finite async functions; future/cursor carriers are not represented. Other unsupported annotations are named `annotation` / `futura annotation outside a finite async function`, and the construct name tables are in `expr.rs` and `ty.rs`.
 
 The C target currently reports capability gaps, not permanent exclusions, for inferred generic
-calls without a concrete named argument, tensor creator sizes that have no input tensor axis to
-bind them, and ranged integer store policies. The emitter cannot yet preserve those witnesses
+calls without a concrete argument type, tensor creator sizes not covered by the literal-only, no-input-axis subset,
+and ranged integer store policies. The emitter cannot yet preserve those witnesses
 or apply those range-specific stores, so it refuses rather than changing the program's result.
+A private creator with no input-axis witnesses accepts literal sizes as hidden C parameters;
+named runtime sizes, exported creators and creator function values remain gaps.
 
 For executable emission, a non-exported top-level async/generator declaration whose deferred
 signature is never referenced by any HIR expression is omitted: `faber run` executes the entry

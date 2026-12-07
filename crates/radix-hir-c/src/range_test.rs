@@ -438,6 +438,7 @@ fn direct_lockstep_error(
         generics: FxHashSet::default(),
         generic_functions: FxHashMap::default(),
         size_param_axes: FxHashMap::default(),
+        creator_sizes: Default::default(),
         generic_instances: Vec::new(),
         generic_instance_names: FxHashMap::default(),
         function_substs: FxHashMap::default(),

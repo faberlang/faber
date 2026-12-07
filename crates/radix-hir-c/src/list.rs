@@ -617,7 +617,8 @@ impl Emitter<'_> {
             list.text,
             position.text
         );
-        let call = if matches!(elem, Elem::Sized(width) if width != IntWidth::U64) {
+        let call = if matches!(elem, Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) if width != IntWidth::U64)
+        {
             format!("((int64_t){call})")
         } else {
             call

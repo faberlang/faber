@@ -1841,6 +1841,7 @@ fn direct_entry_outcome(
         generics: FxHashSet::default(),
         generic_functions: FxHashMap::default(),
         size_param_axes: Vec::new().into_iter().collect(),
+        creator_sizes: Default::default(),
         generic_instances: Vec::new(),
         generic_instance_names: FxHashMap::default(),
         function_substs: FxHashMap::default(),

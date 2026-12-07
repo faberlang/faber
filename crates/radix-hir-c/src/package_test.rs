@@ -386,3 +386,32 @@ fn a_member_of_an_imported_module_that_is_not_a_function_refuses() {
         "member of an imported module that is not a plain function"
     );
 }
+
+#[test]
+fn exported_size_creator_is_refused_without_a_package_size_abi() {
+    let session = Session::new(
+        DriverConfig::default()
+            .with_target(Target::HirC)
+            .with_dev_locale_root(),
+    );
+    let analyzed = analyze_source(
+        &session,
+        "unit.fab",
+        "fn extent<size N>() → int { return N }\n",
+        AnalyzeRequest::default(),
+    )
+    .expect("analysis");
+    let mut emitter = CCodegen::new(&analyzed.hir, &analyzed.interner);
+    let mut exports = FxHashSet::default();
+    exports.insert("extent".to_owned());
+    emitter.set_exported_functions(exports);
+    emitter.set_module_only(true);
+    let result = emitter.generate_package_unit(&analyzed.hir, &analyzed.types, false);
+    let error = result.err().expect("exported creator must be refused");
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "construct" && arg.value == "exported size creator")
+    );
+}

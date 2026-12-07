@@ -36,7 +36,10 @@
 //! declarations without mutating the source HIR. Errors do not roll those changes back, so callers
 //! discard the failed emission. No files are read or written and no tools are launched.
 
+mod fold;
 mod reduction;
+
+use fold::{floor_div, floor_mod, fold_bitwise};
 
 use crate::Emitter;
 use crate::error::{impossible, not_yet, unsupported};
@@ -511,6 +514,9 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         // A named function used as a value is a `faber_fn` over a thunk of the function.
         if self.functions.contains_key(&def_id) {
+            if self.creator_sizes.contains_key(&def_id) {
+                return Err(not_yet("size creator used as a function value"));
+            }
             let Some(ty) = expr.ty else {
                 return Err(unsupported("function value without a resolved type"));
             };
@@ -979,7 +985,41 @@ impl Emitter<'_> {
                     return Err(not_yet("generic or propagating call"));
                 }
                 if type_args.is_empty() {
-                    self.call(expr, callee, args)
+                    let resolved = if let HirExpressionKind::Path(def) = callee.kind {
+                        radix_types::find_resolved_generic_call(
+                            &self.types.resolved_generic_calls,
+                            Some(def),
+                            expr.id,
+                        )
+                        .and_then(|row| {
+                            row.bindings
+                                .iter()
+                                .map(|binding| match binding.witness {
+                                    radix_types::GenericWitness::Type(ty) => {
+                                        let ty = match self.types.get(ty) {
+                                            radix_types::Type::Param(name) => self
+                                                .subst
+                                                .as_ref()
+                                                .and_then(|subst| {
+                                                    subst.iter().find(|(key, _)| key == name)
+                                                })
+                                                .map_or(ty, |(_, concrete)| *concrete),
+                                            _ => ty,
+                                        };
+                                        Some(ty)
+                                    }
+                                    _ => None,
+                                })
+                                .collect::<Option<Vec<_>>>()
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(types) = resolved.filter(|types| !types.is_empty()) {
+                        self.generic_call(callee, &types, args)
+                    } else {
+                        self.call(expr, callee, args)
+                    }
                 } else {
                     self.generic_call(callee, type_args, args)
                 }
@@ -1811,6 +1851,28 @@ impl Emitter<'_> {
             return Err(not_yet("generic call through a value"));
         };
         let def_id = *def_id;
+        if let Some(sizes) = self.creator_sizes.get(&def_id) {
+            if sizes.len() != type_args.len() {
+                return Err(not_yet("creator size arguments without C values"));
+            }
+            let values: Result<Vec<_>, _> = type_args
+                .iter()
+                .map(|ty| {
+                    let radix_types::Type::Param(name) = self.types.get(*ty) else {
+                        return Err(not_yet("creator size arguments without C values"));
+                    };
+                    match radix_types::parse_explicit_size(self.names.resolve_symbol(*name)) {
+                        Some(radix_types::ExplicitSize::Natural(value))
+                            if i64::try_from(value).is_ok() =>
+                        {
+                            Ok(format!("INT64_C({value})"))
+                        }
+                        _ => Err(not_yet("creator size arguments without C values")),
+                    }
+                })
+                .collect();
+            return self.invoke_with_sizes(def_id, None, args, &values?);
+        }
         let Some(function) = self.generic_functions.get(&def_id).cloned() else {
             if self.generics.contains(&def_id) {
                 return Err(not_yet("generic function"));
@@ -1890,6 +1952,7 @@ impl Emitter<'_> {
             None,
             args,
             None,
+            &[],
             takes_arena,
             None,
         )
@@ -1992,12 +2055,11 @@ impl Emitter<'_> {
         if self.variant(*def_id).is_some() {
             return self.construct_variant_call(*def_id, args);
         }
-        // An inferred identity call on a named, already-typed value has a concrete
-        // witness in the argument. Literal-only calls can still lack that witness.
+        // An analyzed identity argument can supply its concrete type as the witness.
+        // Unresolved arguments still take the ordinary refusal path.
         if let Some(function) = self.generic_functions.get(def_id)
             && Self::is_identity_generic(function, self.types)
             && args.len() == 1
-            && matches!(args[0].expr.kind, HirExpressionKind::Path(_))
             && let Some(ty) = args[0].expr.ty
             && !matches!(
                 self.types.get(ty),
@@ -2103,8 +2165,7 @@ impl Emitter<'_> {
         }
         let generic = &function.type_params[0];
         let parameter = &function.params[0];
-        if generic.default.is_some()
-        || parameter.mode != radix_hir::HirParamMode::Owned
+        if parameter.mode != radix_hir::HirParamMode::Owned
         || parameter.optional
         || parameter.default.is_some()
         || !matches!(types.get(parameter.ty), radix_types::Type::Param(name) if *name == generic.name)
@@ -2234,6 +2295,19 @@ impl Emitter<'_> {
         receiver: Option<Operand>,
         args: &[radix_hir::HirCallArg],
     ) -> Result<Operand, CodegenError> {
+        self.invoke_with_sizes(def_id, receiver, args, &[])
+    }
+
+    fn invoke_with_sizes(
+        &mut self,
+        def_id: DefId,
+        receiver: Option<Operand>,
+        args: &[radix_hir::HirCallArg],
+        sizes: &[String],
+    ) -> Result<Operand, CodegenError> {
+        if self.creator_sizes.get(&def_id).map_or(0, Vec::len) != sizes.len() {
+            return Err(not_yet("creator size arguments without C values"));
+        }
         let Some(function) = self.functions.get(&def_id) else {
             if self.generics.contains(&def_id) {
                 return Err(not_yet("generic function"));
@@ -2279,6 +2353,7 @@ impl Emitter<'_> {
             receiver,
             args,
             size_axes.as_deref(),
+            sizes,
             takes_arena,
             sret.as_ref(),
         )
@@ -2389,6 +2464,7 @@ impl Emitter<'_> {
             None,
             args,
             None,
+            &[],
             takes_arena,
             sret.as_ref(),
         )
@@ -2423,6 +2499,7 @@ impl Emitter<'_> {
             Some(Operand::new(format!("&{frame}"), Value::Void)),
             args,
             None,
+            &[],
             takes_arena,
             None,
         )
@@ -2451,6 +2528,7 @@ impl Emitter<'_> {
         receiver: Option<Operand>,
         args: &[radix_hir::HirCallArg],
         size_axes: Option<&[Vec<(usize, usize)>]>,
+        sizes: &[String],
         takes_arena: bool,
         sret: Option<&crate::static_stack::StaticSret>,
     ) -> Result<Operand, CodegenError> {
@@ -2498,6 +2576,7 @@ impl Emitter<'_> {
         } else if let Some(sret) = sret {
             slots.push(self.alloc_static_sret_arg(sret)?);
         }
+        slots.extend(sizes.iter().cloned());
         slots.extend(operands.iter().map(|operand| operand.text.clone()));
         if let Some(channel) = &channel {
             slots.push(format!("&{channel}"));
@@ -5462,65 +5541,6 @@ fn store_kind_phrase(kind: HirStoreKind) -> &'static str {
         HirStoreKind::ConversionDefault => "conversion default",
         HirStoreKind::AwaitBinding => "await-binding",
     }
-}
-
-/// Divide toward negative infinity; `None` for zero or an overflowing signed quotient.
-/// Callers use capped operands, so the sign correction cannot overflow `i128`.
-fn floor_div(a: i128, b: i128) -> Option<i128> {
-    let quotient = a.checked_div(b)?;
-    if a % b != 0 && ((a < 0) != (b < 0)) {
-        Some(quotient - 1)
-    } else {
-        Some(quotient)
-    }
-}
-
-/// Return `a - floor_div(a, b) * b`, with the divisor's sign for nonzero results.
-/// `None` propagates a zero divisor or overflowing quotient. Inputs must stay within
-/// the representation cap so the unchecked product and subtraction fit `i128`.
-fn floor_mod(a: i128, b: i128) -> Option<i128> {
-    let quotient = floor_div(a, b)?;
-    Some(a - quotient * b)
-}
-
-/// The emit-time fold of a bitwise or shift operator, under the runner's exact
-/// rules: a result outside the cap is `None`, as is a negative count, a nonzero
-/// left operand shifted by more than 64, or an unrelated operator. Zero left-shifts
-/// remain zero for any nonnegative count; large right-shifts sign-extend to -1 or 0.
-/// This is the backstop when analyzed HIR still contains an unfolded constant pair.
-/// `a` and `b` must stay within the ordinary representation cap. These are integer
-/// shifts, not the width-limited unsigned operations emitted by `bits_binary`.
-fn fold_bitwise(op: HirBinOp, a: i128, b: i128) -> Option<i128> {
-    let value = match op {
-        HirBinOp::BitAnd => a & b,
-        HirBinOp::BitOr => a | b,
-        HirBinOp::BitXor => a ^ b,
-        HirBinOp::Shl => {
-            if b < 0 {
-                return None;
-            }
-            // The runtime returns zero before checking the upper shift bound.
-            if a == 0 {
-                return Some(0);
-            }
-            if b > 64 {
-                return None;
-            }
-            a.checked_mul(1_i128 << b)?
-        }
-        HirBinOp::Shr => {
-            if b < 0 {
-                return None;
-            }
-            if b >= 127 {
-                if a < 0 { -1 } else { 0 }
-            } else {
-                a >> b
-            }
-        }
-        _ => return None,
-    };
-    (CAP_MIN..=CAP_MAX).contains(&value).then_some(value)
 }
 
 impl Emitter<'_> {

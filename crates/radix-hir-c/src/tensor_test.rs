@@ -2567,3 +2567,25 @@ int main(void) {
         String::from_utf8_lossy(&output.stderr).contains("tensor slice requires rank at least one")
     );
 }
+
+#[test]
+fn creator_rejects_named_size_without_a_runtime_binding_route() {
+    let source = crate::test_support::inline(
+        "fn extent<size N>() → int {\n    return N\n}\nmain {\n    let int n ← 2\n    let size N ← n\n    print extent<size N>()\n}",
+    );
+    assert_eq!(
+        rejected_construct("creator_named.fab", &source),
+        "creator size arguments without C values"
+    );
+}
+
+#[test]
+fn creator_function_value_is_refused_without_a_size_abi() {
+    let source = crate::test_support::inline(
+        "fn extent<size N>() → int { return N }\nmain {\n    let () → int f ← extent\n    print f()\n}",
+    );
+    assert_eq!(
+        rejected_construct("creator_value.fab", &source),
+        "size creator used as a function value"
+    );
+}

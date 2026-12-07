@@ -275,17 +275,7 @@ fn every_cited_reference_case_grades_as_a_gap_not_a_permanent_limit() {
 
 /// These source cases still reach missing C lowering, not permanent language exclusions.
 #[test]
-fn reference_generic_size_and_ranged_policy_gaps() {
-    gap_of_case(
-        "signed-param.fab",
-        include_str!("../../../corpus/reference/concept/signed-param/signed-param.fab"),
-        "generic function",
-    );
-    gap_of_case(
-        "size-law.fab",
-        include_str!("../../../corpus/reference/concept/size-law/size-law.fab"),
-        "tensor shape generic parameter without a C value",
-    );
+fn reference_ranged_policy_gaps() {
     for (name, source, policy) in [
         (
             "generic-bound-store.fab",

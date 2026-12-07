@@ -28,7 +28,9 @@ fn policy_float_type() {
 #[test]
 fn generic_function() {
     assert_eq!(
-        rejected("fn id<T>(T x) → T {\n    return x\n}\nmain {\n    print id(1)\n}"),
+        rejected(
+            "fn id<T>(T x) → T {\n    let T y ← x\n    return y\n}\nmain {\n    print id(1)\n}"
+        ),
         "generic function"
     );
 }
