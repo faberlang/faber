@@ -384,7 +384,7 @@ fn tiled_lane(expr: &Expr, stage: &Stage, aliases: &HashMap<crate::ir::VarId, Ex
         };
         let fits = min <= 0
             && (max_lane(stage).is_some_and(|n| n <= max)
-                || (max >= i128::from(u32::MAX)
+                || (max >= i128::from(i32::MAX)
                     && matches!(
                         &stage.span,
                         crate::program::StageSpan::SplitLanes {
@@ -547,7 +547,17 @@ fn tiled_fits(
     aliases: &HashMap<crate::ir::VarId, Expr>,
 ) -> bool {
     let Some(max_lane) = max_lane(stage) else {
-        return false;
+        // Exact arithmetic and Plain conversions cannot silently wrap on a
+        // successful execution. Keep the static checks for known domains.
+        return matches!(
+            &stage.span,
+            crate::program::StageSpan::SplitLanes {
+                lanes: Size::Extent { .. },
+                ..
+            }
+        ) && integer_type(expr, stage, aliases)
+            .and_then(crate::semantics::integer_range)
+            .is_some();
     };
     let Some(base) = (max_lane / i128::from(d)).checked_mul(i128::from(k)) else {
         return false;

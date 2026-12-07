@@ -971,3 +971,6 @@ fn tiled_read_alignments_combine_by_lcm() {
     }
     assert_unproven(&p);
 }
+
+#[path = "read_window_runtime_test.rs"]
+mod runtime_test;
