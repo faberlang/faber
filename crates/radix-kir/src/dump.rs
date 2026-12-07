@@ -567,10 +567,17 @@ fn read_window(read: &crate::program::ReadWindow) -> String {
         WriteTarget::Scratch(name) => format!("scratch {name}"),
     };
     let relative = read.relative.as_ref().map(|r| {
-        format!(
-            "relative({},{},{})",
-            r.bytes_per_unit, r.before_bytes, r.after_bytes
-        )
+        if r.align_rows == 1 {
+            format!(
+                "relative({},{},{})",
+                r.bytes_per_unit, r.before_bytes, r.after_bytes
+            )
+        } else {
+            format!(
+                "relative({},{},{},align={})",
+                r.bytes_per_unit, r.before_bytes, r.after_bytes, r.align_rows
+            )
+        }
     });
     let absolute = read
         .absolute

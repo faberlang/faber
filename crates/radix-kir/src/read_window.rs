@@ -13,6 +13,7 @@ struct Accum {
     loads: usize,
     relative_ok: bool,
     stride: Option<u64>,
+    align_rows: u64,
     c_min: i128,
     c_max: i128,
     absolute_ok: bool,
@@ -60,6 +61,7 @@ pub fn lane_read_windows(stage: &Stage) -> Vec<ReadWindow> {
                     bytes_per_unit: Size::lit(bytes),
                     before_bytes: Size::lit(before),
                     after_bytes: Size::lit(after),
+                    align_rows: a.align_rows.max(1),
                 })
             })
         } else {
@@ -112,7 +114,7 @@ fn visit_block(
                 }) else {
                     return;
                 };
-                let index = lane_expr::resolve(index, aliases);
+                let index = resolve_alias(index, aliases);
                 let local = strip_slab(index, param, aliases);
                 let entry = accum.entry(param.clone()).or_insert_with(|| Accum {
                     elem_bytes,
@@ -125,8 +127,34 @@ fn visit_block(
                     entry.relative_ok = false;
                     entry.absolute_ok = false;
                 }
-                match decompose(local, stage, aliases, facts) {
-                    Some((stride, c_lo, c_hi)) if stride > 0 => {
+                let tiled =
+                    decompose_tiled(local, stage, aliases, facts).and_then(|(d, k, lo, hi)| {
+                        let end = hi.checked_add(i128::from(width.lanes()))?;
+                        (lo >= 0 && end <= i128::from(k)).then_some((
+                            k / d,
+                            0,
+                            i128::from(k / d) - i128::from(width.lanes()),
+                            d,
+                        ))
+                    });
+                let decomposed = tiled.or_else(|| {
+                    decompose(local, stage, aliases, facts).map(|(s, lo, hi)| (s, lo, hi, 1))
+                });
+                match decomposed {
+                    Some((stride, c_lo, c_hi, align)) if stride > 0 => {
+                        let old = entry.align_rows.max(1);
+                        let mut x = old;
+                        let mut y = align;
+                        while y != 0 {
+                            let r = x % y;
+                            x = y;
+                            y = r;
+                        }
+                        if let Some(lcm) = (old / x).checked_mul(align) {
+                            entry.align_rows = lcm;
+                        } else {
+                            entry.relative_ok = false;
+                        }
                         if entry.stride.is_some_and(|old| old != stride) {
                             entry.relative_ok = false;
                         }
@@ -145,6 +173,13 @@ fn visit_block(
                         }
                     }
                     _ => entry.relative_ok = false,
+                }
+                // A failed tiled proof may have wrapped before Facts computes
+                // its mathematical interval; do not publish that interval either.
+                if tiled.is_none() && has_tiled_division(local, stage, aliases) {
+                    entry.relative_ok = false;
+                    entry.absolute_ok = false;
+                    return;
                 }
                 let (low, high) = facts.range(local);
                 match (low, high) {
@@ -200,13 +235,13 @@ fn strip_slab<'a>(
     buffer: &str,
     aliases: &'a HashMap<crate::ir::VarId, Expr>,
 ) -> &'a Expr {
-    if let Some((logical, origin)) = lane_expr::arith(index, ArithOp::Sub, aliases)
-        .or_else(|| lane_expr::arith(index, ArithOp::WrapSub, aliases))
+    let index = resolve_alias(index, aliases);
+    if let Expr::Arith(ArithOp::Sub | ArithOp::WrapSub, logical, origin) = index
         && lane_expr::slab_origin(origin, buffer, aliases)
     {
         strip_slab(logical, buffer, aliases)
     } else {
-        lane_expr::resolve(index, aliases)
+        index
     }
 }
 
@@ -315,6 +350,287 @@ fn decompose_inner(
                 && let Some((stride, lo, hi)) = decompose(b, stage, aliases, facts)
             {
                 return Some((stride, lo.checked_add(a_lo)?, hi.checked_add(a_hi)?));
+            }
+        }
+    }
+    None
+}
+
+// Unlike lane_expr::resolve, retain conversions so each carrier is checked.
+fn resolve_alias<'a>(mut expr: &'a Expr, aliases: &'a HashMap<crate::ir::VarId, Expr>) -> &'a Expr {
+    for _ in 0..=aliases.len() {
+        if let Expr::Var(var) = expr
+            && let Some(value) = aliases.get(var)
+        {
+            expr = value;
+        } else {
+            break;
+        }
+    }
+    expr
+}
+
+fn tiled_lane(expr: &Expr, stage: &Stage, aliases: &HashMap<crate::ir::VarId, Expr>) -> bool {
+    let expr = resolve_alias(expr, aliases);
+    if let Expr::Convert {
+        value,
+        to,
+        policy: StorePolicy::Plain,
+        ..
+    } = expr
+    {
+        let Some((min, max)) = crate::semantics::integer_range(*to) else {
+            return false;
+        };
+        let fits = min <= 0
+            && (max_lane(stage).is_some_and(|n| n <= max)
+                || (max >= i128::from(u32::MAX)
+                    && matches!(
+                        &stage.span,
+                        crate::program::StageSpan::SplitLanes {
+                            lanes: Size::Extent { .. },
+                            ..
+                        }
+                    )));
+        return fits && tiled_lane(value, stage, aliases);
+    }
+    lane_expr::lane(expr, false, stage, split_range(stage), aliases)
+        && (max_lane(stage).is_some_and(|n| n <= i128::from(u32::MAX))
+            || matches!(
+                &stage.span,
+                crate::program::StageSpan::SplitLanes {
+                    lanes: Size::Extent { .. },
+                    ..
+                }
+            ))
+}
+
+fn has_tiled_division(
+    expr: &Expr,
+    stage: &Stage,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+) -> bool {
+    fn lane_shape(expr: &Expr, stage: &Stage, aliases: &HashMap<crate::ir::VarId, Expr>) -> bool {
+        let expr = resolve_alias(expr, aliases);
+        lane_expr::lane(expr, false, stage, split_range(stage), aliases)
+            || matches!(expr, Expr::Convert { value, .. } if lane_shape(value, stage, aliases))
+    }
+    match resolve_alias(expr, aliases) {
+        Expr::Arith(ArithOp::Div | ArithOp::Shr, a, _) if lane_shape(a, stage, aliases) => true,
+        Expr::Arith(_, a, b) => {
+            has_tiled_division(a, stage, aliases) || has_tiled_division(b, stage, aliases)
+        }
+        Expr::Convert { value, .. } => has_tiled_division(value, stage, aliases),
+        _ => false,
+    }
+}
+
+// Arithmetic types are inherited from the left operand in well-typed KIR.
+fn integer_type(
+    expr: &Expr,
+    stage: &Stage,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+) -> Option<crate::types::ScalarType> {
+    use crate::types::{ScalarType, Type};
+    let expr = resolve_alias(expr, aliases);
+    if !matches!(expr, Expr::Convert { .. })
+        && lane_expr::lane(expr, false, stage, split_range(stage), aliases)
+    {
+        return Some(ScalarType::U32);
+    }
+    match expr {
+        Expr::Const(crate::ir::Constant::Int { ty, .. }) | Expr::Convert { to: ty, .. } => {
+            Some(*ty)
+        }
+        Expr::Arith(_, a, _) => integer_type(a, stage, aliases),
+        Expr::ScalarOf(name) => stage.params().iter().find_map(|p| match p {
+            Param::Scalar {
+                name: n,
+                ty: Type::Scalar(ty),
+            } if n == name => Some(*ty),
+            _ => None,
+        }),
+        Expr::ThreadId(_) | Expr::GroupId(_) | Expr::GroupSize(_) | Expr::Extract { .. } => {
+            Some(ScalarType::U32)
+        }
+        _ => None,
+    }
+}
+
+fn fits_type(
+    expr: &Expr,
+    lo: i128,
+    hi: i128,
+    stage: &Stage,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+) -> bool {
+    integer_type(expr, stage, aliases)
+        .and_then(crate::semantics::integer_range)
+        .is_some_and(|(min, max)| lo >= min && hi <= max)
+}
+
+// Facts describes mathematical intervals, so check each offset operation before
+// trusting its interval. In particular, a mask cannot excuse a wrapped input.
+fn offset_no_wrap(
+    expr: &Expr,
+    stage: &Stage,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+    facts: &mut Facts,
+) -> bool {
+    let expr = resolve_alias(expr, aliases);
+    if tiled_lane(expr, stage, aliases) {
+        return true;
+    }
+    match expr {
+        Expr::Arith(op, a, b) => {
+            if !offset_no_wrap(a, stage, aliases, facts)
+                || !offset_no_wrap(b, stage, aliases, facts)
+            {
+                return false;
+            }
+            if *op == ArithOp::BitAnd {
+                return true;
+            }
+            let (Some(al), Some(ah)) = facts.range(a) else {
+                return false;
+            };
+            let (Some(bl), Some(bh)) = facts.range(b) else {
+                return false;
+            };
+            let bounds = match op {
+                ArithOp::Add => al.checked_add(bl).zip(ah.checked_add(bh)),
+                ArithOp::Sub => al.checked_sub(bh).zip(ah.checked_sub(bl)),
+                ArithOp::Mul => {
+                    let products = [
+                        al.checked_mul(bl),
+                        al.checked_mul(bh),
+                        ah.checked_mul(bl),
+                        ah.checked_mul(bh),
+                    ];
+                    if let [Some(a), Some(b), Some(c), Some(d)] = products {
+                        Some((a.min(b).min(c).min(d), a.max(b).max(c).max(d)))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            bounds.is_some_and(|(lo, hi)| fits_type(expr, lo, hi, stage, aliases))
+        }
+        Expr::Convert {
+            value, to, policy, ..
+        } => {
+            if !offset_no_wrap(value, stage, aliases, facts) {
+                return false;
+            }
+            if *policy == StorePolicy::Plain {
+                let (lo, hi) = facts.range(value);
+                let Some((min, max)) = crate::semantics::integer_range(*to) else {
+                    return false;
+                };
+                return matches!((lo, hi), (Some(lo), Some(hi)) if lo >= min && hi <= max);
+            }
+            true
+        }
+        Expr::Const(_) | Expr::ScalarOf(_) => true,
+        _ => false,
+    }
+}
+
+fn tiled_fits(
+    expr: &Expr,
+    d: u64,
+    k: u64,
+    lo: i128,
+    hi: i128,
+    stage: &Stage,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+) -> bool {
+    let Some(max_lane) = max_lane(stage) else {
+        return false;
+    };
+    let Some(base) = (max_lane / i128::from(d)).checked_mul(i128::from(k)) else {
+        return false;
+    };
+    let Some(high) = base.checked_add(hi) else {
+        return false;
+    };
+    fits_type(expr, lo, high, stage, aliases)
+}
+
+// Decompose a tiled base plus independently bounded offsets. The tile must
+// contain every accessed element, including all lanes of vector loads.
+fn decompose_tiled(
+    index: &Expr,
+    stage: &Stage,
+    aliases: &HashMap<crate::ir::VarId, Expr>,
+    facts: &mut Facts,
+) -> Option<(u64, u64, i128, i128)> {
+    let index = resolve_alias(index, aliases);
+    if let Expr::Convert {
+        value,
+        policy: StorePolicy::Plain,
+        ..
+    } = index
+    {
+        let (d, k, lo, hi) = decompose_tiled(value, stage, aliases, facts)?;
+        return tiled_fits(index, d, k, lo, hi, stage, aliases).then_some((d, k, lo, hi));
+    }
+    let literal = |expr| match resolve_alias(expr, aliases) {
+        Expr::Const(crate::ir::Constant::Int { value, .. }) => u64::try_from(*value).ok(),
+        _ => None,
+    };
+    if let Expr::Arith(ArithOp::Mul, a, b) = index {
+        for (quotient, factor) in [(a.as_ref(), b.as_ref()), (b.as_ref(), a.as_ref())] {
+            let Some(k) = literal(factor) else {
+                continue;
+            };
+            let divisor = match resolve_alias(quotient, aliases) {
+                Expr::Arith(ArithOp::Div, lane, d) if tiled_lane(lane, stage, aliases) => {
+                    literal(d)
+                }
+                Expr::Arith(ArithOp::Shr, lane, shift) if tiled_lane(lane, stage, aliases) => {
+                    literal(shift)
+                        .and_then(|s| u32::try_from(s).ok())
+                        .and_then(|s| 1u64.checked_shl(s))
+                }
+                _ => None,
+            };
+            if let Some(d) = divisor
+                && d > 1
+                && k > 0
+                && k % d == 0
+            {
+                if tiled_fits(index, d, k, 0, 0, stage, aliases) {
+                    return Some((d, k, 0, 0));
+                }
+            }
+        }
+    }
+    for op in [ArithOp::Add, ArithOp::Sub] {
+        if let Expr::Arith(found, a, b) = index
+            && *found == op
+        {
+            if let Some((d, k, lo, hi)) = decompose_tiled(a, stage, aliases, facts)
+                && let (Some(blo), Some(bhi)) = facts.range(b)
+                && blo <= bhi
+                && offset_no_wrap(b, stage, aliases, facts)
+            {
+                let (lo, hi) = if op == ArithOp::Add {
+                    (lo.checked_add(blo)?, hi.checked_add(bhi)?)
+                } else {
+                    (lo.checked_sub(bhi)?, hi.checked_sub(blo)?)
+                };
+                return tiled_fits(index, d, k, lo, hi, stage, aliases).then_some((d, k, lo, hi));
+            }
+            if op == ArithOp::Add
+                && let Some((d, k, lo, hi)) = decompose_tiled(b, stage, aliases, facts)
+                && let (Some(alo), Some(ahi)) = facts.range(a)
+                && alo <= ahi
+                && offset_no_wrap(a, stage, aliases, facts)
+            {
+                let (lo, hi) = (lo.checked_add(alo)?, hi.checked_add(ahi)?);
+                return tiled_fits(index, d, k, lo, hi, stage, aliases).then_some((d, k, lo, hi));
             }
         }
     }

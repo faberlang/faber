@@ -1082,7 +1082,10 @@ fn stated_components_proven(
         let Some(d) = &derived.relative else {
             return false;
         };
-        if literal(&s.bytes_per_unit) != literal(&d.bytes_per_unit)
+        if s.align_rows == 0
+            || d.align_rows == 0
+            || s.align_rows % d.align_rows != 0
+            || literal(&s.bytes_per_unit) != literal(&d.bytes_per_unit)
             || literal(&s.before_bytes)
                 .zip(literal(&d.before_bytes))
                 .is_none_or(|(s, d)| s < d)

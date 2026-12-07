@@ -161,6 +161,7 @@ fn relative_read(before: u64, after: u64) -> ReadWindow {
             bytes_per_unit: Size::lit(4),
             before_bytes: Size::lit(before),
             after_bytes: Size::lit(after),
+            align_rows: 1,
         }),
         absolute: None,
     }
@@ -222,6 +223,7 @@ fn validator_refuses_a_relative_claim_for_mixed_lane_and_absolute_loads() {
             bytes_per_unit: Size::lit(4),
             before_bytes: Size::lit(0),
             after_bytes: Size::lit(0),
+            align_rows: 1,
         }),
         absolute: Some((Size::lit(0), Size::lit(256))),
     };
@@ -584,4 +586,388 @@ fn domain_edge_clamp_only_accepts_the_split_domain_extent() {
             "unrelated bound: {reads:?}"
         );
     }
+}
+
+fn tiled_index(divisor: u32, stride: u32, step_hi: i128, shift: bool) -> Expr {
+    let lane = lane_index();
+    let tile = Expr::arith(
+        if shift { ArithOp::Shr } else { ArithOp::Div },
+        lane.clone(),
+        lit(if shift {
+            divisor.trailing_zeros()
+        } else {
+            divisor
+        }),
+    );
+    let base = Expr::arith(ArithOp::Mul, tile, lit(divisor * stride));
+    let step = Expr::Convert {
+        value: Box::new(Expr::ScalarOf("index".into())),
+        to: ScalarType::I32,
+        policy: StorePolicy::Ranged {
+            policy: RangeStorePolicy::Trapping,
+            lo: 0,
+            hi: step_hi,
+        },
+        rounding: Rounding::NearestEven,
+    };
+    add(
+        add(base, Expr::arith(ArithOp::Mul, step, lit(divisor))),
+        Expr::arith(ArithOp::BitAnd, lane, lit(divisor - 1)),
+    )
+}
+
+#[test]
+fn tiled_read_windows_require_aligned_cuts_and_bounded_offsets() {
+    for (stride, max_step, shift) in [(128, 127, false), (16, 15, true)] {
+        let index = tiled_index(32, stride, max_step, shift);
+        let load = Stmt::Let {
+            var: v(0),
+            value: load_f32("u", index),
+        };
+        let mut p = split_program(vec![load], true, vec![]);
+        let reads = lane_read_windows(&p.stages[0]);
+        let r = reads[0].relative.as_ref().expect("tiled relative proof");
+        assert_eq!(
+            (
+                bytes(&r.bytes_per_unit),
+                bytes(&r.before_bytes),
+                bytes(&r.after_bytes),
+                r.align_rows
+            ),
+            (u64::from(stride) * 4, 0, 0, 32)
+        );
+        let mut claim = reads[0].clone();
+        claim.relative.as_mut().unwrap().align_rows = 1;
+        if let StageSpan::SplitLanes { reads, .. } = &mut p.stages[0].span {
+            *reads = vec![claim];
+        }
+        assert_unproven(&p);
+        if let StageSpan::SplitLanes { reads: stated, .. } = &mut p.stages[0].span {
+            *stated = reads;
+        }
+        validate(&p, &Target::metal()).expect("aligned claim is proven");
+    }
+    let p = split_program(
+        vec![Stmt::Let {
+            var: v(0),
+            value: load_f32("u", tiled_index(32, 16, 16, false)),
+        }],
+        true,
+        vec![],
+    );
+    assert!(
+        lane_read_windows(&p.stages[0])
+            .iter()
+            .all(|r| r.relative.is_none())
+    );
+    let negative = Expr::arith(ArithOp::Sub, tiled_index(32, 16, 15, false), lit(1));
+    let p = split_program(
+        vec![Stmt::Let {
+            var: v(0),
+            value: load_f32("u", negative),
+        }],
+        true,
+        vec![],
+    );
+    assert!(
+        lane_read_windows(&p.stages[0])
+            .iter()
+            .all(|r| r.relative.is_none())
+    );
+}
+
+#[test]
+fn tiled_windows_cover_aliases_multiple_loads_and_vector_edges() {
+    // 64 blocks of 64 plus the lane-within-warp produce [0, 4063].
+    let lane = lane_index();
+    let tile = Expr::arith(
+        ArithOp::Mul,
+        Expr::arith(ArithOp::Div, lane.clone(), lit(32)),
+        lit(4096),
+    );
+    let block = Expr::Convert {
+        value: Box::new(Expr::ScalarOf("index".into())),
+        to: ScalarType::I32,
+        policy: StorePolicy::Ranged {
+            policy: RangeStorePolicy::Trapping,
+            lo: 0,
+            hi: 63,
+        },
+        rounding: Rounding::NearestEven,
+    };
+    let index = add(
+        add(var(0), Expr::arith(ArithOp::Mul, block, lit(64))),
+        Expr::arith(ArithOp::BitAnd, lane, lit(31)),
+    );
+    let p = split_program(
+        vec![
+            Stmt::Let {
+                var: v(0),
+                value: tile,
+            },
+            Stmt::Let {
+                var: v(1),
+                value: Expr::load(buf("u", index), AccessWidth::W4, AlignFact::Element),
+            },
+            Stmt::Let {
+                var: v(2),
+                value: load_f32("u", tiled_index(16, 128, 127, false)),
+            },
+        ],
+        true,
+        vec![],
+    );
+    let reads = lane_read_windows(&p.stages[0]);
+    let r = reads[0].relative.as_ref().unwrap();
+    assert_eq!(
+        (
+            bytes(&r.bytes_per_unit),
+            bytes(&r.before_bytes),
+            bytes(&r.after_bytes),
+            r.align_rows
+        ),
+        (512, 0, 0, 32)
+    );
+
+    // At the last element a vector load crosses the tile, so it is not proven.
+    let p = split_program(
+        vec![Stmt::Let {
+            var: v(0),
+            value: Expr::load(
+                buf("u", tiled_index(32, 16, 15, false)),
+                AccessWidth::W4,
+                AlignFact::Element,
+            ),
+        }],
+        true,
+        vec![],
+    );
+    assert!(
+        lane_read_windows(&p.stages[0])
+            .iter()
+            .all(|r| r.relative.is_none())
+    );
+}
+
+#[test]
+fn tiled_lane_narrowing_requires_a_fitting_domain() {
+    let narrow_lane = Expr::Convert {
+        value: Box::new(lane_index()),
+        to: ScalarType::I32,
+        policy: StorePolicy::Plain,
+        rounding: Rounding::NearestEven,
+    };
+    let base = Expr::arith(
+        ArithOp::Mul,
+        Expr::arith(ArithOp::Div, narrow_lane.clone(), lit(32)),
+        lit(512),
+    );
+    let index = add(base, Expr::arith(ArithOp::BitAnd, narrow_lane, lit(31)));
+    let mut p = split_program(
+        vec![Stmt::Let {
+            var: v(0),
+            value: load_f32("u", index),
+        }],
+        false,
+        vec![],
+    );
+    assert!(lane_read_windows(&p.stages[0])[0].relative.is_some());
+    if let StageSpan::SplitLanes { lanes, .. } = &mut p.stages[0].span {
+        *lanes = Size::lit(u64::from(i32::MAX as u32) + 2);
+    }
+    assert!(
+        lane_read_windows(&p.stages[0])
+            .iter()
+            .all(|r| r.relative.is_none())
+    );
+}
+
+#[test]
+fn tiled_index_multiplication_must_not_wrap() {
+    let lane = Expr::Convert {
+        value: Box::new(lane_index()),
+        to: ScalarType::I32,
+        policy: StorePolicy::Plain,
+        rounding: Rounding::NearestEven,
+    };
+    let signed = |value| {
+        Expr::Const(Constant::Int {
+            ty: ScalarType::I32,
+            value,
+        })
+    };
+    let index = Expr::arith(
+        ArithOp::Mul,
+        Expr::arith(ArithOp::Div, lane, signed(32)),
+        signed(512),
+    );
+    let mut p = split_program(
+        vec![Stmt::Let {
+            var: v(0),
+            value: load_f32("u", index),
+        }],
+        false,
+        vec![],
+    );
+    if let StageSpan::SplitLanes { lanes, .. } = &mut p.stages[0].span {
+        *lanes = Size::lit(1 << 27);
+    }
+    assert!(lane_read_windows(&p.stages[0])[0].relative.is_some());
+    if let StageSpan::SplitLanes { lanes, .. } = &mut p.stages[0].span {
+        *lanes = Size::lit((1 << 28) + 1);
+    }
+    assert!(lane_read_windows(&p.stages[0]).is_empty());
+}
+
+#[test]
+fn widening_does_not_hide_a_wrapped_tiled_base() {
+    let signed = |value| {
+        Expr::Const(Constant::Int {
+            ty: ScalarType::I32,
+            value,
+        })
+    };
+    let lane = Expr::Convert {
+        value: Box::new(lane_index()),
+        to: ScalarType::I32,
+        policy: StorePolicy::Plain,
+        rounding: Rounding::NearestEven,
+    };
+    let base = Expr::arith(
+        ArithOp::Mul,
+        Expr::arith(ArithOp::Div, lane, signed(32)),
+        signed(512),
+    );
+    let index = Expr::Convert {
+        value: Box::new(base),
+        to: ScalarType::I64,
+        policy: StorePolicy::Plain,
+        rounding: Rounding::NearestEven,
+    };
+    let mut p = split_program(
+        vec![Stmt::Let {
+            var: v(0),
+            value: load_f32("u", index),
+        }],
+        false,
+        vec![],
+    );
+    assert!(lane_read_windows(&p.stages[0])[0].relative.is_some());
+    if let StageSpan::SplitLanes { lanes, .. } = &mut p.stages[0].span {
+        *lanes = Size::lit((1 << 28) + 1);
+    }
+    assert!(lane_read_windows(&p.stages[0]).is_empty());
+}
+
+#[test]
+fn narrowing_a_tiled_base_must_fit_its_carrier() {
+    let base = Expr::arith(
+        ArithOp::Mul,
+        Expr::arith(ArithOp::Div, lane_index(), lit(32)),
+        lit(512),
+    );
+    let index = Expr::Convert {
+        value: Box::new(base),
+        to: ScalarType::U8,
+        policy: StorePolicy::Plain,
+        rounding: Rounding::NearestEven,
+    };
+    let mut p = split_program(
+        vec![Stmt::Let {
+            var: v(0),
+            value: load_f32("u", index),
+        }],
+        false,
+        vec![],
+    );
+    assert!(lane_read_windows(&p.stages[0]).is_empty());
+    if let StageSpan::SplitLanes { lanes, .. } = &mut p.stages[0].span {
+        *lanes = Size::lit(32);
+    }
+    assert!(lane_read_windows(&p.stages[0])[0].relative.is_some());
+}
+
+#[test]
+fn tiled_index_checks_intermediate_additions_and_offsets() {
+    let base = Expr::arith(
+        ArithOp::Mul,
+        Expr::arith(ArithOp::Div, lane_index(), lit(3)),
+        lit(30),
+    );
+    let mut p = split_program(
+        vec![Stmt::Let {
+            var: v(0),
+            value: load_f32("u", add(base, lit(20))),
+        }],
+        false,
+        vec![],
+    );
+    assert!(lane_read_windows(&p.stages[0])[0].relative.is_some());
+    if let StageSpan::SplitLanes { lanes, .. } = &mut p.stages[0].span {
+        *lanes = Size::lit(429_496_729);
+    }
+    assert!(lane_read_windows(&p.stages[0]).is_empty());
+
+    let base = Expr::arith(
+        ArithOp::Mul,
+        Expr::arith(ArithOp::Div, lane_index(), lit(32)),
+        lit(512),
+    );
+    let underflow = add(Expr::arith(ArithOp::Sub, base.clone(), lit(1)), lit(1));
+    let wrapped_offset = Expr::arith(ArithOp::BitAnd, add(lit(u32::MAX), lit(1)), lit(31));
+    for index in [underflow, add(base, wrapped_offset)] {
+        let p = split_program(
+            vec![Stmt::Let {
+                var: v(0),
+                value: load_f32("u", index),
+            }],
+            false,
+            vec![],
+        );
+        assert!(lane_read_windows(&p.stages[0]).is_empty());
+    }
+}
+
+#[test]
+fn relative_window_alignment_roundtrips_and_defaults_to_one() {
+    let mut relative = relative_read(0, 0).relative.unwrap();
+    relative.align_rows = 32;
+    let json = serde_json::to_value(&relative).unwrap();
+    assert_eq!(
+        serde_json::from_value::<RelativeRead>(json.clone()).unwrap(),
+        relative
+    );
+    let mut old = json;
+    old.as_object_mut().unwrap().remove("align_rows");
+    assert_eq!(
+        serde_json::from_value::<RelativeRead>(old)
+            .unwrap()
+            .align_rows,
+        1
+    );
+}
+
+#[test]
+fn tiled_read_alignments_combine_by_lcm() {
+    let loads = [6, 8]
+        .into_iter()
+        .enumerate()
+        .map(|(i, d)| Stmt::Let {
+            var: v(i as u32),
+            value: load_f32("u", tiled_index(d, 16, 15, false)),
+        })
+        .collect();
+    let mut p = split_program(loads, true, vec![]);
+    let mut read = lane_read_windows(&p.stages[0]).remove(0);
+    assert_eq!(read.relative.as_ref().unwrap().align_rows, 24);
+    read.relative.as_mut().unwrap().align_rows = 48;
+    if let StageSpan::SplitLanes { reads, .. } = &mut p.stages[0].span {
+        *reads = vec![read.clone()];
+    }
+    validate(&p, &Target::metal()).expect("a stronger alignment is proven");
+    read.relative.as_mut().unwrap().align_rows = 0;
+    if let StageSpan::SplitLanes { reads, .. } = &mut p.stages[0].span {
+        *reads = vec![read];
+    }
+    assert_unproven(&p);
 }

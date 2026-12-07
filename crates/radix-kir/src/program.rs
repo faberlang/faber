@@ -381,6 +381,13 @@ pub struct RelativeRead {
     pub bytes_per_unit: Size,
     pub before_bytes: Size,
     pub after_bytes: Size,
+    /// Partition cuts must be multiples of this many lanes.
+    #[serde(default = "unit_alignment")]
+    pub align_rows: u64,
+}
+
+fn unit_alignment() -> u64 {
+    1
 }
 
 /// The memory an owned write lands in.

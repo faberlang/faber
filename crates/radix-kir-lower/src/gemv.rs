@@ -500,6 +500,7 @@ fn span_of(spec: &GemvSpec, rows_per_group: u32) -> StageSpan {
                 bytes_per_unit: weight_unit_bytes,
                 before_bytes: Size::lit(0),
                 after_bytes: Size::lit(0),
+                align_rows: 1,
             }),
             absolute: None,
         }],
