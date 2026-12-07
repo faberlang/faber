@@ -8,7 +8,11 @@ use std::path::Path;
 fn host_tensor_case_runs_without_device_runtime() {
     let fixture = include_str!("../../../../corpus/reference/case/tensor/host-tensor-test.fab");
     let source = fixture.split_once("+++ faber test\n").unwrap().1;
-    let session = radix::module::driver::Session::new(radix::module::driver::Config::default());
+    let la_pack = super::super::embedded_locale::load_embedded_locale_pack("la")
+        .expect("load embedded la locale pack");
+    let session = radix::module::driver::Session::new(
+        radix::module::driver::Config::default().with_locale_pack(la_pack),
+    );
     let mut unit =
         radix::program::analyze_prepared_program_name(&session, "host-tensor.fab", source)
             .expect("analyze case");

@@ -820,16 +820,18 @@ fn dispatch(command: Command) {
                     );
                     exit_status::exit_usage();
                 }
-                #[cfg(feature = "run")]
-                emit::cmd_emit_ptx(&args, &diagnostic_policy);
-                #[cfg(not(feature = "run"))]
+                #[cfg(all(feature = "run", feature = "kir-ptx"))]
+                {
+                    emit::cmd_emit_ptx(&args, &diagnostic_policy);
+                    return;
+                }
+                #[cfg(not(all(feature = "run", feature = "kir-ptx")))]
                 {
                     eprintln!(
                         "error: `ptx-text` requires runner, device-runtime and kir-ptx features"
                     );
                     exit_status::exit_unavailable();
                 }
-                return;
             }
             if target.is_kir() {
                 let Some(profile) = args.kir_target else {

@@ -1172,6 +1172,7 @@ pub(crate) struct AdmittedDeviceSession {
     pub(crate) stream_chunk_bytes: Option<std::num::NonZeroU64>,
 }
 
+#[cfg(all(feature = "run", feature = "device-runtime"))]
 impl AdmittedDeviceSession {
     /// Test-only: choose the budget the package-derived placement plan reads, letting a
     /// package test hold the allocator roomy while the policy sees a tight limit.
@@ -1180,10 +1181,7 @@ impl AdmittedDeviceSession {
         self.min_budget_bytes = bytes;
         self
     }
-}
 
-#[cfg(all(feature = "run", feature = "device-runtime"))]
-impl AdmittedDeviceSession {
     /// Ask the driver to time every launch on the GPU, as the interpreted device route does when
     /// run statistics were requested. Takes effect for launches encoded after the call; a driver
     /// without timestamp support ignores it.

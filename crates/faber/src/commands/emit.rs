@@ -847,7 +847,7 @@ pub fn is_faber_emit(target: FaberCliTarget) -> bool {
     target.is_faber()
 }
 
-#[cfg(feature = "run")]
+#[cfg(all(feature = "run", feature = "kir-ptx"))]
 pub(super) fn cmd_emit_ptx(
     args: &crate::cli::EmitArgs,
     diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
