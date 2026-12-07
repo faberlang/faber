@@ -101,3 +101,27 @@ main {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "2\n[\"α\", \"β\", \"γ\"]\n[\"a\"]\n");
 }
+
+#[test]
+fn go_import_reference_rejects_keep_diagnostics() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/importa");
+    for (name, expected) in [
+        ("import-missing-member-reject", "E0538"),
+        ("private-reject", "E0568"),
+        ("selective-missing-reject", "E0578"),
+    ] {
+        let path = root.join(format!("{name}.fab"));
+        let (config, _) = faber_cli::package::config_with_locale(Target::HirGo, &path, None, None).unwrap();
+        let result =
+            radix_program::emit::compile_package_result(&config, &path, &faber_cli::package::faber_emission_seams());
+        let codes: Vec<_> = result
+            .compile_result
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .filter_map(|d| d.code.as_deref())
+            .collect();
+        assert_eq!(codes, [expected], "{name}");
+        assert!(result.compile_result.output.is_none(), "{name}: emitted output");
+    }
+}
