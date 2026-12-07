@@ -227,6 +227,16 @@ pub(super) fn check_lockstep_expr(
         || checker.config.target.supports_python_range_lockstep();
     let guarded_range_target =
         checker.config.target.guards_range_lockstep() || (carried_head && carried_range_target);
+    // Go's mixed walker compares machine-range counts before entry. Wider range
+    // carriers still follow their existing admission and backend refusals.
+    let go_machine_mixed = checker.config.target.is_go()
+        && sources.iter().zip(&element_tys).all(|(source, ty)| {
+            !matches!(source.kind, HirExpressionKind::Range { .. })
+                || matches!(
+                    checker.types.get(checker.resolve_inferred_type(*ty)),
+                    Type::Primitive(Primitive::Int)
+                )
+        });
     // A mismatch among exact witnesses is more informative than an unrelated
     // unknown source length, so report it once and do not add `unproven` too.
     if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
@@ -261,7 +271,7 @@ pub(super) fn check_lockstep_expr(
                         )
                     })))
             && !(!threaded
-                && checker.config.target.guards_mixed_range_lockstep()
+                && (checker.config.target.guards_mixed_range_lockstep() || go_machine_mixed)
                 && !carried_head
                 && sources
                     .iter()

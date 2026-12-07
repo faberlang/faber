@@ -527,11 +527,17 @@ impl Target {
         matches!(self, Self::HirTypeScript)
     }
 
+    /// Whether this is the Go source emitter.
+    #[must_use]
+    pub const fn is_go(self) -> bool {
+        matches!(self, Self::HirGo)
+    }
+
     /// Whether a written range product retains inferred wide integer widths
     /// even on an otherwise machine-width checked target.
     #[must_use]
     pub const fn preserves_range_product_width(self) -> bool {
-        matches!(self, Self::HirGo)
+        self.is_go()
     }
 
     /// Static integer width admission policy for non-native (`< 64`) and wide (`> 64`) widths.

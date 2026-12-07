@@ -245,3 +245,43 @@ fn mixed_lane_heads_roundtrip_in_both_orders() {
         assert_eq!(emit(&emitted), emitted);
     }
 }
+
+#[test]
+fn implied_product_heads_keep_their_origin_on_reemission() {
+    for (source, expected) in [
+        (
+            "incipit { itera ante 2 per 1 sit a cum b { nota a, b } }",
+            "itera ante 2 per 1",
+        ),
+        (
+            "incipit { itera ab 0‥2 sit a cum b { nota a, b } }",
+            "itera ab 0 ‥ 2",
+        ),
+    ] {
+        let mut parsed = parse(lex(source));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let mut interner = parsed.interner;
+        let analysis = radix_semantic::analyze(
+            &parsed.program.take().unwrap(),
+            &PassConfig::base(),
+            &mut interner,
+        );
+        assert!(analysis.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ForLoopRangeSourceBinderArityMismatch)));
+        let emitted = FaberCodegen::new(&analysis.types, &interner)
+            .generate(
+                analysis.hir.as_ref().unwrap(),
+                &analysis.presentation,
+                &LaSurface,
+            )
+            .unwrap()
+            .code;
+        assert!(emitted.contains(expected), "{emitted}");
+        let parsed_again = parse(lex(&emitted));
+        assert!(
+            parsed_again.success(),
+            "{:?}\n{emitted}",
+            parsed_again.errors
+        );
+    }
+}

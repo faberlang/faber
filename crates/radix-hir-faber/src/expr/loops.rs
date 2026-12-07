@@ -705,9 +705,7 @@ impl crate::FaberCodegen<'_> {
             if index > 0 {
                 writer.write(", ");
             }
-            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Ab));
-            writer.write(" ");
-            self.write_expr_env(range, env, writer);
+            self.write_itera_clause_source(HirForMode::Range, range, env, writer);
         }
         if bindings.iter().any(|(binder, name)| {
             self.presentation
