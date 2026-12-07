@@ -794,6 +794,12 @@ fn range_lockstep_compares_wide_tensor_extent() {
             "1",
         ),
         (
+            "4294967296, 4294967296, 4294967296, 4294967296",
+            "ante 1 cum a",
+            "1",
+            "340282366920938463463374607431768211456",
+        ),
+        (
             "4294967296, 4294967296, 4294967296, 4294967296, 0",
             "ante 1 cum a",
             "1",
@@ -820,4 +826,32 @@ fn range_lockstep_compares_wide_tensor_extent() {
             "{head}, {shape}"
         );
     }
+}
+
+#[test]
+fn lockstep_reduction_compares_arbitrary_precision_lengths() {
+    let bound = "(340282366920938463463374607431768211456 ↦ inf)";
+    let source = format!(
+        "functio t() → numerus {{ redde reducta via summa ante {bound} cum ante 1 sit a cum b {{ redde 1 }} }}"
+    );
+    let result = crate::test_support::analyze_source_la(&source);
+    let error = result
+        .diagnostics
+        .iter()
+        .find(|e| {
+            e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)
+        })
+        .unwrap_or_else(|| panic!("{:?}", result.diagnostics));
+    let args: Vec<_> = error
+        .args
+        .iter()
+        .map(|arg| (arg.name, arg.value.as_str()))
+        .collect();
+    assert_eq!(
+        args,
+        [
+            ("expected", "340282366920938463463374607431768211456"),
+            ("actual", "1")
+        ]
+    );
 }

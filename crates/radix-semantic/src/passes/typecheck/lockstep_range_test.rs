@@ -176,17 +176,26 @@ fn interval_valued_collection_lockstep_remains_refused() {
 #[test]
 fn range_count_declines_invalid_steps_and_keeps_full_width_counts() {
     assert_eq!(
-        range_length_wide(&range(integer(-3), true, HirRangeKind::Inclusive, Some(0))),
+        range_length_wide(
+            &range(integer(-3), true, HirRangeKind::Inclusive, Some(0)),
+            &TypeTable::new()
+        ),
         None
     );
     assert_eq!(
-        range_length_wide(&range(integer(0), true, HirRangeKind::Exclusive, Some(-2))),
+        range_length_wide(
+            &range(integer(0), true, HirRangeKind::Exclusive, Some(-2)),
+            &TypeTable::new()
+        ),
         None
     );
     let huge = expr(HirExpressionKind::Literal(HirLiteral::Int(u64::MAX)));
     assert_eq!(
-        range_length_wide(&range(huge, true, HirRangeKind::Inclusive, None)),
-        Some(u128::from(u64::MAX) + 1)
+        range_length_wide(
+            &range(huge, true, HirRangeKind::Inclusive, None),
+            &TypeTable::new()
+        ),
+        Some(radix_types::Magnus::from_u128(u128::from(u64::MAX) + 1))
     );
 }
 
@@ -203,8 +212,14 @@ fn range_lockstep_length_large_step_and_descending_neighbor() {
             kind: HirRangeKind::Exclusive,
         })
     };
-    assert_eq!(range_length_wide(&make(integer(0), max())), Some(1));
-    assert_eq!(range_length_wide(&make(max(), integer(0))), Some(1));
+    assert_eq!(
+        range_length_wide(&make(integer(0), max()), &TypeTable::new()),
+        Some(radix_types::Magnus::one())
+    );
+    assert_eq!(
+        range_length_wide(&make(max(), integer(0)), &TypeTable::new()),
+        Some(radix_types::Magnus::one())
+    );
 }
 
 #[test]
@@ -314,4 +329,79 @@ fn empty_range_lockstep_binder_arithmetic_interns_wide_type() {
             arithmetic.then_some(radix_types::NumericWidth::SignedBits(128)),
         );
     }
+}
+
+#[test]
+fn lockstep_reports_exact_beyond_i128_counts_in_pipeline() {
+    let huge = "(340282366920938463463374607431768211456 ↦ inf)";
+    let count = "340282366920938463463374607431768211456";
+    for (head, expected, actual) in [
+        (format!("ante {huge} cum ante 3"), count, "3"),
+        (format!("ante 3 cum ante {huge}"), "3", count),
+        ("ab (-170141183460469231731687303715884105728 ↦ inf) … (170141183460469231731687303715884105727 ↦ inf) cum ante 1".to_owned(), count, "1"),
+        (format!("ante {huge} per {huge} cum ante 2"), "1", "2"),
+        (
+            format!("ab {huge} … (0 ↦ inf) per 2 cum ante 3"),
+            "170141183460469231731687303715884105729",
+            "3",
+        ),
+    ] {
+        let source = format!("incipit {{ itera {head} sit a cum b {{ }} }}");
+        let result = crate::test_support::analyze_source_la(&source);
+        let error = result
+            .diagnostics
+            .iter()
+            .find(|e| e.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch))
+            .unwrap_or_else(|| panic!("{head}: {:?}", result.diagnostics));
+        let args: Vec<_> = error
+            .args
+            .iter()
+            .map(|arg| (arg.name, arg.value.as_str()))
+            .collect();
+        assert_eq!(args, [("expected", expected), ("actual", actual)]);
+        assert_eq!(
+            result.diagnostics.len(),
+            1,
+            "{head}: {:?}",
+            result.diagnostics
+        );
+    }
+    for head in [
+        format!("ante {huge} cum ante {huge}"),
+        format!("ante {huge} per {huge} cum ante 1"),
+        "ante -2 cum ante 0".to_owned(),
+    ] {
+        let source = format!("incipit {{ itera {head} sit a cum b {{ }} }}");
+        let result = crate::test_support::analyze_source_la(&source);
+        assert!(result.success(), "{head}: {:?}", result.diagnostics);
+    }
+}
+
+#[test]
+fn lockstep_english_mixed_later_axis_reports_exact_large_count() {
+    let source = "main { for from [1, 2] with [3, 4] with exclusive (340282366920938463463374607431768211456 ↦ inf) let a with b with c { } }";
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let result = crate::test_support::analyze_source_with_config(source, config);
+    let error = result
+        .diagnostics
+        .iter()
+        .find(|error| error.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch))
+        .unwrap_or_else(|| panic!("{:?}", result.diagnostics));
+    let args: Vec<_> = error
+        .args
+        .iter()
+        .map(|arg| (arg.name, arg.value.as_str()))
+        .collect();
+    assert_eq!(
+        args,
+        [
+            ("expected", "2"),
+            ("actual", "340282366920938463463374607431768211456")
+        ]
+    );
+    assert_eq!(result.diagnostics.len(), 1, "{:?}", result.diagnostics);
 }

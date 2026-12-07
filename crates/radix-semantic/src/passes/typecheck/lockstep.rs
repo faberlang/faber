@@ -35,6 +35,7 @@
 // parent module provides shared imports for typechecking
 use super::*;
 use radix_lexer::Span;
+use radix_types::Magnus;
 
 /// Check source/binder alignment, type loop-local names, and check the body.
 ///
@@ -120,7 +121,7 @@ pub(super) fn check_lockstep_expr(
         {
             all_tensor_sources = false;
             element_tys.push(bound);
-            lengths.push(range_length_wide(source));
+            lengths.push(range_length_wide(source, checker.types));
             continue;
         }
         let dispatch_ty = checker
@@ -131,11 +132,14 @@ pub(super) fn check_lockstep_expr(
         let (element, length) = match source_kind {
             Type::Array(inner) => {
                 all_tensor_sources = false;
-                (inner, source_length(checker, source).map(u128::from))
+                (inner, source_length(checker, source).map(Magnus::from_u64))
             }
             Type::BoundedArray { element, .. } | Type::RangedArray { element, .. } => {
                 all_tensor_sources = false;
-                (element, source_length(checker, source).map(u128::from))
+                (
+                    element,
+                    source_length(checker, source).map(Magnus::from_u64),
+                )
             }
             Type::Tensor(elem, shape) => {
                 tensor_shapes.push((shape, source.span));
@@ -240,9 +244,9 @@ pub(super) fn check_lockstep_expr(
     // A mismatch among exact witnesses is more informative than an unrelated
     // unknown source length, so report it once and do not add `unproven` too.
     if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
-        let expected_length = lengths.iter().flatten().copied().next();
+        let expected_length = lengths.iter().flatten().next();
         if let Some(expected) = expected_length
-            && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)
+            && let Some(actual) = lengths.iter().flatten().find(|actual| *actual != expected)
         {
             checker.errors.push(
                 SemanticError::from_id(
@@ -335,7 +339,7 @@ pub(super) fn check_range_lockstep_lengths(
         .iter()
         .map(|source| {
             if matches!(source.kind, HirExpressionKind::Range { .. }) {
-                range_length_wide(source)
+                range_length_wide(source, checker.types)
             } else {
                 let ty = source.ty?;
                 let ty = checker
@@ -351,9 +355,9 @@ pub(super) fn check_range_lockstep_lengths(
             }
         })
         .collect();
-    let expected = lengths.iter().flatten().copied().next();
+    let expected = lengths.iter().flatten().next();
     if let Some(expected) = expected
-        && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)
+        && let Some(actual) = lengths.iter().flatten().find(|actual| *actual != expected)
     {
         checker.errors.push(
             SemanticError::from_id(
@@ -379,31 +383,84 @@ pub(super) fn check_range_lockstep_lengths(
 }
 
 /// Exact count for a literal interval, without assuming dynamic steps are valid.
-fn range_length_wide(source: &HirExpression) -> Option<u128> {
+fn range_length_wide(source: &HirExpression, types: &TypeTable) -> Option<Magnus> {
     let HirExpressionKind::Range {
         start,
         end,
         step,
-        step_fact: _,
         implied_start,
         kind,
+        ..
     } = &source.kind
     else {
         return None;
     };
-    let start = super::integer_range::const_int_value(start)?;
-    let end = super::integer_range::const_int_value(end)?;
+    let start = exact_range_bound(start, types)?;
+    let end = exact_range_bound(end, types)?;
     let step = match step {
-        Some(step) => super::integer_range::const_int_value(step)?,
-        None => 1,
+        Some(step) => exact_range_bound(step, types)?,
+        None => Magnus::one(),
     };
-    literal_range_length_wide(
-        start,
-        end,
-        step,
-        matches!(kind, radix_hir::HirRangeKind::Inclusive),
-        *implied_start,
-    )
+    if step <= Magnus::zero() {
+        return None;
+    }
+    if *implied_start && end < start {
+        return Some(Magnus::zero());
+    }
+    if let (Some(start), Some(end), Some(step)) = (start.to_i128(), end.to_i128(), step.to_i128())
+        && let Some(length) = literal_range_length_wide(
+            start,
+            end,
+            step,
+            matches!(kind, radix_hir::HirRangeKind::Inclusive),
+            *implied_start,
+        )
+    {
+        return Some(Magnus::from_u128(length));
+    }
+    let distance = (&end - &start).abs();
+    let inclusive = matches!(kind, radix_hir::HirRangeKind::Inclusive);
+    if inclusive {
+        Some(&distance.div_floor(&step).ok()? + &Magnus::one())
+    } else if distance.is_zero() {
+        Some(Magnus::zero())
+    } else {
+        Some(&(&distance - &Magnus::one()).div_floor(&step).ok()? + &Magnus::one())
+    }
+}
+
+// Conversion to an unbounded integer preserves every integer literal exactly.
+// Other conversions may clamp, wrap, invoke a route, or recover, so do not fold them here.
+fn exact_range_bound(expr: &HirExpression, types: &TypeTable) -> Option<Magnus> {
+    if let HirExpressionKind::Conversion {
+        source,
+        target: radix_hir::HirConversionTarget::Type(target),
+        params,
+        recovery: None,
+        route: None,
+        ..
+    } = &expr.kind
+        && params.is_empty()
+        && matches!(types.get(*target), Type::SizedNumeric(Primitive::Int, width) if width.is_unbounded())
+        && is_integer_literal(source)
+    {
+        return super::integer_range::const_int_exact(source);
+    }
+    let value = super::integer_range::const_int_exact(expr)?;
+    // Large arithmetic may have overflowed a bounded intermediate before reaching
+    // this bound. Only extend the old i128 proof to unbounded literal values.
+    (value.to_i128().is_some() || is_integer_literal(expr)).then_some(value)
+}
+
+fn is_integer_literal(expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::BigInt(_)) => true,
+        HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => matches!(
+            inner.kind,
+            HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::BigInt(_))
+        ),
+        _ => false,
+    }
 }
 
 fn literal_range_length_wide(
@@ -461,10 +518,10 @@ fn source_length(checker: &TypeChecker<'_>, source: &HirExpression) -> Option<u6
 /// still receive `itera_lockstep_source_requires_lista` and can never be
 /// admitted by this proof.
 pub(super) fn tensor_static_length(checker: &mut TypeChecker<'_>, shape: IndexId) -> Option<u64> {
-    u64::try_from(tensor_static_length_wide(checker, shape)?).ok()
+    tensor_static_length_wide(checker, shape)?.to_u64()
 }
 
-fn tensor_static_length_wide(checker: &mut TypeChecker<'_>, shape: IndexId) -> Option<u128> {
+fn tensor_static_length_wide(checker: &mut TypeChecker<'_>, shape: IndexId) -> Option<Magnus> {
     let shape = checker.canonicalize_index(shape);
     let extents = match checker.types.get_index(shape) {
         IndexExpr::Tuple(dimensions) => dimensions.clone(),
@@ -480,11 +537,11 @@ fn tensor_static_length_wide(checker: &mut TypeChecker<'_>, shape: IndexId) -> O
         .collect();
     let extents = extents?;
     if extents.contains(&0) {
-        return Some(0);
+        return Some(Magnus::zero());
     }
-    extents.into_iter().try_fold(1_u128, |length, extent| {
-        length.checked_mul(u128::from(extent))
-    })
+    Some(extents.into_iter().fold(Magnus::one(), |length, extent| {
+        &length * &Magnus::from_u64(extent)
+    }))
 }
 
 fn all_pair_lengths_proven(checker: &TypeChecker<'_>, sources: &[HirExpression]) -> bool {

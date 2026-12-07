@@ -757,7 +757,7 @@ impl crate::FaberCodegen<'_> {
         else {
             return;
         };
-        self.write_expr_env(start, env, writer);
+        self.write_expr_prec_env(start, 9, env, writer);
         let glyph = match kind {
             HirRangeKind::Exclusive => "‥",
             HirRangeKind::Inclusive => "…",
@@ -765,12 +765,12 @@ impl crate::FaberCodegen<'_> {
         writer.write(" ");
         writer.write(glyph);
         writer.write(" ");
-        self.write_expr_env(end, env, writer);
+        self.write_expr_prec_env(end, 9, env, writer);
         if let Some(step) = step {
             writer.write(" ");
             writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Per));
             writer.write(" ");
-            self.write_expr_env(step, env, writer);
+            self.write_expr_prec_env(step, 9, env, writer);
         }
     }
 

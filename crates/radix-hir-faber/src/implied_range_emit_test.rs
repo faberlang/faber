@@ -1055,3 +1055,74 @@ fn mixed_lane_head_with_distinct_domains_stays_nested() {
     assert_eq!(emitted.matches("for range").count(), 2, "{emitted}");
     assert!(!emitted.contains(", range"), "{emitted}");
 }
+
+#[test]
+fn explicit_range_shift_bounds_roundtrip_through_pipeline() {
+    struct Surface<'a>(radix_semantic::locale::KeywordSurface<'a>);
+    impl KeywordSurface for Surface<'_> {
+        fn keyword(&self, kind: TokenKind) -> &str {
+            self.0.keyword(kind)
+        }
+        fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+            self.0.contextual_keyword(id)
+        }
+        fn type_surface(&self, kind: TypeBindingKind) -> &str {
+            self.0.type_surface(kind)
+        }
+        fn intrinsic_surface(&self, key: &str) -> Option<String> {
+            self.0.intrinsic_surface(key).map(str::to_owned)
+        }
+    }
+    let source = "fn walk(int a, int b, int s) { for range (a ⇐ 1) ‥ (b ⇐ 1) step (s ⇐ 1) let i { print i } for range (a ⇐ 1) ‥ (b ⇐ 1) with exclusive (b ⇐ 1) let i with j { print i, j } }\nmain { walk(1, 2, 1) }";
+    let pack = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("en"),
+    )
+    .unwrap();
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let parse = |source: &str| {
+        radix_parser::parse(radix_lexer::lex_with_locale_pack(
+            source,
+            config.locale_pack.as_ref().unwrap(),
+        ))
+    };
+    let mut parsed = parse(source);
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let surface = Surface(radix_semantic::locale::KeywordSurface::locale(
+        config.locale_pack.as_ref().unwrap(),
+    ));
+    let emitted = FaberCodegen::new(&analysis.types, &parsed.interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &surface,
+        )
+        .unwrap()
+        .code;
+    assert!(
+        emitted.contains("range (a ⇐ 1) ‥ (b ⇐ 1) with exclusive (b ⇐ 1)"),
+        "{emitted}"
+    );
+    assert!(
+        emitted.contains("range (a ⇐ 1) ‥ (b ⇐ 1) step (s ⇐ 1)"),
+        "{emitted}"
+    );
+    let mut reparsed = parse(&emitted);
+    assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
+    let reanalysis = radix_semantic::analyze(
+        &reparsed.program.take().unwrap(),
+        &config,
+        &mut reparsed.interner,
+    );
+    assert!(
+        reanalysis.success(),
+        "{:?}\n{emitted}",
+        reanalysis.diagnostics
+    );
+}
