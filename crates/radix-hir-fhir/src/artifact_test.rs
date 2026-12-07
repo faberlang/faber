@@ -124,6 +124,11 @@ fn generic_call_ids_round_trip_and_reject_dangling_sites() {
     artifact.resolved_generic_calls[0].call_id = None;
     let decoded = crate::decode_sexp(&crate::encode_sexp(&artifact).unwrap()).unwrap();
     assert_eq!(decoded.resolved_generic_calls[0].call_id, None);
+
+    let bytes = postcard::to_allocvec(&artifact).expect("serialize artifact without a call ID");
+    let decoded: HirArtifact =
+        postcard::from_bytes(&bytes).expect("decode artifact without a call ID");
+    assert_eq!(decoded.resolved_generic_calls[0].call_id, None);
 }
 
 #[test]
