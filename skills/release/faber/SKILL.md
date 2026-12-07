@@ -75,6 +75,8 @@ main {
 | Prior | Faber |
 | --- | --- |
 | `let x = 1` | `let _ x ← 1` (type slot required) |
+| `fn f(name: T)` | `fn f(T name)` (type-first parameters) |
+| `class C { T x }` | `class C { let T x }` (`let`/`mut`/`const` required on fields) |
 | `==`, `!=` | `≡`, `≢` |
 | `<`, `>`, `<=`, `>=` | `≺`, `≻`, `≼`, `≽` |
 | `&&`, `||`, `!` | `and`, `or`, `not` |
@@ -89,22 +91,21 @@ at hand. `faber skill list` shows the installed menu.
 
 ## Working loop
 
-1. Search the embedded corpus for the construct you need, then inspect a
-   complete example in the same locale. `faber explain --list` lists terms;
-   `faber explain fn` explains a term.
-2. Adapt the example to your program and run `faber check program.fab`.
-   Read the diagnostic and use `faber explain` with its code or term. Check
-   again after making a change.
-3. Run with `faber run program.fab`; use `--device cpu` when running kernels
-   on a CPU. `faber format program.fab` reports formatting drift without writing;
-   `faber format program.fab --write` applies formatting.
+1. Read the relevant topic skill (`faber-types`, `faber-collections`,
+   `faber-packages`, `faber-errors`, `faber-norma`, or `faber-kernels`) and
+   start writing your `.fab` files immediately.
+2. Run `faber check` early and often. Read the diagnostic and run
+   `faber explain <code|term|type>` only when you hit an unfamiliar error or
+   method; use `faber corpus search <term>` when you need a full reference
+   program.
+3. Run with `faber run program.fab` or `faber test`; use `--device cpu` when
+   running kernels on a CPU. `faber format program.fab` reports formatting drift
+   without writing; `faber format program.fab --write` applies formatting.
 
-For function declarations and their parameter and return types, search the
-corpus for `function` and inspect complete examples. For collection and tensor code, search by
-operation (`list`, `reduce`, `tensor`, or `kernel`) rather than guessing syntax.
-Unbounded lists need the host heap and cannot be used inside a kernel; search
-`kernel` for device-compatible examples. Inspect the result of any operation
-that can fail and handle its error as shown by a checked example.
+For Norma standard-library modules, run `faber doc norma:<module>` directly
+rather than guessing signatures. Unbounded lists need the host heap and cannot
+be used inside a kernel. Inspect the result of any operation that can fail and
+handle its error with `do`/`catch`, `⊥`, or a declared `⇥ E` channel.
 
 ## Common language traps
 

@@ -72,6 +72,30 @@ main {
 }
 ```
 
+## Maps and defaults
+
+On a `map<K, V>`, bracket indexing `counts[k]` traps when `k` is absent and is
+non-optional. Use `.get(k) coalesce default` to read a possibly-missing key,
+and reserve `⊥` strictly for failable calls (`⇥ E`) or conversions:
+
+| Need | Form |
+| --- | --- |
+| Optional value (`T ∪ none`), e.g. `map.get(k)`, `list.get(i)` | `counts.get(k) coalesce 0` |
+| Failable call or conversion (`⇥ E`), e.g. `s ↦ int`, `xs.at(i)` | `s ↦ int ⊥ 0` |
+
+```fab
+import from "norma:console" let console
+
+main {
+    mut map<string, int> counts ← empty
+    for from ["auth", "api", "auth"] let svc {
+        let int cur ← counts.get(svc) coalesce 0
+        counts[svc] ← cur + 1
+    }
+    console.print("auth=§"(counts.get("auth") coalesce 0))
+}
+```
+
 Use `a ‥ b` for an exclusive-end range and `a … b` for inclusive; two-ended
 ranges may descend. `for exclusive n let i` starts at zero and ascends. A
 mutation that changes the shape of the collection being walked is not allowed.

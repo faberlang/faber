@@ -6,6 +6,7 @@ throwaway directory and handed to `faber check`.  The info string carries the
 block's contract:
 
   ```fab               the block must pass `faber check`
+  ```fab file=a/b.fab  stage the block at `a/b.fab` (enabling sibling imports) and check it
   ```fab reject=CODE   the block must fail, and CODE must appear in the output
   ```fab fragment      an incomplete excerpt; skipped and listed
 
@@ -71,6 +72,7 @@ class Contract:
     skipped: bool
     detail: str
     valid: bool = True
+    file: str | None = None
 
 
 @dataclass(frozen=True)
@@ -119,16 +121,28 @@ def contract_for(info: str) -> Contract:
     tokens = info.split()[1:]
     if not tokens:
         return Contract(ok=True, skipped=False, detail="must pass")
+    staged_file: str | None = None
+    reject_code: str | None = None
     for token in tokens:
         if token == "fragment":
             return Contract(ok=True, skipped=True, detail="fragment")
+        if token.startswith("file="):
+            rel = token[len("file=") :]
+            rel_path = Path(rel)
+            if not rel or rel_path.is_absolute() or ".." in rel_path.parts:
+                return Contract(ok=False, skipped=False, detail=f"invalid file= path `{rel}`", valid=False)
+            staged_file = rel
+            continue
         if token.startswith("reject="):
             code = token[len("reject=") :]
             if not code:
                 return Contract(ok=False, skipped=False, detail="empty reject= code", valid=False)
-            return Contract(ok=False, skipped=False, detail=f"reject={code}")
+            reject_code = code
+            continue
         return Contract(ok=False, skipped=False, detail=f"unknown attribute `{token}`", valid=False)
-    return Contract(ok=True, skipped=False, detail="must pass")
+    if reject_code is not None:
+        return Contract(ok=False, skipped=False, detail=f"reject={reject_code}", file=staged_file)
+    return Contract(ok=True, skipped=False, detail="must pass", file=staged_file)
 
 
 def check_block(faber: str, directory: Path, line: int, info: str, source: str) -> Outcome:
@@ -139,7 +153,11 @@ def check_block(faber: str, directory: Path, line: int, info: str, source: str) 
     if not contract.valid:
         return Outcome(contract=contract, passed=False, detail=contract.detail)
 
-    path = directory / f"block-{line}.fab"
+    if contract.file is not None:
+        path = directory / contract.file
+        path.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        path = directory / f"block-{line}.fab"
     path.write_text(source, encoding="utf-8")
     result = subprocess.run(
         [faber, "check", str(path)],

@@ -19,7 +19,7 @@ helper function outside `main` requires `⇥ fault.IoFault`, `do`/`catch`, or `�
 | --- | --- |
 | `norma:console` | `console.print(...)` / `write_line(...)` output (`⇥ fault.IoFault`); `read_line()` returns optional input. |
 | `norma:fs` | `read_file` into a typed `string`, `read_bytes`, `read_lines`, and write operations. File operations can fail. |
-| `norma:process` | `argv()` for arguments, `read_env(name)` for optional environment data, `cwd()` for working directory. |
+| `norma:process` | `argv()` for arguments, `exit_process(code)` for exit status, `read_env(name)` for optional env, `cwd()` for working directory. |
 | `norma:text` | `join(segments, separator)`, `reverse`, `chars`; string methods cover trim/split/case. |
 | `norma:json` | `parse(wire)` is failable; `try_parse(wire)` returns an optional; `stringify(document)` renders JSON. |
 | `norma:csv` | `parse(wire)` yields rows of strings; `stringify(rows)` renders them. |

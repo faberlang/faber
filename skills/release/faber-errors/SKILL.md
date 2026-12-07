@@ -31,7 +31,7 @@ class Acct {
 }
 
 main {
-    mut Acct a ← Acct { bal = 10 }
+    mut Acct a ← Acct { bal ← 10 }
     mut string msg ← ""
 
     do {

@@ -13,34 +13,46 @@ constructed with `{ name ← "Ada" }`; an expected record type may provide its
 shape. An `enum` is a closed set of named values; a `union` can carry fields.
 Use `match` for closed enum/union sets, `match all` to require exhaustiveness,
 and `switch` for open values such as strings or numbers. Match is a statement,
-not a value expression. This complete union example uses generic payloads:
+not a value expression. In multi-field variant patterns, write `let` once
+before the comma-separated binding list (`case Add let left, right`). This
+complete example covers `class` fields, `←` construction, and a multi-field
+`union` matched exhaustively:
 
 ```fab
 import from "norma:console" let console
 
-union Opt<T> {
-    Some {
-        T v
-    },
-    Nada
+class Point {
+    let string label
+    mut int x
+    mut int y
 }
 
-fn unwrap_or<T>(Opt<T> o, T d) → T {
-    match o {
-        case Some let v {
-            return v
+union Expr {
+    Num {
+        int value
+    },
+    Add {
+        int left
+        int right
+    }
+}
+
+fn eval(Expr e) → int {
+    match all e {
+        case Num let value {
+            return value
         }
-        case Nada {
-            return d
+        case Add let left, right {
+            return left + right
         }
     }
 }
 
 main {
-    let Opt<int> a ← variant Some { v = 4 } ∷ Opt<int>
-    let Opt<int> b ← variant Nada ∷ Opt<int>
-    console.print("§"(unwrap_or(a, 0)))
-    console.print("§"(unwrap_or(b, 0)))
+    mut Point p ← Point { label ← "origin", x ← 0, y ← 0 }
+    p.x ← 3
+    let Expr sum ← variant Add { left ← p.x, right ← 4 }
+    console.print("§: §"(p.label, eval(sum)))
 }
 ```
 

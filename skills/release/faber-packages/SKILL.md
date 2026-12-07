@@ -9,35 +9,87 @@ description: "Set up packages, imports, command-line arguments, tests, and build
 or initializes the named directory. The generated `faber.toml` is the package
 authority, with `[package]` name/version/edition, `[paths]` source and entry,
 and `[build]` kind. Typical source layout is `src/main.fab` plus sibling
-modules. Import an exported sibling with `import from "./mod" let { a, b }`;
-selective imports bind names, while `public` re-exports. Use the same locale
-within each source file.
+modules.
 
-## Entry and arguments
+Mark exported declarations in a sibling module with `@ public`, then import
+them with `import from "./port" let { parse_port }` (add `public` before `let`
+to re-export). Unmarked top-level declarations are private to their file. Use
+the same locale within each source file.
+
+## Entry, arguments, exit codes, and tests
 
 `main { ... }` is an entry point. `main args args { ... }` binds the argument
 list: **`args[0]` is the first user argument, not the executable name**.
 Check `args.length()` or use `args.get(0)` before indexing an optional input.
-This entry prints the raw user arguments:
+For a dynamic non-zero exit code (such as CLI argument or I/O errors), call
+`process.exit_process(1)` from `norma:process` (`faber doc norma:process`); a
+fixed exit code can also be written on the header (`main args args exit 1 { ... }`).
 
-```fab
-import from "norma:console" let console
+Write `test "description" { assert condition }` in a `+++ faber test` section
+beside the program or in a test-only `.fab` file (prefer test sections for new
+tests). This two-file package exports `parse_port` from `src/port.fab`, imports
+it in `src/main.fab`, handles `main args` and dynamic `exit_process(1)`, and
+tests both success and failable errors:
 
-main args args {
-    console.print("§"(args))
+`src/port.fab`:
+
+```fab file=src/port.fab
+@ public
+fn parse_port(string raw) → int ⇥ string {
+    let int port ← raw ↦ int ⊥ (-1)
+    if port ≼ 0 {
+        throw "invalid port"
+    }
+    return port
 }
 ```
 
-The `exit expr` entry clause, as in `main args args exit 1 { ... }`, supplies a process exit code;
-inspect `faber corpus search exitus` for a complete example. `norma:process.argv()`
-is another way to obtain arguments; use live `faber doc norma:process`.
+`src/main.fab`:
 
-## Tests and building
+```fab file=src/main.fab
++++ faber
+import from "norma:console" let console
+import from "norma:process" let process
+import from "./port" let { parse_port }
 
-Write `test "description" { assert condition }` in a `+++ faber test` section
-beside the program or in a test-only `.fab` file. `.proba` files remain
-supported; prefer test sections for new tests. Run `faber test` from the
-package. Test-only files are not importable and are not program entry files.
-`assert` is fatal, not a catchable error. Run `faber check` before
-`faber build -o dist`; see `faber build --help` for target options.
+main args args {
+    let string raw ← args.get(0) coalesce ""
+    mut string err_msg ← ""
+    mut int port ← 0
+    do {
+        port ← parse_port(raw)
+    }
+    catch err {
+        err_msg ← err
+    }
+    if err_msg ≢ "" {
+        console.print("error: §"(err_msg))
+        process.exit_process(1)
+    }
+    console.print("§"(port))
+}
+
++++ faber test
+test "parses valid port" {
+    assert parse_port("8080") ⊥ 0 ≡ 8080
+}
+
+test "rejects invalid port" {
+    mut bool failed ← false
+    do {
+        let int ? ← parse_port("bad")
+    }
+    catch err {
+        failed ← err ≡ "invalid port"
+    }
+    assert failed
+}
+```
+
+## Testing and building
+
+Run `faber test` from the package root. Test-only files are not importable and
+are not program entry files. `assert` is fatal, not a catchable error. Run
+`faber check` before `faber build -o dist`; see `faber build --help` for target
+options.
 
