@@ -2851,3 +2851,91 @@ fn exhausted_query_preserves_flow_guard_without_poisoning_cache() {
     facts.range_depth = 0;
     assert_eq!(facts.range(&Expr::Var(guarded)), (Some(42), Some(42)));
 }
+
+#[test]
+fn flow_guard_on_constant_multiple_tightens_factor_and_aligned_product() {
+    let params = vec![
+        Param::Scalar {
+            name: "lane_u32".into(),
+            ty: Type::Scalar(ScalarType::U32),
+        },
+        Param::Scalar {
+            name: "unbounded_i64".into(),
+            ty: Type::Scalar(ScalarType::I64),
+        },
+    ];
+    let factor = expr::convert(
+        Expr::arith(ArithOp::Shr, expr::scalar_of("lane_u32"), expr::lit_u32(5)),
+        ScalarType::I64,
+    );
+    let product = Expr::arith(ArithOp::Mul, factor.clone(), i64_lit(4096));
+    let mut facts = Facts::analyze(&Vec::new(), &params, None);
+    let guard = Expr::compare(CompareOp::Gt, product.clone(), i64_lit(i32::MAX.into()));
+    let mark = facts.push_flow_guard(&guard, false);
+    assert_eq!(facts.range(&factor), (Some(0), Some(524_287)));
+    assert_eq!(facts.range(&product), (Some(0), Some(2_147_479_552)));
+    assert!(facts.proven_in(
+        &Expr::arith(ArithOp::Add, product.clone(), i64_lit(4095)),
+        i32::MIN.into(),
+        i32::MAX.into(),
+    ));
+    facts.pop_guards(mark);
+
+    // Negative: an unbounded factor whose product could overflow i64 must not
+    // be tightened via exact division.
+    let wide_factor = expr::scalar_of("unbounded_i64");
+    let wide_product = Expr::arith(ArithOp::Mul, wide_factor.clone(), i64_lit(4096));
+    let wide_guard = Expr::compare(
+        CompareOp::Gt,
+        wide_product.clone(),
+        i64_lit(i32::MAX.into()),
+    );
+    let wide_mark = facts.push_flow_guard(&wide_guard, false);
+    assert_eq!(
+        facts.range(&wide_factor),
+        (Some(i64::MIN.into()), Some(i64::MAX.into()))
+    );
+    assert_eq!(
+        facts.range(&wide_product),
+        (Some(i128::from(i64::MIN) * 4096), Some(i32::MAX.into()))
+    );
+    facts.pop_guards(wide_mark);
+
+    // Reassigning a mutable factor `m` after guarding `let p = m * 2` must
+    // invalidate the derived guard on `m`.
+    let m = VarId(10);
+    let p = VarId(11);
+    let init_m = expr::convert(expr::scalar_of("lane_u32"), ScalarType::I64);
+    let p_expr = Expr::arith(ArithOp::Mul, Expr::Var(m), i64_lit(2));
+    let mut_body = vec![
+        Stmt::Var {
+            var: m,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Assign {
+            var: m,
+            value: init_m.clone(),
+        },
+        Stmt::Let {
+            var: p,
+            value: p_expr.clone(),
+        },
+        Stmt::Assign {
+            var: m,
+            value: expr::scalar_of("unbounded_i64"),
+        },
+    ];
+    let mut mut_facts = Facts::analyze(&mut_body, &params, None);
+    mut_facts.record_flow_assign(m, &init_m);
+    mut_facts.pin_let(p, &p_expr);
+    let p_guard = Expr::compare(CompareOp::Gt, Expr::Var(p), i64_lit(101));
+    let p_mark = mut_facts.push_flow_guard(&p_guard, false);
+    assert_eq!(mut_facts.range(&Expr::Var(m)), (Some(0), Some(50)));
+    assert_eq!(mut_facts.range(&Expr::Var(p)), (Some(0), Some(100)));
+    mut_facts.invalidate_flow_var(m);
+    assert_eq!(
+        mut_facts.range(&Expr::Var(m)),
+        (Some(i64::MIN.into()), Some(i64::MAX.into()))
+    );
+    mut_facts.pop_guards(p_mark);
+}

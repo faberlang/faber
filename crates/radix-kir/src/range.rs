@@ -523,13 +523,86 @@ impl Facts {
 
         if let Some(iv) = imp.left_bound {
             self.flow.push_flow_guard(left.clone(), iv, vars.clone());
+            self.push_product_flow_guard(left, iv, &vars);
         }
         if let Some(iv) = imp.right_bound {
             self.flow.push_flow_guard(right.clone(), iv, vars.clone());
+            self.push_product_flow_guard(right, iv, &vars);
         }
         if let Some((lhs, rhs, inclusive)) = imp.symbolic {
             self.flow
                 .push_flow_symbolic(lhs.clone(), rhs.clone(), inclusive, vars);
+        }
+    }
+
+    /// Tighten a flow guard on `factor * k` (for constant `k >= 2` with
+    /// proven non-wrapping multiplication in `ty`) to both `factor` and the
+    /// exact multiple-aligned interval of `factor * k`.
+    fn push_product_flow_guard(&mut self, target: &Expr, iv: Interval, vars: &BTreeSet<VarId>) {
+        let mul_expr = match target {
+            Expr::Arith(ArithOp::Mul, _, _) => Some(target.clone()),
+            Expr::Var(var) => match self.flow.lookup_flow_predicate(*var) {
+                FlowPredicateLookup::Live(value) => Some(value.clone()),
+                FlowPredicateLookup::Invalidated => None,
+                FlowPredicateLookup::Unpinned => self
+                    .defs
+                    .single_plain_let(*var)
+                    .filter(|value| is_immutable_expr(value, &self.defs))
+                    .cloned(),
+            }
+            .filter(|expr| matches!(expr, Expr::Arith(ArithOp::Mul, _, _))),
+            _ => None,
+        };
+        let Some(Expr::Arith(ArithOp::Mul, a, b)) = mul_expr else {
+            return;
+        };
+        let (factor, ty, k) = match (a.as_ref(), b.as_ref()) {
+            (other, Expr::Const(Constant::Int { ty, value })) if *value >= 2 => {
+                (other, *ty, *value)
+            }
+            (Expr::Const(Constant::Int { ty, value }), other) if *value >= 2 => {
+                (other, *ty, *value)
+            }
+            _ => return,
+        };
+        let Some((ty_lo, ty_hi)) = integer_range(ty) else {
+            return;
+        };
+        let (Some(f_lo), Some(f_hi)) = self.range(factor) else {
+            return;
+        };
+        let fits = f_lo
+            .checked_mul(k)
+            .is_some_and(|p| p >= ty_lo && p <= ty_hi)
+            && f_hi
+                .checked_mul(k)
+                .is_some_and(|p| p >= ty_lo && p <= ty_hi);
+        if !fits {
+            return;
+        }
+        let q_lo =
+            iv.0.and_then(|lo| lo.checked_add(k - 1))
+                .map(|n| n.div_euclid(k));
+        let q_hi = iv.1.map(|hi| hi.div_euclid(k));
+        if let (Some(lo), Some(hi)) = (q_lo, q_hi)
+            && lo > hi
+        {
+            return;
+        }
+        let factor_iv = (q_lo, q_hi);
+        if factor_iv != UNBOUNDED {
+            let mut guard_vars = vars.clone();
+            collect_vars_in_expr(factor, &mut guard_vars);
+            self.flow
+                .push_flow_guard(factor.clone(), factor_iv, guard_vars.clone());
+            let product_iv = (
+                q_lo.and_then(|q| q.checked_mul(k)),
+                q_hi.and_then(|q| q.checked_mul(k)),
+            );
+            if product_iv != UNBOUNDED {
+                self.flow
+                    .push_flow_guard(target.clone(), product_iv, vars.clone());
+            }
         }
     }
 
