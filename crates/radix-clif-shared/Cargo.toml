@@ -12,5 +12,8 @@ cranelift-jit = "=0.136.2"
 cranelift-module = "=0.136.2"
 cranelift-native = "=0.136.2"
 
+cranelift-frontend = "=0.136.2"
+radix-kir-math = { path = "../radix-kir-math" }
+
 [lints]
 workspace = true

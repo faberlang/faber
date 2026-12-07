@@ -312,6 +312,39 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         )))
     }
 
+    pub(super) fn scalar_sincos(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+        return_ty: MirType,
+    ) -> Result<Value, RunnerError> {
+        let [x] = args else {
+            return Err(RunnerError::internal(span, "sincos arity"));
+        };
+        let Value::Float(x) = self.eval_operand(x, span)? else {
+            return Err(RunnerError::internal(span, "sincos operand type mismatch"));
+        };
+        let radix_types::Type::Tuple(members) = self.types.get(return_ty.semantic_id()) else {
+            return Err(RunnerError::internal(span, "sincos result type mismatch"));
+        };
+        let [sine_ty, _] = members.as_slice() else {
+            return Err(RunnerError::internal(span, "sincos result arity"));
+        };
+        let width = self
+            .prepared
+            .width_facts
+            .effective(self.types, *sine_ty)
+            .unwrap_or(NumericWidth::F64);
+        let (sin, cos) = libm::sincos(x);
+        let format = width
+            .float_format()
+            .unwrap_or(radix_types::FloatFormat::F64);
+        Ok(Value::Tuple(vec![
+            Value::Float(format.round_f64(sin)),
+            Value::Float(format.round_f64(cos)),
+        ]))
+    }
+
     /// Host `atan2(y, x)` over `[y, x]`, rounded to the declared width.
     pub(super) fn scalar_atan2(
         &mut self,

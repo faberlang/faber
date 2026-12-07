@@ -458,6 +458,8 @@ pub enum MathFn {
     /// Single-rounded binary exponent scaling `ldexp(x, k) = x * 2^k` where
     /// `x` is a binary float and `k` is a fixed signed or unsigned integer.
     Ldexp,
+    /// Shared circular reduction, returning a two-lane vector in sine, cosine order.
+    SinCos,
 }
 
 impl MathFn {
@@ -482,6 +484,7 @@ impl MathFn {
             Self::Atan2 => "atan2",
             Self::Hypot => "hypot",
             Self::Ldexp => "ldexp",
+            Self::SinCos => "sincos",
         }
     }
 

@@ -2226,6 +2226,12 @@ impl<'a> Lowering<'a> {
         };
         match (base, place.projections.as_slice()) {
             (Some(item), []) => Ok(item),
+            (Some(Item::Many(items)), [_]) => {
+                let index = literal_element(place)?.and_then(|i| usize::try_from(i).ok());
+                index
+                    .and_then(|i| items.get(i).cloned())
+                    .ok_or_else(|| not_yet("a non-literal or out-of-bounds tuple member"))
+            }
             (Some(Item::Lanes(lanes)), [MirProjection::VectorLane(lane)]) => lanes
                 .get(usize::from(*lane))
                 .cloned()
@@ -2912,6 +2918,7 @@ impl<'a> Lowering<'a> {
                     one(self, value)?
                 }
                 MirCollectionOp::TensorSumAxis => self.reduced_value(args)?,
+                MirCollectionOp::SinCos => return self.scalar_sincos(call),
                 MirCollectionOp::ScalarMath(MirMathFunction::Sqrt) => {
                     let v = one(self, single(args)?)?;
                     self.check_carrier(v.carrier)?;
@@ -3175,6 +3182,32 @@ impl<'a> Lowering<'a> {
             }
         };
         Ok(Item::One(self.bind_v(out)))
+    }
+
+    fn scalar_sincos(&mut self, call: &radix_mir::MirRuntimeCall) -> Result<Item, LowerError> {
+        let types = self.kernel.context.types.as_table();
+        let member = types
+            .binary_float_pair_member(call.return_ty.semantic_id())
+            .map(MirType::semantic)
+            .ok_or_else(|| internal("sincos pair type"))?;
+        let carrier = carrier(types, member)?;
+        let half = super::types::half_float_format(types, member);
+        self.check_carrier(carrier)?;
+        let x = self.arg(single(&call.args)?)?;
+        let x = self.settle_one(x, Some(carrier))?;
+        let pair = self.bind(expr::math1(MathFn::SinCos, x.expr));
+        let mut members = Vec::with_capacity(2);
+        for lane in [0, 1] {
+            let mut value = expr::extract(pair.clone(), lane);
+            if let Some(format) = half {
+                value = expr::float_from_bits(expr::float_to_bits(value, format), format);
+            }
+            members.push(Item::One(self.bind_v(V {
+                expr: value,
+                carrier,
+            })));
+        }
+        Ok(Item::Many(members))
     }
 
     /// The source slot already holds this lane's logical cell. Bind the converted

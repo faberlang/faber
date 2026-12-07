@@ -136,6 +136,38 @@ impl Validator<'_, '_> {
         );
     }
 
+    pub(super) fn validate_sincos(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        if !self.is_float_type(receiver_ty) {
+            self.error(span, "sincos receiver is not a scalar float");
+            return;
+        }
+        let Type::Tuple(members) = self.type_kind(call.return_ty) else {
+            self.error(span, "sincos result is not a tuple");
+            return;
+        };
+        let [sine, cosine] = members.as_slice() else {
+            self.error(span, "sincos result does not have two members");
+            return;
+        };
+        let expected = self.policy_float_scalar_value(receiver_ty);
+        for member in [*sine, *cosine] {
+            self.require_exact(
+                MirType::semantic(member),
+                expected,
+                span,
+                "sincos member type mismatch",
+            );
+        }
+    }
+
     pub(super) fn validate_binary_float_math(
         &mut self,
         scope: &FunctionScope<'_, '_>,

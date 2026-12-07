@@ -923,6 +923,7 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::Minimum => "minimum",
         MirCollectionOp::Maximum => "maximum",
         MirCollectionOp::Approximate => "approximate",
+        MirCollectionOp::SinCos => "sincos",
         MirCollectionOp::Atan2 => "atan2",
         MirCollectionOp::Hypot => "hypot",
         MirCollectionOp::Sum => "sum",

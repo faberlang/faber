@@ -893,6 +893,8 @@ pub enum MirCollectionOp {
     /// in both directions, and `k` is clamped to the receiver's length. Appended to
     /// preserve earlier postcard discriminants.
     TopK,
+    /// Scalar circular pair `[sin(x), cos(x)]`, with one range reduction.
+    SinCos,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

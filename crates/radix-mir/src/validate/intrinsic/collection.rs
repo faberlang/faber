@@ -52,6 +52,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::ArrayNeg
         | MirCollectionOp::ArrayNot
         | MirCollectionOp::TensorMath(_)
+        | MirCollectionOp::SinCos
         | MirCollectionOp::ScalarMath(_)
         | MirCollectionOp::TensorGelu
         | MirCollectionOp::TensorRelu
@@ -346,6 +347,7 @@ impl Validator<'_, '_> {
             MirCollectionOp::ScalarMath(function) => {
                 self.validate_scalar_math(function, first_arg_ty, call, span);
             }
+            MirCollectionOp::SinCos => self.validate_sincos(first_arg_ty, call, span),
             MirCollectionOp::Atan2 => self.validate_binary_float_math(
                 scope,
                 first_arg_ty,

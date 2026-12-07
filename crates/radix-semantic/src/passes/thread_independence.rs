@@ -1012,10 +1012,13 @@ fn is_aggregate(
         )
 }
 
-/// `vector` and `matrix` are register-class values rather than tensor aliases. Extracting a
+/// Vectors, matrices and by-value scalar float pairs do not alias tensors. Extracting a
 /// component reads the already-produced value, so it must not invent another backing-storage read.
 fn is_register_value(ty: Option<TypeId>, types: &TypeTable) -> bool {
     ty.is_some_and(|ty| {
+        if types.binary_float_pair_member(ty).is_some() {
+            return true;
+        }
         let (_, ty) = types.peel_access_marker(ty);
         matches!(types.get(ty), Type::Vector(..) | Type::Matrix(..))
     })

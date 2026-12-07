@@ -386,6 +386,9 @@ impl Body<'_> {
     }
 
     fn read_place(&mut self, place: &MirPlace) -> Result<Val, LowerError> {
+        if let Some(member) = self.read_pair_member(place)? {
+            return Ok(member);
+        }
         if let Some(field) = self.read_record_cell_place(place)? {
             return Ok(field);
         }

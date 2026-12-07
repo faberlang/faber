@@ -1414,6 +1414,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirCollectionOp::ScalarMath(function) => {
                 self.scalar_math(function, args, span, return_ty)
             }
+            MirCollectionOp::SinCos => self.scalar_sincos(args, span, return_ty),
             MirCollectionOp::Atan2 => self.scalar_atan2(args, span, return_ty),
             MirCollectionOp::Hypot => self.scalar_hypot(args, span, return_ty),
             MirCollectionOp::Ldexp => self.scalar_ldexp(args, span, return_ty),

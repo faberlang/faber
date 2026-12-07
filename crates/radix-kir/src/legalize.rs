@@ -322,6 +322,13 @@ impl<'a> State<'a> {
             }
             Expr::Select { then, .. } => self.infer(then),
             Expr::Convert { to, .. } | Expr::Bitcast { to, .. } => scalar(*to),
+            Expr::Math {
+                func: MathFn::SinCos,
+                args,
+            } => Some(Type::Vector {
+                elem: self.infer(args.first()?).and_then(scalar_type)?,
+                width: VectorWidth::W2,
+            }),
             Expr::Math { args, .. } => args.first().and_then(|a| self.infer(a)),
             Expr::Load { from, width, .. } => {
                 let elem = self.place_type(from)?;

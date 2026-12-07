@@ -193,10 +193,12 @@ fn kernel_plan_for_function_with_options(
     // A scalar load from an output can observe another lane's write. Do not
     // apply this restriction to sequential or explicit lane-form bodies.
     if MirKernelSignature::is_elementwise_output_form(function, validation)
-        && function.blocks.iter().flat_map(|b| &b.statements).any(|s| {
-            radix_mir::collection_ops::statement_collection_op(s)
-                .is_some_and(super::is_device_scalar_sqrt)
-        })
+        && let Some(op) = function
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .filter_map(radix_mir::collection_ops::statement_collection_op)
+            .find(|op| super::is_pointwise_scalar_math(*op))
         && function.blocks.iter().flat_map(|b| &b.statements).any(|s| {
             radix_mir::read_analysis::statement_read_locals(s)
                 .iter()
@@ -208,9 +210,14 @@ fn kernel_plan_for_function_with_options(
                 })
         })
     {
-        return Err(PlanMappingError::mapping(
-            "scalar sqrt tensor expression reads a mutable output parameter",
-        ));
+        let name = if op == MirCollectionOp::SinCos {
+            "sincos"
+        } else {
+            "sqrt"
+        };
+        return Err(PlanMappingError::mapping(format!(
+            "scalar {name} tensor expression reads a mutable output parameter"
+        )));
     }
     // Static expansion is a typed barrier: every `TensorExpand` statement
     // must resolve an exact compatible static tensor witness before any
@@ -601,7 +608,7 @@ fn resolve_recipe_for_ops(
                     ))
                 })?;
             adopt_recipe(&mut recipe, op, plan)?;
-        } else if is_elementwise_collection_op(op) || super::is_device_scalar_sqrt(op) {
+        } else if is_elementwise_collection_op(op) || super::is_pointwise_scalar_math(op) {
             // Elementwise transforms contribute no recipe; the function-level
             // scan decides them elementwise.
         } else {

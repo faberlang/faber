@@ -1365,6 +1365,7 @@ impl CollectionCallback {
             | R::ArrayValue
             | R::SetInner
             | R::SameAsReceiver
+            | R::SinCosPair
             | R::OptionReceiver
             | R::OptionInt
             | R::OptionTextIndex
@@ -3231,6 +3232,12 @@ fn resolve_return_type(
             let number = checker.number_type();
             let indices = checker.types.array(number);
             checker.types.intern(Type::Tuple(vec![values, indices]))
+        }
+        IntrinsicReturnKind::SinCosPair => {
+            let Some(receiver) = ctx.receiver_ty else {
+                return checker.error_type;
+            };
+            checker.types.intern(Type::Tuple(vec![receiver, receiver]))
         }
         IntrinsicReturnKind::ArrayKey => {
             let Some(key) = ctx.components.key() else {

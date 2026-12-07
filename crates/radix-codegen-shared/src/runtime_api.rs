@@ -636,12 +636,38 @@ pub const GEN_SEND_OR_DROP: RuntimeItem = RuntimeItem {
     targets: &[Target::HirRust],
 };
 
+const FLOAT_RUST: &[Target] = &[Target::HirRust];
+
+/// `float.sincos`: sine and cosine with shared range reduction.
+pub const FLOAT_SINCOS: RuntimeItem = RuntimeItem {
+    ns: Namespace::Float,
+    name: "sincos",
+    kind: RuntimeKind::Fn,
+    targets: FLOAT_RUST,
+};
+
+/// `float.sincos_f16`: Paired binary64 computation, rounded to binary16 in `f32` carriers.
+pub const FLOAT_SINCOS_F16: RuntimeItem = RuntimeItem {
+    ns: Namespace::Float,
+    name: "sincos_f16",
+    kind: RuntimeKind::Fn,
+    targets: FLOAT_RUST,
+};
+
+/// `float.sincos_bf16`: Paired binary64 computation, rounded to bfloat16 in `f32` carriers.
+pub const FLOAT_SINCOS_BF16: RuntimeItem = RuntimeItem {
+    ns: Namespace::Float,
+    name: "sincos_bf16",
+    kind: RuntimeKind::Fn,
+    targets: FLOAT_RUST,
+};
+
 /// `float.f16_bits_to_f32`: Decode half-precision bits to an `f32` conversion intermediate.
 pub const FLOAT_F16_BITS_TO_F32: RuntimeItem = RuntimeItem {
     ns: Namespace::Float,
     name: "f16_bits_to_f32",
     kind: RuntimeKind::Fn,
-    targets: &[Target::HirRust],
+    targets: FLOAT_RUST,
 };
 
 /// `float.bf16_bits_to_f32`: Decode bfloat16 bits to an `f32` conversion intermediate.
@@ -1698,6 +1724,9 @@ pub const TABLE: &[RuntimeItem] = &[
     GEN_BLOCK_ON,
     GEN_BLOCK_ON_TOKIO,
     GEN_SEND_OR_DROP,
+    FLOAT_SINCOS,
+    FLOAT_SINCOS_F16,
+    FLOAT_SINCOS_BF16,
     FLOAT_F16_BITS_TO_F32,
     FLOAT_BF16_BITS_TO_F32,
     FLOAT_F32_TO_F16_BITS,

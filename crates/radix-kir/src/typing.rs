@@ -1131,6 +1131,13 @@ impl<'a> Types<'a> {
                 "expected floats of the same precision",
             );
         }
+        if func == MathFn::SinCos {
+            let Type::Scalar(elem) = ty else { return None };
+            return Some(Type::Vector {
+                elem,
+                width: VectorWidth::W2,
+            });
+        }
         Some(ty)
     }
 

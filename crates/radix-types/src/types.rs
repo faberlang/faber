@@ -1437,6 +1437,37 @@ impl TypeTable {
         }
     }
 
+    /// The member type of a by-value pair of identical binary float scalars.
+    /// A borrowed tuple or a tuple containing references may alias storage.
+    #[must_use]
+    pub fn binary_float_pair_member(&self, ty: TypeId) -> Option<TypeId> {
+        let (None, ty) = self.peel_access_marker(ty) else {
+            return None;
+        };
+        let Type::Tuple(members) = self.get(ty) else {
+            return None;
+        };
+        let [a, b] = members.as_slice() else {
+            return None;
+        };
+        let (None, member) = self.peel_access_marker(*a) else {
+            return None;
+        };
+        (*a == *b
+            && matches!(
+                self.get(member),
+                Type::Primitive(Primitive::Float)
+                    | Type::SizedNumeric(
+                        Primitive::Float,
+                        NumericWidth::F16
+                            | NumericWidth::BF16
+                            | NumericWidth::F32
+                            | NumericWidth::F64
+                    )
+            ))
+        .then_some(*a)
+    }
+
     /// Whether `ty` carries a declared `ref` access fact.
     #[must_use]
     pub fn is_ref_view(&self, ty: TypeId) -> bool {

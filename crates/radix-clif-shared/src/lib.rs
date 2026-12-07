@@ -350,3 +350,5 @@ fn f32_to_f16_rn(x: f32) -> u16 {
     }
     sign | ((biased as u16) << 10) | half_mantissa
 }
+
+pub mod math;

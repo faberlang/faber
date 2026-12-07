@@ -70,6 +70,7 @@ mod math;
 mod nested_reduce;
 mod ops;
 mod packed;
+mod pair;
 mod record;
 mod record_cell;
 mod state;
@@ -204,6 +205,7 @@ pub(super) struct Body<'a> {
     scalars: ScalarSlots,
     records: RecordSlots,
     vectors: VectorSlots,
+    pairs: HashMap<Slot, [VarId; 2]>,
     private: PrivateArrays,
     /// Tensor aliases and their backing buffers. Reshapes preserve flat order;
     /// permutation aliases additionally carry physical addressing below.
@@ -300,6 +302,7 @@ impl<'a> Body<'a> {
             scalars: ScalarSlots::default(),
             records: RecordSlots::default(),
             vectors: VectorSlots::default(),
+            pairs: HashMap::new(),
             private: PrivateArrays::new(0),
             views: HashMap::new(),
             strided_views: HashMap::new(),
@@ -342,6 +345,7 @@ impl<'a> Body<'a> {
             },
             records: RecordSlots::default(),
             vectors: VectorSlots::default(),
+            pairs: HashMap::new(),
             private: PrivateArrays {
                 inherited: cursor.inherited_private,
                 ..PrivateArrays::new(cursor.first_private)
@@ -789,6 +793,9 @@ impl<'a> Body<'a> {
         destination: &MirPlace,
         aggregate: &MirAggregate,
     ) -> Result<(), LowerError> {
+        if self.pair_member_type(aggregate.ty).is_some() {
+            return self.construct_pair(destination, aggregate);
+        }
         if vector_shape(self.types(), aggregate.ty).is_some() {
             return self.construct_vector(destination, aggregate);
         }

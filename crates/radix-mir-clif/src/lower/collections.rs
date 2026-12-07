@@ -129,6 +129,9 @@ impl FunctionLower<'_, '_> {
                 MirCollectionOp::Approximate,
                 Rep::Float | Rep::Int | Rep::Dec | Rep::Inf | Rep::WideInt(_),
             ) => self.collection_approximate_scalar(destination, args),
+            (MirCollectionOp::SinCos, Rep::Float) if args.len() == 1 => {
+                self.collection_sincos(destination, handle)
+            }
             (MirCollectionOp::Atan2, Rep::Float) => {
                 self.collection_atan2_scalar(destination, args, handle)
             }

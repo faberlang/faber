@@ -138,6 +138,47 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    pub(super) fn collection_sincos(
+        &mut self,
+        destination: Option<&MirPlace>,
+        value: Value,
+    ) -> Lowered<()> {
+        let Some(destination) = destination else {
+            return Ok(());
+        };
+        let ty = self.place_type(destination)?;
+        let Type::Tuple(members) = resolve(self.state.input.types, ty.semantic_id()) else {
+            return Err(Decline::new("sincos result type"));
+        };
+        let [sine, cosine] = members.as_slice() else {
+            return Err(Decline::new("sincos result arity"));
+        };
+        let members = [*sine, *cosine];
+        let pair = radix_clif_shared::math::lower_expansion(
+            &mut self.builder,
+            &radix_kir_math::circular::sincos(),
+            &[value],
+        )
+        .map_err(Decline::new)?;
+        let tuple = self
+            .call_runtime(&abi::LIST_NEW, &[])?
+            .ok_or_else(|| Decline::new("sincos tuple result"))?;
+        for (value, member) in pair.into_iter().zip(members) {
+            let ty = MirType::semantic(member);
+            let value = if matches!(
+                resolve(self.state.input.types, member),
+                Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::BF16)
+            ) {
+                self.round_param_float(value, radix_types::FloatFormat::BF16)?
+            } else {
+                self.round_float_cell(value, ty)?
+            };
+            let tag = self.cell_tag_value(Rep::Float, ty)?;
+            self.push_list_element(tuple, tag, value, Rep::Float)?;
+        }
+        self.finish_collection(Some(destination), (Some(tuple), Rep::Tuple))
+    }
+
     /// Integer `[start, end, inclusive]`; reversed bounds trap.
     pub(in crate::lower) fn construct_interval(
         &mut self,

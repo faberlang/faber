@@ -100,7 +100,7 @@ pub fn resolve_subchain_plan(
                 )));
             }
             recipe_op = Some(op);
-        } else if !is_elementwise_collection_op(op) && !super::is_device_scalar_sqrt(op) {
+        } else if !is_elementwise_collection_op(op) && !super::is_pointwise_scalar_math(op) {
             return Err(super::unplanned_collection_op(op));
         }
     }

@@ -133,6 +133,11 @@ impl Body<'_> {
                     destination.ok_or_else(|| internal("scalar math without a destination"))?;
                 self.scalar_math(destination, *function, &call.args)
             }
+            MirIntrinsic::Collection(MirCollectionOp::SinCos) => {
+                let destination =
+                    destination.ok_or_else(|| internal("sincos without a destination"))?;
+                self.scalar_sincos(destination, &call.args)
+            }
             MirIntrinsic::Collection(MirCollectionOp::Atan2) => {
                 let destination =
                     destination.ok_or_else(|| internal("atan2 without a destination"))?;

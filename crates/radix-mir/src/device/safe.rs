@@ -284,6 +284,7 @@ fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
         MirIntrinsic::Collection(MirCollectionOp::ScalarMath(function)) => {
             format!("scalar {}", function.name())
         }
+        MirIntrinsic::Collection(MirCollectionOp::SinCos) => "scalar sincos".to_owned(),
         MirIntrinsic::Collection(MirCollectionOp::Hypot) => "scalar hypot".to_owned(),
         MirIntrinsic::Collection(MirCollectionOp::Atan2) => "scalar atan2".to_owned(),
         MirIntrinsic::Collection(op) => format!("{op:?}"),
@@ -707,6 +708,10 @@ impl<'a> DeviceSafeClassifier<'a> {
     /// produce layout gaps; host-only and unhandled aggregate families produce policy gaps.
     /// Lane-local structs use field-wise value checks rather than the parameter memory-layout law.
     fn check_device_type(&mut self, ty: MirType) {
+        if let Some(member) = self.types().binary_float_pair_member(ty.semantic_id()) {
+            self.check_device_type(MirType::semantic(member));
+            return;
+        }
         let semantic = self.types().get(ty.semantic_id()).clone();
         match semantic {
             Type::Primitive(Primitive::Bool | Primitive::Void | Primitive::Never)
@@ -1740,7 +1745,8 @@ fn is_admitted_recipe_intrinsic(intrinsic: &MirIntrinsic) -> bool {
     matches!(
         intrinsic,
         MirIntrinsic::Collection(
-            MirCollectionOp::Sum
+            MirCollectionOp::SinCos
+                | MirCollectionOp::Sum
                 | MirCollectionOp::TensorMean
                 | MirCollectionOp::TensorMax
                 | MirCollectionOp::TensorMin

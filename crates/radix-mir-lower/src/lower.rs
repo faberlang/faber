@@ -4215,6 +4215,10 @@ mod return_shape_test;
 mod cross_entropy_dispatch_test;
 
 #[cfg(test)]
+#[path = "lower/sincos_test.rs"]
+mod sincos_test;
+
+#[cfg(test)]
 #[path = "lower/host_lane_test.rs"]
 mod host_lane_test;
 #[cfg(test)]

@@ -1133,7 +1133,7 @@ pub fn decompose_kernel_function_split(
                 continue;
             }
             if !is_elementwise_collection_op(op)
-                && !crate::device_program_plans::is_device_scalar_sqrt(op)
+                && !crate::device_program_plans::is_pointwise_scalar_math(op)
             {
                 // Reverse-AD companions retain the primal scalar result as a dead call while
                 // materializing the VJP. Drop that generated-only dead loss; live cross-entropy

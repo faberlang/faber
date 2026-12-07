@@ -210,6 +210,9 @@ impl Body<'_> {
         if self.supplies_throw_text(place, value) {
             return Ok(());
         }
+        if self.pair_member_type(value.ty).is_some() {
+            return self.copy_pair(place, value);
+        }
         if self.is_record(value.ty) {
             if self.assign_record_view(place, value)? {
                 return Ok(());

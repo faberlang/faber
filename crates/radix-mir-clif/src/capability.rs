@@ -1715,6 +1715,7 @@ impl<'a> ClifCapability<'a> {
                 | MirCollectionOp::Fma
                 | MirCollectionOp::ArgMax
                 | MirCollectionOp::ArgMin
+                | MirCollectionOp::SinCos
                 | MirCollectionOp::ScalarMath(_)
                 | MirCollectionOp::Union
                 | MirCollectionOp::Intersection

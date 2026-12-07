@@ -886,6 +886,23 @@ impl FunctionBuilder<'_> {
             ));
         }
 
+        if method_name == "sincos"
+            && args.is_empty()
+            && receiver_entry.is_some_and(|entry| {
+                radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
+                    == Some(radix_intrinsics::IntrinsicId::SinCos)
+            })
+        {
+            let ty = self.expr_ty(expr)?;
+            let receiver = self.lower_expr_value(receiver)?;
+            return Some(self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::SinCos),
+                vec![receiver],
+                ty,
+                expr.span,
+            ));
+        }
+
         // Plain device kernels can emit the explicit indexed contract without
         // opting into AIR/reverse AD. Host forward scatter still uses the AIR bridge.
         if self.device.role.is_some() && receiver_entry.is_some_and(|entry| entry.faber_name == "scatter") {

@@ -335,6 +335,7 @@ topk = "topk"
 biseca = "biseca"
 positio = "positio"
 dot4 = "dot4"
+sincos = "sincos"
 reperi = "reperi"
 # Checked list mutation stems pair with the en rows (`insere`/`commuta`).
 insere = "insere"

@@ -223,6 +223,7 @@ intrinsic_ids! {
     Sign => "sign",
     Silu => "silu",
     Sin => "sin",
+    SinCos => "sincos",
     Sinh => "sinh",
     ShiftLeft => "sinistra",
     ShiftedLeft => "sinistrata",
@@ -433,6 +434,8 @@ pub enum IntrinsicReturnKind {
     OptionInt,
     /// Optional scalar index returned by text search.
     OptionTextIndex,
+    /// The `iuncta<T, T>` pair carrying `(sin(x), cos(x))` of one scalar float receiver.
+    SinCosPair,
     /// A bare `numerus` result for float rounding; the input float width is not preserved.
     IntFromFloat,
     /// Float mean result: `fractus<f64>` for integer elements, matching width for floats.
@@ -843,6 +846,16 @@ macro_rules! intrinsic {
             $params,
             $ret,
             IntrinsicMirKind::RegisterMath(MirMathFunction::$function)
+        )
+    };
+    ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, CodegenOnly) => {
+        intrinsic_row!(
+            $receiver,
+            $name,
+            $args,
+            $params,
+            $ret,
+            IntrinsicMirKind::CodegenOnly
         )
     };
     ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, atomic $op:ident) => {
@@ -1665,6 +1678,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Float, "ln", 0, &[], SameAsReceiver, scalar_math Ln),
     intrinsic!(Float, "log10", 0, &[], SameAsReceiver, scalar_math Log10),
     intrinsic!(Float, "sin", 0, &[], SameAsReceiver, scalar_math Sin),
+    intrinsic!(Float, "sincos", 0, &[], SinCosPair, CodegenOnly),
     intrinsic!(Float, "cos", 0, &[], SameAsReceiver, scalar_math Cos),
     intrinsic!(Float, "tan", 0, &[], SameAsReceiver, scalar_math Tan),
     intrinsic!(

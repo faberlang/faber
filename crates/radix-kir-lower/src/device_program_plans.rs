@@ -122,6 +122,11 @@ pub(crate) fn is_device_scalar_sqrt(op: radix_mir::MirCollectionOp) -> bool {
     )
 }
 
+/// Scalar math a tensor-expression consumer can carry without making it elementwise syntax.
+pub(crate) fn is_pointwise_scalar_math(op: radix_mir::MirCollectionOp) -> bool {
+    is_device_scalar_sqrt(op) || op == radix_mir::MirCollectionOp::SinCos
+}
+
 pub(crate) fn unplanned_collection_op(op: radix_mir::MirCollectionOp) -> PlanMappingError {
     use radix_mir::MirCollectionOp;
     let name = match op {
