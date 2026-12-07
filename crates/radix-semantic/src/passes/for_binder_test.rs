@@ -453,11 +453,31 @@ functio implied(numerus n, numerus m) → vacuum {
 }
 
 #[test]
+fn swift_lockstep_admits_dynamic_mixed_sources_in_either_order() {
+    for head in ["ex xs cum ante n cum 0 ‥ n", "ante n cum xs cum 0 ‥ n"] {
+        let source = format!(
+            "functio walk(lista<numerus> xs, numerus n) → vacuum {{ itera {head} sit a cum b cum c {{ nota a, b, c }} }}"
+        );
+        let result = test_support::analyze_source_with_config_la(
+            &source,
+            crate::PassConfig::for_target(radix_target::Target::HirSwift),
+        );
+        assert!(result.success(), "{head}: {:?}", result.diagnostics);
+    }
+}
+
+#[test]
 fn explicit_dynamic_range_admission_preserves_unguarded_target_refusal() {
     let source = r#"functio walk(numerus n, numerus m) → vacuum {
     itera ab 0 ‥ n cum 0 ‥ m sit x cum y { nota x, y }
 }"#;
-    for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
+    for target in [
+        radix_target::Target::MirClif,
+        radix_target::Target::HirRust,
+        radix_target::Target::HirSwift,
+        radix_target::Target::HirPython,
+        radix_target::Target::HirTypeScript,
+    ] {
         let result = test_support::analyze_source_with_config_la(
             source,
             crate::PassConfig::for_target(target),
@@ -466,7 +486,7 @@ fn explicit_dynamic_range_admission_preserves_unguarded_target_refusal() {
     }
     let result = test_support::analyze_source_with_config_la(
         source,
-        crate::PassConfig::for_target(radix_target::Target::HirSwift),
+        crate::PassConfig::for_target(radix_target::Target::HirGo),
     );
     assert!(
         result

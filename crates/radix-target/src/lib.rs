@@ -276,13 +276,20 @@ impl Target {
     /// Whether mixed list and written-range loops have an entry-time length guard.
     #[must_use]
     pub const fn guards_mixed_range_lockstep(self) -> bool {
-        matches!(self, Self::HirRust | Self::HirPython | Self::HirTypeScript)
+        matches!(
+            self,
+            Self::HirRust | Self::HirPython | Self::HirTypeScript | Self::HirSwift
+        )
     }
 
     /// Whether ordinary range lockstep heads check lengths before walking.
     #[must_use]
     pub const fn guards_range_lockstep(self) -> bool {
-        self.is_mir_backed() || matches!(self, Self::HirRust | Self::HirC)
+        self.is_mir_backed()
+            || matches!(
+                self,
+                Self::HirRust | Self::HirC | Self::HirSwift | Self::HirPython | Self::HirTypeScript
+            )
     }
 
     /// Whether this target belongs to the source-language set allowed in native imports.
