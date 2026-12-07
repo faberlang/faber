@@ -66,14 +66,13 @@ impl HirVisitorMut for Rewriter<'_> {
             return;
         };
 
-        // A hoisted source needs an enclosing statement scope. A block around a lane
-        // reduction hides it from grid selection, so leave such heads for the named
-        // qualification refusal rather than accidentally executing them serially.
+        // Lane reductions must remain visible to grid selection. Pure field reads can
+        // be used directly; sources that need hoisting still require a statement scope.
         if lockstep.is_empty()
             || body.is_none()
             || group.is_some()
             || filum.is_some()
-                && (!matches!(source.kind, HirExpressionKind::Path(_))
+                && (!lane_source_read(&source)
                     || lockstep
                         .iter()
                         .any(|extra| !matches!(extra.source.kind, HirExpressionKind::Path(_))))
@@ -173,7 +172,13 @@ impl HirVisitorMut for Rewriter<'_> {
         sources.extend(lockstep.iter().map(|extra| extra.source.clone()));
         let rewritten_sources = sources
             .into_iter()
-            .map(|source| self.hoist_source(source, &mut statements))
+            .map(|source| {
+                if filum.is_some() && lane_source_read(&source) {
+                    source
+                } else {
+                    self.hoist_source(source, &mut statements)
+                }
+            })
             .collect::<Vec<_>>();
         let primary = rewritten_sources[0].clone();
         let mut extra_locals = Vec::with_capacity(lockstep.len());
@@ -281,6 +286,14 @@ impl HirVisitorMut for Rewriter<'_> {
             Some(Box::new(reduction)),
             expr.span,
         ));
+    }
+}
+
+fn lane_source_read(expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Path(_) => true,
+        HirExpressionKind::Field(base, _) => matches!(base.kind, HirExpressionKind::Path(_)),
+        _ => false,
     }
 }
 

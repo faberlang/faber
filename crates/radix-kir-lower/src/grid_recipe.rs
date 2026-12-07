@@ -1337,21 +1337,59 @@ fn analyze_grid_operands(
     // The extents are the source's own, one per axis in order: the printed
     // program counts the tensor's true shape, so a call that counts anything
     // else is not this reduction.
-    let source_local = operand_local(source).ok_or_else(fused)?;
+    let (source_local, source_field) = match source {
+        MirOperand::Place(MirPlace {
+            base: MirPlaceBase::Local(local),
+            projections,
+        }) => match projections.as_slice() {
+            [] => (*local, None),
+            [MirProjection::Field(field)] => (*local, Some(*field)),
+            _ => return Err(fused()),
+        },
+        _ => return Err(fused()),
+    };
     let source_resource = std::iter::once(&emission.signature.input)
         .chain(&emission.signature.extra_inputs)
         .find(|r| {
-            r.kind == MirKernelResourceKind::StorageBuffer && r.source_local == Some(source_local)
+            r.kind == MirKernelResourceKind::StorageBuffer
+                && r.source_local == Some(source_local)
+                && r.class_origin
+                    == source_field.map(radix_mir::abi::MirClassResourceOrigin::TensorField)
         })
         .ok_or_else(fused)?;
-    if !extents_are_the_sources(
-        &rest[..rank_usize],
-        &extents,
-        source_local,
-        0,
-        rank_usize,
-        source_resource.element_count,
-    ) {
+    // Dynamic field extents must name the exact same projection, not merely the
+    // class local: two fields of one class can have different shapes.
+    let field_extents_match = source_field.is_some() && rest[..rank_usize].iter().enumerate().all(|(axis, operand)| {
+        let Some(slot) = slot_of_operand(operand) else { return false; };
+        let last_write = block.statements.iter().take_while(|statement| {
+            !matches!(&statement.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::ThreadReduce(_)))
+        }).filter(|statement| {
+            let place = match &statement.kind {
+                MirStatementKind::Assign { place, .. } => Some(place),
+                MirStatementKind::RuntimeCall { destination, .. } | MirStatementKind::Call { destination, .. } => destination.as_ref(),
+                MirStatementKind::Construct { destination, .. } => Some(destination),
+            };
+            place.and_then(slot_of_place) == Some(slot)
+        }).last();
+        matches!(last_write.map(|statement| &statement.kind),
+            Some(MirStatementKind::Assign { value: radix_mir::MirValue { kind: MirValueKind::TensorExtent { tensor, axis: actual }, .. }, .. })
+            if tensor == source && usize::try_from(*actual).ok() == Some(axis))
+    });
+    let no_local_extents = BTreeMap::new();
+    if !field_extents_match
+        && !extents_are_the_sources(
+            &rest[..rank_usize],
+            if source_field.is_some() {
+                &no_local_extents
+            } else {
+                &extents
+            },
+            source_local,
+            0,
+            rank_usize,
+            source_resource.element_count,
+        )
+    {
         return Err(fused());
     }
     if !grouped && !keys.is_empty() {
