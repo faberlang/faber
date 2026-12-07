@@ -501,9 +501,11 @@ impl Body<'_> {
             });
         }
         self.capture_proven_index_temp(projection, &index);
+        let read_proven =
+            projection.is_proven_index() || self.bindings().policy.bounds.is_unchecked();
         self.facts
             .reads
-            .record(&buffer.name, &index.expr, projection.is_proven_index());
+            .record(&buffer.name, &index.expr, read_proven);
         let index = if projection.is_proven_index() {
             self.mark_proven(index)?
         } else {

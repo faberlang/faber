@@ -583,3 +583,230 @@ fn slp_does_not_speculate_indices_depending_on_a_load() {
     }
     assert!(wide(&vectorize(body, &facts, &ps)).is_empty());
 }
+
+#[test]
+fn slp_coalesces_across_bounded_swar_and_loop_outer_aligned_base() {
+    use radix_kir::ir::{Rounding, UnaryOp};
+    let mut facts = ReadFacts::default();
+    let acc = VarId(1);
+    let outer = VarId(2);
+    let inner_base = VarId(3);
+    let mut loop_body = vec![Stmt::Let {
+        var: inner_base,
+        value: expr::add(var(2), expr::mul(lit(0), lit(16))),
+    }];
+    for i in 0..4u32 {
+        let idx = VarId(10 + i);
+        loop_body.push(Stmt::Let {
+            var: idx,
+            value: if i == 0 {
+                var(3)
+            } else {
+                expr::add(var(3), lit(i128::from(i)))
+            },
+        });
+        facts.record("src", &var(10 + i), true);
+    }
+    for i in 0..4u32 {
+        let base = 100 + i * 10;
+        loop_body.push(Stmt::Let {
+            var: VarId(base),
+            value: Expr::Load {
+                from: Place::Buffer {
+                    param: "src".into(),
+                    index: Box::new(var(10 + i)),
+                },
+                width: AccessWidth::W1,
+                align: AlignFact::Element,
+            },
+        });
+        loop_body.push(Stmt::Let {
+            var: VarId(base + 1),
+            value: Expr::Arith(
+                ArithOp::BitAnd,
+                Box::new(lit(0x00ff_00ff)),
+                Box::new(lit(0x00ff_00ff)),
+            ),
+        });
+        loop_body.push(Stmt::Let {
+            var: VarId(base + 2),
+            value: expr::add(var(base + 1), lit(1_258_291_200)),
+        });
+        loop_body.push(Stmt::Let {
+            var: VarId(base + 3),
+            value: Expr::Bitcast {
+                value: Box::new(Expr::Convert {
+                    value: Box::new(var(base + 2)),
+                    to: ScalarType::U32,
+                    policy: StorePolicy::Plain,
+                    rounding: Rounding::NearestEven,
+                }),
+                to: ScalarType::F32,
+            },
+        });
+        loop_body.push(Stmt::Let {
+            var: VarId(base + 4),
+            value: Expr::Unary(UnaryOp::Neg, Box::new(expr::lit_f32(1.0))),
+        });
+        loop_body.push(Stmt::Assign {
+            var: acc,
+            value: expr::add(
+                var(1),
+                expr::mul(var(base), expr::add(var(base + 3), var(base + 4))),
+            ),
+        });
+    }
+    loop_body.push(Stmt::Break);
+    let body = vec![
+        Stmt::Var {
+            var: acc,
+            ty: Type::Scalar(ScalarType::F32),
+        },
+        Stmt::Assign {
+            var: acc,
+            value: expr::lit_f32(0.0),
+        },
+        Stmt::Let {
+            var: outer,
+            value: expr::mul(
+                Expr::Arith(
+                    ArithOp::BitAnd,
+                    Box::new(Expr::ThreadId(radix_kir::ir::Axis::X)),
+                    Box::new(lit(15)),
+                ),
+                lit(1024),
+            ),
+        },
+        Stmt::Loop { body: loop_body },
+        Stmt::Store {
+            target: Place::Buffer {
+                param: "out".into(),
+                index: Box::new(lit(0)),
+            },
+            value: var(1),
+            width: AccessWidth::W1,
+            policy: StorePolicy::Plain,
+            align: AlignFact::Element,
+        },
+    ];
+    let result = vectorize(body.clone(), &facts, &params(AlignFact::Bytes(16)));
+    assert_eq!(wide(&result), vec![AlignFact::Bytes(16)]);
+
+    // Reassigning `outer` inside the loop must drop its outer multiple-of-4 proof.
+    let mut mutated_body = body;
+    if let Stmt::Loop { body } = &mut mutated_body[3] {
+        body.push(Stmt::Assign {
+            var: outer,
+            value: lit(1),
+        });
+    }
+    assert!(
+        wide(&vectorize(
+            mutated_body,
+            &facts,
+            &params(AlignFact::Bytes(16))
+        ))
+        .is_empty()
+    );
+
+    // Mutating an outer aligned variable inside a `Stmt::For` must invalidate
+    // its alignment proof for reads that follow the loop.
+    let mut for_facts = ReadFacts::default();
+    let idx_base = VarId(50);
+    let mut after_for = vec![
+        Stmt::Var {
+            var: idx_base,
+            ty: Type::Scalar(ScalarType::I64),
+        },
+        Stmt::Assign {
+            var: idx_base,
+            value: expr::mul(lit(1), lit(4)),
+        },
+        Stmt::For {
+            var: VarId(51),
+            from: lit(0),
+            to: lit(1),
+            step: radix_kir::Size::lit(1),
+            body: vec![Stmt::Assign {
+                var: idx_base,
+                value: lit(1),
+            }],
+            law: None,
+        },
+    ];
+    for i in 0..4u32 {
+        let idx = VarId(60 + i);
+        after_for.push(Stmt::Let {
+            var: idx,
+            value: if i == 0 {
+                var(50)
+            } else {
+                expr::add(var(50), lit(i128::from(i)))
+            },
+        });
+        for_facts.record("src", &var(60 + i), true);
+        after_for.push(Stmt::Let {
+            var: VarId(70 + i),
+            value: Expr::Load {
+                from: Place::Buffer {
+                    param: "src".into(),
+                    index: Box::new(var(60 + i)),
+                },
+                width: AccessWidth::W1,
+                align: AlignFact::Element,
+            },
+        });
+    }
+    assert!(
+        wide(&vectorize(
+            after_for,
+            &for_facts,
+            &params(AlignFact::Bytes(16))
+        ))
+        .is_empty()
+    );
+
+    // Wrapping conversions must not propagate multiple-of-4 alignment.
+    let mut wrap_facts = ReadFacts::default();
+    let wrap_base = VarId(80);
+    let mut wrap_body = vec![Stmt::Let {
+        var: wrap_base,
+        value: Expr::Convert {
+            value: Box::new(expr::mul(Expr::ThreadId(radix_kir::ir::Axis::X), lit(4))),
+            to: ScalarType::U32,
+            policy: StorePolicy::Wrapping,
+            rounding: Rounding::NearestEven,
+        },
+    }];
+    for i in 0..4u32 {
+        let idx = VarId(90 + i);
+        wrap_body.push(Stmt::Let {
+            var: idx,
+            value: if i == 0 {
+                var(80)
+            } else {
+                expr::add(var(80), lit(i128::from(i)))
+            },
+        });
+        wrap_facts.record("src", &var(90 + i), true);
+        wrap_body.push(Stmt::Let {
+            var: VarId(100 + i),
+            value: Expr::Load {
+                from: Place::Buffer {
+                    param: "src".into(),
+                    index: Box::new(var(90 + i)),
+                },
+                width: AccessWidth::W1,
+                align: AlignFact::Element,
+            },
+        });
+    }
+    assert!(
+        wide(&vectorize(
+            wrap_body,
+            &wrap_facts,
+            &params(AlignFact::Bytes(16))
+        ))
+        .is_empty()
+    );
+}

@@ -644,6 +644,19 @@ fn lower_shaped(
             {
                 *align = radix_kir::AlignFact::Bytes(base_align);
             }
+        } else if base_align > 1
+            && let Some(Param::Buffer {
+                elem: radix_kir::types::ElemType::Value(radix_kir::Type::Scalar(scalar)),
+                align,
+                ..
+            }) = params
+                .iter_mut()
+                .find(|param| matches!(param, Param::Buffer { name, .. } if name == &buffer.name))
+        {
+            let elem_bytes = scalar.size_bytes();
+            if base_align > elem_bytes && base_align.is_multiple_of(elem_bytes) {
+                *align = radix_kir::AlignFact::Bytes(base_align);
+            }
         }
     }
     // A packed element wider than 32 bits assembles in 64-bit words, so it is

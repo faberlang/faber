@@ -14,7 +14,44 @@ pub(super) fn coalesce(body: Block, facts: &ReadFacts, params: &[Param], next: &
             _ => None,
         })
         .collect();
-    block(body, facts, &aligned, next)
+    let mut typed_floats = HashSet::new();
+    let mut non_floats = HashSet::new();
+    collect_float_vars(&body, &mut typed_floats, &mut non_floats);
+    typed_floats.retain(|v| !non_floats.contains(v));
+    let aligned_vars = HashSet::new();
+    block(body, facts, &aligned, &aligned_vars, &typed_floats, next)
+}
+
+fn collect_float_vars(
+    block: &[Stmt],
+    floats: &mut HashSet<VarId>,
+    non_floats: &mut HashSet<VarId>,
+) {
+    for stmt in block {
+        match stmt {
+            Stmt::Var {
+                var,
+                ty: Type::Scalar(ScalarType::F32 | ScalarType::F64),
+            } => {
+                floats.insert(*var);
+            }
+            Stmt::Var { var, .. } => {
+                non_floats.insert(*var);
+            }
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                collect_float_vars(then_block, floats, non_floats);
+                collect_float_vars(else_block, floats, non_floats);
+            }
+            Stmt::For { body, .. } | Stmt::Loop { body } => {
+                collect_float_vars(body, floats, non_floats);
+            }
+            _ => {}
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -68,7 +105,9 @@ fn pure(e: &Expr) -> bool {
     }
 }
 
-// Ring operations cannot fault; exact arithmetic may exceed the integer envelope.
+// Ring operations and bit-level reinterpretations cannot fault; exact integer
+// arithmetic and plain narrowing conversions need range proof before a read can
+// move across them.
 fn infallible(e: &Expr) -> bool {
     match e {
         Expr::Var(_)
@@ -80,7 +119,11 @@ fn infallible(e: &Expr) -> bool {
         Expr::Arith(ArithOp::WrapAdd | ArithOp::WrapSub | ArithOp::WrapMul, a, b) => {
             infallible(a) && infallible(b)
         }
-        Expr::Arith(ArithOp::BitAnd | ArithOp::BitOr | ArithOp::And | ArithOp::Or, a, b)
+        Expr::Arith(
+            ArithOp::BitAnd | ArithOp::BitOr | ArithOp::BitXor | ArithOp::And | ArithOp::Or,
+            a,
+            b,
+        )
         | Expr::Compare(_, a, b) => infallible(a) && infallible(b),
         Expr::Arith(ArithOp::Shr | ArithOp::WrapShl, a, b)
             if matches!(b.as_ref(), Expr::Const(Constant::Int { value: 0.., .. })) =>
@@ -88,8 +131,194 @@ fn infallible(e: &Expr) -> bool {
             infallible(a)
         }
         Expr::Fma(a, b, c) => infallible(a) && infallible(b) && infallible(c),
-        Expr::FloatToBits { value, .. } => infallible(value),
+        Expr::FloatToBits { value, .. } | Expr::FloatFromBits { bits: value, .. } => {
+            infallible(value)
+        }
+        Expr::Convert {
+            value,
+            policy: StorePolicy::Wrapping,
+            ..
+        } => infallible(value),
         _ => false,
+    }
+}
+
+fn scalar_int_bounds(ty: ScalarType) -> Option<(i128, i128)> {
+    match ty {
+        ScalarType::I8 => Some((i128::from(i8::MIN), i128::from(i8::MAX))),
+        ScalarType::U8 => Some((0, i128::from(u8::MAX))),
+        ScalarType::I16 => Some((i128::from(i16::MIN), i128::from(i16::MAX))),
+        ScalarType::U16 => Some((0, i128::from(u16::MAX))),
+        ScalarType::I32 => Some((i128::from(i32::MIN), i128::from(i32::MAX))),
+        ScalarType::U32 => Some((0, i128::from(u32::MAX))),
+        ScalarType::I64 => Some((i128::from(i64::MIN), i128::from(i64::MAX))),
+        ScalarType::U64 => Some((0, i128::from(u64::MAX))),
+        _ => None,
+    }
+}
+
+fn eval_interval(
+    e: &Expr,
+    bounds: &HashMap<VarId, (i128, i128)>,
+    buffers: &HashMap<String, (bool, ScalarType)>,
+) -> Option<(i128, i128)> {
+    match e {
+        Expr::Const(Constant::Int { value, .. }) => Some((*value, *value)),
+        Expr::Var(v) => bounds.get(v).copied(),
+        Expr::Load {
+            from: Place::Buffer { param, .. },
+            width: AccessWidth::W1,
+            ..
+        } => match buffers.get(param) {
+            Some((_, ScalarType::U32)) => Some((0, i128::from(u32::MAX))),
+            _ => None,
+        },
+        Expr::Convert {
+            value, to, policy, ..
+        } => match policy {
+            StorePolicy::Wrapping => scalar_int_bounds(*to),
+            StorePolicy::Plain => {
+                let (lo, hi) = eval_interval(value, bounds, buffers)?;
+                let (tlo, thi) = scalar_int_bounds(*to)?;
+                (lo >= tlo && hi <= thi).then_some((lo, hi))
+            }
+            _ => None,
+        },
+        Expr::Arith(ArithOp::BitAnd, a, b) => {
+            let mask = match (a.as_ref(), b.as_ref()) {
+                (_, Expr::Const(Constant::Int { value, .. }))
+                | (Expr::Const(Constant::Int { value, .. }), _)
+                    if (0..=i128::from(i64::MAX)).contains(value) =>
+                {
+                    *value
+                }
+                _ => return None,
+            };
+            Some((0, mask))
+        }
+        Expr::Arith(ArithOp::Shr, a, b) => {
+            let Expr::Const(Constant::Int { value: shift, .. }) = b.as_ref() else {
+                return None;
+            };
+            if !(0..64).contains(shift) {
+                return None;
+            }
+            let (lo, hi) = eval_interval(a, bounds, buffers)?;
+            (lo >= 0).then_some((lo >> shift, hi >> shift))
+        }
+        Expr::Arith(ArithOp::Add, a, b) => {
+            let (al, ah) = eval_interval(a, bounds, buffers)?;
+            let (bl, bh) = eval_interval(b, bounds, buffers)?;
+            Some((al.checked_add(bl)?, ah.checked_add(bh)?))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `e` is guaranteed not to trap, using both structural infallibility
+/// and straight-line interval bounds on exact integer ops and plain converts.
+fn proven_infallible(
+    e: &Expr,
+    bounds: &HashMap<VarId, (i128, i128)>,
+    buffers: &HashMap<String, (bool, ScalarType)>,
+    floats: &HashSet<VarId>,
+) -> bool {
+    if infallible(e) || float_alu(e, floats) {
+        return true;
+    }
+    match e {
+        Expr::Convert {
+            value,
+            to,
+            policy: StorePolicy::Plain,
+            ..
+        } => {
+            if !proven_infallible(value, bounds, buffers, floats) {
+                return false;
+            }
+            if matches!(to, ScalarType::F32 | ScalarType::F64) {
+                return true;
+            }
+            eval_interval(value, bounds, buffers)
+                .zip(scalar_int_bounds(*to))
+                .is_some_and(|((lo, hi), (tlo, thi))| lo >= tlo && hi <= thi)
+        }
+        Expr::Arith(ArithOp::Add, a, b) => {
+            proven_infallible(a, bounds, buffers, floats)
+                && proven_infallible(b, bounds, buffers, floats)
+                && eval_interval(e, bounds, buffers)
+                    .is_some_and(|(lo, hi)| lo >= 0 && hi <= i128::from(i32::MAX))
+        }
+        Expr::Bitcast { value, to } => {
+            proven_infallible(value, bounds, buffers, floats)
+                && matches!(to, ScalarType::F32 | ScalarType::U32 | ScalarType::I32)
+                && eval_interval(value, bounds, buffers)
+                    .is_some_and(|(lo, hi)| lo >= 0 && hi <= i128::from(u32::MAX))
+        }
+        Expr::FloatToBits { value, .. } | Expr::FloatFromBits { bits: value, .. } => {
+            proven_infallible(value, bounds, buffers, floats)
+        }
+        _ => false,
+    }
+}
+
+fn collect_assigned(block: &[Stmt], out: &mut HashSet<VarId>) {
+    for stmt in block {
+        match stmt {
+            Stmt::Let { var, .. }
+            | Stmt::Var { var, .. }
+            | Stmt::Assign { var, .. }
+            | Stmt::Atomic {
+                result: Some(var), ..
+            } => {
+                out.insert(*var);
+            }
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                collect_assigned(then_block, out);
+                collect_assigned(else_block, out);
+            }
+            Stmt::For { var, body, .. } => {
+                out.insert(*var);
+                collect_assigned(body, out);
+            }
+            Stmt::Loop { body } => collect_assigned(body, out),
+            Stmt::Fold(fold) => {
+                out.insert(fold.domain.index);
+                out.insert(fold.result);
+            }
+            Stmt::Scan(scan) => {
+                out.insert(scan.domain.index);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn expr_aligned_by_four(e: &Expr, aligned_vars: &HashSet<VarId>) -> bool {
+    match e {
+        Expr::Var(v) => aligned_vars.contains(v),
+        Expr::Const(Constant::Int { value, .. }) => value % GROUP == 0,
+        // Only exact value-preserving integer conversions preserve divisibility by 4.
+        Expr::Convert {
+            value,
+            to: ScalarType::I32 | ScalarType::U32 | ScalarType::I64 | ScalarType::U64,
+            policy: StorePolicy::Plain,
+            ..
+        } => expr_aligned_by_four(value, aligned_vars),
+        Expr::Arith(ArithOp::Mul | ArithOp::WrapMul, a, b) => {
+            expr_aligned_by_four(a, aligned_vars) || expr_aligned_by_four(b, aligned_vars)
+        }
+        Expr::Arith(ArithOp::Add | ArithOp::Sub | ArithOp::WrapAdd | ArithOp::WrapSub, a, b) => {
+            expr_aligned_by_four(a, aligned_vars) && expr_aligned_by_four(b, aligned_vars)
+        }
+        Expr::Arith(ArithOp::Shl | ArithOp::WrapShl, _, shift) => {
+            matches!(shift.as_ref(), Expr::Const(Constant::Int { value, .. }) if *value >= 2)
+        }
+        _ => multiple_of_group(e, &HashMap::new(), &HashMap::new(), &mut HashSet::new()),
     }
 }
 
@@ -105,6 +334,7 @@ fn float_alu(e: &Expr, floats: &HashSet<VarId>) -> bool {
         Expr::Arith(ArithOp::Add | ArithOp::Sub | ArithOp::Mul | ArithOp::Div, a, b) => {
             float_alu(a, floats) && float_alu(b, floats)
         }
+        Expr::Unary(radix_kir::ir::UnaryOp::Neg, a) => float_alu(a, floats),
         Expr::Fma(a, b, c) => float_alu(a, floats) && float_alu(b, floats) && float_alu(c, floats),
         _ => false,
     }
@@ -233,42 +463,100 @@ fn split(e: Expr) -> (Expr, i128, Option<ArithOp>) {
 }
 
 fn block(
-    body: Block,
+    mut body: Block,
     facts: &ReadFacts,
     aligned: &HashMap<String, (bool, ScalarType)>,
+    outer_aligned_vars: &HashSet<VarId>,
+    typed_floats: &HashSet<VarId>,
     next: &mut u32,
 ) -> Block {
-    let mut body: Block = body
-        .into_iter()
-        .map(|stmt| match stmt {
-            Stmt::Loop { body } => Stmt::Loop {
-                body: block(body, facts, aligned, next),
-            },
-            Stmt::If {
-                cond,
-                then_block,
-                else_block,
-            } => Stmt::If {
-                cond,
-                then_block: block(then_block, facts, aligned, next),
-                else_block: block(else_block, facts, aligned, next),
-            },
-            other => other,
-        })
-        .collect();
     let mut env = Env::default();
-    let mut floats = HashSet::new();
+    let mut floats = typed_floats.clone();
+    let mut bounds: HashMap<VarId, (i128, i128)> = HashMap::new();
+    let mut aligned_vars = outer_aligned_vars.clone();
     let mut reads: Vec<Read> = Vec::new();
     let mut replacements: HashMap<usize, (VarId, u8)> = HashMap::new();
     let mut vectors: HashMap<usize, (VarId, String, Expr)> = HashMap::new();
-    for (pos, stmt) in body.iter().enumerate() {
+    for (pos, stmt) in body.iter_mut().enumerate() {
         let pair = match stmt {
-            Stmt::Let { var, value } | Stmt::Assign { var, value } => Some((*var, value)),
+            Stmt::Let { var, value } | Stmt::Assign { var, value } => Some((*var, value as &Expr)),
             Stmt::Var { .. } => continue,
-            _ => {
+            Stmt::Loop { body: inner } => {
+                let mut mutated = HashSet::new();
+                collect_assigned(inner, &mut mutated);
+                let inner_aligned: HashSet<VarId> = aligned_vars
+                    .iter()
+                    .copied()
+                    .filter(|v| !mutated.contains(v))
+                    .collect();
+                let taken = std::mem::take(inner);
+                *inner = block(taken, facts, aligned, &inner_aligned, typed_floats, next);
+                aligned_vars.retain(|v| !mutated.contains(v));
                 reads.clear();
                 env.values.clear();
-                floats.clear();
+                floats = typed_floats.clone();
+                bounds.clear();
+                None
+            }
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                let mut mutated = HashSet::new();
+                collect_assigned(then_block, &mut mutated);
+                collect_assigned(else_block, &mut mutated);
+                let taken_then = std::mem::take(then_block);
+                *then_block = block(
+                    taken_then,
+                    facts,
+                    aligned,
+                    &aligned_vars,
+                    typed_floats,
+                    next,
+                );
+                let taken_else = std::mem::take(else_block);
+                *else_block = block(
+                    taken_else,
+                    facts,
+                    aligned,
+                    &aligned_vars,
+                    typed_floats,
+                    next,
+                );
+                aligned_vars.retain(|v| !mutated.contains(v));
+                reads.clear();
+                env.values.clear();
+                floats = typed_floats.clone();
+                bounds.clear();
+                None
+            }
+            Stmt::For {
+                var, body: inner, ..
+            } => {
+                let mut mutated = HashSet::new();
+                mutated.insert(*var);
+                collect_assigned(inner, &mut mutated);
+                let inner_aligned: HashSet<VarId> = aligned_vars
+                    .iter()
+                    .copied()
+                    .filter(|v| !mutated.contains(v))
+                    .collect();
+                let taken = std::mem::take(inner);
+                *inner = block(taken, facts, aligned, &inner_aligned, typed_floats, next);
+                aligned_vars.retain(|v| !mutated.contains(v));
+                reads.clear();
+                env.values.clear();
+                floats = typed_floats.clone();
+                bounds.clear();
+                None
+            }
+            _ => {
+                aligned_vars.clear();
+                reads.clear();
+                env.values.clear();
+                floats = typed_floats.clone();
+                bounds.clear();
                 None
             }
         };
@@ -277,10 +565,23 @@ fn block(
         // to a variable on which they depend.
         let is_float = float_value(value, &floats, aligned);
         let float_alu = float_alu(value, &floats);
-        if is_float {
+        let is_aligned_var = expr_aligned_by_four(value, &aligned_vars);
+        let interval = eval_interval(value, &bounds, aligned);
+        let infallible_value = proven_infallible(value, &bounds, aligned, &floats);
+        if is_float || typed_floats.contains(&var) {
             floats.insert(var);
         } else {
             floats.remove(&var);
+        }
+        if is_aligned_var {
+            aligned_vars.insert(var);
+        } else {
+            aligned_vars.remove(&var);
+        }
+        if let Some(iv) = interval {
+            bounds.insert(var, iv);
+        } else {
+            bounds.remove(&var);
         }
         let resolved_value = if pure(value) { env.subst(value) } else { None };
         let safe_step = safe_index_step(value, &env, &reads)
@@ -313,7 +614,11 @@ fn block(
                 reads.clear();
                 continue;
             };
-            let access_aligned = is_aligned(*align) || (*base_aligned && aligned_index(&resolved));
+            let access_aligned = is_aligned(*align)
+                || (*base_aligned
+                    && (aligned_index(&resolved)
+                        || expr_aligned_by_four(index, &aligned_vars)
+                        || expr_aligned_by_four(&resolved, &aligned_vars)));
             let (base, offset, mode) = split(resolved);
             if reads.len() == 64 {
                 reads.remove(0);
@@ -369,7 +674,7 @@ fn block(
             }
         } else if pure(value) {
             // Exact arithmetic can overflow. Do not move a read across it.
-            if !infallible(value) && !safe_step && !float_alu {
+            if !infallible_value && !safe_step && !float_alu {
                 reads.clear();
             }
             if let Some(resolved) =
@@ -377,7 +682,7 @@ fn block(
             {
                 env.values.insert(var, resolved);
             }
-        } else if !infallible(value) && !float_alu {
+        } else if !infallible_value && !float_alu {
             reads.clear();
         }
     }
