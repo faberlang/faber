@@ -15,28 +15,30 @@ exit = 70
 stderr_contains = "range step must be positive"
 
 +++ faber
+import from "norma:console"
+
 fn bound() → int {
-    print "bound"
+    console.out ⇇ "§\n"("bound")
     return -1
 }
 
 fn stride() → int {
-    print "step"
+    console.out ⇇ "§\n"("step")
     return 0
 }
 
 main {
     for exclusive 0, inclusive bound() step stride() let i, j {
-        print "unreached"
+        console.out ⇇ "§\n"("unreached")
     }
 
-    print "outer empty"
+    console.out ⇇ "§\n"("outer empty")
 
     for inclusive 0, inclusive bound() step stride() let i, j {
-        print "unreached"
+        console.out ⇇ "§\n"("unreached")
     }
 
-    print "after"
+    console.out ⇇ "§\n"("after")
 }
 
 +++ text stdout

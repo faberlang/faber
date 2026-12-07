@@ -11,6 +11,8 @@ related = ["importa", "ex", "publica", "ut", "nomen"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — braced record fields are reader-pack words
 # =============================================================================
@@ -39,7 +41,7 @@ locale = "en"
 
 import from "norma:text" public let t
 
-print "braced-fields"
+console.out ⇇ "§\n"("braced-fields")
 
 +++ text stdout
 braced-fields

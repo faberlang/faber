@@ -16,6 +16,8 @@ related = ["futura", "promissum", "exspecta"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # fiet — Asynchronous finite callable posture
 # =============================================================================
@@ -43,7 +45,7 @@ functio responde() fiet → numerus {
 
 incipit fiet {
     sit _ responsum ↢ responde()
-    nota responsum
+    console.out ⇇ "§\n"(responsum)
 }
 
 +++ text stdout

@@ -8,6 +8,8 @@ summary = "A vector literal returned into an optional vector return type lowers 
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # vector — a vector literal returned into `vector<f32, [3]> ∪ none`.
 # =============================================================================
@@ -38,11 +40,11 @@ fn normal(int code) → vector<f32, [3]> ∪ none {
 
 main {
     let vector<f32, [3]> fallback ← [0.0, 0.0, 0.0] ↦ vector<f32, [3]>
-    print normal(1) coalesce fallback
-    print normal(2) coalesce fallback
+    console.out ⇇ "§\n"(normal(1) coalesce fallback)
+    console.out ⇇ "§\n"(normal(2) coalesce fallback)
 
     if normal(2) ≡ null {
-        print "none"
+        console.out ⇇ "§\n"("none")
     }
 }
 

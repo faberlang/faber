@@ -16,6 +16,8 @@ diagnostic = "E1512"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — every path of a value-returning function returns
 # =============================================================================
@@ -29,5 +31,5 @@ fn f(int a) → int {
 }
 
 main {
-    print f(1)
+    console.out ⇇ "§\n"(f(1))
 }

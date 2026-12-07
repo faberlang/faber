@@ -10,6 +10,8 @@ related = ["lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — owned parameter forwarded to a mut parameter
 # =============================================================================
@@ -33,9 +35,9 @@ fn viacopy(copy list<int> xs) → int {
 
 main {
     let list<int> a ← [1, 2, 3]
-    print viaown(own [1, 2, 3])
-    print viacopy(copy a)
-    print a.length()
+    console.out ⇇ "§\n"(viaown(own [1, 2, 3]))
+    console.out ⇇ "§\n"(viacopy(copy a))
+    console.out ⇇ "§\n"(a.length())
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — the inferred constructor `_ { … }`
 # =============================================================================
@@ -33,11 +35,11 @@ fn origo() → Punctum {
 
 main {
     let Punctum a ← _ { x ← 1, y ← 2 }
-    print a.x
-    print a.y
+    console.out ⇇ "§\n"(a.x)
+    console.out ⇇ "§\n"(a.y)
     let Punctum b ← origo()
-    print b.x
-    print b.y
+    console.out ⇇ "§\n"(b.x)
+    console.out ⇇ "§\n"(b.y)
 }
 
 +++ text stdout

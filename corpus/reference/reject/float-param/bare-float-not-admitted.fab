@@ -15,12 +15,14 @@ diagnostics = ["E1140"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn id<float F>(F value) → F {
     return value
 }
 
 main {
     let float x ← 3.5
-    print id<float>(x)
-    print id(x)
+    console.out ⇇ "§\n"(id<float>(x))
+    console.out ⇇ "§\n"(id(x))
 }

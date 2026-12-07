@@ -13,6 +13,8 @@ related = ["?.", "?[", "?(", "vel", "sponte"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ?. — Null-safe member, index, and call access.
 # =============================================================================
@@ -52,14 +54,14 @@ class Civis {
 
 main {
     let Civis aelia ← Civis { nomen = "Aelia", locus = Locus { urbs = "Roma", regio = "Italia" } }
-    print aelia?.locus?.urbs
-    print aelia?.locus?.regio
+    console.out ⇇ "§\n"(aelia?.locus?.urbs)
+    console.out ⇇ "§\n"(aelia?.locus?.regio)
     let Civis brutus ← Civis { nomen = "Brutus" }
-    print brutus?.locus?.urbs
-    print brutus?.locus?.regio
+    console.out ⇇ "§\n"(brutus?.locus?.urbs)
+    console.out ⇇ "§\n"(brutus?.locus?.regio)
     let list<string, [3]> litterae ← ["a", "b", "c"]
-    print litterae?[0]
-    print litterae?[10]
+    console.out ⇇ "§\n"(litterae?[0])
+    console.out ⇇ "§\n"(litterae?[10])
 }
 
 +++ text stdout

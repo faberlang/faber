@@ -11,6 +11,8 @@ related = ["mut", "genus", "functio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — projected field write-through via a mut parameter
 # =============================================================================
@@ -46,8 +48,8 @@ fn setseven(mut int n) → void {
 main {
     mut Box b ← Box {}
     setseven(mut b.count)
-    print b.count
-    print b.label
+    console.out ⇇ "§\n"(b.count)
+    console.out ⇇ "§\n"(b.label)
 }
 
 +++ text stdout

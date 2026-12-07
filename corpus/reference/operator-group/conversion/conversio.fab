@@ -13,6 +13,8 @@ related = ["∷", "⊥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Converts a value with explicit runtime parsing or coercion semantics.
 # =============================================================================
@@ -58,15 +60,15 @@ main {
 
     # chained ↦ left-to-right
     let _ roundtrip ← ("42" ↦ int) ↦ string
-    print n1
-    print n2
-    print n3
-    print f1
-    print f2
-    print s1
-    print s2
-    print s3
-    print roundtrip
+    console.out ⇇ "§\n"(n1)
+    console.out ⇇ "§\n"(n2)
+    console.out ⇇ "§\n"(n3)
+    console.out ⇇ "§\n"(f1)
+    console.out ⇇ "§\n"(f2)
+    console.out ⇇ "§\n"(s1)
+    console.out ⇇ "§\n"(s2)
+    console.out ⇇ "§\n"(s3)
+    console.out ⇇ "§\n"(roundtrip)
 }
 
 +++ text stdout

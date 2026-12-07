@@ -12,6 +12,8 @@ related = ["unio", "typus", "genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ∪ — A `mut` or `ref` union parameter
 # =============================================================================
@@ -62,11 +64,11 @@ fn size(ref Figura u) → int {
 main {
     mut Circ c ← Circ {}
     bump(mut c)
-    print c.r
+    console.out ⇇ "§\n"(c.r)
     mut Sq s ← Sq {}
     bump(mut s)
-    print s.s
-    print size(ref c)
+    console.out ⇇ "§\n"(s.s)
+    console.out ⇇ "§\n"(size(ref c))
 }
 
 +++ text stdout

@@ -12,6 +12,8 @@ related = ["≡", "≼", "≽"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 test "whole-string order is code-point order" {
     assert "abc" ≺ "abd"
     assert "ab" ≺ "abc"
@@ -33,15 +35,15 @@ test "whole-string order is code-point order" {
 main {
     let string a ← "abc"
     let string b ← "abd"
-    print a ≺ b
-    print "ab" ≺ a
-    print "b" ≻ a
-    print "Zeta" ≻ "alpha"
-    print a ≼ "abc"
-    print a ≽ "abc"
-    print "～" ≺ "😀"
-    print "😀" ≺ "～"
-    print "é" ≻ "z"
+    console.out ⇇ "§\n"(a ≺ b)
+    console.out ⇇ "§\n"("ab" ≺ a)
+    console.out ⇇ "§\n"("b" ≻ a)
+    console.out ⇇ "§\n"("Zeta" ≻ "alpha")
+    console.out ⇇ "§\n"(a ≼ "abc")
+    console.out ⇇ "§\n"(a ≽ "abc")
+    console.out ⇇ "§\n"("～" ≺ "😀")
+    console.out ⇇ "§\n"("😀" ≺ "～")
+    console.out ⇇ "§\n"("é" ≻ "z")
 }
 
 +++ text stdout

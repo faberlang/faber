@@ -15,9 +15,11 @@ exit = 70
 stderr_contains = "does not fit in `u64`"
 
 +++ faber
+import from "norma:console"
+
 fn store_sum(wrapping<u64> a, wrapping<u64> b) → void {
     let u64 result ← a + b
-    print result
+    console.out ⇇ "§\n"(result)
 }
 
 main {

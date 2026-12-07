@@ -10,9 +10,11 @@ syntax = "let ∪ value ← when condition then expression else expression"
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let ∪ answer ← when true then "text" else 7
-    print answer
+    console.out ⇇ "§\n"(answer)
 }
 
 +++ text stdout

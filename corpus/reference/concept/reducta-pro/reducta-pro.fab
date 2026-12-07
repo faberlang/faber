@@ -8,6 +8,8 @@ grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body", "group
 canonical = true
 
 +++ faber
+importa ex "norma:console"
+
 functio per_alveum(tf32[6] altitudo, tensor<numerus, [6]> alveus) → tf32[3] {
     redde reducta via summa ex altitudo apud [i] pro alveus[i] sit s {
         redde s
@@ -25,10 +27,10 @@ incipit {
     sit tf32[6] altitudo ← flat ↦ tensor<f32, [6]>
     sit tensor<numerus, [6]> aequalis ← [0, 1, 2, 0, 1, 2] ↦ tensor<numerus, [6]>
     sit tensor<numerus, [6]> inaequalis ← [0, 0, 1, 1, 0, 1] ↦ tensor<numerus, [6]>
-    nota per_alveum(altitudo, aequalis)
-    nota per_alveum(altitudo, inaequalis)
-    nota numera_alveum(altitudo, aequalis)
-    nota numera_alveum(altitudo, inaequalis)
+    console.out ⇇ "§\n"(per_alveum(altitudo, aequalis))
+    console.out ⇇ "§\n"(per_alveum(altitudo, inaequalis))
+    console.out ⇇ "§\n"(numera_alveum(altitudo, aequalis))
+    console.out ⇇ "§\n"(numera_alveum(altitudo, inaequalis))
 }
 
 +++ text stdout

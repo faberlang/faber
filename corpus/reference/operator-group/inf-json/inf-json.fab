@@ -11,6 +11,8 @@ related = ["inf", "valor", "json", "↦", "⊥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # inf-json — `inf` through JSON
 # =============================================================================
@@ -49,11 +51,11 @@ main {
     let json document ← json.parse(«{"a": 18446744073709551616, "b": -18446744073709551617, "c": 18446744073709551615, "d": -5, "e": 1.5}»)
     let value root ← document ↦ value
     let map<string, value> members ← root ↦ map<string, value>
-    print pick(members, "a") ↦ inf
-    print pick(members, "b") ↦ inf
-    print pick(members, "c") ↦ inf
-    print pick(members, "d") ↦ inf
-    print pick(members, "e") ↦ inf ⊥ 0
+    console.out ⇇ "§\n"(pick(members, "a") ↦ inf)
+    console.out ⇇ "§\n"(pick(members, "b") ↦ inf)
+    console.out ⇇ "§\n"(pick(members, "c") ↦ inf)
+    console.out ⇇ "§\n"(pick(members, "d") ↦ inf)
+    console.out ⇇ "§\n"(pick(members, "e") ↦ inf ⊥ 0)
 
     # 2. A thousand digits survive parse, extraction and stringify.
     mut string digits ← "9"
@@ -68,13 +70,13 @@ main {
     let map<string, value> parsed_members ← parsed_root ↦ map<string, value>
     let inf thousand ← pick(parsed_members, "n") ↦ inf
     let string back ← thousand ↦ string
-    print back.length()
-    print back ≡ digits
-    print thousand % 1000
-    print thousand / (thousand / 10)
+    console.out ⇇ "§\n"(back.length())
+    console.out ⇇ "§\n"(back ≡ digits)
+    console.out ⇇ "§\n"(thousand % 1000)
+    console.out ⇇ "§\n"(thousand / (thousand / 10))
     let json reparsed ← json.parse(payload)
     let string rendered ← json.stringify(reparsed)
-    print rendered ≡ payload
+    console.out ⇇ "§\n"(rendered ≡ payload)
 }
 
 +++ text stdout

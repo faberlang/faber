@@ -8,6 +8,8 @@ grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body", "range
 canonical = true
 
 +++ faber
+importa ex "norma:console"
+
 functio summa_tot(tensor<f32, [4]> a) → f32 {
     redde reducta via summa ex a
 }
@@ -69,17 +71,17 @@ functio summa_corpus(tensor<f32, [4]> a) → f32 {
 incipit {
     sit lista<f32> flat ← [3.0, 1.0, 3.0, 2.0]
     sit tf32[4] a ← flat ↦ tensor<f32, [4]>
-    nota summa_tot(a)
-    nota factum_tot(a)
-    nota maxima_tot(a)
-    nota minima_tot(a)
-    nota maxima_vacua()
-    nota numera_maiora(a)
-    nota omnes_positivi(a)
-    nota omnes_maiores(a)
-    nota aliquis_maior(a)
-    nota aliquis_maximus(a)
-    nota summa_corpus(a)
+    console.out ⇇ "§\n"(summa_tot(a))
+    console.out ⇇ "§\n"(factum_tot(a))
+    console.out ⇇ "§\n"(maxima_tot(a))
+    console.out ⇇ "§\n"(minima_tot(a))
+    console.out ⇇ "§\n"(maxima_vacua())
+    console.out ⇇ "§\n"(numera_maiora(a))
+    console.out ⇇ "§\n"(omnes_positivi(a))
+    console.out ⇇ "§\n"(omnes_maiores(a))
+    console.out ⇇ "§\n"(aliquis_maior(a))
+    console.out ⇇ "§\n"(aliquis_maximus(a))
+    console.out ⇇ "§\n"(summa_corpus(a))
 }
 
 +++ text stdout

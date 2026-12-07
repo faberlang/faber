@@ -11,6 +11,8 @@ related = ["+", "-", "*", "/", "↦"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Numeric lista operators — elementwise arithmetic and scalar broadcast.
 # =============================================================================
@@ -39,10 +41,10 @@ main {
     let list<int> differences ← xs - ys
     let list<int> products ← 2 * xs
     let list<int> quotients ← xs / 10
-    print sums
-    print differences
-    print products
-    print quotients
+    console.out ⇇ "§\n"(sums)
+    console.out ⇇ "§\n"(differences)
+    console.out ⇇ "§\n"(products)
+    console.out ⇇ "§\n"(quotients)
 }
 
 +++ text stdout

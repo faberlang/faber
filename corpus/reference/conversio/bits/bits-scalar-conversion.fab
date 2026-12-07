@@ -11,6 +11,8 @@ related = ["bits", "↦", "u8"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — Scalar conversions at the same width
 # =============================================================================
@@ -36,41 +38,41 @@ main {
     # u8 -> b8: 200 keeps its bit pattern, printed as b8 hex
     let u8 n ← 200
     let b8 b ← n ↦ b8
-    print b
+    console.out ⇇ "§\n"(b)
 
     # b8 -> u8: 0xc8 is 200 as an unsigned scalar
     let b8 c ← 200
     let u8 m ← c ↦ u8
-    print m
+    console.out ⇇ "§\n"(m)
 
     # u32 -> b32: the all-ones pattern
     let u32 k ← 4294967295
     let b32 q ← k ↦ b32
-    print q
+    console.out ⇇ "§\n"(q)
 
     # b64 -> u64 and -> i64: same pattern, two readings
     let b64 z ← 18446744073709551615
     let u64 big ← z ↦ u64
-    print big
+    console.out ⇇ "§\n"(big)
     let i64 si ← z ↦ i64
-    print si
+    console.out ⇇ "§\n"(si)
 
     # i8 -> b8: -1 is 0xff at width 8
     let i8 s ← -1
     let b8 neg ← s ↦ b8
-    print neg
+    console.out ⇇ "§\n"(neg)
 
     # b32 -> i32 and -> u32: the sign bit decides
     let b32 high ← 2147483648
     let i32 i ← high ↦ i32
-    print i
+    console.out ⇇ "§\n"(i)
     let u32 u ← high ↦ u32
-    print u
+    console.out ⇇ "§\n"(u)
 
     # b8 -> i8: 0x80 is the most negative i8
     let b8 top ← 128
     let i8 t ← top ↦ i8
-    print t
+    console.out ⇇ "§\n"(t)
 }
 
 +++ text stdout

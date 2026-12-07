@@ -10,14 +10,16 @@ related = ["wrapping<u64>", "*"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let wrapping<u64> z ← 18446744073709551615
     let wrapping<u64> one ← 1
     let wrapping<u64> zero ← 0
     let wrapping<u64> boundary ← z * one
     let wrapping<u64> empty ← z * zero
-    print boundary
-    print empty
+    console.out ⇇ "§\n"(boundary)
+    console.out ⇇ "§\n"(empty)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["sponte", "genus", "nihil"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sponte on generic-typed class fields
 # =============================================================================
@@ -43,11 +45,11 @@ class Box<T> {
 main {
     let Box<int> b ← Box<int> { val ← 42, items ← [1, 2, 3] }
     let Box<int> empty_box ← Box<int> {}
-    print b.val coalesce 0
-    print b.has_items()
-    print b.count()
-    print empty_box.has_items()
-    print empty_box.count()
+    console.out ⇇ "§\n"(b.val coalesce 0)
+    console.out ⇇ "§\n"(b.has_items())
+    console.out ⇇ "§\n"(b.count())
+    console.out ⇇ "§\n"(empty_box.has_items())
+    console.out ⇇ "§\n"(empty_box.count())
 }
 
 +++ text stdout

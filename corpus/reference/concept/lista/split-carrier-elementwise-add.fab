@@ -11,6 +11,8 @@ related = ["lista", "+", "numerus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista — exact split-carrier addition
 # =============================================================================
@@ -20,7 +22,7 @@ locale = "en"
 main {
     let list<int> above_precision ← [9007199254740993]
     let list<int> one ← [1]
-    print above_precision + one
+    console.out ⇇ "§\n"(above_precision + one)
 }
 
 +++ text stdout

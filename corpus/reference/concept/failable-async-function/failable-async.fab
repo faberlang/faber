@@ -11,6 +11,8 @@ related = ["functio", "⇥", "fiet", "↢", "fac", "cape", "iace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # failable async function — a ⇥ failure leaves at await
 # =============================================================================
@@ -41,34 +43,34 @@ fn relay(int n) async → int ⇥ string {
 main async {
     do {
         let int v ↢ compute(2)
-        print v
+        console.out ⇇ "§\n"(v)
     }
     catch e {
-        print "compute caught: §"(e)
+        console.out ⇇ "§\n"("compute caught: §"(e))
     }
 
     do {
         let int v ↢ compute(5)
-        print v
+        console.out ⇇ "§\n"(v)
     }
     catch e {
-        print "compute caught: §"(e)
+        console.out ⇇ "§\n"("compute caught: §"(e))
     }
 
     do {
         let int v ↢ relay(2)
-        print v
+        console.out ⇇ "§\n"(v)
     }
     catch e {
-        print "relay caught: §"(e)
+        console.out ⇇ "§\n"("relay caught: §"(e))
     }
 
     do {
         let int v ↢ relay(5)
-        print v
+        console.out ⇇ "§\n"(v)
     }
     catch e {
-        print "relay caught: §"(e)
+        console.out ⇇ "§\n"("relay caught: §"(e))
     }
 }
 

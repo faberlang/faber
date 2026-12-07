@@ -17,6 +17,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # A variant pattern is either a unit pattern (`case Dot`) or a full
 # destructuring of the variant's payload (`case Rect let w, h`). Binding a
 # prefix of the fields would silently drop state, so the partial binding is a
@@ -45,5 +47,5 @@ fn area(Shape s) → int {
 }
 
 main {
-    print 1
+    console.out ⇇ "§\n"(1)
 }

@@ -13,6 +13,8 @@ related = ["si", "sin", "discerne"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # when/then/else — The value conditional: `when c then a else b`, one level only.
 # =============================================================================
@@ -68,23 +70,23 @@ main {
     # One level: two outcomes
     let string gradusaetatis ← when aetas ≽ 18 then "adultus" else "minor"
     # "adultus"
-    print gradusaetatis
+    console.out ⇇ "§\n"(gradusaetatis)
 
     # Several outcomes go through a function
     # "B"
-    print gradus(85)
+    console.out ⇇ "§\n"(gradus(85))
 
     # In expressions
     let int maximum ← when aetas ≻ 30 then aetas else 30
-    print "maximum: §"(maximum)
+    console.out ⇇ "§\n"("maximum: §"(maximum))
 
     # Narrowing: the then branch sees a non-null string
     mut string ∪ none forsitan ← null ∷ string ∪ none
     let string solutum ← when forsitan not is none then forsitan else "defectum"
     # "defectum"
-    print solutum
+    console.out ⇇ "§\n"(solutum)
     let string licentia ← when aetas ≽ 21 then "licet bibere" else "bibere non licet"
-    print licentia
+    console.out ⇇ "§\n"(licentia)
 }
 
 +++ text stdout

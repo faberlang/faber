@@ -11,6 +11,8 @@ related = ["de", "ut", "ceteri"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ex — Extracts fields from a value into local bindings.
 # =============================================================================
@@ -100,28 +102,28 @@ main {
     let _ persona ← Persona { nomen ← "Marcus", aetas ← 30, urbs ← "Roma" }
     let string nomen ← persona.nomen
     let int aetas ← persona.aetas
-    print nomen
-    print aetas
+    console.out ⇇ "§\n"(nomen)
+    console.out ⇇ "§\n"(aetas)
 
     # --- Extract with alias using 'ut' ---
 
     let _ civis ← Civis { nomen ← "Julia", epistula ← "julia@roma.com" }
     let string cognomen ← civis.nomen
     let string epistula2 ← civis.epistula
-    print cognomen
-    print epistula2
+    console.out ⇇ "§\n"(cognomen)
+    console.out ⇇ "§\n"(epistula2)
 
     # --- Mutable destructuring with varia ---
 
     let _ datum ← Datum { numerus ← 100, activus ← true }
     mut int numerus ← datum.numerus
     mut bool activus ← datum.activus
-    print numerus
-    print activus
+    console.out ⇇ "§\n"(numerus)
+    console.out ⇇ "§\n"(activus)
     numerus ← 200
     activus ← false
-    print numerus
-    print activus
+    console.out ⇇ "§\n"(numerus)
+    console.out ⇇ "§\n"(activus)
 
     # --- Mixed alias and regular fields ---
 
@@ -129,36 +131,36 @@ main {
     let string hospes ← forma.hospes
     let int porta ← forma.portus
     let bool tutus ← forma.tutus
-    print hospes
-    print porta
-    print tutus
+    console.out ⇇ "§\n"(hospes)
+    console.out ⇇ "§\n"(porta)
+    console.out ⇇ "§\n"(tutus)
 
     # --- Rest pattern with ceteri ---
 
     let Plenus plenus ← Plenus { nomen ← "Gaius", epistula ← "g@roma.com", signum ← 1, munus ← "admin" }
     let {signum, rest reliqua} ← plenus
-    print signum
-    print reliqua
+    console.out ⇇ "§\n"(signum)
+    console.out ⇇ "§\n"(reliqua)
     from plenus let munus as officium, rest excerpta
-    print officium
-    print excerpta
+    console.out ⇇ "§\n"(officium)
+    console.out ⇇ "§\n"(excerpta)
 
     # --- Destructura ex nested path ---
 
     let _ responsum ← Responsum { datum ← Relatus { civis ← Sodalis { nomen ← "Claudia", probatus ← true } } }
     let string internum ← responsum.datum.civis.nomen
     let bool probatus ← responsum.datum.civis.probatus
-    print internum
-    print probatus
+    console.out ⇇ "§\n"(internum)
+    console.out ⇇ "§\n"(probatus)
 
     let record<abs: d64> named ← { abs ← 4.2 }
-    print named
+    console.out ⇇ "§\n"(named)
 
     # --- Single field extraction ---
 
     let _ vestis ← Vestis { modus ← "nigrum", lingua ← "la" }
     let string modus ← vestis.modus
-    print modus
+    console.out ⇇ "§\n"(modus)
 }
 
 +++ text stdout

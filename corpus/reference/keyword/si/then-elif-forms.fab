@@ -12,6 +12,8 @@ related = ["sin", "secus", "ergo", "ternarius"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # si — The then-statement and elif ladder forms of si, block and single-statement.
 # =============================================================================
@@ -43,23 +45,23 @@ fn g(int n) → string {
 }
 
 main {
-    print f(-1)
-    print f(0)
-    print f(1)
-    print g(-5)
-    print g(0)
-    print g(5)
-    print g(50)
+    console.out ⇇ "§\n"(f(-1))
+    console.out ⇇ "§\n"(f(0))
+    console.out ⇇ "§\n"(f(1))
+    console.out ⇇ "§\n"(g(-5))
+    console.out ⇇ "§\n"(g(0))
+    console.out ⇇ "§\n"(g(5))
+    console.out ⇇ "§\n"(g(50))
 
     if true {
-        print "t"
+        console.out ⇇ "§\n"("t")
     }
 
     if false {
-        print "f"
+        console.out ⇇ "§\n"("f")
     }
     else {
-        print "e"
+        console.out ⇇ "§\n"("e")
     }
 }
 

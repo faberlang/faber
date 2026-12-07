@@ -11,25 +11,27 @@ syntax = "let wrapping<u8> result ← a * b"
 related = ["wrapping", "store-policy"]
 
 +++ faber
+import from "norma:console"
+
 main {
     mut u32 a ← 200
     mut u32 b ← 3
     let wrapping<u8> product ← a * b
-    print product
+    console.out ⇇ "§\n"(product)
     # Division must see the exact product, not a prematurely reduced value.
     let wrapping<u8> quotient ← a * b / 100
-    print quotient
+    console.out ⇇ "§\n"(quotient)
     # Operand policies do not reduce arithmetic in a wider destination.
     mut wrapping<u8> left ← 200
     mut wrapping<u8> right ← 100
     let wrapping<u16> wider ← left + right
-    print wider
+    console.out ⇇ "§\n"(wider)
     let saturating<u16> saturated ← left + right
-    print saturated
+    console.out ⇇ "§\n"(saturated)
     mut saturating<u8> sat_left ← 200
     mut saturating<u8> sat_right ← 100
     let wrapping<u16> from_saturating ← sat_left + sat_right
-    print from_saturating
+    console.out ⇇ "§\n"(from_saturating)
 }
 
 +++ text stdout

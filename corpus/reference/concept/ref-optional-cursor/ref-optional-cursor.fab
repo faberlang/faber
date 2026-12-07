@@ -10,6 +10,8 @@ related = ["ref", "optional", "de", "mut"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ref-optional-cursor — a re-pointable, read-only cursor over an optional
 # =============================================================================
@@ -76,8 +78,8 @@ main {
     let Node c ← Node { value = 3 }
     let Node b ← Node { value = 2, next = c }
     let Node a ← Node { value = 1, next = b }
-    print last(a)
-    print length(a)
+    console.out ⇇ "§\n"(last(a))
+    console.out ⇇ "§\n"(length(a))
 }
 
 +++ text stdout

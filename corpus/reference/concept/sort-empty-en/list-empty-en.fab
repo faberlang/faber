@@ -8,14 +8,16 @@ grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
 +++ faber
+import from "norma:console"
+
 # Sorting an empty list gives an empty list in both directions.
 main {
     let list<int> xs ← empty
     let list<int> up ← sort via asc from xs
     let list<int> down ← sort via desc from xs
-    print up
-    print down
-    print up.length()
+    console.out ⇇ "§\n"(up)
+    console.out ⇇ "§\n"(down)
+    console.out ⇇ "§\n"(up.length())
 }
 
 +++ text stdout

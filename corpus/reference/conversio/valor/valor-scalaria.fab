@@ -11,6 +11,8 @@ related = ["↦", "⊥", "instans", "textus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # valor — Scalar valor ↦ T extraction via FromValor (variant match, fractus widen, textus|instans wire).
 # =============================================================================
@@ -60,14 +62,14 @@ main {
     let value bad ← "not-a-number"
     let int recovered ← bad ↦ int ⊥ 0
     assert recovered ≡ 0
-    print count
-    print ratio
-    print widened
-    print flag
-    print greeting
-    print wire
-    print token
-    print recovered
+    console.out ⇇ "§\n"(count)
+    console.out ⇇ "§\n"(ratio)
+    console.out ⇇ "§\n"(widened)
+    console.out ⇇ "§\n"(flag)
+    console.out ⇇ "§\n"(greeting)
+    console.out ⇇ "§\n"(wire)
+    console.out ⇇ "§\n"(token)
+    console.out ⇇ "§\n"(recovered)
 }
 
 +++ text stdout

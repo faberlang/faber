@@ -11,6 +11,8 @@ related = ["apud", "itera", "ex", "filum", "thread"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A comma-separated head with one thread clause shares one lane domain across
 # its clauses, producing the same elements as plain nested loops.
 
@@ -37,8 +39,8 @@ main {
     mut ti32[2, 3] nested ← ti32[2, 3] {}
     fill_comma(rows, cols, mut comma)
     fill_nested(rows, cols, mut nested)
-    print comma
-    print nested
+    console.out ⇇ "§\n"(comma)
+    console.out ⇇ "§\n"(nested)
 }
 
 +++ text stdout

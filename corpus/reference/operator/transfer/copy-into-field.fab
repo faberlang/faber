@@ -11,6 +11,8 @@ related = ["tensor", "⇇"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⇇ — a genus (class) field is writable tensor storage (E17).
 # =============================================================================
@@ -38,7 +40,7 @@ main {
     mut Box b ← Box { data = [1.0, 2.0] ↦ tensor<f32, [2]> }
     let tf32[2] s ← [5.0, 6.0] ↦ tensor<f32, [2]>
     b.data ⇇ s
-    print b.data.flatten()
+    console.out ⇇ "§\n"(b.data.flatten())
 }
 
 +++ text stdout

@@ -10,6 +10,8 @@ related = ["tensor", "matmul", "⊺"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Each batch is multiplied by the same transposed identity matrix.
 # Transpose and slice borrow storage; materialize creates the returned copy.
 main {
@@ -19,8 +21,8 @@ main {
     let tf32[2, 2] transposed ← identity ⊺
     let tf32[2, 2, 2] product ← left ⋅ transposed
     let tf32[1, 2, 2] second ← product.slice(1, 2)
-    print product.flatten()
-    print second.materialize().flatten()
+    console.out ⇇ "§\n"(product.flatten())
+    console.out ⇇ "§\n"(second.materialize().flatten())
 }
 
 +++ text stdout

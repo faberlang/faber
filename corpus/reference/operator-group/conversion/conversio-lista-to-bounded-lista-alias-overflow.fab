@@ -10,6 +10,8 @@ related = ["↦", "⊥", "lista", "bounded"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bounded lista alias overflow — the alias carries the capacity
 # =============================================================================
@@ -27,8 +29,8 @@ type Pair = list<int, [2]>
 main {
     let list<int> big ← [1, 2, 3]
     let Pair over ← big ↦ Pair ⊥ [7, 8]
-    print over
-    print over.length()
+    console.out ⇇ "§\n"(over)
+    console.out ⇇ "§\n"(over.length())
 }
 
 +++ text stdout

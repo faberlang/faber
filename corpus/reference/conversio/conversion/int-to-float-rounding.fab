@@ -11,6 +11,8 @@ related = ["↦", "⊥", "numerus", "fractus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # integer to float — explicit rounding at the destination precision
 # =============================================================================
@@ -27,12 +29,12 @@ main {
     let i64 large_tie ← 9007199254740995
     let i64 medium_odd ← 16777217
     let i64 medium_tie ← 16777219
-    print large_odd ↦ f64
-    print large_tie ↦ f64
-    print medium_odd ↦ f32
-    print medium_tie ↦ f32
-    print 1 ↦ f64
-    print 2048 ↦ f32
+    console.out ⇇ "§\n"(large_odd ↦ f64)
+    console.out ⇇ "§\n"(large_tie ↦ f64)
+    console.out ⇇ "§\n"(medium_odd ↦ f32)
+    console.out ⇇ "§\n"(medium_tie ↦ f32)
+    console.out ⇇ "§\n"(1 ↦ f64)
+    console.out ⇇ "§\n"(2048 ↦ f32)
 }
 
 +++ text stdout

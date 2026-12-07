@@ -12,6 +12,8 @@ related = ["vector", "matrix"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⊗ — glyph outer product (vector ⊗ vector → matrix).
 # =============================================================================
@@ -44,7 +46,7 @@ main {
     let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
     let vf32[2] b ← [4.0, 5.0] ↦ vector<f32, [2]>
     let matrix<f32, [3, 2]> o ← a ⊗ b
-    print o
+    console.out ⇇ "§\n"(o)
 }
 
 +++ text stdout

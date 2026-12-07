@@ -16,6 +16,8 @@ diagnostic = "E0665"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # scriptum — mixed labeled and positional actuals
 # =============================================================================
@@ -34,5 +36,5 @@ check_only = true
 
 main {
     let string out ← "§{a} §"("x", a: "y")
-    print out
+    console.out ⇇ "§\n"(out)
 }

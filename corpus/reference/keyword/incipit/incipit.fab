@@ -13,6 +13,8 @@ related = ["functio", "importa"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 test "do nothing deliberately" {
     pass
 }
@@ -45,7 +47,7 @@ test "do nothing deliberately" {
 #   (calls module-level functio), and cli/cli.fab (incipit argumenta).
 
 main {
-    print "ingressus"
+    console.out ⇇ "§\n"("ingressus")
 }
 
 +++ text stdout

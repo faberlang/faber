@@ -11,6 +11,8 @@ related = ["float-param", "generic"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn scale<float F>(F x, F factor) → F {
     let F zero ← 0.0
     return x * factor + zero
@@ -21,8 +23,8 @@ main {
     let f32 fa ← 1.5
     let f64 b ← 2.5
     let f64 fb ← 1.5
-    print scale(a, fa)
-    print scale(b, fb)
+    console.out ⇇ "§\n"(scale(a, fa))
+    console.out ⇇ "§\n"(scale(b, fb))
 }
 
 +++ text stdout

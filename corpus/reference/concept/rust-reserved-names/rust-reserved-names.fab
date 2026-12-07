@@ -11,6 +11,8 @@ related = ["keyword-as-ident", "fixum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # rust-reserved-names — names spelled like reserved words of a target language
 # =============================================================================
@@ -51,8 +53,8 @@ fn pack(int box) → int {
 
 main {
     let Cista c ← Cista { box = 2, final = 3 }
-    print c.move(10, 20)
-    print pack(4)
+    console.out ⇇ "§\n"(c.move(10, 20))
+    console.out ⇇ "§\n"(pack(4))
 }
 
 +++ text stdout

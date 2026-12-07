@@ -11,6 +11,8 @@ related = ["↦", "⊥", "valor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # instans — Valor datetime carriers to instans through runtime extraction.
 # =============================================================================
@@ -39,10 +41,10 @@ main {
     let instant normalized ← offset ↦ instant
     let value bad ← "not-a-datetime"
     let instant recovered ← bad ↦ instant ⊥ seconds
-    print seconds ↦ string
-    print millis ↦ string
-    print normalized ↦ string
-    print recovered ↦ string
+    console.out ⇇ "§\n"(seconds ↦ string)
+    console.out ⇇ "§\n"(millis ↦ string)
+    console.out ⇇ "§\n"(normalized ↦ string)
+    console.out ⇇ "§\n"(recovered ↦ string)
 }
 
 +++ text stdout

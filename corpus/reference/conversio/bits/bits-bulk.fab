@@ -11,6 +11,8 @@ related = ["bits", "↦"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — Bulk list conversions: a via clause exactly when the width changes
 # =============================================================================
@@ -36,16 +38,16 @@ main {
     let list<b8> raw ← [1, 2, 3, 4]
     let list<u8> plain ← raw ↦ list<u8>
     let list<b8> back ← plain ↦ list<b8>
-    print plain
-    print back
+    console.out ⇇ "§\n"(plain)
+    console.out ⇇ "§\n"(back)
     let list<u16> le ← raw ↦ list<u16> via le
     let list<u16> be ← raw ↦ list<u16> via be
-    print le
-    print be
+    console.out ⇇ "§\n"(le)
+    console.out ⇇ "§\n"(be)
     let list<b8> encoded ← le ↦ list<b8> via le
-    print encoded
+    console.out ⇇ "§\n"(encoded)
     let list<b16> wide ← raw ↦ list<b16> via be
-    print wide
+    console.out ⇇ "§\n"(wide)
 }
 
 +++ text stdout

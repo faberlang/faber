@@ -11,6 +11,8 @@ related = ["lege"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # keyword-as-ident — unshadowed `read` builtin
 # =============================================================================
@@ -44,7 +46,7 @@ locale = "en"
 
 main {
     let string ∪ none input ← read
-    print input
+    console.out ⇇ "§\n"(input)
 }
 
 +++ text stdin

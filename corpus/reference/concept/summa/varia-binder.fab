@@ -10,6 +10,8 @@ related = ["summa", "apud", "varia", "tensor"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # summa varia binder — mutable element binding in a sequential reduction
 # =============================================================================
@@ -31,7 +33,7 @@ functio total(tensor<f32, [4]> a) → f32 {
 incipit {
     sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     sit tf32[4] a ← flat ↦ tensor<f32, [4]>
-    nota total(a)
+    console.out ⇇ "§\n"(total(a))
 }
 
 +++ text stdout

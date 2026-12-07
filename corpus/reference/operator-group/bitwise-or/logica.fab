@@ -12,6 +12,8 @@ related = ["∧", "⊻", "¬", "et", "aut", "vel", "non est", "est"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ∨ — Bitwise or and est-negation operators.
 # =============================================================================
@@ -43,15 +45,15 @@ main {
     let _ persona ← 12
     let _ velata ← vexilla ∨ persona
     # 14 (0b1110)
-    print velata
+    console.out ⇇ "§\n"(velata)
     let string ∪ none praesens ← "salve"
     let string ∪ none absens ← null
     let bool habetValorem ← praesens not is none
     # verum
-    print habetValorem
+    console.out ⇇ "§\n"(habetValorem)
     let bool caretValorem ← absens not is none
     # falsum
-    print caretValorem
+    console.out ⇇ "§\n"(caretValorem)
 }
 
 +++ text stdout

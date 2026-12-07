@@ -10,6 +10,8 @@ related = ["generic", "size", "list", "class"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 class Session<size C> {
     mut list<tensor<f32, [C, 4]>> ka
     mut tensor<f32, [2, C]> sc
@@ -36,8 +38,8 @@ main {
     let size C ← 16
     let tensor<f32, [2, size C]> sc ← tf32[2, size C] {}
     let Session<size C> session ← open_session(sc)
-    print session.ka.length()
-    print session.length
+    console.out ⇇ "§\n"(session.ka.length())
+    console.out ⇇ "§\n"(session.length)
 }
 
 +++ text stdout

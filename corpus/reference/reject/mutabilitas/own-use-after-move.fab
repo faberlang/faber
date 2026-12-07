@@ -15,6 +15,8 @@ diagnostic = "E1528"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — own use after move (MU-3)
 # =============================================================================
@@ -23,6 +25,6 @@ check_only = true
 main {
     let list<int> a ← own [1, 2, 3]
     let list<int> b ← own a
-    print a.length()
-    print b.length()
+    console.out ⇇ "§\n"(a.length())
+    console.out ⇇ "§\n"(b.length())
 }

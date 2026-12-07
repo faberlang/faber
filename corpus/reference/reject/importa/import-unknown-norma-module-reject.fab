@@ -16,10 +16,12 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # This exemplum intentionally fails to compile: `norma:nonexistent` names no
 # module of the embedded Norma library, so package analysis rejects the import.
 import from "norma:nonexistent" let nonexistent
 
 main {
-    print "unreachable"
+    console.out ⇇ "§\n"("unreachable")
 }

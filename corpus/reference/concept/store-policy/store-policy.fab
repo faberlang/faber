@@ -11,6 +11,8 @@ syntax = "let <policy<W> [range]> slot ← <integer source>"
 related = ["wrapping", "saturating", "trapping", "inf"]
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # store-policy — integer stores are keyed on the destination
 # =============================================================================
@@ -52,178 +54,178 @@ main {
     let inf unbounded ← 300
     # Plain destination: the width check only, no policy.
     mut int plain_slot ← plain_big
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← plain_big + 0
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← plain_neg
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← plain_neg + 0
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← fits
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← fits + 0
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← wrapped
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← wrapped + 0
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← clamped
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← clamped + 0
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← ranged
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← ranged + 0
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← unbounded
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     plain_slot ← unbounded + 0
-    print plain_slot
+    console.out ⇇ "§\n"(plain_slot)
     # Trapping destination: every value here fits `i16`, so each store lands.
     mut trapping<i16> trap_slot ← plain_big
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← plain_big + 0
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← plain_neg
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← plain_neg + 0
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← fits
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← fits + 0
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← wrapped
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← wrapped + 0
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← clamped
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← clamped + 0
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← ranged
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← ranged + 0
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← unbounded
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     trap_slot ← unbounded + 0
-    print trap_slot
+    console.out ⇇ "§\n"(trap_slot)
     # Wrapping destination: every store reduces modulo 256.
     mut wrapping<u8> wrap_slot ← plain_big
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← plain_big + 0
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← plain_neg
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← plain_neg + 0
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← fits
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← fits + 0
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← wrapped
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← wrapped + 0
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← clamped
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← clamped + 0
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← ranged
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← ranged + 0
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← unbounded
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     wrap_slot ← unbounded + 0
-    print wrap_slot
+    console.out ⇇ "§\n"(wrap_slot)
     # Saturating destination: every store clamps at 0 and 255.
     mut saturating<u8> clamp_slot ← plain_big
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← plain_big + 0
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← plain_neg
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← plain_neg + 0
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← fits
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← fits + 0
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← wrapped
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← wrapped + 0
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← clamped
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← clamped + 0
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← ranged
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← ranged + 0
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← unbounded
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     clamp_slot ← unbounded + 0
-    print clamp_slot
+    console.out ⇇ "§\n"(clamp_slot)
     # Ranged destination: the range clamps at 0 and 100.
     mut saturating<u8, 0 ‥ 100> range_slot ← plain_big
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← plain_big + 0
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← plain_neg
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← plain_neg + 0
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← fits
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← fits + 0
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← wrapped
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← wrapped + 0
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← clamped
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← clamped + 0
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← ranged
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← ranged + 0
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← unbounded
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     range_slot ← unbounded + 0
-    print range_slot
+    console.out ⇇ "§\n"(range_slot)
     # `inf` destination: total, the value lifts unchanged.
     mut inf lift_slot ← plain_big
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← plain_big + 0
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← plain_neg
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← plain_neg + 0
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← fits
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← fits + 0
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← wrapped
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← wrapped + 0
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← clamped
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← clamped + 0
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← ranged
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← ranged + 0
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← unbounded
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
     lift_slot ← unbounded + 0
-    print lift_slot
+    console.out ⇇ "§\n"(lift_slot)
 }
 
 +++ text stdout

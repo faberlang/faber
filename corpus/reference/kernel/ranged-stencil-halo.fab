@@ -9,6 +9,8 @@ related = ["nucleum", "itera", "tensor", "trapping", "saturating"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel stencil_shift(
     tensor<f32, [4]> src,
@@ -33,7 +35,7 @@ main {
     stencil_shift(src, dx, mut out)
 
     for exclusive 4 let i {
-        print "§"(out[[i]])
+        console.out ⇇ "§\n"("§"(out[[i]]))
     }
 }
 

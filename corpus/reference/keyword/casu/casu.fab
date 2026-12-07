@@ -13,6 +13,8 @@ related = ["elige", "discerne"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # casu — Introduces a branch inside an elige or discerne statement.
 # =============================================================================
@@ -46,10 +48,10 @@ main {
 
     switch code {
         case 200 {
-            print "ok"
+            console.out ⇇ "§\n"("ok")
         }
         default {
-            print "other"
+            console.out ⇇ "§\n"("other")
         }
     }
 }

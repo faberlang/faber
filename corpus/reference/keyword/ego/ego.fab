@@ -13,6 +13,8 @@ related = ["fixum", "genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ego — Refers to the current instance inside a method.
 # =============================================================================
@@ -48,7 +50,7 @@ class Capsa {
 
 main {
     let Capsa capsa ← Capsa { titulus ← "prima" }
-    print capsa.narra()
+    console.out ⇇ "§\n"(capsa.narra())
 }
 
 +++ text stdout

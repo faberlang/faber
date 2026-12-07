@@ -10,13 +10,15 @@ related = ["ref", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — ref read (MU-2)
 # =============================================================================
 
 main {
     let ref list<int> xs ← [1, 2, 3]
-    print xs.length()
+    console.out ⇇ "§\n"(xs.length())
 }
 
 +++ text stdout

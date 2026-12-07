@@ -11,6 +11,8 @@ related = ["nondum", "functio", "genus", "@"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nondum — a declared genus method that is not implemented yet
 # =============================================================================
@@ -59,7 +61,7 @@ class Socket {
 
 main {
     let Socket s ← Socket { host = "declared, never called" }
-    print s.name()
+    console.out ⇇ "§\n"(s.name())
 }
 
 +++ text stdout

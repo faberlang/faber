@@ -11,6 +11,8 @@ related = ["apud", "itera", "ex", "filum", "thread"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Two aligned sources of length two and a range of length three give six
 # lanes, not twelve. A range can be either the outer or the inner axis.
 
@@ -57,10 +59,10 @@ main {
     plain_aligned_first(a, b, mut plain_aligned)
     range_first(a, b, mut ranged)
     plain_range_first(a, b, mut plain_ranged)
-    print aligned
-    print plain_aligned
-    print ranged
-    print plain_ranged
+    console.out ⇇ "§\n"(aligned)
+    console.out ⇇ "§\n"(plain_aligned)
+    console.out ⇇ "§\n"(ranged)
+    console.out ⇇ "§\n"(plain_ranged)
 }
 
 +++ text stdout

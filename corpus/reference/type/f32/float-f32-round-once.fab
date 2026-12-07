@@ -10,6 +10,8 @@ related = ["f32", "f64", "policy-float"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # f32 — an f32 expression computes in f64 and rounds once, where it is stored
 # =============================================================================
@@ -39,20 +41,20 @@ locale = "en"
 main {
     let f32 big ← 16777216.0
     let f32 one ← 1.0
-    print big + one
-    print big + one + one
-    print big + (one + one)
-    print -big + (big + one)
+    console.out ⇇ "§\n"(big + one)
+    console.out ⇇ "§\n"(big + one + one)
+    console.out ⇇ "§\n"(big + (one + one))
+    console.out ⇇ "§\n"(-big + (big + one))
     let f64 wide ← 16777216.0
-    print wide + 1.0 + 1.0
+    console.out ⇇ "§\n"(wide + 1.0 + 1.0)
     let f32 tenth ← 0.1
-    print tenth + tenth + tenth
+    console.out ⇇ "§\n"(tenth + tenth + tenth)
     let f64 wide_tenth ← 0.1
-    print wide_tenth + wide_tenth + wide_tenth
+    console.out ⇇ "§\n"(wide_tenth + wide_tenth + wide_tenth)
     let f32 m ← 3.4028235e38
-    print m * m
+    console.out ⇇ "§\n"(m * m)
     let f32 sq ← m * m
-    print sq - sq
+    console.out ⇇ "§\n"(sq - sq)
 }
 
 +++ text stdout

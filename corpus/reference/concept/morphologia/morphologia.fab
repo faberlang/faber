@@ -11,6 +11,8 @@ related = ["lista", "appende", "filtrata"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # morphologia — Verb-form dispatch on collection methodi (imperative vs participle endings).
 # =============================================================================
@@ -53,7 +55,7 @@ main {
 
     # filtrata returns a new filtered list
     let list<int> pares ← numeri.filter(fn (int x) ∴ x % 2 ≡ 0)
-    print "filtrata nova: §"(pares)
+    console.out ⇇ "§\n"("filtrata nova: §"(pares))
 
     # ≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡
     # ADDE: adde-
@@ -61,12 +63,12 @@ main {
 
     # addita returns a new list with an added element
     let list<int> aucta ← numeri.added(6)
-    print "addita nova: §"(aucta)
+    console.out ⇇ "§\n"("addita nova: §"(aucta))
 
     # appende mutates in place
     mut list<int> mutanda ← [1, 2, 3]
     mutanda.append(4)
-    print "appende mutat: §"(mutanda)
+    console.out ⇇ "§\n"("appende mutat: §"(mutanda))
 
     # ≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡
     # INVERTE: invert-/invers-
@@ -74,12 +76,12 @@ main {
 
     # inversa returns a new reversed list
     let list<int> versa ← numeri.invert()
-    print "inversa nova: §"(versa)
+    console.out ⇇ "§\n"("inversa nova: §"(versa))
 
     # inverte mutates in place
     mut list<int> invertenda ← [1, 2, 3]
     invertenda.reverse()
-    print "inverte mutat: §"(invertenda)
+    console.out ⇇ "§\n"("inverte mutat: §"(invertenda))
 
     # ≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡
     # ORDINA: ordin-
@@ -87,12 +89,12 @@ main {
 
     # ordinata returns a new sorted list
     let list<int> ordinata ← numeri.sorted()
-    print "ordinata nova: §"(ordinata)
+    console.out ⇇ "§\n"("ordinata nova: §"(ordinata))
 
     # ordina mutates in place
     mut list<int> ordinanda ← [3, 1, 2]
     ordinanda.sort()
-    print "ordina mutat: §"(ordinanda)
+    console.out ⇇ "§\n"("ordina mutat: §"(ordinanda))
 
     # ≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡
     # MAPPA: mapp-
@@ -100,12 +102,12 @@ main {
 
     # mappata returns a new mapped list
     let list<int> duplicata ← numeri.map(fn (int x) ∴ x * 2)
-    print "mappata nova: §"(duplicata)
+    console.out ⇇ "§\n"("mappata nova: §"(duplicata))
 
     # ≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡
     # Participle operations leave the original list unchanged
     # ≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡≡
-    print "numeri prima: §"(numeri)
+    console.out ⇇ "§\n"("numeri prima: §"(numeri))
 }
 
 +++ text stdout

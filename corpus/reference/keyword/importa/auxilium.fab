@@ -11,6 +11,8 @@ related = ["importa", "ex"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — Sibling module consumed by importa ex …
 # =============================================================================
@@ -49,7 +51,7 @@ fn saluta(string nomen) → string {
 }
 
 main {
-    print saluta("auxilium")
+    console.out ⇇ "§\n"(saluta("auxilium"))
 }
 
 +++ text stdout

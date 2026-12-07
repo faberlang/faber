@@ -13,6 +13,8 @@ related = ["si", "redde"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # custodi — Groups early-exit guard checks before the main body of a function.
 # =============================================================================
@@ -77,16 +79,16 @@ fn stringe(int value, int minimum, int maximum) → int {
 
 main {
     # Guard returns 0 instead of dividing by zero
-    print divide(10, 2)
-    print divide(10, 0)
+    console.out ⇇ "§\n"(divide(10, 2))
+    console.out ⇇ "§\n"(divide(10, 0))
 
     # Out-of-range inputs short-circuit to -1
-    print tracta(50)
-    print tracta(-10)
-    print tracta(150)
-    print stringe(5, 0, 10)
-    print stringe(-5, 0, 10)
-    print stringe(15, 0, 10)
+    console.out ⇇ "§\n"(tracta(50))
+    console.out ⇇ "§\n"(tracta(-10))
+    console.out ⇇ "§\n"(tracta(150))
+    console.out ⇇ "§\n"(stringe(5, 0, 10))
+    console.out ⇇ "§\n"(stringe(-5, 0, 10))
+    console.out ⇇ "§\n"(stringe(15, 0, 10))
 }
 
 +++ text stdout

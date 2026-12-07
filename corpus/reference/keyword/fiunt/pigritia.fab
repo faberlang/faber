@@ -11,6 +11,8 @@ related = ["cede", "itera", "rumpe"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # fiunt — Streams are lazy
 # =============================================================================
@@ -36,7 +38,7 @@ functio potentiae() fiunt → numerus {
     varia numerus n ← 1
 
     itera ∞ donec falsum {
-        nota "produco §"(n)
+        console.out ⇇ "§\n"("produco §"(n))
         cede n
         n ← n * 2
     }
@@ -44,14 +46,14 @@ functio potentiae() fiunt → numerus {
 
 incipit {
     itera ex potentiae() sit n {
-        nota "consumo §"(n)
+        console.out ⇇ "§\n"("consumo §"(n))
 
         si n ≽ 4 {
             rumpe
         }
     }
 
-    nota "finis"
+    console.out ⇇ "§\n"("finis")
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["praefixum", "importa"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # praefixum — Sibling module for cross-module comptime folding
 # =============================================================================
@@ -39,7 +41,7 @@ fn septem() → int {
 }
 
 main {
-    print BASE
+    console.out ⇇ "§\n"(BASE)
 }
 
 +++ text stdout

@@ -12,6 +12,8 @@ related = ["implet", "implendum", "generic"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # implet on a type parameter — bound a generic by a contract (D1.1, D1.2)
 # =============================================================================
@@ -60,8 +62,8 @@ fn larger<T implements Weighable<T>>(T a, T b) → T {
 main {
     let Box heavyBox ← larger(Box { weight = 3 }, Box { weight = 5 })
     let Chest heavyChest ← larger(Chest { load = 9 }, Chest { load = 4 })
-    print "heavier box: §"(heavyBox.weight)
-    print "heavier chest: §"(heavyChest.load)
+    console.out ⇇ "§\n"("heavier box: §"(heavyBox.weight))
+    console.out ⇇ "§\n"("heavier chest: §"(heavyChest.load))
 }
 
 +++ text stdout

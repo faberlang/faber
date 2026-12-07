@@ -11,6 +11,8 @@ related = ["≺", "≻", "≼", "≽", "≅", "≇", "≡"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Numeric lista comparisons — ordering lifts; equality compares whole lists.
 # =============================================================================
@@ -31,21 +33,20 @@ locale = "en"
 # See also: elementwise-operators, lift-scalar
 # =============================================================================
 
-
 main {
     let list<int> xs ← [1, 5, 3]
     let list<int> ys ← [2, 4, 3]
-    print xs ≺ ys
-    print xs ≻ ys
-    print xs ≼ ys
-    print xs ≽ ys
-    print xs ≅ ys
-    print xs ≇ ys
-    print xs ≼ 3
-    print 3 ≼ xs
+    console.out ⇇ "§\n"(xs ≺ ys)
+    console.out ⇇ "§\n"(xs ≻ ys)
+    console.out ⇇ "§\n"(xs ≼ ys)
+    console.out ⇇ "§\n"(xs ≽ ys)
+    console.out ⇇ "§\n"(xs ≅ ys)
+    console.out ⇇ "§\n"(xs ≇ ys)
+    console.out ⇇ "§\n"(xs ≼ 3)
+    console.out ⇇ "§\n"(3 ≼ xs)
     let list<bool> mask ← xs ≻ 2
-    print mask
-    print xs ≡ ys
+    console.out ⇇ "§\n"(mask)
+    console.out ⇇ "§\n"(xs ≡ ys)
 }
 
 +++ text stdout

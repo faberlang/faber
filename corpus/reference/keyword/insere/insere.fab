@@ -12,6 +12,8 @@ related = ["fixum", "textus", "list<b8>", "praefixum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # insere — Embeds a package file into a module constant at build time.
 # =============================================================================
@@ -56,10 +58,10 @@ fn embed(int n) → int {
 }
 
 main {
-    print NUNTIUS
-    print NUNTIUS.length()
-    print SIGNUM.length()
-    print embed(21)
+    console.out ⇇ "§\n"(NUNTIUS)
+    console.out ⇇ "§\n"(NUNTIUS.length())
+    console.out ⇇ "§\n"(SIGNUM.length())
+    console.out ⇇ "§\n"(embed(21))
 }
 
 +++ text stdout

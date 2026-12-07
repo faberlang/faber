@@ -13,6 +13,8 @@ aliases = ["record"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ratio — Labeled ad-hoc aggregate (promoted Type::Record).
 # =============================================================================
@@ -44,28 +46,28 @@ main {
     # slot too (map-in-both, unit 047eef65); the canonical Latin `ratio`
     # head is rejected in an English file.
     let record<g: f32, w: int> point ← record<g: f32, w: int> { g = 1.0, w = 2 }
-    print point.g
-    print point.w
+    console.out ⇇ "§\n"(point.g)
+    console.out ⇇ "§\n"(point.w)
 
     # Element hole solved from the construction witness.
     let record<g: _, w: int> hole ← record<g: f32, w: int> { g = 1.0, w = 2 }
-    print hole.g + 0.0
-    print hole.w
+    console.out ⇇ "§\n"(hole.g + 0.0)
+    console.out ⇇ "§\n"(hole.w)
 
     # A wanted union element is a binary cup, not ∪ in the slot.
     let record<g: string ∪ none> cup ← record<g: string ∪ none> { g = "x" }
-    print cup.g
+    console.out ⇇ "§\n"(cup.g)
 
     # objectPattern binds by label.
     let {g, w} ← point
-    print g
-    print w
+    console.out ⇇ "§\n"(g)
+    console.out ⇇ "§\n"(w)
 
     # Partial by-label binding; rest is the unbound sub-record.
     let record<loss: f32, steps: int> metrics ← record<loss: f32, steps: int> { loss = 3.0, steps = 4 }
     let {loss, rest leftover} ← metrics
-    print loss
-    print leftover.steps
+    console.out ⇇ "§\n"(loss)
+    console.out ⇇ "§\n"(leftover.steps)
 }
 
 +++ text stdout

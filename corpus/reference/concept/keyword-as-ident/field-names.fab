@@ -11,6 +11,8 @@ related = ["genus", "nota"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # keyword-as-ident — class fields named after keywords
 # =============================================================================
@@ -33,7 +35,7 @@ class K {
 
 main {
     let K k ← K { class = 1, fn = 2, if = 3, return = 4 }
-    print k.class + k.fn + k.if + k.return
+    console.out ⇇ "§\n"(k.class + k.fn + k.if + k.return)
 }
 
 +++ text stdout

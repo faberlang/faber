@@ -11,6 +11,8 @@ syntax = "do { out ← reduce from xs carry 0 as acc let x { throw \"bad\" } } c
 related = ["reduce", "throw", "catch"]
 
 +++ faber
+import from "norma:console"
+
 fn accept_positive(int x) → int ⇥ string {
     if x ≺ 0 {
         throw "negative element"
@@ -32,8 +34,8 @@ main {
         caught ← err
     }
 
-    print result
-    print caught
+    console.out ⇇ "§\n"(result)
+    console.out ⇇ "§\n"(caught)
 }
 
 +++ text stdout

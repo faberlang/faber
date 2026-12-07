@@ -10,10 +10,12 @@ syntax = "optional vel lower … upper"
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let range<int> ∪ none maybe_range ← null
     let range<int> recovered ← maybe_range coalesce 0 … 4
-    print recovered.length()
+    console.out ⇇ "§\n"(recovered.length())
 }
 
 +++ text stdout

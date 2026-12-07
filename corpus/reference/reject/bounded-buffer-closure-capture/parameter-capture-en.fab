@@ -16,9 +16,11 @@ diagnostics = ["E1664"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn inspect(list<int, [4]> values) {
     let () capture → int read ← fn () capture → int ∴ values[0]
-    print read()
+    console.out ⇇ "§\n"(read())
 }
 
 main {

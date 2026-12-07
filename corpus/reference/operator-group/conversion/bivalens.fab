@@ -11,6 +11,8 @@ related = ["↦", "bivalens"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Conversion to bivalens.
 # =============================================================================
@@ -47,14 +49,14 @@ locale = "en"
 main {
     let bool b1 ← 0 ↦ bool
     let bool b2 ← 42 ↦ bool
-    print b1
-    print b2
+    console.out ⇇ "§\n"(b1)
+    console.out ⇇ "§\n"(b2)
     let bool b3 ← "false" ↦ bool
     let bool b4 ← "true" ↦ bool
-    print b3
-    print b4
+    console.out ⇇ "§\n"(b3)
+    console.out ⇇ "§\n"(b4)
     let bool habet ← ("123" ↦ int ⊥ 0) ↦ bool
-    print habet
+    console.out ⇇ "§\n"(habet)
 }
 
 +++ text stdout

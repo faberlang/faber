@@ -10,6 +10,8 @@ related = ["⇐", "⇒", "bitwise", "bits-operations"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⇐ — A shift of a number is `x⋅2ⁿ` or `⌊x/2ⁿ⌋` for every count, including counts at and past the bit width.
 # =============================================================================
@@ -33,24 +35,24 @@ locale = "en"
 
 main {
     let u8 byte ← 1
-    print byte ⇐ 7
-    print byte ⇐ 8
-    print byte ⇐ 9
+    console.out ⇇ "§\n"(byte ⇐ 7)
+    console.out ⇇ "§\n"(byte ⇐ 8)
+    console.out ⇇ "§\n"(byte ⇐ 9)
     let i32 word ← 1
-    print word ⇐ 31
-    print word ⇐ 32
-    print word ⇐ 40
+    console.out ⇇ "§\n"(word ⇐ 31)
+    console.out ⇇ "§\n"(word ⇐ 32)
+    console.out ⇇ "§\n"(word ⇐ 40)
     let i32 big ← 1000
-    print big ⇒ 3
-    print big ⇒ 32
-    print big ⇒ 100
+    console.out ⇇ "§\n"(big ⇒ 3)
+    console.out ⇇ "§\n"(big ⇒ 32)
+    console.out ⇇ "§\n"(big ⇒ 100)
     let i32 neg ← -1000
-    print neg ⇒ 3
-    print neg ⇒ 40
+    console.out ⇇ "§\n"(neg ⇒ 3)
+    console.out ⇇ "§\n"(neg ⇒ 40)
     let b8 raw ← 1
-    print raw ⇐ 7
-    print raw ⇐ 8
-    print raw ⇒ 8
+    console.out ⇇ "§\n"(raw ⇐ 7)
+    console.out ⇇ "§\n"(raw ⇐ 8)
+    console.out ⇇ "§\n"(raw ⇒ 8)
 }
 
 +++ text stdout

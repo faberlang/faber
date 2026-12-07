@@ -9,6 +9,8 @@ related = ["nucleum", "fractus", "↦", "via", "⊥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # float-to-int-floor — the floor conversion runs inside a kernel on devices
 # =============================================================================
@@ -47,7 +49,7 @@ main {
     floornum(qs, mut cells)
 
     for exclusive 7 let k {
-        print cells[[k]]
+        console.out ⇇ "§\n"(cells[[k]])
     }
 }
 

@@ -10,6 +10,8 @@ related = ["extende", "appende", "bits"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # extende — joining fixed-width encodes into one byte string.
 # =============================================================================
@@ -38,8 +40,8 @@ main {
     mut list<b8> out ← []
     out.extend(first_bytes)
     out.extend(second_bytes)
-    print out
-    print out.length()
+    console.out ⇇ "§\n"(out)
+    console.out ⇇ "§\n"(out.length())
 }
 
 +++ text stdout

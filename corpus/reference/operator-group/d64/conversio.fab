@@ -11,6 +11,8 @@ related = ["↦", "numerus", "d64", "fractus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # d64 — the decimal conversio rows
 # =============================================================================
@@ -45,19 +47,19 @@ locale = "en"
 main {
     let d64 a ← 4.2
     let i64 i ← a ↦ i64 via half_even
-    print i
+    console.out ⇇ "§\n"(i)
     let i64 n ← 5
     let d64 d ← n ↦ d64
-    print d
+    console.out ⇇ "§\n"(d)
     let float f ← a ↦ float
-    print f
+    console.out ⇇ "§\n"(f)
     let float g ← 1.5
     let d64 h ← g ↦ d64
-    print h
+    console.out ⇇ "§\n"(h)
     let d64 p ← 2.5
-    print p ↦ i64 via half_even
+    console.out ⇇ "§\n"(p ↦ i64 via half_even)
     let d64 r ← 3.5
-    print r ↦ i64 via half_even
+    console.out ⇇ "§\n"(r ↦ i64 via half_even)
 }
 
 +++ text stdout

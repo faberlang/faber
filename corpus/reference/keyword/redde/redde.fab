@@ -13,6 +13,8 @@ related = ["→", "⇥", "ergo", "iace", "tacet"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # redde — Returns a value from a function.
 # =============================================================================
@@ -66,12 +68,12 @@ fn porta(int x) → int {
 }
 
 main {
-    print adde(10, 20)
-    print saluta("Munde")
-    print duoetquadraginta()
+    console.out ⇇ "§\n"(adde(10, 20))
+    console.out ⇇ "§\n"(saluta("Munde"))
+    console.out ⇇ "§\n"(duoetquadraginta())
     tace()
-    print porta(-5)
-    print porta(10)
+    console.out ⇇ "§\n"(porta(-5))
+    console.out ⇇ "§\n"(porta(10))
 }
 
 +++ text stdout

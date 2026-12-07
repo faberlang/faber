@@ -11,6 +11,8 @@ related = ["↦", "⊥", "⇥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # conversio-functio — A registered conversion function serves an explicit ↦.
 # =============================================================================
@@ -63,13 +65,13 @@ fn toGauged(Reading r) → Gauged ⇥ string {
 main {
     # infallible: ↦ calls toFahrenheit
     let Fahrenheit boiling ← Celsius { degrees = 100.0 } ↦ Fahrenheit
-    print boiling.degrees
+    console.out ⇇ "§\n"(boiling.degrees)
 
     # failable: the ⊥ default applies only when toGauged fails
     let Gauged kept ← Reading { value = 7 } ↦ Gauged ⊥ Gauged { value = 0 }
-    print kept.value
+    console.out ⇇ "§\n"(kept.value)
     let Gauged fallback ← Reading { value = -4 } ↦ Gauged ⊥ Gauged { value = 0 }
-    print fallback.value
+    console.out ⇇ "§\n"(fallback.value)
 }
 
 +++ text stdout

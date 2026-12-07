@@ -11,6 +11,8 @@ syntax = "let Class snapshot ← copy original"
 related = ["genus"]
 
 +++ faber
+import from "norma:console"
+
 class Index { let map<string, int> values }
 class Inner {
     let Index index
@@ -28,10 +30,10 @@ main {
     let Outer snapshot ← copy original
     alias["entry"] ← 2
     keys.add(2)
-    print original.item.index.values["entry"]
-    print snapshot.item.index.values["entry"]
-    print original.item.keys.has(2)
-    print snapshot.item.keys.has(2)
+    console.out ⇇ "§\n"(original.item.index.values["entry"])
+    console.out ⇇ "§\n"(snapshot.item.index.values["entry"])
+    console.out ⇇ "§\n"(original.item.keys.has(2))
+    console.out ⇇ "§\n"(snapshot.item.keys.has(2))
 }
 
 +++ text stdout

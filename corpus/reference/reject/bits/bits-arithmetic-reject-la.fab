@@ -16,6 +16,8 @@ diagnostic = "E1107"
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # bits — Arithmetic on bits is refused; use the bit operations or convert with ↦ first.
 # =============================================================================
@@ -36,5 +38,5 @@ check_only = true
 incipit {
     sit b8 a ← 0x01
     sit b8 b ← 0x02
-    nota a + b
+    console.out ⇇ "§\n"(a + b)
 }

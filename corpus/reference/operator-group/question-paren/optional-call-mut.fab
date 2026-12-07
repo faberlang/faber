@@ -10,6 +10,8 @@ related = ["?(", "?[", "?."]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A mut argument through an optional call updates its caller.
 
 type Op = (mut list<int>) → int
@@ -22,8 +24,8 @@ fn push(mut list<int> xs) → int {
 main {
     let Op ∪ none f ← push
     mut list<int> xs ← []
-    print f?(mut xs)
-    print xs.length()
+    console.out ⇇ "§\n"(f?(mut xs))
+    console.out ⇇ "§\n"(xs.length())
 }
 
 +++ text stdout

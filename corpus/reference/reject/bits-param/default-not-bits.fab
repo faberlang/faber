@@ -15,10 +15,12 @@ diagnostics = ["E1109"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn keep<bits B = i32>(B value) → B {
     return value
 }
 
 main {
-    print keep((1 ↦ u16) ↦ b16)
+    console.out ⇇ "§\n"(keep((1 ↦ u16) ↦ b16))
 }

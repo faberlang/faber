@@ -10,6 +10,8 @@ related = ["math-word", "fractus-trig"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # math-word-la — Prefix math words in the Latin pack
 # =============================================================================
@@ -30,23 +32,23 @@ locale = "la"
 
 incipit {
     sit f64 x ← 0.5
-    nota sin x ≡ x.sin()
-    nota atan x ≡ x.atan()
-    nota tanh x ≡ x.tanh()
-    nota asinh x ≡ x.asinh()
-    nota cos 0.0
-    nota exp x ≡ x.exp()
-    nota ln x ≡ x.ln()
-    nota abs(-x) ≡ (-x).abs()
+    console.out ⇇ "§\n"(sin x ≡ x.sin())
+    console.out ⇇ "§\n"(atan x ≡ x.atan())
+    console.out ⇇ "§\n"(tanh x ≡ x.tanh())
+    console.out ⇇ "§\n"(asinh x ≡ x.asinh())
+    console.out ⇇ "§\n"(cos 0.0)
+    console.out ⇇ "§\n"(exp x ≡ x.exp())
+    console.out ⇇ "§\n"(ln x ≡ x.ln())
+    console.out ⇇ "§\n"(abs(-x) ≡ (-x).abs())
 
     sit numerus n ← -7
-    nota abs n ≡ n.abs()
-    nota abs n
+    console.out ⇇ "§\n"(abs n ≡ n.abs())
+    console.out ⇇ "§\n"(abs n)
 
     sit lista<f64> duae ← [1.0, 2.0]
 
     itera ex duae sit v {
-        nota v
+        console.out ⇇ "§\n"(v)
     }
 }
 

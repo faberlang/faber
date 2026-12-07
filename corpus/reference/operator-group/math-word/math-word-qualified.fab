@@ -10,6 +10,8 @@ related = ["math-word"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # WHY: the shadowing refusal covers only bare uses of a math word; a
 # qualified member and a method call are not bare uses.
 
@@ -21,10 +23,10 @@ class TrigBox {
 
 main {
     let TrigBox math ← TrigBox {}
-    print math.cos(0.0)
+    console.out ⇇ "§\n"(math.cos(0.0))
     let f64 x ← 0.5
-    print x.cos()
-    print sin x ≡ x.sin()
+    console.out ⇇ "§\n"(x.cos())
+    console.out ⇇ "§\n"(sin x ≡ x.sin())
 }
 
 +++ text stdout

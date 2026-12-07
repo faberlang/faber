@@ -10,6 +10,8 @@ related = ["⇥", "throw", "catch", "functio-fallibilis"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⇥ — A failable function's error channel carries an int, a bool or a class value, and the handler reads the payload.
 # =============================================================================
@@ -62,35 +64,35 @@ fn check_class(int n) → int ⇥ Failure {
 
 main {
     do {
-        print check_int(4)
-        print check_int(-3)
-        print "not reached"
+        console.out ⇇ "§\n"(check_int(4))
+        console.out ⇇ "§\n"(check_int(-3))
+        console.out ⇇ "§\n"("not reached")
     }
     catch err {
-        print "int payload: §"(err + 1)
+        console.out ⇇ "§\n"("int payload: §"(err + 1))
     }
 
     do {
-        print check_bool(5)
-        print check_bool(0)
-        print "not reached"
+        console.out ⇇ "§\n"(check_bool(5))
+        console.out ⇇ "§\n"(check_bool(0))
+        console.out ⇇ "§\n"("not reached")
     }
     catch err {
         if err {
-            print "bool payload: true"
+            console.out ⇇ "§\n"("bool payload: true")
         }
         else {
-            print "bool payload: false"
+            console.out ⇇ "§\n"("bool payload: false")
         }
     }
 
     do {
-        print check_class(3)
-        print check_class(9)
-        print "not reached"
+        console.out ⇇ "§\n"(check_class(3))
+        console.out ⇇ "§\n"(check_class(9))
+        console.out ⇇ "§\n"("not reached")
     }
     catch err {
-        print "class payload: §, §"(err.reason, err.code)
+        console.out ⇇ "§\n"("class payload: §, §"(err.reason, err.code))
     }
 }
 

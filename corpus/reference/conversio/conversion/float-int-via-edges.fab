@@ -11,6 +11,8 @@ related = ["↦", "via", "⊥", "fractus", "d64"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # float to integer — rounding words and ⊥ at the edges
 # =============================================================================
@@ -35,33 +37,33 @@ main {
     let float p25 ← 2.5
     let float n15 ← -1.5
     let float n25 ← -2.5
-    print p15 ↦ int via floor
-    print p25 ↦ int via floor
-    print n15 ↦ int via floor
-    print n25 ↦ int via floor
-    print p15 ↦ int via ceil
-    print p25 ↦ int via ceil
-    print n15 ↦ int via ceil
-    print n25 ↦ int via ceil
-    print p15 ↦ int via half_even
-    print p25 ↦ int via half_even
-    print n15 ↦ int via half_even
-    print n25 ↦ int via half_even
-    print p15 ↦ int via trunc
-    print p25 ↦ int via trunc
-    print n15 ↦ int via trunc
-    print n25 ↦ int via trunc
+    console.out ⇇ "§\n"(p15 ↦ int via floor)
+    console.out ⇇ "§\n"(p25 ↦ int via floor)
+    console.out ⇇ "§\n"(n15 ↦ int via floor)
+    console.out ⇇ "§\n"(n25 ↦ int via floor)
+    console.out ⇇ "§\n"(p15 ↦ int via ceil)
+    console.out ⇇ "§\n"(p25 ↦ int via ceil)
+    console.out ⇇ "§\n"(n15 ↦ int via ceil)
+    console.out ⇇ "§\n"(n25 ↦ int via ceil)
+    console.out ⇇ "§\n"(p15 ↦ int via half_even)
+    console.out ⇇ "§\n"(p25 ↦ int via half_even)
+    console.out ⇇ "§\n"(n15 ↦ int via half_even)
+    console.out ⇇ "§\n"(n25 ↦ int via half_even)
+    console.out ⇇ "§\n"(p15 ↦ int via trunc)
+    console.out ⇇ "§\n"(p25 ↦ int via trunc)
+    console.out ⇇ "§\n"(n15 ↦ int via trunc)
+    console.out ⇇ "§\n"(n25 ↦ int via trunc)
     let d64 top ← 92233720368.54775807
-    print top ↦ i64 via trunc
-    print top ↦ i64 via floor
-    print top ↦ i64 via ceil
-    print top ↦ i64 via half_even
+    console.out ⇇ "§\n"(top ↦ i64 via trunc)
+    console.out ⇇ "§\n"(top ↦ i64 via floor)
+    console.out ⇇ "§\n"(top ↦ i64 via ceil)
+    console.out ⇇ "§\n"(top ↦ i64 via half_even)
     let float huge ← 1e300
-    print huge ↦ i64 via trunc ⊥ (-1)
-    print huge ↦ i64 via half_even ⊥ (-1)
+    console.out ⇇ "§\n"(huge ↦ i64 via trunc ⊥ (-1))
+    console.out ⇇ "§\n"(huge ↦ i64 via half_even ⊥ (-1))
     let float tiny ← -1e300
-    print tiny ↦ i64 via trunc ⊥ (-1)
-    print tiny ↦ i64 via half_even ⊥ (-1)
+    console.out ⇇ "§\n"(tiny ↦ i64 via trunc ⊥ (-1))
+    console.out ⇇ "§\n"(tiny ↦ i64 via half_even ⊥ (-1))
 }
 
 +++ text stdout

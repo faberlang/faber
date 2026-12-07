@@ -11,6 +11,8 @@ related = ["nucleum", "mutabilitas", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nucleum — constructing a record with shared sibling storage is accepted
 # =============================================================================
@@ -37,7 +39,7 @@ main {
     mut tf32[3] t ← [1.0, 2.0, 3.0] ↦ tf32[3]
     let Pair p ← Pair { a ← t, b ← t }
     let Pair q ← mk(t)
-    print p.a[[0]] + p.b[[1]] + q.a[[2]]
+    console.out ⇇ "§\n"(p.a[[0]] + p.b[[1]] + q.a[[2]])
 }
 
 +++ text stdout

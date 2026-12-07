@@ -12,6 +12,8 @@ related = ["tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⇇ — copy-into (EBNF row [158] transfer, consumed by row [159] assignment).
 # =============================================================================
@@ -70,15 +72,15 @@ main {
 
     # Into a mut tensor.
     target ⇇ source
-    print target.flatten()
+    console.out ⇇ "§\n"(target.flatten())
 
     # Into a mut parameter, from a view: the caller sees the write.
     fill_transposed(mut target, source)
-    print target.flatten()
+    console.out ⇇ "§\n"(target.flatten())
 
     # The right side is any tensor expression; the whole sum is copied.
     target ⇇ source + source
-    print target.flatten()
+    console.out ⇇ "§\n"(target.flatten())
 }
 
 +++ text stdout

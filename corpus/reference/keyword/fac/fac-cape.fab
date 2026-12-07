@@ -13,6 +13,8 @@ related = ["itera", "cape", "clausura", "perge"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # fac — Starts a scoped breakable block
 # =============================================================================
@@ -43,10 +45,10 @@ locale = "en"
 
 main {
     do {
-        print "Block executed successfully"
+        console.out ⇇ "§\n"("Block executed successfully")
     }
     catch err {
-        print "Caught error: §"(err.nuntius)
+        console.out ⇇ "§\n"("Caught error: §"(err.nuntius))
     }
 
     # iace on second attempt; cape recovers and prints err.nuntius
@@ -54,14 +56,14 @@ main {
 
     do {
         attempts ← attempts + 1
-        print "Attempt §"(attempts)
+        console.out ⇇ "§\n"("Attempt §"(attempts))
 
         if attempts ≡ 2 {
             throw "Simulated failure"
         }
     }
     catch err {
-        print "Failed on attempt §: §"(attempts, err.nuntius)
+        console.out ⇇ "§\n"("Failed on attempt §: §"(attempts, err.nuntius))
     }
 }
 

@@ -9,6 +9,8 @@ related = ["nucleum", "fractus", "f32"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # f64-cpu — f64 runs natively in a kernel on the CPU device
 # =============================================================================
@@ -72,10 +74,10 @@ main {
     precision(source, narrow, wide, mut authored, mut divided32, mut divided64, mut rounded)
 
     for exclusive 35 let i {
-        print authored[[i]]
-        print divided32[[i]]
-        print divided64[[i]]
-        print rounded[[i]]
+        console.out ⇇ "§\n"(authored[[i]])
+        console.out ⇇ "§\n"(divided32[[i]])
+        console.out ⇇ "§\n"(divided64[[i]])
+        console.out ⇇ "§\n"(rounded[[i]])
     }
 }
 

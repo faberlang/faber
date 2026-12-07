@@ -15,11 +15,13 @@ diagnostics = ["E1110"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn keep<bits B>(B value) → B {
     return value
 }
 
 main {
     let f32 x ← 1.5
-    print keep(x)
+    console.out ⇇ "§\n"(keep(x))
 }

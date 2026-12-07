@@ -14,6 +14,8 @@ locale = "en"
 exit = 0
 
 +++ faber
+import from "norma:console"
+
 # The remainder is in [0, 40], so both stores fit i64 without a store node.
 # For -5 the floor remainder of -35 by 41 is 6; for 1 it is 7.
 class Box {
@@ -25,8 +27,8 @@ fn cells(int i) → void {
     mut list<i64> values ← [0]
     box.value ← (i * 7) % 41 - 20
     values[0] ← (i * 7) % 41 - 20
-    print box.value
-    print values[0]
+    console.out ⇇ "§\n"(box.value)
+    console.out ⇇ "§\n"(values[0])
 }
 
 main {

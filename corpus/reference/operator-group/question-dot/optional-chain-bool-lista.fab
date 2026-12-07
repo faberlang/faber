@@ -10,15 +10,17 @@ related = ["?[", "?(", "?."]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # An optional index on a bool lista reads the element through the same
 # byte cell the array runtime stores, present and absent alike.
 
 main {
     let list<bool> ∪ none flags ← [true, false]
-    print flags?[0]
-    print flags?[1]
+    console.out ⇇ "§\n"(flags?[0])
+    console.out ⇇ "§\n"(flags?[1])
     let list<bool> ∪ none gone ← null
-    print gone?[0]
+    console.out ⇇ "§\n"(gone?[0])
 }
 
 +++ text stdout

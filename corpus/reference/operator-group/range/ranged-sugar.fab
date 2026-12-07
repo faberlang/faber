@@ -12,6 +12,8 @@ related = ["‥", "…", "saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ‥ … — the existing spellings are the whole-width range
 # =============================================================================
@@ -40,14 +42,14 @@ fn through(saturating<u8, 0 ‥ 256> a) → saturating<u8> {
 main {
     let saturating<u8> s ← 300
     let saturating<u8, 0 … 255> sr ← s
-    print through(sr)
+    console.out ⇇ "§\n"(through(sr))
     let trapping<u8, 0 … 255> t ← 200
     let u8 plain ← t
     let trapping<u8> named ← plain
-    print named
+    console.out ⇇ "§\n"(named)
     let wrapping<u8> w ← 300 ↦ wrapping<u8>
     let wrapping<u8, 0 … 255> wr ← w
-    print wr
+    console.out ⇇ "§\n"(wr)
 }
 
 +++ text stdout

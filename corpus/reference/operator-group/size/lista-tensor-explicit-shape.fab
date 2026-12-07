@@ -11,6 +11,8 @@ related = ["tensor", "size", "generic", "Figura"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 import from "norma:tensor"
 
 # =============================================================================
@@ -52,18 +54,18 @@ main {
 
     # Mixed: the type, then the size.
     let tensor<int, [4]> row ← make<int, size 4>(data)
-    print tensor.sum(row)
+    console.out ⇇ "§\n"(tensor.sum(row))
 
     # Shape-only: the element type comes from the data.
     let tensor<int, [4]> inferred ← make<size 4>(data)
-    print tensor.sum(inferred)
+    console.out ⇇ "§\n"(tensor.sum(inferred))
 
     # A whole shape, as an argument: no annotation supplies it here.
-    print total(tensor.construct<int, size [4]>(data))
+    console.out ⇇ "§\n"(total(tensor.construct<int, size [4]>(data)))
 
     # A two-dimensional shape.
     let tensor<int, [2, 2]> grid ← tensor.construct<int, size [2, 2]>(data)
-    print tensor.flatten(grid)
+    console.out ⇇ "§\n"(tensor.flatten(grid))
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["importa", "publica", "ut"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — a public import re-exports the module binding
 # =============================================================================
@@ -43,7 +45,7 @@ locale = "en"
 import from "./lib" public let lib
 
 main {
-    print lib.K
+    console.out ⇇ "§\n"(lib.K)
 }
 
 +++ text stdout

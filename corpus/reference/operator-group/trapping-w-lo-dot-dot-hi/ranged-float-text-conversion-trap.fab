@@ -15,15 +15,17 @@ exit = 70
 stderr_contains = "does not fit in `trapping<f32, 0…1>`"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # "1.5" ↦ trapping<f32, 0.0 … 1.0> — parsed text out of range takes exit-70 trap
 # =============================================================================
 
 main {
     let trapping<f32, 0.0 … 1.0> ok ← "0.5" ↦ trapping<f32, 0.0 … 1.0>
-    print ok
+    console.out ⇇ "§\n"(ok)
     let trapping<f32, 0.0 … 1.0> boom ← "1.5" ↦ trapping<f32, 0.0 … 1.0>
-    print boom
+    console.out ⇇ "§\n"(boom)
 }
 
 +++ text stdout

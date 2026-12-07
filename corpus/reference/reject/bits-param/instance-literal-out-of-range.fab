@@ -15,12 +15,14 @@ diagnostics = ["E0843"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn wide<bits B>(B a) → B {
     let B m ← 0x1ff
     return a ∧ m
 }
 
 main {
-    print wide((1 ↦ u16) ↦ b16)
-    print wide((1 ↦ u8) ↦ b8)
+    console.out ⇇ "§\n"(wide((1 ↦ u16) ↦ b16))
+    console.out ⇇ "§\n"(wide((1 ↦ u8) ↦ b8))
 }

@@ -15,8 +15,10 @@ diagnostics = ["E0645"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn counts(int m, int n) → void {
     for range 0‥m, range 0‥n let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 }

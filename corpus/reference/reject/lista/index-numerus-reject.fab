@@ -16,6 +16,8 @@ diagnostic = "E1095"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # lista reject case — a text index on a list is refused.
 # A list is addressed by an integer position; `xs["x"]` has no position.
 # The checker names the issue `array_index_must_be_numerus`.
@@ -23,5 +25,5 @@ check_only = true
 
 main {
     let list<int> xs ← [1, 2, 3]
-    print xs["x"]
+    console.out ⇇ "§\n"(xs["x"])
 }

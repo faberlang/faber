@@ -11,6 +11,8 @@ related = ["functio", "genus", "magnitudo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # generic — Generic functions with angle-bracket type and magnitudo parameters
 # =============================================================================
@@ -48,7 +50,7 @@ fn primum<T>(list<T> res) → T ∪ none {
 }
 
 main {
-    print "generic function signatures paratae"
+    console.out ⇇ "§\n"("generic function signatures paratae")
 }
 
 +++ text stdout

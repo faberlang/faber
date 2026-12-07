@@ -11,6 +11,8 @@ related = ["bits", "↦", "via", "⊥", "⇥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A runtime endian-width mismatch preserves recovery semantics.
 
 fn decode(list<b8> raw) → u16 ⇥ string {
@@ -18,31 +20,31 @@ fn decode(list<b8> raw) → u16 ⇥ string {
 }
 
 fn fallback() → u16 {
-    print "unexpected fallback"
+    console.out ⇇ "§\n"("unexpected fallback")
     return 9
 }
 
 main {
     let list<b8> short ← [52]
     let u16 b ← 9
-    print short ↦ u16 via be ⊥ b
+    console.out ⇇ "§\n"(short ↦ u16 via be ⊥ b)
     let list<b8> full ← [0, 42]
-    print full ↦ u16 via be ⊥ fallback()
+    console.out ⇇ "§\n"(full ↦ u16 via be ⊥ fallback())
     let list<b8> long ← [1, 2, 3]
-    print long ↦ u16 via le ⊥ b
+    console.out ⇇ "§\n"(long ↦ u16 via le ⊥ b)
 
     do {
-        print short ↦ u16 via be
+        console.out ⇇ "§\n"(short ↦ u16 via be)
     }
     catch err {
-        print "caught-inline"
+        console.out ⇇ "§\n"("caught-inline")
     }
 
     do {
-        print decode(short)
+        console.out ⇇ "§\n"(decode(short))
     }
     catch err {
-        print "caught"
+        console.out ⇇ "§\n"("caught")
     }
 }
 

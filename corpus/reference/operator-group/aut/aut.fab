@@ -11,6 +11,8 @@ related = ["et", "vel", "binarius"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # aut — Short-circuit logical or on bivalent operands.
 # =============================================================================
@@ -44,7 +46,7 @@ main {
     let bool membrum ← true
     # falsum aut verum → verum
     let bool intrat ← invitatus or membrum
-    print intrat
+    console.out ⇇ "§\n"(intrat)
 }
 
 +++ text stdout

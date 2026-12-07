@@ -16,6 +16,8 @@ diagnostic = "E1293"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # lista reject case — a text index on a string is refused.
 # A string is addressed by an integer position or an integer window,
 # never by text. The checker names `textus_index_must_be_numerus_or_range`.
@@ -23,5 +25,5 @@ check_only = true
 
 main {
     let string s ← "abc"
-    print s["x"]
+    console.out ⇇ "§\n"(s["x"])
 }

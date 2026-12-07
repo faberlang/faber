@@ -11,6 +11,8 @@ related = ["functio", "⇥", "fac", "cape", "iace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — A failable call nested in an expression
 # =============================================================================
@@ -55,7 +57,7 @@ fn doubled(int n) → int ⇥ string {
 # A print argument, an operand in a local initialiser, and a statement of its
 # own, inside a function that declares the same `⇥` channel.
 fn tally(int n) → string ⇥ string {
-    print risky(n)
+    console.out ⇇ "§\n"(risky(n))
     let int total ← risky(n) + risky(n + 1)
     risky(n + 2)
     return "total §"(total)
@@ -64,54 +66,54 @@ fn tally(int n) → string ⇥ string {
 main {
     # 1. A print argument in a protected block: the second call fails.
     do {
-        print risky(1)
-        print risky(9)
-        print "unreached"
+        console.out ⇇ "§\n"(risky(1))
+        console.out ⇇ "§\n"(risky(9))
+        console.out ⇇ "§\n"("unreached")
     }
     catch err {
-        print "caught: §"(err)
+        console.out ⇇ "§\n"("caught: §"(err))
     }
 
     # 2. Several failable calls in one expression, left to right: the failure
     #    is the first failing call.
     do {
-        print "sum §"(risky(2) + risky(3))
-        print "sum §"(risky(4) + risky(7) + risky(1))
-        print "unreached"
+        console.out ⇇ "§\n"("sum §"(risky(2) + risky(3)))
+        console.out ⇇ "§\n"("sum §"(risky(4) + risky(7) + risky(1)))
+        console.out ⇇ "§\n"("unreached")
     }
     catch err {
-        print "caught: §"(err)
+        console.out ⇇ "§\n"("caught: §"(err))
     }
 
     # 3. A failable call as the argument of another failable call.
     do {
-        print doubled(risky(2))
-        print doubled(risky(6))
-        print "unreached"
+        console.out ⇇ "§\n"(doubled(risky(2)))
+        console.out ⇇ "§\n"(doubled(risky(6)))
+        console.out ⇇ "§\n"("unreached")
     }
     catch err {
-        print "caught: §"(err)
+        console.out ⇇ "§\n"("caught: §"(err))
     }
 
     # 4. Through a ⇥ function: success, then each failing position.
     do {
-        print tally(1)
-        print tally(4)
-        print "unreached"
+        console.out ⇇ "§\n"(tally(1))
+        console.out ⇇ "§\n"(tally(4))
+        console.out ⇇ "§\n"("unreached")
     }
     catch err {
-        print "caught: §"(err)
+        console.out ⇇ "§\n"("caught: §"(err))
     }
 
     # 5. A failable call as a statement of its own.
     do {
         risky(2)
-        print "statement ok"
+        console.out ⇇ "§\n"("statement ok")
         risky(8)
-        print "unreached"
+        console.out ⇇ "§\n"("unreached")
     }
     catch err {
-        print "caught: §"(err)
+        console.out ⇇ "§\n"("caught: §"(err))
     }
 }
 

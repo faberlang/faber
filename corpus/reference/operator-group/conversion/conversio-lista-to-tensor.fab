@@ -11,6 +11,8 @@ related = ["↦", "lista", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — bounded numeric lista<T, [N]> converts to a shaped tensor
 # =============================================================================
@@ -44,10 +46,10 @@ main {
     let list<f32, [8]> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
     let tf32[8] line ← flat ↦ tensor<f32, [8]>
     let list<int, [1]> dims ← line.shape()
-    print dims
-    print line.sum()
-    print line[0]
-    print line[7]
+    console.out ⇇ "§\n"(dims)
+    console.out ⇇ "§\n"(line.sum())
+    console.out ⇇ "§\n"(line[0])
+    console.out ⇇ "§\n"(line[7])
 }
 
 +++ text stdout

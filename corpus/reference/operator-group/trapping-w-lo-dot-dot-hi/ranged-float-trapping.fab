@@ -11,6 +11,8 @@ related = ["trapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>", "trapping"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # trapping<f32|f64, lo … hi> — ranged float cells accept values inside the range
 # =============================================================================
@@ -27,26 +29,26 @@ main {
     let trapping<f32, 0.0 … 1.0> low ← 0.0
     let trapping<f32, 0.0 … 1.0> mid ← 0.5
     let trapping<f32, 0.0 … 1.0> high ← 1.0
-    print low
-    print mid
-    print high
+    console.out ⇇ "§\n"(low)
+    console.out ⇇ "§\n"(mid)
+    console.out ⇇ "§\n"(high)
 
     # Unstored arithmetic may leave the range without trapping.
-    print mid + high
+    console.out ⇇ "§\n"(mid + high)
 
     # IEEE `-0.0` equals `0.0` and is inside `0.0 … 1.0`, keeping its sign.
     let trapping<f64, 0.0 … 1.0> neg_zero ← -0.0
-    print neg_zero
-    print 1.0 ÷ (neg_zero ↦ f64)
+    console.out ⇇ "§\n"(neg_zero)
+    console.out ⇇ "§\n"(1.0 ÷ (neg_zero ↦ f64))
 
     # `0.0 ‥ ∞` accepts the largest finite f64.
     let trapping<f64, 0.0 ‥ ∞> max_finite ← 1.7976931348623157e308
-    print max_finite
+    console.out ⇇ "§\n"(max_finite)
 
     # Explicit conversion into a ranged trapping float accepts in-range values.
     let f64 raw ← 0.25
     let trapping<f32, 0.0 … 1.0> converted ← raw ↦ trapping<f32, 0.0 … 1.0>
-    print converted
+    console.out ⇇ "§\n"(converted)
 }
 
 +++ text stdout

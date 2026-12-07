@@ -10,6 +10,8 @@ related = ["generis", "purus"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # inferred-pure-accept — Same-module purity inference across unlabeled chains.
 # =============================================================================
@@ -27,7 +29,7 @@ functio voca(numerus x) purus generis → numerus {
 }
 
 incipit {
-    nota voca(41)
+    console.out ⇇ "§\n"(voca(41))
 }
 
 +++ text stdout

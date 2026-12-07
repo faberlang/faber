@@ -11,6 +11,8 @@ related = ["dum", "et", "aut"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # dum — While loops with compound et/aut conditions.
 # =============================================================================
@@ -42,7 +44,7 @@ main {
     mut int conatus ← 0
 
     while currit and conatus ≺ 5 {
-        print "conatus: §"(conatus)
+        console.out ⇇ "§\n"("conatus: §"(conatus))
         conatus ← conatus + 1
 
         if conatus ≽ 3 {
@@ -56,7 +58,7 @@ main {
     mut int b ← 3
 
     while a ≻ 0 or b ≻ 0 {
-        print "a: § b: §"(a, b)
+        console.out ⇇ "§\n"("a: § b: §"(a, b))
         a ← a - 1
         b ← b - 1
     }

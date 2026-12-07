@@ -11,6 +11,8 @@ related = ["importa", "functio", "genus", "fixum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — Read a record returned by a sibling function
 # =============================================================================
@@ -34,7 +36,7 @@ import from "./record-lib" let record_lib
 
 main {
     let record_lib.Aircraft ac ← record_lib.quad()
-    print ac.ns * ac.np
+    console.out ⇇ "§\n"(ac.ns * ac.np)
 }
 
 +++ text stdout

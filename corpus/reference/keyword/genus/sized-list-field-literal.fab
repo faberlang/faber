@@ -11,6 +11,8 @@ related = ["genus", "list"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — list literals in sized list fields
 # =============================================================================
@@ -36,11 +38,11 @@ class Block {
 
 main {
     let Block block ← Block { qs ← [1, 2, 3, 4], aliased ← [5, 6, 7, 8], bytes ← [11, 12], maybe ← [13, 14] }
-    print block.qs
-    print block.aliased
-    print block.bytes
-    print block.maybe
-    print block.fallback
+    console.out ⇇ "§\n"(block.qs)
+    console.out ⇇ "§\n"(block.aliased)
+    console.out ⇇ "§\n"(block.bytes)
+    console.out ⇇ "§\n"(block.maybe)
+    console.out ⇇ "§\n"(block.fallback)
 }
 
 +++ text stdout

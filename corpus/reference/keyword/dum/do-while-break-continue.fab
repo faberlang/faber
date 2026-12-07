@@ -11,6 +11,8 @@ related = ["rumpe", "perge", "si"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # dum — do-while with continue and break.
 # =============================================================================
@@ -41,10 +43,10 @@ main {
             break
         }
 
-        print i
+        console.out ⇇ "§\n"(i)
     } while i ≺ 10
 
-    print "end §"(i)
+    console.out ⇇ "§\n"("end §"(i))
 }
 
 +++ text stdout

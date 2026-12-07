@@ -16,6 +16,8 @@ diagnostic = "E1648"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # privata — `from` update on a class with a private field from another module
 #
@@ -36,5 +38,5 @@ import from "./vault" let vault
 main {
     let vault.V v ← vault.make(1)
     let vault.V updated ← vault.V { open = 2 } from v
-    print updated.get()
+    console.out ⇇ "§\n"(updated.get())
 }

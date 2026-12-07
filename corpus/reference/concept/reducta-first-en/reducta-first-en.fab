@@ -11,6 +11,8 @@ syntax = "reduce via first from <tensor> [at [coords]] let <binder> { return <pr
 related = ["reduce", "none", "tensor"]
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # reduce via first — total first-match selection over a tensor or matrix
 # =============================================================================
@@ -67,16 +69,16 @@ fn pick_empty(tf32[0] xs) → f32 ∪ none {
 
 main {
     let tf32[3] xs ← [1.0, 5.0, 3.0] ↦ tensor<f32, [3]>
-    print pick(xs)
+    console.out ⇇ "§\n"(pick(xs))
     let tf32[3] none_above ← [1.0, 0.5, 2.0] ↦ tensor<f32, [3]>
-    print pick(none_above)
+    console.out ⇇ "§\n"(pick(none_above))
     let tf32[0] nothing ← empty
-    print pick_empty(nothing)
+    console.out ⇇ "§\n"(pick_empty(nothing))
     let list<f32> flat ← [0.5, 2.0, 3.0, 4.0]
     let tf32[2, 2] m ← flat ↦ tensor<f32, [2, 2]>
-    print pick_cell(m)
+    console.out ⇇ "§\n"(pick_cell(m))
     let tf32[4] ys ← [10.0, 20.0, 30.0, 40.0] ↦ tensor<f32, [4]>
-    print pick_past(ys, 1)
+    console.out ⇇ "§\n"(pick_past(ys, 1))
 }
 
 +++ text stdout

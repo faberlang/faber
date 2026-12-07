@@ -16,6 +16,8 @@ diagnostic = "E1208"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # - — arithmetic wants numbers
 # =============================================================================
@@ -23,5 +25,5 @@ check_only = true
 # operand.
 
 main {
-    print "a" - 1
+    console.out ⇇ "§\n"("a" - 1)
 }

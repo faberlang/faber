@@ -11,6 +11,8 @@ related = ["importa", "fixum", "publica"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — Sibling module with an exported surface and a private member
 # =============================================================================
@@ -50,7 +52,7 @@ class Pt {
 }
 
 main {
-    print K
+    console.out ⇇ "§\n"(K)
 }
 
 +++ text stdout

@@ -12,6 +12,8 @@ related = ["saturating<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>", "‥", "…"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # trapping<W, lo ‥ hi> — a store outside the range traps
 # =============================================================================
@@ -49,28 +51,28 @@ main {
     let trapping<i32, -2 ‥ 3> dy ← d
     let i32 e ← -2
     let trapping<i32, -2 ‥ 3> dz ← e
-    print dy
-    print dz
+    console.out ⇇ "§\n"(dy)
+    console.out ⇇ "§\n"(dz)
     # Exact arithmetic: 4 is outside -2‥3 and prints as 4; nothing is stored.
-    print dy + dy
+    console.out ⇇ "§\n"(dy + dy)
     # A ranged cell reads as its width.
     let i32 back ← dy
-    print back
-    print offset(-2)
+    console.out ⇇ "§\n"(back)
+    console.out ⇇ "§\n"(offset(-2))
     # The inclusive glyph holds its high end.
     let trapping<u8, 1 … 5> top ← 5
-    print top
+    console.out ⇇ "§\n"(top)
     # Widening a range needs no check.
     let trapping<u8, 0 ‥ 20> larger ← grow(7)
-    print larger
+    console.out ⇇ "§\n"(larger)
     # A ranged cell indexes a list: it can only name a slot inside its range.
     let list<int> xs ← [10, 20, 30, 40]
     let trapping<u8, 0 ‥ 4> ix ← 2
-    print xs[ix]
+    console.out ⇇ "§\n"(xs[ix])
     # The whole-width range is the bare type.
     let trapping<u8, 0 … 255> same ← 200
     let u8 plain ← same
-    print plain
+    console.out ⇇ "§\n"(plain)
 }
 
 +++ text stdout

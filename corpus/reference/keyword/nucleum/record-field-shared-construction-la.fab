@@ -11,6 +11,8 @@ related = ["nucleum", "mutabilitas", "tensor"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # nucleum — constructio generis cum cella communi accipitur (la)
 # =============================================================================
@@ -37,7 +39,7 @@ incipit {
     varia tf32[3] t ← [1.0, 2.0, 3.0] ↦ tf32[3]
     sit Par p ← Par { a ← t, b ← t }
     sit Par q ← fac_par(t)
-    nota p.a[[0]] + p.b[[1]] + q.a[[2]]
+    console.out ⇇ "§\n"(p.a[[0]] + p.b[[1]] + q.a[[2]])
 }
 
 +++ text stdout

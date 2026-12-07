@@ -15,8 +15,10 @@ diagnostics = ["E1811"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
     let int x ← 1
     let () capture static → int f ← fn () capture static → int ∴ x
-    print f()
+    console.out ⇇ "§\n"(f())
 }

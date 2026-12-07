@@ -11,6 +11,8 @@ related = ["nondum", "annotation-sugar"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nondum — Braced canonical @ unstable availability record.
 # =============================================================================
@@ -33,7 +35,7 @@ interface tempus {
 }
 
 main {
-    print "nondum-braced"
+    console.out ⇇ "§\n"("nondum-braced")
 }
 
 +++ text stdout

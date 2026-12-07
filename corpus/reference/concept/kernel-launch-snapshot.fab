@@ -10,6 +10,8 @@ summary = "a lane launch reads its tensor roots from the launch-start snapshot, 
 related = ["filum", "itera", "kernel"]
 
 +++ faber
+import from "norma:console"
+
 @ kernel
 @ public
 fn snapshot<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
@@ -35,7 +37,7 @@ main {
     snapshot(src, mut dst)
 
     for exclusive 5 let i {
-        print dst[[i]]
+        console.out ⇇ "§\n"(dst[[i]])
     }
 }
 

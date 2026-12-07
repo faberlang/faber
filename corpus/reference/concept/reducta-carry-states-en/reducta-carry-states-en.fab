@@ -11,6 +11,8 @@ syntax = "reduce from <source> carry <init> as <carry> let <item> { return <next
 related = ["reduce", "for"]
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> nums ← [1, 2, 3, 4]
 
@@ -18,7 +20,7 @@ main {
     let int summed ← reduce from nums carry 0 as total let x {
         return total + x
     }
-    print summed
+    console.out ⇇ "§\n"(summed)
 
     # Unchanged state (`return acc`) skips odd elements
     let int even_sum ← reduce from nums carry 0 as acc let x {
@@ -28,7 +30,7 @@ main {
 
         return acc + x
     }
-    print even_sum
+    console.out ⇇ "§\n"(even_sum)
 
     # Stop after accepted steps preserves the last accepted state
     let int stopped ← reduce from [10, 20, -1, 40] carry 0 as acc let x {
@@ -38,7 +40,7 @@ main {
 
         return acc + x
     }
-    print stopped
+    console.out ⇇ "§\n"(stopped)
 
     # Stop after computing a replacement that was never returned discards the replacement
     let int unreturned ← reduce from [5, 6, 7] carry 1 as acc let x {
@@ -50,14 +52,14 @@ main {
 
         return candidate
     }
-    print unreturned
+    console.out ⇇ "§\n"(unreturned)
 
     # Empty source yields the initializer without running the body
     let list<int> empty ← []
     let int untouched ← reduce from empty carry 42 as acc let x {
         return acc + x
     }
-    print untouched
+    console.out ⇇ "§\n"(untouched)
 }
 
 +++ text stdout

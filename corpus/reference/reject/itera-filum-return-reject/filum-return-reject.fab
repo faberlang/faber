@@ -17,6 +17,8 @@ stderr_contains = "E1035"
 
 +++ faber
 
+import from "norma:console"
+
 # This exemplum intentionally fails to compile: `return` from the enclosing
 # function inside a `thread` body would stop every later iteration when run in
 # order, but only its own lane when run in parallel. To get one value out of the
@@ -35,5 +37,5 @@ main {
     let tf32[2, 2] src ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[2, 2]
     mut tf32[2, 2] dst ← tf32[2, 2] {}
     run(src, mut dst)
-    print dst
+    console.out ⇇ "§\n"(dst)
 }

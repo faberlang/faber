@@ -11,6 +11,8 @@ related = ["est", "discretio", "discerne"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # est — Qualified type tests distinguish same-named variants of different enums.
 # =============================================================================
@@ -53,12 +55,12 @@ fn beta_is_alpha_shared(Beta value) → bool {
 }
 
 main {
-    print is_alpha_shared(variant Alpha.Shared)
-    print is_alpha_shared(variant Alpha.Other)
-    print is_beta_shared(variant Beta.Shared)
-    print is_beta_shared(variant Beta.Other)
-    print alpha_is_beta_shared(variant Alpha.Shared)
-    print beta_is_alpha_shared(variant Beta.Shared)
+    console.out ⇇ "§\n"(is_alpha_shared(variant Alpha.Shared))
+    console.out ⇇ "§\n"(is_alpha_shared(variant Alpha.Other))
+    console.out ⇇ "§\n"(is_beta_shared(variant Beta.Shared))
+    console.out ⇇ "§\n"(is_beta_shared(variant Beta.Other))
+    console.out ⇇ "§\n"(alpha_is_beta_shared(variant Alpha.Shared))
+    console.out ⇇ "§\n"(beta_is_alpha_shared(variant Beta.Shared))
 }
 
 +++ text stdout

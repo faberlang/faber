@@ -11,6 +11,8 @@ related = ["bits", "u8"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — Equality and unsigned ordering
 # =============================================================================
@@ -35,18 +37,18 @@ main {
     let b8 high ← 128
     let b8 low ← 127
     let b8 same ← 128
-    print high ≻ low
-    print high ≺ low
-    print high ≽ same
-    print high ≼ low
-    print high ≡ same
-    print high ≢ low
-    print high ≡ 128
-    print 127 ≺ high
+    console.out ⇇ "§\n"(high ≻ low)
+    console.out ⇇ "§\n"(high ≺ low)
+    console.out ⇇ "§\n"(high ≽ same)
+    console.out ⇇ "§\n"(high ≼ low)
+    console.out ⇇ "§\n"(high ≡ same)
+    console.out ⇇ "§\n"(high ≢ low)
+    console.out ⇇ "§\n"(high ≡ 128)
+    console.out ⇇ "§\n"(127 ≺ high)
     let b64 big ← 9223372036854775808
     let b64 small ← 9223372036854775807
-    print big ≻ small
-    print big ≡ small
+    console.out ⇇ "§\n"(big ≻ small)
+    console.out ⇇ "§\n"(big ≡ small)
 }
 
 +++ text stdout

@@ -10,6 +10,8 @@ related = ["?(", "?[", "?."]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Optional chains capture the receiver before evaluating their operands.
 
 type Op = (int) → int
@@ -24,13 +26,13 @@ main {
         xs ← null
         return 0
     }
-    print xs?[idx()]
+    console.out ⇇ "§\n"(xs?[idx()])
     mut Op ∪ none f ← identity
     let () capture → int arg ← fn () capture → int {
         f ← null
         return 7
     }
-    print f?(arg())
+    console.out ⇇ "§\n"(f?(arg()))
 }
 
 +++ text stdout

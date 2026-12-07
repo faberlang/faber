@@ -11,6 +11,8 @@ related = ["tensor", "accipe", "ponde", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — Tensor bracket read yields T or traps; bracket write lowers to ponde.
 # =============================================================================
@@ -52,11 +54,11 @@ main {
     grid[[1, 0]] ← updated
     let f32 elementum ← grid[[1, 0]]
     let f32 elementumMethod ← grid.get([1, 0])
-    print old
-    print oldMethod
-    print updated
-    print elementum
-    print elementumMethod
+    console.out ⇇ "§\n"(old)
+    console.out ⇇ "§\n"(oldMethod)
+    console.out ⇇ "§\n"(updated)
+    console.out ⇇ "§\n"(elementum)
+    console.out ⇇ "§\n"(elementumMethod)
 }
 
 +++ text stdout

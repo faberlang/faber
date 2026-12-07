@@ -10,13 +10,15 @@ related = ["ref", "lista", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A borrowed list parameter supports both checked indexing and iteration.
 
 fn inspect(ref list<int> values, int i) → void {
-    print values[i]
+    console.out ⇇ "§\n"(values[i])
 
     for from values let item {
-        print item
+        console.out ⇇ "§\n"(item)
     }
 }
 

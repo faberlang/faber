@@ -11,6 +11,8 @@ related = ["cape", "si", "secus", "iace", "fac"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # cape — arm-attached catch on an if/else chain
 # =============================================================================
@@ -50,8 +52,8 @@ fn classify(int x) → string {
 }
 
 main {
-    print classify(1)
-    print classify(0)
+    console.out ⇇ "§\n"(classify(1))
+    console.out ⇇ "§\n"(classify(0))
 }
 
 +++ text stdout

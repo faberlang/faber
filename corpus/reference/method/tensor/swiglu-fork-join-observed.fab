@@ -11,6 +11,8 @@ related = ["tensor", "fractus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Reference: 2/(1 + exp(-1)) + 6/(1 + exp(-2)) = 6.74689967.
 # Without the product, or with gate and up exchanged, the result differs.
 fn close(f32 actual, f32 expected) → string {
@@ -32,8 +34,8 @@ main {
     let tf32[1, 2] up ← x ⋅ wu
     let tf32[1, 2] product ← gate.silu() ⊙ up
     let tf32[1, 1] down ← product ⋅ wd
-    print gate.flatten()
-    print close(down[[0, 0]], 6.74689967)
+    console.out ⇇ "§\n"(gate.flatten())
+    console.out ⇇ "§\n"(close(down[[0, 0]], 6.74689967))
 }
 
 +++ text stdout

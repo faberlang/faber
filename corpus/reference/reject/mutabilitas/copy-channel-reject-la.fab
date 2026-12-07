@@ -15,6 +15,8 @@ diagnostic = "E1663"
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 # Duplicating this class would silently share its live `sermo`; the compile-time
 # refusal names the member that holds the identity-bearing resource.
 
@@ -26,5 +28,5 @@ incipit {
     sit sermo source ← ad 'runtime:echo' ("salve")
     sit Capsa fasciculum ← Capsa { payload = source }
     varia Capsa duplex ← copy fasciculum
-    nota duplex.payload
+    console.out ⇇ "§\n"(duplex.payload)
 }

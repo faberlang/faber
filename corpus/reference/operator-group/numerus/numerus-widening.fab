@@ -11,6 +11,8 @@ related = ["+", "/", "%", "÷", "numerus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # numerus — Integer arithmetic widens exactly; the slot that stores a value applies its policy.
 # =============================================================================
@@ -44,36 +46,36 @@ main {
     let u8 b ← ducenti()
 
     # 1. Range rule: the sum is exact, and fits an i16 slot.
-    print a + b
+    console.out ⇇ "§\n"(a + b)
     let i16 wide ← a + b
-    print wide
+    console.out ⇇ "§\n"(wide)
 
     # 2. Untyped constants take their range, so no operand needs a width.
-    print -100 - 100
+    console.out ⇇ "§\n"(-100 - 100)
     let i8 low ← -100
-    print low - 100
+    console.out ⇇ "§\n"(low - 100)
 
     # 3. Floor division; the remainder takes the divisor's sign.
-    print -7 / 2
-    print -7 % 2
-    print 7 % -2
+    console.out ⇇ "§\n"(-7 / 2)
+    console.out ⇇ "§\n"(-7 % 2)
+    console.out ⇇ "§\n"(7 % -2)
 
     # 4. True division: f64 by default, f32 for 8- and 16-bit operands.
-    print 7 ÷ 2
-    print a ÷ 3
+    console.out ⇇ "§\n"(7 ÷ 2)
+    console.out ⇇ "§\n"(a ÷ 3)
 
     # 5. Store policies for a value that does not fit u8.
     let wrapping<u8> wrapped ← (a + b) ↦ wrapping<u8>
     let saturating<u8> clamped ← (a + b) ↦ saturating<u8>
-    print wrapped
-    print clamped
+    console.out ⇇ "§\n"(wrapped)
+    console.out ⇇ "§\n"(clamped)
 
     # 6. `_` takes the range type; an exact value needs no narrowing.
     let _ inferred ← a + b
-    print inferred
+    console.out ⇇ "§\n"(inferred)
 
     # 7. Comparisons are exact, including across signedness.
-    print a ≻ -1
+    console.out ⇇ "§\n"(a ≻ -1)
 
     # A trapping slot aborts on a value it cannot hold; 400 does not fit in `u8`:
     #   let u8 bad ← a + b

@@ -9,6 +9,8 @@ related = ["nucleum", "wrapping<u32>", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel stages<size C>(tensor<u8, [C]> board, u32 k, mut tensor<f32, [C]> out) → void {
     for from board at [y] thread lane let cv {
@@ -31,10 +33,10 @@ main {
     mut tensor<f32, [size C]> out ← tensor<f32, [size C]> {}
     let u32 k ← 7
     stages(board, k, mut out)
-    print out[0]
-    print out[1]
-    print out[2]
-    print out[3]
+    console.out ⇇ "§\n"(out[0])
+    console.out ⇇ "§\n"(out[1])
+    console.out ⇇ "§\n"(out[2])
+    console.out ⇇ "§\n"(out[3])
 }
 
 +++ text stdout

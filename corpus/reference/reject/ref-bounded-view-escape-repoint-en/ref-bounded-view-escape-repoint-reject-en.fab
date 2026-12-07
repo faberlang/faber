@@ -12,6 +12,8 @@ diagnostics = ["E1832"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int, [4]> a ← [1]
     ref list<int, [4]> view ← a
@@ -21,5 +23,5 @@ main {
         view ← inner
     }
 
-    print view[0]
+    console.out ⇇ "§\n"(view[0])
 }

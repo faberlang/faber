@@ -10,6 +10,8 @@ related = ["ref", "list<T, size lo ‥ hi>", "de", "mut"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ref-bounded-view — a read-only, zero-copy view over a bounded buffer
 # =============================================================================
@@ -44,11 +46,11 @@ main {
     mut list<int, [4]> a ← [1, 2, 3, 4]
 
     ref list<int, [4]> b ← a
-    print b[1]
+    console.out ⇇ "§\n"(b[1])
 
     # `b`'s last use was the read above, so `a` unfreezes and may be written.
     a[1] ← 30
-    print a[1]
+    console.out ⇇ "§\n"(a[1])
 }
 
 +++ text stdout

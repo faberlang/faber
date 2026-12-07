@@ -13,6 +13,8 @@ related = ["∴", "functio", "fac", "cape", "cede"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # clausura — anonymous function expressions.
 # =============================================================================
@@ -41,9 +43,9 @@ locale = "en"
 
 main {
     let (int) → int dupla ← fn (int x) ∴ x * 2
-    print dupla(5)
+    console.out ⇇ "§\n"(dupla(5))
     let (int, int) → int summa ← fn (int a, int b) → int ∴ a + b
-    print summa(2, 3)
+    console.out ⇇ "§\n"(summa(2, 3))
 }
 
 +++ text stdout

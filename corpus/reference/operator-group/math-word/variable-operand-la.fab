@@ -9,12 +9,14 @@ syntax = "sit numerus sin / sin - 127 / si sin ≡ 0 — accepted"
 related = ["math-word", "math-word-la"]
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit numerus sin ← 0
-    nota sin - 127
+    console.out ⇇ "§\n"(sin - 127)
 
     si sin ≡ 0 {
-        nota "par"
+        console.out ⇇ "§\n"("par")
     }
 }
 

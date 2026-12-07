@@ -10,6 +10,8 @@ related = ["tensor", "copy", "bracket-access"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # tensor copy independence — `copy` duplicates backing storage.
 #
 # EXPECTED stdout:
@@ -19,7 +21,7 @@ main {
     mut tf32[2] original ← [1.0, 2.0] ↦ tensor<f32, [2]>
     mut tf32[2] copied ← copy original
     copied[0] ← 9.0
-    print original
+    console.out ⇇ "§\n"(original)
 }
 
 +++ text stdout

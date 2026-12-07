@@ -12,6 +12,8 @@ aliases = ["implements"]
 related = ["implet", "implendum"]
 
 +++ faber
+importa ex "norma:console"
+
 # Bodyless associated size declarations can appear alongside contract methods;
 # an implementing genus satisfies the row with a checked supply.
 implendum Mensuratum {
@@ -33,7 +35,7 @@ functio idem<M implet Mensuratum>(M v) → M {
 
 incipit {
     sit _ a ← idem(Arca { pondus = 42 })
-    nota a.lege()
+    console.out ⇇ "§\n"(a.lege())
 }
 
 +++ text stdout

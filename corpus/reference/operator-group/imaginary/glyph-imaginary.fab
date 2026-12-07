@@ -11,13 +11,15 @@ related = ["float"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Postfix `ⅈ` scales a signed binary float by the imaginary unit (`(0, b)`)
 # and rotates a complex value by 90 degrees (`(-im, re)`).
 main {
     let cf32 once ← 2.0 ⅈ
     let cf32 twice ← (2.0 ⅈ) ⅈ
-    print once
-    print twice
+    console.out ⇇ "§\n"(once)
+    console.out ⇇ "§\n"(twice)
 }
 
 +++ text stdout

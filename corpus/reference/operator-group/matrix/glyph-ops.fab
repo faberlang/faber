@@ -11,6 +11,8 @@ related = ["matrix", "vector", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # matrix — the glyph surface
 # =============================================================================
@@ -55,14 +57,14 @@ main {
     let vf32[2] q ← [1.0, 1.0] ↦ vector<f32, [2]>
     let vf32[4] s ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
     let matrix<f32, [2, 4]> right ← q ⊗ s
-    print o ⋅ right
-    print o.transpose()
-    print o.apply([2.0, 3.0] ↦ vector<f32, [2]>)
-    print o ⊙ o
+    console.out ⇇ "§\n"(o ⋅ right)
+    console.out ⇇ "§\n"(o.transpose())
+    console.out ⇇ "§\n"(o.apply([2.0, 3.0] ↦ vector<f32, [2]>))
+    console.out ⇇ "§\n"(o ⊙ o)
     let matrix<f32, [2, 2]> m ← [[4.0, 7.0], [2.0, 6.0]] ↦ matrix<f32, [2, 2]>
     let matrix<f32, [2, 2]> ∪ none inverted ← m.invert()
-    print inverted coalesce m
-    print m ≡ m
+    console.out ⇇ "§\n"(inverted coalesce m)
+    console.out ⇇ "§\n"(m ≡ m)
 }
 
 +++ text stdout

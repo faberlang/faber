@@ -10,6 +10,8 @@ related = ["copy", "own", "ref"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 functio fresh_return() → lista<numerus, [4]> {
     redde [4]
 }
@@ -28,13 +30,13 @@ incipit {
     sit lista<numerus, [4]> a ← [1]
     sit lista<numerus, [4]> b ← exemplum a
     de lista<numerus, [4]> view ← a
-    nota view[0]
+    console.out ⇇ "§\n"(view[0])
     sit lista<numerus, [4]> c ← penes a
     sit (lista<numerus, [4]>) → numerus read ← (lista<numerus, [4]> values) → numerus ∴ values[0]
-    nota b[0] + read(c)
-    nota local_return()[0]
-    nota copy_return(b)[0]
-    nota fresh_return()[0]
+    console.out ⇇ "§\n"(b[0] + read(c))
+    console.out ⇇ "§\n"(local_return()[0])
+    console.out ⇇ "§\n"(copy_return(b)[0])
+    console.out ⇇ "§\n"(fresh_return()[0])
 }
 
 +++ text stdout

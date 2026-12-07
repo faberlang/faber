@@ -11,6 +11,8 @@ syntax = "let int ∪ none res ← reduce from xs carry 1 as acc let x { return 
 related = ["reduce", "none"]
 
 +++ faber
+import from "norma:console"
+
 main {
     # `return null` sets state to `none` and continues to later elements:
     # x=1 -> 11; x=0 -> null; x=5 -> (acc is null) -> 500
@@ -25,7 +27,7 @@ main {
 
         return (acc coalesce 0) + x
     }
-    print resumed
+    console.out ⇇ "§\n"(resumed)
 
     # `return null` on the last element yields `none`
     let int ∪ none ends_null ← reduce from [1, 0] carry 10 as acc let x {
@@ -35,7 +37,7 @@ main {
 
         return (acc coalesce 0) + x
     }
-    print ends_null
+    console.out ⇇ "§\n"(ends_null)
 
     # `stop` after `return null` preserves `none` as the last accepted state
     let int ∪ none stop_after_null ← reduce from [1, 0, -1, 9] carry 10 as acc let x {
@@ -53,7 +55,7 @@ main {
 
         return (acc coalesce 0) + x
     }
-    print stop_after_null
+    console.out ⇇ "§\n"(stop_after_null)
 }
 
 +++ text stdout

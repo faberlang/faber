@@ -11,6 +11,8 @@ related = ["tensor", "magnitudo", "functio", "matmul"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # tensor-shape-generic — generic scaled_dot_product call site (implicit binding)
 # =============================================================================
@@ -55,8 +57,8 @@ incipit {
     sit tensor<f32, [2, 8]> vb ← ones16 ↦ tensor<f32, [2, 8]>
     sit tensor<f32, [2, 2]> scale ← ones4 ↦ tensor<f32, [2, 2]>
     sit tensor<f32, [2, 8]> ctx ← scaled_dot_product(qb, kb, vb, scale)
-    nota "shape-generic scaled_dot_product [2, 8] ligata"
-    nota ctx.flatten().longitudo()
+    console.out ⇇ "§\n"("shape-generic scaled_dot_product [2, 8] ligata")
+    console.out ⇇ "§\n"(ctx.flatten().longitudo())
 }
 
 +++ text stdout

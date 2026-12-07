@@ -9,6 +9,8 @@ canonical = false
 summary = "TypeScript host kernels can write caller-visible results through mut tensor output parameters."
 
 +++ faber
+import from "norma:console"
+
 @ kernel
 @ public
 fn step<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
@@ -37,7 +39,7 @@ main {
 
     mut tensor<f32, [1]> out ← tf32[1] {}
     total(a, mut out)
-    print out[[0]]
+    console.out ⇇ "§\n"(out[[0]])
 }
 
 +++ text stdout

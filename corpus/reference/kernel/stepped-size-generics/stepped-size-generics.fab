@@ -9,6 +9,8 @@ related = ["nucleum", "tensor", "intervallum-gradus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel part_f2<size N, size P, size K>(tensor<f32, [K]> gpx, tensor<f32, [N, K]> gpw, mut tensor<f32, [N, P]> gpo) → void {
     for from gpo at [i, p] thread lane let e {
@@ -53,30 +55,30 @@ main {
     mut tensor<f32, [size N, size P]> manual ← tensor<f32, [size N, size P]> {}
     part_f2(gpx, gpw, mut ranged)
     part_f2_while(gpx, gpw, mut manual)
-    print ranged[[0, 0]]
-    print manual[[0, 0]]
-    print ranged[[0, 1]]
-    print manual[[0, 1]]
-    print ranged[[0, 2]]
-    print manual[[0, 2]]
-    print ranged[[1, 0]]
-    print manual[[1, 0]]
-    print ranged[[1, 1]]
-    print manual[[1, 1]]
-    print ranged[[1, 2]]
-    print manual[[1, 2]]
-    print ranged[[2, 0]]
-    print manual[[2, 0]]
-    print ranged[[2, 1]]
-    print manual[[2, 1]]
-    print ranged[[2, 2]]
-    print manual[[2, 2]]
-    print ranged[[3, 0]]
-    print manual[[3, 0]]
-    print ranged[[3, 1]]
-    print manual[[3, 1]]
-    print ranged[[3, 2]]
-    print manual[[3, 2]]
+    console.out ⇇ "§\n"(ranged[[0, 0]])
+    console.out ⇇ "§\n"(manual[[0, 0]])
+    console.out ⇇ "§\n"(ranged[[0, 1]])
+    console.out ⇇ "§\n"(manual[[0, 1]])
+    console.out ⇇ "§\n"(ranged[[0, 2]])
+    console.out ⇇ "§\n"(manual[[0, 2]])
+    console.out ⇇ "§\n"(ranged[[1, 0]])
+    console.out ⇇ "§\n"(manual[[1, 0]])
+    console.out ⇇ "§\n"(ranged[[1, 1]])
+    console.out ⇇ "§\n"(manual[[1, 1]])
+    console.out ⇇ "§\n"(ranged[[1, 2]])
+    console.out ⇇ "§\n"(manual[[1, 2]])
+    console.out ⇇ "§\n"(ranged[[2, 0]])
+    console.out ⇇ "§\n"(manual[[2, 0]])
+    console.out ⇇ "§\n"(ranged[[2, 1]])
+    console.out ⇇ "§\n"(manual[[2, 1]])
+    console.out ⇇ "§\n"(ranged[[2, 2]])
+    console.out ⇇ "§\n"(manual[[2, 2]])
+    console.out ⇇ "§\n"(ranged[[3, 0]])
+    console.out ⇇ "§\n"(manual[[3, 0]])
+    console.out ⇇ "§\n"(ranged[[3, 1]])
+    console.out ⇇ "§\n"(manual[[3, 1]])
+    console.out ⇇ "§\n"(ranged[[3, 2]])
+    console.out ⇇ "§\n"(manual[[3, 2]])
 }
 
 +++ text stdout

@@ -15,11 +15,13 @@ diagnostics = ["E1252"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn id<signed I>(I value) → I {
     return value
 }
 
 main {
     let u32 x ← 1
-    print id(x)
+    console.out ⇇ "§\n"(id(x))
 }

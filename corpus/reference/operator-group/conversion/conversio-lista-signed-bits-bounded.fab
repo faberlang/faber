@@ -11,16 +11,18 @@ related = ["↦", "list<b16>", "i16", "lista", "bounded"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<i16> signed ← [-1, -128, 127, 1]
     let list<b16, [4]> bits ← signed ↦ list<b16, [4]>
     let list<i16, [4]> restored ← bits ↦ list<i16, [4]>
-    print restored
+    console.out ⇇ "§\n"(restored)
     let list<i16, [2]> bounded_overflow ← bits ↦ list<i16, [2]> ⊥ [7, 8]
-    print bounded_overflow
+    console.out ⇇ "§\n"(bounded_overflow)
     let list<b16, [2]> overflow ← signed ↦ list<b16, [2]> ⊥ [(0 ↦ u16) ↦ b16, (1 ↦ u16) ↦ b16]
     let list<i16> recovered ← overflow ↦ list<i16>
-    print recovered
+    console.out ⇇ "§\n"(recovered)
 }
 
 +++ text stdout

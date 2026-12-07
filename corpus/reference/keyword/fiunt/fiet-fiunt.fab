@@ -11,6 +11,8 @@ related = ["fiunt", "fiet", "cede"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # fiet fiunt — Asynchronous stream callable posture
 # =============================================================================
@@ -33,21 +35,21 @@ locale = "la"
 #   lazy range-over-func iterator and emits awaits synchronously.
 
 functio responde() fiet → numerus {
-    nota "await"
+    console.out ⇇ "§\n"("await")
     redde 1
 }
 
 functio stream() fiet fiunt → numerus {
     sit numerus first ↢ responde()
-    nota "produce §"(first)
+    console.out ⇇ "§\n"("produce §"(first))
     cede first
-    nota "produce 2"
+    console.out ⇇ "§\n"("produce 2")
     cede 2
 }
 
 incipit fiet {
     itera ex stream() sit n {
-        nota "consume §"(n)
+        console.out ⇇ "§\n"("consume §"(n))
     }
 }
 

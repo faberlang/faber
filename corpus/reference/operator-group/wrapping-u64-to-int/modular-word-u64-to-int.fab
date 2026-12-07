@@ -11,6 +11,8 @@ related = ["wrapping", "int", "↦"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # wrapping<u64> to int — reduce first, convert the exact result
 # =============================================================================
@@ -31,25 +33,25 @@ locale = "en"
 main {
     let wrapping<u64> h ← 16294208416658607535
     let int r ← h % 200000001 ↦ int
-    print r
+    console.out ⇇ "§\n"(r)
     let int low ← (h ∧ 255) ↦ int
-    print low
+    console.out ⇇ "§\n"(low)
     let int top ← (h ⇒ 60) ↦ int
-    print top
+    console.out ⇇ "§\n"(top)
     let int q ← h / 4000000000000 ↦ int
-    print q
+    console.out ⇇ "§\n"(q)
     let int total ← (h % 1000 + h % 7) ↦ int
-    print total
+    console.out ⇇ "§\n"(total)
 
     # Checked conversions keep a quotient or remainder wide when it still
     # exceeds the safe-number range, and normalize genuinely narrow results.
     let wrapping<u64> exact_h ← 18014398509481986
     let int wide_q ← exact_h / 2 ↦ int
-    print wide_q
+    console.out ⇇ "§\n"(wide_q)
     let int wide_r ← exact_h % 18014398509481987 ↦ int
-    print wide_r
+    console.out ⇇ "§\n"(wide_r)
     let u32 narrow_q ← h / 4000000000000 ↦ u32
-    print narrow_q
+    console.out ⇇ "§\n"(narrow_q)
 }
 
 +++ text stdout

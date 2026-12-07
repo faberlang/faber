@@ -12,6 +12,8 @@ related = ["discretio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # finge — Constructs a tagged union variant
 # =============================================================================
@@ -80,7 +82,7 @@ main {
 
     let Responsum r1 ← variant Bonum { nuntius ← "opus perfectum" } ∷ Responsum
     let Responsum r2 ← variant Malum { causa ← "opus fractum" } ∷ Responsum
-    print "finge expressiones paratae"
+    console.out ⇇ "§\n"("finge expressiones paratae")
 }
 
 +++ text stdout

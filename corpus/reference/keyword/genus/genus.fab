@@ -13,6 +13,8 @@ related = ["implendum", "implet"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — Declares a concrete type with fields and methods
 # =============================================================================
@@ -56,22 +58,22 @@ class Persona {
 main {
     # Instantiate with all required fields
     let Punctum p ← Punctum { x ← 10, y ← 20 }
-    print p.x
-    print p.y
+    console.out ⇇ "§\n"(p.x)
+    console.out ⇇ "§\n"(p.y)
 
     # Instantiate with required + optional defaults
     let Persona marcus ← Persona { nomen ← "Marcus" }
-    print marcus.nomen
+    console.out ⇇ "§\n"(marcus.nomen)
     # 0 from default
-    print marcus.aetas
+    console.out ⇇ "§\n"(marcus.aetas)
     # verum from default
-    print marcus.activus
+    console.out ⇇ "§\n"(marcus.activus)
 
     # Override defaults explicitly
     let Persona julia ← Persona { nomen ← "Julia", aetas ← 25, activus ← false }
-    print julia.nomen
-    print julia.aetas
-    print julia.activus
+    console.out ⇇ "§\n"(julia.nomen)
+    console.out ⇇ "§\n"(julia.aetas)
+    console.out ⇇ "§\n"(julia.activus)
 }
 
 +++ text stdout

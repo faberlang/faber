@@ -12,6 +12,8 @@ related = ["proba", "fragilis", "futurum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # erratur — Marks a test as expected to fail
 # =============================================================================
@@ -39,7 +41,7 @@ test "known defect" expect_failure {
 }
 
 main {
-    print "erratur declared"
+    console.out ⇇ "§\n"("erratur declared")
 }
 
 +++ text stdout

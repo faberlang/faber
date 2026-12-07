@@ -11,6 +11,8 @@ related = ["numerus", "modulus<u32>", "¬", "⇒"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # modulus<i32> — Signed wrapping integers: the ring of 2^W values with signed representatives.
 # =============================================================================
@@ -49,23 +51,23 @@ fn javaHash(list<int> codes) → wrapping<i32> {
 main {
     mut wrapping<i8> a ← 127
     a ← a + 1
-    print a
+    console.out ⇇ "§\n"(a)
     let wrapping<i8> m ← -128
     let wrapping<i8> quotient ← m / -1
-    print quotient
+    console.out ⇇ "§\n"(quotient)
     let wrapping<i8> n ← -7
-    print n / 2
-    print n % 2
+    console.out ⇇ "§\n"(n / 2)
+    console.out ⇇ "§\n"(n % 2)
     let wrapping<i8> s ← -8
-    print s ⇒ 1
-    print ¬ s
+    console.out ⇇ "§\n"(s ⇒ 1)
+    console.out ⇇ "§\n"(¬ s)
     let int wide ← 300
-    print wide ↦ wrapping<i8>
+    console.out ⇇ "§\n"(wide ↦ wrapping<i8>)
     let int over ← 200
-    print over ↦ wrapping<i8>
+    console.out ⇇ "§\n"(over ↦ wrapping<i8>)
     let wrapping<i8> c ← 200
-    print c
-    print javaHash([104, 101, 108, 108, 111])
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(javaHash([104, 101, 108, 108, 111]))
 }
 
 +++ text stdout

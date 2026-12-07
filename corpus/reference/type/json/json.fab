@@ -13,6 +13,8 @@ ruling = "F-65"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # json — JSON serialization and deserialization
 # =============================================================================
@@ -44,16 +46,16 @@ main {
     let json encoded ← payload ↦ json
     let string wire ← json.stringify(encoded)
     let json ∪ none tentativa ← json.try_parse(wire)
-    print payload.name
-    print wire
-    print tentativa
+    console.out ⇇ "§\n"(payload.name)
+    console.out ⇇ "§\n"(wire)
+    console.out ⇇ "§\n"(tentativa)
 
     do {
         let json reparsed ← json.parse(wire)
         let Payload roundtrip ← reparsed ↦ Payload
-        print roundtrip.name
+        console.out ⇇ "§\n"(roundtrip.name)
     }
     catch err {
-        print err
+        console.out ⇇ "§\n"(err)
     }
 }

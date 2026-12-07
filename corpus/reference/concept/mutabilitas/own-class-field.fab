@@ -10,6 +10,8 @@ related = ["own", "genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — own bind of a class value (MU-3)
 # =============================================================================
@@ -21,7 +23,7 @@ class Holder {
 main {
     let Holder d ← Holder { x = 2.0 }
     let Holder f ← own d
-    print f.x
+    console.out ⇇ "§\n"(f.x)
 }
 
 +++ text stdout

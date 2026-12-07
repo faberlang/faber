@@ -11,6 +11,8 @@ related = ["purus", "captura", "immutata"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # generis — Marks a function, method, closure, or function type as allocation-free.
 # =============================================================================
@@ -27,20 +29,20 @@ incipit {
     sit StaticaCallback ∪ nihil opt ← functio (numerus n) purus generis → numerus ∴ duplica(n) + 1
 
     si opt non est nihil {
-        nota opt(4)
+        console.out ⇇ "§\n"(opt(4))
     }
 
     sit textus ∪ (numerus) generis → numerus mixta ← functio (numerus n) generis → numerus ∴ n + 3
 
     si mixta est textus {
-        nota mixta
+        console.out ⇇ "§\n"(mixta)
     }
     secus {
-        nota mixta(5)
+        console.out ⇇ "§\n"(mixta(5))
     }
 
-    nota duplica(6)
-    nota nuda(7)
+    console.out ⇇ "§\n"(duplica(6))
+    console.out ⇇ "§\n"(nuda(7))
 }
 
 +++ text stdout

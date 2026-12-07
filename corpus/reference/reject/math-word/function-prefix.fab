@@ -15,11 +15,13 @@ diagnostics = ["E0504"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn cos(f64 v) → f64 {
     return v * 2.0
 }
 
 main {
     let f64 x ← 1.0
-    print cos x
+    console.out ⇇ "§\n"(cos x)
 }

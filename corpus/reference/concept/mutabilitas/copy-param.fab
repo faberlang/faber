@@ -11,6 +11,8 @@ related = ["lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — copy parameter (D-6)
 # =============================================================================
@@ -44,12 +46,12 @@ fn bump(copy Counter c) → int {
 
 main {
     let list<int> a ← [1, 2]
-    print take(copy a)
-    print a.length()
+    console.out ⇇ "§\n"(take(copy a))
+    console.out ⇇ "§\n"(a.length())
     mut Counter c ← Counter {}
     c.inc()
-    print bump(copy c)
-    print c.n
+    console.out ⇇ "§\n"(bump(copy c))
+    console.out ⇇ "§\n"(c.n)
 }
 
 +++ text stdout

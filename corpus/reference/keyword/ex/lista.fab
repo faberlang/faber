@@ -11,6 +11,8 @@ related = ["de", "ut", "ceteri"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ex — Extracts fields from a value into local bindings.
 # =============================================================================
@@ -45,53 +47,53 @@ main {
 
     let _ numeri ← [1, 2, 3]
     let [a, b, c] ← numeri
-    print a
-    print b
-    print c
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
 
     # Destructure inline lista literal
     let [primus, secundus, tertius] ← [10, 20, 30]
-    print primus
-    print secundus
-    print tertius
+    console.out ⇇ "§\n"(primus)
+    console.out ⇇ "§\n"(secundus)
+    console.out ⇇ "§\n"(tertius)
 
     # --- Mutable destructuring with varia ---
 
     let _ coordinata ← [100, 200]
     mut [x, y] ← coordinata
-    print x
-    print y
+    console.out ⇇ "§\n"(x)
+    console.out ⇇ "§\n"(y)
     x ← x + 50
     y ← y + 50
-    print x
-    print y
+    console.out ⇇ "§\n"(x)
+    console.out ⇇ "§\n"(y)
 
     # --- Partial destructuring (fewer variables than elements) ---
 
     let _ valores ← [1, 2, 3, 4, 5]
     let [unus, duo] ← valores
-    print unus
-    print duo
+    console.out ⇇ "§\n"(unus)
+    console.out ⇇ "§\n"(duo)
 
     # --- Rest pattern with ceteri ---
 
     let _ res ← [1, 2, 3, 4, 5]
     let [caput, rest cauda] ← res
-    print caput
-    print cauda
+    console.out ⇇ "§\n"(caput)
+    console.out ⇇ "§\n"(cauda)
 
     # --- Skip elements with the name hole ? ---
 
     let _ triplex ← [10, 20, 30]
     let [?, medius, ?] ← triplex
-    print medius
+    console.out ⇇ "§\n"(medius)
 
     # --- Nested listas ---
 
     let list<list<int>> matrix ← [[1, 2], [3, 4]]
     let [ordo1, ordo2] ← matrix
-    print ordo1
-    print ordo2
+    console.out ⇇ "§\n"(ordo1)
+    console.out ⇇ "§\n"(ordo2)
 }
 
 +++ text stdout

@@ -16,6 +16,8 @@ diagnostic = "E1259"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista — the keyed .sorted(key) method is retired
 # =============================================================================
@@ -45,5 +47,5 @@ main {
         Persona { nomen = "Aulus", aetas = 25 }
     ]
     let list<Persona> per_aetatem ← personae.sorted(fn (Persona p) ∴ p.aetas)
-    print per_aetatem.length()
+    console.out ⇇ "§\n"(per_aetatem.length())
 }

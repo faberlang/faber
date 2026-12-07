@@ -11,6 +11,8 @@ related = ["numerus", "modulus<u32>"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # saturatus — Saturating integers: a store clamps at both ends of the width.
 # =============================================================================
@@ -40,31 +42,31 @@ main {
     let saturating<u8> high ← 250
     let saturating<u8> low ← 5
     # Arithmetic is exact: nothing here is stored into a saturating slot.
-    print high + 10
-    print low - 10
-    print high * 2
-    print high / 2
-    print high % 7
+    console.out ⇇ "§\n"(high + 10)
+    console.out ⇇ "§\n"(low - 10)
+    console.out ⇇ "§\n"(high * 2)
+    console.out ⇇ "§\n"(high / 2)
+    console.out ⇇ "§\n"(high % 7)
     let saturating<i16> big ← 30000
     let saturating<i16> neg ← -30000
     let saturating<i16> floor ← neg - 10000
-    print big + 10000
-    print floor
-    print big * -2
-    print -floor
-    print floor / -1
+    console.out ⇇ "§\n"(big + 10000)
+    console.out ⇇ "§\n"(floor)
+    console.out ⇇ "§\n"(big * -2)
+    console.out ⇇ "§\n"(-floor)
+    console.out ⇇ "§\n"(floor / -1)
     mut saturating<u8> level ← 200
     # Each assignment is a store into a saturating slot: it clamps.
     level ← level + 100
-    print level
+    console.out ⇇ "§\n"(level)
     level ← level - 255
-    print level
+    console.out ⇇ "§\n"(level)
     let int n ← 200
     let saturating<u8> fromInt ← n ↦ saturating<u8>
     let int back ← high ↦ int
-    print fromInt
-    print back
-    print high ≻ low
+    console.out ⇇ "§\n"(fromInt)
+    console.out ⇇ "§\n"(back)
+    console.out ⇇ "§\n"(high ≻ low)
     # Chains clamp once, at the store.
     let saturating<u8> chainUp ← high + 200 - 100
     let saturating<u8> chainDown ← low - 300 + 100
@@ -72,23 +74,23 @@ main {
     let saturating<u8> wide ← 200
     let saturating<u8> chainFits ← wide * 2 / 4
     let saturating<u8> chainRound ← low - wide - wide + wide + wide
-    print chainUp
-    print chainDown
-    print chainExact
-    print chainFits
-    print chainRound
+    console.out ⇇ "§\n"(chainUp)
+    console.out ⇇ "§\n"(chainDown)
+    console.out ⇇ "§\n"(chainExact)
+    console.out ⇇ "§\n"(chainFits)
+    console.out ⇇ "§\n"(chainRound)
     mut saturating<u8> acc ← 200
     acc ← acc + 100 - 50
-    print acc
+    console.out ⇇ "§\n"(acc)
     # `↦` into saturating clamps the exact value; into wrapping it reduces mod 2^W.
     let int over ← 300
     let int under ← -5
     let saturating<u8> clampedHigh ← over ↦ saturating<u8>
     let saturating<u8> clampedLow ← under ↦ saturating<u8>
     let wrapping<u8> wrapped ← over ↦ wrapping<u8>
-    print clampedHigh
-    print clampedLow
-    print wrapped
+    console.out ⇇ "§\n"(clampedHigh)
+    console.out ⇇ "§\n"(clampedLow)
+    console.out ⇇ "§\n"(wrapped)
 }
 
 +++ text stdout

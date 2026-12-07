@@ -13,6 +13,8 @@ related = ["iace", "ergo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mori — Raises a fatal error or panic.
 # =============================================================================
@@ -59,7 +61,7 @@ main {
     # Happy path — mori branches not taken
     let float value ← divide(10, 2)
     # 5.0
-    print "valor: §"(value)
+    console.out ⇇ "§\n"("valor: §"(value))
 
     # This would call mori:
     # sit _ malum ← divide(10, 0)
@@ -68,7 +70,7 @@ main {
     let list<int> nums ← [1, 2, 3]
     let int lectum ← accipe(nums, 1)
     # 2
-    print "valor: §"(lectum)
+    console.out ⇇ "§\n"("valor: §"(lectum))
 }
 
 +++ text stdout

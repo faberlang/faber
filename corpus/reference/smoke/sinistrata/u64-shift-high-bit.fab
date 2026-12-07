@@ -11,15 +11,17 @@ related = ["sinistrata", "sinistra"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit u64 x ← 1
-    nota x.sinistrata(63) ⊥ 0
+    console.out ⇇ "§\n"(x.sinistrata(63) ⊥ 0)
     varia u64 v ← 1
     v.sinistra(63)
-    nota v
-    nota x ⇐ 63
+    console.out ⇇ "§\n"(v)
+    console.out ⇇ "§\n"(x ⇐ 63)
     sit u64 two ← 2
-    nota two.sinistrata(63) ⊥ 77
+    console.out ⇇ "§\n"(two.sinistrata(63) ⊥ 77)
 }
 
 +++ text stdout

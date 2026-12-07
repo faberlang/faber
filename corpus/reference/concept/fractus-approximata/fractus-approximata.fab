@@ -11,6 +11,8 @@ related = ["≈", "≅", "fractus", "approximata", "DEFER-036"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # fractus-approximata — default fuzzy ≈ and explicit .approx tolerance compare (DEFER-036)
 # =============================================================================
@@ -44,9 +46,9 @@ main {
     let bool near ← a.approx(b, 0.2)
     let bool fuzzy ← a ≈ b
     let bool exact_promo ← a ≅ b
-    print near
-    print fuzzy
-    print exact_promo
+    console.out ⇇ "§\n"(near)
+    console.out ⇇ "§\n"(fuzzy)
+    console.out ⇇ "§\n"(exact_promo)
 
     # Cross-width and int↔float honesty rows follow the joined f64 formula.
     let i64 above_precision ← 9007199254740993
@@ -59,9 +61,9 @@ main {
     let f32 f32a ← 1.00000001 ∷ f32
     let f32 f32b ← 1.0 ∷ f32
     let bool fuzzy_f32 ← f32a ≈ f32b
-    print fuzzy_cross_width
-    print fuzzy_int_float
-    print fuzzy_f32
+    console.out ⇇ "§\n"(fuzzy_cross_width)
+    console.out ⇇ "§\n"(fuzzy_int_float)
+    console.out ⇇ "§\n"(fuzzy_f32)
 }
 
 +++ text stdout

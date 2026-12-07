@@ -11,6 +11,8 @@ related = ["bits", "bits-bulk", "bits-tensor-bytes", "↦"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — A byte order on one-byte elements changes nothing
 # =============================================================================
@@ -36,12 +38,12 @@ main {
     let list<b8> same ← raw ↦ list<b8> via be
     let tensor<u8, [3]> unsigned ← raw ↦ tensor<u8, [3]> via le
     let list<b8> back ← unsigned ↦ list<b8> via be
-    print little
-    print big
-    print plain
-    print same
-    print unsigned
-    print back
+    console.out ⇇ "§\n"(little)
+    console.out ⇇ "§\n"(big)
+    console.out ⇇ "§\n"(plain)
+    console.out ⇇ "§\n"(same)
+    console.out ⇇ "§\n"(unsigned)
+    console.out ⇇ "§\n"(back)
 }
 
 +++ text stdout

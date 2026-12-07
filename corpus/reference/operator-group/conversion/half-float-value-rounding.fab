@@ -11,6 +11,8 @@ related = ["↦", "float"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Numeric value conversions round into f16 and bf16.
 # =============================================================================
@@ -49,10 +51,10 @@ main {
     let f16 underflow_value ← subnormal_midpoint ↦ f16
     let f32 underflow_back ← underflow_value ↦ f32
 
-    print f16_back
-    print bf16_back
-    print overflow_back
-    print underflow_back
+    console.out ⇇ "§\n"(f16_back)
+    console.out ⇇ "§\n"(bf16_back)
+    console.out ⇇ "§\n"(overflow_back)
+    console.out ⇇ "§\n"(underflow_back)
 }
 
 +++ text stdout

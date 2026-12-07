@@ -15,14 +15,16 @@ exit = 70
 stderr_contains = "range step must be positive"
 
 +++ faber
+import from "norma:console"
+
 fn bound() → int {
-    print "bound"
+    console.out ⇇ "§\n"("bound")
     return -3
 }
 
 main {
     for exclusive bound() step 0 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 }
 

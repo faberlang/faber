@@ -12,6 +12,8 @@ canonical = false
 diagnostics = ["E1765"]
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # reduce … thread — every reduction operator admits the `thread` clause
 # =============================================================================
@@ -153,14 +155,14 @@ fn p_all(tf32[4] a) → bool {
 
 main {
     let tf32[4] a ← [3.0, 1.0, 3.0, 2.0] ↦ tensor<f32, [4]>
-    print p_max(a)
-    print p_min(a)
-    print p_product(a)
-    print p_argmax(a)
-    print p_argmin(a)
-    print p_count(a)
-    print p_any(a)
-    print p_all(a)
+    console.out ⇇ "§\n"(p_max(a))
+    console.out ⇇ "§\n"(p_min(a))
+    console.out ⇇ "§\n"(p_product(a))
+    console.out ⇇ "§\n"(p_argmax(a))
+    console.out ⇇ "§\n"(p_argmin(a))
+    console.out ⇇ "§\n"(p_count(a))
+    console.out ⇇ "§\n"(p_any(a))
+    console.out ⇇ "§\n"(p_all(a))
 }
 
 +++ text stdout

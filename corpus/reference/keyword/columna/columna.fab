@@ -13,6 +13,8 @@ related = ["schema"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # columna — Declares one typed column inside a schema body (experimental)
 # =============================================================================
@@ -43,7 +45,7 @@ schema Persona {
 }
 
 main {
-    print "columns declared"
+    console.out ⇇ "§\n"("columns declared")
 }
 
 +++ text stdout

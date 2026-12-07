@@ -15,9 +15,11 @@ check_only = true
 
 +++ faber
 
+importa ex "norma:console"
+
 # This exemplum intentionally fails to compile: `de` is admitted on a map only.
 incipit {
     varia copia<numerus> s ← vacua
     s.adde(1)
-    nota ordinata via ascendens de s
+    console.out ⇇ "§\n"(ordinata via ascendens de s)
 }

@@ -12,6 +12,8 @@ related = ["numerus", "¬", "⇐", "⇒"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # modulus<u8> — Unsigned 8-bit modular-word arithmetic and bit-pattern edges.
 # =============================================================================
@@ -39,34 +41,34 @@ main {
     mut wrapping<u8> zero ← 0
     let u8 converted ↤ one
     let wrapping<u8> ring1 ← max + one
-    print ring1
+    console.out ⇇ "§\n"(ring1)
     let wrapping<u8> ring2 ← zero - one
-    print ring2
+    console.out ⇇ "§\n"(ring2)
     let wrapping<u8> ring3 ← max * 2
-    print ring3
+    console.out ⇇ "§\n"(ring3)
     let wrapping<u8> ring4 ← -one
-    print ring4
+    console.out ⇇ "§\n"(ring4)
     let wrapping<u8> ring5 ← ¬ zero
-    print ring5
+    console.out ⇇ "§\n"(ring5)
     let wrapping<u8> ring6 ← one ⇐ 8
-    print ring6
-    print max ⇒ 8
-    print max ≻ zero
+    console.out ⇇ "§\n"(ring6)
+    console.out ⇇ "§\n"(max ⇒ 8)
+    console.out ⇇ "§\n"(max ≻ zero)
     max ↑
     zero ↓
-    print max
-    print zero
+    console.out ⇇ "§\n"(max)
+    console.out ⇇ "§\n"(zero)
     let wrapping<u8> methodSum ← max.added(one)
     let wrapping<u8> methodShift ← max.shifted_left(8)
     mut wrapping<u8> methodAcc ← 0
     methodAcc.add(one)
     methodAcc.shift_left(8)
-    print converted
-    print methodSum
-    print methodShift
-    print methodAcc
+    console.out ⇇ "§\n"(converted)
+    console.out ⇇ "§\n"(methodSum)
+    console.out ⇇ "§\n"(methodShift)
+    console.out ⇇ "§\n"(methodAcc)
     let list<wrapping<u8>> words ← [one, max]
-    print words.get(1) coalesce 0 ∷ wrapping<u8>
+    console.out ⇇ "§\n"(words.get(1) coalesce 0 ∷ wrapping<u8>)
 }
 
 +++ text stdout

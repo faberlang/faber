@@ -11,6 +11,8 @@ related = ["numerus", "d64", "sign", "power"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # d64 — the numeric method surface on the decimal carrier
 # =============================================================================
@@ -62,23 +64,23 @@ main {
     let d64 a ← 1.5
     let d64 b ← -2.25
     let d64 z ← 0.0
-    print a.minimum(b)
-    print a.maximum(b)
-    print b.abs()
-    print b.sign()
-    print a.sign()
-    print z.sign()
-    print a.maximum(2.0)
-    print a.minimum(1.0)
+    console.out ⇇ "§\n"(a.minimum(b))
+    console.out ⇇ "§\n"(a.maximum(b))
+    console.out ⇇ "§\n"(b.abs())
+    console.out ⇇ "§\n"(b.sign())
+    console.out ⇇ "§\n"(a.sign())
+    console.out ⇇ "§\n"(z.sign())
+    console.out ⇇ "§\n"(a.maximum(2.0))
+    console.out ⇇ "§\n"(a.minimum(1.0))
     let list<d64> ds ← [0.1, 0.2, 0.3]
-    print ds.sum()
-    print a.power(2)
+    console.out ⇇ "§\n"(ds.sum())
+    console.out ⇇ "§\n"(a.power(2))
     let d64 tiny ← 0.00000001
     let d64 half ← 0.5
     let d64 computed_sign ← (tiny * half).sign()
     let d64 computed_abs ← (-tiny * half).abs() * 3.0
-    print computed_sign
-    print computed_abs
+    console.out ⇇ "§\n"(computed_sign)
+    console.out ⇇ "§\n"(computed_abs)
 }
 
 +++ text stdout

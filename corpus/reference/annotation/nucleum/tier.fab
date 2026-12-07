@@ -11,6 +11,8 @@ related = ["nucleum", "publica"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nucleum — the kernel safety tiers
 # =============================================================================
@@ -62,7 +64,7 @@ fn tier_count() → int {
 }
 
 main {
-    print tier_count()
+    console.out ⇇ "§\n"(tier_count())
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["discerne", "casu", "discretio", "est"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Type-pattern cases use the same member predicate as `est` and bind the
 # narrowed value for the arm body.
 class Formal {
@@ -35,8 +37,8 @@ fn classify(Formal ∪ Casual u) → string {
 main {
     let Formal f ← Formal { greeting = "formal" }
     let Casual c ← Casual { greeting = "casual" }
-    print classify(f)
-    print classify(c)
+    console.out ⇇ "§\n"(classify(f))
+    console.out ⇇ "§\n"(classify(c))
 }
 
 +++ text stdout

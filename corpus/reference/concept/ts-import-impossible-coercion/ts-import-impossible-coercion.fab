@@ -14,6 +14,8 @@ diagnostic = "E1438"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # The impossible coercion: the scalar door converts at the target's runtime
 # (`Number(...)` here), so a value the target cannot convert is a run-time
 # failure with the target's own diagnostic — `Number('/')` is NaN. No checker
@@ -23,5 +25,5 @@ import ts "node:path" let p
 
 main {
     let int sep ← p.sep
-    print sep
+    console.out ⇇ "§\n"(sep)
 }

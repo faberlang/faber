@@ -10,6 +10,8 @@ summary = "do batch defers recoverable kernel errors to its owning catch"
 syntax = "do batch <block> catch <name> <block>"
 
 +++ faber
+import from "norma:console"
+
 fn attempt(bool fail) → int {
     do batch {
         if fail {
@@ -24,14 +26,14 @@ fn attempt(bool fail) → int {
 }
 
 main {
-    print attempt(false)
-    print attempt(true)
+    console.out ⇇ "§\n"(attempt(false))
+    console.out ⇇ "§\n"(attempt(true))
 
     do batch {
-        print "planum"
+        console.out ⇇ "§\n"("planum")
     }
     catch err {
-        print "interceptum"
+        console.out ⇇ "§\n"("interceptum")
     }
 }
 

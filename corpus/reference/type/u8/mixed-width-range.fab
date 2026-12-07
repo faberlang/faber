@@ -10,6 +10,8 @@ related = ["u8", "i16", "numerus-widening", "numerus-overflow"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # u8 — Mixed integer widths compute exactly, and the width is checked once, at the store.
 # =============================================================================
@@ -36,20 +38,20 @@ main {
     let u8 a ← 200
     let u8 b ← 100
     let i16 c ← -300
-    print a + b
-    print a * b
-    print a - b - 250
-    print a + c
+    console.out ⇇ "§\n"(a + b)
+    console.out ⇇ "§\n"(a * b)
+    console.out ⇇ "§\n"(a - b - 250)
+    console.out ⇇ "§\n"(a + c)
     let int mean ← (a + b) / 2
-    print mean
+    console.out ⇇ "§\n"(mean)
     let u8 half ← (a + b) / 2
-    print half
+    console.out ⇇ "§\n"(half)
     let u8 back ← a + b - 150
-    print back
+    console.out ⇇ "§\n"(back)
     let i8 small ← (a + c) / 2
-    print small
+    console.out ⇇ "§\n"(small)
     let i16 mix ← a * b + c
-    print mix
+    console.out ⇇ "§\n"(mix)
 }
 
 +++ text stdout

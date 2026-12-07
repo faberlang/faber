@@ -16,6 +16,8 @@ diagnostic = "E0528"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # octetus — retired with no alias
 # =============================================================================
@@ -36,5 +38,5 @@ check_only = true
 
 main {
     let octetus b ← 1
-    print b
+    console.out ⇇ "§\n"(b)
 }

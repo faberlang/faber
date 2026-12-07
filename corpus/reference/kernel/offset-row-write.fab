@@ -9,6 +9,8 @@ related = ["nucleum", "itera", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel kv_write_rows<size C, size K, size N>(
     tensor<f32, [N, K]> rows,
@@ -24,7 +26,7 @@ main {
     mut tensor<f32, [4, 3]> cache ← [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]] ↦ tensor<f32, [4, 3]>
     let tensor<f32, [2, 3]> rows ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tensor<f32, [2, 3]>
     kv_write_rows(rows, mut cache, 1)
-    print cache
+    console.out ⇇ "§\n"(cache)
 }
 
 +++ text stdout

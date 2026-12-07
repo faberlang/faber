@@ -11,13 +11,15 @@ related = ["f16", "bf16", "f32", "f64", "param-float"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let cf64 a ← cf64 { re ← 3.0, im ← 4.0 }
     let cf64 b ← cf64 { re ← 1.0, im ← -2.0 }
-    print a + b
-    print a * b
-    print a.conj()
-    print a.abs()
+    console.out ⇇ "§\n"(a + b)
+    console.out ⇇ "§\n"(a * b)
+    console.out ⇇ "§\n"(a.conj())
+    console.out ⇇ "§\n"(a.abs())
 }
 
 +++ text stdout

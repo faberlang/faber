@@ -11,6 +11,8 @@ related = ["tensor", "lista", "accipe", "ponde"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — Tensor index intrinsics accept integer-width index lists.
 # =============================================================================
@@ -65,10 +67,10 @@ main {
     let list<u32> origin ← [r, c]
     grid.set(origin, 7.0)
     let f32 elementum ← grid.get(origin) ⊥ 0.0
-    print first
-    print updated
-    print bound
-    print elementum
+    console.out ⇇ "§\n"(first)
+    console.out ⇇ "§\n"(updated)
+    console.out ⇇ "§\n"(bound)
+    console.out ⇇ "§\n"(elementum)
 }
 
 +++ text stdout

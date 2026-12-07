@@ -10,6 +10,8 @@ related = ["fac", "dum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # rumpe — innermost dum wins over enclosing fac for rumpe
 # =============================================================================
@@ -39,10 +41,10 @@ main {
             }
         }
 
-        print x
+        console.out ⇇ "§\n"(x)
     }
     catch err {
-        print 0
+        console.out ⇇ "§\n"(0)
     }
 }
 

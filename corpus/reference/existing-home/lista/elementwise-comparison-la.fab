@@ -11,6 +11,8 @@ related = ["≺", "≻", "≼", "≽", "≅", "≇", "≡"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # Numeric lista comparisons — ordering lifts; equality compares whole lists.
 # =============================================================================
@@ -31,21 +33,20 @@ locale = "la"
 # See also: elementwise-operators, lift-scalar
 # =============================================================================
 
-
 incipit {
     sit lista<numerus> xs ← [1, 5, 3]
     sit lista<numerus> ys ← [2, 4, 3]
-    nota xs ≺ ys
-    nota xs ≻ ys
-    nota xs ≼ ys
-    nota xs ≽ ys
-    nota xs ≅ ys
-    nota xs ≇ ys
-    nota xs ≼ 3
-    nota 3 ≼ xs
+    console.out ⇇ "§\n"(xs ≺ ys)
+    console.out ⇇ "§\n"(xs ≻ ys)
+    console.out ⇇ "§\n"(xs ≼ ys)
+    console.out ⇇ "§\n"(xs ≽ ys)
+    console.out ⇇ "§\n"(xs ≅ ys)
+    console.out ⇇ "§\n"(xs ≇ ys)
+    console.out ⇇ "§\n"(xs ≼ 3)
+    console.out ⇇ "§\n"(3 ≼ xs)
     sit lista<bivalens> mask ← xs ≻ 2
-    nota mask
-    nota xs ≡ ys
+    console.out ⇇ "§\n"(mask)
+    console.out ⇇ "§\n"(xs ≡ ys)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ syntax = "for from src at [i, j] thread lane let v { if skip then continue … }
 related = ["apud", "itera", "filum", "thread", "perge", "rumpe"]
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # thread loops — which control-flow statements a lane may use
 # =============================================================================
@@ -77,7 +79,7 @@ main {
         }
     }
 
-    print dst
+    console.out ⇇ "§\n"(dst)
 }
 
 +++ text stdout

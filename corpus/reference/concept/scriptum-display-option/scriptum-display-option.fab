@@ -11,6 +11,8 @@ related = ["scriptum", "scriptum-display", "scribe"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # scriptum-display-option — an option in a `§` slot
 # =============================================================================
@@ -34,10 +36,10 @@ locale = "en"
 main {
     let int ∪ none absent ← null
     let int ∪ none present ← 4
-    print "absent=§"(absent)
-    print "present=§"(present)
-    print absent
-    print present
+    console.out ⇇ "§\n"("absent=§"(absent))
+    console.out ⇇ "§\n"("present=§"(present))
+    console.out ⇇ "§\n"(absent)
+    console.out ⇇ "§\n"(present)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["wrapping<W, lo ‥ hi>", "let size N ← n"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # An oversized witness range wraps at u8 width
 # =============================================================================
@@ -23,8 +25,8 @@ main {
     let size N ← runtime_extent(300)
     let wrapping<u8, 0 ‥ N> ranged ← runtime_extent(260)
     let wrapping<u8> plain ← runtime_extent(260)
-    print ranged
-    print plain
+    console.out ⇇ "§\n"(ranged)
+    console.out ⇇ "§\n"(plain)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["≅", "≈", "≡", "↦", "mixed-ordering-join", "numeric-value-eq"
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # gate-law-totality — the operator × carrier truth table (SEM gate law)
 # =============================================================================
@@ -119,25 +121,25 @@ main {
     # -------------------------------------------------- ≡ / ≢ (P1–P3, P7)
     # Bare integer widths compare by exact value; decimal types must match.
     # Cross-family pairs remain SEM010:equality_exact_types_required.
-    print a ≡ b
-    print a ≢ 8
-    print d64v ≡ d64w
-    print narrow ≡ wider
-    print signed ≡ unsigned
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≢ 8)
+    console.out ⇇ "§\n"(d64v ≡ d64w)
+    console.out ⇇ "§\n"(narrow ≡ wider)
+    console.out ⇇ "§\n"(signed ≡ unsigned)
 
     # --------------------------------------------------- ≅ / ≇ (all joins)
     # Exact value equality across widths and families: nothing is rounded
     # first, so 2⁵³ + 1 ≅ 2⁵³ as a float is falsum.
-    print a ≅ b
-    print a ≇ 8
-    print narrow ≅ wider
-    print signed ≅ unsigned
-    print large ≅ single
-    print above ≅ boundary
-    print above ≅ below
-    print single ≅ double
-    print d64v ≅ five
-    print d64v ≅ d64w
+    console.out ⇇ "§\n"(a ≅ b)
+    console.out ⇇ "§\n"(a ≇ 8)
+    console.out ⇇ "§\n"(narrow ≅ wider)
+    console.out ⇇ "§\n"(signed ≅ unsigned)
+    console.out ⇇ "§\n"(large ≅ single)
+    console.out ⇇ "§\n"(above ≅ boundary)
+    console.out ⇇ "§\n"(above ≅ below)
+    console.out ⇇ "§\n"(single ≅ double)
+    console.out ⇇ "§\n"(d64v ≅ five)
+    console.out ⇇ "§\n"(d64v ≅ d64w)
     # decimal × fractus ≅ rejects (SEM011:mixed_decimal_fractus_equality,
     # GT-2) — the ordering gate rejects the same family pair.
     # print d64v ≅ four_two
@@ -145,16 +147,16 @@ main {
     # --------------------------------------------------- ≈ / ≉ (all joins)
     # Tolerance equality at the float operand's precision (OQ3 isclose
     # default). Unlike ≅ it is not exact: 2⁵³ + 1 ≈ 2⁵³ is verum.
-    print a ≈ b
-    print a ≉ 8
-    print narrow ≈ wider
-    print signed ≈ unsigned
-    print large ≈ single
-    print above ≈ boundary
-    print above ≈ below
-    print single ≈ double
-    print d64v ≈ five
-    print d64v ≈ d64w
+    console.out ⇇ "§\n"(a ≈ b)
+    console.out ⇇ "§\n"(a ≉ 8)
+    console.out ⇇ "§\n"(narrow ≈ wider)
+    console.out ⇇ "§\n"(signed ≈ unsigned)
+    console.out ⇇ "§\n"(large ≈ single)
+    console.out ⇇ "§\n"(above ≈ boundary)
+    console.out ⇇ "§\n"(above ≈ below)
+    console.out ⇇ "§\n"(single ≈ double)
+    console.out ⇇ "§\n"(d64v ≈ five)
+    console.out ⇇ "§\n"(d64v ≈ d64w)
     # decimal × fractus ≈ rejects (SEM011:mixed_decimal_fractus_equality,
     # GT-2) — the ordering gate rejects the same family pair.
     # print d64v ≈ four_two
@@ -164,87 +166,87 @@ main {
     # integer joins with an integer, a float with a float, a decimal with a
     # decimal, and int × float never rounds the integer. P9 decimal×fractus
     # is the one rejection: SEM011:mixed_decimal_fractus_ordering.
-    print a ≺ b
-    print a ≺ 8
-    print narrow ≺ wider
-    print signed ≺ unsigned
-    print large ≺ single
-    print half ≺ large
-    print single ≺ double
-    print d64v ≺ d64w
-    print d64v ≺ five
+    console.out ⇇ "§\n"(a ≺ b)
+    console.out ⇇ "§\n"(a ≺ 8)
+    console.out ⇇ "§\n"(narrow ≺ wider)
+    console.out ⇇ "§\n"(signed ≺ unsigned)
+    console.out ⇇ "§\n"(large ≺ single)
+    console.out ⇇ "§\n"(half ≺ large)
+    console.out ⇇ "§\n"(single ≺ double)
+    console.out ⇇ "§\n"(d64v ≺ d64w)
+    console.out ⇇ "§\n"(d64v ≺ five)
 
     # -------------------------------------------------------- ≼ (P1–P8)
-    print a ≼ b
-    print narrow ≼ wider
-    print signed ≼ unsigned
-    print large ≼ single
-    print half ≼ large
-    print single ≼ double
-    print d64v ≼ d64w
-    print d64v ≼ five
+    console.out ⇇ "§\n"(a ≼ b)
+    console.out ⇇ "§\n"(narrow ≼ wider)
+    console.out ⇇ "§\n"(signed ≼ unsigned)
+    console.out ⇇ "§\n"(large ≼ single)
+    console.out ⇇ "§\n"(half ≼ large)
+    console.out ⇇ "§\n"(single ≼ double)
+    console.out ⇇ "§\n"(d64v ≼ d64w)
+    console.out ⇇ "§\n"(d64v ≼ five)
 
     # -------------------------------------------------------- > (P1–P8)
-    print a ≻ b
-    print a ≻ 6
-    print narrow ≻ wider
-    print signed ≻ unsigned
-    print large ≻ single
-    print large ≻ half
-    print single ≻ double
-    print d64v ≻ d64w
-    print d64v ≻ five
+    console.out ⇇ "§\n"(a ≻ b)
+    console.out ⇇ "§\n"(a ≻ 6)
+    console.out ⇇ "§\n"(narrow ≻ wider)
+    console.out ⇇ "§\n"(signed ≻ unsigned)
+    console.out ⇇ "§\n"(large ≻ single)
+    console.out ⇇ "§\n"(large ≻ half)
+    console.out ⇇ "§\n"(single ≻ double)
+    console.out ⇇ "§\n"(d64v ≻ d64w)
+    console.out ⇇ "§\n"(d64v ≻ five)
 
     # -------------------------------------------------------- ≽ (P1–P8)
-    print a ≽ b
-    print narrow ≽ wider
-    print signed ≽ unsigned
-    print large ≽ single
-    print half ≽ large
-    print single ≽ double
-    print d64v ≽ d64w
-    print d64v ≽ five
+    console.out ⇇ "§\n"(a ≽ b)
+    console.out ⇇ "§\n"(narrow ≽ wider)
+    console.out ⇇ "§\n"(signed ≽ unsigned)
+    console.out ⇇ "§\n"(large ≽ single)
+    console.out ⇇ "§\n"(half ≽ large)
+    console.out ⇇ "§\n"(single ≽ double)
+    console.out ⇇ "§\n"(d64v ≽ d64w)
+    console.out ⇇ "§\n"(d64v ≽ five)
     # ------------------------------------------------------- arith (P1)
     # Same-family arithmetic is exact and range-checked where it is stored.
     # Crossing families is SEM011:numeric_family_crossing_requires_conversio
     # and u64 with a signed integer is SEM011:u64_signed_arithmetic_requires_
     # conversion; neither is compiled here.
-    print a + b
-    print a - b
-    print a * b
-    print a / b
-    print a % b
-    print narrow + narrow
-    print single + single
-    print four_two + four_two
-    print d64w + d64w
+    console.out ⇇ "§\n"(a + b)
+    console.out ⇇ "§\n"(a - b)
+    console.out ⇇ "§\n"(a * b)
+    console.out ⇇ "§\n"(a / b)
+    console.out ⇇ "§\n"(a % b)
+    console.out ⇇ "§\n"(narrow + narrow)
+    console.out ⇇ "§\n"(single + single)
+    console.out ⇇ "§\n"(four_two + four_two)
+    console.out ⇇ "§\n"(d64w + d64w)
 
     # ------------------------------------------------------- ↦ (all joins)
     # Conversio is directional. Every family direction admits.
-    print narrow ↦ u16
-    print a ↦ u8
-    print five_u ↦ int
-    print a ↦ u64
+    console.out ⇇ "§\n"(narrow ↦ u16)
+    console.out ⇇ "§\n"(a ↦ u8)
+    console.out ⇇ "§\n"(five_u ↦ int)
+    console.out ⇇ "§\n"(a ↦ u64)
     # GT-3: a negative value into an unsigned target fails closed at runtime
     # (conversion never wraps — DEFER-116 boundary contract); the inline
     # recovery supplies the target-typed fallback.
-    print signed ↦ u32 ⊥ 0 ∷ u32
-    print a ↦ f32
-    print single ↦ int via trunc
-    print a ↦ float
-    print four_two ↦ int via trunc
-    print single ↦ f64
-    print double ↦ f32
-    print d64v ↦ d64
-    print d64v ↦ int via half_even
-    print five ↦ d64
-    print d64v ↦ float
-    print four_two ↦ d64
+    console.out ⇇ "§\n"(signed ↦ u32 ⊥ 0 ∷ u32)
+    console.out ⇇ "§\n"(a ↦ f32)
+    console.out ⇇ "§\n"(single ↦ int via trunc)
+    console.out ⇇ "§\n"(a ↦ float)
+    console.out ⇇ "§\n"(four_two ↦ int via trunc)
+    console.out ⇇ "§\n"(single ↦ f64)
+    console.out ⇇ "§\n"(double ↦ f32)
+    console.out ⇇ "§\n"(d64v ↦ d64)
+    console.out ⇇ "§\n"(d64v ↦ int via half_even)
+    console.out ⇇ "§\n"(five ↦ d64)
+    console.out ⇇ "§\n"(d64v ↦ float)
+    console.out ⇇ "§\n"(four_two ↦ d64)
 
     # ----------------------------------------------------- est (type test)
     # D23.1: `est` / `non est` is a type test, not an equality cell, so it is
     # no longer a column of the table above. The right-hand side is a type.
-    print a is int
+    console.out ⇇ "§\n"(a is int)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["generic", "generic-call-type-args", "functio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # generic-defaults — Generic parameter defaults with the = spelling
 # =============================================================================
@@ -61,8 +63,8 @@ fn bounded<size D = 64>(int x) → int {
 }
 
 main {
-    print pick<int>(42)
-    print pick("media")
+    console.out ⇇ "§\n"(pick<int>(42))
+    console.out ⇇ "§\n"(pick("media"))
 }
 
 +++ text stdout

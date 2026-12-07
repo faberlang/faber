@@ -13,6 +13,8 @@ related = ["ex", "de", "ab"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # itera — Starts a for-each iteration statement.
 # =============================================================================
@@ -61,10 +63,10 @@ fn grena_futurum(int n) async generator → int {
 
 main async {
     # Direct consumption of cursor yield stream
-    print "Sync cursor iteration:"
+    console.out ⇇ "§\n"("Sync cursor iteration:")
 
     for from grena(3) let n {
-        print "  numerus: §"(n)
+        console.out ⇇ "§\n"("  numerus: §"(n))
     }
 
     # Collect all results from cursor function
@@ -74,12 +76,12 @@ main async {
         effecta.append(n * 2)
     }
 
-    print "Sync collected:"
-    print effecta
-    print "Async cursor iteration:"
+    console.out ⇇ "§\n"("Sync collected:")
+    console.out ⇇ "§\n"(effecta)
+    console.out ⇇ "§\n"("Async cursor iteration:")
 
     for from grena_futurum(3) let n {
-        print "  async numerus: §"(n)
+        console.out ⇇ "§\n"("  async numerus: §"(n))
     }
 }
 

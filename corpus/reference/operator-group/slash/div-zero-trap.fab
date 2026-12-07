@@ -14,6 +14,8 @@ exit = 70
 stderr_contains = "integer division failed"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # / — An integer division by zero aborts the run: stdout before it is printed, the run exits non-zero.
 # =============================================================================
@@ -37,12 +39,12 @@ stderr_contains = "integer division failed"
 
 main {
     mut int d ← 2
-    print 10 / d
-    print 10 % d
+    console.out ⇇ "§\n"(10 / d)
+    console.out ⇇ "§\n"(10 % d)
     d ← d - 2
-    print "before"
-    print 10 / d
-    print "after"
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(10 / d)
+    console.out ⇇ "§\n"("after")
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["incipit", "functio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # incipit — Entry point that calls module-level functio declarations
 # =============================================================================
@@ -46,8 +48,8 @@ fn adde(int a, int b) → int {
 }
 
 main {
-    print saluta("Marcus")
-    print "summa: §"(adde(3, 5))
+    console.out ⇇ "§\n"(saluta("Marcus"))
+    console.out ⇇ "§\n"("summa: §"(adde(3, 5)))
 }
 
 +++ text stdout

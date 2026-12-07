@@ -9,6 +9,8 @@ related = ["nucleum", "tensor", "bits", "size"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel bit_mask<bits B, size N>(
     B mask,
@@ -46,9 +48,9 @@ main {
     let u64 expected_high ← 9223372036854775809
 
     if sum32 ≡ expected32 and sum64 ≡ expected64 and high_sum ≡ expected_high {
-        print "ok"
+        console.out ⇇ "§\n"("ok")
     } else {
-        print "fail"
+        console.out ⇇ "§\n"("fail")
     }
 }
 

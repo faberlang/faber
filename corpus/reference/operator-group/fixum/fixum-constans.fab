@@ -12,6 +12,8 @@ related = ["fixum", "varia", "←", "praefixum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # fixum T x = e — a typed local compile-time constant
 # =============================================================================
@@ -66,10 +68,10 @@ test "local constants combine in arithmetic" {
 }
 
 main {
-    print total(1)
-    print ceiling()
+    console.out ⇇ "§\n"(total(1))
+    console.out ⇇ "§\n"(ceiling())
     const u8 top = 200
-    print top
+    console.out ⇇ "§\n"(top)
 }
 
 +++ text stdout

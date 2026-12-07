@@ -10,6 +10,8 @@ related = ["radical-store", "radical-scalar"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # `abs` on a negated float literal, stored into an f32 binding.
 # =============================================================================
@@ -29,8 +31,8 @@ locale = "en"
 main {
     let f32 magnitude ← (-2.0).abs()
     let f32 chain ← (-4.0).abs().sqrt()
-    print magnitude
-    print chain
+    console.out ⇇ "§\n"(magnitude)
+    console.out ⇇ "§\n"(chain)
 }
 
 +++ text stdout

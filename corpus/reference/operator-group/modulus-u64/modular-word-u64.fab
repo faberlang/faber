@@ -12,6 +12,8 @@ related = ["numerus", "¬", "⇐", "⇒"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # modulus<u64> — Unsigned 64-bit modular-word arithmetic and bit-pattern edges.
 # =============================================================================
@@ -39,43 +41,43 @@ main {
     mut wrapping<u64> zero ← 0
     let u64 converted ↤ one
     let wrapping<u64> ring1 ← max + one
-    print ring1
+    console.out ⇇ "§\n"(ring1)
     let wrapping<u64> ring2 ← zero - one
-    print ring2
+    console.out ⇇ "§\n"(ring2)
     let wrapping<u64> ring3 ← max * 2
-    print ring3
+    console.out ⇇ "§\n"(ring3)
     let wrapping<u64> ring4 ← -one
-    print ring4
+    console.out ⇇ "§\n"(ring4)
     let wrapping<u64> ring5 ← ¬ zero
-    print ring5
+    console.out ⇇ "§\n"(ring5)
     let wrapping<u64> ring6 ← one ⇐ 64
-    print ring6
-    print max ⇒ 64
-    print max ≻ zero
+    console.out ⇇ "§\n"(ring6)
+    console.out ⇇ "§\n"(max ⇒ 64)
+    console.out ⇇ "§\n"(max ≻ zero)
 
     # Carrier-mix equality: conversions and arithmetic results compare by
     # value against literals (review regression).
     let wrapping<u64> uno ↤ 1
-    print one ≡ uno
-    print one ≡ one + 0
+    console.out ⇇ "§\n"(one ≡ uno)
+    console.out ⇇ "§\n"(one ≡ one + 0)
     max ↑
     zero ↓
-    print max
-    print zero
+    console.out ⇇ "§\n"(max)
+    console.out ⇇ "§\n"(zero)
     let wrapping<u64> methodSum ← max.added(one)
     let wrapping<u64> methodShift ← max.shifted_left(64)
     mut wrapping<u64> methodAcc ← 0
     methodAcc.add(one)
     methodAcc.shift_left(64)
-    print converted
-    print methodSum
-    print methodShift
-    print methodAcc
+    console.out ⇇ "§\n"(converted)
+    console.out ⇇ "§\n"(methodSum)
+    console.out ⇇ "§\n"(methodShift)
+    console.out ⇇ "§\n"(methodAcc)
     let list<wrapping<u64>> words ← [one, max]
-    print words.get(1) coalesce 0 ∷ wrapping<u64>
+    console.out ⇇ "§\n"(words.get(1) coalesce 0 ∷ wrapping<u64>)
     mut list<wrapping<u64>> sorted ← [18446744073709551615, 3, 10, 2]
     sorted.sort()
-    print sorted
+    console.out ⇇ "§\n"(sorted)
 }
 
 +++ text stdout

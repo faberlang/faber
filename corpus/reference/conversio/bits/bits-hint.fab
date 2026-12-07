@@ -12,6 +12,8 @@ related = ["↦", "fractus", "list<b8>"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # Bits — retired hint; the bit pattern is a bN value.
 # =============================================================================
@@ -56,7 +58,7 @@ functio ex_f64(f64 x) → u64 {
 
 incipit {
     sit u32 n ← 1065353216
-    nota in_f32(n)
+    console.out ⇇ "§\n"(in_f32(n))
 }
 
 +++ text stdout

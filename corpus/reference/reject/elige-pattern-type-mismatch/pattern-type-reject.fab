@@ -16,6 +16,8 @@ diagnostic = "E0977"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # elige pattern type mismatch — a case literal types against its scrutinee
 # =============================================================================
@@ -39,5 +41,5 @@ fn gate(int level) → string {
 }
 
 main {
-    print gate(1)
+    console.out ⇇ "§\n"(gate(1))
 }

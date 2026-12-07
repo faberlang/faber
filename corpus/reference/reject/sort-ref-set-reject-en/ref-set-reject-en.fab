@@ -15,9 +15,11 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # This exemplum intentionally fails to compile: `ref` is admitted on a map only.
 main {
     mut set<int> s ← empty
     s.add(1)
-    print sort via asc ref s
+    console.out ⇇ "§\n"(sort via asc ref s)
 }

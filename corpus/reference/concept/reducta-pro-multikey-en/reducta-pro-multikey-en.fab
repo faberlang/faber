@@ -8,6 +8,8 @@ grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body"]
 canonical = false
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # reduce … per [i, j] — a grouped reduction with a rank-2 result
 # =============================================================================
@@ -64,9 +66,9 @@ main {
     let tf32[6] weights ← loose ↦ tensor<f32, [6]>
     let tensor<int, [6]> rows ← [0, 0, 1, 1, 0, 1] ↦ tensor<int, [6]>
     let tensor<int, [6]> cols ← [0, 2, 1, 1, 0, 2] ↦ tensor<int, [6]>
-    print per_cell(cube)
-    print big_per_cell(cube)
-    print per_bucket(weights, rows, cols)
+    console.out ⇇ "§\n"(per_cell(cube))
+    console.out ⇇ "§\n"(big_per_cell(cube))
+    console.out ⇇ "§\n"(per_bucket(weights, rows, cols))
 }
 
 +++ text stdout

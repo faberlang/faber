@@ -11,6 +11,8 @@ related = ["apud", "itera", "ex", "filum", "thread"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # invariant row — a `thread` body writes its lane coordinate beside shared indices.
 # =============================================================================
@@ -55,9 +57,9 @@ main {
     let tf32[4] row ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
     let tf32[3] col ← [-1.0, -2.0, -3.0] ↦ tensor<f32, [3]>
     set_row(mut cache, row, 1)
-    print cache
+    console.out ⇇ "§\n"(cache)
     set_col(mut cache, col, 3)
-    print cache
+    console.out ⇇ "§\n"(cache)
 }
 
 +++ text stdout

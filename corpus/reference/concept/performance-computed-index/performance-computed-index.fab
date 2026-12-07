@@ -10,6 +10,8 @@ related = ["itera", "lista", "performance-fast-forms"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Compare the same 600,000 values in a node/component layout and a direct walk.
 # The optional arguments select the measured form and 50-sweep benchmark mode;
 # corpus execution uses one sweep of the direct walk.
@@ -59,10 +61,10 @@ main args args {
     }
 
     if args.length() ≻ 0 and args[0] ≡ "computed" {
-        print sum_computed(values, 200000, repeats)
+        console.out ⇇ "§\n"(sum_computed(values, 200000, repeats))
     }
     else {
-        print sum_direct(values, repeats)
+        console.out ⇇ "§\n"(sum_direct(values, repeats))
     }
 }
 

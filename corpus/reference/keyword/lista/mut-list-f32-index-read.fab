@@ -11,6 +11,8 @@ related = ["mut-list-param-index", "reads-three-ways", "index-oob-trap"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A mutable f32 list parameter read inside arithmetic.
 #
 # The indexed read must use a checked `get(index as usize)` and preserve the
@@ -24,7 +26,7 @@ fn add_at(mut list<f32> values, int index) → f32 {
 main {
     mut list<f32> samples ← [1.0, 2.0]
     mut int index ← 1
-    print add_at(mut samples, index)
+    console.out ⇇ "§\n"(add_at(mut samples, index))
 }
 
 +++ text stdout

@@ -12,6 +12,8 @@ related = ["scribe", "vide"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mone — Writes a warning message.
 # =============================================================================
@@ -37,7 +39,7 @@ locale = "en"
 #   mone-style warning diagnostic (single mone call).
 
 main {
-    warn "cave"
+    console.err ⇇ "§\n"("cave")
 }
 
 +++ text stdout

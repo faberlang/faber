@@ -11,6 +11,8 @@ related = ["genus", "ego", "functio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — Genus methods using ego for field access
 # =============================================================================
@@ -72,19 +74,19 @@ main {
     # --- Methods that return values ---
 
     let Forma forma ← Forma { latitudo ← 10, altitudo ← 5 }
-    print forma.area()
-    print forma.ambitus()
-    print forma.aequilatera()
+    console.out ⇇ "§\n"(forma.area())
+    console.out ⇇ "§\n"(forma.ambitus())
+    console.out ⇇ "§\n"(forma.aequilatera())
 
     # --- Methods that modify state (mut instance binding) ---
 
     mut Numerator numerator ← Numerator {}
-    print numerator.accipe()
+    console.out ⇇ "§\n"(numerator.accipe())
     numerator.auge()
-    print numerator.accipe()
+    console.out ⇇ "§\n"(numerator.accipe())
     numerator.auge()
     numerator.auge()
-    print numerator.accipe()
+    console.out ⇇ "§\n"(numerator.accipe())
 }
 
 +++ text stdout

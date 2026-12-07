@@ -11,20 +11,22 @@ related = ["↦", "lista", "inf"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> small ← [1, -7]
     let list<inf> wide ← small ↦ list<inf>
-    print wide
+    console.out ⇇ "§\n"(wide)
     let list<f64> values ← [-2.9, 3.8]
     let list<inf> integers ← values ↦ list<inf>
-    print integers
+    console.out ⇇ "§\n"(integers)
     let list<inf, [2]> bounded ← values ↦ list<inf, [2]>
-    print bounded
+    console.out ⇇ "§\n"(bounded)
     let list<inf, [1]> overflow ← values ↦ list<inf, [1]> ⊥ [0]
-    print overflow
+    console.out ⇇ "§\n"(overflow)
     let list<f32> narrow ← [-1.5, 2.5]
     let list<inf, [2]> narrow_bounded ← narrow ↦ list<inf, [2]>
-    print narrow_bounded
+    console.out ⇇ "§\n"(narrow_bounded)
 }
 
 +++ text stdout

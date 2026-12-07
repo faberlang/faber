@@ -11,6 +11,8 @@ related = ["lista", "optionalis"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista — a list literal (or `empty`) in an optional slot
 # =============================================================================
@@ -72,27 +74,27 @@ fn make_empty() → list<int> ∪ none {
 
 main {
     let list<int> ∪ none declared ← [10, 20]
-    print size(declared)
+    console.out ⇇ "§\n"(size(declared))
     mut list<int> ∪ none later ← null
     later ← [4, 5, 6, 7]
-    print size(later)
-    print size([8, 9])
+    console.out ⇇ "§\n"(size(later))
+    console.out ⇇ "§\n"(size([8, 9]))
     let list<int> ∪ none returned ← make()
-    print size(returned)
+    console.out ⇇ "§\n"(size(returned))
     let Bag bag ← Bag { items = [1] }
-    print size(bag.items)
+    console.out ⇇ "§\n"(size(bag.items))
     let list<int> ∪ none blank ← empty
-    print held(blank)
+    console.out ⇇ "§\n"(held(blank))
     mut list<int> ∪ none refilled ← [1, 2]
     refilled ← empty
-    print held(refilled)
-    print held(empty)
+    console.out ⇇ "§\n"(held(refilled))
+    console.out ⇇ "§\n"(held(empty))
     let list<int> ∪ none made ← make_empty()
-    print held(made)
+    console.out ⇇ "§\n"(held(made))
     let Bag empty_bag ← Bag { items = empty }
-    print held(empty_bag.items)
+    console.out ⇇ "§\n"(held(empty_bag.items))
     let list<int> ∪ none absent ← null
-    print held(absent)
+    console.out ⇇ "§\n"(held(absent))
 }
 
 +++ text stdout

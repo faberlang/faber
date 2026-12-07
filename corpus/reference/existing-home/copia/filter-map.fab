@@ -11,6 +11,8 @@ related = ["copia", "lista", "sort"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # copia — Filters and maps a copia of integers.
 # =============================================================================
@@ -30,10 +32,10 @@ locale = "en"
 main {
     let set<int> res ← [1, 2, 3, 4, 5]
     let set<int> magni ← res.filter(fn (int x) ∴ x ≻ 2)
-    print sort via asc from magni
+    console.out ⇇ "§\n"(sort via asc from magni)
     let set<int> paria ← res.map(fn (int x) → int ∴ x % 2)
-    print sort via asc from paria
-    print magni.length()
+    console.out ⇇ "§\n"(sort via asc from paria)
+    console.out ⇇ "§\n"(magni.length())
 }
 
 +++ text stdout

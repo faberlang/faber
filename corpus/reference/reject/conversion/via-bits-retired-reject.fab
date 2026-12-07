@@ -16,6 +16,8 @@ diagnostic = "E1359"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # via Bits — retired spelling for a bit-pattern route
 # =============================================================================
@@ -35,5 +37,5 @@ check_only = true
 main {
     let u16 n ← 15360
     let f16 h ← n ↦ f16 via Bits
-    print h
+    console.out ⇇ "§\n"(h)
 }

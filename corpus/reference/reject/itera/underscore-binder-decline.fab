@@ -15,8 +15,10 @@ diagnostics = ["E0259"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn underscoreBinder() → void {
     for range 0‥3 let _ {
-        print 1
+        console.out ⇇ "§\n"(1)
     }
 }

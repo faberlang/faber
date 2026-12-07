@@ -15,19 +15,21 @@ exit = 70
 stderr_contains = "range step must be positive"
 
 +++ faber
+importa ex "norma:console"
+
 functio finis(numerus n) → numerus {
-    nota "bound", n
+    console.out ⇇ "§ §\n"("bound", n)
     redde n
 }
 
 functio gradus(numerus n) → numerus {
-    nota "step", n
+    console.out ⇇ "§ §\n"("step", n)
     redde n
 }
 
 incipit {
     itera ante finis(-1) per gradus(2) cum usque finis(0) per gradus(0) sit i cum j {
-        nota "unreachable", i, j
+        console.out ⇇ "§ § §\n"("unreachable", i, j)
     }
 }
 

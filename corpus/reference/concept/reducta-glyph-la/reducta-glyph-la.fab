@@ -8,6 +8,8 @@ grammar = ["reducta_head", "reducta_expr", "reducta_body"]
 canonical = true
 
 +++ faber
+importa ex "norma:console"
+
 functio summa_dupla(tensor<f32, [4]> a) → f32 {
     redde ∑ ex a apud [i] sit x ∴ 2.0 * x
 }
@@ -31,15 +33,15 @@ functio quadrata_ante(numerus n) → numerus {
 incipit {
     sit lista<f32> plana ← [1.0, 2.0, 3.0, 4.0]
     sit tensor<f32, [4]> a ← plana ↦ tensor<f32, [4]>
-    nota summa_dupla(a)
-    nota factum_auctum(a)
-    nota omnes_positivi(a)
-    nota aliquis_magnus(a)
-    nota quadrata_ante(4)
-    nota quadrata_ante(0)
-    nota quadrata_ante(-3)
-    nota ∑ ante 0
-    nota ∏ ante -3
+    console.out ⇇ "§\n"(summa_dupla(a))
+    console.out ⇇ "§\n"(factum_auctum(a))
+    console.out ⇇ "§\n"(omnes_positivi(a))
+    console.out ⇇ "§\n"(aliquis_magnus(a))
+    console.out ⇇ "§\n"(quadrata_ante(4))
+    console.out ⇇ "§\n"(quadrata_ante(0))
+    console.out ⇇ "§\n"(quadrata_ante(-3))
+    console.out ⇇ "§\n"(∑ ante 0)
+    console.out ⇇ "§\n"(∏ ante -3)
 }
 
 +++ text stdout

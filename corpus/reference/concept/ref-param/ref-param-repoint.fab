@@ -8,6 +8,8 @@ summary = "A bare parameter is a ref: the callee may re-point the name, never wr
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A parameter with no marker means `ref`: read-only through, re-pointable
 # inside the callee. Re-pointing rebinds the callee's own name and leaves the
 # caller's value alone; `mut` writes the caller's value, `copy` and `own`
@@ -32,10 +34,10 @@ fn bump(mut Cell c) → void {
 main {
     mut Cell x ← Cell { value = 4 }
     let Cell y ← Cell { value = 9 }
-    print larger(x, y)
-    print x.value
+    console.out ⇇ "§\n"(larger(x, y))
+    console.out ⇇ "§\n"(x.value)
     bump(mut x)
-    print x.value
+    console.out ⇇ "§\n"(x.value)
 }
 
 +++ text stdout

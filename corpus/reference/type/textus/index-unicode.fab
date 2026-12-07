@@ -11,6 +11,8 @@ related = ["textus", "textus-quaestiones"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # textus — s[i] is the i-th Unicode character
 # =============================================================================
@@ -33,10 +35,10 @@ locale = "en"
 
 main {
     let string s ← "Grüße"
-    print s[0]
-    print s[2]
-    print s[3]
-    print s[4]
+    console.out ⇇ "§\n"(s[0])
+    console.out ⇇ "§\n"(s[2])
+    console.out ⇇ "§\n"(s[3])
+    console.out ⇇ "§\n"(s[4])
 }
 
 +++ text stdout

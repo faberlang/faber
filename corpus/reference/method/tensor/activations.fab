@@ -11,6 +11,8 @@ related = ["tensor", "fractus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — activation and normalization methods.
 # =============================================================================
@@ -27,22 +29,22 @@ locale = "en"
 main {
     let list<f32> src_a ← [-1.0, 0.0, 1.0, 2.0]
     let tf32[2, 2] a ← src_a ↦ tensor<f32, [2, 2]>
-    print a.relu().flatten()
-    print a.gelu().flatten()
-    print a.silu().flatten()
-    print a.softmax().flatten()
-    print a.softmax<via causal>().flatten()
+    console.out ⇇ "§\n"(a.relu().flatten())
+    console.out ⇇ "§\n"(a.gelu().flatten())
+    console.out ⇇ "§\n"(a.silu().flatten())
+    console.out ⇇ "§\n"(a.softmax().flatten())
+    console.out ⇇ "§\n"(a.softmax<via causal>().flatten())
     let list<f32> src_n ← [1.0, 2.0, 3.0, 4.0]
     let tf32[2, 2] n ← src_n ↦ tensor<f32, [2, 2]>
     let list<f32> src_w ← [1.0, 1.0]
     let tf32[2] w ← src_w ↦ tensor<f32, [2]>
-    print n.rms_norm(axis 1, 0.00001, w).flatten()
-    print n.layer_norm(axis 1, 0.00001, w).flatten()
+    console.out ⇇ "§\n"(n.rms_norm(axis 1, 0.00001, w).flatten())
+    console.out ⇇ "§\n"(n.layer_norm(axis 1, 0.00001, w).flatten())
     let list<f32> src_p ← [1.0, 2.0, 3.0, 4.0]
     let tf32[4] p ← src_p ↦ tensor<f32, [4]>
     let list<f32> src_t ← [0.0, 0.0, 1.0, 0.0]
     let tf32[4] tg ← src_t ↦ tensor<f32, [4]>
-    print p.cross_entropy(tg)
+    console.out ⇇ "§\n"(p.cross_entropy(tg))
 }
 
 +++ text stdout

@@ -10,6 +10,8 @@ related = ["genus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — deep copy bind (D-6)
 # =============================================================================
@@ -31,10 +33,10 @@ main {
     mut Holder b ← copy a
     b.x ← 5.0
     b.marks.append(1)
-    print a.x
-    print a.marks.length()
-    print b.x
-    print b.marks.length()
+    console.out ⇇ "§\n"(a.x)
+    console.out ⇇ "§\n"(a.marks.length())
+    console.out ⇇ "§\n"(b.x)
+    console.out ⇇ "§\n"(b.marks.length())
 }
 
 +++ text stdout

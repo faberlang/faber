@@ -16,6 +16,8 @@ diagnostic = "E0846"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ascii[N] argument to a text method — rejected
 # =============================================================================
@@ -34,5 +36,5 @@ check_only = true
 main {
     let ascii[16] a ← ' Hello '
     let ascii[4] prefix ← ' H'
-    print a.starts_with(prefix)
+    console.out ⇇ "§\n"(a.starts_with(prefix))
 }

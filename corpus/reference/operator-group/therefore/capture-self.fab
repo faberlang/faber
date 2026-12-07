@@ -10,6 +10,8 @@ related = ["∴", "clausura", "ego", "capture-field-write"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ∴ — A closure created in a method captures `self` and writes its fields; the caller sees the change.
 # =============================================================================
@@ -47,11 +49,11 @@ main {
     mut Counter c ← Counter { n = 0, log = "" }
     let () capture → int by_two ← c.bumper(2)
     let () capture → int by_ten ← c.bumper(10)
-    print by_two()
-    print by_two()
-    print by_ten()
-    print c.n
-    print c.log
+    console.out ⇇ "§\n"(by_two())
+    console.out ⇇ "§\n"(by_two())
+    console.out ⇇ "§\n"(by_ten())
+    console.out ⇇ "§\n"(c.n)
+    console.out ⇇ "§\n"(c.log)
 }
 
 +++ base64 stdout sha256:6e21289058e85ccf3155d18a22f7e0a1cd942acc19a2cf7ccde27a38f0f2be0c

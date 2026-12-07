@@ -16,6 +16,8 @@ diagnostic = "E1168"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ‥ — a ranged tensor index must fit inside 0 ‥ E
 # =============================================================================
@@ -36,5 +38,5 @@ fn read(tensor<f32, [8]> table, trapping<i32, 0 ‥ 16> row) → f32 {
 main {
     let trapping<i32, 0 ‥ 16> r ← 3
     let tensor<f32, [8]> t ← empty
-    print read(t, r)
+    console.out ⇇ "§\n"(read(t, r))
 }

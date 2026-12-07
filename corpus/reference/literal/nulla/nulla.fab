@@ -13,6 +13,8 @@ related = ["∪", "sponte", "nihil"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nihil — The null value and nullable union bindings.
 # =============================================================================
@@ -46,10 +48,10 @@ fn maybe() → int ∪ none {
 
 main {
     let int ∪ none absent ← null
-    print absent
+    console.out ⇇ "§\n"(absent)
     let bool nihilne ← absent is none
-    print nihilne
-    print maybe() not is none
+    console.out ⇇ "§\n"(nihilne)
+    console.out ⇇ "§\n"(maybe() not is none)
 }
 
 +++ text stdout

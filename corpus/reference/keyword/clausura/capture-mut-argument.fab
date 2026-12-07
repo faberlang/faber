@@ -10,6 +10,8 @@ syntax = "fn (<params>) → <type> { <callee>(mut <captured>) }"
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # clausura — passing a captured binding as a `mut` argument
 # =============================================================================
@@ -56,11 +58,11 @@ main {
         note_length(mut seen)
         return total
     }
-    print step()
-    print step()
-    print c.n
-    print total
-    print seen
+    console.out ⇇ "§\n"(step())
+    console.out ⇇ "§\n"(step())
+    console.out ⇇ "§\n"(c.n)
+    console.out ⇇ "§\n"(total)
+    console.out ⇇ "§\n"(seen)
 }
 
 +++ text stdout

@@ -10,6 +10,8 @@ related = ["fac", "si", "cape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # rumpe — rumpe exits fac from nested si without entering cape
 # =============================================================================
@@ -42,7 +44,7 @@ main {
         valorem ← 3
     }
 
-    print valorem
+    console.out ⇇ "§\n"(valorem)
 }
 
 +++ text stdout

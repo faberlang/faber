@@ -11,6 +11,8 @@ related = ["⌊x⌋", "⌈x⌉", "⌊x⌉"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # ⌊x⌉ — Rounding glyphs in the Latin surface.
 # =============================================================================
@@ -26,13 +28,13 @@ locale = "la"
 
 incipit {
     sit fractus dimidium ← 2.5
-    nota ⌊dimidium⌋
-    nota ⌈dimidium⌉
-    nota ⌊dimidium⌉
-    nota ⌊3.5⌉
-    nota ⌊-2.5⌉
-    nota ⌊2.4⌉
-    nota ⌊2.6⌉
+    console.out ⇇ "§\n"(⌊dimidium⌋)
+    console.out ⇇ "§\n"(⌈dimidium⌉)
+    console.out ⇇ "§\n"(⌊dimidium⌉)
+    console.out ⇇ "§\n"(⌊3.5⌉)
+    console.out ⇇ "§\n"(⌊-2.5⌉)
+    console.out ⇇ "§\n"(⌊2.4⌉)
+    console.out ⇇ "§\n"(⌊2.6⌉)
 }
 
 +++ text stdout

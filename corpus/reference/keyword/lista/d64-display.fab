@@ -11,13 +11,15 @@ related = ["d64", "nota"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista<d64> display keeps the decimal element identity.
 # =============================================================================
 
 main {
     let list<d64> values ← [0.1, 1.25, -2.0]
-    print values
+    console.out ⇇ "§\n"(values)
 }
 
 +++ text stdout

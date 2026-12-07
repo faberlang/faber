@@ -11,6 +11,8 @@ related = ["bits", "print"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # bits — Display is hex at full width
 # =============================================================================
@@ -35,12 +37,12 @@ incipit {
     sit b16 one16 ← 1
     sit b32 one32 ← 1
     sit b64 one64 ← 1
-    nota one8
-    nota one16
-    nota one32
-    nota one64
+    console.out ⇇ "§\n"(one8)
+    console.out ⇇ "§\n"(one16)
+    console.out ⇇ "§\n"(one32)
+    console.out ⇇ "§\n"(one64)
     sit lista<b8> bytes ← [0, 15, 165, 255]
-    nota bytes
+    console.out ⇇ "§\n"(bytes)
 }
 
 +++ text stdout

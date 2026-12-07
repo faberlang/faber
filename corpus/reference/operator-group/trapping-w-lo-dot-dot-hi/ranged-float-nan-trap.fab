@@ -15,15 +15,17 @@ exit = 70
 stderr_contains = "NaN does not fit in `trapping<f32, 0…1>`"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # trapping<f32, 0.0 … 1.0> — storing NaN traps
 # =============================================================================
 
 main {
     let trapping<f32, 0.0 … 1.0> z ← 0.0
-    print z
+    console.out ⇇ "§\n"(z)
     let trapping<f32, 0.0 … 1.0> boom ← z ÷ z
-    print boom
+    console.out ⇇ "§\n"(boom)
 }
 
 +++ text stdout

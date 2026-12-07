@@ -11,6 +11,8 @@ related = ["saturating<W, lo ‥ hi>", "let size N ← n"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # A witness end above the width cannot enlarge a saturating cell
 # =============================================================================
@@ -22,7 +24,7 @@ fn runtime_extent(int value) → int {
 main {
     let size N ← runtime_extent(300)
     let saturating<u8, 0 ‥ N> cell ← runtime_extent(260)
-    print cell
+    console.out ⇇ "§\n"(cell)
 }
 
 +++ text stdout

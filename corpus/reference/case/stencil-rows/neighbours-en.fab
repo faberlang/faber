@@ -11,6 +11,8 @@ exit = 0
 check_only = false
 
 +++ faber
+import from "norma:console"
+
 main {
     mut int rows ← 6
     mut int cols ← 9
@@ -31,7 +33,7 @@ main {
 
     for exclusive rows let r {
         for exclusive cols let c {
-            print destination[[r, c]]
+            console.out ⇇ "§\n"(destination[[r, c]])
         }
     }
 }

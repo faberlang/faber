@@ -11,6 +11,8 @@ related = ["‥", "…"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ∈ — Membership over lists, sets, map keys, and enum value sets (∈ and ∉)
 # =============================================================================
@@ -53,11 +55,11 @@ enum Color {
 
 fn classify(Color c) → void {
     if c ∈ [Color.rubrum, Color.viridis] {
-        print "enum in"
+        console.out ⇇ "§\n"("enum in")
     }
 
     if c ∉ [Color.rubrum, Color.caeruleum] {
-        print "enum out"
+        console.out ⇇ "§\n"("enum out")
     }
 }
 
@@ -66,11 +68,11 @@ main {
     let list<int> primi ← [2, 3, 5, 7]
 
     if 5 ∈ primi {
-        print "list in"
+        console.out ⇇ "§\n"("list in")
     }
 
     if 4 ∉ primi {
-        print "list out"
+        console.out ⇇ "§\n"("list out")
     }
 
     # set
@@ -79,11 +81,11 @@ main {
     visi.add("beta")
 
     if "alpha" ∈ visi {
-        print "set in"
+        console.out ⇇ "§\n"("set in")
     }
 
     if "gamma" ∉ visi {
-        print "set out"
+        console.out ⇇ "§\n"("set out")
     }
 
     # map: the test is on the keys
@@ -94,11 +96,11 @@ main {
     let string absent ← "gamma"
 
     if present ∈ puncta {
-        print "map key in"
+        console.out ⇇ "§\n"("map key in")
     }
 
     if absent ∉ puncta {
-        print "map key out"
+        console.out ⇇ "§\n"("map key out")
     }
 
     # enum value set: a list of enum members

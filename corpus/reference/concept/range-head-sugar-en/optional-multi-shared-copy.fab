@@ -11,6 +11,8 @@ syntax = "<class> ∪ none"
 related = ["reduce", "first"]
 
 +++ faber
+import from "norma:console"
+
 class Inner { mut int value }
 class Branch { let Inner item }
 class Outer { let Inner ∪ none item
@@ -35,27 +37,27 @@ main {
     let Outer outer ← Outer { item = original, other = original, separate = separate, branch = branch }
     let Outer ∪ none held ← outer
     let Outer ∪ none snapshot ← copy held
-    print snapshot is none
+    console.out ⇇ "§\n"(snapshot is none)
     let Outer ∪ none passed ← cloned_optional(copy held)
-    print passed is none
+    console.out ⇇ "§\n"(passed is none)
     mut Outer duplicate ← copy outer
     mut Inner first ← duplicate.item coalesce separate
     let Inner second ← duplicate.other coalesce separate
     first.value ← 9
-    print second.value
-    print duplicate.branch.item.value
-    print original.value
-    print duplicate.separate.value
+    console.out ⇇ "§\n"(second.value)
+    console.out ⇇ "§\n"(duplicate.branch.item.value)
+    console.out ⇇ "§\n"(original.value)
+    console.out ⇇ "§\n"(duplicate.separate.value)
     mut Outer parameter_copy ← cloned(copy outer)
     mut Inner param_first ← parameter_copy.item coalesce separate
     let Inner param_second ← parameter_copy.other coalesce separate
     param_first.value ← 7
-    print param_second.value
-    print original.value
+    console.out ⇇ "§\n"(param_second.value)
+    console.out ⇇ "§\n"(original.value)
     let Outer ∪ none absent ← null
     let Outer ∪ none absent_copy ← copy absent
-    print absent_copy is none
-    print cloned_optional(copy absent) is none
+    console.out ⇇ "§\n"(absent_copy is none)
+    console.out ⇇ "§\n"(cloned_optional(copy absent) is none)
 }
 
 +++ text stdout

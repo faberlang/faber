@@ -9,15 +9,17 @@ syntax = "fn abs(…) / value.abs() — accepted"
 related = ["math-word"]
 
 +++ faber
+import from "norma:console"
+
 fn abs(f64 value) → f64 {
     return value * 2.0
 }
 
 main {
     let f64 value ← -2.0
-    print value.abs()
+    console.out ⇇ "§\n"(value.abs())
     let int integer ← -3
-    print integer.abs()
+    console.out ⇇ "§\n"(integer.abs())
 }
 
 +++ text stdout

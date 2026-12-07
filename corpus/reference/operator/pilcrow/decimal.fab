@@ -11,6 +11,8 @@ related = ["scriptum", "textus", "d64"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ¶ on d64 — exact decimal display (DECISIONS D2.6, fork F4)
 # =============================================================================
@@ -44,20 +46,20 @@ main {
     let d64 u ← 0.35
     let d64 a ← 1.5
     let d64 b ← 2.25
-    print p ¶ ".2"
-    print t ¶ ".1"
-    print u ¶ ".1"
-    print a * b ¶ ".2"
-    print p ¶ ">8"
+    console.out ⇇ "§\n"(p ¶ ".2")
+    console.out ⇇ "§\n"(t ¶ ".1")
+    console.out ⇇ "§\n"(u ¶ ".1")
+    console.out ⇇ "§\n"(a * b ¶ ".2")
+    console.out ⇇ "§\n"(p ¶ ">8")
     let d64 q ← 1234.5
     let d64 z ← 0.0
     let d64 n ← -12.5
     let d64 m ← 0.00000001
-    print q ¶ "e"
-    print q ¶ ".3e"
-    print z ¶ "e"
-    print n ¶ "e"
-    print m ¶ "e"
+    console.out ⇇ "§\n"(q ¶ "e")
+    console.out ⇇ "§\n"(q ¶ ".3e")
+    console.out ⇇ "§\n"(z ¶ "e")
+    console.out ⇇ "§\n"(n ¶ "e")
+    console.out ⇇ "§\n"(m ¶ "e")
 }
 
 +++ text stdout

@@ -6,6 +6,8 @@ locale = "en"
 category = "loop"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> input ← [2, 4, 6]
     let list<int> other ← [7, 8, 9]
@@ -15,9 +17,9 @@ main {
         output[i] ← other[i]
     }
 
-    print output[0]
-    print output[1]
-    print output[2]
+    console.out ⇇ "§\n"(output[0])
+    console.out ⇇ "§\n"(output[1])
+    console.out ⇇ "§\n"(output[2])
 
     mut list<int> staged ← [0, 0, 0]
 
@@ -26,9 +28,9 @@ main {
         staged[i] ← second
     }
 
-    print staged[0]
-    print staged[1]
-    print staged[2]
+    console.out ⇇ "§\n"(staged[0])
+    console.out ⇇ "§\n"(staged[1])
+    console.out ⇇ "§\n"(staged[2])
 
     mut list<int> source_read ← [0, 0, 0]
 
@@ -37,8 +39,8 @@ main {
         source_read[i] ← first
     }
 
-    print source_read[0]
-    print source_read[2]
+    console.out ⇇ "§\n"(source_read[0])
+    console.out ⇇ "§\n"(source_read[2])
 
     mut list<int> sequential ← [0, 0, 0]
 
@@ -47,7 +49,7 @@ main {
         sequential[i] ← other[i]
     }
 
-    print sequential[2]
+    console.out ⇇ "§\n"(sequential[2])
 
     mut list<int> mixed ← [0, 0, 0]
 
@@ -58,8 +60,8 @@ main {
         mixed[i] ← second
     }
 
-    print mixed[0]
-    print mixed[2]
+    console.out ⇇ "§\n"(mixed[0])
+    console.out ⇇ "§\n"(mixed[2])
 
     mut list<int> ordinary ← [0, 0, 0]
 
@@ -70,8 +72,8 @@ main {
         ordinary[i] ← second
     }
 
-    print ordinary[0]
-    print ordinary[2]
+    console.out ⇇ "§\n"(ordinary[0])
+    console.out ⇇ "§\n"(ordinary[2])
 
     let list<int> empty ← []
     mut list<int> untouched ← [11]
@@ -81,7 +83,7 @@ main {
         untouched[i] ← other[i]
     }
 
-    print untouched[0]
+    console.out ⇇ "§\n"(untouched[0])
 
     mut list<int> broadcast ← [0, 0, 0]
 
@@ -90,8 +92,8 @@ main {
         broadcast[i] ← first
     }
 
-    print broadcast[0]
-    print broadcast[2]
+    console.out ⇇ "§\n"(broadcast[0])
+    console.out ⇇ "§\n"(broadcast[2])
 }
 
 +++ text stdout

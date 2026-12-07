@@ -11,6 +11,8 @@ related = ["d64", "↦", "⇥", "and"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # The first call skips the conversion. The second evaluates it and must enter
 # the handler, not panic past it. Go cannot hoist the conditional conversion
 # without changing evaluation, so it refuses emission with
@@ -24,12 +26,12 @@ main {
     let d64 top ← 92233720368.54775807
 
     do {
-        print checked(false, top)
-        print checked(true, top)
-        print "unreachable"
+        console.out ⇇ "§\n"(checked(false, top))
+        console.out ⇇ "§\n"(checked(true, top))
+        console.out ⇇ "§\n"("unreachable")
     }
     catch err {
-        print "caught"
+        console.out ⇇ "§\n"("caught")
     }
 }
 

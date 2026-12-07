@@ -11,11 +11,13 @@ related = ["itera", "conversio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<string> xs ← ["ff", "bad!"]
 
     for from xs let n ↦ i32 via hex ⊥ 7 {
-        print n
+        console.out ⇇ "§\n"(n)
     }
 }
 

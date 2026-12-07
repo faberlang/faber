@@ -10,10 +10,12 @@ related = ["quilibet", "omnia", "methodi-reperta"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A union-typed single closure parameter stays a closure when emitted inside a call.
 main {
     let list<int ∪ none> xs ← [null, 3]
-    print xs.find((int ∪ none x) → bool ∴ x ≢ null)
+    console.out ⇇ "§\n"(xs.find((int ∪ none x) → bool ∴ x ≢ null))
 }
 
 +++ text stdout

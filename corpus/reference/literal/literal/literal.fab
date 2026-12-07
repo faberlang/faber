@@ -11,6 +11,8 @@ related = ["regex", "↦", "find"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # literal — the inline regex literal
 # =============================================================================
@@ -49,24 +51,24 @@ main {
     # the inline literal: the type word, then the raw body
     let regex digits ← regex /\d+/
     let _ hit ← digits.find("order 42 placed")
-    print hit!.text()
+    console.out ⇇ "§\n"(hit!.text())
 
     # the inferred form: `_ /pattern/` takes the type from the binding slot
     let regex word ← regex /(?i)[a-z]+/
     let _ shout ← word.find("HELLO there")
-    print shout!.text()
+    console.out ⇇ "§\n"(shout!.text())
 
     # an escaped slash: `\/` writes one `/`; no other escape is processed
     let regex slash ← regex /a\/b/
-    print slash.matches("a/b")
+    console.out ⇇ "§\n"(slash.matches("a/b"))
 
     # the text form still exists: build the pattern at run time
     let regex dynamic ← "\\d+" ↦ regex
-    print dynamic.matches("42")
+    console.out ⇇ "§\n"(dynamic.matches("42"))
 
     # a slash inside a character class needs escaping too: write `[\/]`
     let regex slash_class ← regex /[\/]+/
-    print slash_class.matches("a/b")
+    console.out ⇇ "§\n"(slash_class.matches("a/b"))
 }
 
 +++ text stdout

@@ -10,6 +10,8 @@ related = ["lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — copy parameter is writable, the caller's value is untouched
 # =============================================================================
@@ -53,14 +55,14 @@ fn step(copy Cell c) → int {
 main {
     let list<int> a ← [1, 2, 3]
     let Cell k ← Cell {}
-    print grow(copy a)
-    print rebuild(copy a)
-    print poke(copy a)
-    print store(copy k)
-    print step(copy k)
-    print a.length()
-    print a[0]
-    print k.n
+    console.out ⇇ "§\n"(grow(copy a))
+    console.out ⇇ "§\n"(rebuild(copy a))
+    console.out ⇇ "§\n"(poke(copy a))
+    console.out ⇇ "§\n"(store(copy k))
+    console.out ⇇ "§\n"(step(copy k))
+    console.out ⇇ "§\n"(a.length())
+    console.out ⇇ "§\n"(a[0])
+    console.out ⇇ "§\n"(k.n)
 }
 
 +++ text stdout

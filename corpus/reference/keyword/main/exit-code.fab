@@ -14,6 +14,8 @@ exit = 3
 exit = 3
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # main — `main exit 3 { … }` runs its body and then ends the process with exit code 3, with no `@ cli`.
 # =============================================================================
@@ -35,11 +37,11 @@ exit = 3
 # =============================================================================
 
 main exit 3 {
-    print "start"
+    console.out ⇇ "§\n"("start")
     mut int n ← 1
     n ← n + 1
-    print n
-    print "done"
+    console.out ⇇ "§\n"(n)
+    console.out ⇇ "§\n"("done")
 }
 
 +++ text stdout

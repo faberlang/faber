@@ -11,6 +11,8 @@ related = ["functio", "fixum", "si", "nota"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # integratio — Minimal multi-feature happy path across functio, sit, si, and nota
 # =============================================================================
@@ -48,7 +50,7 @@ main {
     let int n ← 42
 
     if par(n) {
-        print "par §"(n)
+        console.out ⇇ "§\n"("par §"(n))
     }
 }
 

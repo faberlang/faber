@@ -10,6 +10,8 @@ related = ["genus", "mut", "call_marker"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — shared-kind aliases through the root binding
 # =============================================================================
@@ -29,16 +31,16 @@ main {
     mut BoxProbe a ← BoxProbe { v = 1 }
     mut BoxProbe b ← a
     b.v ← 2
-    print a.v
+    console.out ⇇ "§\n"(a.v)
     bump(mut b)
-    print a.v
+    console.out ⇇ "§\n"(a.v)
 
     mut list<int> first ← [1]
     mut list<int> second ← first
     second.append(2)
-    print first.length()
+    console.out ⇇ "§\n"(first.length())
     first.append(3)
-    print second
+    console.out ⇇ "§\n"(second)
 }
 
 +++ text stdout

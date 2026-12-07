@@ -12,6 +12,8 @@ related = ["clausura", "fac", "∴"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # clausura — fac-block closure body
 # =============================================================================
@@ -41,7 +43,7 @@ main {
         let int y ← x + 1
         return y * 2
     }
-    print f(5)
+    console.out ⇇ "§\n"(f(5))
 }
 
 +++ text stdout

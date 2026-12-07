@@ -10,6 +10,8 @@ related = ["quilibet", "omnia", "filtrata", "primus", "inventa"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # reperta — list predicate search (en `find`).
 # =============================================================================
@@ -35,7 +37,7 @@ locale = "en"
 # =============================================================================
 
 fn watch(int x) → bool {
-    print "visit §"(x)
+    console.out ⇇ "§\n"("visit §"(x))
     return x ≻ 10
 }
 
@@ -44,30 +46,30 @@ main {
 
     # First match in list order, not the largest or the last.
     let int ∪ none hit ← xs.find(fn (int x) ∴ x ≻ 10)
-    print hit
-    print hit ≡ null
-    print hit ≢ null
+    console.out ⇇ "§\n"(hit)
+    console.out ⇇ "§\n"(hit ≡ null)
+    console.out ⇇ "§\n"(hit ≢ null)
 
     # No match: none.
     let int ∪ none miss ← xs.find(fn (int x) ∴ x ≻ 100)
-    print miss
-    print miss ≡ null
-    print miss ≢ null
+    console.out ⇇ "§\n"(miss)
+    console.out ⇇ "§\n"(miss ≡ null)
+    console.out ⇇ "§\n"(miss ≢ null)
 
     # An empty list never matches; its first element is also none.
     let list<int> empty_values ← empty
-    print empty_values.find(fn (int x) ∴ x ≻ 0)
+    console.out ⇇ "§\n"(empty_values.find(fn (int x) ∴ x ≻ 0))
     let int ∪ none first_empty ← empty_values.first()
-    print first_empty ≡ null
-    print first_empty ≢ null
+    console.out ⇇ "§\n"(first_empty ≡ null)
+    console.out ⇇ "§\n"(first_empty ≢ null)
 
     # The result is an ordinary option: a default through `coalesce`.
-    print xs.find(fn (int x) ∴ x ≻ 100) coalesce (-1)
+    console.out ⇇ "§\n"(xs.find(fn (int x) ∴ x ≻ 100) coalesce (-1))
 
     # Evaluation order is any's: visit 3, visit 12, then stop.
-    print xs.any(fn (int x) ∴ watch(x))
+    console.out ⇇ "§\n"(xs.any(fn (int x) ∴ watch(x)))
     let int ∪ none seen ← xs.find(fn (int x) ∴ watch(x))
-    print seen
+    console.out ⇇ "§\n"(seen)
 }
 
 +++ text stdout

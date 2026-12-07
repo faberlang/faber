@@ -12,6 +12,8 @@ related = ["falsum", "nihil"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 test "verum is the true literal" {
     let bool active ← true
     assert active
@@ -46,7 +48,7 @@ test "verum stands alone as a truthy condition" {
 
 main {
     let bool active ← true
-    print active
+    console.out ⇇ "§\n"(active)
 }
 
 +++ text stdout

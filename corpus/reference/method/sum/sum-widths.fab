@@ -10,6 +10,8 @@ related = ["sum", "word-list-sum", "inf", "trapping"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sum — A sum over a list is exact: `trapping`, `inf` and `u64` lists print their exact total, and a store into a slot that fits keeps it.
 # =============================================================================
@@ -34,17 +36,17 @@ locale = "en"
 
 main {
     let list<trapping<u8>> ts ← [100, 100, 100]
-    print ts.sum()
+    console.out ⇇ "§\n"(ts.sum())
     let list<trapping<u8>> small ← [100, 100]
     let trapping<u8> kept ← small.sum()
-    print kept
+    console.out ⇇ "§\n"(kept)
     let inf big ← 2 ⇐ 100
     let list<inf> is ← [big, big, 1]
-    print is.sum()
+    console.out ⇇ "§\n"(is.sum())
     let list<u64> us ← [9223372036854775807, 9223372036854775807]
-    print us.sum()
+    console.out ⇇ "§\n"(us.sum())
     let u64 stored ← us.sum()
-    print stored
+    console.out ⇇ "§\n"(stored)
 }
 
 +++ text stdout

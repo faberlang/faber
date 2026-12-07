@@ -11,6 +11,8 @@ related = ["↦", "int", "float", "list<b8>"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Exact-width bit patterns through the b16, b32 and b64 markers.
 # =============================================================================
@@ -91,17 +93,17 @@ main {
     # window is 15872 as an integer value, 1.5 as f16 bits.
     let _ value ← (|00 3e|[0 ‥ 2] ↦ u16 via le) ↦ f32
     let _ reinterp ← (((|00 3e|[0 ‥ 2] ↦ u16 via le) ↦ b16) ↦ f16) ↦ f32
-    print back
-    print direct_bits
-    print one_bits
-    print roundtrip_holds
-    print one_bits16
-    print nan_bits16
-    print inf_bits16
-    print sub_bits16
-    print folded
-    print value
-    print reinterp
+    console.out ⇇ "§\n"(back)
+    console.out ⇇ "§\n"(direct_bits)
+    console.out ⇇ "§\n"(one_bits)
+    console.out ⇇ "§\n"(roundtrip_holds)
+    console.out ⇇ "§\n"(one_bits16)
+    console.out ⇇ "§\n"(nan_bits16)
+    console.out ⇇ "§\n"(inf_bits16)
+    console.out ⇇ "§\n"(sub_bits16)
+    console.out ⇇ "§\n"(folded)
+    console.out ⇇ "§\n"(value)
+    console.out ⇇ "§\n"(reinterp)
 }
 
 +++ text stdout

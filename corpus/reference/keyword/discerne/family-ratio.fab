@@ -12,6 +12,8 @@ syntax = "case record as <binding> { ... }"
 diagnostics = ["E1765"]
 
 +++ faber
+import from "norma:console"
+
 fn read_x(record<x: int> ∪ int value) → int {
     match value {
         case record as r { return r.x }
@@ -21,8 +23,8 @@ fn read_x(record<x: int> ∪ int value) → int {
 
 main {
     let record<x: int> point ← record<x: int> { x = 7 }
-    print read_x(point)
-    print read_x(3)
+    console.out ⇇ "§\n"(read_x(point))
+    console.out ⇇ "§\n"(read_x(3))
 }
 
 +++ text stdout

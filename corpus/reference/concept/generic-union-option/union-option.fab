@@ -11,6 +11,8 @@ related = ["generic", "discretio", "discerne", "variant"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # generic union option — a generic union constructed and matched
 # =============================================================================
@@ -52,8 +54,8 @@ fn unwrap_or<T>(Opt<T> o, T d) → T {
 main {
     let Opt<int> a ← variant Some { v = 4 } ∷ Opt<int>
     let Opt<int> b ← variant Nada ∷ Opt<int>
-    print unwrap_or(a, 0)
-    print unwrap_or(b, 0)
+    console.out ⇇ "§\n"(unwrap_or(a, 0))
+    console.out ⇇ "§\n"(unwrap_or(b, 0))
 }
 
 +++ text stdout

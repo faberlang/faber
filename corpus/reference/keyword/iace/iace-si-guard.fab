@@ -11,6 +11,8 @@ related = ["cape", "mori", "si", "⇥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # iace — Conditional throw with si guard
 # =============================================================================
@@ -55,19 +57,19 @@ main {
     # Happy path — guard not triggered
     do {
         let string a ← validata("hello")
-        print "ok: §"(a)
+        console.out ⇇ "§\n"("ok: §"(a))
     }
     catch err {
-        print "unexpected: §"(err)
+        console.out ⇇ "§\n"("unexpected: §"(err))
     }
 
     # Empty input — iace si guard triggers
     do {
         let string b ← validata("")
-        print "should not reach"
+        console.out ⇇ "§\n"("should not reach")
     }
     catch err {
-        print "caught: §"(err)
+        console.out ⇇ "§\n"("caught: §"(err))
     }
 
     # iace with si on same line
@@ -76,10 +78,10 @@ main {
             throw "force throw"
         }
 
-        print "should not reach"
+        console.out ⇇ "§\n"("should not reach")
     }
     catch err {
-        print "caught: §"(err)
+        console.out ⇇ "§\n"("caught: §"(err))
     }
 }
 

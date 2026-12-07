@@ -11,6 +11,8 @@ related = ["generic", "clausura", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # generic — f(x) in argument position
 # =============================================================================
@@ -43,7 +45,7 @@ fn ap<T, U>((T) → U f, list<T> xs) → list<U> {
 }
 
 main {
-    print ap(fn (int x) ∴ x + 1, [4, 5])
+    console.out ⇇ "§\n"(ap(fn (int x) ∴ x + 1, [4, 5]))
 }
 
 +++ text stdout

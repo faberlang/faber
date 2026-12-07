@@ -12,6 +12,8 @@ related = ["apud", "itera", "ex"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lockstep at [i] — the shared coordinate does not grow with the series.
 # =============================================================================
@@ -34,8 +36,8 @@ main {
     let list<int> values ← [1, 2, 3]
 
     for from labels with values at [i] let label with value {
-        print i
-        print label
+        console.out ⇇ "§\n"(i)
+        console.out ⇇ "§\n"(label)
     }
 
     let list<i16> bases ← [100, 200]
@@ -44,7 +46,7 @@ main {
 
     for from bases with keys with payloads at [slot] let base with key with payload {
         let int total ← ((slot ↦ i8) + base) + (key + payload)
-        print total
+        console.out ⇇ "§\n"(total)
     }
 }
 

@@ -11,6 +11,8 @@ related = ["numerus", "d64", "¶", "↦"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # d64 — rounding lands once, at the store, the ¶ cell, or the text read
 # =============================================================================
@@ -73,66 +75,66 @@ main {
     let d64 b ← s * 1.5
     let d64 c ← n * half
     let d64 d ← n * 1.5
-    print a
-    print b
-    print c
-    print d
-    print s * half + s * half
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
+    console.out ⇇ "§\n"(s * half + s * half)
     let d64 e ← s * half + s * half
-    print e
+    console.out ⇇ "§\n"(e)
     let d64 f ← s * half * 3.0
-    print f
+    console.out ⇇ "§\n"(f)
     mut d64 g ← 0.0
     g ← s * half
-    print g
+    console.out ⇇ "§\n"(g)
     let d64 t ← 1.0
     let d64 th ← 3.0
     let d64 u ← t / th * th
-    print u
-    print t / th * th
+    console.out ⇇ "§\n"(u)
+    console.out ⇇ "§\n"(t / th * th)
     let d64 u2 ← t ÷ th * th
-    print u2
-    print t ÷ th * th
+    console.out ⇇ "§\n"(u2)
+    console.out ⇇ "§\n"(t ÷ th * th)
     let d64 w ← s3 * half ÷ 2.0
-    print w
-    print s3 * half ÷ 2.0
-    print s3 * half / 2.0
-    print s
+    console.out ⇇ "§\n"(w)
+    console.out ⇇ "§\n"(s3 * half ÷ 2.0)
+    console.out ⇇ "§\n"(s3 * half / 2.0)
+    console.out ⇇ "§\n"(s)
     let d64 x ← s * half
-    print x
-    print s3 * half
-    print s * 1.5
-    print n * half
-    print n * 1.5
+    console.out ⇇ "§\n"(x)
+    console.out ⇇ "§\n"(s3 * half)
+    console.out ⇇ "§\n"(s * 1.5)
+    console.out ⇇ "§\n"(n * half)
+    console.out ⇇ "§\n"(n * 1.5)
     let d64 y ← 0.12345678
-    print y
-    print y ¶ ".3"
-    print y ¶ ".0"
+    console.out ⇇ "§\n"(y)
+    console.out ⇇ "§\n"(y ¶ ".3")
+    console.out ⇇ "§\n"(y ¶ ".0")
     let d64 q1 ← 0.125
     let d64 q2 ← 0.135
     let d64 q3 ← 2.5
     let d64 q4 ← 3.5
-    print q1 ¶ ".2"
-    print q2 ¶ ".2"
-    print q3 ¶ ".0"
-    print q4 ¶ ".0"
-    print "0.123456785" ↦ d64 ⊥ 9.0
-    print "0.123456775" ↦ d64 ⊥ 9.0
-    print "92233720368.54775807" ↦ d64 ⊥ 9.0
-    print "92233720368.54775808" ↦ d64 ⊥ 9.0
-    print "-92233720368.54775808" ↦ d64 ⊥ 9.0
-    print "1e-9" ↦ d64 ⊥ 9.0
-    print "5e-9" ↦ d64 ⊥ 9.0
-    print "1_000" ↦ d64 ⊥ 9.0
-    print " 1.5" ↦ d64 ⊥ 9.0
-    print "1.5 " ↦ d64 ⊥ 9.0
-    print "+1.5" ↦ d64 ⊥ 9.0
-    print ".5" ↦ d64 ⊥ 9.0
-    print "5." ↦ d64 ⊥ 9.0
-    print "" ↦ d64 ⊥ 9.0
-    print "NaN" ↦ d64 ⊥ 9.0
-    print "inf" ↦ d64 ⊥ 9.0
-    print "0x10" ↦ d64 ⊥ 9.0
+    console.out ⇇ "§\n"(q1 ¶ ".2")
+    console.out ⇇ "§\n"(q2 ¶ ".2")
+    console.out ⇇ "§\n"(q3 ¶ ".0")
+    console.out ⇇ "§\n"(q4 ¶ ".0")
+    console.out ⇇ "§\n"("0.123456785" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("0.123456775" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("92233720368.54775807" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("92233720368.54775808" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("-92233720368.54775808" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("1e-9" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("5e-9" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("1_000" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"(" 1.5" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("1.5 " ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("+1.5" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"(".5" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("5." ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("NaN" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("inf" ↦ d64 ⊥ 9.0)
+    console.out ⇇ "§\n"("0x10" ↦ d64 ⊥ 9.0)
 }
 
 +++ text stdout

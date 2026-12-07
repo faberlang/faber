@@ -11,6 +11,8 @@ related = ["signed-param", "unsigned-param"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn inner<signed J>(J value) → J {
     return value
 }
@@ -28,8 +30,8 @@ fn outer_u<unsigned U>(U value) → U {
 }
 
 main {
-    print outer(-7 ↦ i16)
-    print outer_u(9 ↦ u64)
+    console.out ⇇ "§\n"(outer(-7 ↦ i16))
+    console.out ⇇ "§\n"(outer_u(9 ↦ u64))
 }
 
 +++ text stdout

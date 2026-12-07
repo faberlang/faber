@@ -11,6 +11,8 @@ related = ["tensor", "fractus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — Tensor view reshape with static element-count checking.
 # =============================================================================
@@ -49,11 +51,11 @@ main {
     # Reinterpret the same six elements as 3x2 (row-major) and read them back
     # flat.
     let tf32[3, 2] shaped ← data.view<tensor<f32, [3, 2]>>()
-    print shaped.flatten()
+    console.out ⇇ "§\n"(shaped.flatten())
 
     # The rank-1 target has the same element count, so it is accepted too.
     let tf32[6] flat ← data.view<tensor<f32, [6]>>()
-    print flat.flatten()
+    console.out ⇇ "§\n"(flat.flatten())
 }
 
 +++ text stdout

@@ -16,6 +16,8 @@ diagnostic = "E1647"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # privata — private method call from another module
 #
@@ -33,6 +35,6 @@ import from "./vault" let vault
 
 main {
     let vault.V v ← vault.make(1)
-    print v.get()
-    print v.secret()
+    console.out ⇇ "§\n"(v.get())
+    console.out ⇇ "§\n"(v.secret())
 }

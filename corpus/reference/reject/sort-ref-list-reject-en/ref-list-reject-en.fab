@@ -15,8 +15,10 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # This exemplum intentionally fails to compile: `ref` is admitted on a map only.
 main {
     let list<int> xs ← [3, 1, 2]
-    print sort via asc ref xs
+    console.out ⇇ "§\n"(sort via asc ref xs)
 }

@@ -15,6 +15,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # This exemplum intentionally fails to compile: `Circulus` implements
 # `Figurabile` without declaring `depinge`.
 
@@ -33,5 +35,5 @@ class Circulus implements Figurabile {
 
 main {
     let Circulus circulus ← Circulus { radius = 2 }
-    print circulus.nomen()
+    console.out ⇇ "§\n"(circulus.nomen())
 }

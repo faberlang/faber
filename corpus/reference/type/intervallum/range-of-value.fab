@@ -10,6 +10,8 @@ related = ["for range", "‥", "…", "intervallum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # intervallum — Walk an intervallum value with `for range`
 # =============================================================================
@@ -40,13 +42,13 @@ main {
     let range<int> r ← 2 ‥ 5
 
     for range r let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     let range<int> inclusive ← 2 … 5
 
     for range inclusive let j {
-        print j
+        console.out ⇇ "§\n"(j)
     }
 }
 

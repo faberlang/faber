@@ -13,6 +13,8 @@ related = ["genus", "implendum", "objectum", "∪"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # typus — Declares a type alias.
 # =============================================================================
@@ -61,15 +63,15 @@ main {
     let Signum signum ← 42
     let Cognomen cognomen ← "Marcus"
     let Viget viget ← true
-    print signum
-    print cognomen
-    print viget
+    console.out ⇇ "§\n"(signum)
+    console.out ⇇ "§\n"(cognomen)
+    console.out ⇇ "§\n"(viget)
 
     # Using generic aliases
     let Nomina sodales ← ["Gaius", "Lucius", "Titus"]
-    print sodales
+    console.out ⇇ "§\n"(sodales)
     let Puncta puncta ← [100, 95, 87]
-    print puncta
+    console.out ⇇ "§\n"(puncta)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["apud", "itera", "ab", "filum", "thread"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # `at` on range clauses names one coordinate per axis across the whole loop
 # head, matching the same computation written as plain nested loops.
 
@@ -36,8 +38,8 @@ main {
     mut ti32[2, 3] nested ← ti32[2, 3] {}
     fill_comma(rows, mut comma)
     fill_nested(rows, mut nested)
-    print comma
-    print nested
+    console.out ⇇ "§\n"(comma)
+    console.out ⇇ "§\n"(nested)
 }
 
 +++ text stdout

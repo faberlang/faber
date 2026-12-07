@@ -15,8 +15,10 @@ diagnostics = ["E0178"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn omittedLetBinder(list<int> values) → void {
     for from values value {
-        print value
+        console.out ⇇ "§\n"(value)
     }
 }

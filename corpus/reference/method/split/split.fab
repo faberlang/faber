@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "find_all"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # split — the pieces between regex matches, in one pass
 # =============================================================================
@@ -46,34 +48,34 @@ main {
     let regex comma ← "," ↦ regex
 
     # leading and trailing separators keep empty pieces
-    print comma.split(",a,")
+    console.out ⇇ "§\n"(comma.split(",a,"))
 
     # adjacent separators give an empty piece
-    print comma.split("a,,b")
+    console.out ⇇ "§\n"(comma.split("a,,b"))
 
     # a capture group in the pattern is not spliced into the pieces
     let regex grouped ← "(,)" ↦ regex
-    print grouped.split("a,b")
+    console.out ⇇ "§\n"(grouped.split("a,b"))
 
     # a run of whitespace is one separator
     let regex spaces ← "\\s+" ↦ regex
-    print spaces.split(" a  b ")
+    console.out ⇇ "§\n"(spaces.split(" a  b "))
 
     # the empty-match rule: cuts at (0,0) (1,4) (5,5)
     let regex stars ← "a*" ↦ regex
-    print stars.split("baaac")
+    console.out ⇇ "§\n"(stars.split("baaac"))
 
     # the empty pattern cuts between every character
     let regex nothing ← "" ↦ regex
-    print nothing.split("abc")
+    console.out ⇇ "§\n"(nothing.split("abc"))
 
     # no match is the whole text; empty text is one empty piece
     let regex absent ← "x" ↦ regex
-    print absent.split("abc")
-    print comma.split("")
+    console.out ⇇ "§\n"(absent.split("abc"))
+    console.out ⇇ "§\n"(comma.split(""))
 
     # offsets are not involved: an emoji stays inside its piece
-    print comma.split("😀,a")
+    console.out ⇇ "§\n"(comma.split("😀,a"))
 }
 
 +++ text stdout

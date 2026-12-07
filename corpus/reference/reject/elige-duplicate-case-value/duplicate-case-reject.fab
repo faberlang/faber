@@ -16,6 +16,8 @@ diagnostic = "E1519"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # elige duplicate case value — one value, one arm
 # =============================================================================
@@ -38,5 +40,5 @@ fn classify(int d) → string {
 }
 
 main {
-    print classify(1)
+    console.out ⇇ "§\n"(classify(1))
 }

@@ -16,6 +16,8 @@ diagnostic = "E0758"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # scriptum — type arguments on a template application
 # =============================================================================
@@ -35,5 +37,5 @@ check_only = true
 
 main {
     let string s ← "§"<string>("x")
-    print s
+    console.out ⇇ "§\n"(s)
 }

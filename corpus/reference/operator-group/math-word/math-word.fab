@@ -10,6 +10,8 @@ related = ["fractus-trig", "fractus-math", "√"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # math-word — The trigonometric functions as prefix words
 # =============================================================================
@@ -42,24 +44,24 @@ locale = "en"
 main {
     let f64 x ← 0.5
     let f64 y ← 2.0
-    print sin x ≡ x.sin()
-    print cos x + 1.0 ≡ x.cos() + 1.0
-    print sin x * y ≡ x.sin() * y
-    print sin(x * y) ≡ (x * y).sin()
-    print tan √ y ≡ y.sqrt().tan()
-    print asin x + acos x ≡ x.asin() + x.acos()
-    print sinh(-x) ≡ (-x).sinh()
-    print atanh(tanh x) ≡ x.tanh().atanh()
-    print cosh 0.0
-    print exp x ≡ x.exp()
-    print ln y ≡ y.ln()
-    print abs(-x) ≡ (-x).abs()
-    print exp(2.0 * x) ≡ (2.0 * x).exp()
+    console.out ⇇ "§\n"(sin x ≡ x.sin())
+    console.out ⇇ "§\n"(cos x + 1.0 ≡ x.cos() + 1.0)
+    console.out ⇇ "§\n"(sin x * y ≡ x.sin() * y)
+    console.out ⇇ "§\n"(sin(x * y) ≡ (x * y).sin())
+    console.out ⇇ "§\n"(tan √ y ≡ y.sqrt().tan())
+    console.out ⇇ "§\n"(asin x + acos x ≡ x.asin() + x.acos())
+    console.out ⇇ "§\n"(sinh(-x) ≡ (-x).sinh())
+    console.out ⇇ "§\n"(atanh(tanh x) ≡ x.tanh().atanh())
+    console.out ⇇ "§\n"(cosh 0.0)
+    console.out ⇇ "§\n"(exp x ≡ x.exp())
+    console.out ⇇ "§\n"(ln y ≡ y.ln())
+    console.out ⇇ "§\n"(abs(-x) ≡ (-x).abs())
+    console.out ⇇ "§\n"(exp(2.0 * x) ≡ (2.0 * x).exp())
 
     # `abs` on an integer is the integer `abs`.
     let int n ← -7
-    print abs n ≡ n.abs()
-    print abs n
+    console.out ⇇ "§\n"(abs n ≡ n.abs())
+    console.out ⇇ "§\n"(abs n)
 }
 
 +++ text stdout

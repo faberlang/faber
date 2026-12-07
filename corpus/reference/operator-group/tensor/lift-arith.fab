@@ -11,6 +11,8 @@ related = ["tensor", "⊙", "÷"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — Elementwise arithmetic lifted over a scalar.
 # =============================================================================
@@ -60,42 +62,42 @@ main {
     mut tensor<f32, [2, 2]> b ← flat_b ↦ tensor<f32, [2, 2]>
     let tensor<f32, [2, 2]> plus ← a + 1.0
     let list<f32> plus_out ← plus.flatten()
-    print plus_out
+    console.out ⇇ "§\n"(plus_out)
     let tensor<f32, [2, 2]> minus ← 10.0 - a
     let list<f32> minus_out ← minus.flatten()
-    print minus_out
+    console.out ⇇ "§\n"(minus_out)
     let tensor<f32, [2, 2]> times ← a * 0.5
     let list<f32> times_out ← times.flatten()
-    print times_out
+    console.out ⇇ "§\n"(times_out)
     let tensor<f32, [2, 2]> divided ← a / 4.0
     let list<f32> divided_out ← divided.flatten()
-    print divided_out
+    console.out ⇇ "§\n"(divided_out)
     let tensor<f32, [2, 2]> rest ← a % 3.0
     let list<f32> rest_out ← rest.flatten()
-    print rest_out
+    console.out ⇇ "§\n"(rest_out)
     let tensor<f32, [2, 2]> negated ← -a
     let list<f32> negated_out ← negated.flatten()
-    print negated_out
+    console.out ⇇ "§\n"(negated_out)
     let list<i16> flat_n ← [1, 2, 3, 4]
     mut tensor<i16, [4]> n ← flat_n ↦ tensor<i16, [4]>
     let tensor<i16, [4]> floored ← (n / 2) ↠ i16
     let list<i16> floored_out ← floored.flatten()
-    print floored_out
+    console.out ⇇ "§\n"(floored_out)
     let tensor<i16, [4]> floored_implicit ← n / 2
     let list<i16> floored_implicit_out ← floored_implicit.flatten()
-    print floored_implicit_out
+    console.out ⇇ "§\n"(floored_implicit_out)
     let tensor<i16, [4]> odd ← n % 2
     let list<i16> odd_out ← odd.flatten()
-    print odd_out
+    console.out ⇇ "§\n"(odd_out)
     let tensor<f32, [4]> true_half ← n ÷ 2
     let list<f32> true_half_out ← true_half.flatten()
-    print true_half_out
+    console.out ⇇ "§\n"(true_half_out)
     let tensor<f32, [2, 2]> larger ← a.maximum(b)
     let list<f32> larger_out ← larger.flatten()
-    print larger_out
+    console.out ⇇ "§\n"(larger_out)
     let tensor<f32, [2, 2]> smaller ← a.minimum(b)
     let list<f32> smaller_out ← smaller.flatten()
-    print smaller_out
+    console.out ⇇ "§\n"(smaller_out)
 }
 
 +++ text stdout

@@ -15,6 +15,8 @@ diagnostics = ["E1660"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # praefixum — a body may not depend on a type parameter
 # =============================================================================
@@ -51,5 +53,5 @@ fn longitudo<T>(T x) → int {
 }
 
 main {
-    print longitudo(1)
+    console.out ⇇ "§\n"(longitudo(1))
 }

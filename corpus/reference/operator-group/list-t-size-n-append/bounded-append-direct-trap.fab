@@ -15,6 +15,8 @@ exit = 70
 stderr_contains = "bounded collection push at capacity"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # list<T, [N]>.append — append past capacity aborts
 # =============================================================================
@@ -23,9 +25,9 @@ stderr_contains = "bounded collection push at capacity"
 
 main {
     mut list<int, [2]> xs ← [1, 2]
-    print "before"
+    console.out ⇇ "§\n"("before")
     xs.append(3)
-    print "unreached"
+    console.out ⇇ "§\n"("unreached")
 }
 
 +++ text stdout

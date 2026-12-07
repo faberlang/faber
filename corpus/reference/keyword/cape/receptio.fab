@@ -11,6 +11,8 @@ related = ["cape", "si", "secus", "sin", "fac", "elige", "iace", "conversio"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # receptio — a caught throw resolves inside its own arm or construct.
 # =============================================================================
@@ -111,19 +113,19 @@ functio lectio(textus s) → numerus {
 
 incipit {
     # per-arm: kept arms keep their values, throwing arms resolve to 0
-    nota bracchium(falsum)
-    nota bracchium(verum)
-    nota bracchium_secus(verum)
-    nota bracchium_secus(falsum)
-    nota bracchium_sin(falsum, verum)
-    nota bracchium_sin(falsum, falsum)
+    console.out ⇇ "§\n"(bracchium(falsum))
+    console.out ⇇ "§\n"(bracchium(verum))
+    console.out ⇇ "§\n"(bracchium_secus(verum))
+    console.out ⇇ "§\n"(bracchium_secus(falsum))
+    console.out ⇇ "§\n"(bracchium_sin(falsum, verum))
+    console.out ⇇ "§\n"(bracchium_sin(falsum, falsum))
     # whole-construct: caught throws exit to the recovery arm
-    nota conatus(verum)
-    nota electio(verum)
-    nota electio(falsum)
+    console.out ⇇ "§\n"(conatus(verum))
+    console.out ⇇ "§\n"(electio(verum))
+    console.out ⇇ "§\n"(electio(falsum))
     # conversion: success passes through, failure resolves to the fallback
-    nota lectio("7")
-    nota lectio("non numerus")
+    console.out ⇇ "§\n"(lectio("7"))
+    console.out ⇇ "§\n"(lectio("non numerus"))
 }
 
 +++ text stdout

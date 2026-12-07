@@ -11,6 +11,8 @@ exit = 0
 check_only = false
 
 +++ faber
+import from "norma:console"
+
 main {
     mut int frames ← 2
     mut int rows ← 3
@@ -33,12 +35,12 @@ main {
     for exclusive frames let frame {
         for exclusive rows let row {
             for exclusive cols let column {
-                print destination[[frame, row, column]]
+                console.out ⇇ "§\n"(destination[[frame, row, column]])
             }
         }
     }
 
-    print total
+    console.out ⇇ "§\n"(total)
 }
 
 +++ text stdout

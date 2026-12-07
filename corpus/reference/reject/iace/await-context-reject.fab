@@ -15,6 +15,8 @@ diagnostic = "E0833"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # iace — an await binder outside an async context is a check error
 # =============================================================================
@@ -32,5 +34,5 @@ fn sync() → int {
 }
 
 main {
-    print sync()
+    console.out ⇇ "§\n"(sync())
 }

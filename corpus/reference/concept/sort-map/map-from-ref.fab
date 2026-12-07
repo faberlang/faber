@@ -8,6 +8,8 @@ grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
 +++ faber
+importa ex "norma:console"
+
 # `from` sorts a map's values; `ref` sorts a map's keys.
 incipit {
     varia tabula<textus, numerus> m ← vacua
@@ -15,11 +17,11 @@ incipit {
     m["alpha"] ← 20
     m["beta"] ← 10
     m["delta"] ← 20
-    nota ordinata via ascendens ex m
-    nota ordinata via descendens ex m
-    nota ordinata via ascendens de m
-    nota ordinata via descendens de m
-    nota m.longitudo()
+    console.out ⇇ "§\n"(ordinata via ascendens ex m)
+    console.out ⇇ "§\n"(ordinata via descendens ex m)
+    console.out ⇇ "§\n"(ordinata via ascendens de m)
+    console.out ⇇ "§\n"(ordinata via descendens de m)
+    console.out ⇇ "§\n"(m.longitudo())
 }
 
 +++ text stdout

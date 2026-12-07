@@ -12,6 +12,8 @@ related = ["fractus", "numerus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # infinity — Non-finite floating-point literals.
 # =============================================================================
@@ -39,10 +41,10 @@ main {
     let f32 narrow ← ∞
     let f64 negative ← -∞
     let f32 quiet ← NaN
-    print positive
-    print narrow
-    print negative
-    print quiet
+    console.out ⇇ "§\n"(positive)
+    console.out ⇇ "§\n"(narrow)
+    console.out ⇇ "§\n"(negative)
+    console.out ⇇ "§\n"(quiet)
 }
 
 +++ text stdout

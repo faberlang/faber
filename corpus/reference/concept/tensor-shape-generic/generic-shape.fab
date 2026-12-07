@@ -11,6 +11,8 @@ related = ["tensor", "magnitudo", "functio", "vector"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # tensor-shape-generic — shape-generic tensor functions (magnitudo Figura)
 # =============================================================================
@@ -43,7 +45,7 @@ functio sgd_step<magnitudo Figura>(tensor<f32, Figura> param, tensor<f32, Figura
     redde param - scaled
 }
 
-nota "shape-generic sgd_step parata"
+console.out ⇇ "§\n"("shape-generic sgd_step parata")
 
 +++ text stdout
 shape-generic sgd_step parata

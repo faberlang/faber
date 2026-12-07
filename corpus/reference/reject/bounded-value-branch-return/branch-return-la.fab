@@ -16,11 +16,13 @@ diagnostics = ["E1665"]
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 functio take(bivalens b, lista<numerus, [4]> a) → lista<numerus, [4]> {
     redde ubi b ergo [1] secus a
 }
 
 incipit {
     sit lista<numerus, [4]> a ← [1]
-    nota take(verum, a)[0]
+    console.out ⇇ "§\n"(take(verum, a)[0])
 }

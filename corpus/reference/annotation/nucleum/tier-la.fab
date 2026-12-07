@@ -11,6 +11,8 @@ related = ["nucleum", "publica"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # nucleum — the kernel safety tiers (la)
 # =============================================================================
@@ -50,7 +52,7 @@ functio numerus_graduum() → numerus {
 }
 
 incipit {
-    nota numerus_graduum()
+    console.out ⇇ "§\n"(numerus_graduum())
 }
 
 +++ text stdout

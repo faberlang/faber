@@ -11,6 +11,8 @@ related = ["est", "discretio", "discerne"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # est — An enum-variant type test evaluates its subject expression once.
 # =============================================================================
@@ -36,12 +38,12 @@ union Forma {
 }
 
 fn subject() → Forma {
-    print "subject"
+    console.out ⇇ "§\n"("subject")
     return variant Numerus { v = 7 }
 }
 
 main {
-    print subject() is Numerus
+    console.out ⇇ "§\n"(subject() is Numerus)
 }
 
 +++ text stdout

@@ -10,6 +10,8 @@ related = ["generis", "purus", "captura"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # static — Allocation-free postfix callable modifier.
 # =============================================================================
@@ -26,20 +28,20 @@ main {
     let StaticCallback ∪ none opt ← fn (int n) pure static → int ∴ double_it(n) + 1
 
     if opt not is none {
-        print opt(4)
+        console.out ⇇ "§\n"(opt(4))
     }
 
     let string ∪ (int) static → int mixed ← fn (int n) static → int ∴ n + 3
 
     if mixed is string {
-        print mixed
+        console.out ⇇ "§\n"(mixed)
     }
     else {
-        print mixed(5)
+        console.out ⇇ "§\n"(mixed(5))
     }
 
-    print double_it(6)
-    print plain(7)
+    console.out ⇇ "§\n"(double_it(6))
+    console.out ⇇ "§\n"(plain(7))
 }
 
 +++ text stdout

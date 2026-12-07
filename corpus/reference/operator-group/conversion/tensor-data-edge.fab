@@ -11,6 +11,8 @@ related = ["↦", "⊥", "list<b8>", "lista", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — GGUF/safetensors-style tensor data-edge conversio.
 # =============================================================================
@@ -113,15 +115,15 @@ main {
     let int dim1 ← leU32(fixture, 4)
     let list<f32> flat ← decodeFlat(fixture, 8, dim0 * dim1)
     let tensor<f32, [2, 8]> grid ← flat ↦ tensor<f32, [2, 8]>
-    print dim0
-    print dim1
-    print grid.flatten().length()
+    console.out ⇇ "§\n"(dim0)
+    console.out ⇇ "§\n"(dim1)
+    console.out ⇇ "§\n"(grid.flatten().length())
     let list<f32> zeros16 ← [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     let list<f32> short ← [1.0, 2.0, 3.0]
     let tensor<f32, [2, 8]> zeros ← zeros16 ↦ tensor<f32, [2, 8]>
     let tensor<f32, [2, 8]> recovered ← short ↦ tensor<f32, [2, 8]> ⊥ zeros
-    print recovered.flatten().length()
-    print recovered.flatten()[0]
+    console.out ⇇ "§\n"(recovered.flatten().length())
+    console.out ⇇ "§\n"(recovered.flatten()[0])
 }
 
 +++ text stdout

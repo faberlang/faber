@@ -11,6 +11,8 @@ related = ["lege", "nota"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # keyword-as-ident — shadowed `read` binding
 # =============================================================================
@@ -40,7 +42,7 @@ locale = "en"
 
 main {
     let string read ← "data"
-    print read
+    console.out ⇇ "§\n"(read)
 }
 
 +++ text stdout

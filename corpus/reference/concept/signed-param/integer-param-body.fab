@@ -11,6 +11,8 @@ related = ["signed-param", "unsigned-param", "generic"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # integer-param-body — one body, every integer width
 # =============================================================================
@@ -57,13 +59,13 @@ fn widen<unsigned U>(U a) → f64 {
 }
 
 main {
-    print mid(100 ↦ i8, 100 ↦ i8)
-    print mid(-7 ↦ i64, 3 ↦ i64)
-    print mix(-6 ↦ i16, 4 ↦ i16)
-    print small(1 ↦ i8)
-    print sum_to(5 ↦ u8)
-    print sum_to(100 ↦ u32)
-    print widen(7 ↦ u16)
+    console.out ⇇ "§\n"(mid(100 ↦ i8, 100 ↦ i8))
+    console.out ⇇ "§\n"(mid(-7 ↦ i64, 3 ↦ i64))
+    console.out ⇇ "§\n"(mix(-6 ↦ i16, 4 ↦ i16))
+    console.out ⇇ "§\n"(small(1 ↦ i8))
+    console.out ⇇ "§\n"(sum_to(5 ↦ u8))
+    console.out ⇇ "§\n"(sum_to(100 ↦ u32))
+    console.out ⇇ "§\n"(widen(7 ↦ u16))
 }
 
 +++ text stdout

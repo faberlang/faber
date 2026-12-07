@@ -15,11 +15,13 @@ exit = 70
 stderr_contains = "does not fit in `i64`"
 
 +++ faber
+import from "norma:console"
+
 fn triple(wrapping<u64> value) → int {
     return value * 3
 }
 
 main {
     let wrapping<u64> factor ← 9223372036854775807
-    print triple(factor)
+    console.out ⇇ "§\n"(triple(factor))
 }

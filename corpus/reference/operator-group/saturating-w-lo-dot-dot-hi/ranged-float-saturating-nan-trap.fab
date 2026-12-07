@@ -15,15 +15,17 @@ exit = 70
 stderr_contains = "NaN does not fit in `saturating<f64, 0…1>`"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # saturating<f64, 0.0 … 1.0> — storing NaN traps (never clamps NaN to a number)
 # =============================================================================
 
 main {
     let saturating<f64, 0.0 … 1.0> z ← 0.0
-    print z
+    console.out ⇇ "§\n"(z)
     let saturating<f64, 0.0 … 1.0> boom ← z ÷ z
-    print boom
+    console.out ⇇ "§\n"(boom)
 }
 
 +++ text stdout

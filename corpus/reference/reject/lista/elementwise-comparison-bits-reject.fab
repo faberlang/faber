@@ -16,6 +16,8 @@ diagnostic = "E1186"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista — A list of bits has whole-value equality only.
 # =============================================================================
@@ -37,5 +39,5 @@ check_only = true
 main {
     let list<b8> xs ← [0x01, 0x02]
     let list<b8> ys ← [0x01, 0x03]
-    print xs ≺ ys
+    console.out ⇇ "§\n"(xs ≺ ys)
 }

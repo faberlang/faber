@@ -10,6 +10,8 @@ related = ["ad", "sermo", "scrinium", "meus", "tuus", "cursor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # channel — the conversation family under the English reader surface.
 # =============================================================================
@@ -31,7 +33,7 @@ fn count_items(channel s) → int {
     mut int n ← 0
 
     for from s.receive<string>().iterator() let item {
-        print item.data
+        console.out ⇇ "§\n"(item.data)
         n ← n + 1
     }
 
@@ -43,10 +45,10 @@ main {
     let send<value> outbound ← s.send<value>()
     outbound.sink("ping")
     outbound.finish()
-    print count_items(s)
+    console.out ⇇ "§\n"(count_items(s))
     let channel second ← call 'runtime:echo' ("vale")
     let frame<string> ∪ none first ← second.receive<string>().get()
-    print first?.data
+    console.out ⇇ "§\n"(first?.data)
 }
 
 +++ text stdout

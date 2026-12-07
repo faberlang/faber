@@ -10,12 +10,14 @@ related = ["tensor", "magnitudo", "fac"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn runtime_extent(int value) → int {
     return value
 }
 
 fn same_rows<size N>(ref tf32[N, 2] left, ref tf32[N, 2] right) → int ⇥ string {
-    print "entered"
+    console.out ⇇ "§\n"("entered")
     return left.length()
 }
 
@@ -28,11 +30,11 @@ main {
     let tf32[size m, 2] right ← flat_right ↦ tensor<f32, [size m, 2]>
 
     do {
-        print same_rows(left, left)
-        print same_rows(left, right)
+        console.out ⇇ "§\n"(same_rows(left, left))
+        console.out ⇇ "§\n"(same_rows(left, right))
     }
     catch error {
-        print "shape mismatch"
+        console.out ⇇ "§\n"("shape mismatch")
     }
 }
 

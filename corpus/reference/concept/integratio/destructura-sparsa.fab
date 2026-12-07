@@ -11,6 +11,8 @@ related = ["ex", "sparge", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # integratio — Destructuring, sparge, and lista methodi in one program
 # =============================================================================
@@ -51,12 +53,12 @@ main {
     let _ secunda ← [3, 4]
     let _ omnes ← [0, spread prima, spread secunda, 5]
     let [initium, alterum, tertium] ← omnes
-    print "caput: § § §"(initium, alterum, tertium)
+    console.out ⇇ "§\n"("caput: § § §"(initium, alterum, tertium))
     let _ paria ← omnes.filter(fn (int n) ∴ n % 2 ≡ 0)
     let _ aucta ← paria.map(fn (int n) → int {
         return n + 10
     })
-    print summa(aucta)
+    console.out ⇇ "§\n"(summa(aucta))
 }
 
 +++ text stdout

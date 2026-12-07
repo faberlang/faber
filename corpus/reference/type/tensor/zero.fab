@@ -11,6 +11,8 @@ related = ["tensor", "lista", "magnitudo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — The typed zero Type {}: a scalar-element tensor, a vector-element tensor, and a plain vector.
 # =============================================================================
@@ -36,12 +38,12 @@ locale = "en"
 
 main {
     let tf32[2, 3] grid ← tf32[2, 3] {}
-    print grid.shape()
-    print grid[[1, 2]]
+    console.out ⇇ "§\n"(grid.shape())
+    console.out ⇇ "§\n"(grid[[1, 2]])
     let tensor<vector<f32, [4]>, [2]> lanes ← tensor<vector<f32, [4]>, [2]> {}
-    print lanes.shape()
+    console.out ⇇ "§\n"(lanes.shape())
     let vector<f32, [4]> v ← vector<f32, [4]> {}
-    print v[3]
+    console.out ⇇ "§\n"(v[3])
 }
 
 +++ text stdout

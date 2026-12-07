@@ -11,6 +11,8 @@ related = ["itera", "textus", "ascii", "littera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ex over textus — iterate the characters of a string.
 # =============================================================================
@@ -34,7 +36,7 @@ main {
     let string verbum ← "roma"
 
     for from verbum let c {
-        print c ↦ string
+        console.out ⇇ "§\n"(c ↦ string)
     }
 
     mut int vocales ← 0
@@ -49,16 +51,16 @@ main {
         }
     }
 
-    print vocales
+    console.out ⇇ "§\n"(vocales)
     let string salutatio ← "Grüße👍"
     mut int litterae ← 0
 
     for from salutatio let c {
-        print c
+        console.out ⇇ "§\n"(c)
         litterae ← litterae + 1
     }
 
-    print litterae
+    console.out ⇇ "§\n"(litterae)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["↦", "json"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 import from "norma:json"
 
 @ json
@@ -27,13 +29,13 @@ fn attempt(string label, string wire) → void {
         let Reading reading ← doc ↦ Reading
 
         if reading.note is none {
-            print "ok,§,§,§,absent"(label, reading.name, reading.enabled)
+            console.out ⇇ "§\n"("ok,§,§,§,absent"(label, reading.name, reading.enabled))
         } else {
-            print "ok,§,§,§,present"(label, reading.name, reading.enabled)
+            console.out ⇇ "§\n"("ok,§,§,§,present"(label, reading.name, reading.enabled))
         }
     }
     catch err {
-        print "failed,§"(label)
+        console.out ⇇ "§\n"("failed,§"(label))
     }
 }
 

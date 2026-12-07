@@ -12,6 +12,8 @@ related = ["de", "ut", "ceteri"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ex — Extracts fields from a value into local bindings.
 # =============================================================================
@@ -47,8 +49,8 @@ main {
     let _ p ← Persona { nomen ← "Marcus", aetas ← 30 }
     let string nomen ← p.nomen
     let int aetas ← p.aetas
-    print nomen
-    print aetas
+    console.out ⇇ "§\n"(nomen)
+    console.out ⇇ "§\n"(aetas)
 }
 
 +++ text stdout

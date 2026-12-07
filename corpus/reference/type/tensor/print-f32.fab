@@ -9,14 +9,16 @@ summary = "Rank-one and rank-two tensors print flat row-major values with binary
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<f32> values ← [0.1, -2.5, 3.0, 4.25]
     let tensor<f32, [4]> row ← values ↦ tensor<f32, [4]>
     let tensor<f32, [2, 2]> grid ← values ↦ tensor<f32, [2, 2]>
-    print row
-    print grid
+    console.out ⇇ "§\n"(row)
+    console.out ⇇ "§\n"(grid)
     let tensor<f32, [0]> blank ← empty
-    print blank
+    console.out ⇇ "§\n"(blank)
 }
 
 +++ text stdout

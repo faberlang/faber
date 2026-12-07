@@ -16,6 +16,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — no write through an optional `ref` cursor
 # =============================================================================
@@ -41,5 +43,5 @@ main {
     let Node b ← Node { value = 2 }
     let Node a ← Node { value = 1, next = b }
     bump(a)
-    print a.value
+    console.out ⇇ "§\n"(a.value)
 }

@@ -16,11 +16,13 @@ diagnostics = ["E1665"]
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 functio take(lista<numerus, [4]> a) → lista<numerus, [4]> {
     redde a
 }
 
 incipit {
     sit lista<numerus, [4]> a ← [1]
-    nota take(a)[0]
+    console.out ⇇ "§\n"(take(a)[0])
 }

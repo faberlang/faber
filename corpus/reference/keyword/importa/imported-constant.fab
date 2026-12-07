@@ -11,6 +11,8 @@ related = ["importa", "fixum", "publica"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — an imported constant folds in a `=` initializer
 # =============================================================================
@@ -44,7 +46,7 @@ import from "./constantia"
 const int D = constantia.BASE * 2
 
 main {
-    print D
+    console.out ⇇ "§\n"(D)
 }
 
 +++ text stdout

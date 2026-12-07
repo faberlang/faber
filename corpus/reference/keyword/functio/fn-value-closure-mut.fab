@@ -11,6 +11,8 @@ related = ["functio", "clausura", "mut"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — closure with a mut parameter
 # =============================================================================
@@ -35,8 +37,8 @@ main {
     mut list<int> a ← [1, 2, 3]
     let (mut list<int>) → void grow ← fn (mut list<int> xs) ∴ xs.append(9)
     grow(mut a)
-    print a.length()
-    print a
+    console.out ⇇ "§\n"(a.length())
+    console.out ⇇ "§\n"(a)
 }
 
 +++ text stdout

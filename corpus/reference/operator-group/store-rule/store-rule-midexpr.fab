@@ -11,6 +11,8 @@ related = ["tensor", "lift-arith", "arithmetic-elementwise"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # store rule — Q-X3 (operator ruling 2026-10-15, need): `(a + b) / 2`
 # over `tu8` is 150. Intermediates are typed by the scalar range rule — the sum
@@ -25,17 +27,17 @@ main {
     let tu8[2] a ← flat_a ↦ tensor<u8, [2]>
     let tu8[2] b ← flat_b ↦ tensor<u8, [2]>
     let tu8[2] c ← (a + b) / 2
-    print c.flatten()
+    console.out ⇇ "§\n"(c.flatten())
     let tu8[1, 2] m ← flat_a ↦ tensor<u8, [1, 2]>
     let tu8[1, 2] n ← flat_b ↦ tensor<u8, [1, 2]>
     let tu8[1, 2] p ← (m + n) / 2
-    print p.flatten()
+    console.out ⇇ "§\n"(p.flatten())
     let vector<u8, [2]> va ← [200, 10] ↦ vector<u8, [2]>
     let vector<u16, [2]> vc ← (va + 100) / 2
-    print vc
+    console.out ⇇ "§\n"(vc)
     let matrix<u8, [1, 2]> ma ← [[200, 10]] ↦ matrix<u8, [1, 2]>
     let matrix<u16, [1, 2]> mc ← (ma + 100) / 2
-    print mc
+    console.out ⇇ "§\n"(mc)
 }
 
 +++ text stdout

@@ -16,6 +16,8 @@ related = ["←", "↦", "⊥", "fixum", "varia"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # ↤ — Conversion-directed assignment (U+21A4).
 # =============================================================================
@@ -42,24 +44,24 @@ incipit {
     # Expression assignment: "42" converts to numerus through the ↦ route.
     varia numerus count ← 0
     count ↤ "42"
-    nota count
+    console.out ⇇ "§\n"(count)
 
     # Typed initialization: convert to the written type, then initialize.
     sit numerus typed ↤ "7"
-    nota typed
+    console.out ⇇ "§\n"(typed)
 
     # Inline recovery: "x" cannot parse as numerus, so ⊥ 0 is stored.
     varia numerus recovered ← 0
     recovered ↤ "x" ⊥ 0
-    nota recovered
+    console.out ⇇ "§\n"(recovered)
 
     # Right-associated chain: inner b converts first, then the inner result
     # feeds the outer conversion into a. Both links store 42.
     varia numerus a ← 0
     varia numerus b ← 0
     a ↤ (b ↤ "42")
-    nota a
-    nota b
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
 }
 
 +++ text stdout

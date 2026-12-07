@@ -11,6 +11,8 @@ related = ["functio", "tensor", "typi-parametri"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # generic-call-type-args — Explicit type arguments at function and namespaced call sites
 # =============================================================================
@@ -38,7 +40,7 @@ fn identitas<T>(T x) → T {
 }
 
 main {
-    print identitas<string>("creata")
+    console.out ⇇ "§\n"(identitas<string>("creata"))
 }
 
 +++ text stdout

@@ -11,10 +11,12 @@ related = ["reduce"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let int with ← 1
     let int stop ← with
-    print stop
+    console.out ⇇ "§\n"(stop)
 }
 
 +++ text stdout

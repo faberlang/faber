@@ -17,6 +17,8 @@ stderr_contains = "tensor conversion expected 4 elements, got 3"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — Tensor method hard-error policy for structa count mismatch.
 # =============================================================================
@@ -39,5 +41,5 @@ check_only = true
 main {
     let list<f32> flat ← [1.0, 2.0, 3.0]
     let tf32[2, 2] grid ← flat ↦ tensor<f32, [2, 2]>
-    print grid.length()
+    console.out ⇇ "§\n"(grid.length())
 }

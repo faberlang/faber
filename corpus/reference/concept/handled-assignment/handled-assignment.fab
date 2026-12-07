@@ -11,6 +11,8 @@ related = ["fac", "cape", "varia"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn parse(bool fail) → int ⇥ string {
     if fail {
         throw "bad"
@@ -134,19 +136,19 @@ fn exit_paths() → int ⇥ string {
 }
 
 main {
-    print choose(false)
-    print choose(true)
-    print rethrow(false) ⊥ 0
-    print rethrow(true) ⊥ 9
-    print exit_paths() ⊥ 0
-    print recover(false)
-    print recover(true)
-    print conditional(true)
-    print conditional(false)
-    print conditional_recover(true, false)
-    print conditional_recover(true, true)
-    print conditional_recover(false, false)
-    print loop_exits()
+    console.out ⇇ "§\n"(choose(false))
+    console.out ⇇ "§\n"(choose(true))
+    console.out ⇇ "§\n"(rethrow(false) ⊥ 0)
+    console.out ⇇ "§\n"(rethrow(true) ⊥ 9)
+    console.out ⇇ "§\n"(exit_paths() ⊥ 0)
+    console.out ⇇ "§\n"(recover(false))
+    console.out ⇇ "§\n"(recover(true))
+    console.out ⇇ "§\n"(conditional(true))
+    console.out ⇇ "§\n"(conditional(false))
+    console.out ⇇ "§\n"(conditional_recover(true, false))
+    console.out ⇇ "§\n"(conditional_recover(true, true))
+    console.out ⇇ "§\n"(conditional_recover(false, false))
+    console.out ⇇ "§\n"(loop_exits())
 }
 
 +++ text stdout

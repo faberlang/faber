@@ -8,6 +8,8 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 summary = "A whole-tensor copy-into in a kernel writes every cell through one fused loop."
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel fill<size R, size C>(mut tensor<f32, [R, C]> a) → void {
     for from a at [r, c] thread lane let old {
@@ -35,7 +37,7 @@ main {
         }
     }
 
-    print errors
+    console.out ⇇ "§\n"(errors)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["bits", "print"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — Display is hex at full width
 # =============================================================================
@@ -35,12 +37,12 @@ main {
     let b16 one16 ← 1
     let b32 one32 ← 1
     let b64 one64 ← 1
-    print one8
-    print one16
-    print one32
-    print one64
+    console.out ⇇ "§\n"(one8)
+    console.out ⇇ "§\n"(one16)
+    console.out ⇇ "§\n"(one32)
+    console.out ⇇ "§\n"(one64)
     let list<b8> bytes ← [0, 15, 165, 255]
-    print bytes
+    console.out ⇇ "§\n"(bytes)
 }
 
 +++ text stdout

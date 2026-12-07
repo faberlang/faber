@@ -11,6 +11,8 @@ related = ["numerus", "d64", "↦", "fractus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # d64 — decimal arithmetic at the scaled carrier
 # =============================================================================
@@ -70,45 +72,45 @@ locale = "en"
 main {
     let d64 a ← 4.2
     let d64 b ← 0.1
-    print a
-    print b
-    print a + b
-    print a - b
-    print a * b
-    print a / b
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(a + b)
+    console.out ⇇ "§\n"(a - b)
+    console.out ⇇ "§\n"(a * b)
+    console.out ⇇ "§\n"(a / b)
     let d64 tiny ← 0.00000005
     let d64 half ← 0.5
     let d64 z ← when true then tiny * half else a
-    print z
+    console.out ⇇ "§\n"(z)
     let d64 w ← when false then a else tiny * half
-    print w
+    console.out ⇇ "§\n"(w)
     let d64 n ← -1.5
-    print n
-    print "§ and §"(a, n)
-    print a + 1
-    print a * 2
-    print a * 2.0
-    print a + 0.1
-    print a ≅ 4.2
+    console.out ⇇ "§\n"(n)
+    console.out ⇇ "§\n"("§ and §"(a, n))
+    console.out ⇇ "§\n"(a + 1)
+    console.out ⇇ "§\n"(a * 2)
+    console.out ⇇ "§\n"(a * 2.0)
+    console.out ⇇ "§\n"(a + 0.1)
+    console.out ⇇ "§\n"(a ≅ 4.2)
     let d64 e ← 5
-    print e
+    console.out ⇇ "§\n"(e)
     let bool t ← true
     let bool f ← false
     let d64 on ← (when t then tiny * half else tiny) * 100.0
-    print on
+    console.out ⇇ "§\n"(on)
     let d64 lead ← 100.0 * (when t then tiny * half else tiny)
-    print lead
+    console.out ⇇ "§\n"(lead)
     let d64 off ← (when f then tiny else tiny * half) * 100.0
-    print off
+    console.out ⇇ "§\n"(off)
     let d64 sum ← (when t then tiny * half else tiny) + (when f then tiny else tiny * half)
-    print sum
+    console.out ⇇ "§\n"(sum)
     let d64 quot ← (when t then tiny * half else tiny) / 2.0
-    print quot
+    console.out ⇇ "§\n"(quot)
 
     # Stored d64 operands all equal to one produce scale 24 before division.
     let d64 one ← 1.0
     let d64 result ← one * one * one / one
-    print result
+    console.out ⇇ "§\n"(result)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["numerus", "saturating", "wrapping"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # numerus — saturating and wrapping policies apply once at each store site.
 # =============================================================================
@@ -45,17 +47,17 @@ fn wrap_at_return() → wrapping<u8> {
 }
 
 main {
-    print 250 + 10
-    print clamp_at_return()
-    print wrap_at_return()
-    print clamp_at_argument(250 + 10)
-    print clamp_at_argument(5)
+    console.out ⇇ "§\n"(250 + 10)
+    console.out ⇇ "§\n"(clamp_at_return())
+    console.out ⇇ "§\n"(wrap_at_return())
+    console.out ⇇ "§\n"(clamp_at_argument(250 + 10))
+    console.out ⇇ "§\n"(clamp_at_argument(5))
     let int v ← 250 + 10
     let Gauge gauge ← Gauge { level = v, tag = v }
-    print gauge
+    console.out ⇇ "§\n"(gauge)
     let list<saturating<u8>> levels ← [250 + 10, 5 - 10]
-    print levels
-    print levels.sum()
+    console.out ⇇ "§\n"(levels)
+    console.out ⇇ "§\n"(levels.sum())
 }
 
 +++ text stdout

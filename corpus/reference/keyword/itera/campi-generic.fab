@@ -14,6 +14,8 @@ locale = "en"
 diagnostics = ["E1765"]
 
 +++ faber
+import from "norma:console"
+
 fn score<T>(T item) → int {
     mut int total ← 0
 
@@ -36,8 +38,8 @@ main {
     let record<a: int, b: string> first ← record<a: int, b: string> { a = 5, b = "ok" }
     let record<x: int, y: int, z: bool> second ← record<x: int, y: int, z: bool> { x = 3, y = 4, z = true }
 
-    print score(first)
-    print score(second)
+    console.out ⇇ "§\n"(score(first))
+    console.out ⇇ "§\n"(score(second))
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["elige", "casu", "ceterum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # elige — Value branch with a default ceterum clause.
 # =============================================================================
@@ -44,13 +46,13 @@ main {
 
     switch dies {
         case "lunae" {
-            print "initium hebdomadis"
+            console.out ⇇ "§\n"("initium hebdomadis")
         }
         case "veneris" {
-            print "finis hebdomadis"
+            console.out ⇇ "§\n"("finis hebdomadis")
         }
         default {
-            print "medium hebdomadis"
+            console.out ⇇ "§\n"("medium hebdomadis")
         }
     }
 
@@ -59,16 +61,16 @@ main {
 
     switch command {
         case "incipe" {
-            print "incipit..."
+            console.out ⇇ "§\n"("incipit...")
         }
         case "siste" {
-            print "sistit..."
+            console.out ⇇ "§\n"("sistit...")
         }
         case "redintegra" {
-            print "reincipit..."
+            console.out ⇇ "§\n"("reincipit...")
         }
         default {
-            print "imperium ignotum"
+            console.out ⇇ "§\n"("imperium ignotum")
         }
     }
 
@@ -77,17 +79,17 @@ main {
 
     switch gradus {
         case 1 {
-            print "rudis"
+            console.out ⇇ "§\n"("rudis")
         }
         case 2 {
-            print "medius"
+            console.out ⇇ "§\n"("medius")
         }
         case 3 {
-            print "provectus"
+            console.out ⇇ "§\n"("provectus")
         }
         default {
-            print "gradus proprius"
-            print "gradus: §"(gradus)
+            console.out ⇇ "§\n"("gradus proprius")
+            console.out ⇇ "§\n"("gradus: §"(gradus))
         }
     }
 }

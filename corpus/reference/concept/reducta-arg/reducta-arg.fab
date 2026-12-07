@@ -12,6 +12,8 @@ canonical = true
 diagnostics = ["E1765"]
 
 +++ faber
+importa ex "norma:console"
+
 functio optimum(tensor<f32, [4]> a) → numerus {
     redde reducta via argmaxima ex a
 }
@@ -46,21 +48,21 @@ functio optimum_vacua() → numerus ∪ nihil {
 incipit {
     sit lista<f32> flat ← [3.0, 1.0, 3.0, 2.0]
     sit tf32[4] a ← flat ↦ tensor<f32, [4]>
-    nota optimum(a)
-    nota infimum(a)
-    nota optimum_corpus(a)
+    console.out ⇇ "§\n"(optimum(a))
+    console.out ⇇ "§\n"(infimum(a))
+    console.out ⇇ "§\n"(optimum_corpus(a))
     sit lista<f64> flat_nan ← [NaN, 3.0, 1.0, 3.0]
     sit tf64[4] a_nan ← flat_nan ↦ tensor<f64, [4]>
-    nota optimum_nan(a_nan)
+    console.out ⇇ "§\n"(optimum_nan(a_nan))
     sit lista<f32> flat2 ← [1.0, 5.0, 2.0, 5.0, 0.0, 1.0]
     sit tf32[2, 3] m ← flat2 ↦ tensor<f32, [2, 3]>
     sit iuncta<numerus, numerus> hi ← optimum_plana(m)
     sit iuncta<numerus, numerus> lo ← infimum_plana(m)
-    nota hi[0]
-    nota hi[1]
-    nota lo[0]
-    nota lo[1]
-    nota optimum_vacua()
+    console.out ⇇ "§\n"(hi[0])
+    console.out ⇇ "§\n"(hi[1])
+    console.out ⇇ "§\n"(lo[0])
+    console.out ⇇ "§\n"(lo[1])
+    console.out ⇇ "§\n"(optimum_vacua())
 }
 
 +++ text stdout

@@ -15,10 +15,12 @@ diagnostic = "E1461"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 @ answer 'runtime:echo'
 fn a() → int {
     return 1
 }
 main {
-    print 1
+    console.out ⇇ "§\n"(1)
 }

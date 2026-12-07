@@ -12,6 +12,8 @@ related = ["de", "ex"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # in — Marks a mutable borrowed parameter
 # =============================================================================
@@ -44,7 +46,7 @@ fn summa(mut list<int> values) → int {
 
 main {
     mut list<int> xs ← [1, 2, 3]
-    print summa(mut xs)
+    console.out ⇇ "§\n"(summa(mut xs))
 }
 
 +++ text stdout

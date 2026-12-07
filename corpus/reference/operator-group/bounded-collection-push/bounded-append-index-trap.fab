@@ -15,12 +15,14 @@ exit = 70
 stderr_contains = "bounded collection push at capacity"
 
 +++ faber
+import from "norma:console"
+
 # A projection does not remove the bounded list's push check.
 main {
     mut list<list<int, [1]>> rows ← [[1]]
-    print "before"
+    console.out ⇇ "§\n"("before")
     rows[0].append(2)
-    print "after"
+    console.out ⇇ "§\n"("after")
 }
 
 +++ text stdout

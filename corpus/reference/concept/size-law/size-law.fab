@@ -11,6 +11,8 @@ related = ["tensor", "size", "generic", "magnitudo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # size law: lift at a spelled store, force by plain use, creator by size params.
 # =============================================================================
@@ -45,18 +47,18 @@ main {
     mut int n ← runtime_extent(3)
     let size N ← n
     n ← n + 10
-    print N
-    print n
-    print N + 1
+    console.out ⇇ "§\n"(N)
+    console.out ⇇ "§\n"(n)
+    console.out ⇇ "§\n"(N + 1)
     const size ROWS = 2
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[size ROWS, size N] grid ← flat ↦ tensor<f32, [size ROWS, size N]>
-    print grid.shape().get(0)
-    print grid.shape().get(1)
+    console.out ⇇ "§\n"(grid.shape().get(0))
+    console.out ⇇ "§\n"(grid.shape().get(1))
     let tf32[2, 3] made ← make<size 2, size 3>()
-    print made.shape().get(0)
-    print made.shape().get(1)
-    print made.flatten()
+    console.out ⇇ "§\n"(made.shape().get(0))
+    console.out ⇇ "§\n"(made.shape().get(1))
+    console.out ⇇ "§\n"(made.flatten())
 }
 
 +++ text stdout

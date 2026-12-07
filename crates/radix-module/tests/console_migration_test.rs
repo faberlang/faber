@@ -4,6 +4,10 @@
 fn console_migration_examples_analyze() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for case in [
+        "corpus/behavior/lege/lineam-reads-one-line-at-a-time/main.fab",
+        "corpus/behavior/lege/lege-reads-all-of-stdin-to-eof/main.fab",
+        "corpus/behavior/lege/bare-read-keeps-the-final-newline/main.fab",
+        "corpus/behavior/lockstep/range-heads-walk-one-shared-index/main.fab",
         "corpus/behavior/queue-stack/queue-and-stack-for-from-bind-elements-in-their-access-orders/main.fab",
         "corpus/behavior/queue-stack/queue-and-stack-methods-typecheck-with-empty-pop-union/main.fab",
         "corpus/behavior/queue-stack/queue-iteration-is-fifo-and-stack-iteration-is-top-first-lifo/main.fab",

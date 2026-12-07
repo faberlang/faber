@@ -8,12 +8,14 @@ grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
 +++ faber
+import from "norma:console"
+
 # Floats use IEEE total order: -0.0 sorts before +0.0, in ascending order.
 main {
     let list<f64> xs ← [2.5, 0.0, -1.5, -0.0, 1.0, 0.0, -0.0]
-    print sort via asc from xs
-    print sort via desc from xs
-    print xs
+    console.out ⇇ "§\n"(sort via asc from xs)
+    console.out ⇇ "§\n"(sort via desc from xs)
+    console.out ⇇ "§\n"(xs)
 }
 
 +++ text stdout

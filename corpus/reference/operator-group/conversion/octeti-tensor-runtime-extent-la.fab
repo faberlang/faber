@@ -11,6 +11,8 @@ related = ["↦", "list<b8>", "tensor", "float"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # ↦ — lista<b8> as a tensor whose extent is a run-time size.
 # =============================================================================
@@ -52,16 +54,16 @@ incipit {
     sit lista<b8> short_raw ← |00 00 80 3f 00 00 00 40|
     sit tensor<f32, [2, magnitudo n]> grid ← raw ↦ tensor<f32, [2, magnitudo n]> via le
     sit lista<numerus, [2]> dims ← grid.shape()
-    nota grid[[0, 0]]
-    nota grid[[1, 2]]
-    nota dims
+    console.out ⇇ "§\n"(grid[[0, 0]])
+    console.out ⇇ "§\n"(grid[[1, 2]])
+    console.out ⇇ "§\n"(dims)
 
     fac {
         sit tensor<f32, [2, magnitudo n]> bad ← short_raw ↦ tensor<f32, [2, magnitudo n]> via le
-        nota bad[[0, 0]]
+        console.out ⇇ "§\n"(bad[[0, 0]])
     }
     cape err {
-        nota "caught"
+        console.out ⇇ "§\n"("caught")
     }
 }
 

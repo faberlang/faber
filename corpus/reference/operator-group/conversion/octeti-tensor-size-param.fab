@@ -11,6 +11,8 @@ related = ["↦", "list<b8>", "tensor", "size"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — list<b8> as a tensor whose extent is a size parameter witnessed by the
 # tensor argument.
@@ -67,23 +69,23 @@ main {
 
     do {
         let tensor<f32, [size n]> decoded ← decode(proto, raw)
-        print decoded[[0]]
-        print decoded[[2]]
+        console.out ⇇ "§\n"(decoded[[0]])
+        console.out ⇇ "§\n"(decoded[[2]])
         let list<int, [1]> dims ← proto.shape()
-        print dims
+        console.out ⇇ "§\n"(dims)
     }
     catch err {
-        print "unexpected"
+        console.out ⇇ "§\n"("unexpected")
     }
 
     let list<b8> short_raw ← |00 00 80 3f 00 00 00 40|
 
     do {
         let tensor<f32, [size n]> bad ← decode(proto, short_raw)
-        print bad[[0]]
+        console.out ⇇ "§\n"(bad[[0]])
     }
     catch err {
-        print "caught"
+        console.out ⇇ "§\n"("caught")
     }
 }
 

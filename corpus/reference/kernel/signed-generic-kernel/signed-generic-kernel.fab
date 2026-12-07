@@ -9,6 +9,8 @@ related = ["nucleum", "tensor", "signed", "size"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel axpy<signed I, size N>(
     I alpha,
@@ -36,9 +38,9 @@ main {
     let i32 expected ← 132
 
     if got ≡ expected {
-        print "ok"
+        console.out ⇇ "§\n"("ok")
     } else {
-        print "fail"
+        console.out ⇇ "§\n"("fail")
     }
 }
 

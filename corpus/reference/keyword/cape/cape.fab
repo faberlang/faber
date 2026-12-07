@@ -13,6 +13,8 @@ related = ["fac", "iace", "⇥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # cape — Starts a catch block.
 # =============================================================================
@@ -51,10 +53,10 @@ main {
             throw "simulated failure"
         }
 
-        print "attempt §"(attempt)
+        console.out ⇇ "§\n"("attempt §"(attempt))
     }
     catch err {
-        print "caught"
+        console.out ⇇ "§\n"("caught")
     }
 }
 

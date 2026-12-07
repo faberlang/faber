@@ -10,6 +10,8 @@ related = ["radical-scalar", "radical-tensor", "radical-int-reject"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # √ ∛ ∜ and float methods on a literal, stored into a typed binding.
 # =============================================================================
@@ -80,19 +82,19 @@ main {
     mut f64 later ← 0.0
     later ← 81.0.sqrt()
     let Probe probe ← Probe { root = 27.0.cbrt() }
-    print glyph
-    print method
-    print fourth
-    print square
-    print variable
-    print magnitude
-    print unit
-    print decade
-    print trig
-    print later
-    print probe.root
-    print halve(64.0.sqrt())
-    print cube_root_of_eight()
+    console.out ⇇ "§\n"(glyph)
+    console.out ⇇ "§\n"(method)
+    console.out ⇇ "§\n"(fourth)
+    console.out ⇇ "§\n"(square)
+    console.out ⇇ "§\n"(variable)
+    console.out ⇇ "§\n"(magnitude)
+    console.out ⇇ "§\n"(unit)
+    console.out ⇇ "§\n"(decade)
+    console.out ⇇ "§\n"(trig)
+    console.out ⇇ "§\n"(later)
+    console.out ⇇ "§\n"(probe.root)
+    console.out ⇇ "§\n"(halve(64.0.sqrt()))
+    console.out ⇇ "§\n"(cube_root_of_eight())
     let f32 glyph32 ← ∛ 8.0
     let f32 root32 ← √ 81.0
     let f32 method32 ← 8.0.cbrt()
@@ -100,12 +102,12 @@ main {
     mut f32 later32 ← 0.0
     later32 ← 4.0.sqrt()
     let f32 rounded32 ← 2.0.sqrt()
-    print glyph32
-    print root32
-    print method32
-    print chain32
-    print later32
-    print rounded32
+    console.out ⇇ "§\n"(glyph32)
+    console.out ⇇ "§\n"(root32)
+    console.out ⇇ "§\n"(method32)
+    console.out ⇇ "§\n"(chain32)
+    console.out ⇇ "§\n"(later32)
+    console.out ⇇ "§\n"(rounded32)
 }
 
 +++ text stdout

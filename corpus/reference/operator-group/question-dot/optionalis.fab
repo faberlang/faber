@@ -11,6 +11,8 @@ related = ["?.", "sponte", "vel"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ?. — Optional chaining for nested voluntary field access.
 # =============================================================================
@@ -52,34 +54,34 @@ main {
     let Civis aelia ← Civis { nomen = "Aelia", locus = Locus { urbs = "Roma", regio = "Italia" } }
     let string ∪ none urbs ← aelia?.locus?.urbs
     # "Roma"
-    print urbs
+    console.out ⇇ "§\n"(urbs)
     let string ∪ none regio ← aelia?.locus?.regio
     # "Italia"
-    print regio
+    console.out ⇇ "§\n"(regio)
 
     # --- Civis with no locus (chain short-circuits to nihil) ---
 
     let Civis brutus ← Civis { nomen = "Brutus" }
     let string ∪ none urbs2 ← brutus?.locus?.urbs
     # nihil
-    print urbs2
+    console.out ⇇ "§\n"(urbs2)
     let string ∪ none regio2 ← brutus?.locus?.regio
     # nihil
-    print regio2
+    console.out ⇇ "§\n"(regio2)
 
     # --- Accessus optionalis on lista ---
 
     let list<string, [3]> litterae ← ["a", "b", "c"]
     # "a"
-    print litterae?[0]
+    console.out ⇇ "§\n"(litterae?[0])
     # nihil (out of range)
-    print litterae?[10]
+    console.out ⇇ "§\n"(litterae?[10])
 
     # --- Combining with vel for defaults ---
 
     let string defecta ← brutus?.locus?.urbs coalesce "ignota"
     # "ignota"
-    print defecta
+    console.out ⇇ "§\n"(defecta)
 }
 
 +++ text stdout

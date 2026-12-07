@@ -11,6 +11,8 @@ related = ["↦", "list<b8>", "i8", "lista", "bounded"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Same-width bits ↦ signed list elements.
 # =============================================================================
@@ -33,35 +35,35 @@ locale = "en"
 main {
     let list<b8> raw ← |ff 80 7f 01|
     let list<i8> view ← raw ↦ list<i8>
-    print view
+    console.out ⇇ "§\n"(view)
 
     let list<b8> back ← view ↦ list<b8>
     let list<i8> again ← back ↦ list<i8>
-    print again
+    console.out ⇇ "§\n"(again)
 
     let list<i8, [4]> converted ← raw ↦ list<i8, [4]>
     let list<i8> released_conversion ← converted ↦ list<i8>
-    print released_conversion
+    console.out ⇇ "§\n"(released_conversion)
 
     let list<i8, [2]> too_small ← raw ↦ list<i8, [2]> ⊥ [0, 0]
-    print too_small
+    console.out ⇇ "§\n"(too_small)
 
     let list<i8, [4]> held ← view ↦ list<i8, [4]>
     let list<i8> released ← held ↦ list<i8>
-    print released
+    console.out ⇇ "§\n"(released)
 
     let list<i8, [2]> overflow ← view ↦ list<i8, [2]> ⊥ [0, 0]
-    print overflow
+    console.out ⇇ "§\n"(overflow)
 
     let list<b32> words ← [(1065353216 ↦ u32) ↦ b32, (1073741824 ↦ u32) ↦ b32]
     let list<f32, [2]> floats ← words ↦ list<f32, [2]>
-    print floats
+    console.out ⇇ "§\n"(floats)
     let list<f32, [1]> float_overflow ← words ↦ list<f32, [1]> ⊥ [0.0]
-    print float_overflow
+    console.out ⇇ "§\n"(float_overflow)
 
     let list<f64> doubles ← [1.0, 2.0]
     let list<b64, [2]> patterns ← doubles ↦ list<b64, [2]>
-    print patterns[0] ↦ u64
+    console.out ⇇ "§\n"(patterns[0] ↦ u64)
 }
 
 +++ text stdout

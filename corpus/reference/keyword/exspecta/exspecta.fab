@@ -16,6 +16,8 @@ related = ["redde", "fiet", "promissum"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # exspecta — Await-discard
 # =============================================================================
@@ -36,7 +38,7 @@ functio responde() fiet → numerus {
 
 incipit fiet {
     exspecta responde()
-    nota "done"
+    console.out ⇇ "§\n"("done")
 }
 
 +++ text stdout

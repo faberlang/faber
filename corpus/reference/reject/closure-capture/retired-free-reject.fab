@@ -15,7 +15,9 @@ diagnostic = "E1794"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
     let (int) free → int f ← (int x) free → int ∴ x + 1
-    print f(5)
+    console.out ⇇ "§\n"(f(5))
 }

@@ -11,6 +11,8 @@ related = ["d64", "wasm", "shortest decimal", "print"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # d64 — printing stored decimals
 #
 # The scale-8 i64 carrier composes its shortest decimal text from the signed
@@ -29,16 +31,16 @@ main {
     let d64 z ← 0.0
     let d64 upper ← 2.0
     let d64 lower ← 1.0
-    print a
-    print b
-    print tiny
-    print negative
-    print whole
-    print z
-    print a.maximum(upper)
-    print a.minimum(lower)
-    print b.abs()
-    print b.sign()
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(tiny)
+    console.out ⇇ "§\n"(negative)
+    console.out ⇇ "§\n"(whole)
+    console.out ⇇ "§\n"(z)
+    console.out ⇇ "§\n"(a.maximum(upper))
+    console.out ⇇ "§\n"(a.minimum(lower))
+    console.out ⇇ "§\n"(b.abs())
+    console.out ⇇ "§\n"(b.sign())
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["genus", "ex"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — Copy with changes
 # =============================================================================
@@ -51,34 +53,34 @@ fn origo() → Punctum {
 
 main {
     let Punctum p ← Punctum { x ← 1, y ← 2, nomen ← "origo", gradus ← [1, 2] }
-    print p.x
-    print p.y
-    print p.nomen
+    console.out ⇇ "§\n"(p.x)
+    console.out ⇇ "§\n"(p.y)
+    console.out ⇇ "§\n"(p.nomen)
 
     # One override; every other field comes from p
     let Punctum q ← Punctum { y ← 9 } from p
-    print q.x
-    print q.y
-    print q.nomen
+    console.out ⇇ "§\n"(q.x)
+    console.out ⇇ "§\n"(q.y)
+    console.out ⇇ "§\n"(q.nomen)
 
     # let fields can be set: this is still a construction literal
     let Punctum r ← Punctum { x ← 5, nomen ← "finis" } from q
-    print r.x
-    print r.y
-    print r.nomen
-    print r.gradus.length()
+    console.out ⇇ "§\n"(r.x)
+    console.out ⇇ "§\n"(r.y)
+    console.out ⇇ "§\n"(r.nomen)
+    console.out ⇇ "§\n"(r.gradus.length())
 
     # No overrides: a field-for-field copy
     let Punctum s ← Punctum {} from p
-    print s.x
-    print s.y
-    print s.nomen
+    console.out ⇇ "§\n"(s.x)
+    console.out ⇇ "§\n"(s.y)
+    console.out ⇇ "§\n"(s.nomen)
 
     # The source may be any postfix expression, such as a call
     let Punctum t ← Punctum { gradus ← [3, 4] } from origo()
-    print t.x
-    print t.gradus.length()
-    print t.nomen
+    console.out ⇇ "§\n"(t.x)
+    console.out ⇇ "§\n"(t.gradus.length())
+    console.out ⇇ "§\n"(t.nomen)
 }
 
 +++ text stdout

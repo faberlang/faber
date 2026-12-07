@@ -13,6 +13,8 @@ related = ["discerne", "iace", "cape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # trapped — the capture boundary's result value
 # =============================================================================
@@ -60,10 +62,10 @@ main {
 
     match missed {
         case returned let value {
-            print "returned §"(value)
+            console.out ⇇ "§\n"("returned §"(value))
         }
         case thrown let err {
-            print "thrown §"(err)
+            console.out ⇇ "§\n"("thrown §"(err))
         }
     }
 
@@ -73,10 +75,10 @@ main {
 
     match made {
         case returned let value {
-            print "returned §"(value)
+            console.out ⇇ "§\n"("returned §"(value))
         }
         case thrown let err {
-            print "thrown §"(err)
+            console.out ⇇ "§\n"("thrown §"(err))
         }
     }
 
@@ -87,10 +89,10 @@ main {
 
     match twinned {
         case returned let value {
-            print "twin returned §"(value)
+            console.out ⇇ "§\n"("twin returned §"(value))
         }
         case thrown let error {
-            print "twin thrown §"(error)
+            console.out ⇇ "§\n"("twin thrown §"(error))
         }
     }
 }

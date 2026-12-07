@@ -12,6 +12,8 @@ related = ["trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>", "‥", "…"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # saturating<W, lo ‥ hi> — a store clamps into a range inside the width
 # =============================================================================
@@ -40,16 +42,16 @@ main {
     # The high end of a half-open range is not held: 20 lands on 7.
     let saturating<u32, 0 ‥ 8> a ← 20
     let saturating<u32, 0 ‥ 8> b ← 3
-    print a
-    print b
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
     # Arithmetic is exact; the range applies once, at the store.
-    print a + b
+    console.out ⇇ "§\n"(a + b)
     let saturating<u32, 0 ‥ 8> c ← a + b
-    print c
+    console.out ⇇ "§\n"(c)
     mut saturating<u32, 0 ‥ 8> level ← 6
     level ↑
     level ↑
-    print level
+    console.out ⇇ "§\n"(level)
     level ↓
     level ↓
     level ↓
@@ -58,27 +60,27 @@ main {
     level ↓
     level ↓
     level ↓
-    print level
+    console.out ⇇ "§\n"(level)
     # Inclusive range and a signed width.
     let saturating<i16, -5 … 5> tilt ← -9
-    print tilt
+    console.out ⇇ "§\n"(tilt)
     # No bound on one side.
     let saturating<i32, -∞ ‥ 8> ceiling ← 99
     let saturating<u32, 4 ‥ ∞> floor ← 1
-    print ceiling
-    print floor
+    console.out ⇇ "§\n"(ceiling)
+    console.out ⇇ "§\n"(floor)
     # An int enters a saturating cell through `↦`.
     let int n ← 100
     let saturating<u32, 0 ‥ 8> fromInt ← n ↦ saturating<u32, 0 ‥ 8>
-    print fromInt
+    console.out ⇇ "§\n"(fromInt)
     # Narrowing a range is a store: the destination range applies.
     let saturating<u32, 0 ‥ 20> wide ← 15
     let saturating<u32, 0 ‥ 10> narrow ← wide
-    print narrow
+    console.out ⇇ "§\n"(narrow)
     # The whole-width range is the existing spelling: one type, no conversion.
     let saturating<u8> plain ← 300
     let saturating<u8, 0 … 255> same ← plain
-    print same
+    console.out ⇇ "§\n"(same)
 }
 
 +++ text stdout

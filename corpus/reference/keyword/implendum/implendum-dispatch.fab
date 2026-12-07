@@ -12,6 +12,8 @@ related = ["genus", "implet"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # implendum — Dispatch through an interface-typed parameter
 # =============================================================================
@@ -24,7 +26,7 @@ class Circulus implements Figurabile {
     mut int radius = 10
 
     fn depinge() → void {
-        print "circulus radius: §"(self.radius)
+        console.out ⇇ "§\n"("circulus radius: §"(self.radius))
     }
 }
 
@@ -32,7 +34,7 @@ class Quadratum implements Figurabile {
     mut int latus = 5
 
     fn depinge() → void {
-        print "quadratum latus: §"(self.latus)
+        console.out ⇇ "§\n"("quadratum latus: §"(self.latus))
     }
 }
 

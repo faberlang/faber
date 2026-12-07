@@ -17,6 +17,8 @@ stderr_contains = "independence: write_not_own_coordinate"
 
 +++ faber
 
+import from "norma:console"
+
 # This exemplum intentionally fails to compile: `cache[[pos, 0]]` is the same
 # for every lane, so all lanes write one cell and the result would depend on
 # which lane ran last. A shared component is allowed only beside the lane's own
@@ -31,5 +33,5 @@ main {
     mut tf32[3, 4] cache ← tf32[3, 4] {}
     let tf32[4] row ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
     set_cell(mut cache, row, 1)
-    print cache
+    console.out ⇇ "§\n"(cache)
 }

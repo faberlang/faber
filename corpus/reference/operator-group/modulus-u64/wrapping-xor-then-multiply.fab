@@ -14,11 +14,13 @@ exit = 70
 stderr_contains = "integer overflow"
 
 +++ faber
+import from "norma:console"
+
 main {
     let wrapping<u64> z ← 8027708234668681072
     let wrapping<u64> m ← 13787848793156543929
     let wrapping<u64> b ← (z ⊻ z ⇒ 30) * m
-    print b
+    console.out ⇇ "§\n"(b)
 }
 
 +++ text stdout

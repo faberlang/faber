@@ -9,6 +9,8 @@ related = ["optional", "tensor", "kernel"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel fill<size N>(tensor<f32, [N]> fdom, mut tensor<f32, [N]> fout, f32 fval) → void {
     for from fdom at [i] thread lane let ? {
@@ -29,9 +31,9 @@ main {
     let tensor<f32, [4]> dom ← tf32[4] {}
     mut tensor<f32, [4]> out ← tf32[4] {}
     u4(dom, mut out)
-    print out[[0]]
+    console.out ⇇ "§\n"(out[[0]])
     u4(dom, mut out, dom)
-    print out[[0]]
+    console.out ⇇ "§\n"(out[[0]])
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["fractus-math", "fractus-trig", "fractus-atan2", "tensor", "fractus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # fractus-elementary — exp2, log2, expm1, log1p on a scalar float
 # =============================================================================
@@ -50,29 +52,29 @@ main {
     let f64 three ← 3.0
     let f64 quarter ← -0.25
     let f64 tiny ← 1.0e-20
-    print close("exp2", half.exp2(), 1.4142135623730951)
-    print close("exp2", three.exp2(), 8.0)
-    print close("exp2", quarter.exp2(), 0.8408964152537145)
-    print close("log2", half.log2(), -1.0)
-    print close("log2", three.log2(), 1.584962500721156)
-    print close("log2", 1024.0.log2(), 10.0)
-    print close("expm1", tiny.expm1(), 1.0e-20)
-    print close("expm1", half.expm1(), 0.6487212707001282)
-    print close("expm1", quarter.expm1(), -0.22119921692859512)
-    print close("log1p", tiny.log1p(), 1.0e-20)
-    print close("log1p", half.log1p(), 0.4054651081081644)
-    print close("log1p", quarter.log1p(), -0.2876820724517809)
+    console.out ⇇ "§\n"(close("exp2", half.exp2(), 1.4142135623730951))
+    console.out ⇇ "§\n"(close("exp2", three.exp2(), 8.0))
+    console.out ⇇ "§\n"(close("exp2", quarter.exp2(), 0.8408964152537145))
+    console.out ⇇ "§\n"(close("log2", half.log2(), -1.0))
+    console.out ⇇ "§\n"(close("log2", three.log2(), 1.584962500721156))
+    console.out ⇇ "§\n"(close("log2", 1024.0.log2(), 10.0))
+    console.out ⇇ "§\n"(close("expm1", tiny.expm1(), 1.0e-20))
+    console.out ⇇ "§\n"(close("expm1", half.expm1(), 0.6487212707001282))
+    console.out ⇇ "§\n"(close("expm1", quarter.expm1(), -0.22119921692859512))
+    console.out ⇇ "§\n"(close("log1p", tiny.log1p(), 1.0e-20))
+    console.out ⇇ "§\n"(close("log1p", half.log1p(), 0.4054651081081644))
+    console.out ⇇ "§\n"(close("log1p", quarter.log1p(), -0.2876820724517809))
 
     let f64 zero ← 0.0
     let f64 below ← -1.0
     let f64 past ← -2.0
     let f64 big ← 100000.0
-    print zero.log2()
-    print past.log2()
-    print big.exp2()
-    print below.log1p()
-    print past.log1p()
-    print big.expm1()
+    console.out ⇇ "§\n"(zero.log2())
+    console.out ⇇ "§\n"(past.log2())
+    console.out ⇇ "§\n"(big.exp2())
+    console.out ⇇ "§\n"(below.log1p())
+    console.out ⇇ "§\n"(past.log1p())
+    console.out ⇇ "§\n"(big.expm1())
 
     # Each method propagates NaN; positive infinity and negative infinity keep
     # their respective exponential/logarithmic classifications.
@@ -94,23 +96,23 @@ main {
     let f64 negzero ← -0.0
     let f64 least ← 5.0e-324
     let f64 sub ← 1.0e-320
-    print negzero.log2()
-    print close("exp2", negzero.exp2(), 1.0)
-    print close("expm1", zero.expm1(), 0.0)
-    print close("expm1", negzero.expm1(), 0.0)
+    console.out ⇇ "§\n"(negzero.log2())
+    console.out ⇇ "§\n"(close("exp2", negzero.exp2(), 1.0))
+    console.out ⇇ "§\n"(close("expm1", zero.expm1(), 0.0))
+    console.out ⇇ "§\n"(close("expm1", negzero.expm1(), 0.0))
     assert 1.0 ÷ zero.expm1() ≡ ∞
     assert 1.0 ÷ negzero.expm1() ≡ -∞
     assert sub.expm1() ≅ sub
     assert (-sub).expm1() ≡ -sub
-    print "expm1 subnormal ok"
-    print close("log1p", zero.log1p(), 0.0)
-    print close("log1p", negzero.log1p(), 0.0)
+    console.out ⇇ "§\n"("expm1 subnormal ok")
+    console.out ⇇ "§\n"(close("log1p", zero.log1p(), 0.0))
+    console.out ⇇ "§\n"(close("log1p", negzero.log1p(), 0.0))
     assert 1.0 ÷ zero.log1p() ≡ ∞
     assert 1.0 ÷ negzero.log1p() ≡ -∞
     assert sub.log1p() ≅ sub
     assert (-sub).log1p() ≡ -sub
-    print "log1p subnormal ok"
-    print close("log2", least.log2(), -1074.0)
+    console.out ⇇ "§\n"("log1p subnormal ok")
+    console.out ⇇ "§\n"(close("log2", least.log2(), -1074.0))
 }
 
 +++ text stdout

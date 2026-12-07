@@ -10,6 +10,8 @@ syntax = "exclusive(xs), inclusive - 1, inclusive[0]"
 related = ["exclusive", "inclusive", "range-head-sugar-en"]
 
 +++ faber
+import from "norma:console"
+
 fn exclusive(list<int> xs) → int {
     return xs[0]
 }
@@ -20,11 +22,11 @@ fn subtract(int inclusive) → int {
 
 main {
     let list<int> xs ← [7]
-    print exclusive(xs)
+    console.out ⇇ "§\n"(exclusive(xs))
 
     let list<int> inclusive ← [11]
-    print inclusive[0]
-    print subtract(4)
+    console.out ⇇ "§\n"(inclusive[0])
+    console.out ⇇ "§\n"(subtract(4))
 }
 
 +++ text stdout

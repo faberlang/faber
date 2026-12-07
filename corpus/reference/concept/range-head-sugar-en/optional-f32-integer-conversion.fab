@@ -11,6 +11,8 @@ syntax = "<int> ↦ f32"
 related = ["reduce", "first"]
 
 +++ faber
+import from "norma:console"
+
 fn convert(int value) → f32 ∪ none {
     return value ↦ f32
 }
@@ -20,11 +22,11 @@ main {
     let f32 ∪ none held ← convert(midpoint)
     let f32 fallback ← 0.0
     let f32 rounded ← held coalesce fallback
-    print rounded ↦ f64 ≻ 4611686018427387904.0
+    console.out ⇇ "§\n"(rounded ↦ f64 ≻ 4611686018427387904.0)
     let int negative ← -9223372036854775808
     let f32 ∪ none lowest ← negative ↦ f32
     let f32 result ← lowest coalesce fallback
-    print result ↦ f64 ≺ -1.0
+    console.out ⇇ "§\n"(result ↦ f64 ≺ -1.0)
 }
 
 +++ text stdout

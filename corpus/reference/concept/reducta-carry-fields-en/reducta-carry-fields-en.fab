@@ -11,6 +11,8 @@ syntax = "reduce from <source> carry State { ... } as ctx let <item> { return St
 related = ["reduce", "class"]
 
 +++ faber
+import from "norma:console"
+
 class State {
     let int kept
     let int tag
@@ -31,17 +33,17 @@ main {
             sum = ctx.sum + x
         }
     }
-    print final_state.kept
-    print final_state.tag
-    print final_state.sum
+    console.out ⇇ "§\n"(final_state.kept)
+    console.out ⇇ "§\n"(final_state.tag)
+    console.out ⇇ "§\n"(final_state.sum)
 
     # Swap reads both fields from incoming state across three steps:
     # (1, 2) -> (2, 1) -> (1, 2) -> (2, 1)
     let Pair swapped ← reduce from [1, 2, 3] carry Pair { left = 1, right = 2 } as p let ? {
         return Pair { left = p.right, right = p.left }
     }
-    print swapped.left
-    print swapped.right
+    console.out ⇇ "§\n"(swapped.left)
+    console.out ⇇ "§\n"(swapped.right)
 }
 
 +++ text stdout

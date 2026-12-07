@@ -11,6 +11,8 @@ related = ["generic", "genus", "functio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 class Pair<K, V> {
     mut K key
     mut V value
@@ -29,10 +31,10 @@ main {
     mut Pair<string, int> words ← Pair<string, int> { key = "two", value = 2 }
     numbers.set(7)
     words.set("three")
-    print numbers.key
-    print numbers.get()
-    print words.key
-    print words.get()
+    console.out ⇇ "§\n"(numbers.key)
+    console.out ⇇ "§\n"(numbers.get())
+    console.out ⇇ "§\n"(words.key)
+    console.out ⇇ "§\n"(words.get())
 }
 
 +++ text stdout

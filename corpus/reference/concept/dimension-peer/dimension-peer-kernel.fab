@@ -11,6 +11,8 @@ related = ["dimension-peer"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel offset<size N>(tensor<f32, [N]> xs, u32 h, mut tensor<u32, [N]> out) → void {
     for from xs at [j] thread lane let value {
@@ -22,7 +24,7 @@ main {
     let tensor<f32, [4]> xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
     mut tensor<u32, [4]> out ← tensor<u32, [4]> {}
     offset(xs, 10 ↦ u32, mut out)
-    print out
+    console.out ⇇ "§\n"(out)
 }
 
 +++ text stdout

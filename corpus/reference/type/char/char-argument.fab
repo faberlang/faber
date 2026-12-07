@@ -12,6 +12,8 @@ related = ["char", "string", "↦"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # char — A char literal is a call argument, a return value and a class field, and prints as its letter.
 # =============================================================================
@@ -56,15 +58,15 @@ fn is_vowel(char c) → bool {
 }
 
 main {
-    print echo('x')
-    print dash()
+    console.out ⇇ "§\n"(echo('x'))
+    console.out ⇇ "§\n"(dash())
     mut Cell cell ← Cell { glyph = 'q', alt = '?' }
-    print cell.glyph
-    print cell.alt
+    console.out ⇇ "§\n"(cell.glyph)
+    console.out ⇇ "§\n"(cell.alt)
     cell.alt ← echo('z')
-    print cell.alt
-    print is_vowel('e')
-    print is_vowel('z')
+    console.out ⇇ "§\n"(cell.alt)
+    console.out ⇇ "§\n"(is_vowel('e'))
+    console.out ⇇ "§\n"(is_vowel('z'))
 }
 
 +++ text stdout

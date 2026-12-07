@@ -11,6 +11,8 @@ related = ["fractus-trig", "fractus-math", "math-word", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sigmoid — the logistic activation as a prefix word and a method
 # =============================================================================
@@ -58,20 +60,20 @@ main {
     let f64 zero ← 0.0
 
     # The method form on f64 and the prefix word on f32 are the same definition.
-    print close("f64 method", half.sigmoid(), 0.6224593312018546)
-    print close_f32("f32 word", sigmoid narrow ↦ f64, 0.6224593312018546)
-    print close("zero", sigmoid zero, 0.5)
-    print close("negative", sigmoid(-1.5), 0.18242552380635635)
+    console.out ⇇ "§\n"(close("f64 method", half.sigmoid(), 0.6224593312018546))
+    console.out ⇇ "§\n"(close_f32("f32 word", sigmoid narrow ↦ f64, 0.6224593312018546))
+    console.out ⇇ "§\n"(close("zero", sigmoid zero, 0.5))
+    console.out ⇇ "§\n"(close("negative", sigmoid(-1.5), 0.18242552380635635))
 
     # Large magnitudes saturate to 1 and 0 instead of overflowing.
     let f64 high ← sigmoid 1000.0
     let f64 low ← sigmoid(-1000.0)
-    print high ≡ 1.0
-    print low ≡ 0.0
+    console.out ⇇ "§\n"(high ≡ 1.0)
+    console.out ⇇ "§\n"(low ≡ 0.0)
     let f32 high32 ← sigmoid 1000.0
     let f32 low32 ← sigmoid(-1000.0)
-    print high32 ≅ 1.0
-    print low32 ≅ 0.0
+    console.out ⇇ "§\n"(high32 ≅ 1.0)
+    console.out ⇇ "§\n"(low32 ≅ 0.0)
 
     # The lift: the method applies elementwise over a tensor.
     let tf32[4] xs ← [0.0, 1.0, -1.0, 2.0] ↦ tensor<f32, [4]>
@@ -79,7 +81,7 @@ main {
     let list<f64> want ← [0.5, 0.7310585786300049, 0.2689414213699951, 0.8807970779778823]
 
     for exclusive 4 let i {
-        print close_f32("tensor", got[i] ↦ f64, want[i])
+        console.out ⇇ "§\n"(close_f32("tensor", got[i] ↦ f64, want[i]))
     }
 }
 

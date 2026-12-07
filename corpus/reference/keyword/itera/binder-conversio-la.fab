@@ -11,9 +11,11 @@ related = ["itera", "conversio"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     itera ante 3 sit j ↦ f32 {
-        nota j
+        console.out ⇇ "§\n"(j)
     }
 }
 

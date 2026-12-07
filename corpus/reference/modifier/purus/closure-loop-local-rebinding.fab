@@ -11,6 +11,8 @@ related = ["purus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 class Holder {
     mut int value
 }
@@ -29,8 +31,8 @@ main {
 
         return total
     }
-    print read()
-    print outer.value
+    console.out ⇇ "§\n"(read())
+    console.out ⇇ "§\n"(outer.value)
 }
 
 +++ text stdout

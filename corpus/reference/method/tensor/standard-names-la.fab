@@ -11,6 +11,8 @@ related = ["tensor", "fractus", "math-word-la"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # standard-names-la — the standard math names read in Latin source
 # =============================================================================
@@ -31,39 +33,39 @@ locale = "la"
 
 incipit {
     sit f64 x ← 4.0
-    nota x.sqrt()
-    nota x.exp()
-    nota x.ln()
-    nota x.abs()
-    nota exp x
-    nota exp 1.0 ≡ 2.718281828459045
-    nota ln 1.0
+    console.out ⇇ "§\n"(x.sqrt())
+    console.out ⇇ "§\n"(x.exp())
+    console.out ⇇ "§\n"(x.ln())
+    console.out ⇇ "§\n"(x.abs())
+    console.out ⇇ "§\n"(exp x)
+    console.out ⇇ "§\n"(exp 1.0 ≡ 2.718281828459045)
+    console.out ⇇ "§\n"(ln 1.0)
 
     sit lista<f32> units ← [4.0, 9.0]
     sit tensor<f32, [2]> squares ← units ↦ tensor<f32, [2]>
-    nota squares.sqrt().flatten()
-    nota squares.exp().flatten() - squares.exp().flatten()
-    nota squares.ln().flatten() - squares.ln().flatten()
+    console.out ⇇ "§\n"(squares.sqrt().flatten())
+    console.out ⇇ "§\n"(squares.exp().flatten() - squares.exp().flatten())
+    console.out ⇇ "§\n"(squares.ln().flatten() - squares.ln().flatten())
     sit lista<i32> counts ← [-3, 4]
     sit tensor<i32, [2]> whole ← counts ↦ tensor<i32, [2]>
-    nota whole.abs().flatten()
+    console.out ⇇ "§\n"(whole.abs().flatten())
 
     sit f64 y ← 2.7
-    nota y.floor()
-    nota 3.power(2)
+    console.out ⇇ "§\n"(y.floor())
+    console.out ⇇ "§\n"(3.power(2))
     sit intervallum<numerus> wide ← 0‥10
     sit intervallum<numerus> narrow ← wide.clamp(2…8)
-    nota narrow.longitudo()
+    console.out ⇇ "§\n"(narrow.longitudo())
 
     sit lista<f32> vals ← [-1.0, 2.0, 0.0, 3.0]
     sit tensor<f32, [2, 2]> mat ← vals ↦ tensor<f32, [2, 2]>
-    nota mat.shape()
-    nota mat.mean()
-    nota mat.relu().flatten()
-    nota mat.transpose().flatten()
+    console.out ⇇ "§\n"(mat.shape())
+    console.out ⇇ "§\n"(mat.mean())
+    console.out ⇇ "§\n"(mat.relu().flatten())
+    console.out ⇇ "§\n"(mat.transpose().flatten())
     sit lista<f32> pair ← [1.0, 1.0]
     sit tensor<f32, [2]> eq ← pair ↦ tensor<f32, [2]>
-    nota eq.softmax().flatten()
+    console.out ⇇ "§\n"(eq.softmax().flatten())
 }
 
 +++ text stdout

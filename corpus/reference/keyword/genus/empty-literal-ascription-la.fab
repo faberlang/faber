@@ -11,6 +11,8 @@ related = ["genus"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # genus — empty literal ascription
 # =============================================================================
@@ -32,7 +34,7 @@ genus Calc {
 incipit {
     varia Calc c ← Calc {}
     c.set(5)
-    nota c.value
+    console.out ⇇ "§\n"(c.value)
 }
 
 +++ text stdout

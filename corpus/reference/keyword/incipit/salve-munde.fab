@@ -11,6 +11,8 @@ related = ["incipit", "nota"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     # =============================================================================
     # incipit — Canonical hello-world smoke with module-scope nota output
@@ -39,7 +41,7 @@ main {
     # BACKEND:
     #   Roundtrip harness gives this file special-case handling (canonical smoke).
 
-    print "Salve, Munde!"
+    console.out ⇇ "§\n"("Salve, Munde!")
 }
 
 +++ text stdout

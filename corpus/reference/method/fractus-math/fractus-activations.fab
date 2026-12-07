@@ -11,6 +11,8 @@ related = ["fractus-math", "fractus-elementary", "tensor", "fractus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # fractus-activations — gelu and silu on a scalar float
 # =============================================================================
@@ -57,41 +59,41 @@ main {
     let f64 m1 ← -1.0
     let f64 p2 ← 2.0
     let f64 m2 ← -2.0
-    print close64("gelu64(0)", z64.gelu(), 0.0)
-    print close64("gelu64(1)", p1.gelu(), 0.8411919906082768)
-    print close64("gelu64(-1)", m1.gelu(), -0.15880800939172329)
-    print close64("gelu64(2)", p2.gelu(), 1.954597694087775)
-    print close64("gelu64(-2)", m2.gelu(), -0.04540230591222494)
-    print close64("silu64(0)", z64.silu(), 0.0)
-    print close64("silu64(1)", p1.silu(), 0.7310585786300049)
-    print close64("silu64(-1)", m1.silu(), -0.2689414213699951)
-    print close64("silu64(2)", p2.silu(), 1.7615941559557646)
-    print close64("silu64(-2)", m2.silu(), -0.2384058440442351)
+    console.out ⇇ "§\n"(close64("gelu64(0)", z64.gelu(), 0.0))
+    console.out ⇇ "§\n"(close64("gelu64(1)", p1.gelu(), 0.8411919906082768))
+    console.out ⇇ "§\n"(close64("gelu64(-1)", m1.gelu(), -0.15880800939172329))
+    console.out ⇇ "§\n"(close64("gelu64(2)", p2.gelu(), 1.954597694087775))
+    console.out ⇇ "§\n"(close64("gelu64(-2)", m2.gelu(), -0.04540230591222494))
+    console.out ⇇ "§\n"(close64("silu64(0)", z64.silu(), 0.0))
+    console.out ⇇ "§\n"(close64("silu64(1)", p1.silu(), 0.7310585786300049))
+    console.out ⇇ "§\n"(close64("silu64(-1)", m1.silu(), -0.2689414213699951))
+    console.out ⇇ "§\n"(close64("silu64(2)", p2.silu(), 1.7615941559557646))
+    console.out ⇇ "§\n"(close64("silu64(-2)", m2.silu(), -0.2384058440442351))
 
     let f32 s1 ← 1.0
     let f32 sm1 ← -1.0
     let f32 s2 ← 2.0
     let f32 sm2 ← -2.0
-    print close32("gelu32(1)", s1.gelu(), 0.8411919906082768)
-    print close32("gelu32(-1)", sm1.gelu(), -0.15880800939172329)
-    print close32("gelu32(2)", s2.gelu(), 1.954597694087775)
-    print close32("gelu32(-2)", sm2.gelu(), -0.04540230591222494)
-    print close32("silu32(1)", s1.silu(), 0.7310585786300049)
-    print close32("silu32(-1)", sm1.silu(), -0.2689414213699951)
-    print close32("silu32(2)", s2.silu(), 1.7615941559557646)
-    print close32("silu32(-2)", sm2.silu(), -0.2384058440442351)
+    console.out ⇇ "§\n"(close32("gelu32(1)", s1.gelu(), 0.8411919906082768))
+    console.out ⇇ "§\n"(close32("gelu32(-1)", sm1.gelu(), -0.15880800939172329))
+    console.out ⇇ "§\n"(close32("gelu32(2)", s2.gelu(), 1.954597694087775))
+    console.out ⇇ "§\n"(close32("gelu32(-2)", sm2.gelu(), -0.04540230591222494))
+    console.out ⇇ "§\n"(close32("silu32(1)", s1.silu(), 0.7310585786300049))
+    console.out ⇇ "§\n"(close32("silu32(-1)", sm1.silu(), -0.2689414213699951))
+    console.out ⇇ "§\n"(close32("silu32(2)", s2.silu(), 1.7615941559557646))
+    console.out ⇇ "§\n"(close32("silu32(-2)", sm2.silu(), -0.2384058440442351))
 
     let trapping<f32> t1 ← 1.0
     let f32 t_gelu ← t1.gelu()
     let f32 t_silu ← t1.silu()
-    print t_gelu ≡ s1.gelu()
-    print t_silu ≡ s1.silu()
+    console.out ⇇ "§\n"(t_gelu ≡ s1.gelu())
+    console.out ⇇ "§\n"(t_silu ≡ s1.silu())
 
     let saturating<f32> sat1 ← 1.0
     let f32 sat_gelu ↤ sat1.gelu()
     let f32 sat_silu ↤ sat1.silu()
-    print close32("sat_gelu32(1)", sat_gelu, 0.8411919906082768)
-    print close32("sat_silu32(1)", sat_silu, 0.7310585786300049)
+    console.out ⇇ "§\n"(close32("sat_gelu32(1)", sat_gelu, 0.8411919906082768))
+    console.out ⇇ "§\n"(close32("sat_silu32(1)", sat_silu, 0.7310585786300049))
 }
 
 +++ text stdout

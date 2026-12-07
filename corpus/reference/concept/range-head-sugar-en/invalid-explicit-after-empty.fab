@@ -15,31 +15,33 @@ exit = 70
 stderr_contains = "range step must be positive"
 
 +++ faber
+import from "norma:console"
+
 fn bound() → int {
-    print "bound"
+    console.out ⇇ "§\n"("bound")
     return -3
 }
 
 fn good() → int {
-    print "good"
+    console.out ⇇ "§\n"("good")
     return 2
 }
 
 fn bad() → int {
-    print "bad"
+    console.out ⇇ "§\n"("bad")
     return 0
 }
 
 main {
     for inclusive bound() step good() let i {
-        print "unreached implied"
+        console.out ⇇ "§\n"("unreached implied")
     }
 
     for range 0 … bound() step bad() let j {
-        print "unreached explicit"
+        console.out ⇇ "§\n"("unreached explicit")
     }
 
-    print "unreached after"
+    console.out ⇇ "§\n"("unreached after")
 }
 
 +++ text stdout

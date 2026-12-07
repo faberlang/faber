@@ -11,6 +11,8 @@ related = ["↦", "list<b8>", "lista", "numerus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Boundary bridge from list<b8> to lista<u8>.
 # =============================================================================
@@ -43,8 +45,8 @@ main {
     let list<b8> raw ← |de ad be ef|
     let list<u8> asList ← raw ↦ list<u8>
     let list<b8> back ← asList ↦ list<b8>
-    print asList.length()
-    print back.length()
+    console.out ⇇ "§\n"(asList.length())
+    console.out ⇇ "§\n"(back.length())
 }
 
 +++ text stdout

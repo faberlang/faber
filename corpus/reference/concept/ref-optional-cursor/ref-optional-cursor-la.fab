@@ -10,6 +10,8 @@ related = ["de", "nihil", "sit", "varia"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # de-cursor-optionalis — cursor lectissimus, solum legens, super optionalem
 # =============================================================================
@@ -64,8 +66,8 @@ incipit {
     sit Nodus c ← Nodus { valor = 3 }
     sit Nodus b ← Nodus { valor = 2, proximus = c }
     sit Nodus a ← Nodus { valor = 1, proximus = b }
-    nota ultimus(a)
-    nota longitudo(a)
+    console.out ⇇ "§\n"(ultimus(a))
+    console.out ⇇ "§\n"(longitudo(a))
 }
 
 +++ text stdout

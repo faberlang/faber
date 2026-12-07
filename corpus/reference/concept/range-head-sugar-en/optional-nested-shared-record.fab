@@ -11,6 +11,8 @@ syntax = "<class> ∪ none"
 related = ["reduce", "first"]
 
 +++ faber
+import from "norma:console"
+
 class Inner { mut int value }
 class Outer { let Inner ∪ none item }
 class MutableOuter { mut Inner ∪ none item }
@@ -28,37 +30,37 @@ main {
     mut Inner original ← Inner { value = 1 }
     let Outer ∪ none held ← wrap(original)
     let Outer ∪ none same ← wrap(original)
-    print held ≡ same
+    console.out ⇇ "§\n"(held ≡ same)
     let Outer fallback ← Outer { item = null }
     let Outer outer ← held coalesce fallback
     mut Inner alternative ← Inner { value = 0 }
     let Inner alias ← outer.item coalesce alternative
     original.value ← original.value + 6
-    print alias.value
+    console.out ⇇ "§\n"(alias.value)
     let Outer duplicate ← copy outer
     let Outer ∪ none duplicate_opt ← copy held
     let Outer ∪ none absent ← null
     let Outer ∪ none copied_absent ← copy absent
-    print copied_absent is none
+    console.out ⇇ "§\n"(copied_absent is none)
     let Outer cloned_outer ← cloned(copy outer)
     original.value ← 8
     let Inner duplicate_inner ← duplicate.item coalesce alternative
     let Inner cloned_inner ← cloned_outer.item coalesce alternative
-    print duplicate_inner.value
-    print cloned_inner.value
-    print duplicate_opt is none
+    console.out ⇇ "§\n"(duplicate_inner.value)
+    console.out ⇇ "§\n"(cloned_inner.value)
+    console.out ⇇ "§\n"(duplicate_opt is none)
     mut MutableOuter ∪ none mutable_held ← MutableOuter { item = original }
     mut MutableOuter mutable_fallback ← MutableOuter { item = null }
     mut MutableOuter mutable_outer ← mutable_held coalesce mutable_fallback
     let MutableOuter snapshot_outer ← copy mutable_outer
     original.value ← 9
     let Inner snapshot_inner ← snapshot_outer.item coalesce alternative
-    print snapshot_inner.value
+    console.out ⇇ "§\n"(snapshot_inner.value)
     let Inner read_back ← mutable_outer.item coalesce alternative
-    print read_back.value
+    console.out ⇇ "§\n"(read_back.value)
     mutable_outer.item ← null
-    print mutable_outer.item is none
-    print outer.item is none
+    console.out ⇇ "§\n"(mutable_outer.item is none)
+    console.out ⇇ "§\n"(outer.item is none)
     mutable_outer.item ← original
     original.value ← 10
     let Inner stored_alias ← mutable_outer.item coalesce alternative
@@ -76,8 +78,8 @@ main {
     mut Totals totals ← Totals { best = null }
     let Totals ∪ none present ← totals
     totals.best ← reduce via max exclusive 3
-    print totals.best
-    print present is none
+    console.out ⇇ "§\n"(totals.best)
+    console.out ⇇ "§\n"(present is none)
 }
 
 +++ text stdout

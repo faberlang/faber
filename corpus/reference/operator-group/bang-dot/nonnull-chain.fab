@@ -12,6 +12,8 @@ related = ["!.", "![", "!("]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # !. — Asserted member, index, and call access on known-present values.
 # =============================================================================
@@ -44,10 +46,10 @@ class Persona {
 
 main {
     let Persona ∪ none p ← Persona { nomen = "Marcus", urbs = "Roma" }
-    print p!.nomen
-    print p!.urbs
+    console.out ⇇ "§\n"(p!.nomen)
+    console.out ⇇ "§\n"(p!.urbs)
     let list<string, [3]> litterae ← ["a", "b", "c"]
-    print litterae![0]
+    console.out ⇇ "§\n"(litterae![0])
 }
 
 +++ text stdout

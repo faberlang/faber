@@ -15,15 +15,17 @@ exit = 70
 stderr_contains = "bounded collection push at capacity"
 
 +++ faber
+import from "norma:console"
+
 class Box {
     mut list<int, [1]> values
 }
 
 main {
     mut Box box ← Box { values = [1] }
-    print "before"
+    console.out ⇇ "§\n"("before")
     box.values.append(2)
-    print "after"
+    console.out ⇇ "§\n"("after")
 }
 
 +++ text stdout

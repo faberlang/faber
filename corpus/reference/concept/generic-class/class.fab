@@ -11,6 +11,8 @@ related = ["generic", "genus", "functio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # generic — generic classes
 # =============================================================================
@@ -78,21 +80,21 @@ fn mk<T>(T x) → Box<T> {
 main {
     mut Box<int> b ← Box<int> { v = 3 }
     b.set(b.get() + 1)
-    print b.get()
+    console.out ⇇ "§\n"(b.get())
     let Box<string> s ← Box<string> { v = "x" }
-    print s.get()
+    console.out ⇇ "§\n"(s.get())
     let Pair<int, string> p ← Pair<int, string> { a = 1, b = "z" }
     let Pair<string, int> q ← p.swap()
-    print q.a
-    print q.b
+    console.out ⇇ "§\n"(q.a)
+    console.out ⇇ "§\n"(q.b)
     let Box<Box<int>> n ← wrap(3)
-    print n.v.v
+    console.out ⇇ "§\n"(n.v.v)
     let Box<int> m ← mk(4)
-    print m.v
+    console.out ⇇ "§\n"(m.v)
     let Box<string> u ← mk("q")
-    print u.v
+    console.out ⇇ "§\n"(u.v)
     let Box<int> c ← Box { v = 6 }
-    print c.v
+    console.out ⇇ "§\n"(c.v)
 }
 
 +++ text stdout

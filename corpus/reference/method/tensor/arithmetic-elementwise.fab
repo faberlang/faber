@@ -11,6 +11,8 @@ related = ["tensor", "fractus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — Tensor elementwise arithmetic with +, -, and ⊙.
 # =============================================================================
@@ -43,7 +45,7 @@ main {
     let tf32[2, 2] diff ← sum - b
     let tf32[2, 2] prod ← diff ⊙ a
     let list<f32> out ← prod.flatten()
-    print out
+    console.out ⇇ "§\n"(out)
 }
 
 +++ text stdout

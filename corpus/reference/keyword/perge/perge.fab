@@ -13,6 +13,8 @@ related = ["rumpe", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # perge — Continues with the next loop iteration.
 # =============================================================================
@@ -44,7 +46,7 @@ main {
             continue
         }
 
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # Continue in nested loop
@@ -54,7 +56,7 @@ main {
                 continue
             }
 
-            print "exterior←§, interior←§"(exterior, interior)
+            console.out ⇇ "§\n"("exterior←§, interior←§"(exterior, interior))
         }
     }
 }

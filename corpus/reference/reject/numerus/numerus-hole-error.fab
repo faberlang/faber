@@ -17,6 +17,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # =============================================================================
 # numerus — Retired numeric marker hole (expect parse error).
 # =============================================================================
@@ -41,5 +43,5 @@ check_only = true
 
 main {
     let int<_> width ← 1 ∷ i32
-    print width
+    console.out ⇇ "§\n"(width)
 }

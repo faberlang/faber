@@ -12,6 +12,8 @@ diagnostics = ["E1832"]
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit lista<numerus, [4]> a ← [1]
     de lista<numerus, [4]> visus ← a
@@ -21,5 +23,5 @@ incipit {
         visus ← internum
     }
 
-    nota visus[0]
+    console.out ⇇ "§\n"(visus[0])
 }

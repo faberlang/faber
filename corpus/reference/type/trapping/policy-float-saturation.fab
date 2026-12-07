@@ -10,6 +10,8 @@ summary = "Saturating float stores clamp infinities and preserve finite width ro
 related = ["trapping", "saturating"]
 
 +++ faber
+import from "norma:console"
+
 main {
     let f64 large ← 1.0e300
     let saturating<f32> positive ← large ↦ saturating<f32>
@@ -17,19 +19,19 @@ main {
     # Exact comparisons do not round literal operands to f32.
     let f32 maximum ← 3.4028235e38
     let f32 minimum ← -maximum
-    print maximum ≡ (positive ↦ f32)
-    print minimum ≡ (negative ↦ f32)
+    console.out ⇇ "§\n"(maximum ≡ (positive ↦ f32))
+    console.out ⇇ "§\n"(minimum ≡ (negative ↦ f32))
     let f32 fraction ← 0.1
     let saturating<f32> small ← fraction ↦ saturating<f32>
-    print fraction ≡ (small ↦ f32)
+    console.out ⇇ "§\n"(fraction ≡ (small ↦ f32))
     let saturating<f64> parsed ← "1.25" ↦ saturating<f64>
-    print 1.25 ≡ (parsed ↦ f64)
+    console.out ⇇ "§\n"(1.25 ≡ (parsed ↦ f64))
     let d64 decimal ← 2.5
     let saturating<f64> converted ← decimal ↦ saturating<f64>
-    print 2.5 ≡ (converted ↦ f64)
+    console.out ⇇ "§\n"(2.5 ≡ (converted ↦ f64))
     let d64 tenth ← 0.1
     let saturating<f32> decimal_small ← tenth ↦ saturating<f32>
-    print fraction ≡ (decimal_small ↦ f32)
+    console.out ⇇ "§\n"(fraction ≡ (decimal_small ↦ f32))
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["lista", "⊙", "⊘", "÷", "%", "longitudo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista — % ÷ ⊙ ⊘ and unary minus over numeric lists
 # =============================================================================
@@ -72,30 +74,30 @@ fn total(list<f32, [4]> x, list<f32, [4]> y) → int {
 main {
     let list<f32> a ← [1.5, 2.5, 4.0]
     let list<f32> b ← [2.0, 4.0, 8.0]
-    print scaled(a)
-    print shifted(a)
-    print a % 2.0
-    print 9.0 % b
+    console.out ⇇ "§\n"(scaled(a))
+    console.out ⇇ "§\n"(shifted(a))
+    console.out ⇇ "§\n"(a % 2.0)
+    console.out ⇇ "§\n"(9.0 % b)
     # A float lift floors like the scalar operator (ruling 14, F9 ruling 29):
     # the remainder takes the divisor's sign.
     let list<f32> signs ← [-7.5, 7.5]
     let f32 neg_two ← -2.0
-    print signs % 2.0
-    print signs % neg_two
-    print a ÷ b
-    print 3.0 ÷ b
-    print -a
+    console.out ⇇ "§\n"(signs % 2.0)
+    console.out ⇇ "§\n"(signs % neg_two)
+    console.out ⇇ "§\n"(a ÷ b)
+    console.out ⇇ "§\n"(3.0 ÷ b)
+    console.out ⇇ "§\n"(-a)
     let list<int> n ← [7, 8, -9]
     let list<int> m ← [2, 3, 4]
-    print products(n, m)
-    print quotients(n, m)
-    print n % 4
-    print n ÷ m
-    print -n
+    console.out ⇇ "§\n"(products(n, m))
+    console.out ⇇ "§\n"(quotients(n, m))
+    console.out ⇇ "§\n"(n % 4)
+    console.out ⇇ "§\n"(n ÷ m)
+    console.out ⇇ "§\n"(-n)
     let list<u8> bytes ← [200, 100, 50]
     let list<u8> more ← [100, 100, 100]
     let list<u16> wide ← bytes + more
-    print wide
+    console.out ⇇ "§\n"(wide)
     mut list<f32, [4]> p ← empty
     p.append(1.0)
     p.append(2.0)
@@ -103,10 +105,10 @@ main {
     q.append(4.0)
     q.append(5.0)
     let list<f32, [4]> sum ← p + q
-    print sum
-    print sum.length()
-    print 10.0 - p
-    print total(p, q)
+    console.out ⇇ "§\n"(sum)
+    console.out ⇇ "§\n"(sum.length())
+    console.out ⇇ "§\n"(10.0 - p)
+    console.out ⇇ "§\n"(total(p, q))
 }
 
 +++ text stdout

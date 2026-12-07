@@ -12,6 +12,8 @@ related = ["tabula", "copia", "∷", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista — Generic ordered collection type.
 # =============================================================================
@@ -48,9 +50,9 @@ main {
     let int ∪ none ultimusremotus ← res.remove_last()
     res.reverse()
     res.sort()
-    print res
-    print primusremotus
-    print ultimusremotus
+    console.out ⇇ "§\n"(res)
+    console.out ⇇ "§\n"(primusremotus)
+    console.out ⇇ "§\n"(ultimusremotus)
 }
 
 +++ text stdout

@@ -10,6 +10,8 @@ related = ["f32", "f64"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # f64 — products round before a surrounding addition or subtraction
 # =============================================================================
@@ -32,7 +34,7 @@ main {
     let f64 b ← 1.0 + e
     let f64 c ← 1.0 - e
     let f64 result ← a - b * c
-    print result
+    console.out ⇇ "§\n"(result)
 }
 
 +++ text stdout

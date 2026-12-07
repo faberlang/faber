@@ -12,6 +12,8 @@ related = ["genus", "implendum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # implet — Dispatch through an interface-typed parameter
 # =============================================================================
@@ -34,7 +36,7 @@ fn nomen_of(Nominatum civis) → string {
 
 main {
     let Civis civis ← Civis { nomen = "Aurelia" }
-    print nomen_of(civis)
+    console.out ⇇ "§\n"(nomen_of(civis))
 }
 
 +++ text stdout

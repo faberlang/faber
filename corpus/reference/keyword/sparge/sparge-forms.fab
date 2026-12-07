@@ -11,6 +11,8 @@ related = ["lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sparge — the spread forms on one page
 # =============================================================================
@@ -60,22 +62,22 @@ main {
     # (a) twice, empty, inline literal, mixed with positionals
     let list<int> a ← [1, 2]
     let list<int> e ← empty
-    print [spread a, spread a]
-    print [0, spread e, 9]
-    print [spread [7, 8], spread a]
-    print varsum([spread a, 3])
+    console.out ⇇ "§\n"([spread a, spread a])
+    console.out ⇇ "§\n"([0, spread e, 9])
+    console.out ⇇ "§\n"([spread [7, 8], spread a])
+    console.out ⇇ "§\n"(varsum([spread a, 3]))
 
     # (b) self-alias: the source is read before the store lands
     mut list<int> b ← [1, 2]
     b ← [spread b, spread b]
-    print b
+    console.out ⇇ "§\n"(b)
     let list<int> c ← [spread b]
     b.append(9)
-    print c.length()
+    console.out ⇇ "§\n"(c.length())
 
     # (c) the whole argument list expands into positional parameters
     let list<int> d ← [1, 2, 3]
-    print sum3(spread d)
+    console.out ⇇ "§\n"(sum3(spread d))
 }
 
 +++ text stdout

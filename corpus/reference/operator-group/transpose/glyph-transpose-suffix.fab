@@ -10,6 +10,8 @@ related = ["tensor", "matmul"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⊺ — postfix transpose suffix, used as a value.
 # =============================================================================
@@ -33,11 +35,11 @@ main {
     let list<f32> fa ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[2, 3] a ← fa ↦ tensor<f32, [2, 3]>
     let tf32[3, 2] t ← a ⊺.materialize()
-    print t.flatten()
+    console.out ⇇ "§\n"(t.flatten())
     let tf32[2, 2] g ← a ⋅ a ⊺
-    print g.flatten()
+    console.out ⇇ "§\n"(g.flatten())
     let tf32[2, 3] back ← a ⊺⊺.materialize()
-    print back.flatten()
+    console.out ⇇ "§\n"(back.flatten())
 }
 
 +++ text stdout

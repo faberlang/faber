@@ -11,6 +11,8 @@ related = ["genus", "lista", "functio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A returned record stored in a returned list remains valid after its creator exits.
 # The second call reuses the creator's stack frame, so the first list must own its
 # record value rather than retain a pointer into that frame.
@@ -31,10 +33,10 @@ fn make_list(int seed) → list<Punctum> {
 main {
     let list<Punctum> first ← make_list(10)
     let list<Punctum> second ← make_list(20)
-    print first[0].x
-    print first[0].y
-    print second[0].x
-    print second[0].y
+    console.out ⇇ "§\n"(first[0].x)
+    console.out ⇇ "§\n"(first[0].y)
+    console.out ⇇ "§\n"(second[0].x)
+    console.out ⇇ "§\n"(second[0].y)
 }
 
 +++ text stdout

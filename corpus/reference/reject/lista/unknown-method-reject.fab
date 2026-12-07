@@ -16,6 +16,8 @@ diagnostic = "E0547"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista — Calling a method a list does not have is refused by name.
 # =============================================================================
@@ -36,5 +38,5 @@ check_only = true
 
 main {
     let list<int> xs ← [1]
-    print xs.frobnicate()
+    console.out ⇇ "§\n"(xs.frobnicate())
 }

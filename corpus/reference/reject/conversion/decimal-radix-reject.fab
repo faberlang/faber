@@ -16,6 +16,8 @@ locale = "en"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # decimal radix hint — a scaled decimal has no radix digits
 # =============================================================================
@@ -40,5 +42,5 @@ check_only = true
 
 main {
     let _ v ← "ff" ↦ d64 via hex
-    print v
+    console.out ⇇ "§\n"(v)
 }

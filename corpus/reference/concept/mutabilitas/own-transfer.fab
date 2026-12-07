@@ -10,6 +10,8 @@ related = ["own"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — own transfer (MU-3)
 # =============================================================================
@@ -17,7 +19,7 @@ locale = "en"
 main {
     let list<int> a ← own [1, 2, 3]
     let list<int> b ← own a
-    print b.length()
+    console.out ⇇ "§\n"(b.length())
 }
 
 +++ text stdout

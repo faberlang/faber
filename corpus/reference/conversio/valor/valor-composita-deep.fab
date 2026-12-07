@@ -11,6 +11,8 @@ related = ["↦", "⊥", "valor", "genus", "lista", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # valor-composita-deep — the deeper rows of a composite behind a valor
 # =============================================================================
@@ -55,35 +57,35 @@ main {
     let Punctum punctum ← Punctum { x = 3, y = 4 }
     let Linea linea ← Linea { nomen = "recta", puncta = [punctum] }
     let value boxedLinea ← linea ↦ value
-    print boxedLinea
+    console.out ⇇ "§\n"(boxedLinea)
     let Linea backLinea ← boxedLinea ↦ Linea
-    print backLinea.nomen
-    print backLinea.puncta.length()
+    console.out ⇇ "§\n"(backLinea.nomen)
+    console.out ⇇ "§\n"(backLinea.puncta.length())
     let Figura figura ← Figura { basis = linea, notae = [1, 2] }
     let value boxedFigura ← figura ↦ value
-    print boxedFigura
+    console.out ⇇ "§\n"(boxedFigura)
     let Figura backFigura ← boxedFigura ↦ Figura
-    print backFigura.basis.nomen
+    console.out ⇇ "§\n"(backFigura.basis.nomen)
     let list<Punctum> ordo ← [punctum]
     let value boxedOrdo ← ordo ↦ value
-    print boxedOrdo
+    console.out ⇇ "§\n"(boxedOrdo)
     let list<Punctum> backOrdo ← boxedOrdo ↦ list<Punctum>
-    print backOrdo.length()
+    console.out ⇇ "§\n"(backOrdo.length())
 
     # 2. Integer elements widen to float; the wrong shape takes the recovery.
     let list<int> numeri ← [1, 2]
     let value boxedNumeri ← numeri ↦ value
     let list<float> widened ← boxedNumeri ↦ list<float>
-    print widened
+    console.out ⇇ "§\n"(widened)
     let list<string> wrong ← boxedNumeri ↦ list<string> ⊥ ["none"]
-    print wrong
+    console.out ⇇ "§\n"(wrong)
     let Punctum missing ← boxedNumeri ↦ Punctum ⊥ punctum
-    print missing.x
+    console.out ⇇ "§\n"(missing.x)
 
     # 3. A tensor behind a valor prints as the flat list of its elements.
     let tensor<f32, [2]> grid ← [1.5, 2.5] ↦ tensor<f32, [2]>
     let value boxedGrid ← grid ↦ value
-    print boxedGrid
+    console.out ⇇ "§\n"(boxedGrid)
 }
 
 +++ text stdout

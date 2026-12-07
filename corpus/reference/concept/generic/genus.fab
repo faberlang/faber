@@ -11,6 +11,8 @@ related = ["generic", "discretio", "implendum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # generic — Generic discretio and implendum declarations
 # =============================================================================
@@ -63,7 +65,7 @@ fn describe(Resultatus<int> r) → string {
 }
 
 main {
-    print "generic genus and implendum parata"
+    console.out ⇇ "§\n"("generic genus and implendum parata")
 }
 
 +++ text stdout

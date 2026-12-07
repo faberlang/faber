@@ -11,6 +11,8 @@ related = ["functio", "⇥", "iace", "redde"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — Failable function-value callback: (string, int) → Tensor ⇥ LookupError
 # =============================================================================
@@ -66,7 +68,7 @@ main {
         let tensor<f32, [1]> t ← apply(lookup_throw, "missing", 0)
     }
     catch err {
-        warn "threw"
+        console.err ⇇ "§\n"("threw")
     }
 }
 

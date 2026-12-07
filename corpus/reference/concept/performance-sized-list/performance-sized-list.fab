@@ -10,6 +10,8 @@ related = ["lista", "itera", "performance-fast-forms"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Both branches append the same runtime input sequence of 200,000 values.
 # The benchmark argument repeats construction and summation 50 times; corpus
 # execution takes the default single sweep.
@@ -71,7 +73,7 @@ main args args {
         total ← total + 0 * repeat
     }
 
-    print total
+    console.out ⇇ "§\n"(total)
 }
 
 +++ text stdout

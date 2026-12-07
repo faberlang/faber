@@ -13,6 +13,8 @@ locale = "en"
 [case.targets.python]
 
 +++ faber
+import from "norma:console"
+
 # Grouped scans keep one accumulator for each key, including recurring keys.
 @ public
 kernel parity_prefixes(tf32[6] xs) → tf32[6] {
@@ -72,9 +74,9 @@ test "offset grouped keys accumulate during descending traversal" {
 main {
     let tf32[6] xs ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [6]>
     let tf32[4] ys ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
-    print parity_prefixes(xs)
-    print suffixes(ys)
-    print offset_parity_suffixes(xs)
+    console.out ⇇ "§\n"(parity_prefixes(xs))
+    console.out ⇇ "§\n"(suffixes(ys))
+    console.out ⇇ "§\n"(offset_parity_suffixes(xs))
 }
 
 +++ text stdout

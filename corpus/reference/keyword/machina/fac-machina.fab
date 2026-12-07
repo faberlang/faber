@@ -16,6 +16,8 @@ no_expected = "declaration-only"
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # do device — a checked device-resident region
 # =============================================================================
@@ -61,6 +63,6 @@ incipit {
         }
     }
     cape err {
-        nota err
+        console.out ⇇ "§\n"(err)
     }
 }

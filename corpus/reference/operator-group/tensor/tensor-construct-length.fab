@@ -11,6 +11,8 @@ related = ["tensor", "↦", "⇥", "⊥", "fac", "cape", "Figura"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor.construct — the bridge reports a wrong length on its ⇥ string channel.
 # =============================================================================
@@ -60,13 +62,13 @@ main {
     let list<int> exact ← [1, 2, 3, 4]
     let list<int> short ← [1]
     let list<int> long ← [1, 2, 3, 4, 5]
-    print caughtStore(exact)
-    print caughtStore(short)
-    print caughtStore(long)
-    print caughtNamed(exact)
-    print caughtNamed(short)
-    print coalescedConstruct(exact)
-    print coalescedConstruct(short)
+    console.out ⇇ "§\n"(caughtStore(exact))
+    console.out ⇇ "§\n"(caughtStore(short))
+    console.out ⇇ "§\n"(caughtStore(long))
+    console.out ⇇ "§\n"(caughtNamed(exact))
+    console.out ⇇ "§\n"(caughtNamed(short))
+    console.out ⇇ "§\n"(coalescedConstruct(exact))
+    console.out ⇇ "§\n"(coalescedConstruct(short))
 }
 
 +++ text stdout

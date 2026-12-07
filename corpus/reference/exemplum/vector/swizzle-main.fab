@@ -11,15 +11,17 @@ related = ["vector", "gpu", "nucleum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn permute(vf32[4] v) → vf32[4] {
     return v.swizzle("wzyx")
 }
 
 main {
     let vf32[4] v ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
-    print permute(v)
-    print permute(v).dot(v)
-    print permute(permute(v))
+    console.out ⇇ "§\n"(permute(v))
+    console.out ⇇ "§\n"(permute(v).dot(v))
+    console.out ⇇ "§\n"(permute(permute(v)))
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["si", "sin", "secus", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # elif — a block-scoped binding in an elif or else arm, inside a loop
 # =============================================================================
@@ -188,20 +190,20 @@ fn elif_value(int x) → string {
 }
 
 main {
-    print elif_chain([1, 2, 3], "a").length()
-    print elif_chain([1, 2, 3], "b").length()
-    print elif_chain([1, 2, 3], "c").length()
-    print elif_chain([1, 2, 3], "b")
-    print if_else([1, 2, 3], "a")
-    print if_else([1, 2, 3], "z")
-    print ladder([1, 2, 3, 4])
-    print nested([1, 2, 3], "z")
-    print nested([1, 2, 3], "a")
-    print arms([1, 2, 3])
-    print block_scope([1, 2])
-    print elif_value(1)
-    print elif_value(2)
-    print elif_value(3)
+    console.out ⇇ "§\n"(elif_chain([1, 2, 3], "a").length())
+    console.out ⇇ "§\n"(elif_chain([1, 2, 3], "b").length())
+    console.out ⇇ "§\n"(elif_chain([1, 2, 3], "c").length())
+    console.out ⇇ "§\n"(elif_chain([1, 2, 3], "b"))
+    console.out ⇇ "§\n"(if_else([1, 2, 3], "a"))
+    console.out ⇇ "§\n"(if_else([1, 2, 3], "z"))
+    console.out ⇇ "§\n"(ladder([1, 2, 3, 4]))
+    console.out ⇇ "§\n"(nested([1, 2, 3], "z"))
+    console.out ⇇ "§\n"(nested([1, 2, 3], "a"))
+    console.out ⇇ "§\n"(arms([1, 2, 3]))
+    console.out ⇇ "§\n"(block_scope([1, 2]))
+    console.out ⇇ "§\n"(elif_value(1))
+    console.out ⇇ "§\n"(elif_value(2))
+    console.out ⇇ "§\n"(elif_value(3))
 }
 
 +++ text stdout

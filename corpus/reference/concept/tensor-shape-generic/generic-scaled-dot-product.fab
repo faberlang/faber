@@ -11,6 +11,8 @@ related = ["tensor", "magnitudo", "functio", "matmul"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # tensor-shape-generic — generic scaled_dot_product (shape-changing contracts)
 # =============================================================================
@@ -48,7 +50,7 @@ functio scaled_dot_product<magnitudo B, magnitudo D>(tensor<f32, [B, D]> qb, ten
     redde context
 }
 
-nota "shape-generic scaled_dot_product parata"
+console.out ⇇ "§\n"("shape-generic scaled_dot_product parata")
 
 +++ text stdout
 shape-generic scaled_dot_product parata

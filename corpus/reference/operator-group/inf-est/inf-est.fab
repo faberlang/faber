@@ -11,6 +11,8 @@ related = ["inf", "valor", "est", "↦", "⊥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # inf-est — type tests on a `valor` that holds an integer
 # =============================================================================
@@ -95,44 +97,44 @@ main {
     let inf u64_max ← 18446744073709551615
 
     # 1. The tag table: an integer, at the edges of `i64` and `u64`.
-    print probe(small ↦ value)
-    print probe(int_max ↦ value)
-    print probe(past_int ↦ value)
-    print probe(u64_max ↦ value)
-    print probe(past_u64 ↦ value)
-    print probe(int_min ↦ value)
-    print probe(below_int ↦ value)
+    console.out ⇇ "§\n"(probe(small ↦ value))
+    console.out ⇇ "§\n"(probe(int_max ↦ value))
+    console.out ⇇ "§\n"(probe(past_int ↦ value))
+    console.out ⇇ "§\n"(probe(u64_max ↦ value))
+    console.out ⇇ "§\n"(probe(past_u64 ↦ value))
+    console.out ⇇ "§\n"(probe(int_min ↦ value))
+    console.out ⇇ "§\n"(probe(below_int ↦ value))
 
     # 2. Not integers: a float, text and a boolean fail every integer test.
-    print probe(1.5 ↦ value)
-    print probe("7" ↦ value)
-    print probe(true ↦ value)
+    console.out ⇇ "§\n"(probe(1.5 ↦ value))
+    console.out ⇇ "§\n"(probe("7" ↦ value))
+    console.out ⇇ "§\n"(probe(true ↦ value))
 
     # Negated width tests use the same erased integer rule as positive tests.
     # Bind first: `print (...)` is a call to the output word, not an output statement.
     let value small_value ← small ↦ value
     let value past_int_value ← past_int ↦ value
     let value text_value ← "7" ↦ value
-    print small_value not is u64
-    print past_int_value not is u64
-    print text_value not is u64
+    console.out ⇇ "§\n"(small_value not is u64)
+    console.out ⇇ "§\n"(past_int_value not is u64)
+    console.out ⇇ "§\n"(text_value not is u64)
 
     # 3. `is int` guards `↦ int`; `is inf` guards `↦ inf`.
-    print narrow(small ↦ value)
-    print narrow(int_min ↦ value)
-    print narrow(past_int ↦ value)
-    print narrow(1.5 ↦ value)
-    print widen(past_u64 ↦ value)
-    print widen(below_int ↦ value)
-    print widen("7" ↦ value)
+    console.out ⇇ "§\n"(narrow(small ↦ value))
+    console.out ⇇ "§\n"(narrow(int_min ↦ value))
+    console.out ⇇ "§\n"(narrow(past_int ↦ value))
+    console.out ⇇ "§\n"(narrow(1.5 ↦ value))
+    console.out ⇇ "§\n"(widen(past_u64 ↦ value))
+    console.out ⇇ "§\n"(widen(below_int ↦ value))
+    console.out ⇇ "§\n"(widen("7" ↦ value))
 
     # 4. A guarded return in a failable function: the handler only runs on a throw.
     do {
-        print attempt(1)
-        print attempt(9)
+        console.out ⇇ "§\n"(attempt(1))
+        console.out ⇇ "§\n"(attempt(9))
     }
     catch err {
-        print "outer: §"(err)
+        console.out ⇇ "§\n"("outer: §"(err))
     }
 }
 

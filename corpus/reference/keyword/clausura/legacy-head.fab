@@ -12,6 +12,8 @@ related = ["clausura", "∴"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # clausura — legacy lambda head
 # =============================================================================
@@ -35,9 +37,9 @@ locale = "en"
 
 main {
     let _ a ← fn (int x) ∴ x * 2
-    print a(5)
+    console.out ⇇ "§\n"(a(5))
     let _ b ← fn (int x, int y) ∴ x + y
-    print b(2, 3)
+    console.out ⇇ "§\n"(b(2, 3))
 }
 
 +++ text stdout

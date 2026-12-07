@@ -12,6 +12,8 @@ related = ["forma", "scriptum", "string", "textus", "§"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # named-holes — Named template holes and erased positional rendering.
 # =============================================================================
@@ -33,26 +35,26 @@ locale = "en"
 main {
     # A labeled actual fills the named hole.
     let _ named ← "§{greet} world"(greet: "Salve")
-    print named
+    console.out ⇇ "§\n"(named)
 
     # A named and an anonymous hole share one positional sequence.
     let _ mixed ← "§{greet} §"("Salve", "Mundus")
-    print mixed
+    console.out ⇇ "§\n"(mixed)
 
     # Named-hole erasure renders the same as the positional § form.
     let _ erased ← "§{greet} world"("Salve")
-    print erased
+    console.out ⇇ "§\n"(erased)
 
     # Forma capture accepts labels but stores only erased template text.
     let _ captured ← `where id = §{id}`(id: "42")
-    print captured.template
+    console.out ⇇ "§\n"(captured.template)
 
     # An indexed hole selects its argument and may repeat; one value serves all
     # occurrences of its number.
-    print "§0, §0, §0, and §1"("her", "me")
+    console.out ⇇ "§\n"("§0, §0, §0, and §1"("her", "me"))
 
     # The selection follows the hole number, not left-to-right order.
-    print "§1 then §0"("a", "b")
+    console.out ⇇ "§\n"("§1 then §0"("a", "b"))
 }
 
 +++ text stdout

@@ -10,6 +10,8 @@ related = ["itera", "thread", "kernel", "machina", "performance-fast-forms"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Sequential, host-threaded, and kernel forms perform the same elementwise map.
 fn map_sequential(tensor<f32, [16]> source, mut tensor<f32, [16]> output) → void {
     for exclusive 16 let i {
@@ -48,7 +50,7 @@ main args args {
         map_sequential(source, mut output)
     }
 
-    print output[[15]]
+    console.out ⇇ "§\n"(output[[15]])
 }
 
 +++ text stdout

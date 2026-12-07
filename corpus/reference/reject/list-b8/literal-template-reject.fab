@@ -16,6 +16,8 @@ diagnostic = "E1217"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # list<b8> — a byte-list literal is not a callable template
 # =============================================================================
@@ -39,5 +41,5 @@ check_only = true
 main {
     let _ id ← 1
     let _ bad ← |00|(id)
-    print bad
+    console.out ⇇ "§\n"(bad)
 }

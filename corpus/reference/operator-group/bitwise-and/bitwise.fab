@@ -12,6 +12,8 @@ related = ["∨", "⊻", "¬", "⇐", "⇒"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ∧ — Bitwise and, or, xor, not, and shifts on numerus operands.
 # =============================================================================
@@ -43,16 +45,16 @@ main {
     let _ persona ← 12
     let _ coniuncta ← vexilla ∧ persona
     # 8 (0b1000)
-    print coniuncta
+    console.out ⇇ "§\n"(coniuncta)
     let _ diversa ← vexilla ⊻ persona
     # 6 (0b0110)
-    print diversa
+    console.out ⇇ "§\n"(diversa)
     let _ sinistra ← 1 ⇐ 4
     # 16
-    print sinistra
+    console.out ⇇ "§\n"(sinistra)
     let _ dextra ← 16 ⇒ 2
     # 4
-    print dextra
+    console.out ⇇ "§\n"(dextra)
 }
 
 +++ text stdout

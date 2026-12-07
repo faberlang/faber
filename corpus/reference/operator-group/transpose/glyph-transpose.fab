@@ -11,6 +11,8 @@ related = ["tensor", "⋅"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⊺ — rank-2 postfix transpose.
 # =============================================================================
@@ -40,10 +42,10 @@ main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     mut tf32[2, 2] input ← flat ↦ tensor<f32, [2, 2]>
     mut tf32[2, 2] output ← transpose_demo(input)
-    print output.get([0, 0])
-    print output.get([0, 1])
-    print output.get([1, 0])
-    print output.get([1, 1])
+    console.out ⇇ "§\n"(output.get([0, 0]))
+    console.out ⇇ "§\n"(output.get([0, 1]))
+    console.out ⇇ "§\n"(output.get([1, 0]))
+    console.out ⇇ "§\n"(output.get([1, 1]))
 }
 
 +++ text stdout

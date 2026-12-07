@@ -13,6 +13,8 @@ related = ["si", "redde", "clausura", "ergo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ergo — Compact statement bodies via ergo and valued-return bodies via ∴.
 # =============================================================================
@@ -56,9 +58,9 @@ fn inveni(list<int> res, int quaesitum) → int ∪ none {
 }
 
 main {
-    print clamp(-5)
-    print clamp(150)
-    print inveni([10, 20, 42], 42)
+    console.out ⇇ "§\n"(clamp(-5))
+    console.out ⇇ "§\n"(clamp(150))
+    console.out ⇇ "§\n"(inveni([10, 20, 42], 42))
 }
 
 +++ text stdout

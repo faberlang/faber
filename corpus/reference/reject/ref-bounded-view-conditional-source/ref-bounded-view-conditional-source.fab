@@ -15,11 +15,13 @@ diagnostic = "E1535"
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     varia lista<numerus, [4]> a ← [1]
     varia lista<numerus, [4]> alia ← [2]
     de lista<numerus, [4]> b ← a
     b ← ubi verum ergo a secus alia
     alia[0] ← 9
-    nota b[0]
+    console.out ⇇ "§\n"(b[0])
 }

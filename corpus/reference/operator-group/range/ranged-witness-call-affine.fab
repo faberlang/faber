@@ -11,13 +11,15 @@ related = ["saturating<W, lo ‥ hi>"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn interior<size A>(saturating<u8, 1 ‥ A - 1> value, tensor<f32, [A]> table) → u8 {
     return value
 }
 
 fn use_table<size N>(tensor<f32, [N]> table) {
-    print interior(9, table)
-    print interior(0, table)
+    console.out ⇇ "§\n"(interior(9, table))
+    console.out ⇇ "§\n"(interior(0, table))
 }
 
 main {

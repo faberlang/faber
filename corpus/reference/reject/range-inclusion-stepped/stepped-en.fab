@@ -16,8 +16,10 @@ diagnostics = ["E0907"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
     let range<int, 2> evens ← 0 … 10 step 2
     let range<int> all ← 0 … 10
-    print evens ⊆ all
+    console.out ⇇ "§\n"(evens ⊆ all)
 }

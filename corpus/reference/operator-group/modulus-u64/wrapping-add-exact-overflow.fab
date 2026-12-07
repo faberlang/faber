@@ -10,10 +10,12 @@ related = ["wrapping<u64>", "+", "-"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let wrapping<u64> z ← 18446744073709551615
     let wrapping<u64> result ← (z + 1) - 1
-    print result
+    console.out ⇇ "§\n"(result)
 }
 
 +++ text stdout

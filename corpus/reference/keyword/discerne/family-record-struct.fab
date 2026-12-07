@@ -12,6 +12,8 @@ syntax = "case record as <binding> { ... }"
 diagnostics = ["E1765"]
 
 +++ faber
+import from "norma:console"
+
 class Point {
     mut int x
 }
@@ -27,9 +29,9 @@ fn read_member(record<y: int> ∪ Point ∪ int value) → int {
 main {
     let record<y: int> anon ← record<y: int> { y = 7 }
     let Point point ← Point { x = 3 }
-    print read_member(anon)
-    print read_member(point)
-    print read_member(11)
+    console.out ⇇ "§\n"(read_member(anon))
+    console.out ⇇ "§\n"(read_member(point))
+    console.out ⇇ "§\n"(read_member(11))
 }
 
 +++ text stdout

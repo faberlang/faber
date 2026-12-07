@@ -10,6 +10,8 @@ related = ["fixum", "genus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — rebinding an alias re-points the name (MU-1)
 # =============================================================================
@@ -28,15 +30,15 @@ main {
     b.v ← 2
     b ← BoxProbe { v = 9 }
     b.v ← 10
-    print a.v
-    print b.v
+    console.out ⇇ "§\n"(a.v)
+    console.out ⇇ "§\n"(b.v)
 
     mut list<int> c ← [1]
     mut list<int> d ← c
     d.append(2)
     d ← [9]
-    print c
-    print d
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
 }
 
 +++ text stdout

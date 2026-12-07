@@ -16,8 +16,10 @@ diagnostic = "E0887"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
     let int outer ← 10
     let (int) → int f ← (int x) → int ∴ x + outer
-    print f(5)
+    console.out ⇇ "§\n"(f(5))
 }

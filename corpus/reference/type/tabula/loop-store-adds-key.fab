@@ -11,6 +11,8 @@ related = ["tabula", "itera", "ex"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # loop-store-adds-key — updating existing keys while looping over the map.
 # =============================================================================
@@ -45,7 +47,7 @@ main {
     rows.sort()
 
     for from rows let row {
-        print row
+        console.out ⇇ "§\n"(row)
     }
 }
 

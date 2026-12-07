@@ -11,6 +11,8 @@ syntax = "fac { res ← reducta ex xs fer 0 ut acc sit x { iace \"malum\" } } ca
 related = ["reducta", "iace", "cape"]
 
 +++ faber
+importa ex "norma:console"
+
 functio accipe_positivum(numerus x) → numerus ⇥ textus {
     si x ≺ 0 {
         iace "elementum negativum"
@@ -32,8 +34,8 @@ incipit {
         captum ← err
     }
 
-    nota fructus
-    nota captum
+    console.out ⇇ "§\n"(fructus)
+    console.out ⇇ "§\n"(captum)
 }
 
 +++ text stdout

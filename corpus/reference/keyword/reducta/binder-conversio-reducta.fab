@@ -11,6 +11,8 @@ related = ["sum", "conversion", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Lane posture, one verified claim per line:
 #   • MIR-backed lanes lower a well-shaped binder-conversion prelude and run it
 #     before the filter (crates/radix-mir-lower/src/lower/expr.rs); the
@@ -27,9 +29,9 @@ main {
     let f32 total ← ∑ from xs let value ↦ f32 if value ≻ 2.0 ∴ value
     let f32 range_total ← ∑ from 1 … 4 let value ↦ f32 if value ≺ 3.0 ∴ value
     let f32 empty_total ← ∑ from 1 … 4 let value ↦ f32 if value ≻ 4.0 ∴ value
-    print total
-    print range_total
-    print empty_total
+    console.out ⇇ "§\n"(total)
+    console.out ⇇ "§\n"(range_total)
+    console.out ⇇ "§\n"(empty_total)
 }
 
 +++ text stdout

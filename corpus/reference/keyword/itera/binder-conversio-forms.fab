@@ -11,25 +11,27 @@ related = ["itera", "conversio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     for range 1 … 3 step 2 let j ↦ string {
-        print j
+        console.out ⇇ "§\n"(j)
     }
 
     let list<int> xs ← [2, 3]
 
     for from xs let mut x ↦ f32 {
         x ← x + 1.0
-        print x
+        console.out ⇇ "§\n"(x)
     }
 
     for exclusive 2, inclusive 1 let x ↦ f32, y ↦ string {
-        print x
-        print y
+        console.out ⇇ "§\n"(x)
+        console.out ⇇ "§\n"(y)
     }
 
     for range 299 … 300 let n ↦ u8 ⊥ 7 {
-        print n
+        console.out ⇇ "§\n"(n)
     }
 }
 

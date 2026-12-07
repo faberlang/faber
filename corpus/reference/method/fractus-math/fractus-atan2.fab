@@ -11,6 +11,8 @@ related = ["fractus-trig", "fractus-math", "fractus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # fractus-atan2 — The quadrant-aware arctangent of a point
 # =============================================================================
@@ -46,21 +48,21 @@ main {
     let f64 back ← -1.0
     let f64 low ← -3.0
     let f64 half ← 0.5
-    print close("first quadrant", one.atan2(two), 0.4636476090008061)
-    print close("second quadrant", one.atan2(back), 2.356194490192345)
-    print close("third quadrant", back.atan2(back), -2.356194490192345)
-    print close("fourth quadrant", low.atan2(half), -1.4056476493802699)
+    console.out ⇇ "§\n"(close("first quadrant", one.atan2(two), 0.4636476090008061))
+    console.out ⇇ "§\n"(close("second quadrant", one.atan2(back), 2.356194490192345))
+    console.out ⇇ "§\n"(close("third quadrant", back.atan2(back), -2.356194490192345))
+    console.out ⇇ "§\n"(close("fourth quadrant", low.atan2(half), -1.4056476493802699))
 
     let f64 zero ← 0.0
     let f64 negative_zero ← -0.0
-    print zero.atan2(back)
-    print negative_zero.atan2(back)
-    print one.atan2(zero)
-    print zero.atan2(zero)
+    console.out ⇇ "§\n"(zero.atan2(back))
+    console.out ⇇ "§\n"(negative_zero.atan2(back))
+    console.out ⇇ "§\n"(one.atan2(zero))
+    console.out ⇇ "§\n"(zero.atan2(zero))
 
     let f32 rise ← 1.0
     let f32 run ← 2.0
-    print rise.atan2(run)
+    console.out ⇇ "§\n"(rise.atan2(run))
 }
 
 +++ text stdout

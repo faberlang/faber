@@ -12,6 +12,8 @@ related = ["nihil", "summa"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # reducta via prima — total first-match selection over a tensor or matrix
 # =============================================================================
@@ -66,14 +68,14 @@ functio elige_cellam(tf32[2, 2] m) → fractus ∪ nihil {
 
 incipit {
     sit tf32[3] xs ← [1.0, 5.0, 3.0] ↦ tensor<f32, [3]>
-    nota elige(xs)
+    console.out ⇇ "§\n"(elige(xs))
     sit tf32[2] ys ← [1.0, 2.0] ↦ tensor<f32, [2]>
-    nota elige_nullum(ys)
+    console.out ⇇ "§\n"(elige_nullum(ys))
     sit tf32[0] vacua_tensor ← vacua
-    nota elige_vacuum(vacua_tensor)
+    console.out ⇇ "§\n"(elige_vacuum(vacua_tensor))
     sit lista<f32> flat ← [0.5, 2.0, 3.0, 4.0]
     sit tf32[2, 2] m ← flat ↦ tensor<f32, [2, 2]>
-    nota elige_cellam(m)
+    console.out ⇇ "§\n"(elige_cellam(m))
 }
 
 +++ text stdout

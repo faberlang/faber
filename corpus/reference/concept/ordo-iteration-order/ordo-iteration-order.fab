@@ -11,6 +11,8 @@ related = ["ordo", "≺", "≻"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ordo-iteration-order — Iteration order and value ordering for an ordo.
 # =============================================================================
@@ -46,13 +48,13 @@ enum Status {
 main {
     # Iteration: the members in declaration order, discriminants ignored.
     for from Color let c {
-        print c
+        console.out ⇇ "§\n"(c)
     }
 
     # Ordering: by declared value, not by declaration position.
-    print Status.pending ≺ Status.active
-    print Status.done ≺ Status.pending
-    print Color.blue ≻ Color.red
+    console.out ⇇ "§\n"(Status.pending ≺ Status.active)
+    console.out ⇇ "§\n"(Status.done ≺ Status.pending)
+    console.out ⇇ "§\n"(Color.blue ≻ Color.red)
 }
 
 +++ text stdout

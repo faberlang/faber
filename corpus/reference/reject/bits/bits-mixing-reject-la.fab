@@ -16,6 +16,8 @@ diagnostic = "E1108"
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # bits — A bits value does not mix with a number or another width.
 # =============================================================================
@@ -36,5 +38,5 @@ check_only = true
 incipit {
     sit b8 a ← 0x0f
     sit u8 n ← 3
-    nota a ∧ n
+    console.out ⇇ "§\n"(a ∧ n)
 }

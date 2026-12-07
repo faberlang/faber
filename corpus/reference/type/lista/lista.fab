@@ -11,6 +11,8 @@ related = ["longitudo", "appende", "accipe", "sectio", "vacua"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista<T, [N]> — bounded array (BB-8R)
 # =============================================================================
@@ -34,8 +36,8 @@ main {
     let list<int, [8]> xs ← empty
     let int n ← xs.length()
     let bool vacant ← xs.is_empty()
-    print n
-    print vacant
+    console.out ⇇ "§\n"(n)
+    console.out ⇇ "§\n"(vacant)
 }
 
 +++ text stdout

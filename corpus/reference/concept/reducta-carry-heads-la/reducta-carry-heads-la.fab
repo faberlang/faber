@@ -11,6 +11,8 @@ syntax = "reducta ex xs cum ys, ex zs fer 0 ut acc sit x cum y, z { redde acc + 
 related = ["reducta", "itera"]
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit lista<numerus, [3]> xs ← [1, 2, 3]
     sit lista<numerus, [3]> ys ← [10, 20, 30]
@@ -19,12 +21,12 @@ incipit {
     sit numerus productum ← reducta ex xs cum ys fer 0 ut acc sit x cum y {
         redde acc + x * y
     }
-    nota productum
+    console.out ⇇ "§\n"(productum)
 
     sit numerus craticula ← reducta ex [1, 2, 3], ex zs fer 0 ut acc sit a, b {
         redde acc + a + b
     }
-    nota craticula
+    console.out ⇇ "§\n"(craticula)
 
     sit numerus mixtum ← reducta ex xs cum ys, ex zs apud [i, j] fer 0 ut acc sit x cum y, z {
         si i ≡ 1 et j ≡ 1 {
@@ -33,7 +35,7 @@ incipit {
 
         redde acc + x * y + z
     }
-    nota mixtum
+    console.out ⇇ "§\n"(mixtum)
 }
 
 +++ text stdout

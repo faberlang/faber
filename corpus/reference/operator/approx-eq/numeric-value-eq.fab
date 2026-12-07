@@ -12,6 +12,8 @@ related = ["≡", "≢", "↦", "adfirma"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ≅ — Numeric value equality after promotion join — not fuzzy float.
 # =============================================================================
@@ -37,33 +39,33 @@ main {
     let u8 port ← 42 ∷ u8
     let int count ← 42
     let _ same_width ← port ≅ count
-    print same_width
+    console.out ⇇ "§\n"(same_width)
     let _ int_float ← 1 ≅ 1.0
-    print int_float
+    console.out ⇇ "§\n"(int_float)
     let _ not_fuzzy ← 42.145 ∷ f64 ≅ 42.0 ∷ f64
-    print not_fuzzy
+    console.out ⇇ "§\n"(not_fuzzy)
     let _ differs ← 1 ≇ 2
-    print differs
+    console.out ⇇ "§\n"(differs)
 
     # Sign-boundary pin: a negative signed value never wraps to u64::MAX.
     let i64 signed_negative ← -1
     let u64 unsigned_max ← 18446744073709551615
     let _ sign_equal ← signed_negative ≅ unsigned_max
     let _ sign_different ← signed_negative ≇ unsigned_max
-    print sign_equal
-    print sign_different
+    console.out ⇇ "§\n"(sign_equal)
+    console.out ⇇ "§\n"(sign_different)
 
     # Cross-width pin: the 2^53+1 integer remains distinct from 2^53.
     let i64 above_precision ← 9007199254740993
     let u64 below_precision ← 9007199254740992
     let _ cross_width ← above_precision ≅ below_precision
-    print cross_width
+    console.out ⇇ "§\n"(cross_width)
 
     # Exactness pin: 2^53+1 is not representable as f64, so it is not equal to
     # the float 2^53 (comparison never rounds the integer side).
     let f64 float_boundary ← 9007199254740992.0
     let bool int_float_honesty ← above_precision ≅ float_boundary
-    print int_float_honesty
+    console.out ⇇ "§\n"(int_float_honesty)
 }
 
 +++ text stdout

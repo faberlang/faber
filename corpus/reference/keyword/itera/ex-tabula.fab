@@ -11,6 +11,8 @@ related = ["tabula", "de", "ex", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ex-tabula — `for from <tabula>` value iteration.
 # =============================================================================
@@ -58,7 +60,7 @@ main {
     valores.sort()
 
     for from valores let v {
-        print v
+        console.out ⇇ "§\n"(v)
     }
 
     # order-independent aggregate — the sum is stable whatever the map order
@@ -68,7 +70,7 @@ main {
         totum ← totum + v
     }
 
-    print totum
+    console.out ⇇ "§\n"(totum)
 }
 
 +++ text stdout

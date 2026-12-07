@@ -15,8 +15,10 @@ check_only = true
 
 +++ faber
 
+importa ex "norma:console"
+
 incipit {
     sit lista<numerus> xs ← [3, 1, 2]
     sit lista<numerus> ys ← xs.ordinata(functio (numerus x) ∴ x)
-    nota ys
+    console.out ⇇ "§\n"(ys)
 }

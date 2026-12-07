@@ -11,6 +11,8 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # typus — An alias chain resolves to the underlying type
 # =============================================================================
@@ -47,14 +49,14 @@ fn twice(B x) → int {
 main {
     # A local through the first link
     let A local ← 1
-    print local
+    console.out ⇇ "§\n"(local)
 
     # A parameter through the middle link
-    print twice(2)
+    console.out ⇇ "§\n"(twice(2))
 
     # A field through the last link
     let Holder h ← Holder { n ← 3 }
-    print h.n
+    console.out ⇇ "§\n"(h.n)
 }
 
 +++ text stdout

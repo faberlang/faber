@@ -11,6 +11,8 @@ related = ["∈"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ∈ — Map-key membership with a literal key
 # =============================================================================
@@ -31,11 +33,11 @@ main {
     puncta["beta"] ← 2
 
     if "beta" ∈ puncta {
-        print "literal key in"
+        console.out ⇇ "§\n"("literal key in")
     }
 
     if "gamma" ∉ puncta {
-        print "literal key out"
+        console.out ⇇ "§\n"("literal key out")
     }
 }
 

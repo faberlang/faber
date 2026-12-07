@@ -15,6 +15,8 @@ diagnostic = "E1535"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — write while borrowed (MU-4)
 # =============================================================================
@@ -24,5 +26,5 @@ main {
     mut list<int> a ← [1, 2, 3]
     mut mut list<int> b ← a
     a.append(4)
-    print b.length()
+    console.out ⇇ "§\n"(b.length())
 }

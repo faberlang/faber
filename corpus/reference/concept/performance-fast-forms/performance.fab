@@ -10,6 +10,8 @@ related = ["itera", "thread", "kernel", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Performance reference companion: a lane-wise tensor map.
 
 @ public
@@ -30,7 +32,7 @@ main {
     double_values(source, mut output)
 
     for exclusive 16 let i {
-        print output[[i]]
+        console.out ⇇ "§\n"(output[[i]])
     }
 }
 

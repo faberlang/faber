@@ -11,6 +11,8 @@ syntax = "functio tene<signatus I>(I valor) → I"
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 functio tene<signatus I>(I valor) → I {
     redde valor
 }
@@ -22,8 +24,8 @@ functio serva<insignatus U = u32>(U valor) → U {
 incipit {
     sit i16 parvus ← -12
     sit u8 octetus ← 200
-    nota tene(parvus)
-    nota serva(octetus)
+    console.out ⇇ "§\n"(tene(parvus))
+    console.out ⇇ "§\n"(serva(octetus))
 }
 
 +++ text stdout

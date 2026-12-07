@@ -11,13 +11,15 @@ related = ["list<T, size lo … hi>", "generic function"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn count<T>(list<T, [1 … ∞]> xs) → int {
     return xs.length()
 }
 
 main {
     let list<int, [1 … ∞]> xs ← [7]
-    print count<int>(xs)
+    console.out ⇇ "§\n"(count<int>(xs))
 }
 
 +++ text stdout

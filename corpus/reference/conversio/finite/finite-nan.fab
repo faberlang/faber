@@ -12,6 +12,8 @@ related = ["↦", "fractus", "functio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — finite()/NaN detection through the bN field-read gate.
 # =============================================================================
@@ -77,16 +79,16 @@ main {
 
     # 0x7F800000 — +Inf.
     let _ infinitas ← (2139095040 ∷ u32 ↦ b32) ↦ f32
-    print finite(one_and_half)
-    print finite(quiet_nan)
-    print finite(infinitas)
-    print nan(quiet_nan)
+    console.out ⇇ "§\n"(finite(one_and_half))
+    console.out ⇇ "§\n"(finite(quiet_nan))
+    console.out ⇇ "§\n"(finite(infinitas))
+    console.out ⇇ "§\n"(nan(quiet_nan))
 
     # The canonical quiet NaN payload survives the round trip bit-identically
     # on both lanes (see the header note).
     let _ back ← (quiet_nan ↦ b32) ↦ u32
-    print back
-    print back ≡ 2143289344 ∷ u32
+    console.out ⇇ "§\n"(back)
+    console.out ⇇ "§\n"(back ≡ 2143289344 ∷ u32)
 }
 
 +++ text stdout

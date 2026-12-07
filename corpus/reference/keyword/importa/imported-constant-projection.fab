@@ -11,6 +11,8 @@ related = ["importa", "imported-constant", "constantia", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — a sibling constant keeps its value, then projects through it
 # =============================================================================
@@ -39,7 +41,7 @@ import from "./matrix"
 
 main {
     let list<list<int>> grid ← matrix.GRID
-    print grid[1][0]
+    console.out ⇇ "§\n"(grid[1][0])
 }
 
 +++ text stdout

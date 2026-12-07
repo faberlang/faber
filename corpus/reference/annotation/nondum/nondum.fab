@@ -12,6 +12,8 @@ related = ["implendum", "@"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nondum — Marks an interface method as planned but unavailable for a target.
 # =============================================================================
@@ -43,7 +45,7 @@ interface tempus {
 }
 
 main {
-    print "nondum implendum declared"
+    console.out ⇇ "§\n"("nondum implendum declared")
 }
 
 +++ text stdout

@@ -12,6 +12,8 @@ related = ["∴", "functio", "numerus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # clausa — Closure and lambda expressions with inferred or annotated types.
 # =============================================================================
@@ -44,23 +46,23 @@ locale = "en"
 main {
     # Single-parameter closure: numerus x ∴ x * 2
     let (int) → int duplica ← fn (int x) ∴ x * 2
-    print duplica(5)
+    console.out ⇇ "§\n"(duplica(5))
 
     # Multi-parameter typed closure
     let (int, int) → int adde ← (int a, int b) → int ∴ a + b
-    print adde(3, 4)
+    console.out ⇇ "§\n"(adde(3, 4))
     let list<int, [3]> numeri ← [1, 2, 3]
     let list<int> duplicati ← numeri.map(fn (int n) ∴ n * 2)
     let list<int> pares ← numeri.filter(fn (int n) ∴ n % 2 ≡ 0)
 
-    print duplicati.length()
-    print duplicati[0]
-    print duplicati[2]
-    print pares.length()
-    print pares[0]
+    console.out ⇇ "§\n"(duplicati.length())
+    console.out ⇇ "§\n"(duplicati[0])
+    console.out ⇇ "§\n"(duplicati[2])
+    console.out ⇇ "§\n"(pares.length())
+    console.out ⇇ "§\n"(pares[0])
     let (int) → bool plus ← fn (int n) → bool ∴ n ≻ 0
-    print plus(10)
-    print plus(-5)
+    console.out ⇇ "§\n"(plus(10))
+    console.out ⇇ "§\n"(plus(-5))
 }
 
 +++ text stdout

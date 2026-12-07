@@ -11,6 +11,8 @@ related = ["generic", "genus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 class Box<T> {
     mut T value
 }
@@ -19,8 +21,8 @@ main {
     let Box<int> one ← Box<int> { value = 9 }
     let Box<int> two ← Box<int> { value = 12 }
     let list<Box<int>> boxes ← [one, two]
-    print boxes[0]!.value
-    print boxes[1]!.value
+    console.out ⇇ "§\n"(boxes[0]!.value)
+    console.out ⇇ "§\n"(boxes[1]!.value)
 }
 
 +++ text stdout

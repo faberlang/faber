@@ -15,6 +15,8 @@ diagnostics = ["E0528"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # inf — no prefixed sugar
 # =============================================================================
@@ -42,5 +44,5 @@ check_only = true
 
 main {
     let linf prefixed ← 1
-    print prefixed
+    console.out ⇇ "§\n"(prefixed)
 }

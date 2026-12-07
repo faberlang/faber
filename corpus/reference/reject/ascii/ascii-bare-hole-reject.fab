@@ -16,6 +16,8 @@ diagnostic = "E0593"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ascii[_] — the bare count hole is retired
 # =============================================================================
@@ -26,5 +28,5 @@ fn f(ascii<_> xs) → int {
 }
 
 main {
-    print 1
+    console.out ⇇ "§\n"(1)
 }

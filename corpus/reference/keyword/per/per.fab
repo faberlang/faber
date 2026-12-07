@@ -12,6 +12,8 @@ related = ["ante", "usque"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # per — Sets the step for a range.
 # =============================================================================
@@ -39,7 +41,7 @@ locale = "en"
 main {
     # i = 0, 2, 4, 6 (step by 2)
     for range 0 ‥ 8 step 2 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 }
 

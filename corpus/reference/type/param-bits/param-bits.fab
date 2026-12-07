@@ -10,6 +10,8 @@ related = ["b8", "b16", "b32", "b64", "param-float", "param-int"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn flip_all<bits B>(B value) → B {
     return ¬ value
 }
@@ -32,17 +34,17 @@ main {
     let b8 byte_short ← 90
     let bits[8] byte_param ← byte_short
 
-    print flag
-    print ¬ flag
-    print nibble
-    print ¬ nibble
-    print nibble ⇐ 2
-    print nibble ⇒ 1
-    print flip_all<bits[4]>(nibble)
-    print flip_all<bits[12]>(twelve)
-    print ¬ sixty_three
-    print byte_param ≡ byte_short
-    print wide
+    console.out ⇇ "§\n"(flag)
+    console.out ⇇ "§\n"(¬ flag)
+    console.out ⇇ "§\n"(nibble)
+    console.out ⇇ "§\n"(¬ nibble)
+    console.out ⇇ "§\n"(nibble ⇐ 2)
+    console.out ⇇ "§\n"(nibble ⇒ 1)
+    console.out ⇇ "§\n"(flip_all<bits[4]>(nibble))
+    console.out ⇇ "§\n"(flip_all<bits[12]>(twelve))
+    console.out ⇇ "§\n"(¬ sixty_three)
+    console.out ⇇ "§\n"(byte_param ≡ byte_short)
+    console.out ⇇ "§\n"(wide)
 
     let signed[4] neg_one ← -1
     let bits[4] neg_bits ↤ neg_one
@@ -50,35 +52,35 @@ main {
     let unsigned[12] u12_val ← 2748
     let bits[12] u12_bits ↤ u12_val
     let unsigned[12] back_u12 ↤ u12_bits
-    print neg_bits
-    print back_i4
-    print u12_bits
-    print back_u12
+    console.out ⇇ "§\n"(neg_bits)
+    console.out ⇇ "§\n"(back_i4)
+    console.out ⇇ "§\n"(u12_bits)
+    console.out ⇇ "§\n"(back_u12)
 
     let float[2, 1] fp4 ← -1.5
     let bits[4] fp4_raw ← float_to_bits<size 1, size 2, size 1>(fp4)
     let float[2, 1] fp4_back ← bits_to_float<size 1, size 2, size 1>(fp4_raw)
-    print fp4_raw
-    print fp4_back
+    console.out ⇇ "§\n"(fp4_raw)
+    console.out ⇇ "§\n"(fp4_back)
 
     let float[3, 2] fp6 ← 1.5
     let bits[6] fp6_raw ← float_to_bits<size 1, size 3, size 2>(fp6)
     let float[3, 2] fp6_back ← bits_to_float<size 1, size 3, size 2>(fp6_raw)
-    print fp6_raw
-    print fp6_back
+    console.out ⇇ "§\n"(fp6_raw)
+    console.out ⇇ "§\n"(fp6_back)
 
     let d64 dec_val ← 1.25
     let bits[64] dec_raw ← dec_val ↦ b64
     let d64 dec_back ← dec_raw ↦ d64
-    print dec_raw
-    print dec_back
+    console.out ⇇ "§\n"(dec_raw)
+    console.out ⇇ "§\n"(dec_back)
 
     mut tensor<bits[4], [4]> packed ← tensor<bits[4], [4]> {}
     packed[[0]] ← 5
     packed[[3]] ← 15
-    print packed[[0]]
-    print packed[[3]]
-    print six
+    console.out ⇇ "§\n"(packed[[0]])
+    console.out ⇇ "§\n"(packed[[3]])
+    console.out ⇇ "§\n"(six)
 }
 
 +++ text stdout

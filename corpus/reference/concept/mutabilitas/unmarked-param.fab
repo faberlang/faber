@@ -10,6 +10,8 @@ related = ["lista", "cuda"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — param mutation through an in param (D-8, narrowed by tcs1)
 # =============================================================================
@@ -22,7 +24,7 @@ fn poke(mut list<int> xs) → void {
 main {
     mut list<int> a ← [1, 2, 3]
     poke(mut a)
-    print a.length()
+    console.out ⇇ "§\n"(a.length())
 }
 
 +++ text stdout

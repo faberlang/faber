@@ -12,6 +12,8 @@ related = ["tabula", "lista", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tabulae — Insertion-ordered key/value map type.
 # =============================================================================
@@ -40,27 +42,27 @@ main {
     l["z"] ← 3
 
     for from l at [k] let v {
-        print "§=§"(k, v)
+        console.out ⇇ "§\n"("§=§"(k, v))
     }
 
-    print l.length()
+    console.out ⇇ "§\n"(l.length())
     let bool remotus ← l.delete("z")
-    print remotus
+    console.out ⇇ "§\n"(remotus)
     l["z"] ← 9
 
     for from l at [k] let v {
-        print k
+        console.out ⇇ "§\n"(k)
     }
 
     mut ledger<string, int> same ← empty
     same["a"] ← 2
     same["z"] ← 9
-    print l ≡ same
+    console.out ⇇ "§\n"(l ≡ same)
     mut ledger<string, int> swapped ← empty
     swapped["z"] ← 9
     swapped["a"] ← 2
-    print l ≡ swapped
-    print l
+    console.out ⇇ "§\n"(l ≡ swapped)
+    console.out ⇇ "§\n"(l)
 }
 
 +++ text stdout

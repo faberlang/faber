@@ -12,6 +12,8 @@ related = ["discretio", "discerne", "finge"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # commune — Declares shared fields once on a tagged union.
 # =============================================================================
@@ -63,9 +65,9 @@ fn render(ShapeError e) → string {
 main {
     let ShapeError a ← variant Incompatible { message = "incompatible" }
     let ShapeError b ← variant ElementMismatch { message = "mismatch", expected = 1, actual = 2 }
-    print describe(a)
-    print describe(b)
-    print render(a)
+    console.out ⇇ "§\n"(describe(a))
+    console.out ⇇ "§\n"(describe(b))
+    console.out ⇇ "§\n"(render(a))
 }
 
 +++ text stdout

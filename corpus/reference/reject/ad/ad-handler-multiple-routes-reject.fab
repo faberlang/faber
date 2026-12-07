@@ -15,6 +15,8 @@ diagnostic = "E1459"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ad — a handler serves one route, not two
 # =============================================================================
@@ -28,5 +30,5 @@ fn g(int n) → int {
 }
 
 main {
-    print 1
+    console.out ⇇ "§\n"(1)
 }

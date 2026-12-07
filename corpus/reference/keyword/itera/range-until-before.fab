@@ -11,6 +11,8 @@ related = ["ex", "de", "ab"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # itera — the four range forms on one runner
 # =============================================================================
@@ -52,42 +54,42 @@ locale = "en"
 main {
     # exclusive glyph form: 5‥5 is empty, so this body never runs
     for range 5 ‥ 5 let i {
-        print "never5"
+        console.out ⇇ "§\n"("never5")
     }
 
     # inclusive glyph form: 5…5 yields 5 once
     for range 5 … 5 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # inclusive descending with a stride: the bounds pick the direction
     for range 10 … 0 step 5 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # exclusive ascending with a stride: 0, 4, 8
     for exclusive 10 step 4 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # until: the inclusive word form
     for range 3 … 6 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # before: the exclusive word form
     for range 3 ‥ 6 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # a negative start with an exclusive end
     for range -2 ‥ 2 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # an inclusive end below the start, descending by stride
     for range 2 … -2 step 2 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 }
 

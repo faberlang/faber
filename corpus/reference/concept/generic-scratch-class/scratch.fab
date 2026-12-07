@@ -10,6 +10,8 @@ related = ["genus", "generic", "tensor", "nucleum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # The host helper preserves both extents; each field specializes the kernel
 # independently. The scalar field also exercises mixed type/size arguments.
 class Scratch<T, size D, size Q> {
@@ -39,9 +41,9 @@ main {
     mut tensor<f32, [2]> partial ← tf32[2] {}
     mut Scratch<int, size 4, size 2> scratch ← Scratch<int, size 4, size 2> { label = 7, hidden = hidden, partial = partial }
     fill_scratch(mut scratch)
-    print scratch.hidden.flatten()
-    print scratch.partial.flatten()
-    print identity(scratch.label)
+    console.out ⇇ "§\n"(scratch.hidden.flatten())
+    console.out ⇇ "§\n"(scratch.partial.flatten())
+    console.out ⇇ "§\n"(identity(scratch.label))
 }
 
 +++ text stdout

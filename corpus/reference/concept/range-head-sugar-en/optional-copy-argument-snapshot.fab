@@ -11,6 +11,8 @@ syntax = "<class> ∪ none"
 related = ["reduce", "first"]
 
 +++ faber
+import from "norma:console"
+
 class Item { mut int value }
 class FloatHolder { mut f32 ∪ none value }
 
@@ -58,37 +60,37 @@ fn clone_optional(copy MaybeItem item) → MaybeItem {
 
 main {
     mut Item original ← Item { value = 3 }
-    print inspect(copy original, bump(mut original))
-    print original.value
+    console.out ⇇ "§\n"(inspect(copy original, bump(mut original)))
+    console.out ⇇ "§\n"(original.value)
     original.value ← 3
-    print view(original, bump(mut original))
+    console.out ⇇ "§\n"(view(original, bump(mut original)))
     original.value ← 3
-    print apply(inspect, mut original)
-    print original.value
+    console.out ⇇ "§\n"(apply(inspect, mut original))
+    console.out ⇇ "§\n"(original.value)
     mut list<int> numbers ← [3]
-    print read_list(copy numbers, bump_list(mut numbers))
-    print numbers[0]
+    console.out ⇇ "§\n"(read_list(copy numbers, bump_list(mut numbers)))
+    console.out ⇇ "§\n"(numbers[0])
     let Inspector ∪ none missing ← null
     let Inspector ∪ none present ← Inspector {}
-    print missing?.read(copy original)
-    print present?.read(copy original)
+    console.out ⇇ "§\n"(missing?.read(copy original))
+    console.out ⇇ "§\n"(present?.read(copy original))
     original.value ← 3
-    print missing?.read_with(copy original, bump(mut original))
-    print original.value
-    print present?.read_with(copy original, bump(mut original))
-    print original.value
+    console.out ⇇ "§\n"(missing?.read_with(copy original, bump(mut original)))
+    console.out ⇇ "§\n"(original.value)
+    console.out ⇇ "§\n"(present?.read_with(copy original, bump(mut original)))
+    console.out ⇇ "§\n"(original.value)
     let Item ∪ none absent ← null
-    print clone_optional(copy absent) is none
+    console.out ⇇ "§\n"(clone_optional(copy absent) is none)
     let f32 ∪ none negative ← -16777217.0
-    print negative
+    console.out ⇇ "§\n"(negative)
     let f32 plain ← -16777217.0
-    print plain
+    console.out ⇇ "§\n"(plain)
     let f32 fraction ← 0.1
     mut FloatHolder holder ← FloatHolder { value = null }
     holder.value ← fraction
-    print holder.value
+    console.out ⇇ "§\n"(holder.value)
     let f64 ∪ none precise ← 16777217.0
-    print precise
+    console.out ⇇ "§\n"(precise)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["bits", "↦"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # STYLE: numeric sugar (lb8 for the float byte round trip)
 # =============================================================================
 # bits — Whole-tensor encode: tensor ↦ list<b8> via le | be
@@ -39,30 +41,30 @@ main {
     # f32 little-endian: 1.0 is 00 00 80 3f, -2.0 is 00 00 00 c0.
     let tensor<f32, [2]> floats ← [1.0, -2.0] ↦ tensor<f32, [2]>
     let lb8 floats_le ← floats ↦ list<b8> via le
-    print floats_le
+    console.out ⇇ "§\n"(floats_le)
 
     # u16 big-endian over a rank-two tensor, row-major.
     let list<u16> values ← [1, 2, 3, 258]
     let tensor<u16, [2, 2]> words ← values ↦ tensor<u16, [2, 2]>
     let list<b8> words_be ← words ↦ list<b8> via be
-    print words_be
+    console.out ⇇ "§\n"(words_be)
     let list<b8> words_le ← words ↦ list<b8> via le
-    print words_le
+    console.out ⇇ "§\n"(words_le)
 
     # One-byte tensor elements have no byte order and need no clause.
     let tensor<u8, [3]> unsigned ← [0, 127, 255] ↦ tensor<u8, [3]>
     let list<b8> unsigned_bytes ← unsigned ↦ list<b8>
     let list<u8> unsigned_values ← unsigned_bytes ↦ list<u8>
-    print unsigned_values
+    console.out ⇇ "§\n"(unsigned_values)
 
     let tensor<i8, [3]> signed ← [1, -1, -128] ↦ tensor<i8, [3]>
     let list<b8> signed_bytes ← signed ↦ list<b8>
     let list<u8> signed_values ← signed_bytes ↦ list<u8>
-    print signed_values
+    console.out ⇇ "§\n"(signed_values)
 
     # The round trip returns the tensor.
     let tensor<f32, [2]> back ← floats_le ↦ tensor<f32, [2]> via le
-    print back
+    console.out ⇇ "§\n"(back)
 }
 
 +++ text stdout

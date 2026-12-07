@@ -10,6 +10,8 @@ related = ["summa", "tensor", "nihil"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # max/min — shaped tensor extrema and optional empty results
 # =============================================================================
@@ -65,10 +67,10 @@ main {
     let list<f32> flat ← [4.0, 1.0, 3.0, 2.0]
     let tf32[4] values ← flat ↦ tensor<f32, [4]>
     let tf32[4] scale ← [1.0, 1.0, 1.0, 1.0] ↦ tensor<f32, [4]>
-    print max_static(values)
-    print min_static(values)
-    print max_scaled(values, scale)
-    print max_empty()
+    console.out ⇇ "§\n"(max_static(values))
+    console.out ⇇ "§\n"(min_static(values))
+    console.out ⇇ "§\n"(max_scaled(values, scale))
+    console.out ⇇ "§\n"(max_empty())
 }
 
 +++ text stdout

@@ -13,8 +13,10 @@ related = ["et", "vel", "⊻"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn carum() → bool {
-    print "hoc non videatur"
+    console.out ⇇ "§\n"("hoc non videatur")
     return true
 }
 
@@ -53,15 +55,15 @@ fn carum() → bool {
 main {
     # Arithmetica: + - * / %
     let int summa ← 10 + 5
-    print summa
+    console.out ⇇ "§\n"(summa)
     let int differentia ← 10 - 5
-    print differentia
+    console.out ⇇ "§\n"(differentia)
     let _ productum ← 10 * 5
-    print productum
+    console.out ⇇ "§\n"(productum)
     let _ quotiens ← 10 / 5
-    print quotiens
+    console.out ⇇ "§\n"(quotiens)
     let _ reliquum ← 10 % 3
-    print reliquum
+    console.out ⇇ "§\n"(reliquum)
 
     # Assignatio explicita (compound glyphs removed)
     mut int index ← 0
@@ -69,65 +71,65 @@ main {
     index ↑
     index ↓
     index ← index * 2
-    print index
+    console.out ⇇ "§\n"(index)
 
     # Comparationes
     let _ aequalis ← 10 ≡ 10
-    print aequalis
+    console.out ⇇ "§\n"(aequalis)
     let _ diversus ← 10 ≢ 5
-    print diversus
+    console.out ⇇ "§\n"(diversus)
     let _ minor ← 5 ≺ 10
-    print minor
+    console.out ⇇ "§\n"(minor)
     let _ maior ← 10 ≻ 5
-    print maior
+    console.out ⇇ "§\n"(maior)
     let _ medius ← 0 ≺ 5 and 5 ≺ 10
-    print medius
+    console.out ⇇ "§\n"(medius)
 
     # Logica
     let _ ambo ← true and true
-    print ambo
+    console.out ⇇ "§\n"(ambo)
     let _ alterutrum ← false or true
-    print alterutrum
+    console.out ⇇ "§\n"(alterutrum)
     let _ neutrum ← false and false
-    print neutrum
+    console.out ⇇ "§\n"(neutrum)
     let _ short ← false and carum()
-    print short
+    console.out ⇇ "§\n"(short)
 
     # vel
     let string ∪ none nomen ← null
     let _ solutum ← nomen coalesce "defectum"
-    print solutum
+    console.out ⇇ "§\n"(solutum)
     let string ∪ none primum ← null
     let string ∪ none secundum ← null
     let string tertium ← "inventum"
     let _ inventum ← (primum coalesce secundum) coalesce tertium
-    print inventum
+    console.out ⇇ "§\n"(inventum)
 
     # when / then / else — value conditional, one level only
     let _ aetas ← 25
     let _ condicio ← when aetas ≽ 18 then "adultus" else "minor"
-    print condicio
+    console.out ⇇ "§\n"(condicio)
     let _ puncta ← 85
     let _ gradus ← when puncta ≽ 80 then "B" else "F"
-    print gradus
+    console.out ⇇ "§\n"(gradus)
 
     # Bit per bit
     let _ vexilla ← 10
     let _ persona ← 12
     let _ coniuncta ← vexilla ∧ persona
-    print coniuncta
+    console.out ⇇ "§\n"(coniuncta)
     let _ velata ← vexilla ∨ persona
-    print velata
+    console.out ⇇ "§\n"(velata)
     let _ diversa ← vexilla ⊻ persona
-    print diversa
+    console.out ⇇ "§\n"(diversa)
 
     # Motus bit
     let _ sinistra ← 1 ⇐ 4
-    print sinistra
+    console.out ⇇ "§\n"(sinistra)
     let _ dextra ← 16 ⇒ 2
-    print dextra
+    console.out ⇇ "§\n"(dextra)
     let _ persona_vacua ← vexilla ∧ persona ≡ 0
-    print persona_vacua
+    console.out ⇇ "§\n"(persona_vacua)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["↦", "valor", "lista", "tabula", "copia"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # valor ↦ genus — seed missing supported collection fields with empty handles
 #
 # Runtime-owned collection fields require real handles, not null pointers.
@@ -26,9 +28,9 @@ class EmptyCollections {
 main {
     let value source ← { "unused": 0 } ↦ value
     let EmptyCollections extracted ← source ↦ EmptyCollections
-    print extracted.items.length()
-    print extracted.index.length()
-    print extracted.keys.length()
+    console.out ⇇ "§\n"(extracted.items.length())
+    console.out ⇇ "§\n"(extracted.index.length())
+    console.out ⇇ "§\n"(extracted.keys.length())
 }
 
 +++ text stdout

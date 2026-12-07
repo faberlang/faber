@@ -17,6 +17,8 @@ diagnostic = "E1142"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ¶ — a spec part the subject does not take
 # =============================================================================
@@ -41,7 +43,7 @@ check_only = true
 
 main {
     let float x ← 1.5
-    print x ¶ "x"
+    console.out ⇇ "§\n"(x ¶ "x")
     let string nomen ← "Aurelia"
-    print nomen ¶ "+5"
+    console.out ⇇ "§\n"(nomen ¶ "+5")
 }

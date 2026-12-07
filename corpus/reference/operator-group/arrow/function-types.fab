@@ -12,6 +12,8 @@ related = ["⇥", "functio", "redde", "iace", "cape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # → — Success return type and recoverable alternate-exit type in function signatures.
 # =============================================================================
@@ -54,15 +56,15 @@ fn tutum(int a, int b) → int {
         return divide(a, b)
     }
     catch err {
-        warn err
+        console.err ⇇ "§\n"(err)
         return 0
     }
 }
 
 main {
-    print saluta()
-    print tutum(10, 2)
-    print tutum(10, 0)
+    console.out ⇇ "§\n"(saluta())
+    console.out ⇇ "§\n"(tutum(10, 2))
+    console.out ⇇ "§\n"(tutum(10, 0))
 }
 
 +++ text stdout

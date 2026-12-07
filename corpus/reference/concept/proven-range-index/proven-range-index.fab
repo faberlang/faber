@@ -10,6 +10,8 @@ related = ["itera", "lista", "performance-computed-index"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Nested literal extents prove a flat index, a descending walk proves its
 # offset, and an inclusive walk takes the inclusive hull.
 main {
@@ -29,7 +31,7 @@ main {
         }
     }
 
-    print nested
+    console.out ⇇ "§\n"(nested)
 
     mut int descending ← 0
 
@@ -37,7 +39,7 @@ main {
         descending ← descending + (3 * i + 1)
     }
 
-    print descending
+    console.out ⇇ "§\n"(descending)
 
     mut int inclusive ← 0
 
@@ -45,7 +47,7 @@ main {
         inclusive ← inclusive + (2 * i + 1)
     }
 
-    print inclusive
+    console.out ⇇ "§\n"(inclusive)
 }
 
 +++ text stdout

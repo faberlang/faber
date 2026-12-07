@@ -6,13 +6,15 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "console"
 canonical = true
 summary = "Reads one line of stdin without its terminator; none at end of input."
-syntax = "lege lineam"
+syntax = "console.read_line()"
 related = ["lege"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
-# lineam — Reads one line from stdin without its terminator.
+# console.read_line() reads one line without its terminator. The legacy line form is deprecated.
 # =============================================================================
 #
 # What this teaches:
@@ -25,12 +27,12 @@ locale = "en"
 # =============================================================================
 
 main {
-    let _ a ← line
-    let _ b ← line
-    let _ c ← line
-    print a
-    print b
-    print c
+    let _ a ← console.read_line()
+    let _ b ← console.read_line()
+    let _ c ← console.read_line()
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
 }
 
 +++ text stdin

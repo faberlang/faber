@@ -17,6 +17,8 @@ exit_nonzero = true
 stderr_contains = "tensor conversion expected 4 elements, got 1"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — An unhandled length mismatch ends the run.
 # =============================================================================
@@ -37,7 +39,7 @@ stderr_contains = "tensor conversion expected 4 elements, got 1"
 
 main {
     let list<int> short ← [1]
-    print "before"
+    console.out ⇇ "§\n"("before")
     let tensor<int, [4]> t ← short ↦ tensor<int, [4]>
-    print t.sum()
+    console.out ⇇ "§\n"(t.sum())
 }

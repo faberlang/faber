@@ -10,6 +10,8 @@ related = ["∴", "clausura", "genus", "function-types"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ∴ — A closure held in a class field is called through the field, and a field closure can capture an outer binding.
 # =============================================================================
@@ -39,12 +41,12 @@ class Box {
 main {
     mut int offset ← 10
     mut Box box ← Box { apply = int x capture → int ∴ x + offset, fallback = int x → int ∴ x * 2 }
-    print box.apply(3)
+    console.out ⇇ "§\n"(box.apply(3))
     offset ← 20
-    print box.apply(3)
-    print box.fallback(4)
+    console.out ⇇ "§\n"(box.apply(3))
+    console.out ⇇ "§\n"(box.fallback(4))
     box.fallback ← fn (int x) → int ∴ x - 1
-    print box.fallback(4)
+    console.out ⇇ "§\n"(box.fallback(4))
 }
 
 +++ text stdout

@@ -17,6 +17,8 @@ diagnostic = "E1144"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ¶ — an instant takes a named preset, not a layout
 # =============================================================================
@@ -40,7 +42,7 @@ fn formo(instant t) → string {
 main {
     do {
         let instant t ← "1979-05-27T07:32:00Z" ↦ instant
-        print formo(t)
+        console.out ⇇ "§\n"(formo(t))
     }
     catch err {
         panic err

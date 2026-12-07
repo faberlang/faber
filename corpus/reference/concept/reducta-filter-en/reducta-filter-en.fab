@@ -8,6 +8,8 @@ grammar = ["reducta_expr", "reducta_op", "reducta_body"]
 canonical = false
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> flat ← [-3, 2, -1, 4, 6]
     let tensor<int, [5]> t ← flat ↦ tensor<int, [5]>
@@ -15,47 +17,47 @@ main {
     let int s ← reduce via sum from t let x if x ≻ 0 {
         return 2 * x
     }
-    print s
+    console.out ⇇ "§\n"(s)
 
     let int p ← reduce via product from t let x if x ≻ 0 if x ≺ 5 {
         return x
     }
-    print p
+    console.out ⇇ "§\n"(p)
 
     let bool all_big ← reduce via all from t let x if x ≻ 0 {
         return x ≻ 1
     }
-    print all_big
+    console.out ⇇ "§\n"(all_big)
 
     let bool any_gt10 ← reduce via any from t let x if x ≻ 0 {
         return x ≻ 10
     }
-    print any_gt10
+    console.out ⇇ "§\n"(any_gt10)
 
     let int cnt ← reduce via count from t let x if x ≻ 0 {
         return x ≺ 5
     }
-    print cnt
+    console.out ⇇ "§\n"(cnt)
 
     let int m_hit ← (reduce via max from t let x if x ≻ 0 {
         return x
     }) coalesce -1
-    print m_hit
+    console.out ⇇ "§\n"(m_hit)
 
     let int m_empty ← (reduce via min from t let x if x ≻ 100 {
         return x
     }) coalesce -99
-    print m_empty
+    console.out ⇇ "§\n"(m_empty)
 
     let int r_sum ← reduce via sum from 1 … 6 let k if k % 2 ≡ 0 {
         return k
     }
-    print r_sum
+    console.out ⇇ "§\n"(r_sum)
 
     let int bare ← reduce via sum from t let x if x ≻ 0 {
         return x
     }
-    print bare
+    console.out ⇇ "§\n"(bare)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["incipit", "fiet", "exspecta"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # incipit fiet — Declares the asynchronous program entry point
 # =============================================================================
@@ -52,14 +54,14 @@ fn metire(string datum) async → int {
 
 # Futura entry point
 main async {
-    print "incipiet initium"
+    console.out ⇇ "§\n"("incipiet initium")
 
     # Await fiet functions with await-directed bindings
     let string datum ↢ accipe()
-    print "acceptum: §"(datum)
+    console.out ⇇ "§\n"("acceptum: §"(datum))
     let int longitudo ↢ metire(datum)
-    print "longitudo: §"(longitudo)
-    print "opus perfectum"
+    console.out ⇇ "§\n"("longitudo: §"(longitudo))
+    console.out ⇇ "§\n"("opus perfectum")
 }
 
 +++ text stdout

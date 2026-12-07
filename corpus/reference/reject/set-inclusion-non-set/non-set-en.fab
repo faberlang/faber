@@ -16,8 +16,10 @@ diagnostics = ["E1773"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> a ← [1, 2]
     let list<int> b ← [1, 2, 3]
-    print a ⊆ b
+    console.out ⇇ "§\n"(a ⊆ b)
 }

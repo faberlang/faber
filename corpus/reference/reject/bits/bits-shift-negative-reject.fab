@@ -16,6 +16,8 @@ diagnostic = "E1057"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — A literal negative shift count is refused before the run.
 # =============================================================================
@@ -38,5 +40,5 @@ check_only = true
 
 main {
     let b8 a ← 0xf3
-    print a ⇐ -1
+    console.out ⇇ "§\n"(a ⇐ -1)
 }

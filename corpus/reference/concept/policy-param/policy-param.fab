@@ -11,6 +11,8 @@ related = ["generic", "generic-defaults"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn tag<via V>(int x) → int {
     return x
 }
@@ -24,9 +26,9 @@ fn defaulted<via V ∈ [sum, max] = sum>(int x) → int {
 }
 
 main {
-    print tag<via sum>(1)
-    print forward<via max>(2)
-    print defaulted(3)
+    console.out ⇇ "§\n"(tag<via sum>(1))
+    console.out ⇇ "§\n"(forward<via max>(2))
+    console.out ⇇ "§\n"(defaulted(3))
 }
 
 +++ text stdout

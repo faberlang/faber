@@ -11,6 +11,8 @@ related = ["importa", "functio", "genus", "publica"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — Sibling module returning a record
 # =============================================================================
@@ -41,7 +43,7 @@ fn quad() → Aircraft {
 
 main {
     let Aircraft ac ← quad()
-    print ac.ns * ac.np
+    console.out ⇇ "§\n"(ac.ns * ac.np)
 }
 
 +++ text stdout

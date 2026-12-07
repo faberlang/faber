@@ -8,6 +8,8 @@ grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
 +++ faber
+importa ex "norma:console"
+
 # A body returns the sort key. Ties keep source order in both directions:
 # descending is not the reverse of ascending.
 genus Person {
@@ -33,9 +35,9 @@ incipit {
     sit lista<Person> old ← ordinata via descendens ex people sit p {
         redde p.age
     }
-    nota names(young)
-    nota names(old)
-    nota names(people)
+    console.out ⇇ "§\n"(names(young))
+    console.out ⇇ "§\n"(names(old))
+    console.out ⇇ "§\n"(names(people))
 }
 
 +++ text stdout

@@ -13,6 +13,8 @@ related = ["cursor", "fiunt", "fiet"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # cede — Yields one value from a generator.
 # =============================================================================
@@ -48,7 +50,7 @@ fn stream() generator → int {
 }
 
 main {
-    print stream()
+    console.out ⇇ "§\n"(stream())
 }
 
 +++ text stdout

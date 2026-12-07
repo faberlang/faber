@@ -8,9 +8,11 @@ category = "identifier"
 summary = "A Latin keyword spelling remains an ordinary identifier outside keyword position."
 
 +++ faber
+import from "norma:console"
+
 main {
     let int functio ← 7
-    print functio
+    console.out ⇇ "§\n"(functio)
 }
 
 +++ text stdout

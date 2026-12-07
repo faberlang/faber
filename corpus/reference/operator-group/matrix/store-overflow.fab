@@ -15,6 +15,8 @@ exit = 70
 stderr_contains = "200 does not fit in `i8` (collection element)"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # matrix — Matrix matmul partials are exact; a finished cell that does not fit
 # the element type traps at the store.
@@ -49,10 +51,10 @@ main {
     let matrix<i8, [1, 2]> a ← [[100, 100]] ↦ matrix<i8, [1, 2]>
     let matrix<i8, [2, 1]> b ← [[1], [-1]] ↦ matrix<i8, [2, 1]>
     let matrix<i8, [1, 1]> ok ← a ⋅ b
-    print ok
+    console.out ⇇ "§\n"(ok)
     let matrix<i8, [2, 1]> c ← [[1], [1]] ↦ matrix<i8, [2, 1]>
     let matrix<i8, [1, 1]> d ← a ⋅ c
-    print d
+    console.out ⇇ "§\n"(d)
 }
 
 +++ text stdout

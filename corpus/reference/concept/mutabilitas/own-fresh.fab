@@ -10,13 +10,15 @@ related = ["own", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — own fresh RHS (MU-3)
 # =============================================================================
 
 main {
     let list<int> xs ← own [1, 2, 3]
-    print xs.length()
+    console.out ⇇ "§\n"(xs.length())
 }
 
 +++ text stdout

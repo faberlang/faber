@@ -11,19 +11,21 @@ related = ["numerus", "bits", "float-fold"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let u64 a ← 18446744073709551615
-    print a
+    console.out ⇇ "§\n"(a)
     let u64 b ← 18446744073709551615
-    print b
+    console.out ⇇ "§\n"(b)
     let inf c ← 36893488147419103231
-    print c
+    console.out ⇇ "§\n"(c)
     let i8 d ← 127
-    print d
+    console.out ⇇ "§\n"(d)
     let wrapping<u8> w ← 511
-    print w
+    console.out ⇇ "§\n"(w)
     let wrapping<i8> x ← 255
-    print x
+    console.out ⇇ "§\n"(x)
 }
 
 +++ text stdout

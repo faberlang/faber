@@ -11,6 +11,8 @@ related = ["tensor", "fractus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # axis reductions over an INTEGER tensor: `sum(axis n)` and `sum()` stay i32,
 # `mean(axis n)` promotes to float.
 #
@@ -25,10 +27,10 @@ locale = "en"
 main {
     let list<i32> fa ← [1, 2, 3, 4, 5, 6]
     let ti32[2, 3] a ← fa ↦ tensor<i32, [2, 3]>
-    print a.sum(axis 0).flatten()
-    print a.sum(axis 1).flatten()
-    print a.mean(axis 1).flatten()
-    print a.sum()
+    console.out ⇇ "§\n"(a.sum(axis 0).flatten())
+    console.out ⇇ "§\n"(a.sum(axis 1).flatten())
+    console.out ⇇ "§\n"(a.mean(axis 1).flatten())
+    console.out ⇇ "§\n"(a.sum())
 }
 
 +++ text stdout

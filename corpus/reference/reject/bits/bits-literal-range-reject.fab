@@ -16,6 +16,8 @@ diagnostic = "E0843"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — A literal too wide for a bits cell is refused.
 # =============================================================================
@@ -35,5 +37,5 @@ check_only = true
 
 main {
     let b8 x ← 0x1ff
-    print x
+    console.out ⇇ "§\n"(x)
 }

@@ -11,6 +11,8 @@ related = ["?(", "?.", "?["]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ?( — A `?(` call runs only when the function value is present, and gives `none` when it is absent.
 # =============================================================================
@@ -34,11 +36,11 @@ type Op = (int) → int
 main {
     let Op ∪ none present ← fn (int x) → int ∴ x * 2
     let Op ∪ none absent ← null
-    print present?(5)
-    print absent?(5)
-    print absent?(5) coalesce (-1)
+    console.out ⇇ "§\n"(present?(5))
+    console.out ⇇ "§\n"(absent?(5))
+    console.out ⇇ "§\n"(absent?(5) coalesce (-1))
     let int ∪ none found ← present?(1)
-    print found
+    console.out ⇇ "§\n"(found)
 }
 
 +++ text stdout

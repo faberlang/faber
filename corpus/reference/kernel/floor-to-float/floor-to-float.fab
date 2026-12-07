@@ -9,6 +9,8 @@ related = ["nucleum", "fractus", "↦", "floor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel floor_glyph<size N>(tensor<f32, [N]> qs, mut tensor<f32, [N]> cells) → void {
     for from qs at [i] thread lane let q {
@@ -23,7 +25,7 @@ main {
     floor_glyph(qs, mut glyph)
 
     for exclusive 4 let i {
-        print glyph[[i]]
+        console.out ⇇ "§\n"(glyph[[i]])
     }
 }
 

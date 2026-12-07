@@ -11,6 +11,8 @@ related = ["ratio", "genus", "ex"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ratio — Copy with changes on a labelled record
 # =============================================================================
@@ -40,14 +42,14 @@ locale = "en"
 main {
     let record<loss: f32, steps: int> ctx ← record<loss: f32, steps: int> { loss = 1.0, steps = 4 }
     let record<loss: f32, steps: int> r ← record<loss: f32, steps: int> { loss = 9.0 } from ctx
-    print r.loss
-    print r.steps
-    print ctx.loss
-    print ctx.steps
+    console.out ⇇ "§\n"(r.loss)
+    console.out ⇇ "§\n"(r.steps)
+    console.out ⇇ "§\n"(ctx.loss)
+    console.out ⇇ "§\n"(ctx.steps)
 
     let record<loss: f32, steps: int> bare ← _ { loss = 2.0 } from ctx
-    print bare.loss
-    print bare.steps
+    console.out ⇇ "§\n"(bare.loss)
+    console.out ⇇ "§\n"(bare.steps)
 }
 
 +++ text stdout

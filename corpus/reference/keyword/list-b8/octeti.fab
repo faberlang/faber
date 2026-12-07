@@ -12,6 +12,8 @@ related = ["textus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # list<b8> — byte buffer.
 # =============================================================================
@@ -42,7 +44,7 @@ main {
     let list<b8> sig ← |de ad be ef|
     let list<b8> hello ← |48 65 6c 6c 6f|
     let list<b8> empty ← ||
-    print "octeti typus notus"
+    console.out ⇇ "§\n"("octeti typus notus")
 }
 
 +++ text stdout

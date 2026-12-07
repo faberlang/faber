@@ -11,6 +11,8 @@ related = ["instans", "conversio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # instans — Approximate equality and ordering across precisions
 # =============================================================================
@@ -42,10 +44,10 @@ main {
     let bool atMost ← whole ≼ half
     let bool atLeast ← whole ≽ half
     let bool distinct ← whole ≇ half
-    print approx
-    print atMost
-    print atLeast
-    print distinct
+    console.out ⇇ "§\n"(approx)
+    console.out ⇇ "§\n"(atMost)
+    console.out ⇇ "§\n"(atLeast)
+    console.out ⇇ "§\n"(distinct)
 }
 
 +++ text stdout

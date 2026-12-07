@@ -11,6 +11,8 @@ related = ["vector", "tensor", "fractus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # vector — A scalar operator against a vector
 # =============================================================================
@@ -91,22 +93,22 @@ fn lowered(vector<f32, [3]> a, vector<f32, [3]> b) → vector<f32, [3]> {
 
 main {
     let vector<f32, [3]> a ← [1.0, 2.0, 4.0] ↦ vector<f32, [3]>
-    print scaled(a, 2.5)
-    print scaled_left(a, 2.5)
-    print shrunk(a, 4.0)
-    print inverted(a, 8.0)
-    print shifted(a, 10.0)
-    print remainder(a, 3.0)
-    print lifted(a)
-    print flipped(a)
-    print a
+    console.out ⇇ "§\n"(scaled(a, 2.5))
+    console.out ⇇ "§\n"(scaled_left(a, 2.5))
+    console.out ⇇ "§\n"(shrunk(a, 4.0))
+    console.out ⇇ "§\n"(inverted(a, 8.0))
+    console.out ⇇ "§\n"(shifted(a, 10.0))
+    console.out ⇇ "§\n"(remainder(a, 3.0))
+    console.out ⇇ "§\n"(lifted(a))
+    console.out ⇇ "§\n"(flipped(a))
+    console.out ⇇ "§\n"(a)
     let vector<f32, [4]> w ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
-    print halved(w)
-    print true_scaled(a, 4.0)
+    console.out ⇇ "§\n"(halved(w))
+    console.out ⇇ "§\n"(true_scaled(a, 4.0))
     let vector<f32, [3]> b ← [4.0, 2.0, 1.0] ↦ vector<f32, [3]>
-    print true_paired(a, b)
-    print raised(a, 2.0)
-    print lowered(a, b)
+    console.out ⇇ "§\n"(true_paired(a, b))
+    console.out ⇇ "§\n"(raised(a, 2.0))
+    console.out ⇇ "§\n"(lowered(a, b))
 }
 
 +++ text stdout

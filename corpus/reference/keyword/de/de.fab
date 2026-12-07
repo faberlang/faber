@@ -16,6 +16,8 @@ no_expected = "nondeterministic-by-design"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # de — Introduces borrowed iteration or borrowed parameters.
 # =============================================================================
@@ -47,12 +49,12 @@ main {
     let map<string, int> persona ← { "nomen": 1, "aetas": 30 }
 
     for ref persona let clavis {
-        print clavis
+        console.out ⇇ "§\n"(clavis)
     }
 
     let list<int, [3]> numeri ← [10, 20, 30]
 
     for ref numeri let index {
-        print index
+        console.out ⇇ "§\n"(index)
     }
 }

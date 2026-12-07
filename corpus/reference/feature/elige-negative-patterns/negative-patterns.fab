@@ -11,6 +11,8 @@ related = ["elige", "casu", "ceterum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A number literal never carries its own sign, so the case value owns the minus.
 # It covers integers, decimals, and negative infinity.
 fn classify(int n) → string {
@@ -42,25 +44,25 @@ fn describe(float x) → string {
 }
 
 main {
-    print classify(-1)
-    print classify(0)
-    print classify(7)
-    print describe(-∞)
-    print describe(-2.5)
-    print describe(1.0)
+    console.out ⇇ "§\n"(classify(-1))
+    console.out ⇇ "§\n"(classify(0))
+    console.out ⇇ "§\n"(classify(7))
+    console.out ⇇ "§\n"(describe(-∞))
+    console.out ⇇ "§\n"(describe(-2.5))
+    console.out ⇇ "§\n"(describe(1.0))
 
     # The same negative literals work on a local value.
     let int floor ← -3
 
     switch floor {
         case -3 {
-            print "basement three"
+            console.out ⇇ "§\n"("basement three")
         }
         case -1 {
-            print "basement one"
+            console.out ⇇ "§\n"("basement one")
         }
         default {
-            print "above ground"
+            console.out ⇇ "§\n"("above ground")
         }
     }
 }

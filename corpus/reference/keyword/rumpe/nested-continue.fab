@@ -11,6 +11,8 @@ related = ["perge", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # rumpe — break and continue in nested unbounded and range loops
 # =============================================================================
@@ -38,14 +40,14 @@ main {
                 break
             }
 
-            print "§.§"(out, inn)
+            console.out ⇇ "§\n"("§.§"(out, inn))
         }
 
         if out ≡ 2 {
             continue
         }
 
-        print "after §"(out)
+        console.out ⇇ "§\n"("after §"(out))
     }
 
     for exclusive 3 let i {
@@ -58,7 +60,7 @@ main {
                 break
             }
 
-            print "ij § §"(i, j)
+            console.out ⇇ "§\n"("ij § §"(i, j))
         }
     }
 }

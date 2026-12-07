@@ -11,6 +11,8 @@ related = ["numerus", "param-bits", "wide-int"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn keep_signed<size W>(signed[W] value) → signed[W] {
     return value
 }
@@ -26,11 +28,11 @@ main {
     let signed[32] sym ← keep_signed<size 32>(-42)
     let signed host_s ← -7
     let unsigned host_u ← 9223372036854775808
-    print alias_i16
-    print doubled
-    print sym
-    print host_s
-    print host_u
+    console.out ⇇ "§\n"(alias_i16)
+    console.out ⇇ "§\n"(doubled)
+    console.out ⇇ "§\n"(sym)
+    console.out ⇇ "§\n"(host_s)
+    console.out ⇇ "§\n"(host_u)
 }
 
 +++ text stdout

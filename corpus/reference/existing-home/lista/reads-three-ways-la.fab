@@ -11,6 +11,8 @@ related = ["accipe", "apud", "⊥", "fac", "cape"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # Three reads of one element — bracket, accipe, apud
 # =============================================================================
@@ -32,7 +34,6 @@ locale = "la"
 # See also: methodi-accessus, defectus, fac-cape
 # =============================================================================
 
-
 incipit {
     sit lista<numerus> xs ← [10, 20, 30]
     sit textus s ← "héj"
@@ -40,33 +41,33 @@ incipit {
     far ← far + 5
 
     # bracket read: in range only (out of range would end the run)
-    nota xs[1]
-    nota s[1]
+    console.out ⇇ "§\n"(xs[1])
+    console.out ⇇ "§\n"(s[1])
 
     # accipe: the element, or none
-    nota xs.accipe(1)
-    nota xs.accipe(far)
-    nota s.accipe(1)
-    nota s.accipe(far)
+    console.out ⇇ "§\n"(xs.accipe(1))
+    console.out ⇇ "§\n"(xs.accipe(far))
+    console.out ⇇ "§\n"(s.accipe(1))
+    console.out ⇇ "§\n"(s.accipe(far))
 
     # apud: the element, or a report that a default or a handler takes
-    nota xs.apud(1) ⊥ 0
-    nota xs.apud(far) ⊥ 0
-    nota s.apud(1) ⊥ '?'
-    nota s.apud(far) ⊥ '?'
+    console.out ⇇ "§\n"(xs.apud(1) ⊥ 0)
+    console.out ⇇ "§\n"(xs.apud(far) ⊥ 0)
+    console.out ⇇ "§\n"(s.apud(1) ⊥ '?')
+    console.out ⇇ "§\n"(s.apud(far) ⊥ '?')
 
     fac {
-        nota xs.apud(far)
+        console.out ⇇ "§\n"(xs.apud(far))
     }
     cape err {
-        nota "list at reported"
+        console.out ⇇ "§\n"("list at reported")
     }
 
     fac {
-        nota s.apud(far)
+        console.out ⇇ "§\n"(s.apud(far))
     }
     cape err {
-        nota "text at reported"
+        console.out ⇇ "§\n"("text at reported")
     }
 }
 

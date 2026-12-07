@@ -11,6 +11,8 @@ grammar = ["reducta_head", "reducta_expr", "reducta_body"]
 canonical = true
 
 +++ faber
+import from "norma:console"
+
 fn double_sum(tf32[4] a) → f32 {
     return ∑ from a at [i] let x ∴ 2.0 * x
 }
@@ -34,15 +36,15 @@ fn range_squares(int n) → int {
 main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     let tf32[4] a ← flat ↦ tensor<f32, [4]>
-    print double_sum(a)
-    print shifted_product(a)
-    print all_pos(a)
-    print any_huge(a)
-    print range_squares(4)
-    print range_squares(0)
-    print range_squares(-3)
-    print ∑ exclusive 0
-    print ∏ exclusive -3
+    console.out ⇇ "§\n"(double_sum(a))
+    console.out ⇇ "§\n"(shifted_product(a))
+    console.out ⇇ "§\n"(all_pos(a))
+    console.out ⇇ "§\n"(any_huge(a))
+    console.out ⇇ "§\n"(range_squares(4))
+    console.out ⇇ "§\n"(range_squares(0))
+    console.out ⇇ "§\n"(range_squares(-3))
+    console.out ⇇ "§\n"(∑ exclusive 0)
+    console.out ⇇ "§\n"(∏ exclusive -3)
 }
 
 +++ text stdout

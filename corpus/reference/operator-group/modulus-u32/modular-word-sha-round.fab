@@ -11,6 +11,8 @@ related = ["numerus", "⇐", "⇒", "∧", "∨", "⊻", "¬"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # modulus<u32> — One native SHA-256 compression round using modulus<u32>.
 # =============================================================================
@@ -49,8 +51,8 @@ main {
     let wrapping<u32> sigma0 ← dextra(a, 2 ∷ wrapping<u32>) ⊻ dextra(a, 13 ∷ wrapping<u32>) ⊻ dextra(a, 22 ∷ wrapping<u32>)
     let wrapping<u32> majority ← a ∧ b ⊻ a ∧ c ⊻ b ∧ c
     let wrapping<u32> temp2 ← sigma0 + majority
-    print temp1 + temp2
-    print d + temp1
+    console.out ⇇ "§\n"(temp1 + temp2)
+    console.out ⇇ "§\n"(d + temp1)
 }
 
 +++ text stdout

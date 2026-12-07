@@ -11,6 +11,8 @@ related = ["tensor", "fractus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — normalization and rotary position embedding methods.
 # =============================================================================
@@ -30,14 +32,14 @@ main {
     let tf32[2] w ← src_w ↦ tensor<f32, [2]>
     let list<f32> src_b ← [0.0, 0.0]
     let tf32[2] b ← src_b ↦ tensor<f32, [2]>
-    print n.layer_norm(axis 1, 0.00001, w, b).flatten()
-    print n.rms_norm(axis 1, 0.00001, w).flatten()
+    console.out ⇇ "§\n"(n.layer_norm(axis 1, 0.00001, w, b).flatten())
+    console.out ⇇ "§\n"(n.rms_norm(axis 1, 0.00001, w).flatten())
 
     let list<f32> flat ← [1.0, 0.0, 0.0, 0.0]
     let tensor<f32, [4]> x ← flat ↦ tensor<f32, [4]>
     let list<f32> table_flat ← [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
     let tensor<f32, [1, 2, 3]> rope_table ← table_flat ↦ tensor<f32, [1, 2, 3]>
-    print x.rope<size 4>(0, rope_table).flatten()
+    console.out ⇇ "§\n"(x.rope<size 4>(0, rope_table).flatten())
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["iuncta", "ratio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # iuncta / ratio — sized tuple and record literal constructors
 # =============================================================================
@@ -39,13 +41,13 @@ fn pair() → tuple<u8, i16> {
 
 main {
     let tuple<u8, i16> t ← tuple<u8, i16> [7, 9]
-    print t
-    print t[0]
-    print t[1]
+    console.out ⇇ "§\n"(t)
+    console.out ⇇ "§\n"(t[0])
+    console.out ⇇ "§\n"(t[1])
     let record<g: u8, w: i16> r ← record<g: u8, w: i16> { g = 7, w = 9 }
-    print r.g
-    print r.w
-    print pair()
+    console.out ⇇ "§\n"(r.g)
+    console.out ⇇ "§\n"(r.w)
+    console.out ⇇ "§\n"(pair())
 }
 
 +++ text stdout

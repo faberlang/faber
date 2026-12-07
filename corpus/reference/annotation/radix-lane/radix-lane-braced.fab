@@ -11,6 +11,8 @@ related = ["radix", "annotation-sugar"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # radix-lane — Braced canonical @ radix lane routing record for the Rust
 # HIR-direct lane.
@@ -34,7 +36,7 @@ fn loss() → int {
 }
 
 main {
-    print loss()
+    console.out ⇇ "§\n"(loss())
 }
 
 +++ text stdout

@@ -10,6 +10,8 @@ related = ["trapped", "trapping"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let int big ← 200
     let _ scalar_thrown ← trap {
@@ -18,10 +20,10 @@ main {
 
     match scalar_thrown {
         case returned let value {
-            print "scalar returned"
+            console.out ⇇ "§\n"("scalar returned")
         }
         case thrown let err {
-            print "scalar thrown"
+            console.out ⇇ "§\n"("scalar thrown")
         }
     }
 
@@ -32,10 +34,10 @@ main {
 
     match scalar_returned {
         case returned let value {
-            print "scalar returned"
+            console.out ⇇ "§\n"("scalar returned")
         }
         case thrown let err {
-            print "scalar thrown"
+            console.out ⇇ "§\n"("scalar thrown")
         }
     }
 
@@ -46,10 +48,10 @@ main {
 
     match tensor_thrown {
         case returned let value {
-            print "tensor returned"
+            console.out ⇇ "§\n"("tensor returned")
         }
         case thrown let err {
-            print "tensor thrown"
+            console.out ⇇ "§\n"("tensor thrown")
         }
     }
 
@@ -60,10 +62,10 @@ main {
 
     match tensor_returned {
         case returned let value {
-            print "tensor returned"
+            console.out ⇇ "§\n"("tensor returned")
         }
         case thrown let err {
-            print "tensor thrown"
+            console.out ⇇ "§\n"("tensor thrown")
         }
     }
 }

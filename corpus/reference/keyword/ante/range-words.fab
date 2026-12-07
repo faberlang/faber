@@ -11,6 +11,8 @@ related = ["ante", "usque", "‥", "…"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Range words — exclusive and inclusive
 # =============================================================================
@@ -30,20 +32,20 @@ locale = "en"
 main {
     # the word form and the glyph form agree: 0, 1, 2
     for exclusive 3 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     for range 0 ‥ 3 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # the word form and the glyph form agree: 0, 1, 2, 3
     for inclusive 3 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     for range 0 … 3 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 }
 

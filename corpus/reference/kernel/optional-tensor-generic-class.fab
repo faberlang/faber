@@ -9,6 +9,8 @@ related = ["class", "optional", "tensor", "kernel"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 class OptTensor<size N> {
     let tensor<f32, [N]> buf
     let tensor<f32, [N]> extra optional
@@ -41,13 +43,13 @@ main {
     let OptTensor<4> omitted ← OptTensor<4> { buf = dom }
     let OptTensor<4> present ← OptTensor<4> { buf = dom, extra = dom }
     go_unread(dom, mut out, omitted)
-    print out[[0]]
+    console.out ⇇ "§\n"(out[[0]])
     go_unread(dom, mut out, present)
-    print out[[0]]
+    console.out ⇇ "§\n"(out[[0]])
     go_read(dom, mut out, omitted)
-    print out[[0]]
+    console.out ⇇ "§\n"(out[[0]])
     go_read(dom, mut out, present)
-    print out[[0]]
+    console.out ⇇ "§\n"(out[[0]])
 }
 
 +++ text stdout

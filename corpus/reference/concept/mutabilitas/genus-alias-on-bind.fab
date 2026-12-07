@@ -10,6 +10,8 @@ related = ["genus", "fixum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — genus alias on bind (D-1, operator ruling 2026-09-24)
 # =============================================================================
@@ -32,11 +34,11 @@ main {
     mut V3 a ← V3 { x = 1.0 }
     mut V3 b ← a
     b.x ← 5.0
-    print a.x
+    console.out ⇇ "§\n"(a.x)
     mut Outer o ← Outer {}
     mut Inner i ← o.inner
     i.n ← 3
-    print o.inner.n
+    console.out ⇇ "§\n"(o.inner.n)
 }
 
 +++ text stdout

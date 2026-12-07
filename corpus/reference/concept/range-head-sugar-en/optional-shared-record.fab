@@ -11,6 +11,8 @@ syntax = "<class> ∪ none"
 related = ["reduce", "first"]
 
 +++ faber
+import from "norma:console"
+
 class Pair { mut int x }
 
 fn wrap(Pair p) → Pair ∪ none {
@@ -42,27 +44,27 @@ main {
     mut Pair original ← Pair { x = 3 }
     mut Pair ∪ none held ← relay(wrap(original))
     mut Pair ∪ none absent ← null
-    print absent is none
+    console.out ⇇ "§\n"(absent is none)
     original.x ← 9
     mut Pair fallback ← Pair { x = 5 }
     mut Pair alias ← held coalesce fallback
-    print alias.x
+    console.out ⇇ "§\n"(alias.x)
     alias.x ← 12
-    print original.x
+    console.out ⇇ "§\n"(original.x)
     mut Pair other ← absent coalesce fallback
     other.x ← 8
-    print fallback.x
+    console.out ⇇ "§\n"(fallback.x)
     mut Pair duplicate ← copy original
     duplicate.x ← 33
-    print original.x
+    console.out ⇇ "§\n"(original.x)
     mut Pair from_function ← cloned(copy original)
     from_function.x ← 44
-    print original.x
+    console.out ⇇ "§\n"(original.x)
     let Pair ∪ none fresh ← make()
     let Pair selected ← fresh coalesce fallback
-    print selected.x
-    print see(copy original, reduce via sum exclusive bump(mut original))
-    print original.x
+    console.out ⇇ "§\n"(selected.x)
+    console.out ⇇ "§\n"(see(copy original, reduce via sum exclusive bump(mut original)))
+    console.out ⇇ "§\n"(original.x)
 }
 
 +++ text stdout

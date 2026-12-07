@@ -16,8 +16,10 @@ diagnostics = ["E1666"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int, [4]> a ← [1]
     let list<int, [4]> b ← a
-    print b[0]
+    console.out ⇇ "§\n"(b[0])
 }

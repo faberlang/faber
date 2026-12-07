@@ -16,6 +16,8 @@ diagnostic = "E1137"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # textus reject case — an unproven `s.slice(a, b)` call outside `main`
 # without a handler, `⊥` default, or `⇥` channel is refused with
 # `failable_call_requires_handler`. This exemplum intentionally fails to check.
@@ -25,5 +27,5 @@ fn window(string s, int a, int b) → string {
 }
 
 main {
-    print window("abc", 0, 1)
+    console.out ⇇ "§\n"(window("abc", 0, 1))
 }

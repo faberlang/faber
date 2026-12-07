@@ -11,6 +11,8 @@ related = ["↦", "list<b8>", "tensor", "float"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Bulk typed reinterpretation of list<b8> as a tensor via be|le.
 # =============================================================================
@@ -55,19 +57,19 @@ main {
     let tensor<f32, [2]> le ← le_bytes ↦ tensor<f32, [2]> via le
     let tensor<f32, [2]> be ← be_bytes ↦ tensor<f32, [2]> via be
     let tensor<f32, [2, 2]> grid ← grid_bytes ↦ tensor<f32, [2, 2]> via le
-    print le[[0]]
-    print le[[1]]
-    print be[[0]]
-    print be[[1]]
-    print grid[[0, 0]]
-    print grid[[1, 1]]
+    console.out ⇇ "§\n"(le[[0]])
+    console.out ⇇ "§\n"(le[[1]])
+    console.out ⇇ "§\n"(be[[0]])
+    console.out ⇇ "§\n"(be[[1]])
+    console.out ⇇ "§\n"(grid[[0, 0]])
+    console.out ⇇ "§\n"(grid[[1, 1]])
 
     do {
         let tensor<f32, [2]> bad ← short_bytes ↦ tensor<f32, [2]> via le
-        print bad[[0]]
+        console.out ⇇ "§\n"(bad[[0]])
     }
     catch err {
-        print "caught"
+        console.out ⇇ "§\n"("caught")
     }
 }
 

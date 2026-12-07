@@ -16,6 +16,8 @@ diagnostic = "E1730"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⊏ — mismatched numeric element types are rejected
 # =============================================================================
@@ -23,5 +25,5 @@ check_only = true
 main {
     let tf32[2] a ↤ [1.0, 2.0]
     let tf64[2] b ↤ [2.0, 3.0]
-    print a ⊏ b
+    console.out ⇇ "§\n"(a ⊏ b)
 }

@@ -8,6 +8,8 @@ grammar = ["reducta_expr", "reducta_op", "reducta_body"]
 canonical = false
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit lista<numerus> plana ← [-3, 2, -1, 4, 6]
     sit tensor<numerus, [5]> t ← plana ↦ tensor<numerus, [5]>
@@ -15,42 +17,42 @@ incipit {
     sit numerus s ← reducta via summa ex t sit x si x ≻ 0 {
         redde 2 * x
     }
-    nota s
+    console.out ⇇ "§\n"(s)
 
     sit numerus p ← reducta via factum ex t sit x si x ≻ 0 si x ≺ 5 {
         redde x
     }
-    nota p
+    console.out ⇇ "§\n"(p)
 
     sit bivalens omnia_magna ← reducta via omnia ex t sit x si x ≻ 0 {
         redde x ≻ 1
     }
-    nota omnia_magna
+    console.out ⇇ "§\n"(omnia_magna)
 
     sit bivalens quilibet_decem ← reducta via quilibet ex t sit x si x ≻ 0 {
         redde x ≻ 10
     }
-    nota quilibet_decem
+    console.out ⇇ "§\n"(quilibet_decem)
 
     sit numerus num ← reducta via numeratio ex t sit x si x ≻ 0 {
         redde x ≺ 5
     }
-    nota num
+    console.out ⇇ "§\n"(num)
 
     sit numerus m_inventum ← (reducta via maxima ex t sit x si x ≻ 0 {
         redde x
     }) vel -1
-    nota m_inventum
+    console.out ⇇ "§\n"(m_inventum)
 
     sit numerus m_vacuum ← (reducta via minima ex t sit x si x ≻ 100 {
         redde x
     }) vel -99
-    nota m_vacuum
+    console.out ⇇ "§\n"(m_vacuum)
 
     sit numerus r_summa ← reducta via summa ex 1 … 6 sit k si k % 2 ≡ 0 {
         redde k
     }
-    nota r_summa
+    console.out ⇇ "§\n"(r_summa)
 }
 
 +++ text stdout

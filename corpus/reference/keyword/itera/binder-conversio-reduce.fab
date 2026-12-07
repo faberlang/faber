@@ -11,12 +11,14 @@ related = ["reducta", "conversio"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 functio total() → numerus {
     redde reducta via summa ex 253 … 256 sit j ↦ u8 ⊥ 7 si j ≻ 253 ∴ j ↦ numerus
 }
 
 incipit {
-    nota total()
+    console.out ⇇ "§\n"(total())
 }
 
 +++ text stdout

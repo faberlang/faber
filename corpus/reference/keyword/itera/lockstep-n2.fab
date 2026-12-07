@@ -11,6 +11,8 @@ related = ["ex", "de", "apud"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lockstep N=2 — one walk over two aligned lists.
 # =============================================================================
@@ -37,15 +39,15 @@ main {
     let list<int> values ← [1, 2, 3]
 
     for from labels with values let label with value {
-        print label
-        print value
+        console.out ⇇ "§\n"(label)
+        console.out ⇇ "§\n"(value)
     }
 
     let list<int> left ← [10, 20, 30]
     let list<int> right ← [1, 2, 3]
 
     for from left with right let a with b {
-        print a - b
+        console.out ⇇ "§\n"(a - b)
     }
 }
 

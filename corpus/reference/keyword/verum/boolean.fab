@@ -11,12 +11,14 @@ related = ["falsum", "bivalens", "verum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let bool enabled ← true
     let bool disabled ← false
-    print enabled
-    print disabled
-    print enabled and not disabled
+    console.out ⇇ "§\n"(enabled)
+    console.out ⇇ "§\n"(disabled)
+    console.out ⇇ "§\n"(enabled and not disabled)
 }
 
 +++ text stdout

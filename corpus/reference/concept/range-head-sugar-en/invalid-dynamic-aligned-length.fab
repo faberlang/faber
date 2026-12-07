@@ -18,19 +18,21 @@ exit = 70
 stderr_contains = "iteration sources must have equal length"
 
 +++ faber
+import from "norma:console"
+
 fn bound(int n) → int {
-    print "bound", n
+    console.out ⇇ "§ §\n"("bound", n)
     return n
 }
 
 fn stride(int n) → int {
-    print "step", n
+    console.out ⇇ "§ §\n"("step", n)
     return n
 }
 
 main {
     for range bound(10) … bound(0) step stride(3) with exclusive bound(3) step stride(1) with inclusive bound(0) step stride(2) let i with j with k {
-        print "unreachable"
+        console.out ⇇ "§\n"("unreachable")
     }
 }
 

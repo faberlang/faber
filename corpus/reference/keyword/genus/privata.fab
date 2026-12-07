@@ -12,6 +12,8 @@ related = ["genus", "privata", "interna"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — Member privacy
 # =============================================================================
@@ -80,15 +82,15 @@ main {
     mut Tabula t ← crea("gradus")
     t.adde(4)
     t.adde(8)
-    print t.totum()
-    print t.mensura()
-    print t.nomen
+    console.out ⇇ "§\n"(t.totum())
+    console.out ⇇ "§\n"(t.mensura())
+    console.out ⇇ "§\n"(t.nomen)
 
     # Same-module `from` update is legal because every field is visible here.
     let Tabula copia ← Tabula { nomen ← "copia" } from t
-    print copia.totum()
-    print copia.mensura()
-    print copia.nomen
+    console.out ⇇ "§\n"(copia.totum())
+    console.out ⇇ "§\n"(copia.mensura())
+    console.out ⇇ "§\n"(copia.nomen)
 }
 
 +++ faber test

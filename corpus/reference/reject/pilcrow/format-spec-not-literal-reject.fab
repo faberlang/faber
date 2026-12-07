@@ -17,6 +17,8 @@ diagnostic = "E0402"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ¶ — the format spec is a literal, never a computed value
 # =============================================================================
@@ -37,5 +39,5 @@ check_only = true
 main {
     let int n ← 42
     let string spec ← ".2"
-    print n ¶ spec
+    console.out ⇇ "§\n"(n ¶ spec)
 }

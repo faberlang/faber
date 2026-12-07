@@ -10,6 +10,8 @@ related = ["trapping", "wrapping", "saturating", "numerus-overflow"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # trapping — `trapping<u8>` and `trapping<i32>` cells accept every in-range store, and arithmetic over them is exact.
 # =============================================================================
@@ -35,27 +37,27 @@ locale = "en"
 main {
     let trapping<u8> a ← 200
     let trapping<u8> b ← 100 + 100
-    print a
-    print b
-    print a + b
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(a + b)
     let trapping<u8> top ← 255
     let trapping<u8> bottom ← 0
-    print top
-    print bottom
+    console.out ⇇ "§\n"(top)
+    console.out ⇇ "§\n"(bottom)
     let trapping<i32> c ← 2000000000
     let trapping<i32> d ← -2000000000
-    print c + c
-    print c + d
-    print d + d
+    console.out ⇇ "§\n"(c + c)
+    console.out ⇇ "§\n"(c + d)
+    console.out ⇇ "§\n"(d + d)
     mut trapping<i32> n ← 5
     n ← n + 10
-    print n
+    console.out ⇇ "§\n"(n)
     n ← n * 1000
-    print n
+    console.out ⇇ "§\n"(n)
     n ← n - 2000000000
-    print n
+    console.out ⇇ "§\n"(n)
     let u8 plain ← a + b - 200
-    print plain
+    console.out ⇇ "§\n"(plain)
 }
 
 +++ text stdout

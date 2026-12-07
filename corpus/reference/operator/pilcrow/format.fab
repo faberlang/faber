@@ -12,6 +12,8 @@ related = ["scriptum", "textus", "instans"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ¶ — format operator (DECISIONS D2.1–D2.5, D2.7)
 # =============================================================================
@@ -45,43 +47,43 @@ fn line(string heading, float value, int tally) → string {
 # Numbers: precision, width, zero-pad, align, fill, sign.
 fn numbers() → void {
     let float pretium ← 12.5
-    print "Summa: §"(pretium ¶ ".2")
+    console.out ⇇ "§\n"("Summa: §"(pretium ¶ ".2"))
     let int n ← 42
-    print n ¶ ".2"
-    print "[§]"(n ¶ "5")
-    print n ¶ "05"
-    print "[§]"(n ¶ "<5")
-    print n ¶ "*^7"
-    print n ¶ "+"
+    console.out ⇇ "§\n"(n ¶ ".2")
+    console.out ⇇ "§\n"("[§]"(n ¶ "5"))
+    console.out ⇇ "§\n"(n ¶ "05")
+    console.out ⇇ "§\n"("[§]"(n ¶ "<5"))
+    console.out ⇇ "§\n"(n ¶ "*^7")
+    console.out ⇇ "§\n"(n ¶ "+")
     let int a ← 3
     let int b ← 4
-    print a + b ¶ ".1"
+    console.out ⇇ "§\n"(a + b ¶ ".1")
 }
 
 # Kinds: hex, binary, octal, scientific; floats; unsigned widths.
 fn kinds() → void {
-    print 255 ¶ "x"
-    print 255 ¶ "08x"
-    print 5 ¶ "b"
-    print 8 ¶ "o"
+    console.out ⇇ "§\n"(255 ¶ "x")
+    console.out ⇇ "§\n"(255 ¶ "08x")
+    console.out ⇇ "§\n"(5 ¶ "b")
+    console.out ⇇ "§\n"(8 ¶ "o")
     let float amount ← 1234.5
-    print amount ¶ "e"
-    print amount ¶ ".2e"
+    console.out ⇇ "§\n"(amount ¶ "e")
+    console.out ⇇ "§\n"(amount ¶ ".2e")
     let float factor ← 1.23456
-    print factor ¶ ".3"
-    print -1.5 ¶ "08.2"
-    print "[§]"(3.0 ¶ ">6")
+    console.out ⇇ "§\n"(factor ¶ ".3")
+    console.out ⇇ "§\n"(-1.5 ¶ "08.2")
+    console.out ⇇ "§\n"("[§]"(3.0 ¶ ">6"))
     let u8 octo ← 200
-    print octo ¶ "08b"
+    console.out ⇇ "§\n"(octo ¶ "08b")
 }
 
 # Text: truncate to characters, width, fill.
 fn strings() → void {
     let string nomen ← "Aurelia"
-    print nomen ¶ ".3"
-    print "[§]"(nomen ¶ "9")
-    print nomen ¶ "*>10"
-    print "[§]"(nomen ¶ "^11.3")
+    console.out ⇇ "§\n"(nomen ¶ ".3")
+    console.out ⇇ "§\n"("[§]"(nomen ¶ "9"))
+    console.out ⇇ "§\n"(nomen ¶ "*>10")
+    console.out ⇇ "§\n"("[§]"(nomen ¶ "^11.3"))
 }
 
 # Instants: named presets only.
@@ -89,11 +91,11 @@ fn instants() → void {
     # Both literals are valid instants, so the handler never runs.
     do {
         let instant t ← "1979-05-27T07:32:00Z" ↦ instant
-        print t ¶ "iso"
-        print t ¶ "date"
-        print t ¶ "time"
+        console.out ⇇ "§\n"(t ¶ "iso")
+        console.out ⇇ "§\n"(t ¶ "date")
+        console.out ⇇ "§\n"(t ¶ "time")
         let instant<ms> stamp ← "1979-05-27T07:32:00.123Z" ↦ instant<ms>
-        print stamp ¶ "iso"
+        console.out ⇇ "§\n"(stamp ¶ "iso")
     }
     catch err {
         panic err
@@ -102,14 +104,14 @@ fn instants() → void {
 
 # Edges: sign plus digits in hex; NaN and infinities ignore precision.
 fn edges() → void {
-    print -42 ¶ "x"
+    console.out ⇇ "§\n"(-42 ¶ "x")
     let float zero ← 0.0
     let float notnum ← NaN
     let float endless ← 1.0 / zero
-    print notnum ¶ ".2"
-    print endless ¶ ".2"
-    print -endless ¶ ""
-    print "[§]"(endless ¶ "4")
+    console.out ⇇ "§\n"(notnum ¶ ".2")
+    console.out ⇇ "§\n"(endless ¶ ".2")
+    console.out ⇇ "§\n"(-endless ¶ "")
+    console.out ⇇ "§\n"("[§]"(endless ¶ "4"))
 }
 
 main {
@@ -120,8 +122,8 @@ main {
     edges()
 
     # --- parameters: one column layout for every row ---
-    print line("alpha", 3.5, 7)
-    print line("beta", 12.25, 42)
+    console.out ⇇ "§\n"(line("alpha", 3.5, 7))
+    console.out ⇇ "§\n"(line("beta", 12.25, 42))
 }
 
 +++ text stdout

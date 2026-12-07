@@ -11,6 +11,8 @@ related = ["methodi-accessus", "reads-three-ways", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Range index forms — ‥ … inclusive exclusive step
 # =============================================================================
@@ -38,7 +40,6 @@ locale = "en"
 # See also: methodi-accessus, reads-three-ways, itera
 # =============================================================================
 
-
 class Cell {
     mut int value
 }
@@ -47,35 +48,35 @@ main {
     let list<int> xs ← [10, 20, 30, 40, 50, 60]
 
     # half-open: start at 1, stop before 3
-    print xs[1 ‥ 3]
+    console.out ⇇ "§\n"(xs[1 ‥ 3])
 
     # word form of … — the end is included
-    print xs[1 … 3]
+    console.out ⇇ "§\n"(xs[1 … 3])
 
     # word form of ‥ — the end is excluded
-    print xs[1 ‥ 3]
+    console.out ⇇ "§\n"(xs[1 ‥ 3])
 
     # an empty slice
-    print xs[3 ‥ 3]
+    console.out ⇇ "§\n"(xs[3 ‥ 3])
 
     # an empty slice at the end boundary is valid too
-    print xs[6 ‥ 6]
+    console.out ⇇ "§\n"(xs[6 ‥ 6])
 
     # … keeps the element at the end index
-    print xs[3 … 3]
+    console.out ⇇ "§\n"(xs[3 … 3])
 
     # a slice that reaches the last element
-    print xs[5 ‥ 6]
+    console.out ⇇ "§\n"(xs[5 ‥ 6])
 
     # step keeps every second element
-    print xs[0 ‥ 6 step 2]
+    console.out ⇇ "§\n"(xs[0 ‥ 6 step 2])
     let string s ← "hello world"
     let string t ← "héllo"
-    print s[0 ‥ 5]
-    print s[0 … 10]
-    print s[0 ‥ 11 step 2]
-    print s[6 … 10]
-    print t[1 ‥ 3]
+    console.out ⇇ "§\n"(s[0 ‥ 5])
+    console.out ⇇ "§\n"(s[0 … 10])
+    console.out ⇇ "§\n"(s[0 ‥ 11 step 2])
+    console.out ⇇ "§\n"(s[6 … 10])
+    console.out ⇇ "§\n"(t[1 ‥ 3])
 
     # The window gets a new list of references to the same Cell objects.
     # Mutating an object through that window is visible through the source;
@@ -83,10 +84,10 @@ main {
     mut list<Cell> cells ← [Cell { value = 70 }, Cell { value = 90 }]
     mut list<Cell> cell_window ← cells[0 ‥ 1]
     cell_window[0].value ← 80
-    print cells[0].value
+    console.out ⇇ "§\n"(cells[0].value)
     cell_window[0] ← Cell { value = 110 }
-    print cells[0].value
-    print cell_window[0].value
+    console.out ⇇ "§\n"(cells[0].value)
+    console.out ⇇ "§\n"(cell_window[0].value)
 }
 
 +++ text stdout

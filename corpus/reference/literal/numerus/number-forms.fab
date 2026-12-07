@@ -11,17 +11,19 @@ related = ["fractus", "numerus", "float-fold"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
-    print 1000000
-    print 255
-    print 65535
-    print 170
-    print 511
-    print 10.50
-    print 1e3
-    print 1.5e-3
-    print 1E3
-    print 0.5
+    console.out ⇇ "§\n"(1000000)
+    console.out ⇇ "§\n"(255)
+    console.out ⇇ "§\n"(65535)
+    console.out ⇇ "§\n"(170)
+    console.out ⇇ "§\n"(511)
+    console.out ⇇ "§\n"(10.50)
+    console.out ⇇ "§\n"(1e3)
+    console.out ⇇ "§\n"(1.5e-3)
+    console.out ⇇ "§\n"(1E3)
+    console.out ⇇ "§\n"(0.5)
 }
 
 +++ text stdout

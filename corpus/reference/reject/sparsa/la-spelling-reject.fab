@@ -17,6 +17,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # =============================================================================
 # sparsa — Latin sparse type word in an en file (expect parse error).
 # =============================================================================
@@ -40,5 +42,5 @@ check_only = true
 
 main {
     let sparsa<f32, [2, 3]> grid ← empty
-    print grid.count_nonzero()
+    console.out ⇇ "§\n"(grid.count_nonzero())
 }

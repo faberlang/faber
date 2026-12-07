@@ -12,6 +12,8 @@ related = ["clausura", "genus", "∴"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # clausura — writing a field of a captured value
 # =============================================================================
@@ -52,9 +54,9 @@ main {
         c.n ← c.n + 1
         return c.n
     }
-    print bump()
-    print bump()
-    print c.n
+    console.out ⇇ "§\n"(bump())
+    console.out ⇇ "§\n"(bump())
+    console.out ⇇ "§\n"(c.n)
 }
 
 +++ text stdout

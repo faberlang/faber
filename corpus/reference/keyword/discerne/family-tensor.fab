@@ -12,6 +12,8 @@ syntax = "case tensor as <binding> { ... }"
 diagnostics = ["E1765"]
 
 +++ faber
+import from "norma:console"
+
 fn rank_or_value(tensor<f32, [2]> ∪ int value) → int {
     match value {
         case tensor as t { return t.rank() }
@@ -21,8 +23,8 @@ fn rank_or_value(tensor<f32, [2]> ∪ int value) → int {
 
 main {
     let tf32[2] values ← [1.0, 2.0] ↦ tensor<f32, [2]>
-    print rank_or_value(values)
-    print rank_or_value(5)
+    console.out ⇇ "§\n"(rank_or_value(values))
+    console.out ⇇ "§\n"(rank_or_value(5))
 }
 
 +++ text stdout

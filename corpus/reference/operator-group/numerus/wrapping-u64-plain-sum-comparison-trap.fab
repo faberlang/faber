@@ -10,8 +10,10 @@ syntax = "a + b == n"
 related = ["numerus", "wrapping<u64>"]
 
 +++ faber
+import from "norma:console"
+
 fn compare_sum(wrapping<u64> a, wrapping<u64> b) → void {
-    print a + b ≡ 16
+    console.out ⇇ "§\n"(a + b ≡ 16)
 }
 
 main {

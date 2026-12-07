@@ -11,6 +11,8 @@ related = ["↦", "⇥", "int", "d64"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # d64 — integer ↦ d64 takes the error channel
 # =============================================================================
@@ -50,11 +52,11 @@ fn widen(int n) → d64 ⇥ string {
 
 main {
     do {
-        print widen(5)
-        print widen(92233720369)
+        console.out ⇇ "§\n"(widen(5))
+        console.out ⇇ "§\n"(widen(92233720369))
     }
     catch err {
-        print "caught"
+        console.out ⇇ "§\n"("caught")
     }
 }
 

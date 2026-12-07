@@ -15,6 +15,8 @@ exit = 70
 stderr_contains = "array index out of bounds"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # while-empties-list-index-trap — a guard is not a proof past a loop.
 # =============================================================================
@@ -48,9 +50,9 @@ fn at_after_drain(mut list<int> xs, int i) → int {
 
 main {
     mut list<int> xs ← [7]
-    print "before"
-    print at_after_drain(mut xs, 0)
-    print "unreached"
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(at_after_drain(mut xs, 0))
+    console.out ⇇ "§\n"("unreached")
 }
 
 +++ text stdout

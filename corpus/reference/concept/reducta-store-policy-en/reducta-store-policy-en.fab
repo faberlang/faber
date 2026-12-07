@@ -16,16 +16,18 @@ exit = 70
 stderr_contains = "integer overflow"
 
 +++ faber
+import from "norma:console"
+
 main {
     let int max ← 9223372036854775807
     let wrapping<u8> wrapped ← reduce via sum exclusive 2 let i {
         return max
     } ↦ wrapping<u8>
-    print wrapped
+    console.out ⇇ "§\n"(wrapped)
     let wrapping<u8> overflow ← reduce via sum exclusive 3 let i {
         return max
     } ↦ wrapping<u8>
-    print overflow
+    console.out ⇇ "§\n"(overflow)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["get", "at", "⊥", "fac", "cape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Three reads of one element — bracket, get, at
 # =============================================================================
@@ -32,7 +34,6 @@ locale = "en"
 # See also: methodi-accessus, defectus, fac-cape
 # =============================================================================
 
-
 main {
     let list<int> xs ← [10, 20, 30]
     let string s ← "héj"
@@ -40,33 +41,33 @@ main {
     far ← far + 5
 
     # bracket read: in range only (out of range would end the run)
-    print xs[1]
-    print s[1]
+    console.out ⇇ "§\n"(xs[1])
+    console.out ⇇ "§\n"(s[1])
 
     # get: the element, or none
-    print xs.get(1)
-    print xs.get(far)
-    print s.get(1)
-    print s.get(far)
+    console.out ⇇ "§\n"(xs.get(1))
+    console.out ⇇ "§\n"(xs.get(far))
+    console.out ⇇ "§\n"(s.get(1))
+    console.out ⇇ "§\n"(s.get(far))
 
     # at: the element, or a report that a default or a handler takes
-    print xs.at(1) ⊥ 0
-    print xs.at(far) ⊥ 0
-    print s.at(1) ⊥ '?'
-    print s.at(far) ⊥ '?'
+    console.out ⇇ "§\n"(xs.at(1) ⊥ 0)
+    console.out ⇇ "§\n"(xs.at(far) ⊥ 0)
+    console.out ⇇ "§\n"(s.at(1) ⊥ '?')
+    console.out ⇇ "§\n"(s.at(far) ⊥ '?')
 
     do {
-        print xs.at(far)
+        console.out ⇇ "§\n"(xs.at(far))
     }
     catch err {
-        print "list at reported"
+        console.out ⇇ "§\n"("list at reported")
     }
 
     do {
-        print s.at(far)
+        console.out ⇇ "§\n"(s.at(far))
     }
     catch err {
-        print "text at reported"
+        console.out ⇇ "§\n"("text at reported")
     }
 }
 

@@ -11,6 +11,8 @@ related = ["↦", "list<b8>", "textus", "chorda"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Text and byte conversio between textus, ascii, and list<b8>.
 # =============================================================================
@@ -42,34 +44,34 @@ main {
     # textus → list<b8> (UTF-8 encode)
     let string hi ← "hi"
     let list<b8> enc ← hi ↦ list<b8>
-    print enc.length()
+    console.out ⇇ "§\n"(enc.length())
 
     # list<b8> → textus (UTF-8 decode, valid bytes)
     # "hi" in UTF-8
     let list<b8> raw ← |68 69|
     let string dec ← raw ↦ string
-    print dec
+    console.out ⇇ "§\n"(dec)
 
     # list<b8> → textus with recovery (invalid UTF-8 → recovery value)
     let list<b8> badUtf8 ← |ff ff|
     let string recovered ← badUtf8 ↦ string ⊥ "?"
-    print recovered
+    console.out ⇇ "§\n"(recovered)
 
     # ascii → list<b8>
     let ascii a ← 'hi'
     let list<b8> aenc ← a ↦ list<b8>
-    print aenc.length()
+    console.out ⇇ "§\n"(aenc.length())
 
     # list<b8> → ascii (valid ASCII bytes)
     let ascii adec ← raw ↦ ascii
-    print adec
+    console.out ⇇ "§\n"(adec)
 
     # list<b8> → ascii with recovery (non-ASCII byte → recovery value)
     # A one-scalar ascii literal is ascii[1], which does not assign to bare
     # ascii. Recovery for ↦ ascii must be bare ascii (a multi-char literal).
     let list<b8> nonAscii ← |ff|
     let ascii arecovery ← nonAscii ↦ ascii ⊥ 'n/a'
-    print arecovery
+    console.out ⇇ "§\n"(arecovery)
 }
 
 +++ text stdout

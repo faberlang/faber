@@ -12,6 +12,8 @@ related = ["si", "itera", "clausura", "redde", "tacet", "ergo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ergo — Introduces a compact statement consequent.
 # =============================================================================
@@ -83,25 +85,25 @@ fn habet(map<string, int> map, string clavis) → bool {
 
 main {
     # Sign classification
-    print classis(-5)
-    print classis(0)
-    print classis(10)
+    console.out ⇇ "§\n"(classis(-5))
+    console.out ⇇ "§\n"(classis(0))
+    console.out ⇇ "§\n"(classis(10))
 
     # Optional return on invalid divisor
     # 5
-    print divide(10, 2)
+    console.out ⇇ "§\n"(divide(10, 2))
     # nihil
-    print divide(10, 0)
+    console.out ⇇ "§\n"(divide(10, 0))
 
     # Letter grades via sin chain
-    print gradus(95)
-    print gradus(85)
-    print gradus(55)
+    console.out ⇇ "§\n"(gradus(95))
+    console.out ⇇ "§\n"(gradus(85))
+    console.out ⇇ "§\n"(gradus(55))
 
     # Linear search with early redde
     let list<int> numeri ← [1, 2, 3, 4, 5]
-    print inveni(numeri, 3)
-    print inveni(numeri, 9)
+    console.out ⇇ "§\n"(inveni(numeri, 3))
+    console.out ⇇ "§\n"(inveni(numeri, 9))
 }
 
 +++ text stdout

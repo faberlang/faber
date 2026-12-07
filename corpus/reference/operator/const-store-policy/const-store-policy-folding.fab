@@ -11,6 +11,8 @@ related = ["saturating", "wrapping", "trapping", "const"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Unified compile-time `=` store-policy folding (saturating and wrapping)
 # =============================================================================
@@ -35,18 +37,18 @@ main {
     const wrapping<u8> LOCAL_WRAP = 100 + 200
     let Defaults d ← Defaults {}
 
-    print SAT
-    print WRAP
-    print RANGED_SAT
-    print RANGED_WRAP
-    print CLAMPED_F32
-    print Defaults.CLASS_SAT
-    print Defaults.CLASS_WRAP
-    print d.sat
-    print d.wrap
-    print d.clamped
-    print LOCAL_SAT
-    print LOCAL_WRAP
+    console.out ⇇ "§\n"(SAT)
+    console.out ⇇ "§\n"(WRAP)
+    console.out ⇇ "§\n"(RANGED_SAT)
+    console.out ⇇ "§\n"(RANGED_WRAP)
+    console.out ⇇ "§\n"(CLAMPED_F32)
+    console.out ⇇ "§\n"(Defaults.CLASS_SAT)
+    console.out ⇇ "§\n"(Defaults.CLASS_WRAP)
+    console.out ⇇ "§\n"(d.sat)
+    console.out ⇇ "§\n"(d.wrap)
+    console.out ⇇ "§\n"(d.clamped)
+    console.out ⇇ "§\n"(LOCAL_SAT)
+    console.out ⇇ "§\n"(LOCAL_WRAP)
 }
 
 +++ text stdout

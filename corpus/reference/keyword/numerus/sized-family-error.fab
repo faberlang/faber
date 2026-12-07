@@ -17,6 +17,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # =============================================================================
 # numerus — Retired wrapped numeric type with a float marker (expect parse error).
 # =============================================================================
@@ -43,5 +45,5 @@ check_only = true
 
 main {
     let int<f32> invalid ← 1.0 ∷ f32
-    print invalid
+    console.out ⇇ "§\n"(invalid)
 }

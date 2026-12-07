@@ -11,6 +11,8 @@ related = ["↦", "lista", "tabula"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — tabula ↦ lista projects keys or values by the target element type.
 # =============================================================================
@@ -43,19 +45,19 @@ main {
     names[5] ← "x"
     mut list<int> nameKeys ← names ↦ list<int>
     nameKeys.sort()
-    print nameKeys
+    console.out ⇇ "§\n"(nameKeys)
     mut list<string> nameValues ← names ↦ list<string>
     nameValues.sort()
-    print nameValues
+    console.out ⇇ "§\n"(nameValues)
     mut map<string, int> counts ← empty
     counts["b"] ← 2
     counts["a"] ← 1
     mut list<string> countKeys ← counts ↦ list<string>
     countKeys.sort()
-    print countKeys
+    console.out ⇇ "§\n"(countKeys)
     mut list<int> countValues ← counts ↦ list<int>
     countValues.sort()
-    print countValues
+    console.out ⇇ "§\n"(countValues)
 }
 
 +++ text stdout

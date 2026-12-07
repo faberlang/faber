@@ -11,6 +11,8 @@ related = ["↦", "via"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # float to integer — the four rounding choices
 # =============================================================================
@@ -32,28 +34,28 @@ main {
     let float b ← 3.5
     let float c ← -2.5
     let float d ← -0.5
-    print a ↦ int via floor
-    print b ↦ int via floor
-    print c ↦ int via floor
-    print d ↦ int via floor
-    print a ↦ int via ceil
-    print b ↦ int via ceil
-    print c ↦ int via ceil
-    print d ↦ int via ceil
-    print a ↦ int via half_even
-    print b ↦ int via half_even
-    print c ↦ int via half_even
-    print d ↦ int via half_even
-    print a ↦ int via trunc
-    print b ↦ int via trunc
-    print c ↦ int via trunc
-    print d ↦ int via trunc
+    console.out ⇇ "§\n"(a ↦ int via floor)
+    console.out ⇇ "§\n"(b ↦ int via floor)
+    console.out ⇇ "§\n"(c ↦ int via floor)
+    console.out ⇇ "§\n"(d ↦ int via floor)
+    console.out ⇇ "§\n"(a ↦ int via ceil)
+    console.out ⇇ "§\n"(b ↦ int via ceil)
+    console.out ⇇ "§\n"(c ↦ int via ceil)
+    console.out ⇇ "§\n"(d ↦ int via ceil)
+    console.out ⇇ "§\n"(a ↦ int via half_even)
+    console.out ⇇ "§\n"(b ↦ int via half_even)
+    console.out ⇇ "§\n"(c ↦ int via half_even)
+    console.out ⇇ "§\n"(d ↦ int via half_even)
+    console.out ⇇ "§\n"(a ↦ int via trunc)
+    console.out ⇇ "§\n"(b ↦ int via trunc)
+    console.out ⇇ "§\n"(c ↦ int via trunc)
+    console.out ⇇ "§\n"(d ↦ int via trunc)
     let d64 p ← 2.5
     let d64 q ← 3.5
-    print p ↦ i64 via half_even
-    print q ↦ i64 via half_even
-    print p ↦ i64 via floor
-    print q ↦ i64 via ceil
+    console.out ⇇ "§\n"(p ↦ i64 via half_even)
+    console.out ⇇ "§\n"(q ↦ i64 via half_even)
+    console.out ⇇ "§\n"(p ↦ i64 via floor)
+    console.out ⇇ "§\n"(q ↦ i64 via ceil)
 }
 
 +++ text stdout

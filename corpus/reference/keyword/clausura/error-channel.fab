@@ -12,6 +12,8 @@ related = ["clausura", "⇥", "fac", "cape", "iace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # clausura — closure with its own error channel
 # =============================================================================
@@ -51,17 +53,17 @@ main {
     }
 
     do {
-        print guard(5)
+        console.out ⇇ "§\n"(guard(5))
     }
     catch err {
-        print "caught: §"(err)
+        console.out ⇇ "§\n"("caught: §"(err))
     }
 
     do {
-        print guard(2)
+        console.out ⇇ "§\n"(guard(2))
     }
     catch err {
-        print "caught: §"(err)
+        console.out ⇇ "§\n"("caught: §"(err))
     }
 }
 

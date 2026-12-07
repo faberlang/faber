@@ -11,13 +11,15 @@ syntax = "reducta ex <fons> fer <initium> ut <status> sit <elementum> { redde <s
 related = ["reducta", "itera"]
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit lista<numerus> numeri ← [1, 2, 3, 4]
 
     sit numerus summa ← reducta ex numeri fer 0 ut total sit x {
         redde total + x
     }
-    nota summa
+    console.out ⇇ "§\n"(summa)
 
     sit numerus par_summa ← reducta ex numeri fer 0 ut acc sit x {
         si x % 2 ≢ 0 {
@@ -26,7 +28,7 @@ incipit {
 
         redde acc + x
     }
-    nota par_summa
+    console.out ⇇ "§\n"(par_summa)
 
     sit numerus sistens ← reducta ex [10, 20, -1, 40] fer 0 ut acc sit x {
         si x ≺ 0 {
@@ -35,7 +37,7 @@ incipit {
 
         redde acc + x
     }
-    nota sistens
+    console.out ⇇ "§\n"(sistens)
 
     sit numerus non_redditum ← reducta ex [5, 6, 7] fer 1 ut acc sit x {
         sit numerus candidatus ← acc + x * 10
@@ -46,13 +48,13 @@ incipit {
 
         redde candidatus
     }
-    nota non_redditum
+    console.out ⇇ "§\n"(non_redditum)
 
     sit lista<numerus> vacua ← []
     sit numerus intactum ← reducta ex vacua fer 42 ut acc sit x {
         redde acc + x
     }
-    nota intactum
+    console.out ⇇ "§\n"(intactum)
 }
 
 +++ text stdout

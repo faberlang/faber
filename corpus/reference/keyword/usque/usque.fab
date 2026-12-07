@@ -12,6 +12,8 @@ related = ["ante", "…"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # usque — Implied zero-start inclusive range (`inclusive`)
 # =============================================================================
@@ -31,7 +33,7 @@ locale = "en"
 main {
     # i = 0, 1, 2, 3 (includes 3)
     for inclusive 3 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 }
 

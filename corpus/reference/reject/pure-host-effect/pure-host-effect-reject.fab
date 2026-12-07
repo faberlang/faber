@@ -16,11 +16,13 @@ diagnostic = "E0981"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn noisy(int x) pure → int {
-    print x
+    console.out ⇇ "§\n"(x)
     return x
 }
 
 main {
-    print noisy(1)
+    console.out ⇇ "§\n"(noisy(1))
 }

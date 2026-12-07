@@ -14,6 +14,8 @@ locale = "en"
 exit = 0
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # numerus — Floor `/` and `%` by a strictly positive divisor over a proven sum.
 # =============================================================================
@@ -39,8 +41,8 @@ fn halves(i32 a, i32 b) → void {
     let int s ← a + b
     let i32 q ← s / 2
     let i32 r ← s % 2
-    print q
-    print r
+    console.out ⇇ "§\n"(q)
+    console.out ⇇ "§\n"(r)
 }
 
 main {

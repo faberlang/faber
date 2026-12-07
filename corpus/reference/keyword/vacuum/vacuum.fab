@@ -13,6 +13,8 @@ related = ["functio", "redde"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # vacuum — Primitive no-value return type.
 # =============================================================================
@@ -37,7 +39,7 @@ locale = "en"
 #
 
 fn log(string message) → void {
-    print message
+    console.out ⇇ "§\n"(message)
 }
 
 main {

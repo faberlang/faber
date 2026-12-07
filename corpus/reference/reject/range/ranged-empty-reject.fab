@@ -16,6 +16,8 @@ diagnostic = "E0726"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ‥ — an empty range holds no value
 # =============================================================================
@@ -30,5 +32,5 @@ check_only = true
 
 main {
     let saturating<u32, 5 ‥ 5> x ← 1
-    print x
+    console.out ⇇ "§\n"(x)
 }

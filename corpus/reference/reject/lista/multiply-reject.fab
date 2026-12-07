@@ -16,6 +16,8 @@ diagnostic = "E1190"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # Multiplying two lists with `*` is refused by name.
 # The operator does not select elementwise multiplication.
 # The elementwise product has a dedicated operator.
@@ -24,5 +26,5 @@ check_only = true
 main {
     let list<int> a ← [1, 2, 3]
     let list<int> b ← [4, 5, 6]
-    print a * b
+    console.out ⇇ "§\n"(a * b)
 }

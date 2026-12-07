@@ -14,9 +14,11 @@ exit = 77
 stderr_contains = "abort: ERR002 denied"
 
 +++ faber
+import from "norma:console"
+
 # Coded fault reasons keep the runner's IO-fault exit class (77).
 main {
-    print "before"
+    console.out ⇇ "§\n"("before")
     panic "ERR002 denied"
 }
 

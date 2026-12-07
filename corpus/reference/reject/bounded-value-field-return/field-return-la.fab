@@ -16,6 +16,8 @@ diagnostics = ["E1665"]
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 genus Capsa {
     varia lista<numerus, [4]> valores
 }
@@ -26,5 +28,5 @@ functio sumere(Capsa capsa) → lista<numerus, [4]> {
 
 incipit {
     sit Capsa capsa ← Capsa { valores = [1] }
-    nota sumere(capsa)[0]
+    console.out ⇇ "§\n"(sumere(capsa)[0])
 }

@@ -10,6 +10,8 @@ related = ["?(", "?[", "?."]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ?( — An optional call `?(` skips its arguments when the callee is absent; a named function binds into an optional function type.
 # =============================================================================
@@ -35,28 +37,28 @@ fn shout(int x) → int {
 }
 
 fn arg() → int {
-    print "arg evaluated"
+    console.out ⇇ "§\n"("arg evaluated")
     return 5
 }
 
 fn idx() → int {
-    print "idx evaluated"
+    console.out ⇇ "§\n"("idx evaluated")
     return 1
 }
 
 main {
     let Op ∪ none absent ← null
-    print absent?(arg())
+    console.out ⇇ "§\n"(absent?(arg()))
     let Op ∪ none present ← fn (int x) → int ∴ x * 2
-    print present?(arg())
+    console.out ⇇ "§\n"(present?(arg()))
     let Op ∪ none named ← shout
-    print named?(1)
+    console.out ⇇ "§\n"(named?(1))
     let Op plain ← shout
-    print plain(2)
+    console.out ⇇ "§\n"(plain(2))
     let list<int> ∪ none gone ← null
-    print gone?[idx()]
+    console.out ⇇ "§\n"(gone?[idx()])
     let list<int> ∪ none here ← [10, 20, 30]
-    print here?[idx()]
+    console.out ⇇ "§\n"(here?[idx()])
 }
 
 +++ text stdout

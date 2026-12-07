@@ -16,6 +16,8 @@ diagnostic = "E0726"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ‥ — a half-open ranged float can be empty
 # =============================================================================
@@ -27,5 +29,5 @@ check_only = true
 
 main {
     let trapping<f32, 1.0 ‥ 1.0> x ← 0.0
-    print x
+    console.out ⇇ "§\n"(x)
 }

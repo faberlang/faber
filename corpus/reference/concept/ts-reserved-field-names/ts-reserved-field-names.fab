@@ -11,6 +11,8 @@ related = ["keyword-as-ident", "rust-reserved-names"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ts-reserved-field-names — property names that look like JavaScript keywords
 # =============================================================================
@@ -87,27 +89,27 @@ fn weigh(Shift s) → int {
 
 main {
     let Pouch b ← Pouch { yield = 1, delete = 2, default = 3, static = 4, enum = 5, implements = 6, interface = 7, package = 8, private = 9, protected = 10, public = 11 }
-    print b.yield
-    print b.delete
-    print b.default
-    print b.new(10)
-    print b.function()
-    print b.visibility()
-    print pack(1, 2)
+    console.out ⇇ "§\n"(b.yield)
+    console.out ⇇ "§\n"(b.delete)
+    console.out ⇇ "§\n"(b.default)
+    console.out ⇇ "§\n"(b.new(10))
+    console.out ⇇ "§\n"(b.function())
+    console.out ⇇ "§\n"(b.visibility())
+    console.out ⇇ "§\n"(pack(1, 2))
     mut Pouch c ← Pouch { yield = 4, delete = 5, default = 6, static = 0, enum = 0, implements = 0, interface = 0, package = 0, private = 0, protected = 0, public = 0 }
     c.yield ← 9
     c.delete ← c.delete + 1
-    print c.yield + c.delete
+    console.out ⇇ "§\n"(c.yield + c.delete)
     let Shift moved ← variant Move { yield = 3, delete = 4 } ∷ Shift
-    print weigh(moved)
-    print weigh(variant Stay ∷ Shift)
+    console.out ⇇ "§\n"(weigh(moved))
+    console.out ⇇ "§\n"(weigh(variant Stay ∷ Shift))
 
     # Destructuring reads the properties and binds escaped local names.
     let int yield ← b.yield
     let int new ← b.delete
-    print yield
-    print new
-    print b
+    console.out ⇇ "§\n"(yield)
+    console.out ⇇ "§\n"(new)
+    console.out ⇇ "§\n"(b)
 }
 
 +++ text stdout

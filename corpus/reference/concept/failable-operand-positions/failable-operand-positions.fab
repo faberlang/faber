@@ -11,6 +11,8 @@ related = ["functio", "⇥", "fac", "cape", "iace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Failable calls in operand positions
 # =============================================================================
@@ -21,7 +23,7 @@ locale = "en"
 # does run; there is no `finally` block.
 
 fn risky(int n) → int ⇥ string {
-    print "call §"(n)
+    console.out ⇇ "§\n"("call §"(n))
 
     if n ≻ 5 {
         throw "too big"
@@ -38,22 +40,22 @@ main {
     # 1. A failed left operand prevents evaluation of the right operand.
     do {
         if risky(9) ≻ 0 and risky(1) ≻ 0 {
-            print "1 both"
+            console.out ⇇ "§\n"("1 both")
         }
 
-        print "unreached"
+        console.out ⇇ "§\n"("unreached")
     }
     catch e {
-        print "1 caught"
+        console.out ⇇ "§\n"("1 caught")
     }
 
     # 2. The condition of a ternary can fail before print begins.
     do {
-        print when risky(9) ≻ 0 then "positive" else "nonpositive"
-        print "unreached"
+        console.out ⇇ "§\n"(when risky(9) ≻ 0 then "positive" else "nonpositive")
+        console.out ⇇ "§\n"("unreached")
     }
     catch e {
-        print "2 caught"
+        console.out ⇇ "§\n"("2 caught")
     }
 
     # 3. A failed loop condition exits the loop and reaches its handler.
@@ -62,43 +64,43 @@ main {
     do {
         for ∞ while risky(i) ≺ 100 {
             i ← i + 1
-            print i
+            console.out ⇇ "§\n"(i)
         }
 
-        print "unreached"
+        console.out ⇇ "§\n"("unreached")
     }
     catch e {
-        print "3 caught"
+        console.out ⇇ "§\n"("3 caught")
     }
 
     # 4. A field initializer is an operand position too.
     do {
         let Holder h ← Holder { value = risky(9) }
-        print "unreached"
+        console.out ⇇ "§\n"("unreached")
     }
     catch e {
-        print "4 caught"
+        console.out ⇇ "§\n"("4 caught")
     }
 
     # 5. A template hole does not print if its argument fails.
     do {
-        print "value §"(risky(9))
-        print "unreached"
+        console.out ⇇ "§\n"("value §"(risky(9)))
+        console.out ⇇ "§\n"("unreached")
     }
     catch e {
-        print "5 caught"
+        console.out ⇇ "§\n"("5 caught")
     }
 
     # 6. The handler runs, then ordinary statements continue after it.
     do {
         risky(9)
-        print "unreached"
+        console.out ⇇ "§\n"("unreached")
     }
     catch e {
-        print "6 caught"
+        console.out ⇇ "§\n"("6 caught")
     }
 
-    print "6 after"
+    console.out ⇇ "§\n"("6 after")
 }
 
 +++ text stdout

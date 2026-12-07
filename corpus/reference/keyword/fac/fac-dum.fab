@@ -11,6 +11,8 @@ related = ["fac", "dum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # fac — Postfix dum loop attached to a fac block
 # =============================================================================
@@ -40,14 +42,14 @@ main {
 
     do {
         counter ← counter + 1
-        print "Iteration §"(counter)
+        console.out ⇇ "§\n"("Iteration §"(counter))
     } while counter ≺ 3
 
     mut int attempts ← 0
 
     do {
         attempts ← attempts + 1
-        print "Attempt §"(attempts)
+        console.out ⇇ "§\n"("Attempt §"(attempts))
     } while attempts ≺ 2
 }
 

@@ -11,6 +11,8 @@ related = ["inf", "list<b8>", "valor", "↦", "⊥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # inf-conversio — `inf` across bytes and `valor`
 # =============================================================================
@@ -82,56 +84,56 @@ main {
     let inf over_byte ← 256
     let inf big ← 18446744073709551616
     let inf big_negative ← -18446744073709551617
-    print encode_be(zero)
-    print encode_be(minus_one)
-    print encode_be(top_positive)
-    print encode_be(first_two_bytes)
-    print encode_be(minus_128)
-    print encode_be(minus_129)
-    print encode_be(byte_max)
-    print encode_be(over_byte)
-    print encode_be(big)
-    print encode_be(big_negative)
+    console.out ⇇ "§\n"(encode_be(zero))
+    console.out ⇇ "§\n"(encode_be(minus_one))
+    console.out ⇇ "§\n"(encode_be(top_positive))
+    console.out ⇇ "§\n"(encode_be(first_two_bytes))
+    console.out ⇇ "§\n"(encode_be(minus_128))
+    console.out ⇇ "§\n"(encode_be(minus_129))
+    console.out ⇇ "§\n"(encode_be(byte_max))
+    console.out ⇇ "§\n"(encode_be(over_byte))
+    console.out ⇇ "§\n"(encode_be(big))
+    console.out ⇇ "§\n"(encode_be(big_negative))
 
     # 2. The same values, least significant byte first.
-    print encode_le(first_two_bytes)
-    print encode_le(minus_129)
-    print encode_le(over_byte)
-    print encode_le(big)
-    print encode_le(big_negative)
+    console.out ⇇ "§\n"(encode_le(first_two_bytes))
+    console.out ⇇ "§\n"(encode_le(minus_129))
+    console.out ⇇ "§\n"(encode_le(over_byte))
+    console.out ⇇ "§\n"(encode_le(big))
+    console.out ⇇ "§\n"(encode_le(big_negative))
 
     # 3. Reading the bytes back is exact in both orders.
-    print round_be(zero)
-    print round_be(minus_one)
-    print round_be(minus_129)
-    print round_be(byte_max)
-    print round_be(big)
-    print round_be(big_negative)
-    print round_le(minus_129)
-    print round_le(over_byte)
-    print round_le(big)
-    print round_le(big_negative)
+    console.out ⇇ "§\n"(round_be(zero))
+    console.out ⇇ "§\n"(round_be(minus_one))
+    console.out ⇇ "§\n"(round_be(minus_129))
+    console.out ⇇ "§\n"(round_be(byte_max))
+    console.out ⇇ "§\n"(round_be(big))
+    console.out ⇇ "§\n"(round_be(big_negative))
+    console.out ⇇ "§\n"(round_le(minus_129))
+    console.out ⇇ "§\n"(round_le(over_byte))
+    console.out ⇇ "§\n"(round_le(big))
+    console.out ⇇ "§\n"(round_le(big_negative))
 
     # 4. Decoding fixed bytes: `ff 7f` is -129, `00 80` is 128.
     let list<b8> pattern ← |ff 7f|
     let list<b8> padded ← |00 80|
-    print pattern ↦ inf via be
-    print padded ↦ inf via be
-    print pattern ↦ inf via le
+    console.out ⇇ "§\n"(pattern ↦ inf via be)
+    console.out ⇇ "§\n"(padded ↦ inf via be)
+    console.out ⇇ "§\n"(pattern ↦ inf via le)
 
     # 5. A valor carries an inf of any size and gives it back exactly.
     let value boxed ← big ↦ value
-    print boxed ↦ inf
+    console.out ⇇ "§\n"(boxed ↦ inf)
     let value small_boxed ← minus_129 ↦ value
-    print small_boxed ↦ inf
+    console.out ⇇ "§\n"(small_boxed ↦ inf)
     let value from_numerus ← 7 ↦ value
-    print from_numerus ↦ inf
+    console.out ⇇ "§\n"(from_numerus ↦ inf)
 
     # 6. A valor that is not an integer fails; `⊥` recovers.
     let value fractional ← 1.5 ↦ value
     let value word ← "7" ↦ value
-    print fractional ↦ inf ⊥ 9
-    print word ↦ inf ⊥ 8
+    console.out ⇇ "§\n"(fractional ↦ inf ⊥ 9)
+    console.out ⇇ "§\n"(word ↦ inf ⊥ 8)
 }
 
 +++ text stdout

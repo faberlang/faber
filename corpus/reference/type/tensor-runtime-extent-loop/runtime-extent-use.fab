@@ -11,6 +11,8 @@ related = ["tensor", "apud", "itera", "magnitudo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # runtime extent loop — `at [i, j]` over `tf32[2, size n]` with `n` known at run time.
 # =============================================================================
@@ -42,8 +44,8 @@ main {
         coordinates ← coordinates + i * 10 + j
     }
 
-    print total
-    print coordinates
+    console.out ⇇ "§\n"(total)
+    console.out ⇇ "§\n"(coordinates)
 }
 
 +++ text stdout

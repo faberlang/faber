@@ -13,6 +13,8 @@ related = ["genus", "implendum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # implet — Declares that a type implements one or more implendum contracts
 # =============================================================================
@@ -52,7 +54,7 @@ class Civis implements Nominatum {
 
 main {
     let Civis civis ← Civis { nomen = "Aurelia" }
-    print civis.plenum()
+    console.out ⇇ "§\n"(civis.plenum())
 }
 
 +++ text stdout

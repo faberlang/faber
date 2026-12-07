@@ -11,6 +11,8 @@ related = ["↦", "⇥", "⊥", "fac", "cape", "tensor", "Figura"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — A lista of the wrong length is a failed tensor conversion.
 # =============================================================================
@@ -65,14 +67,14 @@ main {
     let list<int> exact ← [1, 2, 3, 4]
     let list<int> short ← [1]
     let list<int> long ← [1, 2, 3, 4, 5]
-    print caughtDirect(exact)
-    print caughtDirect(short)
-    print caughtDirect(long)
-    print caughtChannel(exact)
-    print caughtChannel(short)
-    print coalescedConversion(exact)
-    print coalescedConversion(short)
-    print coalescedConversion(long)
+    console.out ⇇ "§\n"(caughtDirect(exact))
+    console.out ⇇ "§\n"(caughtDirect(short))
+    console.out ⇇ "§\n"(caughtDirect(long))
+    console.out ⇇ "§\n"(caughtChannel(exact))
+    console.out ⇇ "§\n"(caughtChannel(short))
+    console.out ⇇ "§\n"(coalescedConversion(exact))
+    console.out ⇇ "§\n"(coalescedConversion(short))
+    console.out ⇇ "§\n"(coalescedConversion(long))
 }
 
 +++ text stdout

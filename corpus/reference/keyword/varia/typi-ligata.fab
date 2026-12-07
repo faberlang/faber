@@ -11,6 +11,8 @@ related = ["varia", "fixum", "←"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # varia — Type-first sit and varia bindings with explicit types.
 # =============================================================================
@@ -42,35 +44,35 @@ main {
     let int aetas ← 30
     let string nomen ← "Marcus"
     let bool viget ← true
-    print aetas
-    print nomen
-    print viget
+    console.out ⇇ "§\n"(aetas)
+    console.out ⇇ "§\n"(nomen)
+    console.out ⇇ "§\n"(viget)
 
     # --- Typed mutable declarations ---
 
     mut int numeratio ← 0
     mut string condicio ← "pendens"
     mut bool currit ← false
-    print numeratio
-    print condicio
-    print currit
+    console.out ⇇ "§\n"(numeratio)
+    console.out ⇇ "§\n"(condicio)
+    console.out ⇇ "§\n"(currit)
 
     # Reassign mutable typed variables (sit bindings cannot be reassigned)
     numeratio ← 100
     condicio ← "perfectum"
     currit ← true
-    print numeratio
-    print condicio
-    print currit
+    console.out ⇇ "§\n"(numeratio)
+    console.out ⇇ "§\n"(condicio)
+    console.out ⇇ "§\n"(currit)
 
     # --- Fractional (fractus) typed bindings ---
 
     let float pi ← 3.14159
     mut float ratio ← 0.05
-    print pi
-    print ratio
+    console.out ⇇ "§\n"(pi)
+    console.out ⇇ "§\n"(ratio)
     ratio ← 0.10
-    print ratio
+    console.out ⇇ "§\n"(ratio)
 }
 
 +++ text stdout

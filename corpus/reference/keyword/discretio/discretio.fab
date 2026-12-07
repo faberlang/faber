@@ -13,6 +13,8 @@ related = ["ordo", "discerne", "finge"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # discretio — Declares a tagged union with variant payloads.
 # =============================================================================
@@ -85,7 +87,7 @@ union Figura {
 }
 
 main {
-    print "discretiones paratae"
+    console.out ⇇ "§\n"("discretiones paratae")
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["↦", "valor", "list<b8>", "lista", "tabula", "genus", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # valor — T ↦ valor boxing for scalar, byte, collection, genus, and tensor carriers.
 # =============================================================================
@@ -42,24 +44,24 @@ class Punctum {
 main {
     let int n ← 42
     let value scalar ← n ↦ value
-    print scalar
+    console.out ⇇ "§\n"(scalar)
     let list<b8> bytes ← |de ad|
     let value boxedBytes ← bytes ↦ value
-    print boxedBytes
+    console.out ⇇ "§\n"(boxedBytes)
     let list<int> numeri ← [1, 2]
     let value boxedList ← numeri ↦ value
-    print boxedList
+    console.out ⇇ "§\n"(boxedList)
     let map<string, int> scores ← { "alpha": 10 }
     let value boxedMap ← scores ↦ value
-    print boxedMap
+    console.out ⇇ "§\n"(boxedMap)
     let Punctum punctum ← Punctum { x = 3, y = 4 }
     let value boxedGenus ← punctum ↦ value
     let Punctum unboxed ← boxedGenus ↦ Punctum
-    print unboxed.x
-    print unboxed.y
+    console.out ⇇ "§\n"(unboxed.x)
+    console.out ⇇ "§\n"(unboxed.y)
     let tensor<int, [2]> grid ← [5, 6] ↦ tensor<int, [2]>
     let value boxedTensor ← grid ↦ value
-    print boxedTensor
+    console.out ⇇ "§\n"(boxedTensor)
 }
 
 +++ text stdout

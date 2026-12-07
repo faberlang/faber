@@ -10,9 +10,11 @@ syntax = "(a + b) / n"
 related = ["numerus", "wrapping<u64>"]
 
 +++ faber
+import from "norma:console"
+
 fn divide_sum(wrapping<u64> a, wrapping<u64> b) → void {
     let _ quotient ← (a + b) / 2
-    print quotient
+    console.out ⇇ "§\n"(quotient)
 }
 
 main {

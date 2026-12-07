@@ -16,6 +16,8 @@ related = ["cursor", "cede", "fiet"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # fiunt — Synchronous stream callable posture
 # =============================================================================
@@ -43,7 +45,7 @@ functio stream() fiunt → numerus {
 }
 
 incipit {
-    nota stream()
+    console.out ⇇ "§\n"(stream())
 }
 
 +++ text stdout

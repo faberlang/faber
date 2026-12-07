@@ -10,9 +10,11 @@ related = ["list<T, size lo ‥ hi>", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int, [0 … 3]> pair ← [1, 2]
-    print pair
+    console.out ⇇ "§\n"(pair)
 }
 
 +++ text stdout

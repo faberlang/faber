@@ -12,6 +12,8 @@ related = ["implendum", "genus", "implet"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # implendum — One class implements several contracts
 # =============================================================================
@@ -91,8 +93,8 @@ class Rect implements Shape {
 
 main {
     let C c ← C {}
-    print useA(c)
-    print useB(c)
+    console.out ⇇ "§\n"(useA(c))
+    console.out ⇇ "§\n"(useB(c))
     mut list<Shape> xs ← empty
     xs.append(Sq { s = 3 })
     xs.append(Rect { w = 2, h = 5 })
@@ -102,7 +104,7 @@ main {
         t ← t + s.area()
     }
 
-    print t
+    console.out ⇇ "§\n"(t)
 }
 
 +++ text stdout

@@ -13,7 +13,9 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # This exemplum intentionally fails to compile. An `any` over a written two-bound range needs a predicate body, just as `all` does.
 main {
-    print reduce via any from 0 ‥ 4
+    console.out ⇇ "§\n"(reduce via any from 0 ‥ 4)
 }

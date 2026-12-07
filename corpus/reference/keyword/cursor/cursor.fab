@@ -12,6 +12,8 @@ related = ["fiunt", "fiet", "cede"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # cursor — Generator posture word for a synchronous stream function.
 # =============================================================================
@@ -46,7 +48,7 @@ fn stream() generator → int {
 }
 
 main {
-    print stream()
+    console.out ⇇ "§\n"(stream())
 }
 
 +++ text stdout

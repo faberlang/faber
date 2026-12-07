@@ -6,6 +6,8 @@ locale = "en"
 category = "loop"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> input ← [2, 4, 6]
     let list<int> other ← [7, 8, 9]
@@ -17,9 +19,9 @@ main {
         output[i] ← second
     }
 
-    print output[0]
-    print output[1]
-    print output[2]
+    console.out ⇇ "§\n"(output[0])
+    console.out ⇇ "§\n"(output[1])
+    console.out ⇇ "§\n"(output[2])
 
     mut list<int> broadcast ← [0, 0, 0]
 
@@ -28,8 +30,8 @@ main {
         broadcast[i] ← first
     }
 
-    print broadcast[0]
-    print broadcast[2]
+    console.out ⇇ "§\n"(broadcast[0])
+    console.out ⇇ "§\n"(broadcast[2])
 
     let list<float> floats ← [1.5, 2.5]
     let list<float> extra ← [3.0, 4.0]
@@ -41,8 +43,8 @@ main {
         sums[i] ← b
     }
 
-    print sums[0]
-    print sums[1]
+    console.out ⇇ "§\n"(sums[0])
+    console.out ⇇ "§\n"(sums[1])
 
     let float offset ← 10.0
     mut list<float> adjusted ← [0.0, 0.0]
@@ -53,8 +55,8 @@ main {
         adjusted[i] ← second + value
     }
 
-    print adjusted[0]
-    print adjusted[1]
+    console.out ⇇ "§\n"(adjusted[0])
+    console.out ⇇ "§\n"(adjusted[1])
 }
 
 +++ text stdout

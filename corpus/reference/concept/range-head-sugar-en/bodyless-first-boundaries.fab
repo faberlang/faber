@@ -11,13 +11,15 @@ syntax = "reduce via first exclusive <end>"
 related = ["reduce", "first"]
 
 +++ faber
+import from "norma:console"
+
 main {
-    print reduce via first exclusive -1
-    print reduce via first exclusive 0
-    print reduce via first inclusive 0
-    print reduce via first inclusive -1
-    print reduce via first exclusive 4 step 2
-    print reduce via first from 3 … 0 step 2
+    console.out ⇇ "§\n"(reduce via first exclusive -1)
+    console.out ⇇ "§\n"(reduce via first exclusive 0)
+    console.out ⇇ "§\n"(reduce via first inclusive 0)
+    console.out ⇇ "§\n"(reduce via first inclusive -1)
+    console.out ⇇ "§\n"(reduce via first exclusive 4 step 2)
+    console.out ⇇ "§\n"(reduce via first from 3 … 0 step 2)
 }
 
 +++ text stdout

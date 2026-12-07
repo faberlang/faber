@@ -11,6 +11,8 @@ related = ["importa", "publica", "ut"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — a module import binds the module under a chosen local name
 # =============================================================================
@@ -41,7 +43,7 @@ locale = "en"
 import from "./lib" let L
 
 main {
-    print L.greet("w")
+    console.out ⇇ "§\n"(L.greet("w"))
 }
 
 +++ text stdout

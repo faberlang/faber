@@ -12,6 +12,8 @@ related = ["verum", "nihil"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 test "falsum is the false literal" {
     let bool inactive ← false
     assert inactive ≡ false
@@ -47,7 +49,7 @@ test "falsum contrasts with verum" {
 
 main {
     let bool inactive ← false
-    print inactive
+    console.out ⇇ "§\n"(inactive)
 }
 
 +++ text stdout

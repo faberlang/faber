@@ -16,6 +16,8 @@ diagnostic = "E0728"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ‥ — an unsigned width has no negative values
 # =============================================================================
@@ -30,5 +32,5 @@ check_only = true
 
 main {
     let trapping<u8, -1 ‥ 5> x ← 1
-    print x
+    console.out ⇇ "§\n"(x)
 }

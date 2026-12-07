@@ -13,6 +13,8 @@ locale = "en"
 [case.targets.python]
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel float_prefixes(tensor<f32, [4]> xs) → tensor<f32, [4]> {
     return scan via sum from xs at [i] thread lane let value ↦ f32 {
@@ -87,8 +89,8 @@ test "grouped scan converts integer binders before the prefix sum" {
 main {
     let tensor<f32, [4]> xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
     let tensor<i32, [4]> ints ← [1, 2, 3, 4] ↦ tensor<i32, [4]>
-    print float_prefixes(xs)
-    print integer_prefixes(ints)
+    console.out ⇇ "§\n"(float_prefixes(xs))
+    console.out ⇇ "§\n"(integer_prefixes(ints))
 }
 
 +++ text stdout

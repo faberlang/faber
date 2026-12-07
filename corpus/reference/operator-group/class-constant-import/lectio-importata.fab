@@ -12,6 +12,8 @@ related = ["fixum", "genus", "importa"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # class constant import — a class constant of an imported genus
 # =============================================================================
@@ -29,7 +31,7 @@ locale = "en"
 import from "./lectio"
 
 main {
-    print lectio.Tab.LIMIT
+    console.out ⇇ "§\n"(lectio.Tab.LIMIT)
 }
 
 +++ text stdout

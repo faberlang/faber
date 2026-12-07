@@ -11,6 +11,8 @@ related = ["vector", "dot"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # vector — constant lane read and write with v[k]
 # =============================================================================
@@ -42,16 +44,16 @@ fn normal(int code) → vector<f32, [3]> ∪ none {
 main {
     let vector<f32, [3]> v ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
     let vector<i32, [4]> w ← [10, 20, 30, 40] ↦ vector<i32, [4]>
-    print v[1]
+    console.out ⇇ "§\n"(v[1])
     let f32 a ← v[2]
-    print a
-    print w[3]
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(w[3])
     let vector<f32, [3]> ∪ none hit ← normal(1)
-    print hit![2]
-    print v[0] + v[1] + v[2]
+    console.out ⇇ "§\n"(hit![2])
+    console.out ⇇ "§\n"(v[0] + v[1] + v[2])
     mut vector<f32, [3]> u ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
     u[1] ← 9.0
-    print u
+    console.out ⇇ "§\n"(u)
 }
 
 +++ text stdout

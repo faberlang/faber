@@ -11,6 +11,8 @@ related = ["ordo", "↦", "⊥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ordo-conversio — An ordo converts to its number and name, and back.
 # =============================================================================
@@ -46,21 +48,21 @@ enum Status {
 
 main {
     # ordo ↦ int: declared or implicit numbers
-    print Color.green ↦ int
-    print Status.active ↦ int
-    print Status.archived ↦ int
+    console.out ⇇ "§\n"(Color.green ↦ int)
+    console.out ⇇ "§\n"(Status.active ↦ int)
+    console.out ⇇ "§\n"(Status.archived ↦ int)
 
     # ordo ↦ string: the member name
-    print Color.blue ↦ string
-    print Status.done ↦ string
+    console.out ⇇ "§\n"(Color.blue ↦ string)
+    console.out ⇇ "§\n"(Status.done ↦ string)
 
     # int ↦ ordo: the matching member, or the ⊥ default
     let Color found ← 2 ↦ Color ⊥ Color.red
-    print found ↦ string
+    console.out ⇇ "§\n"(found ↦ string)
     let Color missing ← 9 ↦ Color ⊥ Color.red
-    print missing ↦ string
+    console.out ⇇ "§\n"(missing ↦ string)
     let Status negative ← -2 ↦ Status ⊥ Status.pending
-    print negative ↦ string
+    console.out ⇇ "§\n"(negative ↦ string)
 }
 
 +++ text stdout

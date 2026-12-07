@@ -11,6 +11,8 @@ related = ["fiet", "fiunt", "cede", "incipit"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # integratio — Async await-bind and stream yield in one program
 # =============================================================================
@@ -57,10 +59,10 @@ fn paria(int finis) generator → int {
 
 main async {
     let _ nomen ↢ accipe()
-    print "salve §"(nomen)
+    console.out ⇇ "§\n"("salve §"(nomen))
 
     for from paria(8) let n {
-        print n
+        console.out ⇇ "§\n"(n)
     }
 }
 

@@ -9,6 +9,8 @@ syntax = "let [type] <name> ← <expression>"
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # `let` is the run-time, write-once name. The type is optional: `let _ x ← e`
 # infers it, `let T x ← e` states it. `const` is only for compile-time facts
 # and goes with `=`.
@@ -36,10 +38,10 @@ fn pick(bool wide) → int {
 
 main {
     let string greeting ← "Salve, Marcus!"
-    print greeting
-    print scale(7)
-    print pick(true)
-    print pick(false)
+    console.out ⇇ "§\n"(greeting)
+    console.out ⇇ "§\n"(scale(7))
+    console.out ⇇ "§\n"(pick(true))
+    console.out ⇇ "§\n"(pick(false))
 }
 
 +++ text stdout

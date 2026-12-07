@@ -10,6 +10,8 @@ related = ["ad", "sermo", "tuus", "scrinium", "cursor", "accipe"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # meus — live outbound and inbound sermo directional views.
 # =============================================================================
@@ -49,10 +51,10 @@ main {
     let receive<string> t2 ← s2.receive<string>()
     let frame<string> ∪ none got ← t2.get()
     let status accipe_done ← t2.finish()
-    print outbound
-    print inbound
-    print got?.data
-    print accipe_done
+    console.out ⇇ "§\n"(outbound)
+    console.out ⇇ "§\n"(inbound)
+    console.out ⇇ "§\n"(got?.data)
+    console.out ⇇ "§\n"(accipe_done)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["functio", "⇥", "fac", "cape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — Failable function returns with ⇥ error channel and fac/cape recovery
 # =============================================================================
@@ -55,14 +57,14 @@ fn tutum(int a, int b) → int {
     }
     catch err {
         # log the error channel value
-        warn err
+        console.err ⇇ "§\n"(err)
         return 0
     }
 }
 
 main {
-    print tutum(10, 2)
-    print tutum(10, 0)
+    console.out ⇇ "§\n"(tutum(10, 2))
+    console.out ⇇ "§\n"(tutum(10, 0))
 }
 
 +++ text stdout

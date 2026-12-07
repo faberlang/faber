@@ -11,6 +11,8 @@ related = ["bits", "u8", "u64"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # bits — Bit operations act at the type's width
 # =============================================================================
@@ -39,26 +41,26 @@ locale = "la"
 incipit {
     sit b8 a ← 243
     sit b8 mask ← 15
-    nota a ∧ mask
-    nota a ∨ mask
-    nota a ⊻ mask
-    nota ¬ a
-    nota a ⇐ 4
-    nota a ⇒ 4
+    console.out ⇇ "§\n"(a ∧ mask)
+    console.out ⇇ "§\n"(a ∨ mask)
+    console.out ⇇ "§\n"(a ⊻ mask)
+    console.out ⇇ "§\n"(¬ a)
+    console.out ⇇ "§\n"(a ⇐ 4)
+    console.out ⇇ "§\n"(a ⇒ 4)
     sit b8 cleared ← a ⇐ 4 ⇒ 4
-    nota cleared
-    nota a ⇐ 8
-    nota a ⇒ 8
+    console.out ⇇ "§\n"(cleared)
+    console.out ⇇ "§\n"(a ⇐ 8)
+    console.out ⇇ "§\n"(a ⇒ 8)
     sit b64 wide ← 17361641481138401520
     sit b64 low ← 4294967295
-    nota wide ∧ low
-    nota wide ∨ low
-    nota wide ⊻ low
-    nota ¬ wide
-    nota wide ⇐ 4
-    nota wide ⇒ 60
-    nota wide ⇐ 64
-    nota wide ⇒ 64
+    console.out ⇇ "§\n"(wide ∧ low)
+    console.out ⇇ "§\n"(wide ∨ low)
+    console.out ⇇ "§\n"(wide ⊻ low)
+    console.out ⇇ "§\n"(¬ wide)
+    console.out ⇇ "§\n"(wide ⇐ 4)
+    console.out ⇇ "§\n"(wide ⇒ 60)
+    console.out ⇇ "§\n"(wide ⇐ 64)
+    console.out ⇇ "§\n"(wide ⇒ 64)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["↦", "numerus", "textus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Radix-parameterized integer parsing from textus.
 # =============================================================================
@@ -44,9 +46,9 @@ main {
     let i32 hex ← "ff" ↦ i32 via hex
     let i32 bin ← "1010" ↦ i32 via bin
     let i32 oct ← "755" ↦ i32 via oct
-    print hex
-    print bin
-    print oct
+    console.out ⇇ "§\n"(hex)
+    console.out ⇇ "§\n"(bin)
+    console.out ⇇ "§\n"(oct)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["importa", "tensor", "publica"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — an imported module constant is a scalar tensor bracket index
 # =============================================================================
@@ -50,10 +52,10 @@ main {
     cells[constantia.BASE + step] ← 8.0
     let f32 shifted ← cells[constantia.BASE + step]
     let f32 shiftedDoubled ← cells[[constantia.BASE + step]]
-    print direct
-    print doubled
-    print shifted
-    print shiftedDoubled
+    console.out ⇇ "§\n"(direct)
+    console.out ⇇ "§\n"(doubled)
+    console.out ⇇ "§\n"(shifted)
+    console.out ⇇ "§\n"(shiftedDoubled)
 }
 
 +++ text stdout

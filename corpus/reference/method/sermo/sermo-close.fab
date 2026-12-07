@@ -11,6 +11,8 @@ related = ["ad", "sermo", "tuus", "fac", "cape"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # sermo — a conversation closes itself when it completes; `close()` is early.
 # =============================================================================
@@ -78,32 +80,32 @@ incipit {
     sit sermo longus ← ad 'numeri:numera' (5)
 
     itera ante 4 sit i {
-        nota piscina[i] ↦ numerus
+        console.out ⇇ "§\n"(piscina[i] ↦ numerus)
     }
 
-    nota summa(longus ↦ lista<numerus>)
+    console.out ⇇ "§\n"(summa(longus ↦ lista<numerus>))
 
     # Reading waits for the handler (a failed read defaults to 0); close()
     # then reports the error the conversation ended with.
     sit sermo fractus ← ad 'numeri:defice' (7)
-    nota fractus ↦ numerus ⊥ 0
+    console.out ⇇ "§\n"(fractus ↦ numerus ⊥ 0)
 
     fac {
         sit bivalens clausa ← fractus.close()
-        nota clausa
+        console.out ⇇ "§\n"(clausa)
     }
     cape err {
-        nota err
+        console.out ⇇ "§\n"(err)
     }
 
     # Closing early drops the unread reply; a live handler is cancelled.
     fac {
         sit sermo ultimus ← ad 'numeri:bis' (21)
         sit bivalens clausa ← ultimus.close()
-        nota clausa
+        console.out ⇇ "§\n"(clausa)
     }
     cape err {
-        nota err
+        console.out ⇇ "§\n"(err)
     }
 }
 

@@ -10,6 +10,8 @@ syntax = "put(mut xs, 300)"
 related = ["saturatus", "store-policy"]
 
 +++ faber
+import from "norma:console"
+
 fn put<T>(mut list<T> xs, T v) → void {
     xs.append(v)
 }
@@ -23,18 +25,18 @@ main {
     put(mut xs, 300)
     let u8 plain ← 200
     put(mut xs, plain)
-    print xs[0]
-    print xs[1]
+    console.out ⇇ "§\n"(xs[0])
+    console.out ⇇ "§\n"(xs[1])
 
     mut list<u8> ys ← []
     let trapping<u16, 1 ‥ 10> narrow ← 7
     put(mut ys, narrow)
-    print ys[0]
+    console.out ⇇ "§\n"(ys[0])
 
     let saturating<u8> s ← 200
     let list<saturating<u8>> full ← collect(s, 300)
-    print full[0]
-    print full[1]
+    console.out ⇇ "§\n"(full[0])
+    console.out ⇇ "§\n"(full[1])
 }
 
 +++ text stdout

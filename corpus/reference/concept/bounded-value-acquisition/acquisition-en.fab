@@ -10,6 +10,8 @@ related = ["copy", "own", "ref"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn fresh_return() → list<int, [4]> {
     return [4]
 }
@@ -28,13 +30,13 @@ main {
     let list<int, [4]> a ← [1]
     let list<int, [4]> b ← copy a
     ref list<int, [4]> view ← a
-    print view[0]
+    console.out ⇇ "§\n"(view[0])
     let list<int, [4]> c ← own a
     let (list<int, [4]>) → int read ← (list<int, [4]> values) → int ∴ values[0]
-    print b[0] + read(c)
-    print local_return()[0]
-    print copy_return(b)[0]
-    print fresh_return()[0]
+    console.out ⇇ "§\n"(b[0] + read(c))
+    console.out ⇇ "§\n"(local_return()[0])
+    console.out ⇇ "§\n"(copy_return(b)[0])
+    console.out ⇇ "§\n"(fresh_return()[0])
 }
 
 +++ text stdout

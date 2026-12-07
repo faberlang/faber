@@ -11,6 +11,8 @@ related = ["ad", "sermo", "tuus", "conversio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # call — a conversation with a Faber handler is typed `channel<O, R>`.
 # =============================================================================
@@ -45,12 +47,12 @@ fn greeting() → string {
 main {
     let _ s ← call 'numeri:twice' (21)
     let int doubled ← s ↦ int
-    print doubled
+    console.out ⇇ "§\n"(doubled)
     let channel<none, string> g ← call 'salutatio:greeting'
-    print g ↦ string
+    console.out ⇇ "§\n"(g ↦ string)
     let channel<int, int> t ← call 'numeri:twice' (5)
     let channel loose ← t
-    print loose ↦ int
+    console.out ⇇ "§\n"(loose ↦ int)
 }
 
 +++ text stdout

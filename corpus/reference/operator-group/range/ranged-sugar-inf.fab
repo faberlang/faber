@@ -11,6 +11,8 @@ related = ["ranged-sugar", "inf", "trapping<W, lo ‥ hi>"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # trapping<inf, -∞ … ∞> — the unbounded integer written with its range
 # =============================================================================
@@ -30,7 +32,7 @@ locale = "en"
 main {
     let trapping<inf, -∞ … ∞> big ← 18446744073709551616
     let inf same ← big
-    print same
+    console.out ⇇ "§\n"(same)
 }
 
 +++ text stdout

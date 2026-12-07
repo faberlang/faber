@@ -11,6 +11,8 @@ related = ["let", "discerne", "casu"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A variant case binder list is positional, so `?` fills any slot of it.
 
 union Shape {
@@ -29,28 +31,28 @@ main {
 
     match a {
         case Circle let ? {
-            print 0
+            console.out ⇇ "§\n"(0)
         }
         case Rect let ?, h {
-            print h
+            console.out ⇇ "§\n"(h)
         }
     }
 
     match a {
         case Circle let r {
-            print r
+            console.out ⇇ "§\n"(r)
         }
         case Rect let w, ? {
-            print w
+            console.out ⇇ "§\n"(w)
         }
     }
 
     match b {
         case Circle let ? {
-            print "circle"
+            console.out ⇇ "§\n"("circle")
         }
         case Rect let ?, ? {
-            print "rect"
+            console.out ⇇ "§\n"("rect")
         }
     }
 }

@@ -11,6 +11,8 @@ related = ["importa", "fixum", "publica"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — Sibling module exporting a nested-list constant
 # =============================================================================
@@ -31,7 +33,7 @@ locale = "en"
 const list<list<int>> GRID = [[1, 2], [3, 4]]
 
 main {
-    print GRID[1][0]
+    console.out ⇇ "§\n"(GRID[1][0])
 }
 
 +++ text stdout

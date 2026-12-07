@@ -11,6 +11,8 @@ related = ["signed-param", "unsigned-param", "integer-param-body"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # dimension-peer — coordinates and sizes adopt their integer peer
 # =============================================================================
@@ -57,10 +59,10 @@ fn widen<signed I, size N>(tensor<f32, [N]> t, I h) → I {
 
 main {
     let tensor<f32, [4]> t ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
-    print rotate(t, 1 ↦ i8)
-    print rotate(t, 3 ↦ i64)
-    print previous(t, 10 ↦ u16)
-    print widen(t, 2 ↦ i8)
+    console.out ⇇ "§\n"(rotate(t, 1 ↦ i8))
+    console.out ⇇ "§\n"(rotate(t, 3 ↦ i64))
+    console.out ⇇ "§\n"(previous(t, 10 ↦ u16))
+    console.out ⇇ "§\n"(widen(t, 2 ↦ i8))
 }
 
 +++ text stdout

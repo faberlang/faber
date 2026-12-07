@@ -8,12 +8,14 @@ grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
 +++ faber
+import from "norma:console"
+
 # Text sorts by code point: uppercase before lowercase, accents after ASCII.
 main {
     let list<string> names ← ["marcus", "Livia", "aulus", "Cornelia", "émilia"]
-    print sort via asc from names
-    print sort via desc from names
-    print names
+    console.out ⇇ "§\n"(sort via asc from names)
+    console.out ⇇ "§\n"(sort via desc from names)
+    console.out ⇇ "§\n"(names)
 }
 
 +++ text stdout

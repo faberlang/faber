@@ -13,6 +13,8 @@ related = ["privata", "importa"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # publica — Marks an import as re-exported from the current module.
 # =============================================================================
@@ -47,7 +49,7 @@ fn publicum() → string {
 }
 
 main {
-    print publicum()
+    console.out ⇇ "§\n"(publicum())
 }
 
 +++ text stdout

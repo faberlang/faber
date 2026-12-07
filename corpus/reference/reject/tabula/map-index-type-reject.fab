@@ -16,11 +16,13 @@ related = ["tabula", "index"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # Map index-type rejection
 # Map reads require an index matching the map's declared key type.
 # An integer index is refused for map<string, int>.
 #
 main {
     let map<string, int> m ← empty
-    print m[1]
+    console.out ⇇ "§\n"(m[1])
 }

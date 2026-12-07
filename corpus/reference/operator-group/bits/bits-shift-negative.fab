@@ -15,6 +15,8 @@ exit = 70
 stderr_contains = "negative shift count"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — A negative shift count is a run-time error
 # =============================================================================
@@ -48,8 +50,8 @@ stderr_contains = "negative shift count"
 main {
     let b8 a ← 243
     let int n ← 0 - 1
-    print "before"
-    print a ⇐ n
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(a ⇐ n)
 }
 
 +++ text stdout

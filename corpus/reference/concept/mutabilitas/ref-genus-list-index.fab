@@ -10,6 +10,8 @@ related = ["ref", "genus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Ref genus parameters preserve checked indexing on list fields.
 
 class Shelf {
@@ -22,7 +24,7 @@ fn second(ref Shelf shelf, int i) → int {
 
 main {
     let Shelf shelf ← Shelf { values = [10, 20, 30] }
-    print second(ref shelf, 1)
+    console.out ⇇ "§\n"(second(ref shelf, 1))
 }
 
 +++ text stdout

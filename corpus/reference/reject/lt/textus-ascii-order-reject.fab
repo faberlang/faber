@@ -16,6 +16,8 @@ diagnostic = "E1208"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # textus-ascii-order-reject — mixed carrier ordering is refused
 # =============================================================================
@@ -39,5 +41,5 @@ check_only = true
 # the right side is one ascii char, and the runner has no such comparison row.
 
 main {
-    print "a" ≺ 'b'
+    console.out ⇇ "§\n"("a" ≺ 'b')
 }

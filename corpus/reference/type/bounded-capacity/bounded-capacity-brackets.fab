@@ -11,6 +11,8 @@ related = ["textus", "ascii", "lista", "vector", "queue-stack"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let string[8] name ← "faber" ↦ string[8]
     let ascii[8] tag ← 'ok'
@@ -23,15 +25,15 @@ main {
     q.append(9)
     mut stack<int, [4]> st ← empty
     st.append(4)
-    print name
-    print tag
-    print hex
-    print fixed.length()
-    print ranged.length()
-    print half.length()
-    print vec[0]
-    print q.length()
-    print st.length()
+    console.out ⇇ "§\n"(name)
+    console.out ⇇ "§\n"(tag)
+    console.out ⇇ "§\n"(hex)
+    console.out ⇇ "§\n"(fixed.length())
+    console.out ⇇ "§\n"(ranged.length())
+    console.out ⇇ "§\n"(half.length())
+    console.out ⇇ "§\n"(vec[0])
+    console.out ⇇ "§\n"(q.length())
+    console.out ⇇ "§\n"(st.length())
 }
 
 +++ text stdout

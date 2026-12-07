@@ -10,6 +10,8 @@ related = ["fixum", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — immutable alias captures its collection at binding time
 # =============================================================================
@@ -18,8 +20,8 @@ main {
     mut list<int> a ← [1]
     let list<int> b ← a
     a ← [2]
-    print b[0]
-    print a[0]
+    console.out ⇇ "§\n"(b[0])
+    console.out ⇇ "§\n"(a[0])
 }
 
 +++ text stdout

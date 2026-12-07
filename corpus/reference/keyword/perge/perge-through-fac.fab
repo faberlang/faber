@@ -11,6 +11,8 @@ related = ["rumpe", "fac", "cape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # perge — perge passes through a fac block to the enclosing loop
 # =============================================================================
@@ -39,13 +41,13 @@ main {
                 continue
             }
 
-            print i
+            console.out ⇇ "§\n"(i)
         }
         catch err {
-            print "caught"
+            console.out ⇇ "§\n"("caught")
         }
 
-        print "after"
+        console.out ⇇ "§\n"("after")
     }
 }
 

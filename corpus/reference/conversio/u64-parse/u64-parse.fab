@@ -11,6 +11,8 @@ related = ["↦", "⊥", "via", "u64"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # u64-parse — text into `u64` is exact
 # =============================================================================
@@ -40,27 +42,27 @@ locale = "en"
 
 main {
     # 1. Decimal text across the whole unsigned range.
-    print "18446744073709551615" ↦ u64 ⊥ 7
-    print "9223372036854775808" ↦ u64 ⊥ 7
-    print "9223372036854775807" ↦ u64 ⊥ 7
-    print "0" ↦ u64 ⊥ 7
+    console.out ⇇ "§\n"("18446744073709551615" ↦ u64 ⊥ 7)
+    console.out ⇇ "§\n"("9223372036854775808" ↦ u64 ⊥ 7)
+    console.out ⇇ "§\n"("9223372036854775807" ↦ u64 ⊥ 7)
+    console.out ⇇ "§\n"("0" ↦ u64 ⊥ 7)
 
     # 2. Out of range or not a number: the default.
-    print "18446744073709551616" ↦ u64 ⊥ 7
-    print "-1" ↦ u64 ⊥ 7
-    print "twelve" ↦ u64 ⊥ 7
+    console.out ⇇ "§\n"("18446744073709551616" ↦ u64 ⊥ 7)
+    console.out ⇇ "§\n"("-1" ↦ u64 ⊥ 7)
+    console.out ⇇ "§\n"("twelve" ↦ u64 ⊥ 7)
 
     # 3. The same range at a radix.
-    print "ffffffffffffffff" ↦ u64 via hex ⊥ 7
-    print "8000000000000000" ↦ u64 via hex ⊥ 7
-    print "10000000000000000" ↦ u64 via hex ⊥ 7
-    print "1111111111111111111111111111111111111111111111111111111111111111" ↦ u64 via bin ⊥ 7
-    print "1777777777777777777777" ↦ u64 via oct ⊥ 7
-    print "2000000000000000000000" ↦ u64 via oct ⊥ 7
+    console.out ⇇ "§\n"("ffffffffffffffff" ↦ u64 via hex ⊥ 7)
+    console.out ⇇ "§\n"("8000000000000000" ↦ u64 via hex ⊥ 7)
+    console.out ⇇ "§\n"("10000000000000000" ↦ u64 via hex ⊥ 7)
+    console.out ⇇ "§\n"("1111111111111111111111111111111111111111111111111111111111111111" ↦ u64 via bin ⊥ 7)
+    console.out ⇇ "§\n"("1777777777777777777777" ↦ u64 via oct ⊥ 7)
+    console.out ⇇ "§\n"("2000000000000000000000" ↦ u64 via oct ⊥ 7)
 
     # 4. `i64` keeps its own bounds.
-    print "-9223372036854775808" ↦ i64 ⊥ 7
-    print "9223372036854775808" ↦ i64 ⊥ 7
+    console.out ⇇ "§\n"("-9223372036854775808" ↦ i64 ⊥ 7)
+    console.out ⇇ "§\n"("9223372036854775808" ↦ i64 ⊥ 7)
 }
 
 +++ text stdout

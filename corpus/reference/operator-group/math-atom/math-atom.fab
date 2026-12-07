@@ -11,6 +11,8 @@ related = ["∞"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # π — The math constant π
 # =============================================================================
@@ -31,31 +33,31 @@ locale = "en"
 # =============================================================================
 
 main {
-    print π
+    console.out ⇇ "§\n"(π)
 
     let f32 narrow_pi ← π
-    print narrow_pi
+    console.out ⇇ "§\n"(narrow_pi)
 
     let d64 decimal_pi ← π
-    print decimal_pi
+    console.out ⇇ "§\n"(decimal_pi)
 
     let f64 r ← 2.0
-    print 2.0 * π * r
-    print -π
+    console.out ⇇ "§\n"(2.0 * π * r)
+    console.out ⇇ "§\n"(-π)
 
     let f64 ℯ ← 5.0
-    print e + 1.0
+    console.out ⇇ "§\n"(e + 1.0)
     let f64 expected ← 2.718281828459045
     let f64 x ← 1.0
     let f64 literal_exp ← exp 1.0
     let f64 prefix_exp ← exp x
     let f64 method_exp ← x.exp()
     let f64 literal_error ← literal_exp - expected
-    print literal_error.abs() ≺ 0.000000000001
+    console.out ⇇ "§\n"(literal_error.abs() ≺ 0.000000000001)
     let f64 prefix_error ← prefix_exp - expected
-    print prefix_error.abs() ≺ 0.000000000001
+    console.out ⇇ "§\n"(prefix_error.abs() ≺ 0.000000000001)
     let f64 method_error ← method_exp - expected
-    print method_error.abs() ≺ 0.000000000001
+    console.out ⇇ "§\n"(method_error.abs() ≺ 0.000000000001)
 }
 
 +++ text stdout

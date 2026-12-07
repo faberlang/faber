@@ -12,21 +12,23 @@ related = ["fac", "cape", "omnia", "machina"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Active permission belongs to execution of this body. Fault timing is regular
 # do timing; this exemplar teaches the host/control surface, not GPU placement.
 main {
     let int eligible ← 7
 
     do eligible {
-        print eligible
+        console.out ⇇ "§\n"(eligible)
     }
 
     do eligible {
         throw "stop"
-        print "unreachable"
+        console.out ⇇ "§\n"("unreachable")
     }
     catch err {
-        print "caught"
+        console.out ⇇ "§\n"("caught")
     }
 
     let (int) → int f ← fn (int x) → int {
@@ -34,7 +36,7 @@ main {
             return x + 1
         }
     }
-    print f(4)
+    console.out ⇇ "§\n"(f(4))
     mut int i ← 0
 
     mut bool first ← true
@@ -49,7 +51,7 @@ main {
                 continue
             }
 
-            print i
+            console.out ⇇ "§\n"(i)
         }
     }
 }

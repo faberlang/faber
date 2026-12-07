@@ -11,6 +11,8 @@ related = ["↦", "regex", "textus", "ascii"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # regex — Regex carrier construction from textus and ascii.
 # =============================================================================
@@ -36,19 +38,19 @@ locale = "en"
 main {
     let string digitsWire ← "\\d+"
     let regex digits ← digitsWire ↦ regex
-    print digits
+    console.out ⇇ "§\n"(digits)
     let ascii wordWire ← '(?i)[a-z]+'
     let regex word ← wordWire ↦ regex
-    print word
+    console.out ⇇ "§\n"(word)
     let string brokenWire ← "\\d["
 
     do {
         let regex broken ← brokenWire ↦ regex
-        print broken
+        console.out ⇇ "§\n"(broken)
     }
     catch err {
         if err.starts_with("syntax") {
-            print "rejected: syntax"
+            console.out ⇇ "§\n"("rejected: syntax")
         }
     }
 
@@ -56,11 +58,11 @@ main {
 
     do {
         let regex lookahead ← lookaheadWire ↦ regex
-        print lookahead
+        console.out ⇇ "§\n"(lookahead)
     }
     catch err {
         if err.starts_with("lookahead") {
-            print "rejected: lookahead"
+            console.out ⇇ "§\n"("rejected: lookahead")
         }
     }
 }

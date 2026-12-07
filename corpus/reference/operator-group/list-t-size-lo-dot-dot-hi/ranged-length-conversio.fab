@@ -10,6 +10,8 @@ related = ["list<T, size lo ‥ hi>", "↦", "⊥", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # list<T, [lo ‥ hi]> — the length is checked where a list is converted into it
 # =============================================================================
@@ -27,13 +29,13 @@ locale = "en"
 main {
     let list<int> three ← [1, 2, 3]
     let list<int, [2 ‥ 5]> fits ← three ↦ list<int, [2 … 4]> ⊥ [0, 0]
-    print fits
+    console.out ⇇ "§\n"(fits)
     let list<int, [5 … 9]> short ← three ↦ list<int, [5 … 9]> ⊥ [9, 9, 9, 9, 9]
-    print short
+    console.out ⇇ "§\n"(short)
     let list<int, [1 … ∞]> never_empty ← three ↦ list<int, [1 … ∞]> ⊥ [0]
-    print never_empty.first()
+    console.out ⇇ "§\n"(never_empty.first())
     let list<int> back ← fits ↦ list<int>
-    print back.length()
+    console.out ⇇ "§\n"(back.length())
 }
 
 +++ text stdout

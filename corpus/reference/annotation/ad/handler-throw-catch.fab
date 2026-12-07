@@ -11,6 +11,8 @@ related = ["ad", "call", "iace", "cape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # call — a handler's alternate exit is thrown into the surrounding do/catch.
 # =============================================================================
@@ -32,10 +34,10 @@ fn fail(int n) → int ⇥ string {
 main {
     do {
         let int b ← call 'm:fail' (4) ↦ int
-        print b
+        console.out ⇇ "§\n"(b)
     }
     catch e {
-        print "caught §"(e)
+        console.out ⇇ "§\n"("caught §"(e))
     }
 }
 

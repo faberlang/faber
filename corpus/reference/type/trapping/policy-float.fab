@@ -15,6 +15,8 @@ exit = 70
 stderr_contains = "does not fit in `f32` (declaration of `u`)"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # trapping, saturating — float cells: the width limit lives at the store
 # =============================================================================
@@ -57,21 +59,21 @@ stderr_contains = "does not fit in `f32` (declaration of `u`)"
 main {
     let f32 m ← 3.4028235e38
     let saturating<f32> s ← m ↦ saturating<f32>
-    print s * s
+    console.out ⇇ "§\n"(s * s)
     let saturating<f32> p ← s * s
-    print m ≡ (p ↦ f32)
+    console.out ⇇ "§\n"(m ≡ (p ↦ f32))
     let saturating<f32> zero ← 0.0
-    print zero / zero
+    console.out ⇇ "§\n"(zero / zero)
     let inf huge ← 2 ⇐ 2000
     let saturating<f64> wide ← huge ↦ saturating<f64>
-    print wide ≅ 1.7976931348623157e308
+    console.out ⇇ "§\n"(wide ≅ 1.7976931348623157e308)
     let f64 big ← 1.0e300
     let saturating<f32> narrow ← big ↦ saturating<f32>
-    print m ≡ (narrow ↦ f32)
+    console.out ⇇ "§\n"(m ≡ (narrow ↦ f32))
     let trapping<f32> t ← m ↦ trapping<f32>
-    print t * t
+    console.out ⇇ "§\n"(t * t)
     let trapping<f32> u ← t * t
-    print u
+    console.out ⇇ "§\n"(u)
 }
 
 +++ text stdout

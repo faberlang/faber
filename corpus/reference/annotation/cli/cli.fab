@@ -19,22 +19,24 @@ args = ["greet", "Marcus"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 @ command { name = "greet" }
 @ alias "g"
 @ description "Greet by name"
 @ operand { type = string, binding = nomen, description = "Name to greet" }
 fn greet() args args → void {
     if args.verbose {
-        print "verbose"
+        console.out ⇇ "§\n"("verbose")
     }
 
-    print "Salve, §!"(args.nomen)
+    console.out ⇇ "§\n"("Salve, §!"(args.nomen))
 }
 
 @ command { name = "version" }
 @ alias "v"
 fn version() → void {
-    print "exemplum v0.1.0"
+    console.out ⇇ "§\n"("exemplum v0.1.0")
 }
 # =============================================================================
 # cli — CLI root with options, operands, subcommands, and module mounts.

@@ -11,12 +11,14 @@ related = ["fac", "cape", "omnia", "machina"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # Latin uses the same contextual canonical identity.
 incipit {
     sit numerus idonea ← 7
 
     fac idonea {
-        nota idonea
+        console.out ⇇ "§\n"(idonea)
     }
 
     varia numerus i ← 0
@@ -31,7 +33,7 @@ incipit {
         }
     }
 
-    nota i
+    console.out ⇇ "§\n"(i)
 }
 
 +++ text stdout

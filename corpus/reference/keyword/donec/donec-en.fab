@@ -13,6 +13,8 @@ related = ["itera", "si", "rumpe"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn sum_prefix(list<int> xs, int limit) → int {
     mut int total ← 0
 
@@ -31,7 +33,7 @@ main {
         acc ← acc + x
     }
 
-    print acc
+    console.out ⇇ "§\n"(acc)
 
     mut int pos ← 0
 
@@ -39,7 +41,7 @@ main {
         pos ← pos + 1
     }
 
-    print pos
+    console.out ⇇ "§\n"(pos)
 
     let list<int> ys ← [10, 20, 30, 40, 50]
     mut int paired ← 0
@@ -49,8 +51,8 @@ main {
         paired ← paired + step
     }
 
-    print paired
-    print sum_prefix([10, 20, 30], 5)
+    console.out ⇇ "§\n"(paired)
+    console.out ⇇ "§\n"(sum_prefix([10, 20, 30], 5))
 
     mut int ∪ none cur ← 3
     mut int countdown ← 0
@@ -65,7 +67,7 @@ main {
         }
     }
 
-    print countdown
+    console.out ⇇ "§\n"(countdown)
 }
 
 +++ text stdout

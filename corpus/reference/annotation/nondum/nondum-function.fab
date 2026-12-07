@@ -11,6 +11,8 @@ related = ["nondum", "functio", "implendum", "@"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nondum — a declared function that is not implemented yet
 # =============================================================================
@@ -54,7 +56,7 @@ fn now(string text) → string {
 }
 
 main {
-    print now("declared, never called")
+    console.out ⇇ "§\n"(now("declared, never called"))
 }
 
 +++ text stdout

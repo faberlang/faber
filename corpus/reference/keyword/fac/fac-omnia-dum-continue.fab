@@ -12,6 +12,8 @@ related = ["fac", "cape", "omnia", "dum"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # fac omnia inside itera: a caught error continues the loop
 # =============================================================================
@@ -49,14 +51,14 @@ incipit {
                 iace "secunda"
             }
 
-            nota "ok §"(i)
+            console.out ⇇ "§\n"("ok §"(i))
         }
         cape err {
-            nota "interceptum §"(i)
+            console.out ⇇ "§\n"("interceptum §"(i))
         }
     }
 
-    nota "finis §"(i)
+    console.out ⇇ "§\n"("finis §"(i))
 }
 
 +++ text stdout

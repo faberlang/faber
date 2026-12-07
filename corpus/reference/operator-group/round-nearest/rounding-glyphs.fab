@@ -11,6 +11,8 @@ syntax = "⌊x⌋ floor | ⌈x⌉ ceiling | ⌊x⌉ nearest (ties to even)"
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⌊x⌉ — Rounding glyphs: floor, ceiling, and nearest with ties to even.
 # =============================================================================
@@ -30,13 +32,13 @@ locale = "en"
 
 main {
     let float half ← 2.5
-    print ⌊half⌋
-    print ⌈half⌉
-    print ⌊half⌉
-    print ⌊3.5⌉
-    print ⌊-2.5⌉
-    print ⌊2.4⌉
-    print ⌊2.6⌉
+    console.out ⇇ "§\n"(⌊half⌋)
+    console.out ⇇ "§\n"(⌈half⌉)
+    console.out ⇇ "§\n"(⌊half⌉)
+    console.out ⇇ "§\n"(⌊3.5⌉)
+    console.out ⇇ "§\n"(⌊-2.5⌉)
+    console.out ⇇ "§\n"(⌊2.4⌉)
+    console.out ⇇ "§\n"(⌊2.6⌉)
 }
 
 +++ text stdout

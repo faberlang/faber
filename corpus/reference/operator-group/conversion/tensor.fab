@@ -11,6 +11,8 @@ related = ["↦", "↠", "tensor", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Tensor bridges and element-width conversio.
 # =============================================================================
@@ -48,28 +50,28 @@ main {
     let list<int> xs ← [1, 2, 3, 4]
     let tensor<int, [4]> grid ← xs ↦ tensor<int, [4]>
     let list<int> flat ← grid ↦ list<int>
-    print flat.length()
+    console.out ⇇ "§\n"(flat.length())
     let tensor<float, [4]> floats ← grid ↠ float
     let tensor<int, [4]> ints ← floats ↠ int via trunc
-    print ints.length()
+    console.out ⇇ "§\n"(ints.length())
     let tensor<i32, []> narrow ← empty
     let tensor<i64, []> wide ← narrow ↠ i64
     let tensor<i32, []> narrowed ← wide ↠ i32
-    print narrowed.length()
+    console.out ⇇ "§\n"(narrowed.length())
     let tensor<u8, []> bytes ← empty
     let tensor<u16, []> words ← bytes ↠ u16
     let tensor<u8, []> shrunk ← words ↠ u8
-    print shrunk.length()
+    console.out ⇇ "§\n"(shrunk.length())
     let tensor<f32, []> half ← empty
     let tensor<float, []> full ← half ↠ float
     let tensor<f32, []> single ← full ↠ f32
-    print single.length()
+    console.out ⇇ "§\n"(single.length())
     let tensor<float, []> fromFloat ← empty
     let tensor<i32, []> fromFractus ← fromFloat ↠ i32 via trunc
-    print fromFractus.length()
+    console.out ⇇ "§\n"(fromFractus.length())
     let tensor<i32, []> signed ← empty
     let tensor<float, []> promoted ← signed ↠ float
-    print promoted.length()
+    console.out ⇇ "§\n"(promoted.length())
 }
 
 +++ text stdout

@@ -17,6 +17,8 @@ no_expected = "declaration-only"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # do device — a checked device-resident region
 # =============================================================================
@@ -62,6 +64,6 @@ main {
         }
     }
     catch err {
-        print err
+        console.out ⇇ "§\n"(err)
     }
 }

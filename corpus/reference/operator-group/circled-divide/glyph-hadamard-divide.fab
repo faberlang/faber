@@ -11,6 +11,8 @@ related = ["tensor", "arithmetic"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⊘ — glyph Hadamard divide (identical-shape elementwise division).
 # =============================================================================
@@ -41,7 +43,7 @@ main {
     mut tf32[2, 2] numerator ← flat_numerator ↦ tensor<f32, [2, 2]>
     mut tf32[2, 2] denominator ← flat_denominator ↦ tensor<f32, [2, 2]>
     let tf32[2, 2] result ← hadamard_divide(numerator, denominator)
-    print result.flatten()
+    console.out ⇇ "§\n"(result.flatten())
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["bits-param", "bits", "integer-param-body"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits-param-body — one bit-pattern body, every bits width
 # =============================================================================
@@ -49,11 +51,11 @@ fn decode<bits B>(list<b8> raw, B seed) → list<B> {
 }
 
 main {
-    print mix((5 ↦ u8) ↦ b8, (3 ↦ u8) ↦ b8)
-    print less((3 ↦ u64) ↦ b64, (9 ↦ u64) ↦ b64)
-    print low((4660 ↦ u16) ↦ b16)
-    print number((7 ↦ u32) ↦ b32, 0 ↦ u32)
-    print decode(|01 00 02 00|, (0 ↦ u16) ↦ b16)
+    console.out ⇇ "§\n"(mix((5 ↦ u8) ↦ b8, (3 ↦ u8) ↦ b8))
+    console.out ⇇ "§\n"(less((3 ↦ u64) ↦ b64, (9 ↦ u64) ↦ b64))
+    console.out ⇇ "§\n"(low((4660 ↦ u16) ↦ b16))
+    console.out ⇇ "§\n"(number((7 ↦ u32) ↦ b32, 0 ↦ u32))
+    console.out ⇇ "§\n"(decode(|01 00 02 00|, (0 ↦ u16) ↦ b16))
 }
 
 +++ text stdout

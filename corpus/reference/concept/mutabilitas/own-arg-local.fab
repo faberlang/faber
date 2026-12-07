@@ -10,6 +10,8 @@ related = ["own", "copy"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — own argument: whole local binding
 # =============================================================================
@@ -19,11 +21,11 @@ class Box {
 }
 
 fn eat(own list<int> xs) → void {
-    print xs.length()
+    console.out ⇇ "§\n"(xs.length())
 }
 
 fn dup(copy list<int> xs) → void {
-    print xs.length()
+    console.out ⇇ "§\n"(xs.length())
 }
 
 fn make() → list<int> {
@@ -38,20 +40,20 @@ main {
     mut list<int> a ← [1, 2, 3]
     eat(own a)
     a ← [5, 6]
-    print a.length()
+    console.out ⇇ "§\n"(a.length())
     eat(own [1])
     eat(own make())
     relay(own make())
     let Box b ← Box { xs = [1, 2, 3, 4] }
     dup(copy b.xs)
-    print b.xs.length()
+    console.out ⇇ "§\n"(b.xs.length())
     mut list<int> c ← [1]
 
     if a.length() ≻ 5 {
         eat(own c)
     }
     else {
-        print c.length()
+        console.out ⇇ "§\n"(c.length())
     }
 }
 

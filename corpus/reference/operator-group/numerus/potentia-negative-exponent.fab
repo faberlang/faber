@@ -15,6 +15,8 @@ exit = 70
 stderr_contains = "integer power failed: negative exponent"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # numerus — An integer power never has a negative exponent.
 # =============================================================================
@@ -50,12 +52,12 @@ fn minus() → int {
 }
 
 main {
-    print 2.power(10)
-    print 0.power(0)
+    console.out ⇇ "§\n"(2.power(10))
+    console.out ⇇ "§\n"(0.power(0))
     let float half ← 2.0
-    print half.power(-1.0)
-    print 2.power(minus())
-    print 99
+    console.out ⇇ "§\n"(half.power(-1.0))
+    console.out ⇇ "§\n"(2.power(minus()))
+    console.out ⇇ "§\n"(99)
 }
 
 +++ text stdout

@@ -10,6 +10,8 @@ related = ["matrix", "vector", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⋅ — glyph matmul (matrix ⋅ matrix rank-2 inner product).
 # =============================================================================
@@ -47,8 +49,8 @@ main {
     let matrix<f32, [2, 4]> right ← p ⊗ s
     let matrix<f32, [3, 4]> product ← left ⋅ right
     let matrix<f32, [3, 4]> method_product ← left.matmul(right)
-    print product
-    print method_product
+    console.out ⇇ "§\n"(product)
+    console.out ⇇ "§\n"(method_product)
 }
 
 +++ text stdout

@@ -11,51 +11,53 @@ related = ["↦", "lista", "bounded"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> values ← [1, 127, 128]
     let list<i8> narrow ← values ↦ list<i8> ⊥ [0]
-    print narrow
+    console.out ⇇ "§\n"(narrow)
     let list<int> long ← [1, 2, 3]
     let list<i8, [2]> small ← long ↦ list<i8, [2]> ⊥ [0, 0]
-    print small
+    console.out ⇇ "§\n"(small)
     let list<int> fits ← [1, 2]
     let list<i8, [2]> bounded ← fits ↦ list<i8, [2]>
-    print bounded
+    console.out ⇇ "§\n"(bounded)
     let list<f64> floats ← fits ↦ list<f64>
-    print floats
+    console.out ⇇ "§\n"(floats)
     let list<f32> singles ← floats ↦ list<f32>
-    print singles
+    console.out ⇇ "§\n"(singles)
     let list<i8> from_float ← floats ↦ list<i8>
-    print from_float
+    console.out ⇇ "§\n"(from_float)
     let list<int> literal ← [13, 17, 11, 12, 16, 14, 10, 15] ↦ list<int>
-    print literal
+    console.out ⇇ "§\n"(literal)
     let list<i8, [3]> source ← [1, -2, 127]
     let list<int> widened ← source ↦ list<int>
-    print widened
+    console.out ⇇ "§\n"(widened)
     let list<int, [3]> bounded_widened ← source ↦ list<int, [3]>
-    print bounded_widened
+    console.out ⇇ "§\n"(bounded_widened)
     let list<int, [2]> too_small ← source ↦ list<int, [2]> ⊥ [9]
-    print too_small
+    console.out ⇇ "§\n"(too_small)
     let list<f64> wide ← [9007199254740992.0]
     let list<i64> signed_wide ← wide ↦ list<i64>
-    print signed_wide
+    console.out ⇇ "§\n"(signed_wide)
     let list<u64> unsigned_wide ← wide ↦ list<u64>
-    print unsigned_wide
+    console.out ⇇ "§\n"(unsigned_wide)
     let list<f64> upper ← [9223372036854775808.0]
     let list<u64, [1]> unsigned_upper ← upper ↦ list<u64, [1]>
-    print unsigned_upper
+    console.out ⇇ "§\n"(unsigned_upper)
     let list<f64> overflow ← [18446744073709551616.0]
     let list<u64> unsigned_fallback ← overflow ↦ list<u64> ⊥ [7]
-    print unsigned_fallback
+    console.out ⇇ "§\n"(unsigned_fallback)
     let list<f64> negative ← [-1.0]
     let list<u64> negative_fallback ← negative ↦ list<u64> ⊥ [8]
-    print negative_fallback
+    console.out ⇇ "§\n"(negative_fallback)
     let list<i64> signed_values ← [0, 42]
     let list<u64> unsigned_values ← signed_values ↦ list<u64>
-    print unsigned_values
+    console.out ⇇ "§\n"(unsigned_values)
     let list<i64> signed_negative ← [1, -1]
     let list<u64> signed_fallback ← signed_negative ↦ list<u64> ⊥ [9]
-    print signed_fallback
+    console.out ⇇ "§\n"(signed_fallback)
 }
 
 +++ text stdout

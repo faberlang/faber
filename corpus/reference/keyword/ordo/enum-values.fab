@@ -11,6 +11,8 @@ related = ["ordo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # enum-values — Enum member values: implicit increment, gaps, literal forms.
 # =============================================================================
@@ -45,13 +47,13 @@ enum N {
 }
 
 main {
-    print E.a ↦ int
-    print E.b ↦ int
-    print E.c ↦ int
-    print E.d ↦ int
-    print N.a ↦ int
-    print N.b ↦ int
-    print N.c ↦ int
+    console.out ⇇ "§\n"(E.a ↦ int)
+    console.out ⇇ "§\n"(E.b ↦ int)
+    console.out ⇇ "§\n"(E.c ↦ int)
+    console.out ⇇ "§\n"(E.d ↦ int)
+    console.out ⇇ "§\n"(N.a ↦ int)
+    console.out ⇇ "§\n"(N.b ↦ int)
+    console.out ⇇ "§\n"(N.c ↦ int)
 }
 
 +++ text stdout

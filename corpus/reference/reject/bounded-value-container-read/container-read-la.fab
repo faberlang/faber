@@ -16,8 +16,10 @@ diagnostics = ["E1666"]
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit lista<lista<numerus, [4]>> values ← [[1]]
     sit lista<numerus, [4]> b ← values[0]
-    nota b[0]
+    console.out ⇇ "§\n"(b[0])
 }

@@ -12,6 +12,8 @@ related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — Declares a named function or method
 # =============================================================================
@@ -67,21 +69,21 @@ fn summatio(int n) → int {
 main {
     # --- Factorial examples ---
 
-    print factorial(0)
-    print factorial(1)
-    print factorial(5)
-    print factorial(10)
+    console.out ⇇ "§\n"(factorial(0))
+    console.out ⇇ "§\n"(factorial(1))
+    console.out ⇇ "§\n"(factorial(5))
+    console.out ⇇ "§\n"(factorial(10))
 
     # --- Fibonacci examples ---
 
-    print fibonacci(0)
-    print fibonacci(1)
-    print fibonacci(10)
+    console.out ⇇ "§\n"(fibonacci(0))
+    console.out ⇇ "§\n"(fibonacci(1))
+    console.out ⇇ "§\n"(fibonacci(10))
 
     # --- Summation examples ---
 
-    print summatio(5)
-    print summatio(10)
+    console.out ⇇ "§\n"(summatio(5))
+    console.out ⇇ "§\n"(summatio(10))
 }
 
 +++ text stdout

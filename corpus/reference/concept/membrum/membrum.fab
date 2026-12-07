@@ -11,6 +11,8 @@ related = ["?.", "lista", "tabula", "genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # membrum — Dot, bracket, chained, and optional member access expressions.
 # =============================================================================
@@ -77,40 +79,40 @@ main {
     # --- Dot accessus ---
 
     let Punctum punctum ← Punctum { x = 10, y = 20 }
-    print punctum.x
-    print punctum.y
+    console.out ⇇ "§\n"(punctum.x)
+    console.out ⇇ "§\n"(punctum.y)
 
     # --- Bracket accessus on lista ---
 
     let list<int, [3]> numeri ← [1, 2, 3]
-    print numeri[0]
-    print numeri[2]
+    console.out ⇇ "§\n"(numeri[0])
+    console.out ⇇ "§\n"(numeri[2])
 
     # --- Bracket accessus on tabula ---
 
     let map<string, int> indicium ← { "nomen": 1, "valor": 42 }
-    print indicium["nomen"]
-    print indicium["valor"]
+    console.out ⇇ "§\n"(indicium["nomen"])
+    console.out ⇇ "§\n"(indicium["valor"])
 
     # --- Chained member access ---
 
     let Extra nidus ← Extra { extra = Medium { medium = Imum { imum = "inventum" } } }
-    print nidus.extra.medium.imum
+    console.out ⇇ "§\n"(nidus.extra.medium.imum)
 
     # --- Mixed dot and bracket ---
 
     let Datum datum ← Datum { nomina = ["primus", "secundus", "tertius"] }
-    print datum.nomina[0]
-    print datum.nomina[2]
+    console.out ⇇ "§\n"(datum.nomina[0])
+    console.out ⇇ "§\n"(datum.nomina[2])
 
     # --- Accessus optionalis ---
 
     let Forsitan forsitan ← Forsitan { adest = Adest { valor = 100 } }
-    print forsitan?.adest?.valor
+    console.out ⇇ "§\n"(forsitan?.adest?.valor)
 
     # Accessus optionalis on nihil binding
     let none void ← null
-    print void?.absens
+    console.out ⇇ "§\n"(void?.absens)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["scriptum", "textus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ¶ — format operator: integer extremes and center-padding ties
 # =============================================================================
@@ -38,17 +40,17 @@ main {
     let u8 max ← 255
     let int big ← 9223372036854775807
     let i8 m ← -5
-    print lo ¶ "x"
-    print hi ¶ "04x"
-    print max ¶ "x"
-    print max ¶ "08b"
-    print big ¶ "e"
-    print hi ¶ "2"
-    print m ¶ "05"
-    print 7 ¶ "+4"
-    print 42 ¶ "^5"
-    print 255 ¶ "*^7"
-    print big
+    console.out ⇇ "§\n"(lo ¶ "x")
+    console.out ⇇ "§\n"(hi ¶ "04x")
+    console.out ⇇ "§\n"(max ¶ "x")
+    console.out ⇇ "§\n"(max ¶ "08b")
+    console.out ⇇ "§\n"(big ¶ "e")
+    console.out ⇇ "§\n"(hi ¶ "2")
+    console.out ⇇ "§\n"(m ¶ "05")
+    console.out ⇇ "§\n"(7 ¶ "+4")
+    console.out ⇇ "§\n"(42 ¶ "^5")
+    console.out ⇇ "§\n"(255 ¶ "*^7")
+    console.out ⇇ "§\n"(big)
 }
 
 +++ text stdout

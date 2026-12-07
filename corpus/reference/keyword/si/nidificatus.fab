@@ -12,6 +12,8 @@ related = ["sin", "secus", "ergo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # si — Starts a conditional branch that runs when its condition is true.
 # =============================================================================
@@ -49,15 +51,15 @@ main {
     if intravit {
         # Inner branch: permission check after login succeeds
         if licet {
-            print "Access granted"
+            console.out ⇇ "§\n"("Access granted")
         }
         else {
-            print "Permission denied"
+            console.out ⇇ "§\n"("Permission denied")
         }
     }
     else {
         # outer else: not logged in
-        print "Please log in"
+        console.out ⇇ "§\n"("Please log in")
     }
 }
 

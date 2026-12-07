@@ -12,14 +12,16 @@ related = ["≻", "≼", "≺"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let int a ← 2
     let int b ← 2
-    print a ≽ b
-    print "abd" ≽ "abc"
+    console.out ⇇ "§\n"(a ≽ b)
+    console.out ⇇ "§\n"("abd" ≽ "abc")
     let list<int> xs ← [1, 2]
     let list<int> ys ← [1, 2]
-    print xs ≽ ys
+    console.out ⇇ "§\n"(xs ≽ ys)
 }
 
 +++ text stdout

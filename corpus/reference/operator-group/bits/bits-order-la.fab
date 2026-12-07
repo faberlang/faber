@@ -11,6 +11,8 @@ related = ["bits", "u8"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # bits — Equality and unsigned ordering
 # =============================================================================
@@ -35,18 +37,18 @@ incipit {
     sit b8 high ← 128
     sit b8 low ← 127
     sit b8 same ← 128
-    nota high ≻ low
-    nota high ≺ low
-    nota high ≽ same
-    nota high ≼ low
-    nota high ≡ same
-    nota high ≢ low
-    nota high ≡ 128
-    nota 127 ≺ high
+    console.out ⇇ "§\n"(high ≻ low)
+    console.out ⇇ "§\n"(high ≺ low)
+    console.out ⇇ "§\n"(high ≽ same)
+    console.out ⇇ "§\n"(high ≼ low)
+    console.out ⇇ "§\n"(high ≡ same)
+    console.out ⇇ "§\n"(high ≢ low)
+    console.out ⇇ "§\n"(high ≡ 128)
+    console.out ⇇ "§\n"(127 ≺ high)
     sit b64 big ← 9223372036854775808
     sit b64 small ← 9223372036854775807
-    nota big ≻ small
-    nota big ≡ small
+    console.out ⇇ "§\n"(big ≻ small)
+    console.out ⇇ "§\n"(big ≡ small)
 }
 
 +++ text stdout

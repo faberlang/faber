@@ -11,6 +11,8 @@ related = ["numerus", "⇐", "⇒", "∧", "∨", "⊻", "¬"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # modulus<u64> — One native SHA-512 compression round using modulus<u64>.
 # =============================================================================
@@ -51,8 +53,8 @@ main {
     let wrapping<u64> temp2 ← sigma0 + majority
     let wrapping<u64> roundA ← temp1 + temp2
     let wrapping<u64> roundE ← d + temp1
-    print roundA
-    print roundE
+    console.out ⇇ "§\n"(roundA)
+    console.out ⇇ "§\n"(roundE)
 }
 
 +++ text stdout

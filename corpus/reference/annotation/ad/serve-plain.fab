@@ -11,6 +11,8 @@ related = ["ad", "sermo", "conversio"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # ad — `@ ad '<route>'` serves a route from a Faber function.
 # =============================================================================
@@ -37,7 +39,7 @@ functio saluta(textus nomen) → textus {
 
 incipit {
     sit textus responsum ← ad 'salutatio:saluta' ("munde") ↦ textus
-    nota responsum
+    console.out ⇇ "§\n"(responsum)
 }
 
 +++ text stdout

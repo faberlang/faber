@@ -11,6 +11,8 @@ related = ["!."]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # !. — A method call through a non-null assertion
 # =============================================================================
@@ -55,10 +57,10 @@ main {
     mut list<int> ∪ none xs ← wrap(base)
     xs!.append(3)
     xs!.append(4)
-    print xs!.length()
+    console.out ⇇ "§\n"(xs!.length())
     let string ∪ none text ← greeting()
-    print text!.length()
-    print xs![2]
+    console.out ⇇ "§\n"(text!.length())
+    console.out ⇇ "§\n"(xs![2])
 }
 
 +++ text stdout

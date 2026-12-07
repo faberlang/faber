@@ -13,6 +13,8 @@ no_expected = "declaration-only"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # WARN038 — the read happens after the batch block, so the launch is already deferred.
 @ public
 kernel fill(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → void {
@@ -29,9 +31,9 @@ main {
         fill(src, mut out)
     }
     catch err {
-        print err
+        console.out ⇇ "§\n"(err)
     }
 
     let f32 first ← out[0]
-    print first
+    console.out ⇇ "§\n"(first)
 }

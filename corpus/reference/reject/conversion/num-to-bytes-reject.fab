@@ -16,6 +16,8 @@ locale = "en"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # number to bytes — no layout until a width and an endianness are chosen
 # =============================================================================
@@ -46,5 +48,5 @@ check_only = true
 
 main {
     let _ raw ← 1.5 ↦ list<b8>
-    print raw
+    console.out ⇇ "§\n"(raw)
 }

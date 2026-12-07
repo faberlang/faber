@@ -11,6 +11,8 @@ related = ["↦", "lista", "copia", "tabula", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Cross-collection conversio between lista, copia, tabula, tensor, and cursor.
 # =============================================================================
@@ -39,23 +41,23 @@ locale = "en"
 main {
     let list<int> xs ← [1, 2, 2, 3]
     let set<int> unique ← xs ↦ set<int>
-    print unique.length()
+    console.out ⇇ "§\n"(unique.length())
     let list<int> roundtrip ← unique ↦ list<int>
-    print roundtrip.length()
+    console.out ⇇ "§\n"(roundtrip.length())
     let list<int> tensorSource ← [4, 5, 6]
     let tensor<int, [3]> grid ← tensorSource ↦ tensor<int, [3]>
     let list<int> flat ← grid ↦ list<int>
-    print flat.length()
+    console.out ⇇ "§\n"(flat.length())
     let map<string, int> scores ← { "alpha": 10, "beta": 20 }
     let list<string> keys ← scores ↦ list<string>
-    print keys.length()
+    console.out ⇇ "§\n"(keys.length())
     let map<string, int> moreScores ← { "gamma": 30, "delta": 40 }
     let list<int> values ← moreScores ↦ list<int>
-    print values.length()
+    console.out ⇇ "§\n"(values.length())
     let list<int> cursorSource ← [7, 8, 9]
     let iterator<int> stream ← cursorSource ↦ iterator<int>
     let list<int> materialized ← stream ↦ list<int>
-    print materialized.length()
+    console.out ⇇ "§\n"(materialized.length())
 }
 
 +++ text stdout

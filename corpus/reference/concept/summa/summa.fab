@@ -12,6 +12,8 @@ related = ["tensor", "filum"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # summa — one-expression sequential sum-reduce over a tensor
 # =============================================================================
@@ -56,9 +58,9 @@ incipit {
     # The identity term must match `.summa()` under the numeric tolerance
     # contract (SFR-4), as the retired Rust property test checked.
     adfirma (per_summam - plicatum).abs() ≼ 1e-5 * per_summam.abs().maximus(1.0) mori "identitatis terminus cum metodo .summa() congruat"
-    nota per_summam
-    nota plicatum
-    nota summam_totam
+    console.out ⇇ "§\n"(per_summam)
+    console.out ⇇ "§\n"(plicatum)
+    console.out ⇇ "§\n"(summam_totam)
 }
 
 +++ text stdout

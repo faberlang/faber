@@ -16,6 +16,8 @@ diagnostic = "E0727"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ‥ — the range must fit inside the width
 # =============================================================================
@@ -30,5 +32,5 @@ check_only = true
 
 main {
     let trapping<u8, 0 ‥ 300> x ← 1
-    print x
+    console.out ⇇ "§\n"(x)
 }

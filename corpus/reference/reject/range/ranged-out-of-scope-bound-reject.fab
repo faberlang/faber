@@ -16,6 +16,8 @@ diagnostic = "E0723"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ‥ — an out-of-scope size is not a witness
 # =============================================================================
@@ -28,10 +30,10 @@ check_only = true
 
 fn pick<size A>() → trapping<i32, 0 ‥ B> {
     let trapping<i32, 0 ‥ A> x ← 1
-    print x
+    console.out ⇇ "§\n"(x)
     return 0
 }
 
 main {
-    print 0
+    console.out ⇇ "§\n"(0)
 }

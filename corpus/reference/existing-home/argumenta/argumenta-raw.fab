@@ -14,6 +14,8 @@ locale = "en"
 args = ["a", "b"]
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Raw entry arguments — the list holds the arguments, not the program name
 # =============================================================================
@@ -32,7 +34,7 @@ args = ["a", "b"]
 # EXPECTED stdout: see argumenta-raw.expected (run with arguments `a b`)
 
 main args args {
-    print args
+    console.out ⇇ "§\n"(args)
 }
 
 +++ text stdout

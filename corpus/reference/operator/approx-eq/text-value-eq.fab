@@ -11,6 +11,8 @@ related = ["≡", "≢", "string", "ascii"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ≅ — text value equality across carriers
 # =============================================================================
@@ -33,11 +35,11 @@ main {
     let ascii a ← 'hi'
     let string[8] sized ← s ↦ string[8]
     let ascii[4] code ← a ↦ ascii[4]
-    print s ≅ a
-    print a ≅ sized
-    print sized ≅ code
-    print "hé" ≅ 'he'
-    print s ≇ 'ho'
+    console.out ⇇ "§\n"(s ≅ a)
+    console.out ⇇ "§\n"(a ≅ sized)
+    console.out ⇇ "§\n"(sized ≅ code)
+    console.out ⇇ "§\n"("hé" ≅ 'he')
+    console.out ⇇ "§\n"(s ≇ 'ho')
 }
 
 +++ text stdout

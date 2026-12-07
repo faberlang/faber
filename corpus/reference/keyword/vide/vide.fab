@@ -6,38 +6,19 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
 category = "console"
 canonical = true
-summary = "Writes a debug value to standard error."
-syntax = "vide <expression>"
+summary = "Deprecated debug form and its console replacement."
+syntax = "console.err ⇇ <formatted text>"
 related = ["scribe", "mone"]
 locale = "en"
 
 +++ faber
-# =============================================================================
-# vide — Writes a debug value to standard error.
-# =============================================================================
-#
-# What this teaches:
-#   • Diagnostic output — `vide` for inspection-style debugging, distinct from `nota` and `mone`
-#   • Output variety — Faber provides multiple output functions for different purposes
-#
-# Common mistakes:
-#   • confusing vide (diagnostic output) with proba (test block) or adfirma (assertion) — vide is for inspection, not validation
-#
-# See also: scribe, mone
-# =============================================================================
+import from "norma:console"
 
-# vide diagnostic output
-#
-# vide <expr>  -- emit a vide-style inspection diagnostic (distinct from nota/mone)
-#
-# GRAMMAR:
-#   outputStmt :← 'vide' expr
-#
-# EXPECTED OUTPUT:
-#   vide-style diagnostic: "inspecta"
+# The legacy debug form is deprecated. Format the value in this file and
+# send it to console.err with a newline.
 
 main {
-    debug "inspecta"
+    console.err ⇇ "§\n"("inspecta")
 }
 
 +++ text stdout

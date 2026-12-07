@@ -11,6 +11,8 @@ related = ["functio", "sparge", "genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # vocatio — Function, method, chained, and sparge spread call expressions.
 # =============================================================================
@@ -40,7 +42,7 @@ locale = "en"
 #   Salve, arithmetic results, chained builder output, spread-arg sum.
 
 fn saluta() → void {
-    print "Salve!"
+    console.out ⇇ "§\n"("Salve!")
 }
 
 fn adde(int a, int b) → int {
@@ -76,30 +78,30 @@ main {
     # Call with arguments
     let int summa ← adde(10, 20)
     # 30
-    print summa
+    console.out ⇇ "§\n"(summa)
 
     # Multiple arguments
     let int productum ← multiplica(5, 6)
     # 30
-    print productum
+    console.out ⇇ "§\n"(productum)
 
     # Method call on objectum
     mut Computator computator ← Computator {}
     computator.pone(10)
     # 10
-    print computator.accipe()
+    console.out ⇇ "§\n"(computator.accipe())
 
     # Chained method calls
     mut Computator alter ← Computator {}
     let int value ← alter.pone(5).duplica().duplica().accipe()
     # 20
-    print value
+    console.out ⇇ "§\n"(value)
 
     # Call with sparge
     let list<int> numeri ← [3, 7]
     let int sparse ← adde(spread numeri)
     # 10
-    print sparse
+    console.out ⇇ "§\n"(sparse)
 }
 
 +++ text stdout

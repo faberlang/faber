@@ -12,6 +12,8 @@ related = ["‥", "…"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ∈ — Checks whether a value appears in a collection
 # =============================================================================
@@ -42,15 +44,15 @@ main {
 
     # Basic ∈ with textus lista
     if condicio ∈ ["pendens", "agens", "pausa"] {
-        print "condicio valida"
+        console.out ⇇ "§\n"("condicio valida")
     }
 
     # ∈ with numeric lista
     if aetas ∈ [18, 21, 65] {
-        print "aetas insignis"
+        console.out ⇇ "§\n"("aetas insignis")
     }
 
-    print "exempla ∈"
+    console.out ⇇ "§\n"("exempla ∈")
 }
 
 +++ text stdout

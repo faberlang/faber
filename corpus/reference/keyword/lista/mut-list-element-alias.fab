@@ -11,6 +11,8 @@ related = ["lista", "mutabilitas", "genus-alias-on-bind"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mut-list-element-alias — indexed mut genus bind preserves element identity.
 # =============================================================================
@@ -24,7 +26,7 @@ main {
     mut list<Cell> cells ← [Cell { value = 7 }]
     mut Cell c ← cells[0]
     c.value ← 42
-    print cells[0].value
+    console.out ⇇ "§\n"(cells[0].value)
 }
 
 +++ text stdout

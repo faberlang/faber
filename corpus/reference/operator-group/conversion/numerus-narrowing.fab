@@ -11,6 +11,8 @@ related = ["↦", "⊥", "numerus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Explicit integer narrowing is magnitude-checked.
 # =============================================================================
@@ -36,25 +38,25 @@ main {
     # in range: the value converts unchanged
     let int small ← 200
     let u8 fits ← small ↦ u8
-    print fits
+    console.out ⇇ "§\n"(fits)
     let int floor ← -128
     let i8 lowest ← floor ↦ i8
-    print lowest
+    console.out ⇇ "§\n"(lowest)
 
     # out of range: the check fails and the recovery supplies the value
     let int big ← 300
     let u8 recovered ← big ↦ u8 ⊥ 7
-    print recovered
+    console.out ⇇ "§\n"(recovered)
     let i8 signedRecovered ← big ↦ i8 ⊥ (-1)
-    print signedRecovered
+    console.out ⇇ "§\n"(signedRecovered)
     let u16 wide ← 300
     let u8 fromWide ← wide ↦ u8 ⊥ 255
-    print fromWide
+    console.out ⇇ "§\n"(fromWide)
 
     # negative into unsigned is out of range too
     let int negative ← -1
     let u8 fromNegative ← negative ↦ u8 ⊥ 0
-    print fromNegative
+    console.out ⇇ "§\n"(fromNegative)
 }
 
 +++ text stdout

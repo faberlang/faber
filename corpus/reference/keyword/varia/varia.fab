@@ -13,6 +13,8 @@ related = ["fixum", "←", "↑"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # varia — Declares a mutable binding.
 # =============================================================================
@@ -42,28 +44,28 @@ main {
     # --- Mutable bindings with varia ---
 
     mut _ computus ← 0
-    print computus
+    console.out ⇇ "§\n"(computus)
     computus ← 1
-    print computus
+    console.out ⇇ "§\n"(computus)
     computus ← computus + 10
-    print computus
+    console.out ⇇ "§\n"(computus)
 
     # --- Write-once bindings: sit ---
 
     let _ salutatio ← "Salve, Mundus!"
-    print salutatio
+    console.out ⇇ "§\n"(salutatio)
 
     # sit infers the type of each local
     let _ x ← 10
     let _ y ← 20
     let _ summa ← x + y
-    print summa
+    console.out ⇇ "§\n"(summa)
 
     # --- Reassign only varia bindings ---
 
     mut _ nuntius ← "Salve"
     nuntius ← "Vale"
-    print nuntius
+    console.out ⇇ "§\n"(nuntius)
 }
 
 +++ text stdout

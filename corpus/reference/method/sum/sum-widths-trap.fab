@@ -14,6 +14,8 @@ exit = 70
 stderr_contains = "300 does not fit in `u8` (declaration of `stored`)"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sum — Storing a list sum into a `trapping<u8>` slot that it does not fit aborts the run at the store.
 # =============================================================================
@@ -38,11 +40,11 @@ stderr_contains = "300 does not fit in `u8` (declaration of `stored`)"
 
 main {
     let list<trapping<u8>> ts ← [100, 100, 100]
-    print ts.sum()
-    print "before"
+    console.out ⇇ "§\n"(ts.sum())
+    console.out ⇇ "§\n"("before")
     let trapping<u8> stored ← ts.sum()
-    print stored
-    print "after"
+    console.out ⇇ "§\n"(stored)
+    console.out ⇇ "§\n"("after")
 }
 
 +++ text stdout

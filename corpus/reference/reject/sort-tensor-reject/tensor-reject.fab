@@ -15,9 +15,11 @@ check_only = true
 
 +++ faber
 
+importa ex "norma:console"
+
 # This exemplum intentionally fails to compile: a tensor source is refused.
 incipit {
     sit lista<f32> flat ← [3.0, 1.0, 2.0, 4.0]
     sit tf32[4] t ← flat ↦ tf32[4]
-    nota ordinata via ascendens ex t
+    console.out ⇇ "§\n"(ordinata via ascendens ex t)
 }

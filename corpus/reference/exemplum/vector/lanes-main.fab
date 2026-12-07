@@ -11,6 +11,8 @@ related = ["vector", "dot"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn lane_sum(vf32[4] v) → f32 {
     mut f32 total ← 0.0
 
@@ -33,9 +35,9 @@ fn scale(vf32[4] v, f32 s) → vf32[4] {
 
 main {
     let vf32[4] v ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
-    print lane_sum(v)
-    print scale(v, 2.0)
-    print v[3]
+    console.out ⇇ "§\n"(lane_sum(v))
+    console.out ⇇ "§\n"(scale(v, 2.0))
+    console.out ⇇ "§\n"(v[3])
 }
 
 +++ text stdout

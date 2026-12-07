@@ -17,6 +17,8 @@ related = ["↦", "json", "⊥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # json — recover a missing nested genus field
 # =============================================================================
@@ -45,7 +47,7 @@ main {
     let Child fallback_child ← Child { value = 7 }
     let Parent fallback ← Parent { child = fallback_child }
     let Parent decoded ← doc ↦ Parent ⊥ fallback
-    print decoded.child.value
+    console.out ⇇ "§\n"(decoded.child.value)
 }
 
 +++ text stdout

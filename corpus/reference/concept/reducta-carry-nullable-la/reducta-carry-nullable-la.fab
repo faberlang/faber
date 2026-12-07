@@ -11,6 +11,8 @@ syntax = "sit numerus ∪ nihil res ← reducta ex xs fer 1 ut acc sit x { redde
 related = ["reducta", "nihil"]
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit numerus ∪ nihil resumptum ← reducta ex [1, 0, 5] fer 10 ut acc sit x {
         si x ≡ 0 {
@@ -23,7 +25,7 @@ incipit {
 
         redde (acc vel 0) + x
     }
-    nota resumptum
+    console.out ⇇ "§\n"(resumptum)
 
     sit numerus ∪ nihil finis_nulla ← reducta ex [1, 0] fer 10 ut acc sit x {
         si x ≡ 0 {
@@ -32,7 +34,7 @@ incipit {
 
         redde (acc vel 0) + x
     }
-    nota finis_nulla
+    console.out ⇇ "§\n"(finis_nulla)
 
     sit numerus ∪ nihil siste_post_nulla ← reducta ex [1, 0, -1, 9] fer 10 ut acc sit x {
         si x ≺ 0 {
@@ -49,7 +51,7 @@ incipit {
 
         redde (acc vel 0) + x
     }
-    nota siste_post_nulla
+    console.out ⇇ "§\n"(siste_post_nulla)
 }
 
 +++ text stdout

@@ -12,6 +12,8 @@ syntax = "case record as <binding> { ... }"
 diagnostics = ["E1765"]
 
 +++ faber
+import from "norma:console"
+
 union Message {
     Number { int n },
     Empty
@@ -31,9 +33,9 @@ main {
     let record<y: int> anon ← record<y: int> { y = 7 }
     let Message number ← variant Number { n = 3 } ∷ Message
     let Message empty ← variant Empty ∷ Message
-    print read_member(anon)
-    print read_member(number)
-    print read_member(empty)
+    console.out ⇇ "§\n"(read_member(anon))
+    console.out ⇇ "§\n"(read_member(number))
+    console.out ⇇ "§\n"(read_member(empty))
 }
 
 +++ text stdout

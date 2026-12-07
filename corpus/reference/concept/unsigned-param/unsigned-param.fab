@@ -11,6 +11,8 @@ related = ["generic", "generic-defaults", "float-param", "signed-param"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn keep<unsigned U = u32>(U value) → U {
     return value
 }
@@ -18,9 +20,9 @@ fn keep<unsigned U = u32>(U value) → U {
 main {
     let u8 byte ← 255
     let u64 big ← 18000000000000000000
-    print keep(byte)
-    print keep(big)
-    print keep<u16>(65535)
+    console.out ⇇ "§\n"(keep(byte))
+    console.out ⇇ "§\n"(keep(big))
+    console.out ⇇ "§\n"(keep<u16>(65535))
 }
 
 +++ text stdout

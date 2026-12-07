@@ -11,6 +11,8 @@ related = ["d64", "mut", "literal"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A decimal literal in a mutable decimal parameter
 #
 # A written decimal literal in arithmetic with a `mut d64` parameter belongs
@@ -29,8 +31,8 @@ fn increment_local() → d64 {
 main {
     mut d64 p ← 2.5
     increment(mut p)
-    print p
-    print increment_local()
+    console.out ⇇ "§\n"(p)
+    console.out ⇇ "§\n"(increment_local())
 }
 
 +++ text stdout

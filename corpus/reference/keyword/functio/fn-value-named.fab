@@ -11,6 +11,8 @@ related = ["functio", "clausura", "mut"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — named function as a value
 # =============================================================================
@@ -32,7 +34,7 @@ locale = "en"
 #   direct call does, so a `mut` parameter is written through to the caller.
 
 fn peek(list<int> xs) → void {
-    print xs.length()
+    console.out ⇇ "§\n"(xs.length())
 }
 
 fn apply((list<int>) → void f, list<int> xs) → void {
@@ -49,7 +51,7 @@ main {
     let (list<int>) → void g ← peek
     g(a)
     let (int) → int t ← twice
-    print t(21)
+    console.out ⇇ "§\n"(t(21))
 }
 
 +++ text stdout

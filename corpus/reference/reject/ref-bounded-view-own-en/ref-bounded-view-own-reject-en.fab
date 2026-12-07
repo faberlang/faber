@@ -16,6 +16,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — no `own` of the source while a `ref` view of it is live
 # =============================================================================
@@ -28,5 +30,5 @@ main {
 
     ref list<int, [4]> b ← a
     let list<int, [4]> c ← own a
-    print b[0]
+    console.out ⇇ "§\n"(b[0])
 }

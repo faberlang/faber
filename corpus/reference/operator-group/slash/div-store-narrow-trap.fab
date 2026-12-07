@@ -14,6 +14,8 @@ exit = 70
 stderr_contains = "2500000000 does not fit in `i32` (declaration of `c`)"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # / — A quotient that exceeds the store slot traps at the store: the division
 # =============================================================================
@@ -34,7 +36,7 @@ stderr_contains = "2500000000 does not fit in `i32` (declaration of `c`)"
 main {
     let int big ← 5000000000
     let i32 c ← big / 2
-    print c
+    console.out ⇇ "§\n"(c)
 }
 
 +++ text stdout

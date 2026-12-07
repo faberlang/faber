@@ -11,6 +11,8 @@ related = ["generic", "generic-defaults"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn identity<float F>(F value) → F {
     return value
 }
@@ -18,8 +20,8 @@ fn identity<float F>(F value) → F {
 main {
     let f32 narrow ← 1.5
     let f64 wide ← 2.5
-    print identity(narrow)
-    print identity(wide)
+    console.out ⇇ "§\n"(identity(narrow))
+    console.out ⇇ "§\n"(identity(wide))
 }
 
 +++ text stdout

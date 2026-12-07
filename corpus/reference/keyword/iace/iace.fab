@@ -13,6 +13,8 @@ related = ["⇥", "cape", "mori", "redde"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # iace — Throws a recoverable error
 # =============================================================================
@@ -49,7 +51,7 @@ main {
         throw "Something went wrong"
     }
     catch err {
-        print "Caught:", err
+        console.out ⇇ "§ §\n"("Caught:", err)
     }
 
     # iace with interpolated message
@@ -59,7 +61,7 @@ main {
         throw "Error code: §"(code)
     }
     catch err {
-        print "Caught:", err
+        console.out ⇇ "§ §\n"("Caught:", err)
     }
 
     # Conditional iace inside fac — validation guard
@@ -70,10 +72,10 @@ main {
             throw "Value must be non-negative"
         }
 
-        print "Value is valid"
+        console.out ⇇ "§\n"("Value is valid")
     }
     catch err {
-        print "Validation failed:", err
+        console.out ⇇ "§ §\n"("Validation failed:", err)
     }
 }
 

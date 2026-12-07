@@ -8,6 +8,8 @@ grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
 +++ faber
+import from "norma:console"
+
 # A body returns the sort key. Ties keep source order in both directions:
 # descending is not the reverse of ascending.
 class Person {
@@ -38,9 +40,9 @@ main {
     let list<Person> old ← sort via desc from people let p {
         return p.age
     }
-    print names(young)
-    print names(old)
-    print names(people)
+    console.out ⇇ "§\n"(names(young))
+    console.out ⇇ "§\n"(names(old))
+    console.out ⇇ "§\n"(names(people))
 }
 
 +++ text stdout

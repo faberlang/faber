@@ -16,6 +16,8 @@ diagnostic = "E0694"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # list<T, [1 … ∞]> — a kernel needs a finite size
 # =============================================================================
@@ -33,5 +35,5 @@ fn launch(list<int, [1 … ∞]> xs, u32 lane) → void {
 }
 
 main {
-    print 1
+    console.out ⇇ "§\n"(1)
 }

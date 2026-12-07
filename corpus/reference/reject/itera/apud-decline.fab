@@ -16,6 +16,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # =============================================================================
 # apud decline — arity mismatch and unindexed iterables fail closed.
 # =============================================================================
@@ -50,24 +52,24 @@ check_only = true
 
 fn arity(tensor<f32, [2, 3]> grid) → void {
     for from grid at [i] let cell {
-        print cell
+        console.out ⇇ "§\n"(cell)
     }
 }
 
 fn ragged(list<list<f32>> rows) → void {
     for from rows at [r, c] let cell {
-        print cell
+        console.out ⇇ "§\n"(cell)
     }
 }
 
 fn members(set<int> s) → void {
     for from s at [i] let member {
-        print member
+        console.out ⇇ "§\n"(member)
     }
 }
 
 fn generic<size R, size C>(tensor<f32, [R, C]> grid) → void {
     for from grid at [r, c] let cell {
-        print cell
+        console.out ⇇ "§\n"(cell)
     }
 }

@@ -11,6 +11,8 @@ related = ["functio", "⇥", "fac", "cape", "redde"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — A handler that falls through continues after the block
 # =============================================================================
@@ -63,7 +65,7 @@ fn recover(int n) → string ⇥ string {
         return "ok §"(v)
     }
     catch err {
-        print "recovering: §"(err)
+        console.out ⇇ "§\n"("recovering: §"(err))
     }
 
     return "fell through"
@@ -83,18 +85,18 @@ fn escalate(int n) → string ⇥ string {
 }
 
 main {
-    print attempt(1)
-    print attempt(9)
-    print recover(2)
-    print recover(7)
+    console.out ⇇ "§\n"(attempt(1))
+    console.out ⇇ "§\n"(attempt(9))
+    console.out ⇇ "§\n"(recover(2))
+    console.out ⇇ "§\n"(recover(7))
 
     do {
-        print escalate(3)
-        print escalate(8)
-        print "unreached"
+        console.out ⇇ "§\n"(escalate(3))
+        console.out ⇇ "§\n"(escalate(8))
+        console.out ⇇ "§\n"("unreached")
     }
     catch err {
-        print "outer: §"(err)
+        console.out ⇇ "§\n"("outer: §"(err))
     }
 }
 

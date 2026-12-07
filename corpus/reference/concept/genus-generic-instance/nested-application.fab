@@ -11,16 +11,18 @@ related = ["generic", "genus", "instance"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 class Box<T> {
     mut T value
 }
 
 main {
     let Box<Box<int>> outer ← Box<Box<int>> { value = Box<int> { value = 5 } }
-    print outer.value.value
+    console.out ⇇ "§\n"(outer.value.value)
     mut Box<Box<string>> words ← Box<Box<string>> { value = Box<string> { value = "in" } }
     words.value ← Box<string> { value = "out" }
-    print words.value.value
+    console.out ⇇ "§\n"(words.value.value)
 }
 
 +++ text stdout

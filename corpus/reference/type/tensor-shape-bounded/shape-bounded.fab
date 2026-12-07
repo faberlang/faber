@@ -11,6 +11,8 @@ related = ["tensor", "lista", "magnitudo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor shape bounded — shape() has the tensor's rank as its length.
 # =============================================================================
@@ -34,14 +36,14 @@ main {
     let tf32[2, 3] fixed ← plana ↦ tensor<f32, [2, 3]>
     let int n ← runtime_extent(3)
     let tf32[2, size n] dynamic ← plana ↦ tensor<f32, [2, size n]>
-    print fixed.shape()[1]
-    print dynamic.shape()[1]
+    console.out ⇇ "§\n"(fixed.shape()[1])
+    console.out ⇇ "§\n"(dynamic.shape()[1])
     let list<int, [2]> dims ← fixed.shape()
-    print dims
-    print fixed.shape().length()
+    console.out ⇇ "§\n"(dims)
+    console.out ⇇ "§\n"(fixed.shape().length())
     mut list<int> wide ← dynamic.shape() ↦ list<int>
     wide.append(7)
-    print wide
+    console.out ⇇ "§\n"(wide)
 }
 
 +++ text stdout

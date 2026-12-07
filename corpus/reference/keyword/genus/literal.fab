@@ -11,6 +11,8 @@ related = ["genus", "valor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — Genus literal instantiation with field overrides
 # =============================================================================
@@ -48,13 +50,13 @@ class Persona {
 main {
     # All required fields supplied
     let Punctum p1 ← Punctum { x ← 10, y ← 20 }
-    print p1.x
-    print p1.y
+    console.out ⇇ "§\n"(p1.x)
+    console.out ⇇ "§\n"(p1.y)
 
     # Omitted field picks up genus default
     let Persona persona ← Persona { nomen ← "Marcus" }
-    print persona.nomen
-    print persona.aetas
+    console.out ⇇ "§\n"(persona.nomen)
+    console.out ⇇ "§\n"(persona.aetas)
 }
 
 +++ text stdout

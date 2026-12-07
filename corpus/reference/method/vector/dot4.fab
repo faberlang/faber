@@ -11,6 +11,8 @@ related = ["vector"]
 summary = "Four byte lanes produce an i32 dot product."
 
 +++ faber
+import from "norma:console"
+
 type Bytes<size N> = vector<i8, [N]>
 type Unsigned<size N> = vector<u8, [N]>
 fn aliased(Bytes<4> a, Unsigned<4> b) → i32 {
@@ -24,11 +26,11 @@ main {
     let vector<u8, [4]> d ← [1, 2, 3, 1] ↦ vector<u8, [4]>
     let vector<i8, [4]> e ← [-128, -1, 0, 0] ↦ vector<i8, [4]>
     let vector<u8, [4]> f ← [127, 121, 0, 0] ↦ vector<u8, [4]>
-    print a.dot4(b)
-    print c.dot4(d)
-    print e.dot4(f)
-    print aliased(e, f)
-    print f.dot4(e)
+    console.out ⇇ "§\n"(a.dot4(b))
+    console.out ⇇ "§\n"(c.dot4(d))
+    console.out ⇇ "§\n"(e.dot4(f))
+    console.out ⇇ "§\n"(aliased(e, f))
+    console.out ⇇ "§\n"(f.dot4(e))
 }
 
 +++ text stdout

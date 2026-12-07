@@ -16,6 +16,8 @@ exit = 70
 stderr_contains = "0 does not fit in `wrapping<u8, witness range>` (argument `value`)"
 
 +++ faber
+import from "norma:console"
+
 fn ring<size A>(wrapping<u8, 1 ‥ A - 1> value, tensor<f32, [A]> table) → u8 {
     return value
 }
@@ -26,5 +28,5 @@ fn use_table<size N>(tensor<f32, [N]> table) → u8 {
 
 main {
     let tensor<f32, [1]> table ← [1.0] ↦ tensor<f32, [1]>
-    print use_table(table)
+    console.out ⇇ "§\n"(use_table(table))
 }

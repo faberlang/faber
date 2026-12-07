@@ -17,6 +17,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # =============================================================================
 # sparsa — sparse rejects non-numeric element types in v1.
 # =============================================================================
@@ -41,5 +43,5 @@ check_only = true
 
 main {
     let sparse<string, [2]> words ← empty
-    print words.length()
+    console.out ⇇ "§\n"(words.length())
 }

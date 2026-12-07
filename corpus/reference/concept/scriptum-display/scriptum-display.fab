@@ -11,6 +11,8 @@ related = ["scriptum", "scribe"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # scriptum-display — a `§` slot and `print` show a value the same way
 # =============================================================================
@@ -45,21 +47,21 @@ main {
     let float frac ← 2.5
     let int count ← 7
     let string word ← "hi"
-    print "yes=§"(yes)
-    print "no=§"(no)
-    print "whole=§"(whole)
-    print "frac=§"(frac)
-    print "count=§"(count)
-    print "word=§"(word)
-    print "computed=§"(half(5.0))
-    print "negated=§"(1 ≻ 2)
-    print "literal=§"(3.0)
-    print yes
-    print no
-    print whole
-    print frac
-    print count
-    print word
+    console.out ⇇ "§\n"("yes=§"(yes))
+    console.out ⇇ "§\n"("no=§"(no))
+    console.out ⇇ "§\n"("whole=§"(whole))
+    console.out ⇇ "§\n"("frac=§"(frac))
+    console.out ⇇ "§\n"("count=§"(count))
+    console.out ⇇ "§\n"("word=§"(word))
+    console.out ⇇ "§\n"("computed=§"(half(5.0)))
+    console.out ⇇ "§\n"("negated=§"(1 ≻ 2))
+    console.out ⇇ "§\n"("literal=§"(3.0))
+    console.out ⇇ "§\n"(yes)
+    console.out ⇇ "§\n"(no)
+    console.out ⇇ "§\n"(whole)
+    console.out ⇇ "§\n"(frac)
+    console.out ⇇ "§\n"(count)
+    console.out ⇇ "§\n"(word)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["‥", "…"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ∈ — Checks whether a value lies within a range
 # =============================================================================
@@ -40,21 +42,21 @@ locale = "en"
 const int aetas = 25
 
 main {
-    print "exempla ∈"
+    console.out ⇇ "§\n"("exempla ∈")
 
     # Basic ∈ with ‥ operator (exclusive end)
     if aetas ∈ 0 ‥ 100 {
-        print "aetas intra fines est"
+        console.out ⇇ "§\n"("aetas intra fines est")
     }
 
     # ∈ with … (inclusive end)
     if aetas ∈ 18 … 65 {
-        print "aetas laboris"
+        console.out ⇇ "§\n"("aetas laboris")
     }
 
     # ∈ with before (explicit exclusive)
     if aetas ∈ 0 ‥ 18 {
-        print "minor"
+        console.out ⇇ "§\n"("minor")
     }
 }
 

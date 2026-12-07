@@ -11,6 +11,8 @@ related = ["ex", "si"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit lista<numerus> xs ← [-2, 1, 4, 7, 12]
     varia numerus summa_pos ← 0
@@ -19,7 +21,7 @@ incipit {
         summa_pos ← summa_pos + x
     }
 
-    nota summa_pos
+    console.out ⇇ "§\n"(summa_pos)
 
     varia numerus summa_range ← 0
 
@@ -27,7 +29,7 @@ incipit {
         summa_range ← summa_range + k
     }
 
-    nota summa_range
+    console.out ⇇ "§\n"(summa_range)
 }
 
 +++ text stdout

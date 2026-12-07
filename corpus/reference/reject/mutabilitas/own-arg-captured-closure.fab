@@ -15,18 +15,20 @@ diagnostic = "E1527"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — own argument: captured by closure (moved_name_captured_by_closure)
 # =============================================================================
 # This exemplum intentionally fails to compile.
 
 fn eat(own list<int> xs) → void {
-    print xs.length()
+    console.out ⇇ "§\n"(xs.length())
 }
 
 main {
     mut list<int> a ← [1, 2, 3]
     let () capture → int size ← fn () capture → int ∴ a.length()
     eat(own a)
-    print size()
+    console.out ⇇ "§\n"(size())
 }

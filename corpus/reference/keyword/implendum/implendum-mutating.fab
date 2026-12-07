@@ -12,6 +12,8 @@ related = ["implendum", "genus", "implet"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # implendum — A mutating method through an interface value
 # =============================================================================
@@ -61,17 +63,17 @@ main {
     mut Grower g ← Circ {}
     g.grow()
     g.grow()
-    print g.get()
+    console.out ⇇ "§\n"(g.get())
     mut Grower h ← Sq {}
     h.grow()
-    print h.get()
+    console.out ⇇ "§\n"(h.get())
     mut Figura u ← Circ {}
     u.grow()
     u.grow()
-    print u.get()
+    console.out ⇇ "§\n"(u.get())
     mut Figura w ← Sq {}
     w.grow()
-    print w.get()
+    console.out ⇇ "§\n"(w.get())
 }
 
 +++ text stdout

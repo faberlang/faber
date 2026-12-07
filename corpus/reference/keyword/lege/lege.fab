@@ -7,11 +7,13 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "console"
 canonical = true
 summary = "Reads input from the active input stream."
-syntax = "lege [lineam]"
+syntax = "lege"
 related = ["lineam", "scribe"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lege — Reads input from the active input stream.
 # =============================================================================
@@ -46,9 +48,9 @@ locale = "en"
 
 main {
     let regex pattern ← "(?i)\\d+" ↦ regex
-    print pattern
+    console.out ⇇ "§\n"(pattern)
     let string ∪ none input ← read
-    print input
+    console.out ⇇ "§\n"(input)
 }
 
 +++ text stdin

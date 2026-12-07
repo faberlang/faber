@@ -10,6 +10,8 @@ related = ["in", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — mut into mut param (D-1; a let binding is not a writable place)
 # =============================================================================
@@ -21,7 +23,7 @@ fn poke(mut list<int> xs) → void {
 main {
     mut list<int> a ← [1, 2, 3]
     poke(mut a)
-    print a.length()
+    console.out ⇇ "§\n"(a.length())
 }
 
 +++ text stdout

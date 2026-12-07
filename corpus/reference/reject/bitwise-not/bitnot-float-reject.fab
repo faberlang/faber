@@ -16,6 +16,8 @@ diagnostic = "E1173"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ¬ — bitwise not wants an integer
 # =============================================================================
@@ -24,5 +26,5 @@ check_only = true
 
 main {
     let f64 x ← 1.0
-    print ¬x
+    console.out ⇇ "§\n"(¬x)
 }

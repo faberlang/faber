@@ -11,6 +11,8 @@ related = ["iace", "ergo", "si"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mori — Conditional fatal abort with si guard.
 # =============================================================================
@@ -69,15 +71,15 @@ fn accessus(list<int> res, int index) → int {
 main {
     # Happy path — guards not triggered
     let int n ← clamp(5, 0, 10)
-    print "within range"
+    console.out ⇇ "§\n"("within range")
 
     # Happy path — empty list guard not triggered
     let list<int> xs ← [1, 2, 3]
     let int y ← accessus(xs, 1)
-    print "positive"
+    console.out ⇇ "§\n"("positive")
     let list<int> ys ← [42]
     let int z ← accessus(ys, 0)
-    print "not empty"
+    console.out ⇇ "§\n"("not empty")
 }
 
 +++ text stdout

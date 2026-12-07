@@ -15,6 +15,8 @@ diagnostic = "E1542"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — no write through a ref local
 # =============================================================================
@@ -29,5 +31,5 @@ main {
     mut Cell c ← Cell { value = 1 }
     ref Cell cur ← c
     cur.value ← 5
-    print c.value
+    console.out ⇇ "§\n"(c.value)
 }

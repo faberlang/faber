@@ -10,6 +10,8 @@ related = ["tensor", "edge", "generic"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 interface EdgePolicy<C> {
     fn remap(C coord) → C
 }
@@ -36,8 +38,8 @@ main {
     let tf32[3] source ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
     let tf32[3] generic_clamp ← resolve_shift<clamp>(source)
     let tf32[3] generic_custom ← resolve_shift<ZeroGhost>(source)
-    print generic_clamp.flatten()
-    print generic_custom.flatten()
+    console.out ⇇ "§\n"(generic_clamp.flatten())
+    console.out ⇇ "§\n"(generic_custom.flatten())
 }
 
 +++ text stdout

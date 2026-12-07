@@ -11,6 +11,8 @@ related = ["numerus", "u64", "d64", "↦", "⊥", "⇐", "¶"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # inf — the opt-in unbounded integer
 # =============================================================================
@@ -76,64 +78,64 @@ main {
     # 1. Opt-in declaration and a literal beyond u64. The three policy
     #    spellings are one type and add without any check.
     let inf big ← 18446744073709551616
-    print big
+    console.out ⇇ "§\n"(big)
     let trapping<inf> five ← 5
     let wrapping<inf> six ← 6
-    print five + six
+    console.out ⇇ "§\n"(five + six)
 
     # 2. No size trap: 30! and 2^201 are exact.
-    print factorial(30)
+    console.out ⇇ "§\n"(factorial(30))
     let inf pow ← 2 ⇐ 200
-    print pow
+    console.out ⇇ "§\n"(pow)
 
     # 3. Floor division and remainder take the sign of the divisor.
     let inf neg ← -7
-    print neg / 2
-    print neg % 2
+    console.out ⇇ "§\n"(neg / 2)
+    console.out ⇇ "§\n"(neg % 2)
 
     # 4. Bitwise operators and shifts on infinite two's complement.
-    print ¬ neg
-    print neg ∧ -1
-    print neg ⇒ 1
+    console.out ⇇ "§\n"(¬ neg)
+    console.out ⇇ "§\n"(neg ∧ -1)
+    console.out ⇇ "§\n"(neg ⇒ 1)
 
     # 5. Exact comparison across families. The float 2^64 is exactly 2^64,
     #    so one more is greater; a rounding comparison would call them equal.
     let u64 top ← 18446744073709551615
     let float flt ← 18446744073709551616.0
     let d64 dec ← 1.5
-    print big ≻ top
-    print top ≺ big
-    print big ≅ flt
-    print big + 1 ≅ flt
-    print big + 1 ≻ flt
-    print big ≻ dec
+    console.out ⇇ "§\n"(big ≻ top)
+    console.out ⇇ "§\n"(top ≺ big)
+    console.out ⇇ "§\n"(big ≅ flt)
+    console.out ⇇ "§\n"(big + 1 ≅ flt)
+    console.out ⇇ "§\n"(big + 1 ≻ flt)
+    console.out ⇇ "§\n"(big ≻ dec)
 
     # 5b. `≈` is the tolerance tier, the same rule for `inf` and bounded
     #     integers: one more than 2^64 is inside 1e-9, twice 2^64 is not.
     let int near ← 1000000000000
     let inf near_inf ← 1000000000001
-    print near ≈ near_inf
-    print big + 1 ≈ big
-    print big ≈ big + big
+    console.out ⇇ "§\n"(near ≈ near_inf)
+    console.out ⇇ "§\n"(big + 1 ≈ big)
+    console.out ⇇ "§\n"(big ≈ big + big)
 
     # 6. A u64 widens into inf without `↦`; `+ 1` past u64::MAX is exact.
     let inf widened ← top
-    print widened + 1
+    console.out ⇇ "§\n"(widened + 1)
 
     # 7. Checked narrowing: recovery when the value does not fit.
-    print big ↦ u64 ⊥ 9
+    console.out ⇇ "§\n"(big ↦ u64 ⊥ 9)
     let inf small ← 200
-    print small ↦ u8 ⊥ 9
+    console.out ⇇ "§\n"(small ↦ u8 ⊥ 9)
     let inf over ← small + 100
-    print over ↦ u8 ⊥ 255
+    console.out ⇇ "§\n"(over ↦ u8 ⊥ 255)
 
     # 8. Floats: finite, then beyond the float range.
-    print small ↦ float
-    print big ↦ float
+    console.out ⇇ "§\n"(small ↦ float)
+    console.out ⇇ "§\n"(big ↦ float)
     let inf huge ← pow * pow * pow * pow * pow * pow * pow * pow * pow * pow
-    print huge ↦ float
+    console.out ⇇ "§\n"(huge ↦ float)
     let inf below ← 0 - huge
-    print below ↦ float
+    console.out ⇇ "§\n"(below ↦ float)
 
     # 9. Into inf: a float or d64 converts only with a rounding choice
     #    (`via trunc` toward zero, `via half_even` ties to even); a NaN or
@@ -144,35 +146,35 @@ main {
     let d64 threequarters ← 12.75
     let float not_a_number ← 0.0 ÷ 0.0
     let float float_infinity ← ∞
-    print frac ↦ inf via trunc
-    print negfrac ↦ inf via trunc
-    print half ↦ inf via half_even
-    print threequarters ↦ inf via half_even
-    print not_a_number ↦ inf via trunc ⊥ 5
-    print float_infinity ↦ inf via trunc ⊥ 6
+    console.out ⇇ "§\n"(frac ↦ inf via trunc)
+    console.out ⇇ "§\n"(negfrac ↦ inf via trunc)
+    console.out ⇇ "§\n"(half ↦ inf via half_even)
+    console.out ⇇ "§\n"(threequarters ↦ inf via half_even)
+    console.out ⇇ "§\n"(not_a_number ↦ inf via trunc ⊥ 5)
+    console.out ⇇ "§\n"(float_infinity ↦ inf via trunc ⊥ 6)
     let inf trillions ← 100000000000000000000
-    print trillions ↦ d64 ⊥ 0.5
+    console.out ⇇ "§\n"(trillions ↦ d64 ⊥ 0.5)
 
     # 10. Text: parse and render at a radix.
-    print "ff" ↦ inf via hex
-    print big ↦ string
-    print big ↦ ascii[17] via hex
+    console.out ⇇ "§\n"("ff" ↦ inf via hex)
+    console.out ⇇ "§\n"(big ↦ string)
+    console.out ⇇ "§\n"(big ↦ ascii[17] via hex)
 
     # 11. `¶` formats like any integer.
-    print big ¶ "x"
-    print big ¶ ".2"
+    console.out ⇇ "§\n"(big ¶ "x")
+    console.out ⇇ "§\n"(big ¶ ".2")
 
     # 12. A field prints its digits; a list sums exactly.
     let Sample sample ← Sample { v = 18446744073709551616 }
-    print sample
+    console.out ⇇ "§\n"(sample)
     let list<inf> items ← [1, 18446744073709551616, 3]
-    print items.sum()
+    console.out ⇇ "§\n"(items.sum())
 
     # 13. `valor` carries an `inf` of any length and gives it back exactly.
     let value boxed ← big ↦ value
-    print boxed
+    console.out ⇇ "§\n"(boxed)
     let inf unboxed ← boxed ↦ inf
-    print unboxed + 1
+    console.out ⇇ "§\n"(unboxed + 1)
 }
 
 +++ text stdout

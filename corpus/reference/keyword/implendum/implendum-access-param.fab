@@ -12,6 +12,8 @@ related = ["implendum", "genus", "implet"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # implendum — A `mut` or `ref` interface parameter
 # =============================================================================
@@ -65,11 +67,11 @@ fn peek(ref Grower g) → int {
 main {
     mut Circ c ← Circ {}
     bump(mut c)
-    print c.get()
+    console.out ⇇ "§\n"(c.get())
     mut Sq s ← Sq {}
     bump(mut s)
-    print s.get()
-    print peek(ref c)
+    console.out ⇇ "§\n"(s.get())
+    console.out ⇇ "§\n"(peek(ref c))
 }
 
 +++ text stdout

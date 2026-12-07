@@ -9,9 +9,11 @@ summary = "Dense tensor print preserves the typed zero without an interpreter fa
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let tensor<f32, [4]> o ← tf32[4] {}
-    print o
+    console.out ⇇ "§\n"(o)
 }
 
 +++ text stdout

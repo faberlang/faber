@@ -11,6 +11,8 @@ related = ["fac", "dum", "rumpe"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # perge — perge in a fac … dum body lands on the condition test
 # =============================================================================
@@ -40,10 +42,10 @@ main {
             continue
         }
 
-        print n
+        console.out ⇇ "§\n"(n)
     } while n ≺ 4
 
-    print "done"
+    console.out ⇇ "§\n"("done")
 
     # perge passes through two plain fac blocks to the dum test.
     mut int m ← 0
@@ -57,13 +59,13 @@ main {
                     continue
                 }
                 else {
-                    print m
+                    console.out ⇇ "§\n"(m)
                 }
             }
         }
     } while m ≺ 6
 
-    print "end"
+    console.out ⇇ "§\n"("end")
 }
 
 +++ text stdout

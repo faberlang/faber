@@ -11,6 +11,8 @@ related = ["lista", "generic", "size"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Generic list capacity parameter — `list<T, [N]>` binds T and N at the call.
 # =============================================================================
@@ -43,10 +45,10 @@ main {
     let list<string, [2]> words ← ["alpha", "beta"]
     let list<int, [3]> triple ← [7, 8, 9]
     let list<int, [2]> pair ← [1, 2]
-    print first(numbers)
-    print first(words)
-    print count(triple)
-    print count(pair)
+    console.out ⇇ "§\n"(first(numbers))
+    console.out ⇇ "§\n"(first(words))
+    console.out ⇇ "§\n"(count(triple))
+    console.out ⇇ "§\n"(count(pair))
 }
 
 +++ text stdout

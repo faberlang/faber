@@ -15,6 +15,8 @@ diagnostic = "E0889"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # iace — a throw needs an alternate exit
 #
 # h has no ⇥ error channel and no do/catch handler, so the throw has nowhere
@@ -25,5 +27,5 @@ fn h() → int {
 }
 
 main {
-    print h()
+    console.out ⇇ "§\n"(h())
 }

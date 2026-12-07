@@ -11,6 +11,8 @@ related = ["apud", "itera", "trapping<W, lo ‥ hi>"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # apud proven index — host `at [i]` binders carry `trapping<int, 0 ‥ E>`.
 # =============================================================================
@@ -39,7 +41,7 @@ main {
     let tf32[3] a ← xs ↦ tensor<f32, [3]>
     let tf32[3] b ← [10.0, 20.0, 30.0] ↦ tensor<f32, [3]>
     let trapping<int, 0 ‥ 3> k ← 2
-    print sum_pair(a, b) + b[k]
+    console.out ⇇ "§\n"(sum_pair(a, b) + b[k])
 }
 
 +++ text stdout

@@ -12,6 +12,8 @@ related = ["textus", "string"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ascii — Single-quoted ASCII machine-text literals.
 # =============================================================================
@@ -32,7 +34,7 @@ locale = "en"
 
 main {
     let ascii route ← 'pg:query'
-    print route
+    console.out ⇇ "§\n"(route)
 }
 
 +++ text stdout

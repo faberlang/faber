@@ -11,6 +11,8 @@ related = ["d64", "numerus", "≻", "≅", "≡"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # d64 — a comparison aligns the exact scales, it never rounds a store first
 # =============================================================================
@@ -66,46 +68,46 @@ main {
     # ------------------------------------------- exact at the expression scale
     # 5×10⁻⁹ compares against a stored scale-8 zero; rounding first would make
     # every line here the opposite of what it is.
-    print tiny * half ≻ zero
-    print tiny * half ≅ zero
-    print zero ≺ tiny * half
-    print tiny * half ≽ zero
-    print tiny * half ≼ zero
-    print zero ≼ tiny * half
+    console.out ⇇ "§\n"(tiny * half ≻ zero)
+    console.out ⇇ "§\n"(tiny * half ≅ zero)
+    console.out ⇇ "§\n"(zero ≺ tiny * half)
+    console.out ⇇ "§\n"(tiny * half ≽ zero)
+    console.out ⇇ "§\n"(tiny * half ≼ zero)
+    console.out ⇇ "§\n"(zero ≼ tiny * half)
 
     # --------------------------------------- scale 16 against a d64 literal
     # The literal is the scale-8 carrier; the product is scale 16. Both align
     # to scale 16, so 0.25 and 17.64 are compared exactly.
-    print half * half ≅ 0.25
-    print half * half ≺ 0.25
-    print 4.2 * 4.2 ≻ 17.6
+    console.out ⇇ "§\n"(half * half ≅ 0.25)
+    console.out ⇇ "§\n"(half * half ≺ 0.25)
+    console.out ⇇ "§\n"(4.2 * 4.2 ≻ 17.6)
 
     # ------------------------------------------------- decimal against d64
     let d64 a ← 4.2
     let d64 b ← 4.2
     let d64 c ← 4.3
-    print a ≅ b
-    print a ≺ c
-    print a ≻ c
-    print a ≼ b
-    print a ≽ c
-    print a ≡ b
-    print a ≢ b
+    console.out ⇇ "§\n"(a ≅ b)
+    console.out ⇇ "§\n"(a ≺ c)
+    console.out ⇇ "§\n"(a ≻ c)
+    console.out ⇇ "§\n"(a ≼ b)
+    console.out ⇇ "§\n"(a ≽ c)
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≢ b)
 
     # ------------------------------------------------ decimal against integer
     # The integer peer joins at scale 0, exactly: 4.2 is above 4 and below 5.
     let int four ← 4
     let int five ← 5
-    print a ≻ four
-    print a ≺ five
-    print a ≻ five
-    print a ≽ four
-    print four ≺ a
+    console.out ⇇ "§\n"(a ≻ four)
+    console.out ⇇ "§\n"(a ≺ five)
+    console.out ⇇ "§\n"(a ≻ five)
+    console.out ⇇ "§\n"(a ≽ four)
+    console.out ⇇ "§\n"(four ≺ a)
 
     # ---------------------------------------------- decimal against a literal
-    print a ≻ 4.1
-    print a ≺ 4.3
-    print a ≅ 4.2
+    console.out ⇇ "§\n"(a ≻ 4.1)
+    console.out ⇇ "§\n"(a ≺ 4.3)
+    console.out ⇇ "§\n"(a ≅ 4.2)
 }
 
 +++ text stdout

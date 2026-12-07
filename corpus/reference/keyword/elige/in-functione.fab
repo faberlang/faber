@@ -11,6 +11,8 @@ related = ["elige", "redde", "functio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # elige — Early returns from elige inside functions.
 # =============================================================================
@@ -79,12 +81,12 @@ fn nuntius(int codex) → string {
 }
 
 main {
-    print saluta("latina")
-    print saluta("etrusca")
-    print saluta("ignota")
-    print nuntius(1)
-    print nuntius(4)
-    print nuntius(9)
+    console.out ⇇ "§\n"(saluta("latina"))
+    console.out ⇇ "§\n"(saluta("etrusca"))
+    console.out ⇇ "§\n"(saluta("ignota"))
+    console.out ⇇ "§\n"(nuntius(1))
+    console.out ⇇ "§\n"(nuntius(4))
+    console.out ⇇ "§\n"(nuntius(9))
 }
 
 +++ text stdout

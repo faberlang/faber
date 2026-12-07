@@ -15,6 +15,8 @@ diagnostic = "E1662"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — let shared into mut (need, rule 2)
 # =============================================================================
@@ -25,5 +27,5 @@ main {
     let list<int> xs ← [1]
     mut list<int> ys ← xs
     ys.append(2)
-    print xs
+    console.out ⇇ "§\n"(xs)
 }

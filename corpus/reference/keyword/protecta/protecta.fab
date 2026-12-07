@@ -19,6 +19,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # =============================================================================
 # protecta — Reserved visibility annotation rejected by semantic analysis.
 # =============================================================================
@@ -52,5 +54,5 @@ fn protectum() → string {
 }
 
 main {
-    print protectum()
+    console.out ⇇ "§\n"(protectum())
 }

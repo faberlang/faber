@@ -10,6 +10,8 @@ related = ["?.", "?(", "?["]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ?. — A `?.method()` call runs only when the receiver is present, and gives `none` when it is absent.
 # =============================================================================
@@ -33,7 +35,7 @@ class Greeter {
     let string name
 
     fn greet(string who) → string {
-        print "greeting §"(who)
+        console.out ⇇ "§\n"("greeting §"(who))
         return "hello §, I am §"(who, self.name)
     }
 }
@@ -41,9 +43,9 @@ class Greeter {
 main {
     let Greeter ∪ none here ← Greeter { name = "Aelia" }
     let Greeter ∪ none gone ← null
-    print here?.greet("Brutus")
-    print gone?.greet("Brutus")
-    print gone?.greet("Brutus") coalesce "nobody"
+    console.out ⇇ "§\n"(here?.greet("Brutus"))
+    console.out ⇇ "§\n"(gone?.greet("Brutus"))
+    console.out ⇇ "§\n"(gone?.greet("Brutus") coalesce "nobody")
 }
 
 +++ text stdout

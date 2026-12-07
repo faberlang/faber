@@ -11,6 +11,8 @@ related = ["trapping<W, lo ‥ hi>"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn id<T>(T x) → T {
     return x
 }
@@ -22,7 +24,7 @@ fn use_table<size T>(tensor<f32, [T]> table) → i32 {
 
 main {
     let tensor<f32, [4]> table ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
-    print use_table(table)
+    console.out ⇇ "§\n"(use_table(table))
 }
 
 +++ text stdout

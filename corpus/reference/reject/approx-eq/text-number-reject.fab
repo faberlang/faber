@@ -16,6 +16,8 @@ diagnostic = "E1211"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ≅ — text and numbers never compare
 # =============================================================================
@@ -33,5 +35,5 @@ check_only = true
 main {
     let string s ← "42"
     let int n ← 42
-    print s ≅ n
+    console.out ⇇ "§\n"(s ≅ n)
 }

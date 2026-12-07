@@ -10,6 +10,8 @@ related = ["param-bits", "numerus", "inf"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn accept_u128(u128 x) → u128 {
     return x
 }
@@ -26,70 +28,70 @@ main {
     # 1. Exact host intermediate arithmetic without a 64-bit cap:
     let u64 u64_max ← 18446744073709551615
     let u64 avg ← (u64_max + u64_max) / 2
-    print "avg=§"(avg)
+    console.out ⇇ "§\n"("avg=§"(avg))
 
     # 2. Power-of-two `let _` widening:
     let _ sum_u128 ← u64_max + u64_max
     let _ diff_i128 ← 0 ∷ u64 - u64_max
     let i8 neg_two ← -2
     let _ mixed_i128 ← u64_max + neg_two
-    print "u128=§"(accept_u128(sum_u128))
-    print "i128_diff=§"(accept_i128(diff_i128))
-    print "i128_mixed=§"(accept_i128(mixed_i128))
+    console.out ⇇ "§\n"("u128=§"(accept_u128(sum_u128)))
+    console.out ⇇ "§\n"("i128_diff=§"(accept_i128(diff_i128)))
+    console.out ⇇ "§\n"("i128_mixed=§"(accept_i128(mixed_i128)))
 
     # 3. Native 128-bit shorthands (`i128`, `u128`, `b128`):
     let u128 big_u128 ← 340282366920938463463374607431768211455
     let _ sum_u256 ← big_u128 + 1
-    print "u256_widened=§"(accept_u256(sum_u256))
+    console.out ⇇ "§\n"("u256_widened=§"(accept_u256(sum_u256)))
 
     let i128 neg_i128 ← -1
     let b128 neg_b128 ↤ neg_i128
     let i128 back_i128 ↤ neg_b128
-    print "b128=§"(neg_b128)
-    print "back_i128=§"(back_i128)
+    console.out ⇇ "§\n"("b128=§"(neg_b128))
+    console.out ⇇ "§\n"("back_i128=§"(back_i128))
 
     # 4. Multi-limb 256-bit and 512-bit shorthands (`i256`, `u256`, `b256`, `i512`, `u512`, `b512`):
     let u256 a256 ← 18446744073709551616
     let u256 b256_val ← a256 * a256
-    print "u256_mul=§"(b256_val)
+    console.out ⇇ "§\n"("u256_mul=§"(b256_val))
 
     let i256 s256 ← -42
     let b256 raw256 ↤ s256
     let i256 back256 ↤ raw256
-    print "back_i256=§"(back256)
+    console.out ⇇ "§\n"("back_i256=§"(back256))
 
     let i512 s512 ← -1000000000000000000000000000000
     let u512 u512_val ← 1000000000000000000000000000000
     let _ sum512 ← s512 + u512_val
-    print "sum512=§"(sum512)
+    console.out ⇇ "§\n"("sum512=§"(sum512))
     let b512 raw512 ← 255
-    print "b512_not_lo=§"(raw512 ⊻ 255)
+    console.out ⇇ "§\n"("b512_not_lo=§"(raw512 ⊻ 255))
 
     # 5. Non-power-of-two wide widths (`signed[200]`, `bits[1024]`) bitcasts & masked ops:
     let signed[200] s200 ← -1
     let bits[200] b200 ↤ s200
     let signed[200] back200 ↤ b200
-    print "back_s200=§"(back200)
-    print "b200_not=§"(¬ b200)
+    console.out ⇇ "§\n"("back_s200=§"(back200))
+    console.out ⇇ "§\n"("b200_not=§"(¬ b200))
 
     let bits[1024] b1024_one ← 1
     let bits[1024] b1024_hi ← b1024_one ⇐ 1023
     let bits[1024] b1024_back ← b1024_hi ⇒ 1023
-    print "b1024_rt=§"(b1024_back ≡ b1024_one)
-    print "b1024_zero=§"(b1024_hi ⇐ 1 ≡ 0)
+    console.out ⇇ "§\n"("b1024_rt=§"(b1024_back ≡ b1024_one))
+    console.out ⇇ "§\n"("b1024_zero=§"(b1024_hi ⇐ 1 ≡ 0))
 
     # 6. Wrapping & saturating wide stores:
     let wrapping<u128> wrap128 ← big_u128 + 2
     let saturating<u128> sat128 ← big_u128 + 2
-    print "wrap128=§"(wrap128)
-    print "sat128=§"(sat128 ≅ big_u128)
+    console.out ⇇ "§\n"("wrap128=§"(wrap128))
+    console.out ⇇ "§\n"("sat128=§"(sat128 ≅ big_u128))
 
     # 7. Runtime left shift above 128 bits never truncates before division or store:
     let u8 sh ← 128
     let u256 shifted_half ← (1 ⇐ sh) / 2
     let u256 shifted_full ← 1 ⇐ sh
-    print "sh_half=§"(shifted_half)
-    print "sh_full=§"(shifted_full)
+    console.out ⇇ "§\n"("sh_half=§"(shifted_half))
+    console.out ⇇ "§\n"("sh_full=§"(shifted_full))
 }
 
 +++ text stdout

@@ -16,6 +16,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — a bounded `ref` view cannot escape by closure capture
 # =============================================================================
@@ -29,5 +31,5 @@ main {
 
     ref list<int, [4]> b ← a
     let () capture → int read ← fn () capture → int ∴ b[0]
-    print read()
+    console.out ⇇ "§\n"(read())
 }

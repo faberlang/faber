@@ -11,6 +11,8 @@ related = ["↦", "ascii"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — ascii[N] ↔ ascii[M] resize (grow / shrink / identity)
 # =============================================================================
@@ -45,9 +47,9 @@ main {
     let ascii[8] b ← 'abcd'
     let ascii[4] shrunk ← b ↦ ascii[4]
     let ascii[8] same ← a ↦ ascii[8]
-    print grown
-    print shrunk
-    print same
+    console.out ⇇ "§\n"(grown)
+    console.out ⇇ "§\n"(shrunk)
+    console.out ⇇ "§\n"(same)
 }
 
 +++ text stdout

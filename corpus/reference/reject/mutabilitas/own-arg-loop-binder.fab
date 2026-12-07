@@ -15,13 +15,15 @@ diagnostic = "E1562"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — own argument: loop binder (own_argument_loop_binder)
 # =============================================================================
 # This exemplum intentionally fails to compile.
 
 fn eat(own list<int> xs) → void {
-    print xs.length()
+    console.out ⇇ "§\n"(xs.length())
 }
 
 main {

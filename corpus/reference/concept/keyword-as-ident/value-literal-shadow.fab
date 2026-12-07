@@ -11,6 +11,8 @@ related = ["verum", "falsum", "nulla"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # keyword-as-ident — binding named after a value literal
 # =============================================================================
@@ -39,8 +41,8 @@ locale = "en"
 main {
     let string true ← "t"
     let string false ← "f"
-    print true
-    print false
+    console.out ⇇ "§\n"(true)
+    console.out ⇇ "§\n"(false)
 }
 
 +++ text stdout

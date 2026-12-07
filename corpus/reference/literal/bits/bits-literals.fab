@@ -11,6 +11,8 @@ related = ["bits", "u8"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — Literals take the cell's type
 # =============================================================================
@@ -43,18 +45,18 @@ main {
     let b64 hex64 ← 18446744073709551615
     let b64 bin64 ← 8
     let b64 dec64 ← 255
-    print hex8
-    print bin8
-    print dec8
-    print hex16
-    print bin16
-    print dec16
-    print hex32
-    print bin32
-    print dec32
-    print hex64
-    print bin64
-    print dec64
+    console.out ⇇ "§\n"(hex8)
+    console.out ⇇ "§\n"(bin8)
+    console.out ⇇ "§\n"(dec8)
+    console.out ⇇ "§\n"(hex16)
+    console.out ⇇ "§\n"(bin16)
+    console.out ⇇ "§\n"(dec16)
+    console.out ⇇ "§\n"(hex32)
+    console.out ⇇ "§\n"(bin32)
+    console.out ⇇ "§\n"(dec32)
+    console.out ⇇ "§\n"(hex64)
+    console.out ⇇ "§\n"(bin64)
+    console.out ⇇ "§\n"(dec64)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["lista", "inf", "textus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista — a list literal reuses a named local
 # =============================================================================
@@ -37,13 +39,13 @@ locale = "en"
 main {
     let inf x ← 5
     let list<inf> xs ← [x, x]
-    print xs.length()
-    print x
+    console.out ⇇ "§\n"(xs.length())
+    console.out ⇇ "§\n"(x)
     let string s ← "hi"
     let list<string> ss ← [s, s, s]
-    print ss.length() - 1
-    print s
-    print ss.length()
+    console.out ⇇ "§\n"(ss.length() - 1)
+    console.out ⇇ "§\n"(s)
+    console.out ⇇ "§\n"(ss.length())
 }
 
 +++ text stdout

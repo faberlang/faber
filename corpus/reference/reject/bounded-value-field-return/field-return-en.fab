@@ -16,6 +16,8 @@ diagnostics = ["E1665"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 class Holder {
     mut list<int, [4]> values
 }
@@ -26,5 +28,5 @@ fn take(Holder holder) → list<int, [4]> {
 
 main {
     let Holder holder ← Holder { values = [1] }
-    print take(holder)
+    console.out ⇇ "§\n"(take(holder))
 }

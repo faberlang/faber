@@ -12,6 +12,8 @@ related = ["ex", "de", "ab"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # itera — Starts a for-each iteration statement.
 # =============================================================================
@@ -74,12 +76,12 @@ fn supra(list<int> numeri, int limen) → int {
 main {
     let list<int> numeri ← [1, 2, 3, 4, 5]
 
-    print summa(numeri)
-    print maximum(numeri)
-    print supra(numeri, 3)
+    console.out ⇇ "§\n"(summa(numeri))
+    console.out ⇇ "§\n"(maximum(numeri))
+    console.out ⇇ "§\n"(supra(numeri, 3))
 
-    print summa([10, 20, 30])
-    print maximum([5, 12, 8, 20, 3])
+    console.out ⇇ "§\n"(summa([10, 20, 30]))
+    console.out ⇇ "§\n"(maximum([5, 12, 8, 20, 3]))
 }
 
 +++ text stdout

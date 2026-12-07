@@ -11,6 +11,8 @@ related = ["inf", "valor", "↦", "⊥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # inf-valor — taking an `inf` out of a `valor`
 # =============================================================================
@@ -51,31 +53,31 @@ main {
     let inf big ← 18446744073709551616
     let inf big_negative ← -18446744073709551617
     let inf edge ← 9223372036854775808
-    print take(small ↦ value)
-    print take(byte ↦ value)
-    print take(big ↦ value)
-    print take(big_negative ↦ value)
-    print take(edge ↦ value)
+    console.out ⇇ "§\n"(take(small ↦ value))
+    console.out ⇇ "§\n"(take(byte ↦ value))
+    console.out ⇇ "§\n"(take(big ↦ value))
+    console.out ⇇ "§\n"(take(big_negative ↦ value))
+    console.out ⇇ "§\n"(take(edge ↦ value))
 
     # 2. A stored conversion reads the integer and keeps every digit.
     let value boxed ← big ↦ value
     let inf taken ← boxed ↦ inf
-    print taken
-    print taken + 1
+    console.out ⇇ "§\n"(taken)
+    console.out ⇇ "§\n"(taken + 1)
 
     # 3. Anything that is not an integer fails.
     let float half ← 1.5
     let float exact_three ← 3.0
     let bool truth ← true
-    print take(half ↦ value)
-    print take(exact_three ↦ value)
-    print take("7" ↦ value)
-    print take(truth ↦ value)
-    print take(null ↦ value)
+    console.out ⇇ "§\n"(take(half ↦ value))
+    console.out ⇇ "§\n"(take(exact_three ↦ value))
+    console.out ⇇ "§\n"(take("7" ↦ value))
+    console.out ⇇ "§\n"(take(truth ↦ value))
+    console.out ⇇ "§\n"(take(null ↦ value))
 
     # 4. `⊥` names its own fallback.
     let value word ← "text" ↦ value
-    print word ↦ inf ⊥ 8
+    console.out ⇇ "§\n"(word ↦ inf ⊥ 8)
 }
 
 +++ text stdout

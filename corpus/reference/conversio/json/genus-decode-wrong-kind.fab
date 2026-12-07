@@ -18,6 +18,8 @@ related = ["↦", "json", "⊥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # json — recover from a payload that is not an object
 # =============================================================================
@@ -52,17 +54,17 @@ main {
     # A scalar `value` has no map payload at the root.
     let value scalar ← 42
     let Parent from_scalar ← scalar ↦ Parent ⊥ fallback
-    print from_scalar.child.value
+    console.out ⇇ "§\n"(from_scalar.child.value)
 
     # A boolean payload where a nested genus is required.
     let json boolean ← json.parse(«{"child":true}»)
     let Parent from_boolean ← boolean ↦ Parent ⊥ fallback
-    print from_boolean.child.value
+    console.out ⇇ "§\n"(from_boolean.child.value)
 
     # A number payload where a nested genus is required.
     let json number ← json.parse(«{"child":5}»)
     let Parent from_number ← number ↦ Parent ⊥ fallback
-    print from_number.child.value
+    console.out ⇇ "§\n"(from_number.child.value)
 }
 
 +++ text stdout

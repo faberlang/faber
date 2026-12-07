@@ -11,6 +11,8 @@ related = ["generic", "genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 class Pair<A, B> {
     mut A a
     mut B b
@@ -21,10 +23,10 @@ main {
     mut Pair<string, int> second ← Pair<string, int> { a = "two", b = 2 }
     first.a ← 3
     second.b ← 4
-    print first.a
-    print first.b
-    print second.a
-    print second.b
+    console.out ⇇ "§\n"(first.a)
+    console.out ⇇ "§\n"(first.b)
+    console.out ⇇ "§\n"(second.a)
+    console.out ⇇ "§\n"(second.b)
 }
 
 +++ text stdout

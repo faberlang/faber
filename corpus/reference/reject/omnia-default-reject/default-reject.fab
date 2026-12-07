@@ -16,6 +16,8 @@ diagnostic = "E1524"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # omnia default arm — a catchall under `discerne omnia` is a check error
 # =============================================================================
@@ -58,5 +60,5 @@ fn f(E e) → int {
 }
 
 main {
-    print f(E.a)
+    console.out ⇇ "§\n"(f(E.a))
 }

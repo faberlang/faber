@@ -11,13 +11,15 @@ related = ["f16", "bf16", "f32", "f64", "trapping"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let float[4, 3] fp8 ← 1.5
     let float[0, 8, 0] scale ← 2.0
     let b8 scale_bits ← scale ↦ b8
-    print fp8
-    print scale.ldexp(2)
-    print scale_bits ↦ u8
+    console.out ⇇ "§\n"(fp8)
+    console.out ⇇ "§\n"(scale.ldexp(2))
+    console.out ⇇ "§\n"(scale_bits ↦ u8)
 }
 
 +++ text stdout

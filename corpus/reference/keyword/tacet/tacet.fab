@@ -13,6 +13,8 @@ related = ["ergo", "redde"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tacet — Marks an explicit no-op statement.
 # =============================================================================
@@ -40,7 +42,7 @@ locale = "en"
 
 fn maybeNota(bool cond) → void {
     if cond {
-        print "cond verum"
+        console.out ⇇ "§\n"("cond verum")
     }
     else {
         # deliberate no-op in else branch
@@ -59,7 +61,7 @@ main {
         pass
     }
 
-    print "finis"
+    console.out ⇇ "§\n"("finis")
 }
 
 +++ text stdout

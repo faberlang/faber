@@ -17,6 +17,8 @@ diagnostic = "E1143"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ¶ — a named preset is for instants only
 # =============================================================================
@@ -36,5 +38,5 @@ check_only = true
 # This exemplum intentionally fails to compile: `"iso"` is a preset, not a layout.
 main {
     let int n ← 7
-    print n ¶ "iso"
+    console.out ⇇ "§\n"(n ¶ "iso")
 }

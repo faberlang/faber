@@ -8,6 +8,8 @@ grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
 +++ faber
+import from "norma:console"
+
 # `from` sorts a map's values; `ref` sorts a map's keys.
 main {
     mut map<string, int> m ← empty
@@ -15,11 +17,11 @@ main {
     m["alpha"] ← 20
     m["beta"] ← 10
     m["delta"] ← 20
-    print sort via asc from m
-    print sort via desc from m
-    print sort via asc ref m
-    print sort via desc ref m
-    print m.length()
+    console.out ⇇ "§\n"(sort via asc from m)
+    console.out ⇇ "§\n"(sort via desc from m)
+    console.out ⇇ "§\n"(sort via asc ref m)
+    console.out ⇇ "§\n"(sort via desc ref m)
+    console.out ⇇ "§\n"(m.length())
 }
 
 +++ text stdout

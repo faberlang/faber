@@ -11,15 +11,17 @@ related = ["tensor", "⇥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn source() → tensor<f32, [2]> ⇥ string {
-    print "source"
+    console.out ⇇ "§\n"("source")
     return [3.0, 4.0] ↦ tensor<f32, [2]>
 }
 
 fn copy(mut tensor<f32, [2]> target) → void ⇥ string {
-    print "before"
+    console.out ⇇ "§\n"("before")
     target ⇇ source()
-    print "after"
+    console.out ⇇ "§\n"("after")
 }
 
 main {
@@ -29,10 +31,10 @@ main {
         copy(mut target)
     }
     catch err {
-        print err
+        console.out ⇇ "§\n"(err)
     }
 
-    print target.flatten()
+    console.out ⇇ "§\n"(target.flatten())
 }
 
 +++ text stdout

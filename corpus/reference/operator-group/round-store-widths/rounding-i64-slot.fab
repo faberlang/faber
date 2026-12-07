@@ -10,6 +10,8 @@ related = ["⌊⌋", "⌈⌉", "⌊⌉", "i64", "rounding-glyphs"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⌊⌉ — A rounding glyph stored into an i64, a smaller signed slot or an unsigned slot gives the same exact integer.
 # =============================================================================
@@ -41,13 +43,13 @@ main {
     let i32 e ← ⌈down⌉
     let u8 f ← ⌊up⌋
     let u16 g ← ⌊3.5⌉
-    print a
-    print b
-    print c
-    print d
-    print e
-    print f
-    print g
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
+    console.out ⇇ "§\n"(e)
+    console.out ⇇ "§\n"(f)
+    console.out ⇇ "§\n"(g)
 }
 
 +++ text stdout

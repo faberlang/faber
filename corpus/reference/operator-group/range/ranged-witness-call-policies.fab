@@ -11,6 +11,8 @@ related = ["wrapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn ring<size A>(wrapping<u8, 0 ‥ A> value, tensor<f32, [A]> table) → u8 {
     return value
 }
@@ -20,8 +22,8 @@ fn cap<size A>(saturating<u8, 0 ‥ A> value, tensor<f32, [A]> table) → u8 {
 }
 
 fn use_table<size N>(tensor<f32, [N]> table) {
-    print ring(260, table)
-    print cap(260, table)
+    console.out ⇇ "§\n"(ring(260, table))
+    console.out ⇇ "§\n"(cap(260, table))
 }
 
 main {

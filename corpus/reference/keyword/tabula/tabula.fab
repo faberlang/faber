@@ -13,6 +13,8 @@ related = ["lista", "copia", "∷", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tabula — Generic key/value map type.
 # =============================================================================
@@ -58,12 +60,12 @@ main {
     puncta["alpha"] ← 1
     puncta["beta"] ← 2
     puncta["gamma"] ← 3
-    print puncta.length()
-    print puncta["alpha"]
-    print puncta["beta"]
-    print puncta["gamma"]
+    console.out ⇇ "§\n"(puncta.length())
+    console.out ⇇ "§\n"(puncta["alpha"])
+    console.out ⇇ "§\n"(puncta["beta"])
+    console.out ⇇ "§\n"(puncta["gamma"])
     let int ∪ none absens ← puncta.get("missing")
-    print absens
+    console.out ⇇ "§\n"(absens)
 }
 
 +++ text stdout

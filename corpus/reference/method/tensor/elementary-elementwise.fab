@@ -11,6 +11,8 @@ related = ["tensor", "fractus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — Elementary exponential and logarithm methods lifted over a tensor
 # =============================================================================
@@ -51,25 +53,25 @@ main {
     let list<f64> powers_data ← [3.0, -1.0, 10.0]
     let tensor<f64, [3]> powers ← powers_data ↦ tensor<f64, [3]>
     let tensor<f64, [3]> raised ← powers.exp2()
-    print close("exp2", raised.get([0]), 8.0)
-    print close("exp2", raised.get([1]), 0.5)
-    print close("exp2", raised.get([2]), 1024.0)
+    console.out ⇇ "§\n"(close("exp2", raised.get([0]), 8.0))
+    console.out ⇇ "§\n"(close("exp2", raised.get([1]), 0.5))
+    console.out ⇇ "§\n"(close("exp2", raised.get([2]), 1024.0))
     let list<f64> decades_data ← [8.0, 1024.0, 0.5]
     let tensor<f64, [3]> decades ← decades_data ↦ tensor<f64, [3]>
     let tensor<f64, [3]> widths ← decades.log2()
-    print close("log2", widths.get([0]), 3.0)
-    print close("log2", widths.get([1]), 10.0)
-    print close("log2", widths.get([2]), -1.0)
+    console.out ⇇ "§\n"(close("log2", widths.get([0]), 3.0))
+    console.out ⇇ "§\n"(close("log2", widths.get([1]), 10.0))
+    console.out ⇇ "§\n"(close("log2", widths.get([2]), -1.0))
     let list<f64> smalls_data ← [1.0e-20, 0.5, -0.25]
     let tensor<f64, [3]> smalls ← smalls_data ↦ tensor<f64, [3]>
     let tensor<f64, [3]> grown ← smalls.expm1()
-    print close("expm1", grown.get([0]), 1.0e-20)
-    print close("expm1", grown.get([1]), 0.6487212707001282)
-    print close("expm1", grown.get([2]), -0.22119921692859512)
+    console.out ⇇ "§\n"(close("expm1", grown.get([0]), 1.0e-20))
+    console.out ⇇ "§\n"(close("expm1", grown.get([1]), 0.6487212707001282))
+    console.out ⇇ "§\n"(close("expm1", grown.get([2]), -0.22119921692859512))
     let tensor<f64, [3]> tightened ← smalls.log1p()
-    print close("log1p", tightened.get([0]), 1.0e-20)
-    print close("log1p", tightened.get([1]), 0.4054651081081644)
-    print close("log1p", tightened.get([2]), -0.2876820724517809)
+    console.out ⇇ "§\n"(close("log1p", tightened.get([0]), 1.0e-20))
+    console.out ⇇ "§\n"(close("log1p", tightened.get([1]), 0.4054651081081644))
+    console.out ⇇ "§\n"(close("log1p", tightened.get([2]), -0.2876820724517809))
 
     # Sign and subnormal preservation are checked per element, not by printing.
     let list<f64> near_data ← [0.0, -0.0, 5.0e-324, -5.0e-324]
@@ -104,30 +106,30 @@ main {
     assert special_log1p.get([1]) ≡ ∞
     let list<f64> bounds_data ← [up, down]
     let tensor<f64, [2]> bounds ← bounds_data ↦ tensor<f64, [2]>
-    print powers.exp2().flatten()
-    print decades.log2().flatten()
+    console.out ⇇ "§\n"(powers.exp2().flatten())
+    console.out ⇇ "§\n"(decades.log2().flatten())
     let tensor<f64, [2]> bound_exp ← bounds.exp2()
     assert bound_exp.get([0]) ≡ ∞
     assert 1.0 ÷ bound_exp.get([1]) ≡ ∞
-    print bounds.exp2().flatten()
+    console.out ⇇ "§\n"(bounds.exp2().flatten())
     let list<f64> below_data ← [0.0, -1.0]
     let tensor<f64, [2]> below ← below_data ↦ tensor<f64, [2]>
     let tensor<f64, [2]> below_log ← below.log2()
     assert below_log.get([0]) ≡ -∞
     assert below_log.get([1]) ≢ below_log.get([1])
-    print below.log2().flatten()
+    console.out ⇇ "§\n"(below.log2().flatten())
     let list<f64> past_data ← [-1.0, -2.0]
     let tensor<f64, [2]> past ← past_data ↦ tensor<f64, [2]>
     let tensor<f64, [2]> past_log ← past.log1p()
     assert past_log.get([0]) ≡ -∞
     assert past_log.get([1]) ≢ past_log.get([1])
-    print past.log1p().flatten()
+    console.out ⇇ "§\n"(past.log1p().flatten())
     let list<f64> far_data ← [down, 0.0]
     let tensor<f64, [2]> far ← far_data ↦ tensor<f64, [2]>
     let tensor<f64, [2]> far_exp ← far.expm1()
     assert far_exp.get([0]) ≡ -1.0
     assert 1.0 ÷ far_exp.get([1]) ≡ ∞
-    print far.expm1().flatten()
+    console.out ⇇ "§\n"(far.expm1().flatten())
 }
 
 +++ text stdout

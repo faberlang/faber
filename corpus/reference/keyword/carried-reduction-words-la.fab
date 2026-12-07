@@ -11,10 +11,12 @@ related = ["reducta"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit numerus cum ← 1
     sit numerus siste ← cum
-    nota siste
+    console.out ⇇ "§\n"(siste)
 }
 
 +++ text stdout

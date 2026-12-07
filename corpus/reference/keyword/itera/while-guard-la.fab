@@ -11,6 +11,8 @@ related = ["itera", "donec", "si", "rumpe"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit lista<numerus> xs ← [3, -1, 5, 0, 9]
     varia numerus summa ← 0
@@ -19,7 +21,7 @@ incipit {
         summa ← summa + x
     }
 
-    nota summa
+    console.out ⇇ "§\n"(summa)
 
     varia numerus n ← 0
 
@@ -27,7 +29,7 @@ incipit {
         n ← n + 1
     }
 
-    nota n
+    console.out ⇇ "§\n"(n)
 
     sit lista<numerus> ys ← [10, 20, 30, 40, 50]
     varia numerus paria ← 0
@@ -36,7 +38,7 @@ incipit {
         paria ← paria + a + b
     }
 
-    nota paria
+    console.out ⇇ "§\n"(paria)
 
     varia numerus ∪ nihil cur ← 3
     varia numerus dec ← 0
@@ -52,7 +54,7 @@ incipit {
         }
     }
 
-    nota dec
+    console.out ⇇ "§\n"(dec)
 }
 
 +++ text stdout

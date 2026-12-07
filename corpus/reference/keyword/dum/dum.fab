@@ -13,6 +13,8 @@ related = ["si", "ergo", "fac"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 test "dum counts up to its condition" {
     mut int computus ← 0
 
@@ -62,7 +64,7 @@ main {
     mut int computus ← 0
 
     while computus ≺ 5 {
-        print computus
+        console.out ⇇ "§\n"(computus)
         computus ← computus + 1
     }
 
@@ -70,11 +72,11 @@ main {
     mut int reliquum ← 3
 
     while reliquum ≻ 0 {
-        print "reliquum: §"(reliquum)
+        console.out ⇇ "§\n"("reliquum: §"(reliquum))
         reliquum ← reliquum - 1
     }
 
-    print "perfectum!"
+    console.out ⇇ "§\n"("perfectum!")
 }
 
 +++ text stdout

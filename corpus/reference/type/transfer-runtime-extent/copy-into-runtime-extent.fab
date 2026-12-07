@@ -14,6 +14,8 @@ exit = 70
 stderr_contains = "tensor copy into shape mismatch"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⇇ — a run-time extent mismatch stops the run (EBNF row [158] transfer).
 # =============================================================================
@@ -38,13 +40,13 @@ fn copy_with_runtime_extent() → void ⇥ string {
     let tf32[size n] same ← l2 ↦ tensor<f32, [size n]>
 
     d ⇇ same
-    print d.flatten()
+    console.out ⇇ "§\n"(d.flatten())
 
     n ← 3
     let tf32[size n] s ← l3 ↦ tensor<f32, [size n]>
 
     d ⇇ s
-    print "after"
+    console.out ⇇ "§\n"("after")
 }
 
 main {
@@ -52,7 +54,7 @@ main {
         copy_with_runtime_extent()
     }
     catch error {
-        print "caught"
+        console.out ⇇ "§\n"("caught")
     }
 }
 

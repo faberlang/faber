@@ -12,6 +12,8 @@ related = ["verum", "falsum", "functio", "∷", "vacuum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bivalens — Primitive types bivalens, vacuum, and ignotum
 # =============================================================================
@@ -38,7 +40,7 @@ locale = "en"
 #   Cross-ref vacuum/vacuum.fab for void returns; numerus/fractus/textus intrinseca files.
 
 fn ping() → void {
-    print "primitiva smoke"
+    console.out ⇇ "§\n"("primitiva smoke")
 }
 
 fn describe(any value) → string {
@@ -55,9 +57,9 @@ fn describe_boolean(bool value) → string {
 
 main {
     ping()
-    print describe(null)
-    print describe_boolean(true)
-    print describe(42)
+    console.out ⇇ "§\n"(describe(null))
+    console.out ⇇ "§\n"(describe_boolean(true))
+    console.out ⇇ "§\n"(describe(42))
 }
 
 +++ text stdout

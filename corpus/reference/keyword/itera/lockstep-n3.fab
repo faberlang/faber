@@ -11,6 +11,8 @@ related = ["ex", "de", "apud"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lockstep N=3 — one walk over three aligned lists.
 # =============================================================================
@@ -34,7 +36,7 @@ main {
 
     for from bases with keys with payloads let base with key with payload {
         let int total ← base + key + payload
-        print total
+        console.out ⇇ "§\n"(total)
     }
 
     let list<int> rows ← [1, 2]
@@ -43,7 +45,7 @@ main {
 
     for from rows with cols with cells let row with col with cell {
         let int grid ← row * col + cell
-        print grid
+        console.out ⇇ "§\n"(grid)
     }
 }
 

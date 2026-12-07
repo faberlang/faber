@@ -11,6 +11,8 @@ related = ["bits", "↦"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # bits — Text conversions at widths 8, 16 and 32
 # =============================================================================
@@ -36,23 +38,23 @@ incipit {
     # UTF-8: "é" is two bytes
     sit textus word ← "héllo"
     sit lista<b8> utf8 ← word ↦ lista<b8>
-    nota utf8
-    nota utf8 ↦ textus ⊥ "?"
+    console.out ⇇ "§\n"(utf8)
+    console.out ⇇ "§\n"(utf8 ↦ textus ⊥ "?")
 
     # UTF-16: a character outside the basic plane is a surrogate pair
     sit textus face ← "a😀"
     sit lista<b16> utf16 ← face ↦ lista<b16>
-    nota utf16
-    nota utf16 ↦ textus ⊥ "?"
+    console.out ⇇ "§\n"(utf16)
+    console.out ⇇ "§\n"(utf16 ↦ textus ⊥ "?")
 
     # UTF-32: one unit per character
     sit lista<b32> utf32 ← face ↦ lista<b32>
-    nota utf32
-    nota utf32 ↦ textus ⊥ "?"
+    console.out ⇇ "§\n"(utf32)
+    console.out ⇇ "§\n"(utf32 ↦ textus ⊥ "?")
 
     # a failing decode: 0xff is never valid in UTF-8
     sit lista<b8> bad ← [104, 255]
-    nota bad ↦ textus ⊥ "?"
+    console.out ⇇ "§\n"(bad ↦ textus ⊥ "?")
 }
 
 +++ text stdout

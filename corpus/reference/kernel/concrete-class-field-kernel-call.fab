@@ -9,6 +9,8 @@ related = ["class", "tensor", "kernel", "mut", "ref"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 class Workspace<size D> {
     mut tensor<f32, [D]> xn
     let tensor<f32, [D]> w
@@ -61,9 +63,9 @@ main {
         q = c
     }
     step_mut(mut ws, d)
-    print ws.q[[0]]
+    console.out ⇇ "§\n"(ws.q[[0]])
     step_ref(ref ws, mut out)
-    print out[[0]]
+    console.out ⇇ "§\n"(out[[0]])
 }
 
 +++ text stdout

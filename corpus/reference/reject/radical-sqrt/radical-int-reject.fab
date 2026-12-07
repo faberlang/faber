@@ -17,6 +17,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # =============================================================================
 # √ — the radical is sugar for `.sqrt()`, never wider.
 # =============================================================================
@@ -34,5 +36,5 @@ check_only = true
 # √ over an int: refused, an int has no .sqrt().
 main {
     let int n ← 81
-    print √ n
+    console.out ⇇ "§\n"(√ n)
 }

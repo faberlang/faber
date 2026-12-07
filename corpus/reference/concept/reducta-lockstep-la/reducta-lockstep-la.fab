@@ -11,18 +11,20 @@ syntax = "reducta via <op> ex a cum b [apud [i, ...]] sit x cum y { redde <term>
 related = ["reducta", "cum", "apud"]
 
 +++ faber
+importa ex "norma:console"
+
 functio prima_fons() → tensor<numerus, [3]> {
-    nota "first"
+    console.out ⇇ "§\n"("first")
     redde [2, 4, 6] ↦ tensor<numerus, [3]>
 }
 
 functio secunda_fons() → tensor<numerus, [3]> {
-    nota "second"
+    console.out ⇇ "§\n"("second")
     redde [1, 3, 5] ↦ tensor<numerus, [3]>
 }
 
 functio tertia_fons() → tensor<numerus, [3]> {
-    nota "third"
+    console.out ⇇ "§\n"("third")
     redde [7, 8, 9] ↦ tensor<numerus, [3]>
 }
 
@@ -31,19 +33,19 @@ incipit {
     sit tensor<numerus, [4]> b ↤ [10, 20, 30, 40]
 
     sit numerus dot ← ∑ ex a cum b sit x cum y ∴ x * y
-    nota dot
+    console.out ⇇ "§\n"(dot)
 
     sit tensor<numerus, [4]> sinistra ↤ [2, 5, 1, 8]
     sit tensor<numerus, [4]> dextra ↤ [3, 4, 6, 8]
 
     sit numerus tria ← ∑ ex a cum b cum sinistra sit x cum y cum z ∴ x + y + z
-    nota tria
+    console.out ⇇ "§\n"(tria)
 
     sit numerus congrua ← reducta via numeratio ex sinistra cum dextra sit x cum y ∴ x ≺ y et x + y ≻ 4
-    nota congrua
+    console.out ⇇ "§\n"(congrua)
 
     sit numerus ponderata ← ∑ ex a cum b apud [i] sit x cum y ∴ i * (x + y)
-    nota ponderata
+    console.out ⇇ "§\n"(ponderata)
 
     sit lista<numerus> m1_plana ← [1, 2, 3, 4, 5, 6]
     sit lista<numerus> m2_plana ← [10, 20, 30, 40, 50, 60]
@@ -51,12 +53,12 @@ incipit {
     sit tensor<numerus, [2, 3]> m2 ↤ m2_plana
 
     sit numerus tabula ← ∑ ex m1 cum m2 apud [i, j] sit x cum y ∴ (i + 1) * x + (j + 1) * y
-    nota tabula
+    console.out ⇇ "§\n"(tabula)
 
     sit numerus ordinata_summa ← ∑ ex prima_fons() cum secunda_fons() sit x cum y ∴ x * y
-    nota ordinata_summa
+    console.out ⇇ "§\n"(ordinata_summa)
     sit numerus tria_ordinata ← ∑ ex prima_fons() cum secunda_fons() cum tertia_fons() sit x cum y cum z ∴ x * y + z
-    nota tria_ordinata
+    console.out ⇇ "§\n"(tria_ordinata)
 }
 
 +++ text stdout

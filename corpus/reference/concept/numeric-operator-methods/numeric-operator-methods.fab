@@ -11,6 +11,8 @@ related = ["numerus", "fractus", "mathesis"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # numeric-operator-methods — Receiver operator methods emit glyphs; imperativus mutates varia
 # =============================================================================
@@ -39,9 +41,9 @@ main {
     acc.add(5.0)
     let int mask ← 12
     let int bits ← mask.bit_and(10)
-    print chained
-    print acc
-    print bits
+    console.out ⇇ "§\n"(chained)
+    console.out ⇇ "§\n"(acc)
+    console.out ⇇ "§\n"(bits)
 }
 
 +++ text stdout

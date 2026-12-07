@@ -15,9 +15,11 @@ locale = "la"
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 functio plica(lista<numerus> xs) → numerus {
     redde reducta ex xs fer 0 ut acc sit x {
-        nota x
+        console.out ⇇ "§\n"(x)
         redde acc + x
     }
 }

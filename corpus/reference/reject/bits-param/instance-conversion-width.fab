@@ -15,11 +15,13 @@ diagnostics = ["E1347"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn number<bits B>(B a) → u32 {
     return a ↦ u32
 }
 
 main {
-    print number((1 ↦ u32) ↦ b32)
-    print number((1 ↦ u64) ↦ b64)
+    console.out ⇇ "§\n"(number((1 ↦ u32) ↦ b32))
+    console.out ⇇ "§\n"(number((1 ↦ u64) ↦ b64))
 }

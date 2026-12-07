@@ -12,6 +12,8 @@ related = ["iace", "cape", "⇥", "errata", "immutata"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # iacit — Marks a function as able to throw along a recoverable channel.
 # =============================================================================
@@ -42,7 +44,7 @@ interface Canens {
 }
 
 main {
-    print "iacit modifier declared"
+    console.out ⇇ "§\n"("iacit modifier declared")
 }
 
 +++ text stdout

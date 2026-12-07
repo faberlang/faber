@@ -12,6 +12,8 @@ related = ["clausura", "∴"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # clausura — shared capture (captured names are the enclosing bindings)
 # =============================================================================
@@ -56,21 +58,21 @@ main {
     mut int n ← 1
     let () capture → int peek ← fn () capture → int ∴ n
     n ← 5
-    print peek()
+    console.out ⇇ "§\n"(peek())
 
     # A closure write is visible outside.
     let () capture → void bump ← fn () capture → void {
         n ← n + 1
     }
     bump()
-    print n
+    console.out ⇇ "§\n"(n)
 
     # Each escaping counter owns its binding.
     let () capture → int k ← counter()
     let () capture → int j ← counter()
-    print k()
-    print k()
-    print j()
+    console.out ⇇ "§\n"(k())
+    console.out ⇇ "§\n"(k())
+    console.out ⇇ "§\n"(j())
 
     # Loop bindings are fresh per iteration.
     mut list<() capture → int> fs ← empty
@@ -80,12 +82,12 @@ main {
     }
 
     for from fs let f {
-        print f()
+        console.out ⇇ "§\n"(f())
     }
 
     # An escaping closure keeps its captured parameter.
     let (int) capture → int add5 ← adder(5)
-    print add5(1)
+    console.out ⇇ "§\n"(add5(1))
 }
 
 +++ text stdout

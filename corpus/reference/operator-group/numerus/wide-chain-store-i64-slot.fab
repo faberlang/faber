@@ -14,6 +14,8 @@ locale = "en"
 exit = 0
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # numerus — a wide exact chain whose static interval fits stores node-free.
 # =============================================================================
@@ -50,9 +52,9 @@ exit = 0
 
 fn cells(int i) → void {
     let i64 small ← (i * 7) % 41 - 20
-    print small
+    console.out ⇇ "§\n"(small)
     let i64 big ← (i * i) % 4611686018427387904
-    print big
+    console.out ⇇ "§\n"(big)
 }
 
 main {

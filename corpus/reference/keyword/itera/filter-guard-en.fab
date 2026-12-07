@@ -11,6 +11,8 @@ related = ["ex", "si"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> xs ← [-2, 1, 4, 7, 12]
     mut int sum_pos ← 0
@@ -19,7 +21,7 @@ main {
         sum_pos ← sum_pos + x
     }
 
-    print sum_pos
+    console.out ⇇ "§\n"(sum_pos)
 
     mut int sum_range ← 0
 
@@ -27,7 +29,7 @@ main {
         sum_range ← sum_range + k
     }
 
-    print sum_range
+    console.out ⇇ "§\n"(sum_range)
 
     let list<int> ys ← [10, 20, 30, 40, 50]
     mut int pair_sum ← 0
@@ -36,7 +38,7 @@ main {
         pair_sum ← pair_sum + a + b
     }
 
-    print pair_sum
+    console.out ⇇ "§\n"(pair_sum)
 }
 
 +++ text stdout

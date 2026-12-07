@@ -11,6 +11,8 @@ related = ["↦", "valor", "lista", "tabula", "genus", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # valor — genus, lista, tabula, and tensor behind a valor
 # =============================================================================
@@ -46,49 +48,49 @@ main {
     # 1. A genus: the object prints in field order and comes back with its fields.
     let Punctum punctum ← Punctum { x = 3, y = 4 }
     let value boxedGenus ← punctum ↦ value
-    print boxedGenus
+    console.out ⇇ "§\n"(boxedGenus)
     let Punctum unboxed ← boxedGenus ↦ Punctum
-    print unboxed.x
-    print unboxed.y
+    console.out ⇇ "§\n"(unboxed.x)
+    console.out ⇇ "§\n"(unboxed.y)
 
     # 2. A lista: elements keep their type, so text is unquoted behind the valor and quoted again after.
     let list<int> numeri ← [1, 2]
     let value boxedNumeri ← numeri ↦ value
-    print boxedNumeri
+    console.out ⇇ "§\n"(boxedNumeri)
     let list<int> backNumeri ← boxedNumeri ↦ list<int>
-    print backNumeri
+    console.out ⇇ "§\n"(backNumeri)
     let list<string> verba ← ["a", "b"]
     let value boxedVerba ← verba ↦ value
-    print boxedVerba
+    console.out ⇇ "§\n"(boxedVerba)
     let list<string> backVerba ← boxedVerba ↦ list<string>
-    print backVerba
+    console.out ⇇ "§\n"(backVerba)
 
     # Dynamic container members use the same strict FromValor extraction as
     # scalar values: an incompatible item fails the whole conversion.
     let list<value> dynamicNumeri ← [3, 4]
     let list<int> extractedNumeri ← dynamicNumeri ↦ list<int>
-    print extractedNumeri
+    console.out ⇇ "§\n"(extractedNumeri)
     let list<value> mixedNumeri ← [3, 4.5]
     let list<int> strictNumeri ← mixedNumeri ↦ list<int> ⊥ [99]
-    print strictNumeri
+    console.out ⇇ "§\n"(strictNumeri)
 
     # 3. A tabula: keys print quoted, and the map comes back key for key.
     let map<string, int> scores ← { "alpha": 10 }
     let value boxedScores ← scores ↦ value
-    print boxedScores
+    console.out ⇇ "§\n"(boxedScores)
     let map<string, int> backScores ← boxedScores ↦ map<string, int>
-    print backScores.get("alpha") coalesce 0
+    console.out ⇇ "§\n"(backScores.get("alpha") coalesce 0)
     let map<string, value> dynamicScores ← { "alpha": 10 }
     let map<string, int> extractedScores ← dynamicScores ↦ map<string, int>
-    print extractedScores.get("alpha") coalesce 0
+    console.out ⇇ "§\n"(extractedScores.get("alpha") coalesce 0)
     let map<string, value> mixedScores ← { "alpha": 10.5 }
     let map<string, int> strictScores ← mixedScores ↦ map<string, int> ⊥ { "fallback": 99 }
-    print strictScores.get("fallback") coalesce 0
+    console.out ⇇ "§\n"(strictScores.get("fallback") coalesce 0)
 
     # 4. A tensor: it prints flat.
     let tensor<int, [2]> grid ← [5, 6] ↦ tensor<int, [2]>
     let value boxedGrid ← grid ↦ value
-    print boxedGrid
+    console.out ⇇ "§\n"(boxedGrid)
 }
 
 +++ text stdout

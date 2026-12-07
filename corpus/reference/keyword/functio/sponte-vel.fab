@@ -12,6 +12,8 @@ related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — Declares a named function or method
 # =============================================================================
@@ -62,20 +64,20 @@ fn civis(string nomen, int aetas optional coalesce 0, bool activus optional coal
 }
 
 main {
-    print saluta("Marcus")
-    print saluta("Marcus", "Dominus")
+    console.out ⇇ "§\n"(saluta("Marcus"))
+    console.out ⇇ "§\n"(saluta("Marcus", "Dominus"))
 
     # both sponte params use vel defaults
-    print pagina()
-    print pagina(2, 25)
+    console.out ⇇ "§\n"(pagina())
+    console.out ⇇ "§\n"(pagina(2, 25))
 
     # quantitas defaults to 10
-    print pagina(5)
-    print metire("codex")
-    print metire("codex", 5)
-    print civis("Julia")
-    print civis("Julia", 25)
-    print civis("Julia", 25, false)
+    console.out ⇇ "§\n"(pagina(5))
+    console.out ⇇ "§\n"(metire("codex"))
+    console.out ⇇ "§\n"(metire("codex", 5))
+    console.out ⇇ "§\n"(civis("Julia"))
+    console.out ⇇ "§\n"(civis("Julia", 25))
+    console.out ⇇ "§\n"(civis("Julia", 25, false))
 }
 
 +++ text stdout

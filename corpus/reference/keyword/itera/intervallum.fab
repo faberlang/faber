@@ -12,6 +12,8 @@ related = ["ex", "de", "ab"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # itera — Starts a for-each iteration statement.
 # =============================================================================
@@ -43,27 +45,27 @@ locale = "en"
 main {
     # Basic range (exclusive: 0, 1, 2, 3, 4)
     for exclusive 5 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # Explicit exclusive with ante (same as ‥)
     for exclusive 5 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # Inclusive range with … (0, 1, 2, 3, 4, 5)
     for inclusive 5 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # Range starting from non-zero
     for range 5 ‥ 10 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # Descending direction
     for range 5 ‥ 0 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 }
 

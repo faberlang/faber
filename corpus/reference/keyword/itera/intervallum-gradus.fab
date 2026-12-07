@@ -12,6 +12,8 @@ related = ["ex", "de", "ab"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # itera — Starts a for-each iteration statement.
 # =============================================================================
@@ -43,28 +45,28 @@ locale = "en"
 main {
     # Step by 2 (exclusive: 0, 2, 4, 6, 8)
     for exclusive 10 step 2 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # Step by 2 (inclusive: 0, 2, 4, 6, 8, 10)
     for inclusive 10 step 2 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # Step by 3
     for exclusive 15 step 3 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # Descending explicit two-bound range: the bounds pick the direction,
     # the step stays positive
     for range 10 ‥ 0 step 1 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 
     # Descending by 2
     for range 10 ‥ 0 step 2 let i {
-        print i
+        console.out ⇇ "§\n"(i)
     }
 }
 

@@ -11,6 +11,8 @@ related = ["u64", "mut", "call"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn no_op(mut u64 value) → void {
     value ← value
 }
@@ -18,7 +20,7 @@ fn no_op(mut u64 value) → void {
 main {
     mut u64 maximum ← 18446744073709551615
     no_op(mut maximum)
-    print maximum
+    console.out ⇇ "§\n"(maximum)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["captura", "purus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # purus — a pure closure mutating its own locals
 # =============================================================================
@@ -42,7 +44,7 @@ main {
         total ← total + factor
         return total
     }
-    print inc()
+    console.out ⇇ "§\n"(inc())
 }
 
 +++ text stdout

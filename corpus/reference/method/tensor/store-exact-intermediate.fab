@@ -11,6 +11,8 @@ related = ["tensor", "summa", "numerus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — exact i8 reductions and matmul, boundary conditions at the store
 # =============================================================================
@@ -39,15 +41,15 @@ main {
     let list<i8> l ← [100, 100, -100]
     let ti8[3] t ← l ↦ tensor<i8, [3]>
     let i8 s ← reduce via sum from t
-    print s
+    console.out ⇇ "§\n"(s)
     let i8 s2 ← t.sum()
-    print s2
+    console.out ⇇ "§\n"(s2)
 
     # (2) exact i8 product — 100 * 2 * 0 is 0, with no per-operation i8 trap
     # on the intermediate 200.
     let list<i8> p ← [100, 2, 0]
     let ti8[3] pt ← p ↦ tensor<i8, [3]>
-    print reduce via product from pt
+    console.out ⇇ "§\n"(reduce via product from pt)
 
     # (3) exact i8 matmul — the dot product is summed in the ether; the stored
     # 1x1 result is 100.
@@ -56,7 +58,7 @@ main {
     let list<i8> flat_b ← [1, 1, 1, 1]
     let ti8[4, 1] b ← flat_b ↦ tensor<i8, [4, 1]>
     let ti8[1, 1] c ← a ⋅ b
-    print c.flatten()
+    console.out ⇇ "§\n"(c.flatten())
 }
 
 +++ text stdout

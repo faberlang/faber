@@ -17,6 +17,8 @@ check_only = true
 exit_nonzero = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bool-text-reject — a bare text ↦ bool aborts on an unknown word
 # =============================================================================
@@ -35,5 +37,5 @@ exit_nonzero = true
 # =============================================================================
 
 main {
-    print "salve" ↦ bool
+    console.out ⇇ "§\n"("salve" ↦ bool)
 }

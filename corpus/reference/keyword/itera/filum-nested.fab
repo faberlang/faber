@@ -11,6 +11,8 @@ related = ["apud", "itera", "ex", "filum", "thread"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nested filum — independent `thread` loops compose their coordinates.
 # =============================================================================
@@ -58,8 +60,8 @@ main {
         }
     }
 
-    print grid
-    print plain
+    console.out ⇇ "§\n"(grid)
+    console.out ⇇ "§\n"(plain)
 }
 
 +++ text stdout

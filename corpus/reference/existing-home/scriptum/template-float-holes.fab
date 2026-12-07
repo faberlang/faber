@@ -11,6 +11,8 @@ related = ["scriptum", "template-mixed-holes", "named-holes"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # scriptum — float and mixed float+text template holes
 # =============================================================================
@@ -36,10 +38,10 @@ locale = "en"
 #   1.5 2.25 1.5
 
 main {
-    print "§,§"(1.5, 2.25)
-    print "§ §"(1.5, "kg")
-    print "§ §"("t", 2.5)
-    print "§ § §0"(1.5, 2.25)
+    console.out ⇇ "§\n"("§,§"(1.5, 2.25))
+    console.out ⇇ "§\n"("§ §"(1.5, "kg"))
+    console.out ⇇ "§\n"("§ §"("t", 2.5))
+    console.out ⇇ "§\n"("§ § §0"(1.5, 2.25))
 }
 
 +++ text stdout

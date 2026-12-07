@@ -11,6 +11,8 @@ related = ["tensor", "fractus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — Tensor reduction methods for summa and media.
 # =============================================================================
@@ -41,8 +43,8 @@ main {
     mut tf32[2, 3] grid ← flat ↦ tensor<f32, [2, 3]>
     let f32 total ← grid.sum()
     let f32 mean ← grid.mean()
-    print total
-    print mean
+    console.out ⇇ "§\n"(total)
+    console.out ⇇ "§\n"(mean)
 }
 
 +++ text stdout

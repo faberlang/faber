@@ -11,6 +11,8 @@ related = ["bits", "u16", "u32"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — b16 and b32 at their own width
 # =============================================================================
@@ -43,40 +45,40 @@ main {
     let b8 a ← 243
     let int n ← 8
     let int m ← 9
-    print a ⇐ n
-    print a ⇒ m
-    print a ⇐ 0
-    print a ⇒ 7
+    console.out ⇇ "§\n"(a ⇐ n)
+    console.out ⇇ "§\n"(a ⇒ m)
+    console.out ⇇ "§\n"(a ⇐ 0)
+    console.out ⇇ "§\n"(a ⇒ 7)
     let b16 c ← 32769
-    print c ⇒ 15
-    print c ⇐ 1
-    print ¬ c
+    console.out ⇇ "§\n"(c ⇒ 15)
+    console.out ⇇ "§\n"(c ⇐ 1)
+    console.out ⇇ "§\n"(¬ c)
     let b32 d ← 2147483649
-    print d ⇐ 31
-    print d ⇒ 31
-    print ¬ d
+    console.out ⇇ "§\n"(d ⇐ 31)
+    console.out ⇇ "§\n"(d ⇒ 31)
+    console.out ⇇ "§\n"(¬ d)
     let b16 hi ← 32768
     let b16 lo ← 32767
-    print hi ≻ lo
-    print hi ≺ lo
+    console.out ⇇ "§\n"(hi ≻ lo)
+    console.out ⇇ "§\n"(hi ≺ lo)
     let b32 all ← 4294967295
     let b32 one ← 1
-    print all ≻ one
-    print all ≽ one
-    print all ≼ one
-    print all ≢ one
-    print one ≡ all
+    console.out ⇇ "§\n"(all ≻ one)
+    console.out ⇇ "§\n"(all ≽ one)
+    console.out ⇇ "§\n"(all ≼ one)
+    console.out ⇇ "§\n"(all ≢ one)
+    console.out ⇇ "§\n"(one ≡ all)
     let b64 x ← 81985529216486895
     let b64 k ← 18364758544493064720
     let b64 mixed ← x ⊻ k
-    print mixed
+    console.out ⇇ "§\n"(mixed)
     let b64 back ← mixed ⊻ k
-    print back
+    console.out ⇇ "§\n"(back)
     let b64 eq ← x ∧ k ∨ ¬ x ∧ ¬ k
-    print eq
-    print x ⇐ 63
-    print x ⇒ 63
-    print x ⇒ 0
+    console.out ⇇ "§\n"(eq)
+    console.out ⇇ "§\n"(x ⇐ 63)
+    console.out ⇇ "§\n"(x ⇒ 63)
+    console.out ⇇ "§\n"(x ⇒ 0)
 }
 
 +++ text stdout

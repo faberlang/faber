@@ -10,6 +10,8 @@ related = ["b8", "b16", "bits-display", "bits-operations"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # b8 — Raw-bit values pass through parameters, returns, fields, lists and map values at their own width.
 # =============================================================================
@@ -50,23 +52,23 @@ fn full_mask() → b16 {
 }
 
 main {
-    print echo(165)
-    print high_nibble(243)
-    print full_mask()
+    console.out ⇇ "§\n"(echo(165))
+    console.out ⇇ "§\n"(high_nibble(243))
+    console.out ⇇ "§\n"(full_mask())
     mut Frame frame ← Frame { tag = 126, mask = 4660 }
-    print frame.tag
-    print frame.mask
+    console.out ⇇ "§\n"(frame.tag)
+    console.out ⇇ "§\n"(frame.mask)
     frame.mask ← full_mask()
-    print frame.mask
+    console.out ⇇ "§\n"(frame.mask)
     mut list<b8> bytes ← [1, 2]
     bytes.append(255)
-    print bytes
-    print bytes[2]
+    console.out ⇇ "§\n"(bytes)
+    console.out ⇇ "§\n"(bytes[2])
     mut map<string, b16> table ← empty
     table["low"] ← 255
     table["high"] ← 65280
-    print table["low"]
-    print table["high"]
+    console.out ⇇ "§\n"(table["low"])
+    console.out ⇇ "§\n"(table["high"])
 }
 
 +++ text stdout

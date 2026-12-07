@@ -13,6 +13,8 @@ related = ["sin", "secus", "ergo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 test "si runs its body on a verum condition" {
     let int x ← 10
     mut bool maior ← false
@@ -77,20 +79,20 @@ main {
     let int x ← 10
 
     if x ≻ 5 {
-        print "x maior quam 5"
+        console.out ⇇ "§\n"("x maior quam 5")
     }
 
     if x ≻ 20 {
         # skipped: 10 ≯ 20
-        print "x maior quam 20"
+        console.out ⇇ "§\n"("x maior quam 20")
     }
 
     # Block body: multiple statements run together when condition holds
     let int aetas ← 25
 
     if aetas ≽ 18 {
-        print "Adult"
-        print "Can vote"
+        console.out ⇇ "§\n"("Adult")
+        console.out ⇇ "§\n"("Can vote")
     }
 }
 

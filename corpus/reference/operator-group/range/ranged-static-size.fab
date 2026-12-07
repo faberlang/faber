@@ -12,6 +12,8 @@ related = ["trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>", "saturating<W, lo
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # A static size ends a ranged policy's range
 # =============================================================================
@@ -38,18 +40,18 @@ main {
     # trapping: 3 is inside 0‥8, and 4 is inside 1‥7.
     let trapping<i32, 0 ‥ ROWS> row ← 3
     let trapping<i32, 1 ‥ ROWS - 1> interior ← 4
-    print row
-    print interior
+    console.out ⇇ "§\n"(row)
+    console.out ⇇ "§\n"(interior)
     # wrapping: 11 wraps around a ring of eight, and around 1‥7 offset by 1.
     let wrapping<u32, 0 ‥ ROWS> ring ← 11
     let wrapping<u32, 1 ‥ ROWS - 1> band ← 11
-    print ring
-    print band
+    console.out ⇇ "§\n"(ring)
+    console.out ⇇ "§\n"(band)
     # saturating: 20 clamps at 7, and at the top of 1‥7.
     let saturating<u32, 0 ‥ ROWS> capped ← 20
     let saturating<u32, 1 ‥ ROWS - 1> clamped ← 20
-    print capped
-    print clamped
+    console.out ⇇ "§\n"(capped)
+    console.out ⇇ "§\n"(clamped)
 }
 
 +++ text stdout

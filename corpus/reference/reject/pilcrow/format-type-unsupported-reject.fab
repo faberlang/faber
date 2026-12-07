@@ -17,6 +17,8 @@ diagnostic = "E1145"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ¶ — a bool subject is unsupported
 # =============================================================================
@@ -41,5 +43,5 @@ check_only = true
 
 main {
     let bool viget ← true
-    print viget ¶ "5"
+    console.out ⇇ "§\n"(viget ¶ "5")
 }

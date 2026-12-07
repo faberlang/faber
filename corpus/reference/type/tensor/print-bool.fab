@@ -9,12 +9,14 @@ summary = "Rank-one and rank-two boolean tensors print locale boolean words."
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<bool> values ← [true, false, false, true]
     let tensor<bool, [4]> row ← values ↦ tensor<bool, [4]>
     let tensor<bool, [2, 2]> grid ← values ↦ tensor<bool, [2, 2]>
-    print row
-    print grid
+    console.out ⇇ "§\n"(row)
+    console.out ⇇ "§\n"(grid)
 }
 
 +++ text stdout

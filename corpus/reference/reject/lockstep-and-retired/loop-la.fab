@@ -11,8 +11,10 @@ diagnostics = ["E0194"]
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 functio f(lista<numerus> a, lista<numerus> b) → vacuum {
     itera ex a et b sit x et y {
-        scribe x
+        console.out ⇇ "§"(x)
     }
 }

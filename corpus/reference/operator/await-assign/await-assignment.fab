@@ -12,6 +12,8 @@ related = ["sit", "varia", "exspecta", "fiet", "promissum"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # ↢ — Await-directed binding initializer
 # =============================================================================
@@ -34,9 +36,9 @@ incipit fiet {
     varia numerus mutabile ↢ responde(8)
     sit _ illatum ↢ responde(9)
     mutabile ← mutabile + 1
-    nota immotum
-    nota mutabile
-    nota illatum
+    console.out ⇇ "§\n"(immotum)
+    console.out ⇇ "§\n"(mutabile)
+    console.out ⇇ "§\n"(illatum)
 }
 
 +++ text stdout

@@ -13,6 +13,8 @@ related = ["∪", "sponte", "nulla"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nihil — The absent-member type: none (la nihil) is the type, null (la nulla) is its value.
 # =============================================================================
@@ -39,7 +41,7 @@ locale = "en"
 
 main {
     let none nothing ← null
-    print nothing
+    console.out ⇇ "§\n"(nothing)
 }
 
 +++ text stdout

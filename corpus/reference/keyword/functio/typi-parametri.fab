@@ -12,6 +12,8 @@ related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — Declares a named function or method
 # =============================================================================
@@ -62,12 +64,12 @@ fn media(float a, float b) → float {
 }
 
 main {
-    print quadratum(7)
-    print adde(100, 200)
-    print narra("Julius", 30)
-    print nega(true)
-    print nega(false)
-    print media(3.0, 7.0)
+    console.out ⇇ "§\n"(quadratum(7))
+    console.out ⇇ "§\n"(adde(100, 200))
+    console.out ⇇ "§\n"(narra("Julius", 30))
+    console.out ⇇ "§\n"(nega(true))
+    console.out ⇇ "§\n"(nega(false))
+    console.out ⇇ "§\n"(media(3.0, 7.0))
 }
 
 +++ text stdout

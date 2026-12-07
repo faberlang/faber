@@ -16,6 +16,8 @@ diagnostic = "E0783"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # vector<T, N> — the bare lane count is retired
 # =============================================================================
@@ -32,5 +34,5 @@ fn passthrough(vector<f32, 4> v) → vector<f32, 4> {
 }
 
 main {
-    print 1
+    console.out ⇇ "§\n"(1)
 }

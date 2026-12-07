@@ -12,6 +12,8 @@ related = ["clausura", "∴", "capture-field-write"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # clausura — closure capturing a mutable loop binder
 # =============================================================================
@@ -37,14 +39,14 @@ main {
     for from xs let mut x {
         let (int) capture → int bump ← fn (int n) capture → int ∴ n + x
         x ← x + 1
-        print bump(10)
+        console.out ⇇ "§\n"(bump(10))
         let () capture → int step ← fn () capture → int {
             x ← x + 10
             return x
         }
-        print step()
-        print step()
-        print x
+        console.out ⇇ "§\n"(step())
+        console.out ⇇ "§\n"(step())
+        console.out ⇇ "§\n"(x)
     }
 }
 

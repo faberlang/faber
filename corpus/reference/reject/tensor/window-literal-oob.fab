@@ -16,8 +16,10 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 fn read_window(tensor<f32, [8, 4]> data) → void {
-    print data[8]
+    console.out ⇇ "§\n"(data[8])
 }
 
 main {}

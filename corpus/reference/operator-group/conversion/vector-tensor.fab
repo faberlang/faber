@@ -11,6 +11,8 @@ related = ["↦", "vector", "tensor", "Figura"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Vector to tensor conversio.
 # =============================================================================
@@ -34,7 +36,7 @@ locale = "en"
 main {
     let vf32[3] v ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
     let tf32[3] t ← v ↦ tensor<f32, [3]>
-    print t.flatten()
+    console.out ⇇ "§\n"(t.flatten())
 }
 
 +++ text stdout

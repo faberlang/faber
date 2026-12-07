@@ -16,6 +16,8 @@ diagnostic = "E0362"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # fac — the error handler precedes the loop condition
 # =============================================================================
@@ -38,6 +40,6 @@ main {
     do {
         i ← i + 1
     } while i ≺ 3 catch e {
-        print 1
+        console.out ⇇ "§\n"(1)
     }
 }

@@ -11,6 +11,8 @@ related = ["discerne", "casu", "discretio", "ceterum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A match over two scrutinees. The header is `match a with b`; every arm lists
 # one pattern per subject joined by `with`; the arms are tried in order and the
 # first arm whose patterns all match runs. `_` matches anything for its subject,
@@ -64,13 +66,13 @@ main {
     let Shape c ← variant Circle { r = 1 } ∷ Shape
     let Shape q ← variant Square { s = 2 } ∷ Shape
     let Shape d ← variant Dot ∷ Shape
-    print describe(c, q)
-    print describe(c, d)
-    print describe(q, d)
-    print describe(d, d)
-    print describe(q, c)
-    print pair(Left, Right)
-    print pair(Right, Right)
+    console.out ⇇ "§\n"(describe(c, q))
+    console.out ⇇ "§\n"(describe(c, d))
+    console.out ⇇ "§\n"(describe(q, d))
+    console.out ⇇ "§\n"(describe(d, d))
+    console.out ⇇ "§\n"(describe(q, c))
+    console.out ⇇ "§\n"(pair(Left, Right))
+    console.out ⇇ "§\n"(pair(Right, Right))
 }
 
 +++ text stdout

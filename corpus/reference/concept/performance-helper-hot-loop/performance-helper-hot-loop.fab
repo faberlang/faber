@@ -10,6 +10,8 @@ related = ["itera", "functio", "performance-fast-forms"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Helper calls can be measurable, but compiler inlining is backend-dependent.
 fn adjust(int value) → int {
     return value * 3 + 1
@@ -43,10 +45,10 @@ main args args {
     }
 
     if args.length() ≻ 0 and args[0] ≡ "helper" {
-        print sum_with_helper(values)
+        console.out ⇇ "§\n"(sum_with_helper(values))
     }
     else {
-        print sum_inlined(values)
+        console.out ⇇ "§\n"(sum_inlined(values))
     }
 }
 

@@ -11,6 +11,8 @@ related = ["genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — A method returning self chains
 # =============================================================================
@@ -60,8 +62,8 @@ main {
     mut Acc a ← Acc {}
     a.add(2)
     a.add(3).add(4)
-    print a.get()
-    print a.twice()
+    console.out ⇇ "§\n"(a.get())
+    console.out ⇇ "§\n"(a.twice())
 }
 
 +++ text stdout

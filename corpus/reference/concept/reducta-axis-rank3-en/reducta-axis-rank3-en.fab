@@ -8,6 +8,8 @@ grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body"]
 canonical = false
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # t.sum(axis n) at rank 3 — the sugar and its explicit reduction, side by side
 # =============================================================================
@@ -52,10 +54,10 @@ fn middle_explicit(tf32[2, 3, 4] cube) → tf32[2, 4] {
 main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0]
     let tf32[2, 3, 4] cube ← flat ↦ tensor<f32, [2, 3, 4]>
-    print last_sugar(cube)
-    print last_explicit(cube)
-    print middle_sugar(cube)
-    print middle_explicit(cube)
+    console.out ⇇ "§\n"(last_sugar(cube))
+    console.out ⇇ "§\n"(last_explicit(cube))
+    console.out ⇇ "§\n"(middle_sugar(cube))
+    console.out ⇇ "§\n"(middle_explicit(cube))
 }
 
 +++ text stdout

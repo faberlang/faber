@@ -9,6 +9,8 @@ related = ["class", "tensor", "kernel", "mut"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 class Pair<size D> {
     let tensor<f32, [D]> inp
     mut tensor<f32, [D]> out
@@ -38,8 +40,8 @@ main {
     }
     scale(mut small)
     scale(mut big)
-    print small.out[[0]]
-    print big.out[[0]]
+    console.out ⇇ "§\n"(small.out[[0]])
+    console.out ⇇ "§\n"(big.out[[0]])
 }
 
 +++ text stdout

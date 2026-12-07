@@ -11,6 +11,8 @@ related = ["tensor", "ex", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # itera-ex-rank1 — Value iteration over rank-1 literal-shaped tensors.
 # =============================================================================
@@ -42,11 +44,11 @@ main {
     mut f32 total ← 0.0
 
     for from t let x {
-        print x
+        console.out ⇇ "§\n"(x)
         total ← total + x
     }
 
-    print total
+    console.out ⇇ "§\n"(total)
 }
 
 +++ text stdout

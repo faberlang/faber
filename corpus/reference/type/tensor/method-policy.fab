@@ -11,6 +11,8 @@ related = ["tensor", "accipe", "ponde", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — Tensor method policy for static literal rejection and checked reads.
 # =============================================================================
@@ -44,9 +46,9 @@ main {
     let f32 dynamic_in_bounds ← input.get([dynamic_index]) ⊥ 0.0
     input.set([2], 8.0)
     let f32 updated ← input.get([2])
-    print in_bounds
-    print dynamic_in_bounds
-    print updated
+    console.out ⇇ "§\n"(in_bounds)
+    console.out ⇇ "§\n"(dynamic_in_bounds)
+    console.out ⇇ "§\n"(updated)
 }
 
 +++ text stdout

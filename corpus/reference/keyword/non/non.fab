@@ -13,6 +13,8 @@ related = ["verum", "falsum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 test "non negates falsum" {
     let bool flag ← false
     let bool negated ← not flag
@@ -56,7 +58,7 @@ test "non applied twice returns the original" {
 main {
     let bool flag ← false
     let bool negated ← not flag
-    print negated
+    console.out ⇇ "§\n"(negated)
 }
 
 +++ text stdout

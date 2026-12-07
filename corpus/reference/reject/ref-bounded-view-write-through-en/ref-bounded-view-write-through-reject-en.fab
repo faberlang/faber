@@ -16,6 +16,8 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — no write through a `ref` view of a bounded buffer
 # =============================================================================
@@ -28,5 +30,5 @@ main {
 
     ref list<int, [4]> b ← a
     b[0] ← 9
-    print b[0]
+    console.out ⇇ "§\n"(b[0])
 }

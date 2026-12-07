@@ -11,6 +11,8 @@ related = ["verte", "annotation-sugar"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # verte — Braced canonical @ verte rename mapping.
 # =============================================================================
@@ -33,7 +35,7 @@ fn addeExemplar() → void {
 }
 
 main {
-    print "verte-braced"
+    console.out ⇇ "§\n"("verte-braced")
 }
 
 +++ text stdout

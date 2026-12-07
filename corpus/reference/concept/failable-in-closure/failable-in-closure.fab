@@ -11,6 +11,8 @@ related = ["clausura", "⇥", "fac", "cape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # failable-in-closure — closures inside failable functions, failable calls inside closures
 # =============================================================================
@@ -60,7 +62,7 @@ fn handled(int n) → int ⇥ string {
         mut int verdict ← -1
 
         do {
-            print "in §"(risky(x))
+            console.out ⇇ "§\n"("in §"(risky(x)))
             verdict ← 1
         }
         catch err {
@@ -78,7 +80,7 @@ fn handled_free(int n) → int {
         mut int verdict ← -1
 
         do {
-            print "in §"(risky(x))
+            console.out ⇇ "§\n"("in §"(risky(x)))
             verdict ← 1
         }
         catch err {
@@ -92,23 +94,23 @@ fn handled_free(int n) → int {
 
 main {
     do {
-        print plain(1)
-        print plain(9)
+        console.out ⇇ "§\n"(plain(1))
+        console.out ⇇ "§\n"(plain(9))
     }
     catch err {
-        print "caught: §"(err)
+        console.out ⇇ "§\n"("caught: §"(err))
     }
 
     do {
-        print handled(2)
-        print handled(9)
+        console.out ⇇ "§\n"(handled(2))
+        console.out ⇇ "§\n"(handled(9))
     }
     catch err {
-        print "caught: §"(err)
+        console.out ⇇ "§\n"("caught: §"(err))
     }
 
-    print handled_free(3)
-    print handled_free(9)
+    console.out ⇇ "§\n"(handled_free(3))
+    console.out ⇇ "§\n"(handled_free(9))
 }
 
 +++ text stdout

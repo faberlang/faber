@@ -10,6 +10,8 @@ related = ["discretio", "finge", "ut", "casu"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # discerne — Multi-feature smoke: discretio, finge, discerne omnia, and per-field ut aliases
 # =============================================================================
@@ -66,9 +68,9 @@ main {
     let Mandatum a ← variant Moveo { locus = "forum", passus = 8 }
     let Mandatum b ← variant Loquere { verba = "salve" }
     let Mandatum c ← variant Tace
-    print narra(a)
-    print narra(b)
-    print narra(c)
+    console.out ⇇ "§\n"(narra(a))
+    console.out ⇇ "§\n"(narra(b))
+    console.out ⇇ "§\n"(narra(c))
 }
 
 +++ text stdout

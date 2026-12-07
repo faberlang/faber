@@ -10,6 +10,8 @@ related = ["/", "%", "remainder-families"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # / — Floor signs: `-7 / 2` is -4, `-7 % 2` is 1, `7 / -2` is -4, `7 % -2` is -1
 # =============================================================================
@@ -29,10 +31,10 @@ main {
     let int b ← 2
     let int c ← -2
     let int d ← 7
-    print a / b
-    print a % b
-    print d / c
-    print d % c
+    console.out ⇇ "§\n"(a / b)
+    console.out ⇇ "§\n"(a % b)
+    console.out ⇇ "§\n"(d / c)
+    console.out ⇇ "§\n"(d % c)
 }
 
 +++ text stdout

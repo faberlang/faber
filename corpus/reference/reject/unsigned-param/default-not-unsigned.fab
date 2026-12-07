@@ -15,10 +15,12 @@ diagnostics = ["E1297"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn keep<unsigned U = i32>(U value) → U {
     return value
 }
 
 main {
-    print keep(1 ↦ u16)
+    console.out ⇇ "§\n"(keep(1 ↦ u16))
 }

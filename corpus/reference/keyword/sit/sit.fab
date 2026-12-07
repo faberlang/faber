@@ -13,6 +13,8 @@ related = ["fixum", "varia", "←"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sit — Declares an inferred immutable local.
 # =============================================================================
@@ -51,12 +53,12 @@ main {
     let _ salve ← "Salve"
     let _ nomen ← "Marcus"
     let _ nuntius ← "§, §!"(salve, nomen)
-    print nuntius
+    console.out ⇇ "§\n"(nuntius)
     let _ label
     label ← "deferred"
-    print label
+    console.out ⇇ "§\n"(label)
     let _ idem ← nuntius
-    print idem
+    console.out ⇇ "§\n"(idem)
 }
 
 +++ text stdout

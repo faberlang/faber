@@ -11,6 +11,8 @@ related = ["tensor", "fractus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — bound fill (reple) materializes fresh, source stays immutable.
 # =============================================================================
@@ -36,8 +38,8 @@ locale = "en"
 # The `t` line below is the parity pin.
 
 fn consume(tf32[4] filled, int tag) → void {
-    print filled.flatten()
-    print tag
+    console.out ⇇ "§\n"(filled.flatten())
+    console.out ⇇ "§\n"(tag)
 }
 
 fn probe(bool choose) → void {
@@ -45,7 +47,7 @@ fn probe(bool choose) → void {
     # Evaluating the second argument splits control flow after the fill.
     # The first argument is consumed only after the two arms rejoin.
     consume(source.fill(7.0), when choose then 11 else 22)
-    print source.flatten()
+    console.out ⇇ "§\n"(source.flatten())
 }
 
 main {
@@ -54,8 +56,8 @@ main {
     let tf32[2, 2] filled ← t.fill(0.0)
     let list<f32> source ← t.flatten()
     let list<f32> got ← filled.flatten()
-    print source
-    print got
+    console.out ⇇ "§\n"(source)
+    console.out ⇇ "§\n"(got)
     probe(true)
     probe(false)
 }

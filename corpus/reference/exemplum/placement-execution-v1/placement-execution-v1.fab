@@ -9,6 +9,8 @@ related = ["tensor", "placement", "gpu", "spine"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — Minimal exemplar: rank-1 f32 placement execution — copy-in → kernel → readback.
 # =============================================================================
@@ -45,7 +47,7 @@ main {
     let tf32[4] input ← xs ↦ tensor<f32, [4]>
     let tf32[4] output ← multiply_by_two(input)
     let list<f32> result ← output.flatten()
-    print result
+    console.out ⇇ "§\n"(result)
 }
 
 +++ text stdout

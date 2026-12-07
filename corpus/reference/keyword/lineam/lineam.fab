@@ -7,17 +7,19 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "console"
 canonical = true
 summary = "Reads one line of input."
-syntax = "lege lineam"
+syntax = "console.read_line()"
 related = ["lege"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
-# lineam — Reads one line of input.
+# console.read_line() reads one line of input; the legacy line form is deprecated.
 # =============================================================================
 #
 # What this teaches:
-#   • line-oriented input mode — `lege lineam` reads a single line from stdin
+#   • line-oriented input mode — `console.read_line()` reads a single line from stdin
 #
 # Common mistakes:
 #   • Confusing lineam (reads one line without trailing newline) with nota (writes diagnostic output with newline).
@@ -28,7 +30,7 @@ locale = "en"
 # lineam — line-oriented lege read
 #
 # GRAMMAR:
-#   readMode :← 'lege' 'lineam'
+#   console.read_line()
 #
 # EXPECTED OUTPUT:
 #   Scalar stdout smoke (see body).
@@ -38,7 +40,7 @@ locale = "en"
 #
 
 main {
-    print "lineam exemplum — stdin read deferred in harness"
+    console.out ⇇ "§\n"("lineam exemplum — stdin read deferred in harness")
 }
 
 +++ text stdout

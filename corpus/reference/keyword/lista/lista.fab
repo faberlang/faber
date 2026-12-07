@@ -13,6 +13,8 @@ related = ["tabula", "copia", "∷", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista — Generic ordered collection type.
 # =============================================================================
@@ -67,20 +69,20 @@ main {
     let list<int> secundum ← [4, 5, 6]
     let _ coniuncta ← [spread primum, spread secundum]
     let _ aucta ← [0, spread primum, 99]
-    print vacuares.length()
-    print numeri.length()
-    print numeri[0]
-    print numeri[4]
-    print nomina.length()
-    print nomina[1]
-    print vexilla[0]
-    print vexilla[2]
-    print matrix.length()
-    print matrix[1][0]
-    print coniuncta.length()
-    print aucta.length()
-    print aucta[0]
-    print aucta[4]
+    console.out ⇇ "§\n"(vacuares.length())
+    console.out ⇇ "§\n"(numeri.length())
+    console.out ⇇ "§\n"(numeri[0])
+    console.out ⇇ "§\n"(numeri[4])
+    console.out ⇇ "§\n"(nomina.length())
+    console.out ⇇ "§\n"(nomina[1])
+    console.out ⇇ "§\n"(vexilla[0])
+    console.out ⇇ "§\n"(vexilla[2])
+    console.out ⇇ "§\n"(matrix.length())
+    console.out ⇇ "§\n"(matrix[1][0])
+    console.out ⇇ "§\n"(coniuncta.length())
+    console.out ⇇ "§\n"(aucta.length())
+    console.out ⇇ "§\n"(aucta[0])
+    console.out ⇇ "§\n"(aucta[4])
 }
 
 +++ text stdout

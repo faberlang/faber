@@ -12,6 +12,8 @@ related = ["unio", "nihil"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # type-hole-union — two type holes (`_` vs `∪`) and the nullable exception
 # =============================================================================
@@ -122,10 +124,10 @@ main {
     assert m ≡ 1
     assert n ≡ 0
     assert o ≡ 1
-    print count
-    print m
-    print n
-    print o
+    console.out ⇇ "§\n"(count)
+    console.out ⇇ "§\n"(m)
+    console.out ⇇ "§\n"(n)
+    console.out ⇇ "§\n"(o)
 }
 
 +++ text stdout

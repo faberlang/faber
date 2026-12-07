@@ -11,6 +11,8 @@ related = ["si", "redde", "perge", "rumpe"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # custodi — A guard block holding continue and break inside a loop.
 # =============================================================================
@@ -73,10 +75,10 @@ fn g(int a) → int {
 }
 
 main {
-    print f(-1, "x")
-    print f(1, "")
-    print f(1, "x")
-    print g(10)
+    console.out ⇇ "§\n"(f(-1, "x"))
+    console.out ⇇ "§\n"(f(1, ""))
+    console.out ⇇ "§\n"(f(1, "x"))
+    console.out ⇇ "§\n"(g(10))
 }
 
 +++ text stdout

@@ -13,6 +13,8 @@ related = ["casu", "ceterum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # elige — Starts a value-based branch statement.
 # =============================================================================
@@ -47,13 +49,13 @@ main {
 
     switch condicio {
         case "pendens" {
-            print "exspectat..."
+            console.out ⇇ "§\n"("exspectat...")
         }
         case "agens" {
-            print "currit"
+            console.out ⇇ "§\n"("currit")
         }
         case "perfectum" {
-            print "perfectum"
+            console.out ⇇ "§\n"("perfectum")
         }
     }
 
@@ -62,13 +64,13 @@ main {
 
     switch codex {
         case 200 {
-            print "Recte"
+            console.out ⇇ "§\n"("Recte")
         }
         case 404 {
-            print "non inventum"
+            console.out ⇇ "§\n"("non inventum")
         }
         case 500 {
-            print "error ministri"
+            console.out ⇇ "§\n"("error ministri")
         }
     }
 
@@ -77,12 +79,12 @@ main {
 
     switch modus {
         case "labor" {
-            print "modus laboris"
-            print "verba multa"
+            console.out ⇇ "§\n"("modus laboris")
+            console.out ⇇ "§\n"("verba multa")
         }
         case "opera" {
-            print "modus operis"
-            print "opera parata"
+            console.out ⇇ "§\n"("modus operis")
+            console.out ⇇ "§\n"("opera parata")
         }
     }
 }

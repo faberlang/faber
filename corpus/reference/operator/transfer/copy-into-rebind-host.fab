@@ -11,6 +11,8 @@ related = ["tensor", "⇇"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⇇ — a host `mut` tensor parameter may be rebound whole (R6, host side).
 # =============================================================================
@@ -30,7 +32,7 @@ locale = "en"
 
 fn double_into(tf32[2, 2] a, mut tf32[2, 2] b) → void {
     b ← a + a
-    print b.flatten()
+    console.out ⇇ "§\n"(b.flatten())
 }
 
 main {

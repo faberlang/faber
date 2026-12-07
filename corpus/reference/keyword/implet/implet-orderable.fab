@@ -12,6 +12,8 @@ related = ["implet", "implendum", "≺"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Orderable — one ordering contract (DECISIONS D1.4)
 # =============================================================================
@@ -64,23 +66,23 @@ fn larger<T implements Orderable<T>>(T a, T b) → T {
 main {
     let Person anna ← Person { label = "Anna", years = 31 }
     let Person marcus ← Person { label = "Marcus", years = 27 }
-    print anna.compare(marcus) ≻ 0
-    print marcus.compare(anna) ≼ 0
-    print anna.compare(marcus) ≺ 0
-    print "older: §"(larger(anna, marcus).label)
-    print "larger int: §"(larger(3, 9))
-    print "larger text: §"(larger("pear", "apple"))
-    print "larger float: §"(larger(2.5, -1.0))
+    console.out ⇇ "§\n"(anna.compare(marcus) ≻ 0)
+    console.out ⇇ "§\n"(marcus.compare(anna) ≼ 0)
+    console.out ⇇ "§\n"(anna.compare(marcus) ≺ 0)
+    console.out ⇇ "§\n"("older: §"(larger(anna, marcus).label))
+    console.out ⇇ "§\n"("larger int: §"(larger(3, 9)))
+    console.out ⇇ "§\n"("larger text: §"(larger("pear", "apple")))
+    console.out ⇇ "§\n"("larger float: §"(larger(2.5, -1.0)))
 
     # Through the contract NaN is the largest float, so `larger` returns it
     # (NaN is never equal to itself). The bare glyph stays IEEE: false.
     let f64 top ← larger(1.5, NaN)
-    print top ≢ top
-    print top ≻ 1.5
+    console.out ⇇ "§\n"(top ≢ top)
+    console.out ⇇ "§\n"(top ≻ 1.5)
     let tuple<int, string> first ← tuple<int, string> [2, "b"]
     let tuple<int, string> second ← tuple<int, string> [2, "c"]
-    print first ≺ second
-    print "larger tuple: §"(larger(first, second)[1])
+    console.out ⇇ "§\n"(first ≺ second)
+    console.out ⇇ "§\n"("larger tuple: §"(larger(first, second)[1]))
 }
 
 +++ text stdout

@@ -14,6 +14,8 @@ diagnostics = ["E1528"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — grammar reject harness (MU-3)
 # =============================================================================
@@ -23,5 +25,5 @@ check_only = true
 main {
     let list<int> xs ← own [1]
     let list<int> ys ← own xs
-    print xs.length()
+    console.out ⇇ "§\n"(xs.length())
 }

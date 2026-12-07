@@ -11,6 +11,8 @@ related = ["de", "ut", "ceteri"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ex — Extracts fields from a value into local bindings.
 # =============================================================================
@@ -40,14 +42,14 @@ main {
     let list<int, [5]> numeri ← [1, 2, 3, 4, 5]
 
     for from numeri let n {
-        print n
+        console.out ⇇ "§\n"(n)
     }
 
     # Iterate over textus lista
     let list<string, [3]> nomina ← ["Marcus", "Julia", "Claudia"]
 
     for from nomina let nomen {
-        print nomen
+        console.out ⇇ "§\n"(nomen)
     }
 
     # Transform values
@@ -55,7 +57,7 @@ main {
 
     for from valores let v {
         let int duplex ← v * 2
-        print duplex
+        console.out ⇇ "§\n"(duplex)
     }
 }
 

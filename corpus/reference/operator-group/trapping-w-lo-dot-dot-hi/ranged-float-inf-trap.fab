@@ -15,15 +15,17 @@ exit = 70
 stderr_contains = "inf does not fit in `trapping<f64, 0‥∞>`"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # trapping<f64, 0.0 ‥ ∞> — half-open infinity excludes +∞ and traps
 # =============================================================================
 
 main {
     let trapping<f64, 0.0 ‥ ∞> finite ← 42.0
-    print finite
+    console.out ⇇ "§\n"(finite)
     let trapping<f64, 0.0 ‥ ∞> boom ← ∞
-    print boom
+    console.out ⇇ "§\n"(boom)
 }
 
 +++ text stdout

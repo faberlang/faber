@@ -11,6 +11,8 @@ related = ["genus", "itera", "nihil"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — A recursive linked list with an optional tail
 # =============================================================================
@@ -36,11 +38,11 @@ main {
     ref Nodus ∪ none cursor ← head
 
     for ∞ until cursor is none {
-        print cursor.valor
+        console.out ⇇ "§\n"(cursor.valor)
         cursor ← cursor.sequens
     }
 
-    print cursor
+    console.out ⇇ "§\n"(cursor)
 }
 
 +++ text stdout

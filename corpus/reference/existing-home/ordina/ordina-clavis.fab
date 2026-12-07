@@ -11,6 +11,8 @@ related = ["lista", "ordinata", "mappata"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista — sort by a key
 # =============================================================================
@@ -51,26 +53,26 @@ main {
     let list<Persona> per_nomen ← sort via asc from personae let p {
         return p.nomen
     }
-    print nomina(per_nomen)
+    console.out ⇇ "§\n"(nomina(per_nomen))
 
     # The source list is unchanged.
-    print nomina(personae)
+    console.out ⇇ "§\n"(nomina(personae))
 
     # The direction is `desc`, not a negated key; equal keys stay stable.
     let list<Persona> senes ← sort via desc from personae let p {
         return p.aetas
     }
-    print nomina(senes)
+    console.out ⇇ "§\n"(nomina(senes))
 
     # Numeric key, stable: 25s keep Aulus before Cornelia; 30s keep
     # Livia, Marcus, Émilia in source order.
     mut list<Persona> per_aetatem ← copy personae
     per_aetatem.sort(fn (Persona p) ∴ p.aetas)
-    print nomina(per_aetatem)
+    console.out ⇇ "§\n"(nomina(per_aetatem))
 
     # Without a body, the elements sort by their natural order.
     let list<int> numeri ← [3, 1, 2]
-    print sort via asc from numeri
+    console.out ⇇ "§\n"(sort via asc from numeri)
 }
 
 +++ text stdout

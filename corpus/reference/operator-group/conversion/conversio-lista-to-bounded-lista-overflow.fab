@@ -10,6 +10,8 @@ related = ["↦", "⊥", "lista", "bounded"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bounded lista overflow — the length check runs at the conversion
 # =============================================================================
@@ -27,10 +29,10 @@ main {
     let list<int> big ← [1, 2, 3]
     let list<int> small ← [4, 5]
     let list<int, [2]> over ← big ↦ list<int, [2]> ⊥ [7, 8]
-    print over
-    print over.length()
+    console.out ⇇ "§\n"(over)
+    console.out ⇇ "§\n"(over.length())
     let list<int, [2]> fits ← small ↦ list<int, [2]> ⊥ [7, 8]
-    print fits
+    console.out ⇇ "§\n"(fits)
 }
 
 +++ text stdout

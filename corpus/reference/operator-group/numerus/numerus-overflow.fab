@@ -15,6 +15,8 @@ exit = 70
 stderr_contains = "9223372036854775808 does not fit in `i64` (declaration of `stored`)"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # numerus — Numerus arithmetic is exact; a value that does not fit traps at the store.
 # =============================================================================
@@ -47,10 +49,10 @@ stderr_contains = "9223372036854775808 does not fit in `i64` (declaration of `st
 
 main {
     let int max ← 9223372036854775807
-    print max + 1
-    print max + 1 - 1
+    console.out ⇇ "§\n"(max + 1)
+    console.out ⇇ "§\n"(max + 1 - 1)
     mut int stored ← max + 1
-    print stored
+    console.out ⇇ "§\n"(stored)
 }
 
 +++ text stdout

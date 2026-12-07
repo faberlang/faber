@@ -11,6 +11,8 @@ related = ["nucleum", "filum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # device-legal-helper — an ordinary fn composes into device bodies
 # =============================================================================
@@ -61,16 +63,16 @@ main {
     doubled(input, mut output)
 
     for exclusive 4 let i {
-        print output[[i]]
+        console.out ⇇ "§\n"(output[[i]])
     }
 
     shifted(input, mut output)
 
     for exclusive 4 let k {
-        print output[[k]]
+        console.out ⇇ "§\n"(output[[k]])
     }
 
-    print scale(21.0)
+    console.out ⇇ "§\n"(scale(21.0))
 }
 
 +++ text stdout

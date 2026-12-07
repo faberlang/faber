@@ -12,6 +12,8 @@ related = ["lege", "lineam"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # scriptum — Creates a formatted string with `§` placeholders.
 # =============================================================================
@@ -43,15 +45,15 @@ main {
 
     # One slot
     let string salutatio ← "Salve, §!"(nomen)
-    print salutatio
+    console.out ⇇ "§\n"(salutatio)
 
     # Multiple slots
     let string notitia ← "§ habet annos §"(nomen, aetas)
-    print notitia
+    console.out ⇇ "§\n"(notitia)
 
     # With an expression
     let string summa ← "10 + 20 ← §"(10 + 20)
-    print summa
+    console.out ⇇ "§\n"(summa)
 }
 
 +++ text stdout

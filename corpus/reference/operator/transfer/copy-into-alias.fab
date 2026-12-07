@@ -11,6 +11,8 @@ related = ["tensor", "⇇"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⇇ — copy-into preserves storage identity (EBNF row [158] transfer).
 # =============================================================================
@@ -35,9 +37,9 @@ main {
     mut tf32[2, 2] target ← flat_b ↦ tensor<f32, [2, 2]>
     let tf32[2, 2] alias ← target
     target ⇇ source
-    print alias.flatten()
-    print target.flatten()
-    print source.flatten()
+    console.out ⇇ "§\n"(alias.flatten())
+    console.out ⇇ "§\n"(target.flatten())
+    console.out ⇇ "§\n"(source.flatten())
 }
 
 +++ text stdout

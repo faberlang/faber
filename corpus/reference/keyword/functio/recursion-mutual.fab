@@ -11,6 +11,8 @@ related = ["redde", "ternarius"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — mutual, binary, and tail-shaped recursion
 #
@@ -51,12 +53,12 @@ fn pow(int b, int e) → int {
 }
 
 main {
-    print isEven(10)
-    print isOdd(7)
-    print fib(15)
-    print ack(2, 3)
-    print gcd(48, 18)
-    print pow(2, 62)
+    console.out ⇇ "§\n"(isEven(10))
+    console.out ⇇ "§\n"(isOdd(7))
+    console.out ⇇ "§\n"(fib(15))
+    console.out ⇇ "§\n"(ack(2, 3))
+    console.out ⇇ "§\n"(gcd(48, 18))
+    console.out ⇇ "§\n"(pow(2, 62))
 }
 
 +++ text stdout

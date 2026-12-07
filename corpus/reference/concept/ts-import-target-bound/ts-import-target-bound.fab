@@ -17,6 +17,8 @@ target = "ts"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # The target binding is a compile-time contract: this program names the ts
 # build target but imports the python target's `os.path`, so analysis refuses
 # it by name before emission. No module is loaded and no trust is extended.
@@ -24,5 +26,5 @@ import python "os.path" let p
 
 main {
     let int sep ← p.sep
-    print sep
+    console.out ⇇ "§\n"(sep)
 }

@@ -11,6 +11,8 @@ related = ["tensor", "fractus", "lista"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # tensor — Built-in math functions lifted elementwise over a tensor.
 # =============================================================================
@@ -48,28 +50,28 @@ locale = "la"
 incipit {
     sit lista<f32> squares ← [4.0, 9.0, 16.0, 1.0]
     sit tensor<f32, [2, 2]> grid ← squares ↦ tensor<f32, [2, 2]>
-    nota grid.sqrt().flatten()
+    console.out ⇇ "§\n"(grid.sqrt().flatten())
     sit lista<f32> signed ← [-1.0, 2.0, -3.0, 4.0]
     sit tensor<f32, [4]> mixed ← signed ↦ tensor<f32, [4]>
-    nota mixed.abs().flatten()
+    console.out ⇇ "§\n"(mixed.abs().flatten())
     sit lista<f32> zeros ← [0.0, 0.0]
     sit tensor<f32, [2]> origin ← zeros ↦ tensor<f32, [2]>
-    nota origin.exp().flatten()
-    nota origin.sin().flatten()
+    console.out ⇇ "§\n"(origin.exp().flatten())
+    console.out ⇇ "§\n"(origin.sin().flatten())
     sit lista<f32> decades ← [100.0, 1000.0]
     sit tensor<f32, [2]> powers ← decades ↦ tensor<f32, [2]>
-    nota powers.log10().flatten()
+    console.out ⇇ "§\n"(powers.log10().flatten())
     sit lista<f32> units ← [1.0, 1.0]
     sit tensor<f32, [2]> ones ← units ↦ tensor<f32, [2]>
-    nota ones.ln().flatten()
-    nota origin.cos().flatten()
+    console.out ⇇ "§\n"(ones.ln().flatten())
+    console.out ⇇ "§\n"(origin.cos().flatten())
     sit lista<f32> edge ← [1.0, -1.0]
     sit tensor<f32, [2]> domain ← edge ↦ tensor<f32, [2]>
-    nota domain.sqrt().flatten()
+    console.out ⇇ "§\n"(domain.sqrt().flatten())
     sit lista<i32> counts ← [-3, 0, 5]
     sit tensor<i32, [3]> whole ← counts ↦ tensor<i32, [3]>
-    nota whole.abs().flatten()
-    nota whole.abs().shape()
+    console.out ⇇ "§\n"(whole.abs().flatten())
+    console.out ⇇ "§\n"(whole.abs().shape())
 }
 
 +++ text stdout

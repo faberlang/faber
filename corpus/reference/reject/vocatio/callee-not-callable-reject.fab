@@ -16,6 +16,8 @@ diagnostic = "E1314"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # vocatio — calling a non-callable value is refused
 #
@@ -31,5 +33,5 @@ check_only = true
 
 main {
     let int x ← 1
-    print x(2)
+    console.out ⇇ "§\n"(x(2))
 }

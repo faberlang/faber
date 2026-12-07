@@ -15,6 +15,8 @@ exit = 70
 stderr_contains = "list add length mismatch"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # queue-stack — the run-time receivers, end to end
 # =============================================================================
@@ -58,12 +60,12 @@ main {
     q.append(1)
     q.append(2)
     q.append(3)
-    print q.length()
-    print q
-    print q.remove_first()
+    console.out ⇇ "§\n"(q.length())
+    console.out ⇇ "§\n"(q)
+    console.out ⇇ "§\n"(q.remove_first())
 
     for from q let x {
-        print x
+        console.out ⇇ "§\n"(x)
     }
 
     # ---------------------------------------------------------------------
@@ -72,20 +74,20 @@ main {
     mut stack<string> s ← empty
     s.append("a")
     s.append("b")
-    print s.length()
-    print s.remove_last()
+    console.out ⇇ "§\n"(s.length())
+    console.out ⇇ "§\n"(s.remove_last())
 
     for from s let x {
-        print x
+        console.out ⇇ "§\n"(x)
     }
 
-    print s.remove_last()
-    print s.remove_last()
+    console.out ⇇ "§\n"(s.remove_last())
+    console.out ⇇ "§\n"(s.remove_last())
 
     # The queue keeps draining in insertion order after the stack is spent.
-    print q.remove_first()
-    print q.remove_first()
-    print q.remove_first()
+    console.out ⇇ "§\n"(q.remove_first())
+    console.out ⇇ "§\n"(q.remove_first())
+    console.out ⇇ "§\n"(q.remove_first())
 
     # ---------------------------------------------------------------------
     # C3 — bounded push at capacity rides the `⇥` channel, not a panic
@@ -94,10 +96,10 @@ main {
 
     do {
         push_bounded(bq)
-        print "no trap"
+        console.out ⇇ "§\n"("no trap")
     }
     catch err {
-        print "capacity reported"
+        console.out ⇇ "§\n"("capacity reported")
     }
 
     mut stack<int, [2]> bs ← empty
@@ -106,7 +108,7 @@ main {
         push_bounded_stack(bs)
     }
     catch err {
-        print "stack cap reported"
+        console.out ⇇ "§\n"("stack cap reported")
     }
 
     # ---------------------------------------------------------------------
@@ -118,20 +120,20 @@ main {
     mut queue<int> b ← empty
     b.append(10)
     b.append(20)
-    print a + b
-    print 2 * a
+    console.out ⇇ "§\n"(a + b)
+    console.out ⇇ "§\n"(2 * a)
     mut stack<int> st ← empty
     st.append(5)
     st.append(6)
-    print st - st
+    console.out ⇇ "§\n"(st - st)
 
     # ---------------------------------------------------------------------
     # C5 — a length mismatch aborts the run on a trap, not a diagnostic
     # ---------------------------------------------------------------------
     mut queue<int> c ← empty
     c.append(1)
-    print "before mismatch"
-    print a + c
+    console.out ⇇ "§\n"("before mismatch")
+    console.out ⇇ "§\n"(a + c)
 }
 
 +++ text stdout

@@ -17,6 +17,8 @@ diagnostic = "E0401"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ¶ — the format operator does not chain
 # =============================================================================
@@ -36,5 +38,5 @@ check_only = true
 # This exemplum intentionally fails to compile: the second `¶` has no reading.
 main {
     let int n ← 255
-    print n ¶ "x" ¶ "b"
+    console.out ⇇ "§\n"(n ¶ "x" ¶ "b")
 }

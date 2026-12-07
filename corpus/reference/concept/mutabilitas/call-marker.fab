@@ -10,6 +10,8 @@ related = ["mut", "own", "copy", "ref"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — call-site access markers
 # =============================================================================
@@ -25,15 +27,15 @@ fn bump(mut list<int> xs) → void {
 
 fn eat(own list<int> xs) → void {
     let list<int> mine ← own xs
-    print mine.length()
+    console.out ⇇ "§\n"(mine.length())
 }
 
 fn dup(copy list<int> xs) → void {
-    print xs.length()
+    console.out ⇇ "§\n"(xs.length())
 }
 
 fn peek(list<int> xs) → void {
-    print xs.length()
+    console.out ⇇ "§\n"(xs.length())
 }
 
 fn make() → list<int> {
@@ -56,12 +58,12 @@ main {
     peek(a)
     peek(ref a)
     dup(copy a)
-    print a.length()
+    console.out ⇇ "§\n"(a.length())
     let Sink s ← Sink {}
     s.run(mut a)
-    print a.length()
+    console.out ⇇ "§\n"(a.length())
     apply(bump, mut a)
-    print a.length()
+    console.out ⇇ "§\n"(a.length())
     eat(own make())
     dup(copy make())
     eat(own a)

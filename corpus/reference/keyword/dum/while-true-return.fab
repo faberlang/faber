@@ -11,6 +11,8 @@ related = ["dum", "redde", "rumpe"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # dum — `while true` with a return inside.
 # =============================================================================
@@ -36,7 +38,7 @@ fn f() → int {
 }
 
 main {
-    print f()
+    console.out ⇇ "§\n"(f())
 }
 
 +++ text stdout

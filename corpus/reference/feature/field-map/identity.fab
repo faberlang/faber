@@ -6,13 +6,15 @@ category = "map"
 grammar = ["mapa_expr"]
 
 +++ faber
+import from "norma:console"
+
 fn copy(record<a: int, b: int> r) → record<a: int, b: int> {
     return map from r let x { return x }
 }
 
 main {
     let record<a: int, b: int> r ← record<a: int, b: int> { a = 1, b = 2 }
-    print copy(r)
+    console.out ⇇ "§\n"(copy(r))
 }
 
 +++ text stdout

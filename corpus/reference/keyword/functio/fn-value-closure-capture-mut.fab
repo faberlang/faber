@@ -11,6 +11,8 @@ related = ["functio", "clausura", "mut"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — closure capturing a local with a mut parameter
 # =============================================================================
@@ -37,7 +39,7 @@ main {
     let (mut list<int>) capture → void add ← fn (mut list<int> xs) capture ∴ xs.append(extra)
     add(mut a)
     add(mut a)
-    print a
+    console.out ⇇ "§\n"(a)
 }
 
 +++ text stdout

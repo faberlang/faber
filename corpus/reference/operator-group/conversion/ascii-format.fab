@@ -11,6 +11,8 @@ related = ["↦", "ascii", "numerus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Fixed-width ascii format pack from numerus.
 # =============================================================================
@@ -51,13 +53,13 @@ main {
     let ascii[2] inferred_hex ← 255 ↦ ascii[_] via hex
     let ascii[8] inferred_bin ← 255 ↦ ascii[_] via bin
     let ascii[3] inferred_oct ← 255 ↦ ascii[_] via oct
-    print hex
-    print padded
-    print bin
-    print oct
-    print inferred_hex
-    print inferred_bin
-    print inferred_oct
+    console.out ⇇ "§\n"(hex)
+    console.out ⇇ "§\n"(padded)
+    console.out ⇇ "§\n"(bin)
+    console.out ⇇ "§\n"(oct)
+    console.out ⇇ "§\n"(inferred_hex)
+    console.out ⇇ "§\n"(inferred_bin)
+    console.out ⇇ "§\n"(inferred_oct)
 }
 
 +++ text stdout

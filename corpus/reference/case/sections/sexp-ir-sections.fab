@@ -7,8 +7,10 @@ locale = "en"
 grammar = ["fab_file", "sexp_ir_section"]
 
 +++ faber
+import from "norma:console"
+
 main {
-    print "source"
+    console.out ⇇ "§\n"("source")
 }
 
 +++ text stdout

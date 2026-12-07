@@ -12,6 +12,8 @@ related = ["tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Tensor division semantics — floored integer and IEEE float division.
 # =============================================================================
@@ -43,23 +45,23 @@ main {
     let ti32[4] a ← [-7, 7, -7, 7] ↦ tensor<i32, [4]>
     let ti32[4] b ← [2, 2, -2, -2] ↦ tensor<i32, [4]>
     let ti32[4] floored ← a ⊘ b
-    print floored.flatten()
+    console.out ⇇ "§\n"(floored.flatten())
     let ti32[4] by_scalar ← a / 2
-    print by_scalar.flatten()
+    console.out ⇇ "§\n"(by_scalar.flatten())
     let ti32[4] remainder ← a % 2
-    print remainder.flatten()
+    console.out ⇇ "§\n"(remainder.flatten())
     let ti32[4] negative_remainder ← a % -2
-    print negative_remainder.flatten()
+    console.out ⇇ "§\n"(negative_remainder.flatten())
     let tensor<f64, [4]> exact_widened ← a ÷ 2
-    print exact_widened.flatten()
+    console.out ⇇ "§\n"(exact_widened.flatten())
     let tensor<f64, [4]> exact_elementwise ← a ÷ b
-    print exact_elementwise.flatten()
+    console.out ⇇ "§\n"(exact_elementwise.flatten())
     let tf32[3] edge ← [1.0, -1.0, 0.0] ↦ tensor<f32, [3]>
     let tf32[3] zeroes ← [0.0, 0.0, 0.0] ↦ tensor<f32, [3]>
     let tf32[3] glyph_edge ← edge ⊘ zeroes
-    print glyph_edge.flatten()
+    console.out ⇇ "§\n"(glyph_edge.flatten())
     let tf32[3] scalar_edge ← edge / 0.0
-    print scalar_edge.flatten()
+    console.out ⇇ "§\n"(scalar_edge.flatten())
 }
 
 +++ text stdout

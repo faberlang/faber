@@ -16,11 +16,13 @@ exit = 65
 stderr_contains = "integer conversion out of range"
 
 +++ faber
+import from "norma:console"
+
 main {
-    print "before"
+    console.out ⇇ "§\n"("before")
 
     for range 300 … 300 let n ↦ u8 {
-        print n
+        console.out ⇇ "§\n"(n)
     }
 }
 

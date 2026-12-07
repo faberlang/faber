@@ -11,6 +11,8 @@ syntax = "<optional> ≡ <optional>"
 related = ["reduce", "max"]
 
 +++ faber
+import from "norma:console"
+
 class Inner { let int value }
 class Outer { let Inner ∪ none item }
 class Boxed { let Inner item }
@@ -23,15 +25,15 @@ main {
     let Outer ∪ none c ← Outer { item = two }
     let Outer ∪ none d ← Outer { item = null }
     let Outer ∪ none absent ← null
-    print a ≡ b
-    print a ≡ c
-    print a ≡ d
-    print d ≡ absent
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≡ c)
+    console.out ⇇ "§\n"(a ≡ d)
+    console.out ⇇ "§\n"(d ≡ absent)
     let Inner inner ← Inner { value = 1 }
     let Inner different ← Inner { value = 2 }
     let Boxed ∪ none box1 ← Boxed { item = inner }
     let Boxed ∪ none box2 ← Boxed { item = different }
-    print box1 ≡ box2
+    console.out ⇇ "§\n"(box1 ≡ box2)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["apud", "itera", "ex", "tabula", "ordina"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # apud tabula — `at [k]` walks a map's keys and values together.
 # =============================================================================
@@ -48,7 +50,7 @@ main {
     rows.sort()
 
     for from rows let row {
-        print row
+        console.out ⇇ "§\n"(row)
     }
 }
 

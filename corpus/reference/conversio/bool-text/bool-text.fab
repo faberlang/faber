@@ -11,6 +11,8 @@ related = ["↦", "⊥", "bool"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bool-text — text into `bool` is an exact word match
 # =============================================================================
@@ -29,9 +31,9 @@ locale = "en"
 # =============================================================================
 
 main {
-    print "true" ↦ bool
-    print "false" ↦ bool
-    print "salve" ↦ bool ⊥ false
+    console.out ⇇ "§\n"("true" ↦ bool)
+    console.out ⇇ "§\n"("false" ↦ bool)
+    console.out ⇇ "§\n"("salve" ↦ bool ⊥ false)
 }
 
 +++ text stdout

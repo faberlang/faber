@@ -11,6 +11,8 @@ related = ["cape", "fac", "iace", "receptio-decline"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # cape-admit — whole-loop catch on itera (base lane admit).
 # =============================================================================
@@ -56,16 +58,16 @@ fn divisio(int a, int b) → int ⇥ string {
 main {
     # no throw: the loop runs to completion and the handler never fires
     for range 1 ‥ 4 let i {
-        print divisio(10, i)
+        console.out ⇇ "§\n"(divisio(10, i))
     } catch err {
-        print "captum: §"(err)
+        console.out ⇇ "§\n"("captum: §"(err))
     }
 
     # the throw at i = 0 exits the whole loop; the handler fires once
     for exclusive 4 let i {
-        print divisio(10, i)
+        console.out ⇇ "§\n"(divisio(10, i))
     } catch err {
-        print "captum: §"(err)
+        console.out ⇇ "§\n"("captum: §"(err))
     }
 }
 

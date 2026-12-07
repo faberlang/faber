@@ -14,6 +14,8 @@ locale = "en"
 diagnostics = ["E1765"]
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — hypot and atan2 lifted elementwise over two equal-shape tensors
 # =============================================================================
@@ -51,20 +53,20 @@ main {
     let list<f64> bases_data ← [4.0, 3.0, 12.0]
     let tensor<f64, [3]> bases ← bases_data ↦ tensor<f64, [3]>
     let tensor<f64, [3]> spans ← legs.hypot(bases)
-    print close("hypot", spans.get([0]), 5.0)
-    print close("hypot", spans.get([1]), 5.0)
-    print close("hypot", spans.get([2]), 13.0)
+    console.out ⇇ "§\n"(close("hypot", spans.get([0]), 5.0))
+    console.out ⇇ "§\n"(close("hypot", spans.get([1]), 5.0))
+    console.out ⇇ "§\n"(close("hypot", spans.get([2]), 13.0))
     let tensor<f64, [3]> angles ← legs.atan2(bases)
-    print close("atan2", angles.get([0]), 0.6435011087932844)
-    print close("atan2", angles.get([1]), 0.9272952180016122)
-    print close("atan2", angles.get([2]), 0.39479111969976155)
+    console.out ⇇ "§\n"(close("atan2", angles.get([0]), 0.6435011087932844))
+    console.out ⇇ "§\n"(close("atan2", angles.get([1]), 0.9272952180016122))
+    console.out ⇇ "§\n"(close("atan2", angles.get([2]), 0.39479111969976155))
 
     # Two huge finite legs keep their hypotenuse finite; the naive squared
     # composition would overflow to infinity.
     let list<f64> vast_data ← [1.0e200, 9.0e-200]
     let tensor<f64, [2]> vast ← vast_data ↦ tensor<f64, [2]>
-    print close("hypot", vast.hypot(vast).get([0]), 1.4142135623730951e200)
-    print close("hypot", vast.hypot(vast).get([1]), 1.2727922061357859e-199)
+    console.out ⇇ "§\n"(close("hypot", vast.hypot(vast).get([0]), 1.4142135623730951e200))
+    console.out ⇇ "§\n"(close("hypot", vast.hypot(vast).get([1]), 1.2727922061357859e-199))
 
     # Distinguish positive zero in every combination, and test subnormal legs.
     let list<f64> zero_y_data ← [0.0, -0.0, 0.0, -0.0, 5.0e-324]
@@ -84,13 +86,13 @@ main {
     let tensor<f64, [2]> edges ← edges_data ↦ tensor<f64, [2]>
     let list<f64> unit_data ← [1.0, 3.0]
     let tensor<f64, [2]> unit ← unit_data ↦ tensor<f64, [2]>
-    print spans.flatten()
+    console.out ⇇ "§\n"(spans.flatten())
     # The angles compare at a stated tolerance, not as raw stdout: `atan2` is
     # inexact and its last digit may differ between `math.Atan2` and another
     # target's libm.
-    print close("atan2", angles.get([0]), 0.6435011087932844)
-    print close("atan2", angles.get([1]), 0.9272952180016122)
-    print close("atan2", angles.get([2]), 0.3947911196997615)
+    console.out ⇇ "§\n"(close("atan2", angles.get([0]), 0.6435011087932844))
+    console.out ⇇ "§\n"(close("atan2", angles.get([1]), 0.9272952180016122))
+    console.out ⇇ "§\n"(close("atan2", angles.get([2]), 0.3947911196997615))
     let tensor<f64, [2]> edge_spans ← edges.hypot(unit)
     assert edge_spans.get([0]) ≡ ∞
     assert edge_spans.get([1]) ≢ edge_spans.get([1])
@@ -99,12 +101,12 @@ main {
     let tensor<f64, [2]> cross_spans ← edges.hypot(cross)
     assert cross_spans.get([0]) ≡ ∞
     assert cross_spans.get([1]) ≡ ∞
-    print edges.hypot(unit).flatten()
+    console.out ⇇ "§\n"(edges.hypot(unit).flatten())
     let tensor<f64, [2]> edge_angles ← edges.atan2(unit)
-    print close("atan2 infinity", edge_angles.get([0]), 1.5707963267948966)
+    console.out ⇇ "§\n"(close("atan2 infinity", edge_angles.get([0]), 1.5707963267948966))
     let f64 nan_angle ← edge_angles.get([1])
-    print nan_angle ≡ nan_angle
-    print edge_angles.get([0]) ≡ edge_angles.get([0])
+    console.out ⇇ "§\n"(nan_angle ≡ nan_angle)
+    console.out ⇇ "§\n"(edge_angles.get([0]) ≡ edge_angles.get([0]))
 }
 
 +++ text stdout

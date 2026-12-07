@@ -11,6 +11,8 @@ related = ["tensor", "textus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — tensor<textus, [N]> as a universal container with non-numeric elements.
 # =============================================================================
@@ -37,7 +39,7 @@ main {
     let list<string> flat ← ["alpha", "beta", "gamma"]
     let tensor<string, [3]> grid ← flat ↦ tensor<string, [3]>
     let string cell ← grid.get([0])
-    print cell
+    console.out ⇇ "§\n"(cell)
 }
 
 +++ text stdout

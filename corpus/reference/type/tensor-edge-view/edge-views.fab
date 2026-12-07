@@ -10,6 +10,8 @@ related = ["tensor", "edge", "materialize"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 interface EdgePolicy<C> {
     fn remap(C coord) → C
 }
@@ -36,11 +38,11 @@ main {
     let tf32[3] wrapped ← base.shift([1]).edge<wrap>()
     let tf32[3] filled ← base.shift([1]) coalesce each 0.0
     let tf32[3] custom ← base.shift([1]).edge<ZeroGhost>()
-    print clamped.flatten()
-    print reflected.flatten()
-    print wrapped.flatten()
-    print filled.flatten()
-    print custom.materialize().flatten()
+    console.out ⇇ "§\n"(clamped.flatten())
+    console.out ⇇ "§\n"(reflected.flatten())
+    console.out ⇇ "§\n"(wrapped.flatten())
+    console.out ⇇ "§\n"(filled.flatten())
+    console.out ⇇ "§\n"(custom.materialize().flatten())
 }
 
 +++ text stdout

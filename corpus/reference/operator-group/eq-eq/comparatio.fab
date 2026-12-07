@@ -13,6 +13,8 @@ related = ["≢", "≼", "≽", "est", "adfirma"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 test "equal and not-equal comparisons" {
     assert 10 ≡ 10
     assert 10 ≢ 5
@@ -50,15 +52,15 @@ test "ordering and chained interval" {
 
 main {
     let bool aequalis ← 10 ≡ 10
-    print aequalis
+    console.out ⇇ "§\n"(aequalis)
     let bool diversus ← 10 ≢ 5
-    print diversus
+    console.out ⇇ "§\n"(diversus)
     let bool nonMaior ← 5 ≼ 10
-    print nonMaior
+    console.out ⇇ "§\n"(nonMaior)
     let bool nonMinor ← 10 ≽ 5
-    print nonMinor
+    console.out ⇇ "§\n"(nonMinor)
     let bool in_range ← 0 ≺ 5 and 5 ≺ 10
-    print in_range
+    console.out ⇇ "§\n"(in_range)
 }
 
 +++ text stdout

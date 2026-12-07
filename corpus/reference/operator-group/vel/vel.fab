@@ -13,6 +13,8 @@ related = ["nihil"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 test "vel supplies a fallback for nihil" {
     let string ∪ none nomen ← null
     let _ ostensum ← nomen coalesce "ignotus"
@@ -68,7 +70,7 @@ fn fortasse(bool adest) → int ∪ none {
 }
 
 fn supplementum(int valor) → int {
-    print "supplementum"
+    console.out ⇇ "§\n"("supplementum")
     return valor
 }
 
@@ -77,13 +79,13 @@ main {
     let string ∪ none nomen ← null
     let _ ostensum ← nomen coalesce "ignotus"
     # "ignotus"
-    print ostensum
+    console.out ⇇ "§\n"(ostensum)
 
     # With present value
     let string ∪ none adest ← "Marcus"
     let _ ostensum2 ← adest coalesce "ignotus"
     # "Marcus"
-    print ostensum2
+    console.out ⇇ "§\n"(ostensum2)
 
     # Difference from logical aut: vel only checks nihil
     let int ∪ none nihilum ← 0
@@ -92,13 +94,13 @@ main {
 
     # vel preserves non-nihil values
     # 0
-    print nihilum coalesce 999
+    console.out ⇇ "§\n"(nihilum coalesce 999)
     # ""
-    print vacuus coalesce "defectum"
+    console.out ⇇ "§\n"(vacuus coalesce "defectum")
     # falsum
-    print falsus2 coalesce true
+    console.out ⇇ "§\n"(falsus2 coalesce true)
     let _ alter ← nomen coalesce "defectum"
-    print alter
+    console.out ⇇ "§\n"(alter)
 
     # Chaining
     let string ∪ none a ← null
@@ -106,13 +108,13 @@ main {
     let string ∪ none c ← "inventum"
     let _ primum ← ((a coalesce b) coalesce c) coalesce "nihil"
     # "inventum"
-    print primum
+    console.out ⇇ "§\n"(primum)
 
     # Short-circuit: the fallback runs only when the left side is nihil
     # 7 (no "supplementum" line)
-    print fortasse(true) coalesce supplementum(9)
+    console.out ⇇ "§\n"(fortasse(true) coalesce supplementum(9))
     # "supplementum", then 9
-    print fortasse(false) coalesce supplementum(9)
+    console.out ⇇ "§\n"(fortasse(false) coalesce supplementum(9))
 }
 
 +++ text stdout

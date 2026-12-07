@@ -16,6 +16,8 @@ check_only = true
 
 +++ faber
 
+importa ex "norma:console"
+
 # =============================================================================
 # mutabilitas — no write through a `ref` view of a bounded buffer
 # =============================================================================
@@ -28,5 +30,5 @@ incipit {
 
     de lista<numerus, [4]> b ← a
     b[0] ← 9
-    nota b[0]
+    console.out ⇇ "§\n"(b[0])
 }

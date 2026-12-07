@@ -11,6 +11,8 @@ related = ["numerus", "fractus", "instans"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # numerus — Bare numerus and fractus width markers in type position.
 # =============================================================================
@@ -34,10 +36,10 @@ main {
     let u64 wide ← 255 ∷ u64
     let i64 signed ← narrow
     let f32 single ← 1.5 ∷ f32
-    print narrow
-    print wide
-    print signed
-    print single
+    console.out ⇇ "§\n"(narrow)
+    console.out ⇇ "§\n"(wide)
+    console.out ⇇ "§\n"(signed)
+    console.out ⇇ "§\n"(single)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["list<T, size lo … hi>", "format"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # optional ranged list type formatting — the length range survives `∪ none`.
 # =============================================================================
@@ -29,7 +31,7 @@ locale = "en"
 # =============================================================================
 
 fn show(list<int, [0 … 3]> ∪ none xs) → void {
-    print xs
+    console.out ⇇ "§\n"(xs)
 }
 
 main {

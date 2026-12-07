@@ -13,6 +13,8 @@ related = ["discretio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ordo — Declares an enumeration.
 # =============================================================================
@@ -60,26 +62,26 @@ main {
     # Select by ordo
     switch color {
         case Color.rubrum {
-            print "rubrum"
+            console.out ⇇ "§\n"("rubrum")
         }
         case Color.viridis {
-            print "viridis"
+            console.out ⇇ "§\n"("viridis")
         }
         case Color.caeruleum {
-            print "caeruleum"
+            console.out ⇇ "§\n"("caeruleum")
         }
     }
 
     # Select by ordo with numeric values
     switch condicio {
         case Condicio.pendens {
-            print "pendens"
+            console.out ⇇ "§\n"("pendens")
         }
         case Condicio.actum {
-            print "actum"
+            console.out ⇇ "§\n"("actum")
         }
         case Condicio.finitum {
-            print "finitum"
+            console.out ⇇ "§\n"("finitum")
         }
     }
 }

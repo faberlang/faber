@@ -12,6 +12,8 @@ locale = "en"
 no_expected = "prints-nothing"
 
 +++ faber
+import from "norma:console"
+
 @ public
 class Widget {
     mut int value
@@ -28,7 +30,7 @@ class Widget {
     fn read() pure → int { return self.value }
 
     fn impure_method(int x) → int {
-        print x
+        console.out ⇇ "§\n"(x)
         return x + 1
     }
 }

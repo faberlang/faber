@@ -12,6 +12,8 @@ related = ["tabula", "copia", "∷", "itera"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista — Generic ordered collection type.
 # =============================================================================
@@ -66,23 +68,23 @@ main {
     let _ omissaduo ← res.drop(2)
     let _ inversa ← res.invert()
     let _ ordinata ← [3, 1, 2].sorted()
-    print addita
-    print sectio
-    print primaduo
-    print ultimaduo
-    print omissaduo
-    print inversa
-    print ordinata
+    console.out ⇇ "§\n"(addita)
+    console.out ⇇ "§\n"(sectio)
+    console.out ⇇ "§\n"(primaduo)
+    console.out ⇇ "§\n"(ultimaduo)
+    console.out ⇇ "§\n"(omissaduo)
+    console.out ⇇ "§\n"(inversa)
+    console.out ⇇ "§\n"(ordinata)
     let list<int> sectiofallax ← res.slice(1, 9) ⊥ [0]
     let list<int> primafallax ← res.take(9) ⊥ [0]
     let list<int> fenestra ← res[0 ‥ 2]
     mut list<int> mutata ← res[0 ‥ 2]
     mutata[0] ← 99
-    print sectiofallax
-    print primafallax
-    print fenestra
-    print mutata
-    print res
+    console.out ⇇ "§\n"(sectiofallax)
+    console.out ⇇ "§\n"(primafallax)
+    console.out ⇇ "§\n"(fenestra)
+    console.out ⇇ "§\n"(mutata)
+    console.out ⇇ "§\n"(res)
 }
 
 +++ text stdout

@@ -12,6 +12,8 @@ related = ["fixum", "genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # class constant use — const members with folded initializers
 # =============================================================================
@@ -49,13 +51,13 @@ fn capped(int n) → int {
 }
 
 main {
-    print Tab.LIMIT
-    print Tab.TWICE
-    print Tab.SQUARES
-    print capped(10)
-    print capped(2)
+    console.out ⇇ "§\n"(Tab.LIMIT)
+    console.out ⇇ "§\n"(Tab.TWICE)
+    console.out ⇇ "§\n"(Tab.SQUARES)
+    console.out ⇇ "§\n"(capped(10))
+    console.out ⇇ "§\n"(capped(2))
     let Tab t ← Tab {}
-    print t.limen()
+    console.out ⇇ "§\n"(t.limen())
 }
 
 +++ text stdout

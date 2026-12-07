@@ -11,6 +11,8 @@ related = ["genus", "creo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — Genus constructor hook that runs after field initialization
 # =============================================================================
@@ -74,18 +76,18 @@ main {
     # --- Validation in creo ---
 
     let Terminus rectus ← Terminus { valor ← 50 }
-    print rectus.accipe()
+    console.out ⇇ "§\n"(rectus.accipe())
 
     # creo clamps to 100
     let Terminus coactus ← Terminus { valor ← 200 }
-    print coactus.accipe()
+    console.out ⇇ "§\n"(coactus.accipe())
 
     # --- Derived initialization in creo ---
 
     let Circulus c ← Circulus { radius ← 5 }
-    print c.radius
-    print c.diameter
-    print c.area
+    console.out ⇇ "§\n"(c.radius)
+    console.out ⇇ "§\n"(c.diameter)
+    console.out ⇇ "§\n"(c.area)
 }
 
 +++ text stdout

@@ -16,6 +16,8 @@ diagnostic = "E1323"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — a call passes one argument per parameter
 # =============================================================================
@@ -27,5 +29,5 @@ fn f(int a) → int {
 }
 
 main {
-    print f(1, 2)
+    console.out ⇇ "§\n"(f(1, 2))
 }

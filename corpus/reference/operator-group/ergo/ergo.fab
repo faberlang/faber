@@ -13,6 +13,8 @@ related = ["si", "itera", "clausura", "redde", "tacet", "ergo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ergo — Introduces a compact statement consequent.
 # =============================================================================
@@ -46,34 +48,34 @@ main {
     let _ x ← 10
 
     if x ≻ 5 {
-        print "x magnum est"
+        console.out ⇇ "§\n"("x magnum est")
     }
 
     # secus ergo pairs else with a single consequent
     let _ aetas ← 25
 
     if aetas ≽ 18 {
-        print "adultus"
+        console.out ⇇ "§\n"("adultus")
     }
     else {
-        print "minor"
+        console.out ⇇ "§\n"("minor")
     }
 
     # Two-way one-liner (85 < 90 → "non A")
     let _ puncta ← 85
 
     if puncta ≽ 90 {
-        print "A"
+        console.out ⇇ "§\n"("A")
     }
     else {
-        print "non A"
+        console.out ⇇ "§\n"("non A")
     }
 
     # bivalens condition used directly
     let _ valet ← true
 
     if valet {
-        print "Recte"
+        console.out ⇇ "§\n"("Recte")
     }
 }
 

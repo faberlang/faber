@@ -11,6 +11,8 @@ related = ["non", "est", "non est"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # unarius — Unary negation, logical not, sign comparisons, and optional presence tests.
 # =============================================================================
@@ -41,37 +43,37 @@ main {
     let int x ← 5
     let int neg ← -x
     # -5
-    print neg
+    console.out ⇇ "§\n"(neg)
 
     # Logical negation
     let bool flag ← true
     let bool non_signum ← not flag
     # falsum
-    print non_signum
+    console.out ⇇ "§\n"(non_signum)
 
     # Positive/negative checks
     let int a ← 10
     let int b ← -3
     # verum
-    print a ≻ 0
+    console.out ⇇ "§\n"(a ≻ 0)
     # falsum
-    print a ≺ 0
+    console.out ⇇ "§\n"(a ≺ 0)
     # falsum
-    print b ≻ 0
+    console.out ⇇ "§\n"(b ≻ 0)
     # verum
-    print b ≺ 0
+    console.out ⇇ "§\n"(b ≺ 0)
 
     # Null checks
     let string ∪ none forsitan ← null
     # verum
-    print forsitan is none
+    console.out ⇇ "§\n"(forsitan is none)
     # falsum
-    print forsitan not is none
+    console.out ⇇ "§\n"(forsitan not is none)
     let string ∪ none adest ← "salve"
     # falsum
-    print adest is none
+    console.out ⇇ "§\n"(adest is none)
     # verum
-    print adest not is none
+    console.out ⇇ "§\n"(adest not is none)
 }
 
 +++ text stdout

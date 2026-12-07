@@ -12,6 +12,8 @@ related = ["tensor", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — tensor<T, Figura> declaration shell with rank-0 vacua.
 # =============================================================================
@@ -44,7 +46,7 @@ fn identity(tensor<f32, []> value) → tensor<f32, []> {
 main {
     let tensor<f32, []> empty ← empty
     let tensor<f32, []> roundtrip ← identity(empty)
-    print roundtrip.length()
+    console.out ⇇ "§\n"(roundtrip.length())
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["↦", "⇥", "⊥", "fac", "cape", "iace"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # conversio-fallibilis — Three recovery postures for fallible conversio: inline ⊥ default, ⇥ propagation, and fac/cape.
 # =============================================================================
@@ -54,7 +56,7 @@ fn tutum(value v) → instant {
         return parseInstans(v)
     }
     catch err {
-        warn err
+        console.err ⇇ "§\n"(err)
         return epochZero()
     }
 }
@@ -64,7 +66,7 @@ fn tutumDirect(value v) → instant {
         return v ↦ instant
     }
     catch err {
-        warn err
+        console.err ⇇ "§\n"(err)
         return epochZero()
     }
 }
@@ -78,9 +80,9 @@ main {
     assert tutum(bad) ≡ epochZero()
     assert tutumDirect(good) ≡ (good ↦ instant)
     assert tutumDirect(bad) ≡ epochZero()
-    print inlineRecovery(good) ↦ string
-    print tutum(good) ↦ string
-    print tutumDirect(good) ↦ string
+    console.out ⇇ "§\n"(inlineRecovery(good) ↦ string)
+    console.out ⇇ "§\n"(tutum(good) ↦ string)
+    console.out ⇇ "§\n"(tutumDirect(good) ↦ string)
 }
 
 +++ text stdout

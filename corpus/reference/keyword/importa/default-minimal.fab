@@ -12,6 +12,8 @@ related = ["ex", "privata", "annotation-sugar"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — Minimal import sugar with private binding inferred from the path
 # =============================================================================
@@ -34,7 +36,7 @@ locale = "en"
 
 import from "norma:text"
 
-print text.reverse("importa-minimal")
+console.out ⇇ "§\n"(text.reverse("importa-minimal"))
 
 +++ text stdout
 laminim-atropmi

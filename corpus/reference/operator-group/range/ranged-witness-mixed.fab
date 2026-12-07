@@ -11,6 +11,8 @@ related = ["trapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>", "let size N ←
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Mixed size witnesses and an affine interior
 # =============================================================================
@@ -30,9 +32,9 @@ main {
     let trapping<i32, 0 ‥ B> top ← 7
     let saturating<i32, 1 ‥ A - 1> inner ← 20
     let trapping<i32, 1 ‥ A - 1> inside ← 2
-    print top
-    print inner
-    print inside
+    console.out ⇇ "§\n"(top)
+    console.out ⇇ "§\n"(inner)
+    console.out ⇇ "§\n"(inside)
 }
 
 +++ text stdout

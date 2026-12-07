@@ -12,6 +12,8 @@ related = ["string", "textus", "§", "↦"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # + — numeric addition and text concatenation.
 # =============================================================================
@@ -33,8 +35,8 @@ locale = "en"
 main {
     let int total ← 2 + 3
     let string greeting ← "Salve, " + "Mundus"
-    print total
-    print greeting
+    console.out ⇇ "§\n"(total)
+    console.out ⇇ "§\n"(greeting)
 }
 
 +++ text stdout

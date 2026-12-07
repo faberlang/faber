@@ -11,6 +11,8 @@ related = ["tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # √ ∛ ∜ — prefix radicals over a float.
 # =============================================================================
@@ -42,13 +44,13 @@ locale = "en"
 # =============================================================================
 
 main {
-    print √ 81.0
-    print √ 81.0 + 1.0
-    print √ (81.0 + 63.0)
-    print ∛ 8.0
-    print ∛ (-8.0)
-    print ∜ 81.0
-    print ∜ 16.0
+    console.out ⇇ "§\n"(√ 81.0)
+    console.out ⇇ "§\n"(√ 81.0 + 1.0)
+    console.out ⇇ "§\n"(√ (81.0 + 63.0))
+    console.out ⇇ "§\n"(∛ 8.0)
+    console.out ⇇ "§\n"(∛ (-8.0))
+    console.out ⇇ "§\n"(∜ 81.0)
+    console.out ⇇ "§\n"(∜ 16.0)
 }
 
 +++ text stdout

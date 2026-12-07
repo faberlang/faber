@@ -11,6 +11,8 @@ syntax = "reduce from rows carry 0 as total let row { let int sub ← reduce fro
 related = ["reduce", "for"]
 
 +++ faber
+import from "norma:console"
+
 main {
     # Nested closure owns its own `return` without advancing or stopping the reduction
     let int with_closure ← reduce from [1, 2, 3] carry 0 as acc let x {
@@ -19,7 +21,7 @@ main {
         }
         return acc + scale(x)
     }
-    print with_closure
+    console.out ⇇ "§\n"(with_closure)
 
     # `stop` inside an inner ordinary `for` ends the reduction directly (not just the inner loop):
     # x=1: k=1,2,3 -> no hit -> acc=1
@@ -33,7 +35,7 @@ main {
 
         return acc + x
     }
-    print stop_in_for
+    console.out ⇇ "§\n"(stop_in_for)
 
     # Nested carried-reduction `stop`: inner `stop` ends only the inner reduction,
     # allowing the outer reduction to accumulate each row's pre-sentinel sum and stop independently.
@@ -57,7 +59,7 @@ main {
 
         return total + row_sum
     }
-    print nested
+    console.out ⇇ "§\n"(nested)
 }
 
 +++ text stdout

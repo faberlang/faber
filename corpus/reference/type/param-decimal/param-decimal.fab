@@ -10,6 +10,8 @@ related = ["d64", "trapping"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn double<decimal D>(D x) → D {
     return x + x
 }
@@ -19,8 +21,8 @@ main {
     let decimal[32, 2] fee ← 1.25
     let decimal[2] doubled ← double(price)
     let decimal[32, 2] fee2 ← double(fee)
-    print doubled
-    print fee2
+    console.out ⇇ "§\n"(doubled)
+    console.out ⇇ "§\n"(fee2)
 }
 
 +++ text stdout

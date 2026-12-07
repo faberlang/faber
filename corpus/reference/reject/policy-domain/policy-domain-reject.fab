@@ -16,6 +16,8 @@ diagnostic = "E1229"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # policy-domain — a member listed twice is refused
 # =============================================================================
@@ -34,5 +36,5 @@ fn tag<via P ∈ [par, impar, par] = par>(int x) → int {
 }
 
 main {
-    print tag(1)
+    console.out ⇇ "§\n"(tag(1))
 }

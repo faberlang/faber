@@ -11,6 +11,8 @@ related = ["↦", "json"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # json — json ↦ genus extraction policy at depth
 # =============================================================================
@@ -62,10 +64,10 @@ fn attempt(string label, string wire) → void {
             note ← "present"
         }
 
-        print "ok,§,§,§,§,§,§,§,§,§"(label, cfg.name, cfg.gamma, cfg.cells, note, cfg.leaf.ratio, cfg.leaves[0].ratio, cfg.index["k"].ratio, cfg.leaves[1].ratio)
+        console.out ⇇ "§\n"("ok,§,§,§,§,§,§,§,§,§"(label, cfg.name, cfg.gamma, cfg.cells, note, cfg.leaf.ratio, cfg.leaves[0].ratio, cfg.index["k"].ratio, cfg.leaves[1].ratio))
     }
     catch err {
-        print "failed,§"(label)
+        console.out ⇇ "§\n"("failed,§"(label))
     }
 }
 

@@ -10,6 +10,8 @@ related = ["generic", "size", "class"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 class SessionState<size C, size W, size KVD> {
     mut int step_count
 }
@@ -34,7 +36,7 @@ fn commit_prefix<size C, size W, size KVD>(mut SessionState<size C, size W, size
 main {
     mut _ sess ← from_schedule<size 4, size 8, size 4>()
     let _ br ← branch(sess)
-    print commit_prefix(mut sess, br)
+    console.out ⇇ "§\n"(commit_prefix(mut sess, br))
 }
 
 +++ text stdout

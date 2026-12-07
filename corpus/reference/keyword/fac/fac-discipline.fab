@@ -11,6 +11,8 @@ related = ["fac", "cape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     do pure readonly static {
         do readonly { pass }
@@ -27,7 +29,7 @@ main {
     do readonly { pass } catch err { pass }
 
     let () → int f ← fn () → int { do pure { return 1 } }
-    print f()
+    console.out ⇇ "§\n"(f())
 }
 
 +++ text stdout

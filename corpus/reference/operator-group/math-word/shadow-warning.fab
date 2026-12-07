@@ -9,9 +9,11 @@ syntax = "let f64 cos / cos — accepted with WARN021"
 related = ["math-word"]
 
 +++ faber
+import from "norma:console"
+
 main {
     let f64 cos ← 1.0
-    print cos
+    console.out ⇇ "§\n"(cos)
 }
 
 +++ text stdout

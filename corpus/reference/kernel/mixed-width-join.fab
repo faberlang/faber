@@ -9,6 +9,8 @@ canonical = false
 summary = "Kernel arithmetic joins plain peers at the wider written width: u8 + i32 computes as i32 on the cpu device, while implicit f64 widening stays refused."
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mixed-width-join — device arithmetic computes at the joined written width
 # =============================================================================
@@ -58,7 +60,7 @@ main {
     mix(bytes, mut out)
 
     for exclusive 4 let i {
-        print out[[i]]
+        console.out ⇇ "§\n"(out[[i]])
     }
 }
 

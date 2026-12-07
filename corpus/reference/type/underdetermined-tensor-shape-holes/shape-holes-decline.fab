@@ -10,6 +10,8 @@ related = ["tensor", "magnitudo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn dynamic_shape() → list<int> {
     return [2, 3]
 }
@@ -23,10 +25,10 @@ main {
     let list<int> dyn_shape ← dynamic_shape()
     let tensor<f32, size dyn_shape> unknown_rank ← flat ↦ tensor<f32, size dyn_shape>
     let list<int> ordinary ← [7, 3]
-    print underdetermined.length()
-    print missing_witness.length()
-    print unknown_rank.length()
-    print ordinary.length()
+    console.out ⇇ "§\n"(underdetermined.length())
+    console.out ⇇ "§\n"(missing_witness.length())
+    console.out ⇇ "§\n"(unknown_rank.length())
+    console.out ⇇ "§\n"(ordinary.length())
 }
 
 +++ text stdout

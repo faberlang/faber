@@ -11,6 +11,8 @@ related = ["ex", "de", "apud"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # optional loop binder — the entire binder series may be omitted to discard
 # every iterated value; any written binder series opens with `let` or `mut`.
@@ -67,7 +69,7 @@ main {
         total ← total + value + index
     }
 
-    print total
+    console.out ⇇ "§\n"(total)
 }
 
 +++ text stdout

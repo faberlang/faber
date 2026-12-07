@@ -11,6 +11,8 @@ syntax = "<optional> ≡ <optional>"
 related = ["reduce", "max"]
 
 +++ faber
+import from "norma:console"
+
 class Pair {
     let int x
     let int ∪ none y
@@ -23,12 +25,12 @@ main {
     let Pair ∪ none b ← Pair { x = 1, y = null }
     let Pair ∪ none c ← Pair { x = 1, y = 0 }
     let Pair ∪ none d ← Pair { x = 2, y = null }
-    print absent ≡ other
-    print absent ≡ a
-    print a ≡ b
-    print a ≡ c
-    print a ≡ d
-    print c ≢ d
+    console.out ⇇ "§\n"(absent ≡ other)
+    console.out ⇇ "§\n"(absent ≡ a)
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≡ c)
+    console.out ⇇ "§\n"(a ≡ d)
+    console.out ⇇ "§\n"(c ≢ d)
 }
 
 +++ text stdout

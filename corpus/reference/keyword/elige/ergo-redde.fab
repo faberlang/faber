@@ -11,6 +11,8 @@ related = ["elige", "ergo", "redde"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # elige — Compact casu and ceterum branches with ergo redde.
 # =============================================================================
@@ -83,7 +85,7 @@ fn tracta(int codex) → string {
             return "simplex"
         }
         case 2 {
-            print "codex 2 tractatur..."
+            console.out ⇇ "§\n"("codex 2 tractatur...")
             return "compositus"
         }
         case 3 {
@@ -96,13 +98,13 @@ fn tracta(int codex) → string {
 }
 
 main {
-    print nuntius(1)
-    print nuntius(4)
-    print nuntius(9)
-    print qualis("textus")
-    print qualis("ignotum")
-    print tracta(1)
-    print tracta(2)
+    console.out ⇇ "§\n"(nuntius(1))
+    console.out ⇇ "§\n"(nuntius(4))
+    console.out ⇇ "§\n"(nuntius(9))
+    console.out ⇇ "§\n"(qualis("textus"))
+    console.out ⇇ "§\n"(qualis("ignotum"))
+    console.out ⇇ "§\n"(tracta(1))
+    console.out ⇇ "§\n"(tracta(2))
 }
 
 +++ text stdout

@@ -10,6 +10,8 @@ related = ["length", "contains", "step", "intervallum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # intervallum — a stored stepped range carries its step
 # =============================================================================
@@ -30,9 +32,9 @@ locale = "en"
 main {
     # a stored range carries its step in its type
     let range<int, 2> evens ← 0 … 10 step 2
-    print evens.length()
-    print evens.contains(4)
-    print evens.contains(3)
+    console.out ⇇ "§\n"(evens.length())
+    console.out ⇇ "§\n"(evens.contains(4))
+    console.out ⇇ "§\n"(evens.contains(3))
 }
 
 +++ text stdout

@@ -11,17 +11,19 @@ related = ["itera", "conversio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     for exclusive 3 let j ↦ f32 {
-        print j
+        console.out ⇇ "§\n"(j)
     }
 
     for range 16777216 … 16777220 let j ↦ f32 {
-        print j
+        console.out ⇇ "§\n"(j)
     }
 
     for range 16777216 … 16777220 let j {
-        print j ↦ f32
+        console.out ⇇ "§\n"(j ↦ f32)
     }
 }
 

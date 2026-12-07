@@ -9,6 +9,8 @@ syntax = "sit [type] <name> ← <expression>"
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # `sit` is the run-time, write-once name. The type is optional: `sit _ x ← e`
 # infers it, `sit T x ← e` states it. `fixum` is only for compile-time facts
 # and goes with `=`.
@@ -36,10 +38,10 @@ functio elige(bivalens lata) → numerus {
 
 incipit {
     sit textus salutatio ← "Salve, Marcus!"
-    nota salutatio
-    nota scala(7)
-    nota elige(verum)
-    nota elige(falsum)
+    console.out ⇇ "§\n"(salutatio)
+    console.out ⇇ "§\n"(scala(7))
+    console.out ⇇ "§\n"(elige(verum))
+    console.out ⇇ "§\n"(elige(falsum))
 }
 
 +++ text stdout

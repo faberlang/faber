@@ -19,6 +19,8 @@ related = ["↦", "json", "≡"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 import from "norma:json"
 
 @ json
@@ -30,8 +32,8 @@ main {
     let json doc ← json.parse(«{"ratio":1.5}»)
     let Measurement decoded ← doc ↦ Measurement
     let Measurement expected ← Measurement { ratio = 1.5 }
-    print decoded
-    print decoded ≡ expected
+    console.out ⇇ "§\n"(decoded)
+    console.out ⇇ "§\n"(decoded ≡ expected)
 }
 
 +++ text stdout

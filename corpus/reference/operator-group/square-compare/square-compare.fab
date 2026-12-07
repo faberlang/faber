@@ -12,6 +12,8 @@ related = ["⊔", "⊓", "≺", "tensor", "vector", "matrix"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⊏ / ⊑ / ⊐ / ⊒ and below / beloweq / above / aboveeq — fused shaped comparisons.
 # =============================================================================
@@ -32,71 +34,71 @@ main {
     let tf32[3] lo ↤ [1.0, 2.0, 3.0]
     let tf32[3] hi ↤ [2.0, 3.0, 4.0]
     let tf32[3] touch ↤ [1.0, 3.0, 4.0]
-    print lo ⊏ hi
-    print lo.below(hi)
-    print lo ⊏ touch
-    print lo ⊑ touch
-    print lo.beloweq(touch)
-    print hi ⊐ lo
-    print hi.above(lo)
-    print touch ⊐ lo
-    print touch ⊒ lo
-    print touch.aboveeq(lo)
+    console.out ⇇ "§\n"(lo ⊏ hi)
+    console.out ⇇ "§\n"(lo.below(hi))
+    console.out ⇇ "§\n"(lo ⊏ touch)
+    console.out ⇇ "§\n"(lo ⊑ touch)
+    console.out ⇇ "§\n"(lo.beloweq(touch))
+    console.out ⇇ "§\n"(hi ⊐ lo)
+    console.out ⇇ "§\n"(hi.above(lo))
+    console.out ⇇ "§\n"(touch ⊐ lo)
+    console.out ⇇ "§\n"(touch ⊒ lo)
+    console.out ⇇ "§\n"(touch.aboveeq(lo))
 
     # Tensor f32: scalar broadcast in both directions.
-    print 0.0 ⊏ lo
-    print 1.0 ⊏ lo
-    print 1.0 ⊑ lo
-    print hi ⊐ 1.5
-    print hi ⊒ 2.0
-    print hi.above(1.5)
-    print hi.aboveeq(2.0)
+    console.out ⇇ "§\n"(0.0 ⊏ lo)
+    console.out ⇇ "§\n"(1.0 ⊏ lo)
+    console.out ⇇ "§\n"(1.0 ⊑ lo)
+    console.out ⇇ "§\n"(hi ⊐ 1.5)
+    console.out ⇇ "§\n"(hi ⊒ 2.0)
+    console.out ⇇ "§\n"(hi.above(1.5))
+    console.out ⇇ "§\n"(hi.aboveeq(2.0))
 
     # Tensor i32: signed integer elements.
     let ti32[3] ilo ↤ [-2, 0, 5]
     let ti32[3] ihi ↤ [-1, 1, 6]
-    print ilo ⊏ ihi
-    print -3 ⊏ ilo
-    print ihi ⊒ -1
+    console.out ⇇ "§\n"(ilo ⊏ ihi)
+    console.out ⇇ "§\n"(-3 ⊏ ilo)
+    console.out ⇇ "§\n"(ihi ⊒ -1)
 
     # Vector f32: glyphs, methods, and both broadcast directions.
     let vf32[3] va ↤ [1.0, 2.0, 3.0]
     let vf32[3] vb ↤ [2.0, 4.0, 6.0]
-    print va ⊏ vb
-    print va.below(vb)
-    print 1.0 ⊑ va
-    print vb.aboveeq(2.0)
-    print vb ⊐ 2.0
+    console.out ⇇ "§\n"(va ⊏ vb)
+    console.out ⇇ "§\n"(va.below(vb))
+    console.out ⇇ "§\n"(1.0 ⊑ va)
+    console.out ⇇ "§\n"(vb.aboveeq(2.0))
+    console.out ⇇ "§\n"(vb ⊐ 2.0)
 
     # Matrix f32: glyphs, methods, and both broadcast directions.
     let mf32[2, 2] ma ↤ [[1.0, 2.0], [3.0, 4.0]]
     let mf32[2, 2] mb ↤ [[2.0, 3.0], [4.0, 5.0]]
-    print ma ⊏ mb
-    print mb.above(ma)
-    print 0.5 ⊏ ma
-    print ma.beloweq(4.0)
-    print ma ⊏ 4.0
+    console.out ⇇ "§\n"(ma ⊏ mb)
+    console.out ⇇ "§\n"(mb.above(ma))
+    console.out ⇇ "§\n"(0.5 ⊏ ma)
+    console.out ⇇ "§\n"(ma.beloweq(4.0))
+    console.out ⇇ "§\n"(ma ⊏ 4.0)
 
     # NaN makes all four return false (in left, right, or scalar).
     let tf32[3] has_nan ↤ [1.0, NaN, 3.0]
-    print has_nan ⊏ hi
-    print has_nan ⊑ hi
-    print has_nan ⊐ lo
-    print has_nan ⊒ lo
-    print hi ⊏ NaN
-    print NaN ⊑ hi
+    console.out ⇇ "§\n"(has_nan ⊏ hi)
+    console.out ⇇ "§\n"(has_nan ⊑ hi)
+    console.out ⇇ "§\n"(has_nan ⊐ lo)
+    console.out ⇇ "§\n"(has_nan ⊒ lo)
+    console.out ⇇ "§\n"(hi ⊏ NaN)
+    console.out ⇇ "§\n"(NaN ⊑ hi)
 
     # Empty shaped tensor evaluates vacuously to true.
     let tensor<f32, [0]> empty_a ← empty
     let tensor<f32, [0]> empty_b ← empty
-    print empty_a ⊏ empty_b
-    print empty_a ⊑ empty_b
-    print empty_a ⊐ empty_b
-    print empty_a ⊒ empty_b
-    print empty_a ⊏ 0.0
-    print 0.0 ⊏ empty_a
-    print empty_a.below(empty_b)
-    print empty_a.aboveeq(NaN)
+    console.out ⇇ "§\n"(empty_a ⊏ empty_b)
+    console.out ⇇ "§\n"(empty_a ⊑ empty_b)
+    console.out ⇇ "§\n"(empty_a ⊐ empty_b)
+    console.out ⇇ "§\n"(empty_a ⊒ empty_b)
+    console.out ⇇ "§\n"(empty_a ⊏ 0.0)
+    console.out ⇇ "§\n"(0.0 ⊏ empty_a)
+    console.out ⇇ "§\n"(empty_a.below(empty_b))
+    console.out ⇇ "§\n"(empty_a.aboveeq(NaN))
 }
 
 +++ text stdout

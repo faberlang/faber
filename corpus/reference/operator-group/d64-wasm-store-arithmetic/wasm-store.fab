@@ -11,6 +11,8 @@ related = ["d64", "wasm", "scaled integer", "half-even"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # d64 — the WASM scaled-integer carrier
 #
 # Values stored in d64 slots use an i64 carrier at scale 10^8. Addition and
@@ -23,10 +25,10 @@ main {
     let d64 sum ← a + epsilon
     let d64 difference ← a - epsilon
     let d64 product ← a * epsilon
-    print sum ≅ 1.50000001
-    print difference ≅ 1.49999999
+    console.out ⇇ "§\n"(sum ≅ 1.50000001)
+    console.out ⇇ "§\n"(difference ≅ 1.49999999)
     # 1.5 × 10^-8 is a half-way value; half-even stores 2 × 10^-8.
-    print product ≅ 0.00000002
+    console.out ⇇ "§\n"(product ≅ 0.00000002)
 }
 
 +++ text stdout

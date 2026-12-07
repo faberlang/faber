@@ -11,6 +11,8 @@ related = ["regex", "↦", "find", "split"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # find_all — every regex match, in one pass
 # =============================================================================
@@ -49,11 +51,11 @@ main {
     # the empty-match rule: (0,0) (1,4) (5,5)
     let regex stars ← "a*" ↦ regex
     let _ runs ← stars.find_all("baaac")
-    print runs.length()
+    console.out ⇇ "§\n"(runs.length())
 
     for from runs let run {
-        print run.start()
-        print run.end()
+        console.out ⇇ "§\n"(run.start())
+        console.out ⇇ "§\n"(run.end())
     }
 
     # offsets count code points: the emoji is one position
@@ -61,20 +63,20 @@ main {
     let _ words ← word.find_all("😀é abc d")
 
     for from words let hit {
-        print hit.text()
-        print hit.start()
-        print hit.end()
+        console.out ⇇ "§\n"(hit.text())
+        console.out ⇇ "§\n"(hit.start())
+        console.out ⇇ "§\n"(hit.end())
     }
 
     # POSIX matching must see a UTF-8 scalar, not its separate bytes
     let regex dot ← "." ↦ regex
     let _ scalars ← dot.find_all("é")
-    print scalars.length()
+    console.out ⇇ "§\n"(scalars.length())
 
     for from scalars let scalar {
-        print scalar.text()
-        print scalar.start()
-        print scalar.end()
+        console.out ⇇ "§\n"(scalar.text())
+        console.out ⇇ "§\n"(scalar.start())
+        console.out ⇇ "§\n"(scalar.end())
     }
 
     # groups and names are per match; a group that did not take part is none
@@ -82,17 +84,17 @@ main {
     let _ pairs ← pair.find_all("a=1 b= c=3")
 
     for from pairs let kv {
-        print kv.named("key")
-        print kv.group(2) coalesce "unset"
+        console.out ⇇ "§\n"(kv.named("key"))
+        console.out ⇇ "§\n"(kv.group(2) coalesce "unset")
     }
 
     # no match is an empty list
     let regex digits ← "[0-9]+" ↦ regex
-    print digits.find_all("none here").length()
+    console.out ⇇ "§\n"(digits.find_all("none here").length())
 
     # the empty pattern matches before each character and at the end
     let regex nothing ← "" ↦ regex
-    print nothing.find_all("ab").length()
+    console.out ⇇ "§\n"(nothing.find_all("ab").length())
 }
 
 +++ text stdout

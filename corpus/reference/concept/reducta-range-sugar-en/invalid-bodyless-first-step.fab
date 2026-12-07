@@ -15,18 +15,20 @@ exit = 70
 stderr_contains = "range step must be positive"
 
 +++ faber
+import from "norma:console"
+
 fn bound() → int {
-    print "bound"
+    console.out ⇇ "§\n"("bound")
     return -3
 }
 
 fn stride() → int {
-    print "step"
+    console.out ⇇ "§\n"("step")
     return -2
 }
 
 main {
-    print reduce via first exclusive bound() step stride()
+    console.out ⇇ "§\n"(reduce via first exclusive bound() step stride())
 }
 
 +++ text stdout

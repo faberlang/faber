@@ -11,6 +11,8 @@ related = ["apud", "itera", "filum", "thread"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A lane owns its flattened row when the serial range stays inside its stride.
 
 fn fill_rows(mut tensor<i32, [12]> scratch, tensor<i32, [3]> lanes) → void {
@@ -44,7 +46,7 @@ main {
     let tensor<i32, [3]> lanes ← [10, 20, 30] ↦ tensor<i32, [3]>
     mut tensor<i32, [12]> scratch ← empty
     fill_rows(mut scratch, lanes)
-    print scratch
+    console.out ⇇ "§\n"(scratch)
 }
 
 +++ text stdout

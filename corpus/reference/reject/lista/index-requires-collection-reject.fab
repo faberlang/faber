@@ -16,6 +16,8 @@ diagnostic = "E1169"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # Bracket indexing is refused for an integer because it is not a collection.
 # Lists and maps support indexing; integers do not.
 # The expression `n[0]` therefore fails during semantic checking.
@@ -23,5 +25,5 @@ check_only = true
 
 main {
     let int n ← 1
-    print n[0]
+    console.out ⇇ "§\n"(n[0])
 }

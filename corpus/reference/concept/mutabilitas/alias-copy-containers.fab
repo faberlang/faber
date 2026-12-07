@@ -10,6 +10,8 @@ related = ["fixum", "lista", "tabula", "copia"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — alias on bind vs deep copy (E9)
 # =============================================================================
@@ -25,53 +27,53 @@ main {
     mut map<string, int> m ← { "a": 1 }
     mut map<string, int> n ← m
     n["b"] ← 2
-    print m.length()
+    console.out ⇇ "§\n"(m.length())
     mut map<string, int> o ← copy m
     o["c"] ← 3
-    print m.length()
+    console.out ⇇ "§\n"(m.length())
 
     # --- set: alias then copy ------------------------------------------------
     mut set<int> s ← [1]
     mut set<int> t ← s
     t.add(2)
-    print s.length()
+    console.out ⇇ "§\n"(s.length())
     s ← [1]
     mut set<int> u ← copy s
     u.add(3)
-    print s.length()
+    console.out ⇇ "§\n"(s.length())
 
     # --- queue: alias then copy ----------------------------------------------
     mut queue<int> q ← empty
     mut queue<int> r ← q
     r.append(1)
-    print q.length()
+    console.out ⇇ "§\n"(q.length())
     q ← empty
     mut queue<int> w ← copy q
     w.append(1)
-    print q.length()
+    console.out ⇇ "§\n"(q.length())
 
     # --- nested deep copy: lists inside a list -------------------------------
     mut list<list<int>> a ← [[1], [2]]
     mut list<list<int>> b ← copy a
     b[0].append(99)
     b[1][0] ← 77
-    print a
-    print b
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
 
     # --- nested deep copy: a list inside a map -------------------------------
     mut map<string, list<int>> m2 ← empty
     m2["k"] ← [1]
     mut map<string, list<int>> n2 ← copy m2
     n2["k"].append(2)
-    print m2["k"]
-    print n2["k"]
+    console.out ⇇ "§\n"(m2["k"])
+    console.out ⇇ "§\n"(n2["k"])
 
     # --- nested deep copy: a set inside a list -------------------------------
     mut set<int> s2 ← [1]
     mut list<set<int>> ls ← [s2]
     mut list<set<int>> lc ← copy ls
     lc[0].add(5)
-    print ls[0].length()
+    console.out ⇇ "§\n"(ls[0].length())
 }
 
 +++ text stdout

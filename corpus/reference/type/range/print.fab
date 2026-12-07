@@ -11,6 +11,8 @@ related = ["‥", "…", "itera", "∈"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # range — A range prints in its glyph form: `2‥5` for an exclusive end and `2…5` for an inclusive one.
 # =============================================================================
@@ -41,12 +43,12 @@ locale = "en"
 main {
     let range<int> exclusive ← 2 ‥ 5
     let range<int> inclusive ← 2 … 5
-    print exclusive
-    print inclusive
+    console.out ⇇ "§\n"(exclusive)
+    console.out ⇇ "§\n"(inclusive)
     let range<int> empty_run ← 3 ‥ 3
-    print empty_run
+    console.out ⇇ "§\n"(empty_run)
     let range<int, 3> stepped ← 0 … 9 step 3
-    print stepped
+    console.out ⇇ "§\n"(stepped)
 }
 
 +++ text stdout

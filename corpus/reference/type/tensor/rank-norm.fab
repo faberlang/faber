@@ -11,6 +11,8 @@ related = ["tensor", "vector", "matrix", "lista", "shape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # tensor — length is the element count; rank and norm are named methods
 # =============================================================================
@@ -35,17 +37,17 @@ main {
     let list<int> block ← [1, 2, 3]
     let tf32[2, 3] grid ← flat ↦ tensor<f32, [2, 3]>
     let tf32[1, 2, 3] cube ← flat ↦ tensor<f32, [1, 2, 3]>
-    print grid.length()
-    print grid.rank()
-    print grid.norm()
-    print cube.length()
-    print cube.rank()
-    print cube.norm()
+    console.out ⇇ "§\n"(grid.length())
+    console.out ⇇ "§\n"(grid.rank())
+    console.out ⇇ "§\n"(grid.norm())
+    console.out ⇇ "§\n"(cube.length())
+    console.out ⇇ "§\n"(cube.rank())
+    console.out ⇇ "§\n"(cube.norm())
     let vf32[4] v ← [3.0, 4.0, 0.0, 0.0] ↦ vector<f32, [4]>
-    print v.length()
-    print v.norm()
+    console.out ⇇ "§\n"(v.length())
+    console.out ⇇ "§\n"(v.norm())
     let mf32[2, 2] m ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
-    print m.length()
+    console.out ⇇ "§\n"(m.length())
 }
 
 +++ text stdout

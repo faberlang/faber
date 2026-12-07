@@ -11,6 +11,8 @@ related = ["ad", "conversio", "sermo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A call-containing `⊥` recovery is detached into a lazy MIR region. The
 # failed typed extraction must run that region rather than read its temp early.
 
@@ -21,7 +23,7 @@ fn fallback() → int {
 main {
     let int recovered ← call 'runtime:echo' ("not numeric") ↦ int ⊥ fallback()
     assert recovered ≡ 37
-    print recovered
+    console.out ⇇ "§\n"(recovered)
 }
 
 +++ text stdout

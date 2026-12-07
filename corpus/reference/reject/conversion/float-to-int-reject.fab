@@ -17,6 +17,8 @@ ruling = "ea7cfde1"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # float to integer — rejected without a rounding choice
 # =============================================================================
@@ -33,5 +35,5 @@ check_only = true
 main {
     let float a ← 2.5
     let int n ← a ↦ int
-    print n
+    console.out ⇇ "§\n"(n)
 }

@@ -11,6 +11,8 @@ related = ["functio", "⇥", "iace", "↦", "fac", "cape"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — Failable call propagation: a ⇥-declaring function re-throws a callee error without fac/cape
 # =============================================================================
@@ -65,14 +67,14 @@ fn tractatus(int a, int b) → int {
         return propagans(a, b)
     }
     catch err {
-        warn err
+        console.err ⇇ "§\n"(err)
         return 0
     }
 }
 
 main {
-    print tractatus(5, 2)
-    print tractatus(5, 0)
+    console.out ⇇ "§\n"(tractatus(5, 2))
+    console.out ⇇ "§\n"(tractatus(5, 0))
 }
 
 +++ text stdout

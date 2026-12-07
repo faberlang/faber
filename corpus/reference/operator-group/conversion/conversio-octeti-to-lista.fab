@@ -10,6 +10,8 @@ related = ["↦", "list<b8>", "lista", "u8"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bounded list<b8, [N]> to list<u8> — compile-admitted byte-list bridge
 # =============================================================================
@@ -25,7 +27,7 @@ locale = "en"
 main {
     let list<b8, [8]> raw ← |61 62| ↦ list<b8, [8]>
     let list<u8> out ← raw ↦ list<u8>
-    print out
+    console.out ⇇ "§\n"(out)
 }
 
 +++ text stdout

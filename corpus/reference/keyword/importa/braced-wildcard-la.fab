@@ -9,10 +9,12 @@ syntax = "importa { ex = <source>, omnia = <alias> }"
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 importa ex "./lib" sit auxilia
 
 incipit fiet {
-    nota auxilia.K
+    console.out ⇇ "§\n"(auxilia.K)
 }
 
 +++ text stdout

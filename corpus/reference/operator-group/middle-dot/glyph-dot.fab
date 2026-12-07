@@ -12,6 +12,8 @@ related = ["vector", "matrix", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⋅ — glyph inner product (dot / matvec / matmul by rank).
 # =============================================================================
@@ -45,8 +47,8 @@ main {
     let vf32[3] b ← [4.0, 5.0, 6.0] ↦ vector<f32, [3]>
     let f32 d ← a ⋅ b
     let f32 method_d ← a.dot(b)
-    print d
-    print method_d
+    console.out ⇇ "§\n"(d)
+    console.out ⇇ "§\n"(method_d)
 }
 
 +++ text stdout

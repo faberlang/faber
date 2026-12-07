@@ -9,6 +9,8 @@ related = ["nucleum", "tensor", "unsigned", "size"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel axpy<unsigned U, size N>(
     U alpha,
@@ -46,9 +48,9 @@ main {
     let u64 expected64 ← 138
 
     if got ≡ expected and got64 ≡ expected64 {
-        print "ok"
+        console.out ⇇ "§\n"("ok")
     } else {
-        print "fail"
+        console.out ⇇ "§\n"("fail")
     }
 }
 

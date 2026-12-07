@@ -11,8 +11,10 @@ related = ["?", "↢", "promise"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn perform() async → int {
-    print "called"
+    console.out ⇇ "§\n"("called")
     return 7
 }
 

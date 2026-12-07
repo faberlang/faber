@@ -10,14 +10,16 @@ related = ["wrapping<u64>", "u128", "*"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let u64 a ← 18446744073709551615
     let u64 b ← 2
     let u128 wide ← a * b
-    print wide
+    console.out ⇇ "§\n"(wide)
     let u128 huge ← 18446744073709551616
     let wrapping<u64> low ← (huge ⊻ huge ⇒ 64) * b
-    print low
+    console.out ⇇ "§\n"(low)
 }
 
 +++ text stdout

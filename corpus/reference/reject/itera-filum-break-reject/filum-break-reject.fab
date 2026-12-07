@@ -17,6 +17,8 @@ stderr_contains = "E0847"
 
 +++ faber
 
+import from "norma:console"
+
 # This exemplum intentionally fails to compile: run in order, `break` stops
 # every later iteration; run in parallel it would stop only its own lane. Which
 # cells get written would depend on placement, so the loop is refused by name.
@@ -34,5 +36,5 @@ main {
         dst[[i, j]] ← v
     }
 
-    print dst
+    console.out ⇇ "§\n"(dst)
 }

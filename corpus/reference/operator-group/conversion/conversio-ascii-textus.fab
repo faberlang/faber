@@ -11,6 +11,8 @@ related = ["↦", "ascii", "textus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — bounded ascii[N] widens to unbounded textus
 # =============================================================================
@@ -41,7 +43,7 @@ locale = "en"
 main {
     let ascii[8] a ← 'ab'
     let string s ← a ↦ string
-    print s
+    console.out ⇇ "§\n"(s)
 }
 
 +++ text stdout

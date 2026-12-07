@@ -11,6 +11,8 @@ related = ["summa", "apud", "tensor"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # summa no-apud — the plain rank-1 fold without coordinate binding
 # =============================================================================
@@ -40,7 +42,7 @@ functio total(tensor<f32, [8]> a) → f32 {
 incipit {
     sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
     sit tf32[8] a ← flat ↦ tensor<f32, [8]>
-    nota total(a)
+    console.out ⇇ "§\n"(total(a))
 }
 
 +++ text stdout

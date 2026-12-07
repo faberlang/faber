@@ -14,12 +14,14 @@ exit = 65
 stderr_contains = "integer conversion out of range"
 
 +++ faber
+import from "norma:console"
+
 # An explicit numeric cast beyond the target width is a conversion failure.
 # The runner reports exit 65.
 main {
-    print "before"
+    console.out ⇇ "§\n"("before")
     mut int big ← 300
-    print big ↦ u8
+    console.out ⇇ "§\n"(big ↦ u8)
 }
 
 +++ text stdout

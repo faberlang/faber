@@ -13,6 +13,8 @@ related = ["si", "secus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sin — Adds an else-if branch after a previous si branch.
 # =============================================================================
@@ -44,13 +46,13 @@ main {
     let int score ← 85
 
     if score ≽ 90 {
-        print "excellent"
+        console.out ⇇ "§\n"("excellent")
     }
     elif score ≽ 80 {
-        print "good"
+        console.out ⇇ "§\n"("good")
     }
     else {
-        print "needs work"
+        console.out ⇇ "§\n"("needs work")
     }
 }
 

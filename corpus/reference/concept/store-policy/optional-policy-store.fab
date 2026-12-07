@@ -10,6 +10,8 @@ syntax = "let u8 ∪ none y ← x"
 related = ["saturatus", "store-policy"]
 
 +++ faber
+import from "norma:console"
+
 fn forward_opt(u8 ∪ none v) → u8 ∪ none {
     return v
 }
@@ -55,16 +57,16 @@ main async {
     let u8 ∪ none h ← source.get()
     let u8 ∪ none i ↢ fetch()
     let u8 ∪ none j ↢ fetch_none()
-    print a
-    print b
-    print c
-    print d
-    print e
-    print f
-    print g
-    print h
-    print i
-    print j
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
+    console.out ⇇ "§\n"(e)
+    console.out ⇇ "§\n"(f)
+    console.out ⇇ "§\n"(g)
+    console.out ⇇ "§\n"(h)
+    console.out ⇇ "§\n"(i)
+    console.out ⇇ "§\n"(j)
 }
 
 +++ text stdout

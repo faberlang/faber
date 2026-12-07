@@ -7,13 +7,15 @@ locale = "en"
 grammar = ["fab_file"]
 
 +++ faber
+import from "norma:console"
+
 @ public
 fn double(int x) → int {
     return x * 2
 }
 
 main {
-    print double(21)
+    console.out ⇇ "§\n"(double(21))
 }
 
 +++ faber test

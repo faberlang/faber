@@ -11,6 +11,8 @@ related = ["lista", "genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # nested-index-store — store through a field and then an index.
 # =============================================================================
@@ -22,8 +24,8 @@ class Box {
 main {
     mut Box b ← Box { xs = [0, 0] }
     b.xs[1] ← 5
-    print b.xs[1]
-    print b.xs[0]
+    console.out ⇇ "§\n"(b.xs[1])
+    console.out ⇇ "§\n"(b.xs[0])
 }
 
 +++ text stdout

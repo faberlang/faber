@@ -11,6 +11,8 @@ related = ["←", "↤", "genus", "ratio", "finge"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Runtime { field ← expr } and { field ↤ expr [via ...] [⊥ ...] } construction
 # =============================================================================
@@ -35,16 +37,16 @@ main {
     let record<x: int, y: u8> rec ← { x ← 20, y ↤ "42" ⊥ 0 }
     let Res ok ← variant Ok { v ↤ "99" ⊥ 0 }
 
-    print b.a
-    print b.b
-    print b.c
-    print b.d
-    print fallback.b
-    print inferred.b
-    print legacy.a
-    print rec.x
-    print rec.y
-    print ok
+    console.out ⇇ "§\n"(b.a)
+    console.out ⇇ "§\n"(b.b)
+    console.out ⇇ "§\n"(b.c)
+    console.out ⇇ "§\n"(b.d)
+    console.out ⇇ "§\n"(fallback.b)
+    console.out ⇇ "§\n"(inferred.b)
+    console.out ⇇ "§\n"(legacy.a)
+    console.out ⇇ "§\n"(rec.x)
+    console.out ⇇ "§\n"(rec.y)
+    console.out ⇇ "§\n"(ok)
 }
 
 +++ text stdout

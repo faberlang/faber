@@ -11,6 +11,8 @@ related = ["discerne", "casu", "discretio", "ut"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # discerne — Payload field aliases rename the fields a casu arm binds.
 # =============================================================================
@@ -56,10 +58,10 @@ main {
 
     match s {
         case Circle let r as radius {
-            print radius
+            console.out ⇇ "§\n"(radius)
         }
         case Rect let w as width, h {
-            print width * h
+            console.out ⇇ "§\n"(width * h)
         }
     }
 }

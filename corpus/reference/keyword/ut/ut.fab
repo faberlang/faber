@@ -13,6 +13,8 @@ related = ["ex", "argumenta"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ut — Introduces an alias name.
 # =============================================================================
@@ -44,7 +46,7 @@ fn greet(string loc) → string {
 }
 
 main {
-    print greet("Roma")
+    console.out ⇇ "§\n"(greet("Roma"))
 }
 
 +++ text stdout

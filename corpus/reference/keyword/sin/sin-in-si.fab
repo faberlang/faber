@@ -12,6 +12,8 @@ related = ["si", "secus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sin — Adds an else-if branch after a previous si branch.
 # =============================================================================
@@ -45,20 +47,20 @@ main {
     let int hour ← 14
 
     if hour ≺ 6 {
-        print "Late night"
+        console.out ⇇ "§\n"("Late night")
     }
     elif hour ≺ 12 {
-        print "Morning"
+        console.out ⇇ "§\n"("Morning")
     }
     elif hour ≺ 18 {
         # 14 ≽ 12 and 14 < 18
-        print "Afternoon"
+        console.out ⇇ "§\n"("Afternoon")
     }
     elif hour ≺ 22 {
-        print "Evening"
+        console.out ⇇ "§\n"("Evening")
     }
     else {
-        print "Night"
+        console.out ⇇ "§\n"("Night")
     }
 }
 

@@ -11,6 +11,8 @@ related = ["genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # genus — Nested mutation
 # =============================================================================
@@ -50,10 +52,10 @@ main {
     mut Out o ← Out { inner ← In { v ← 1 }, items ← [In { v ← 10 }] }
     o.inner.v ← 7
     o.items[0].v ← 11
-    print o.inner.v
-    print o.items[0].v
+    console.out ⇇ "§\n"(o.inner.v)
+    console.out ⇇ "§\n"(o.items[0].v)
     let In alias ← o.inner
-    print alias.v
+    console.out ⇇ "§\n"(alias.v)
 }
 
 +++ text stdout

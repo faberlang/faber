@@ -16,6 +16,8 @@ check_only = true
 
 +++ faber
 
+importa ex "norma:console"
+
 # =============================================================================
 # mutabilitas — a bounded `ref` view cannot escape by closure capture
 # =============================================================================
@@ -29,5 +31,5 @@ incipit {
 
     de lista<numerus, [4]> b ← a
     sit () captura → numerus read ← functio () captura → numerus ∴ b[0]
-    nota read()
+    console.out ⇇ "§\n"(read())
 }

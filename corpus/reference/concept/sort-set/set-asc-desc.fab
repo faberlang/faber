@@ -8,6 +8,8 @@ grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
 +++ faber
+importa ex "norma:console"
+
 # A set sorts into a list; the set itself is unchanged.
 incipit {
     varia copia<numerus> s ← vacua
@@ -15,9 +17,9 @@ incipit {
     s.adde(3)
     s.adde(5)
     s.adde(1)
-    nota ordinata via ascendens ex s
-    nota ordinata via descendens ex s
-    nota s.longitudo()
+    console.out ⇇ "§\n"(ordinata via ascendens ex s)
+    console.out ⇇ "§\n"(ordinata via descendens ex s)
+    console.out ⇇ "§\n"(s.longitudo())
 }
 
 +++ text stdout

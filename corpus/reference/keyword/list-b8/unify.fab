@@ -11,6 +11,8 @@ related = ["lista", "bits", "numerus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # list<b8> — a byte buffer: every list method works on it, and a number needs ↦ u8.
 # =============================================================================
@@ -69,16 +71,16 @@ main {
 
     # lista methods on a list<b8> receiver
     let int n ← describe(sig)
-    print n
+    console.out ⇇ "§\n"(n)
     let u8 first ← firstByte(sig)
-    print first
+    console.out ⇇ "§\n"(first)
 
     # a number appended as raw bits
     let u8 marker ← 255 ∷ u8
     let list<b8> grown ← appendByte(mut sig, marker)
-    print grown.length()
+    console.out ⇇ "§\n"(grown.length())
     let list<b8> crossed ← fromNumbers()
-    print crossed.length()
+    console.out ⇇ "§\n"(crossed.length())
 }
 
 +++ text stdout

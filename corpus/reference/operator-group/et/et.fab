@@ -13,6 +13,8 @@ related = ["aut", "non"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 test "and requires both operands" {
     assert (true and true) ≡ true
     assert (false and true) ≡ false
@@ -57,7 +59,7 @@ main {
     let bool licet ← true
     # verum et verum → verum
     let bool currit ← paratus and licet
-    print currit
+    console.out ⇇ "§\n"(currit)
 }
 
 +++ text stdout

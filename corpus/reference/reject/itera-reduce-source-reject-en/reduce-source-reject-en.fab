@@ -15,12 +15,14 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 # This exemplum intentionally fails to compile: a reduce expression is never
 # written in a loop header. Bind the reduced value to a name, then loop over it.
 main {
     let list<int> xs ← [3, 1, 2]
 
     for from reduce via sum from xs let x {
-        print x
+        console.out ⇇ "§\n"(x)
     }
 }

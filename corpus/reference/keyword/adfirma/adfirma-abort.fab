@@ -15,6 +15,8 @@ exit = 70
 stderr_contains = "abort: values differ"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # adfirma — A failed assert aborts the process: the run prints its earlier stdout and exits non-zero.
 # =============================================================================
@@ -35,9 +37,9 @@ stderr_contains = "abort: values differ"
 # =============================================================================
 
 main {
-    print "before"
+    console.out ⇇ "§\n"("before")
     assert 1 ≡ 2 panic "values differ"
-    print "after"
+    console.out ⇇ "§\n"("after")
 }
 
 +++ text stdout

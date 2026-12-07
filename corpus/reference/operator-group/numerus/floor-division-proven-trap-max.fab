@@ -16,6 +16,8 @@ exit = 70
 stderr_contains = "does not fit in `i32` (declaration of `cell`)"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # numerus — `s / 1` over an exact sum still traps at the declared store.
 # =============================================================================
@@ -36,7 +38,7 @@ stderr_contains = "does not fit in `i32` (declaration of `cell`)"
 fn halve(i32 a, i32 b) → void {
     let int s ← a + b
     let i32 cell ← s / 1
-    print cell
+    console.out ⇇ "§\n"(cell)
 }
 
 main {

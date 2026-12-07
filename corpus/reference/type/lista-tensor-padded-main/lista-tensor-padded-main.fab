@@ -11,6 +11,8 @@ related = ["lista", "tensor", "itera", "ex"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lista-tensor-padded-main — Route C padded-snapshot conversio (AEU-5).
 # =============================================================================
@@ -46,22 +48,22 @@ main {
 
     # Zero-fill snapshot: 3 live values followed by 5 numeric zeros.
     let tensor<float, [8]> t ← xs ↦ tensor<float, [8]>
-    print t.flatten()
+    console.out ⇇ "§\n"(t.flatten())
 
     # A ⊥ default names a different dead-slot fill (element-typed).
     let tensor<float, [8]> u ← xs ↦ tensor<float, [8]> ⊥ 1.0
-    print u.flatten()
+    console.out ⇇ "§\n"(u.flatten())
 
     # Length-reducing operations leave only the live prefix in the sanctioned
     # capacity-sized snapshot; the remaining lanes take the conversion's zero fill.
     let float ∪ none first ← xs.remove_first()
-    print first
+    console.out ⇇ "§\n"(first)
     let tensor<float, [8]> afterFirst ← xs ↦ tensor<float, [8]>
-    print afterFirst.flatten()
+    console.out ⇇ "§\n"(afterFirst.flatten())
     let float ∪ none last ← xs.remove_last()
-    print last
+    console.out ⇇ "§\n"(last)
     let tensor<float, [8]> afterLast ← xs ↦ tensor<float, [8]>
-    print afterLast.flatten()
+    console.out ⇇ "§\n"(afterLast.flatten())
 }
 
 +++ text stdout

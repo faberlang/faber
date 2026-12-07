@@ -12,6 +12,8 @@ related = ["textus", "scribe"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # § — String-template substitution holes inside quoted literals.
 # =============================================================================
@@ -39,8 +41,8 @@ locale = "en"
 
 main {
     let string nomen ← "Marcus"
-    print "Salve, §!"(nomen)
-    print "§ + § = §"(1, 2, 3)
+    console.out ⇇ "§\n"("Salve, §!"(nomen))
+    console.out ⇇ "§\n"("§ + § = §"(1, 2, 3))
 }
 
 +++ text stdout

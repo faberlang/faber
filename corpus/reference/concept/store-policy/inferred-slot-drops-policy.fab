@@ -10,6 +10,8 @@ syntax = "let _ x ← s"
 related = ["saturatus", "wrapping", "store-policy"]
 
 +++ faber
+import from "norma:console"
+
 fn id<T>(T x) → T {
     return x
 }
@@ -20,16 +22,16 @@ main {
     let _ sum ← high + 10
     let _ via_id ← id(high)
     mut _ mut_sum ← high + 10
-    print bare
-    print sum
-    print via_id
-    print mut_sum
+    console.out ⇇ "§\n"(bare)
+    console.out ⇇ "§\n"(sum)
+    console.out ⇇ "§\n"(via_id)
+    console.out ⇇ "§\n"(mut_sum)
 
     let wrapping<u8> wrap ← 200
     let _ wrap_bare ← wrap
     let _ wrap_sum ← wrap + 100
-    print wrap_bare
-    print wrap_sum
+    console.out ⇇ "§\n"(wrap_bare)
+    console.out ⇇ "§\n"(wrap_sum)
 }
 
 +++ text stdout

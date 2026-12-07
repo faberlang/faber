@@ -11,6 +11,8 @@ related = ["itera", "donec", "si", "rumpe"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn sum_prefix_while(list<int> xs, int limit) → int {
     mut int total ← 0
 
@@ -29,7 +31,7 @@ main {
         acc ← acc + x
     }
 
-    print acc
+    console.out ⇇ "§\n"(acc)
 
     mut int pos ← 0
 
@@ -37,10 +39,10 @@ main {
         pos ← pos + 1
     }
 
-    print pos
+    console.out ⇇ "§\n"(pos)
 
     for range 1 ‥ ∞ let k while k ≼ 3 {
-        print k
+        console.out ⇇ "§\n"(k)
     }
 
     let list<int> ys ← [10, 20, 30, 40, 50]
@@ -51,8 +53,8 @@ main {
         paired ← paired + step
     }
 
-    print paired
-    print sum_prefix_while([10, 20, 30], 5)
+    console.out ⇇ "§\n"(paired)
+    console.out ⇇ "§\n"(sum_prefix_while([10, 20, 30], 5))
 
     mut int ∪ none cur ← 3
     mut int countdown ← 0
@@ -68,7 +70,7 @@ main {
         }
     }
 
-    print countdown
+    console.out ⇇ "§\n"(countdown)
 
     mut int until_acc ← 0
 
@@ -76,7 +78,7 @@ main {
         until_acc ← until_acc + x
     }
 
-    print until_acc
+    console.out ⇇ "§\n"(until_acc)
 }
 
 +++ text stdout

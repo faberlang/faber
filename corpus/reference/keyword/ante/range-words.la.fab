@@ -11,6 +11,8 @@ related = ["ante", "usque", "‥", "…"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # Verba intervallorum — ante et usque
 # =============================================================================
@@ -26,20 +28,20 @@ locale = "la"
 incipit {
     # verbum et signum congruunt: 0, 1, 2
     itera ante 3 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera ab 0 ‥ 3 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     # verbum et signum congruunt: 0, 1, 2, 3
     itera usque 3 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 
     itera ab 0 … 3 sit i {
-        nota i
+        console.out ⇇ "§\n"(i)
     }
 }
 

@@ -11,6 +11,8 @@ related = ["↦", "⊥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # valor — valor ↦ genus extraction with missing-field defaults and mandatory-field failure via ⊥ recovery.
 # =============================================================================
@@ -80,23 +82,23 @@ main {
     let Persona roundtrip ← boxed ↦ Persona
     assert roundtrip.nomen ≡ "Marcus"
     assert roundtrip.regio ≡ "Roma"
-    print roundtrip.nomen
-    print roundtrip.regio
-    print roundtrip.born ↦ string
+    console.out ⇇ "§\n"(roundtrip.nomen)
+    console.out ⇇ "§\n"(roundtrip.regio)
+    console.out ⇇ "§\n"(roundtrip.born ↦ string)
 
     # Nullable fields still convert their inner cell: an out-of-range u8
     # fails the enclosing record conversion and selects its whole-record recovery.
     let json valid_doc ← { "n": 255 } ↦ json
     let NullableByte valid_byte ← valid_doc ↦ NullableByte
-    print valid_byte.n
+    console.out ⇇ "§\n"(valid_byte.n)
     let json fallback_doc ← { "n": 17 } ↦ json
     let NullableByte fallback_byte ← fallback_doc ↦ NullableByte
     let json oversized_doc ← { "n": 300 } ↦ json
     let NullableByte recovered_byte ← oversized_doc ↦ NullableByte ⊥ fallback_byte
-    print recovered_byte.n
+    console.out ⇇ "§\n"(recovered_byte.n)
     let json null_doc ← { "n": null } ↦ json
     let NullableByte absent_byte ← null_doc ↦ NullableByte
-    print absent_byte.n
+    console.out ⇇ "§\n"(absent_byte.n)
 }
 
 +++ text stdout

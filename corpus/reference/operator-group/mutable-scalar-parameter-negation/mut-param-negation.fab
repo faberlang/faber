@@ -11,6 +11,8 @@ related = ["mut", "float", "int", "d64"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Negation of mutable scalar parameters
 #
 # The parameter's mut access marker describes writable access; negation reads
@@ -31,13 +33,13 @@ fn negate_decimal(mut d64 p) → void {
 main {
     mut float f ← 2.5
     negate_float(mut f)
-    print f
+    console.out ⇇ "§\n"(f)
     mut i64 i ← 5
     negate_int(mut i)
-    print i
+    console.out ⇇ "§\n"(i)
     mut d64 d ← 2.5
     negate_decimal(mut d)
-    print d
+    console.out ⇇ "§\n"(d)
 }
 
 +++ text stdout

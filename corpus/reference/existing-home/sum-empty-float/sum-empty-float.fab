@@ -11,6 +11,8 @@ related = ["prima", "ultima", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn sum_return() → float {
     let list<float> none_yet ← empty
     return none_yet.sum()
@@ -55,13 +57,13 @@ fn sum_return() → float {
 
 main {
     let list<float> e ← empty
-    print e.sum()
+    console.out ⇇ "§\n"(e.sum())
     let float z ← e.sum()
-    print z
-    print e.sum() ≡ 0.0
+    console.out ⇇ "§\n"(z)
+    console.out ⇇ "§\n"(e.sum() ≡ 0.0)
     let list<float> f ← [1.5, 2.5]
-    print f.sum()
-    print sum_return()
+    console.out ⇇ "§\n"(f.sum())
+    console.out ⇇ "§\n"(sum_return())
 }
 
 +++ text stdout

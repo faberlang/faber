@@ -11,6 +11,8 @@ related = ["ordo", "genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # enum-usage — Enum values in use: compare, print, list, switch, class field.
 # =============================================================================
@@ -64,14 +66,14 @@ fn flip(S s) → S {
 main {
     let Color a ← Color.red
     let Color b ← Color.red
-    print a ≡ b
-    print a ≡ Color.green
-    print a
-    print Color.blue
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≡ Color.green)
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(Color.blue)
     mut Color m ← Color.green
     m ← Color.blue
-    print m ≡ Color.blue
-    print "§"(a)
+    console.out ⇇ "§\n"(m ≡ Color.blue)
+    console.out ⇇ "§\n"("§"(a))
     let list<Color> xs ← [Color.red, Color.blue, Color.green]
     mut int n ← 0
 
@@ -89,13 +91,13 @@ main {
         }
     }
 
-    print n
-    print xs[1] ≡ Color.blue
-    print xs.contains(Color.green)
+    console.out ⇇ "§\n"(n)
+    console.out ⇇ "§\n"(xs[1] ≡ Color.blue)
+    console.out ⇇ "§\n"(xs.contains(Color.green))
     mut Lamp l ← Lamp {}
-    print l.state
+    console.out ⇇ "§\n"(l.state)
     l.state ← flip(l.state)
-    print l.state
+    console.out ⇇ "§\n"(l.state)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["bits", "lista", "numerus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # octet — b8 for raw bits, u8 for a number, list<b8> for a byte run
 # =============================================================================
@@ -41,11 +43,11 @@ main {
     let b8 again ← number ↦ b8
     let list<b8> buffer ← |de ad be ef|
     let u8 first ← buffer[0] ↦ u8
-    print raw
-    print number
-    print again
-    print buffer.length()
-    print first
+    console.out ⇇ "§\n"(raw)
+    console.out ⇇ "§\n"(number)
+    console.out ⇇ "§\n"(again)
+    console.out ⇇ "§\n"(buffer.length())
+    console.out ⇇ "§\n"(first)
 }
 
 +++ text stdout

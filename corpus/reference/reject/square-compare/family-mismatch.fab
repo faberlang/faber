@@ -16,6 +16,8 @@ diagnostic = "E1727"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ⊏ — tensor and vector belong to different shaped families
 # =============================================================================
@@ -23,5 +25,5 @@ check_only = true
 main {
     let tf32[3] t ↤ [1.0, 2.0, 3.0]
     let vf32[3] v ↤ [2.0, 3.0, 4.0]
-    print t ⊏ v
+    console.out ⇇ "§\n"(t ⊏ v)
 }

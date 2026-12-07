@@ -14,6 +14,8 @@ exit = 70
 stderr_contains = "300 does not fit in `u8` (argument)"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # trapping — A `trapping<u8>` parameter takes an in-range argument and aborts the run on one that does not fit.
 # =============================================================================
@@ -45,12 +47,12 @@ fn hold(trapping<u8> given) → int {
 
 main {
     let int n ← 100
-    print hold(200)
-    print hold(n + 100)
-    print n + 200
-    print "before"
-    print hold(n + 200)
-    print "after"
+    console.out ⇇ "§\n"(hold(200))
+    console.out ⇇ "§\n"(hold(n + 100))
+    console.out ⇇ "§\n"(n + 200)
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(hold(n + 200))
+    console.out ⇇ "§\n"("after")
 }
 
 +++ text stdout

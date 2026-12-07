@@ -16,9 +16,11 @@ diagnostics = ["E1664"]
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 functio inspect(lista<numerus, [4]> values) {
     sit () captura → numerus read ← functio () captura → numerus ∴ values[0]
-    nota read()
+    console.out ⇇ "§\n"(read())
 }
 
 incipit {

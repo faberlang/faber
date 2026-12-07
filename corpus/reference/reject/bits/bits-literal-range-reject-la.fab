@@ -16,6 +16,8 @@ diagnostic = "E0843"
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # bits — A literal too wide for a bits cell is refused.
 # =============================================================================
@@ -35,5 +37,5 @@ check_only = true
 
 incipit {
     sit b8 x ← 0x1ff
-    nota x
+    console.out ⇇ "§\n"(x)
 }

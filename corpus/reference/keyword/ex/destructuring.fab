@@ -11,6 +11,8 @@ related = ["de", "ut", "ceteri"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ex — Extracts fields from a value into local bindings.
 # =============================================================================
@@ -63,7 +65,7 @@ main {
     let _ puncta ← [Punctum { x ← 1, y ← 2 }, Punctum { x ← 3, y ← 4 }]
 
     for from puncta let {x, y} {
-        print x + y
+        console.out ⇇ "§\n"(x + y)
     }
 
     # --- Labeled tuples: object_pattern binds by label ---
@@ -71,7 +73,7 @@ main {
     let list<tuple<gx: int, int>> paria ← [tuple<int, int> [50, 60], tuple<int, int> [70, 80]]
 
     for from paria let {gx} {
-        print gx
+        console.out ⇇ "§\n"(gx)
     }
 
     # --- Positional tuples: array_pattern over fixed-width rows ---
@@ -79,7 +81,7 @@ main {
     let list<tuple<int, int>> ordines ← [tuple<int, int> [10, 20], tuple<int, int> [30, 40]]
 
     for from ordines let [a, b] {
-        print a + b
+        console.out ⇇ "§\n"(a + b)
     }
 
     # --- Rest patterns: first element plus the remaining lista ---
@@ -87,13 +89,13 @@ main {
     let _ matricula ← [[1, 2, 3], [4, 5, 6]]
 
     for from matricula let [caput, rest cauda] {
-        print caput
-        print cauda[1]
+        console.out ⇇ "§\n"(caput)
+        console.out ⇇ "§\n"(cauda[1])
     }
 
     # --- Holes: `?` skips a slot ---
     for from ordines let [?, secundus] {
-        print secundus
+        console.out ⇇ "§\n"(secundus)
     }
 }
 

@@ -15,6 +15,8 @@ exit = 70
 stderr_contains = "map missing key"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Three reads of one entry — bracket, get, at
 # =============================================================================
@@ -47,45 +49,45 @@ main {
     m["c"] ← 3
 
     # shape
-    print m.length()
-    print m.is_empty()
-    print m.has("a")
-    print m.has("z")
+    console.out ⇇ "§\n"(m.length())
+    console.out ⇇ "§\n"(m.is_empty())
+    console.out ⇇ "§\n"(m.has("a"))
+    console.out ⇇ "§\n"(m.has("z"))
 
     # order is unspecified: always sort before printing keys or values
-    print sort via asc from m.keys()
-    print sort via asc from m.values()
+    console.out ⇇ "§\n"(sort via asc from m.keys())
+    console.out ⇇ "§\n"(sort via asc from m.values())
 
     # get: the value, or none
-    print m.get("a")
-    print m.get("z")
+    console.out ⇇ "§\n"(m.get("a"))
+    console.out ⇇ "§\n"(m.get("z"))
 
     # at: the value, or a report that a default or a handler takes
-    print m.at("a") ⊥ 0
-    print m.at("z") ⊥ (-1)
+    console.out ⇇ "§\n"(m.at("a") ⊥ 0)
+    console.out ⇇ "§\n"(m.at("z") ⊥ (-1))
 
     # bracket read: in the map only (a missing key would end the run)
-    print m["b"]
+    console.out ⇇ "§\n"(m["b"])
 
     # delete reports whether the key was there
-    print m.delete("b")
-    print m.delete("b")
-    print m.length()
+    console.out ⇇ "§\n"(m.delete("b"))
+    console.out ⇇ "§\n"(m.delete("b"))
+    console.out ⇇ "§\n"(m.length())
 
     # put overwrites; the bracket store writes too
     m.put("a", 10)
-    print m["a"]
+    console.out ⇇ "§\n"(m["a"])
 
     do {
-        print m.at("zz")
+        console.out ⇇ "§\n"(m.at("zz"))
     }
     catch err {
-        print "map at reported"
+        console.out ⇇ "§\n"("map at reported")
     }
 
-    print "before"
-    print m["zz"]
-    print "after"
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(m["zz"])
+    console.out ⇇ "§\n"("after")
 }
 
 +++ text stdout

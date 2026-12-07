@@ -11,6 +11,8 @@ related = ["fac", "cape", "dum"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     fac purus immutata generis {
         fac immutata { tacet }
@@ -27,7 +29,7 @@ incipit {
     fac immutata { tacet } cape err { tacet }
 
     sit () → numerus f ← functio () → numerus { fac purus { redde 1 } }
-    nota f()
+    console.out ⇇ "§\n"(f())
 }
 
 +++ text stdout

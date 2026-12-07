@@ -13,6 +13,8 @@ related = ["non est", "≡"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # est — Tests whether a value's runtime type is a given type.
 # =============================================================================
@@ -63,31 +65,31 @@ main {
     # Null checking with est
     let int ∪ none forsitan ← null
     let _ nihil_est ← forsitan is none
-    print nihil_est
+    console.out ⇇ "§\n"(nihil_est)
 
     # Boolean true comparison with ≡
     let _ enabled ← true
     let _ verum_est ← enabled ≡ true
-    print verum_est
+    console.out ⇇ "§\n"(verum_est)
 
     # Boolean false comparison with ≡
     let _ disabled ← false
     let _ falsum_est ← disabled ≡ false
-    print falsum_est
+    console.out ⇇ "§\n"(falsum_est)
 
     # Chained with logical operators
     let string ∪ none nomen ← null
     let _ defectum_debet ← nomen is none and enabled ≡ true
-    print defectum_debet
+    console.out ⇇ "§\n"(defectum_debet)
 
     # Parenthesized for clarity
     let _ utraque_nihil ← forsitan is none and nomen is none
-    print utraque_nihil
+    console.out ⇇ "§\n"(utraque_nihil)
 
     # Dynamic ignotum dispatch for nihil and exact boolean checks on bivalens
-    print explora(null)
-    print explora_bivalens(true)
-    print explora(42)
+    console.out ⇇ "§\n"(explora(null))
+    console.out ⇇ "§\n"(explora_bivalens(true))
+    console.out ⇇ "§\n"(explora(42))
 
     # --- Variant checks against concrete types ---
     #

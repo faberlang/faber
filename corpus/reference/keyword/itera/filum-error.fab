@@ -11,6 +11,8 @@ related = ["apud", "itera", "ex", "filum", "fac", "cape", "gregatim"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # filum-error — an error escaping a host `thread` lane follows the kernel
 # fault rule.
@@ -81,14 +83,14 @@ main {
         fill(src, mut out)
     }
     catch err {
-        print err
+        console.out ⇇ "§\n"(err)
     }
 
     do batch {
         fill(src, mut out)
     }
     catch err {
-        print err
+        console.out ⇇ "§\n"(err)
     }
 }
 

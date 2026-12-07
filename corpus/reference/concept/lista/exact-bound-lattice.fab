@@ -11,6 +11,8 @@ related = ["lista", "+", "↦", "↤"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # Exact-bound lista lattice — dynamic, inferred, and explicit capacities.
 # =============================================================================
@@ -56,13 +58,13 @@ main {
         let list<int, [4]> widened_expression ← dynamic_left ↦ list<int, [4]>
         mut list<int, [4]> widened_assignment ← [0, 0, 0, 0]
         widened_assignment ↤ dynamic_left
-        print widened_expression
-        print widened_assignment
+        console.out ⇇ "§\n"(widened_expression)
+        console.out ⇇ "§\n"(widened_assignment)
     }
 
-    print dynamic_sum
-    print inferred
-    print explicit
+    console.out ⇇ "§\n"(dynamic_sum)
+    console.out ⇇ "§\n"(inferred)
+    console.out ⇇ "§\n"(explicit)
 }
 
 +++ text stdout

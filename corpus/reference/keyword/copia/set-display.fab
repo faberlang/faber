@@ -11,6 +11,8 @@ related = ["copia", "lista", "intrinseca"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # copia — a set prints in list shape
 # =============================================================================
@@ -37,19 +39,19 @@ locale = "en"
 main {
     mut set<int> one ← empty
     one.add(3)
-    print one
+    console.out ⇇ "§\n"(one)
     mut set<string> name ← empty
     name.add("x")
-    print name
+    console.out ⇇ "§\n"(name)
     let set<int> blank ← empty
-    print blank
+    console.out ⇇ "§\n"(blank)
     mut set<int> several ← empty
     several.add(7)
     several.add(3)
     several.add(5)
     mut list<int> ordered ← several ↦ list<int>
     ordered.sort()
-    print ordered
+    console.out ⇇ "§\n"(ordered)
 }
 
 +++ text stdout

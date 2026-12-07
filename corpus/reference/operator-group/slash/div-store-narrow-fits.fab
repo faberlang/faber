@@ -10,6 +10,8 @@ related = ["/", "%"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # / — A quotient that fits the store slot stores the exact value
 # =============================================================================
@@ -28,9 +30,9 @@ locale = "en"
 main {
     let int big ← 100
     let i32 c ← big / 4
-    print c
+    console.out ⇇ "§\n"(c)
     let i32 neg ← big / -4
-    print neg
+    console.out ⇇ "§\n"(neg)
 }
 
 +++ text stdout

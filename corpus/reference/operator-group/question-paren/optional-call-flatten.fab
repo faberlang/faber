@@ -10,6 +10,8 @@ related = ["?(", "?[", "?."]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # Optional calls flatten nullable results, including nested chains.
 
 type Op = (int) → int ∪ none
@@ -26,9 +28,9 @@ fn factory() → Op ∪ none {
 
 main {
     let Op ∪ none f ← maybe
-    print f?(1)
+    console.out ⇇ "§\n"(f?(1))
     let Factory ∪ none make ← factory
-    print make?()?(1)
+    console.out ⇇ "§\n"(make?()?(1))
 }
 
 +++ text stdout

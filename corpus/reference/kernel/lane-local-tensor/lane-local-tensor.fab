@@ -9,6 +9,8 @@ related = ["nucleum", "tensor", "empty"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lane-local-tensor — per-lane [M] accumulator in a lane kernel
 # =============================================================================
@@ -70,7 +72,7 @@ main {
 
     for exclusive 2 let r {
         for exclusive 3 let k {
-            print out[[r, k]]
+            console.out ⇇ "§\n"(out[[r, k]])
         }
     }
 }

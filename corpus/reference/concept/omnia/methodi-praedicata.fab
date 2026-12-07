@@ -10,6 +10,8 @@ related = ["omnia", "quilibet", "filtrata", "requirit", "reice"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # omnia / quilibet — list predicate method twins.
 # =============================================================================
@@ -36,22 +38,22 @@ locale = "en"
 main {
     # Empty-list identities: all → true, any → false.
     let list<int> empty_values ← empty
-    print empty_values.all(fn (int d) ∴ d ≽ 0)
-    print empty_values.any(fn (int d) ∴ d ≺ 0)
+    console.out ⇇ "§\n"(empty_values.all(fn (int d) ∴ d ≽ 0))
+    console.out ⇇ "§\n"(empty_values.any(fn (int d) ∴ d ≺ 0))
 
     # Decisive element: -1 makes all non-negative false and any-negative true.
     let list<int> mixed ← [2, -1, 4]
-    print mixed.all(fn (int d) ∴ d ≽ 0)
-    print mixed.any(fn (int d) ∴ d ≺ 0)
+    console.out ⇇ "§\n"(mixed.all(fn (int d) ∴ d ≽ 0))
+    console.out ⇇ "§\n"(mixed.any(fn (int d) ∴ d ≺ 0))
 
     # Guard-shaped reject: the true `any` result throws into this catch.
     do {
         reject mixed.any(fn (int d) ∴ d ≺ 0) throw "negative dimension"
 
-        print "accepted"
+        console.out ⇇ "§\n"("accepted")
     }
     catch err {
-        print "caught: §"(err)
+        console.out ⇇ "§\n"("caught: §"(err))
     }
 }
 

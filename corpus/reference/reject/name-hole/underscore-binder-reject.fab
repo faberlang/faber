@@ -15,16 +15,18 @@ diagnostics = ["E0259", "E0323"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # `_` is the type hole (`let _ x ← e`); a name slot that binds nothing takes
 # `?` (operator ruling 2026-11-02). A loop binder that discards its value is
 # omitted whole: `for range 0 ‥ 3 { … }`.
 
 main {
     for range 0 ‥ 3 let _ {
-        print "never"
+        console.out ⇇ "§\n"("never")
     }
 
     let _ triplex ← [10, 20, 30]
     let [_, medius, ?] ← triplex
-    print medius
+    console.out ⇇ "§\n"(medius)
 }

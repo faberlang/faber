@@ -11,6 +11,8 @@ related = ["lege", "conversio", "scriptum"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # regex — Compile textus patterns to regex via ↦ regex.
 # =============================================================================
@@ -41,14 +43,14 @@ locale = "en"
 
 main {
     let regex digits ← "\\d+" ↦ regex
-    print digits
+    console.out ⇇ "§\n"(digits)
     let regex word ← "(?i)\\w+" ↦ regex
-    print word
+    console.out ⇇ "§\n"(word)
 
     # Template application → textus, then conversio to regex (dynamic path segments)
     let string tenant ← "acme"
     let regex homePath ← "/home/§/.*"(tenant) ↦ regex
-    print homePath
+    console.out ⇇ "§\n"(homePath)
 }
 
 +++ text stdout

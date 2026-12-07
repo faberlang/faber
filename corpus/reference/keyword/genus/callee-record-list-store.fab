@@ -11,6 +11,8 @@ related = ["genus", "lista", "functio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A record returned by a callee is appended to a list and index-stored into it, then read
 # back. The callee's frame is gone by the time of the read, so the list must own the
 # record, including the list field it carries.
@@ -41,9 +43,9 @@ fn fill(int n) → list<H> {
 main {
     let list<H> first ← fill(3)
     let list<H> second ← fill(1)
-    print first[1].values[2] + first[1].n
-    print first[1].values.length()
-    print second[1].values.length()
+    console.out ⇇ "§\n"(first[1].values[2] + first[1].n)
+    console.out ⇇ "§\n"(first[1].values.length())
+    console.out ⇇ "§\n"(second[1].values.length())
 }
 
 +++ text stdout

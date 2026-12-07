@@ -11,6 +11,8 @@ related = ["typus", "genus", "discerne"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ∪ — Union overlap access
 # =============================================================================
@@ -67,18 +69,18 @@ main {
     let Figura q ← Quadratum { nomen = "tabula", latus = 3 }
 
     # Shared method: each value runs its own member's `area`.
-    print describe(c)
-    print describe(q)
+    console.out ⇇ "§\n"(describe(c))
+    console.out ⇇ "§\n"(describe(q))
 
     # Shared method with an argument.
-    print c.scala(10)
-    print q.scala(10)
+    console.out ⇇ "§\n"(c.scala(10))
+    console.out ⇇ "§\n"(q.scala(10))
 
     # Shared field write through the union.
     mut Figura f ← Quadratum { nomen = "tessera", latus = 4 }
     f.nomen ← "mensa"
-    print f.nomen
-    print f.area()
+    console.out ⇇ "§\n"(f.nomen)
+    console.out ⇇ "§\n"(f.area())
 }
 
 +++ text stdout

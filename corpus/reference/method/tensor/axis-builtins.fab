@@ -11,6 +11,8 @@ related = ["tensor", "fractus", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # axis reductions: `t.sum(axis n)` and `t.mean(axis n)` remove axis n
 #
 # grid = [[1,2,3],[4,5,6]] (shape [2, 3]):
@@ -26,13 +28,13 @@ main {
     let tf32[3] down ← grid.sum(axis 0)
     let tf32[2] across ← grid.sum(axis 1)
     let tf32[2] means ← grid.mean(axis 1)
-    print down[0]
-    print down[1]
-    print down[2]
-    print across[0]
-    print across[1]
-    print means[0]
-    print means[1]
+    console.out ⇇ "§\n"(down[0])
+    console.out ⇇ "§\n"(down[1])
+    console.out ⇇ "§\n"(down[2])
+    console.out ⇇ "§\n"(across[0])
+    console.out ⇇ "§\n"(across[1])
+    console.out ⇇ "§\n"(means[0])
+    console.out ⇇ "§\n"(means[1])
 }
 
 +++ text stdout

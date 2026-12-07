@@ -6,6 +6,8 @@ locale = "en"
 category = "loop"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> input ← [2, 4, 6]
     let list<int> other ← [10, 20, 30]
@@ -16,9 +18,9 @@ main {
         output[i] ← i
     }
 
-    print output[0]
-    print output[1]
-    print output[2]
+    console.out ⇇ "§\n"(output[0])
+    console.out ⇇ "§\n"(output[1])
+    console.out ⇇ "§\n"(output[2])
 
     mut list<int> broadcast ← [0, 0, 0]
 
@@ -27,9 +29,9 @@ main {
         broadcast[i] ← i
     }
 
-    print broadcast[0]
-    print broadcast[1]
-    print broadcast[2]
+    console.out ⇇ "§\n"(broadcast[0])
+    console.out ⇇ "§\n"(broadcast[1])
+    console.out ⇇ "§\n"(broadcast[2])
 }
 
 +++ text stdout

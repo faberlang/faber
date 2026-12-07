@@ -10,6 +10,8 @@ related = ["tensor", "radical-scalar", "radical-int-reject"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # √ ∛ ∜ — prefix radicals over a float tensor.
 # =============================================================================
@@ -38,17 +40,17 @@ main {
     let list<f32> roots ← [1.0, 4.0, 9.0]
     let tensor<f32, [3]> squares ← roots ↦ tensor<f32, [3]>
     let tensor<f32, [3]> root ← √ squares
-    print root.flatten()
+    console.out ⇇ "§\n"(root.flatten())
     let tensor<f32, [3]> lifted ← √ squares + 1.0
-    print lifted.flatten()
+    console.out ⇇ "§\n"(lifted.flatten())
     let list<f32> cubes ← [-8.0, 1.0, 27.0]
     let tensor<f32, [3]> signed ← cubes ↦ tensor<f32, [3]>
     let tensor<f32, [3]> cuberoot ← ∛ signed
-    print cuberoot.flatten()
+    console.out ⇇ "§\n"(cuberoot.flatten())
     let list<f32> fourths ← [16.0, 81.0, 256.0]
     let tensor<f32, [3]> powers ← fourths ↦ tensor<f32, [3]>
     let tensor<f32, [3]> fourth ← ∜ powers
-    print fourth.flatten()
+    console.out ⇇ "§\n"(fourth.flatten())
 }
 
 +++ text stdout

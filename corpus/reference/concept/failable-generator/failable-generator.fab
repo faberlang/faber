@@ -11,6 +11,8 @@ related = ["functio", "⇥", "fac", "cape", "iace", "cede"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # generator — A failable generator and its async sibling
 # =============================================================================
@@ -63,20 +65,20 @@ fn agen(int n) async generator → int ⇥ string {
 main async {
     do {
         for from gen(5) let x {
-            print x
+            console.out ⇇ "§\n"(x)
         }
     }
     catch e {
-        print "caught §"(e)
+        console.out ⇇ "§\n"("caught §"(e))
     }
 
     do {
         for from agen(5) let x {
-            print x
+            console.out ⇇ "§\n"(x)
         }
     }
     catch e {
-        print "caught §"(e)
+        console.out ⇇ "§\n"("caught §"(e))
     }
 }
 

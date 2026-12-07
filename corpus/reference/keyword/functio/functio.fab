@@ -13,6 +13,8 @@ related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — Declares a named function or method
 # =============================================================================
@@ -40,12 +42,12 @@ locale = "en"
 
 # Function with no parameters, no return
 fn saluta() → void {
-    print "Salve, Mundus!"
+    console.out ⇇ "§\n"("Salve, Mundus!")
 }
 
 # Function with parameter, no explicit return type
 fn dic(string verbum) → void {
-    print verbum
+    console.out ⇇ "§\n"(verbum)
 }
 
 # Function with return type
@@ -62,8 +64,8 @@ main {
     saluta()
     dic("Bonum diem!")
     let string rex ← nomen()
-    print rex
-    print duplica(21)
+    console.out ⇇ "§\n"(rex)
+    console.out ⇇ "§\n"(duplica(21))
 }
 
 +++ text stdout

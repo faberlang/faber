@@ -11,6 +11,8 @@ related = ["↦", "list", "int", "float"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Sized numeric scalar to a fixed-width byte string.
 # =============================================================================
@@ -54,14 +56,14 @@ main {
     let list<b8, [2]> be ← n ↦ list<b8, [2]> via be
     let list<b8> le_raw ← le ↦ list<b8>
     let list<b8> be_raw ← be ↦ list<b8>
-    print le_raw[0] ↦ u8
-    print be_raw[0] ↦ u8
-    print le_raw ↦ u16 via le
-    print be_raw ↦ u16 via be
+    console.out ⇇ "§\n"(le_raw[0] ↦ u8)
+    console.out ⇇ "§\n"(be_raw[0] ↦ u8)
+    console.out ⇇ "§\n"(le_raw ↦ u16 via le)
+    console.out ⇇ "§\n"(be_raw ↦ u16 via be)
     let f32 x ← 1.5
     let list<b8, [4]> fb ← x ↦ list<b8, [4]> via le
     let list<b8> fb_raw ← fb ↦ list<b8>
-    print fb_raw ↦ f32 via le
+    console.out ⇇ "§\n"(fb_raw ↦ f32 via le)
 }
 
 +++ text stdout

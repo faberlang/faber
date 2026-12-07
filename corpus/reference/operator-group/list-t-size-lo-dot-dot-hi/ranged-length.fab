@@ -12,6 +12,8 @@ related = ["lista", "‥", "…", "trapping<W, lo ‥ hi>"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # list<T, [lo ‥ hi]> — a length range
 # =============================================================================
@@ -38,11 +40,11 @@ locale = "en"
 main {
     # Never empty: first and last are plain ints.
     mut list<int, [1 … ∞]> xs ← [1, 2, 3]
-    print xs.first()
-    print xs.last()
-    print xs.length()
+    console.out ⇇ "§\n"(xs.first())
+    console.out ⇇ "§\n"(xs.last())
+    console.out ⇇ "§\n"(xs.length())
     xs.append(4)
-    print xs
+    console.out ⇇ "§\n"(xs)
 
     # Lengths 2 to 4: the fifth push does not fit.
     mut list<int, [2 ‥ 5]> ys ← [10, 20]
@@ -51,34 +53,34 @@ main {
         ys.append(30)
         ys.append(40)
         ys.append(50)
-        print "unreachable"
+        console.out ⇇ "§\n"("unreachable")
     }
     catch err {
-        print "full: §"(err)
+        console.out ⇇ "§\n"("full: §"(err))
     }
 
-    print ys
+    console.out ⇇ "§\n"(ys)
 
     # Removal stops at the minimum.
     do {
-        print ys.remove_last()
-        print ys.remove_last()
-        print ys.remove_last()
-        print "unreachable"
+        console.out ⇇ "§\n"(ys.remove_last())
+        console.out ⇇ "§\n"(ys.remove_last())
+        console.out ⇇ "§\n"(ys.remove_last())
+        console.out ⇇ "§\n"("unreachable")
     }
     catch err {
-        print "min: §"(err)
+        console.out ⇇ "§\n"("min: §"(err))
     }
 
-    print ys
+    console.out ⇇ "§\n"(ys)
 
     # The sugar and the range are one type.
     let list<int> plain ← [7, 8]
     let list<int, [0 … ∞]> open ← plain
     let list<int, [3]> sized ← [1, 2, 3]
     let list<int, [0 … 3]> same ← copy sized
-    print open
-    print same
+    console.out ⇇ "§\n"(open)
+    console.out ⇇ "§\n"(same)
 }
 
 +++ text stdout

@@ -18,8 +18,10 @@ exit = 70
 stderr_contains = "iteration sources must have equal length"
 
 +++ faber
+import from "norma:console"
+
 fn bound(int n) → int {
-    print "bound", n
+    console.out ⇇ "§ §\n"("bound", n)
     return n
 }
 
@@ -28,7 +30,7 @@ main {
         return (10 * acc + i + j) / (i - i)
     }
 
-    print total
+    console.out ⇇ "§\n"(total)
 }
 
 +++ text stdout

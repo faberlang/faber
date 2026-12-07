@@ -11,13 +11,15 @@ related = ["itera", "conversio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     for exclusive 0 let n ↦ u8 {
-        print n
+        console.out ⇇ "§\n"(n)
     }
 
     for range 254 … 256 let n ↦ u8 ⊥ 7 {
-        print n
+        console.out ⇇ "§\n"(n)
     }
 }
 

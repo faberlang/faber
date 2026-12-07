@@ -11,6 +11,8 @@ related = ["fractus-math", "tensor", "fractus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # fractus-trig — Inverse and hyperbolic trigonometry on a scalar float
 # =============================================================================
@@ -49,34 +51,34 @@ main {
     let f64 two ← -2.0
     let f64 one_half ← 1.5
     let f64 ten ← 10.0
-    print close("asin", half.asin(), 0.5235987755982988)
-    print close("asin", quarter.asin(), -0.25268025514207865)
-    print close("acos", half.acos(), 1.0471975511965976)
-    print close("acos", quarter.acos(), 1.8234765819369751)
-    print close("atan", half.atan(), 0.46364760900080615)
-    print close("atan", three.atan(), -1.2490457723982544)
-    print close("sinh", half.sinh(), 0.5210953054937474)
-    print close("sinh", two.sinh(), -3.6268604078470186)
-    print close("cosh", half.cosh(), 1.1276259652063807)
-    print close("cosh", two.cosh(), 3.7621956910836314)
-    print close("tanh", half.tanh(), 0.46211715726000974)
-    print close("tanh", two.tanh(), -0.9640275800758169)
-    print close("asinh", half.asinh(), 0.48121182505960347)
-    print close("asinh", two.asinh(), -1.4436354751788103)
-    print close("acosh", one_half.acosh(), 0.9624236501192069)
-    print close("acosh", ten.acosh(), 2.993222846126381)
-    print close("atanh", half.atanh(), 0.5493061443340549)
-    print close("atanh", quarter.atanh(), -0.2554128118829953)
+    console.out ⇇ "§\n"(close("asin", half.asin(), 0.5235987755982988))
+    console.out ⇇ "§\n"(close("asin", quarter.asin(), -0.25268025514207865))
+    console.out ⇇ "§\n"(close("acos", half.acos(), 1.0471975511965976))
+    console.out ⇇ "§\n"(close("acos", quarter.acos(), 1.8234765819369751))
+    console.out ⇇ "§\n"(close("atan", half.atan(), 0.46364760900080615))
+    console.out ⇇ "§\n"(close("atan", three.atan(), -1.2490457723982544))
+    console.out ⇇ "§\n"(close("sinh", half.sinh(), 0.5210953054937474))
+    console.out ⇇ "§\n"(close("sinh", two.sinh(), -3.6268604078470186))
+    console.out ⇇ "§\n"(close("cosh", half.cosh(), 1.1276259652063807))
+    console.out ⇇ "§\n"(close("cosh", two.cosh(), 3.7621956910836314))
+    console.out ⇇ "§\n"(close("tanh", half.tanh(), 0.46211715726000974))
+    console.out ⇇ "§\n"(close("tanh", two.tanh(), -0.9640275800758169))
+    console.out ⇇ "§\n"(close("asinh", half.asinh(), 0.48121182505960347))
+    console.out ⇇ "§\n"(close("asinh", two.asinh(), -1.4436354751788103))
+    console.out ⇇ "§\n"(close("acosh", one_half.acosh(), 0.9624236501192069))
+    console.out ⇇ "§\n"(close("acosh", ten.acosh(), 2.993222846126381))
+    console.out ⇇ "§\n"(close("atanh", half.atanh(), 0.5493061443340549))
+    console.out ⇇ "§\n"(close("atanh", quarter.atanh(), -0.2554128118829953))
 
     let f64 out ← 2.0
     let f64 low ← 0.5
     let f64 pole ← 1.0
     let f64 far ← -1000.0
-    print out.asin()
-    print low.acosh()
-    print pole.atanh()
-    print far.sinh()
-    print far.cosh()
+    console.out ⇇ "§\n"(out.asin())
+    console.out ⇇ "§\n"(low.acosh())
+    console.out ⇇ "§\n"(pole.atanh())
+    console.out ⇇ "§\n"(far.sinh())
+    console.out ⇇ "§\n"(far.cosh())
 }
 
 +++ text stdout

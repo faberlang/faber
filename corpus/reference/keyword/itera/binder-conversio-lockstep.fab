@@ -11,10 +11,12 @@ related = ["itera", "conversio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     for exclusive 2 with inclusive 1 let x ↦ f32 with y ↦ string if x ≻ 0.0 {
-        print x
-        print y
+        console.out ⇇ "§\n"(x)
+        console.out ⇇ "§\n"(y)
     }
 }
 

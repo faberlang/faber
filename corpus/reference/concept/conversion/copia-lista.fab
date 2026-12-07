@@ -11,6 +11,8 @@ related = ["↦", "lista", "copia"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — lista ↦ copia and copia ↦ lista read their source.
 # =============================================================================
@@ -42,21 +44,21 @@ locale = "en"
 main {
     mut list<int> xs ← [3, 1, 2, 1]
     mut set<int> unique ← xs ↦ set<int>
-    print unique.length()
-    print xs
+    console.out ⇇ "§\n"(unique.length())
+    console.out ⇇ "§\n"(xs)
     mut list<int> first ← unique ↦ list<int>
     first.sort()
-    print first
-    print unique.length()
+    console.out ⇇ "§\n"(first)
+    console.out ⇇ "§\n"(unique.length())
     mut list<int> second ← unique ↦ list<int>
     second.sort()
-    print second
+    console.out ⇇ "§\n"(second)
     mut list<string> names ← ["a", "b", "a"]
     mut set<string> nameSet ← names ↦ set<string>
     mut list<string> nameList ← nameSet ↦ list<string>
     nameList.sort()
-    print nameList
-    print names
+    console.out ⇇ "§\n"(nameList)
+    console.out ⇇ "§\n"(names)
 }
 
 +++ text stdout

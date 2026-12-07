@@ -11,6 +11,8 @@ related = ["ex", "fixum", "de"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # itera varia — the mutable loop binder
 # =============================================================================
@@ -46,7 +48,7 @@ main {
 
     for from valores let mut v {
         v ← v * 10
-        print v
+        console.out ⇇ "§\n"(v)
     }
 }
 

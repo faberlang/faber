@@ -9,6 +9,8 @@ canonical = false
 summary = "A failable call whose size parameter is bound by several tensor arguments checks their shapes first; it runs even when the error type is a genus."
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # failable shape-checked call — a genus error channel
 # =============================================================================
@@ -45,11 +47,11 @@ fn outer(int n) → f32 ⇥ Fault {
 
 main {
     do {
-        print outer(3)
-        print outer(0)
+        console.out ⇇ "§\n"(outer(3))
+        console.out ⇇ "§\n"(outer(0))
     }
     catch err {
-        print err.why
+        console.out ⇇ "§\n"(err.why)
     }
 }
 

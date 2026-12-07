@@ -11,6 +11,8 @@ related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "saturating"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # saturating<f32|f64, lo … hi> — clamp at the store, preserve -0.0
 # =============================================================================
@@ -24,33 +26,33 @@ locale = "en"
 main {
     let saturating<f64, 0.0 … 1.0> a ← 0.75
     # Arithmetic is unclamped; only the store clamps.
-    print a * 2.0
+    console.out ⇇ "§\n"(a * 2.0)
     let saturating<f64, 0.0 … 1.0> hi_clamped ← a * 2.0
     let saturating<f64, 0.0 … 1.0> lo_clamped ← a - 2.0
-    print hi_clamped
-    print lo_clamped
+    console.out ⇇ "§\n"(hi_clamped)
+    console.out ⇇ "§\n"(lo_clamped)
 
     # Preserving `-0.0` inside `0.0 … 1.0` (both store and explicit conversion).
     let saturating<f64, 0.0 … 1.0> neg_zero ← -0.0
-    print neg_zero
-    print 1.0 ÷ (neg_zero ↦ f64)
+    console.out ⇇ "§\n"(neg_zero)
+    console.out ⇇ "§\n"(1.0 ÷ (neg_zero ↦ f64))
     let f64 raw_neg_zero ← -0.0
     let saturating<f32, 0.0 … 1.0> conv_neg_zero ← raw_neg_zero ↦ saturating<f32, 0.0 … 1.0>
-    print 1.0 ÷ (conv_neg_zero ↦ f64)
+    console.out ⇇ "§\n"(1.0 ÷ (conv_neg_zero ↦ f64))
 
     # Inclusive `0.0 … ∞` keeps +∞; half-open `0.0 ‥ ∞` clamps +∞ to MAX.
     let saturating<f64, 0.0 … ∞> keep_inf ← ∞
     let saturating<f64, 0.0 ‥ ∞> clamp_inf ← ∞
-    print keep_inf
-    print clamp_inf
+    console.out ⇇ "§\n"(keep_inf)
+    console.out ⇇ "§\n"(clamp_inf)
 
     # Half-open `0.0 ‥ 1.0` clamps to the next float below 1.0 at the cell width.
     let saturating<f64, 0.0 ‥ 1.0> half_f64 ← 2.0
     let saturating<f32, 0.0 ‥ 1.0> half_f32 ← 2.0
-    print half_f64 ≺ 1.0
-    print half_f32 ≺ 1.0
-    print half_f64
-    print half_f32
+    console.out ⇇ "§\n"(half_f64 ≺ 1.0)
+    console.out ⇇ "§\n"(half_f32 ≺ 1.0)
+    console.out ⇇ "§\n"(half_f64)
+    console.out ⇇ "§\n"(half_f32)
 }
 
 +++ text stdout

@@ -14,6 +14,8 @@ locale = "en"
 check_only = false
 
 +++ faber
+import from "norma:console"
+
 fn kept(list<f64> xs, list<bool> keep) → int ⇥ string {
     require xs.length() ≡ keep.length() throw "lengths differ"
 
@@ -53,20 +55,20 @@ fn adjacent_pairs(list<i16> xs) → int {
 
 main {
     do {
-        print kept([1.0, 2.0, 3.0], [true, false, true])
+        console.out ⇇ "§\n"(kept([1.0, 2.0, 3.0], [true, false, true]))
     }
     catch err {
-        print err
+        console.out ⇇ "§\n"(err)
     }
 
     do {
-        print guarded_by_reject([1, 4], [1, 2])
+        console.out ⇇ "§\n"(guarded_by_reject([1, 4], [1, 2]))
     }
     catch err {
-        print err
+        console.out ⇇ "§\n"(err)
     }
 
-    print adjacent_pairs([1, 4, 6])
+    console.out ⇇ "§\n"(adjacent_pairs([1, 4, 6]))
 }
 
 +++ text stdout

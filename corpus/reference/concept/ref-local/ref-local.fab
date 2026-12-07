@@ -8,6 +8,8 @@ summary = "A ref local is a re-pointable name that reads through to a place."
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A `ref` local names a place and reads through it. The name may be re-pointed
 # to another place; a write through the name is refused.
 
@@ -29,11 +31,11 @@ main {
     let Cell a ← Cell { value = 4 }
     let Cell b ← Cell { value = 9 }
     ref Cell cur ← a
-    print cur.value
+    console.out ⇇ "§\n"(cur.value)
     cur ← b
-    print cur.value
-    print pick(a, b, true)
-    print pick(a, b, false)
+    console.out ⇇ "§\n"(cur.value)
+    console.out ⇇ "§\n"(pick(a, b, true))
+    console.out ⇇ "§\n"(pick(a, b, false))
 }
 
 +++ text stdout

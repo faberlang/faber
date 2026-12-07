@@ -11,6 +11,8 @@ related = ["bits", "bits-display", "optionalis"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # bits — Display of optional and nested bits values
 # =============================================================================
@@ -37,24 +39,24 @@ incipit {
     # a present optional scalar prints as the b8 it holds
     sit b8 sample ← 255
     sit b8 ∪ nihil present ← sample
-    nota present
+    console.out ⇇ "§\n"(present)
 
     # an absent optional scalar prints nihil
     sit b8 ∪ nihil absent ← nulla
-    nota absent
+    console.out ⇇ "§\n"(absent)
 
     # a present optional list prints each element in hex
     sit lista<b8> raw ← [222, 173]
     sit lista<b8> ∪ nihil bytes ← raw
-    nota bytes
+    console.out ⇇ "§\n"(bytes)
 
     # an absent optional list prints nihil
     sit lista<b8> ∪ nihil missing ← nulla
-    nota missing
+    console.out ⇇ "§\n"(missing)
 
     # a nested list keeps its inner brackets
     sit lista<lista<b8>> rows ← [[1], [2, 255]]
-    nota rows
+    console.out ⇇ "§\n"(rows)
 }
 
 +++ text stdout

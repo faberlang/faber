@@ -12,6 +12,8 @@ related = ["genus", "∷", "ignotum", "tabula"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # valor — JSON-shaped dynamic value literal for open object-shaped data.
 # =============================================================================
@@ -51,13 +53,13 @@ main {
     # --- Empty and simple records ---
 
     let json void ← {}
-    print void
+    console.out ⇇ "§\n"(void)
     let json punctum ← { "x": 10, "y": 20 }
-    print punctum
+    console.out ⇇ "§\n"(punctum)
 
     # Text keys and constant values
     let json forma ← { "clavis": 42 }
-    print forma
+    console.out ⇇ "§\n"(forma)
 
     # NOTE: JSON valor literals accept only constant values (strings, numbers,
     # booleans, null, nested objects/arrays). For variable-backed field
@@ -66,7 +68,7 @@ main {
     # --- Nested valor ---
 
     let json nidum ← { "extra": { "medium": 1 } }
-    print nidum
+    console.out ⇇ "§\n"(nidum)
 }
 
 +++ text stdout

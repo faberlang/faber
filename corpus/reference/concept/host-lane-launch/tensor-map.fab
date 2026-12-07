@@ -6,6 +6,8 @@ locale = "en"
 category = "loop"
 
 +++ faber
+import from "norma:console"
+
 main {
     let tensor<int, [3]> tensor_input ← [1, 2, 3] ↦ tensor<int, [3]>
     mut list<int> tensor_output ← [0, 0, 0]
@@ -14,9 +16,9 @@ main {
         tensor_output[i] ← value
     }
 
-    print tensor_output[0]
-    print tensor_output[1]
-    print tensor_output[2]
+    console.out ⇇ "§\n"(tensor_output[0])
+    console.out ⇇ "§\n"(tensor_output[1])
+    console.out ⇇ "§\n"(tensor_output[2])
 
     let tensor<f32, [2]> narrow_input ← [4.0, 5.0] ↦ tensor<f32, [2]>
     mut list<f32> narrow_output ← [0.0, 0.0]

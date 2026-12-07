@@ -15,11 +15,13 @@ diagnostic = "E1535"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
     mut list<int, [4]> a ← [1]
     mut list<int, [4]> other ← [2]
     ref list<int, [4]> b ← a
     b ← when true then a else other
     other[0] ← 9
-    print b[0]
+    console.out ⇇ "§\n"(b[0])
 }

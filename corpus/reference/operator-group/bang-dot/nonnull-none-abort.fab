@@ -13,6 +13,8 @@ locale = "en"
 exit = 70
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # !. — A non-null assertion on a missing value aborts the run: stdout before it is printed, the run exits non-zero.
 # =============================================================================
@@ -45,11 +47,11 @@ fn find(bool present) → Persona ∪ none {
 
 main {
     let Persona ∪ none here ← find(true)
-    print here!.nomen
+    console.out ⇇ "§\n"(here!.nomen)
     let Persona ∪ none gone ← find(false)
-    print "before"
-    print gone!.nomen
-    print "after"
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(gone!.nomen)
+    console.out ⇇ "§\n"("after")
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["importa", "ex", "publica", "ut", "nomen"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # importa — braced record fields in a Latin file
 # =============================================================================
@@ -34,7 +36,7 @@ locale = "la"
 
 importa ex "norma:text" publica sit t
 
-nota "braced-fields-la"
+console.out ⇇ "§\n"("braced-fields-la")
 
 +++ text stdout
 braced-fields-la

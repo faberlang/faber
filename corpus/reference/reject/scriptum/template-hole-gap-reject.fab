@@ -16,6 +16,8 @@ diagnostic = "E0757"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # scriptum — numbered holes must be contiguous
 # =============================================================================
@@ -40,5 +42,5 @@ check_only = true
 
 main {
     let string out ← "§0 and §2"("a", "b", "c")
-    print out
+    console.out ⇇ "§\n"(out)
 }

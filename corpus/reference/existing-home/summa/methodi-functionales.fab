@@ -11,6 +11,8 @@ related = ["prima", "ultima", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # summa — Returns the sum of numeric list elements.
 # =============================================================================
@@ -50,10 +52,10 @@ main {
     let list<int> duplicata ← res.map(fn (int x) ∴ x * 2)
     let int summa ← res.reduce(fn (int collectus, int x) ∴ collectus + x, 0)
     let list<int> cumulata ← res.cumulate(fn (int collectus, int x) ∴ collectus + x, 0)
-    print pares
-    print duplicata
-    print summa
-    print cumulata
+    console.out ⇇ "§\n"(pares)
+    console.out ⇇ "§\n"(duplicata)
+    console.out ⇇ "§\n"(summa)
+    console.out ⇇ "§\n"(cumulata)
 }
 
 +++ text stdout

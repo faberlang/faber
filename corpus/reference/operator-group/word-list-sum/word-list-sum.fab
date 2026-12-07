@@ -11,6 +11,8 @@ related = ["wrapping", "saturating", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # word-list-sum — a list sum over words is exact until the store.
 # =============================================================================
@@ -44,13 +46,13 @@ locale = "en"
 
 main {
     let list<wrapping<u8>> ws ← [200, 100]
-    print ws.sum()
+    console.out ⇇ "§\n"(ws.sum())
     let wrapping<u8> wrapped ← ws.sum()
-    print wrapped
+    console.out ⇇ "§\n"(wrapped)
     let list<saturating<u8>> ss ← [200, 100]
-    print ss.sum()
+    console.out ⇇ "§\n"(ss.sum())
     let saturating<u8> clamped ← ss.sum()
-    print clamped
+    console.out ⇇ "§\n"(clamped)
 }
 
 +++ text stdout

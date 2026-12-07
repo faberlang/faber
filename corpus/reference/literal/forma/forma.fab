@@ -12,6 +12,8 @@ related = ["scriptum", "textus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # forma — Captured backtick templates for bound payloads.
 # =============================================================================
@@ -44,11 +46,11 @@ main {
         where tenant_id = §
           and plan = §
     `(tenantId, plan)
-    print q.template
+    console.out ⇇ "§\n"(q.template)
     let forma indexed ← `where tenant_id = §0 or parent_tenant_id = §0`(tenantId)
-    print indexed.template
+    console.out ⇇ "§\n"(indexed.template)
     let forma bare ← `select 1`
-    print bare.template
+    console.out ⇇ "§\n"(bare.template)
 }
 
 +++ text stdout

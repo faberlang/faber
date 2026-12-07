@@ -13,6 +13,8 @@ locale = "en"
 [case.targets.python]
 
 +++ faber
+import from "norma:console"
+
 # A scan preserves the source shape and includes the current term by default.
 # An exclusive sum emits the identity before incorporating each current term.
 @ public
@@ -45,8 +47,8 @@ test "inclusive and exclusive prefixes" {
 
 main {
     let tf32[4] xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
-    print prefixes(xs)
-    print prior_prefixes(xs)
+    console.out ⇇ "§\n"(prefixes(xs))
+    console.out ⇇ "§\n"(prior_prefixes(xs))
 }
 
 +++ text stdout

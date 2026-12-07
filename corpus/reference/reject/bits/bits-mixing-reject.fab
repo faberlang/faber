@@ -16,6 +16,8 @@ diagnostic = "E1108"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — A bits value does not mix with a number or another width.
 # =============================================================================
@@ -36,5 +38,5 @@ check_only = true
 main {
     let b8 a ← 0x0f
     let u8 n ← 3
-    print a ∧ n
+    console.out ⇇ "§\n"(a ∧ n)
 }

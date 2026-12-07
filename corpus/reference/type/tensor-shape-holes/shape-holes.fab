@@ -10,6 +10,8 @@ related = ["tensor", "magnitudo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A whole-shape type hole inherits static rank from the constructor's shape
 # list. A single shape-list hole in the conversion target is solved from the
 # flat count; reshape solves its hole from the receiver's element count.
@@ -31,11 +33,11 @@ main {
     # target axis comes from the expected result shape.
     let tf32[3] row ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
     let tf32[2, 3] witnessed ← row.expanded([_, 3])
-    print shaped.shape()
-    print reshaped.shape()
-    print whole_shape.shape()
-    print mapped.shape()
-    print witnessed.shape()
+    console.out ⇇ "§\n"(shaped.shape())
+    console.out ⇇ "§\n"(reshaped.shape())
+    console.out ⇇ "§\n"(whole_shape.shape())
+    console.out ⇇ "§\n"(mapped.shape())
+    console.out ⇇ "§\n"(witnessed.shape())
 }
 
 +++ text stdout

@@ -15,12 +15,14 @@ diagnostics = ["E1069"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn lift<signed I>(I a) → I {
     let I x ← 960
     return x + a
 }
 
 main {
-    print lift(1 ↦ i16)
-    print lift(1 ↦ i8)
+    console.out ⇇ "§\n"(lift(1 ↦ i16))
+    console.out ⇇ "§\n"(lift(1 ↦ i8))
 }

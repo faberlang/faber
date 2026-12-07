@@ -11,6 +11,8 @@ related = ["itera-ex-bounded-lista", "lista", "ex", "itera", "longitudo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # itera-ex-bounded-lista-above-ten — value loop above the Route B split cap.
 # =============================================================================
@@ -52,9 +54,9 @@ fn count(list<int, [64]> xs) → int {
 
 main {
     let list<f32, [12]> w ← [1.5, 2.5]
-    print total(w)
+    console.out ⇇ "§\n"(total(w))
     let list<int, [64]> xs ← [1, 2, 3]
-    print count(xs)
+    console.out ⇇ "§\n"(count(xs))
 }
 
 +++ text stdout

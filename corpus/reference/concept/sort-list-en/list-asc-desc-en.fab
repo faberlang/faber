@@ -8,14 +8,16 @@ grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
 +++ faber
+import from "norma:console"
+
 # sort via asc|desc from <list> builds a new list; the source is unchanged.
 main {
     let list<int> xs ← [3, 1, 2, 3, 0]
     let list<int> up ← sort via asc from xs
     let list<int> down ← sort via desc from xs
-    print up
-    print down
-    print xs
+    console.out ⇇ "§\n"(up)
+    console.out ⇇ "§\n"(down)
+    console.out ⇇ "§\n"(xs)
 }
 
 +++ text stdout

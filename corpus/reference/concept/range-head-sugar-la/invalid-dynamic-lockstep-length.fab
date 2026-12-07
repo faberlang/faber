@@ -18,11 +18,13 @@ exit = 70
 stderr_contains = "iteration sources must have equal length"
 
 +++ faber
+importa ex "norma:console"
+
 functio finis(numerus n) → numerus { redde n }
 
 incipit {
     itera ante finis(-1) cum usque finis(0) sit i cum j {
-        nota "unreachable", i, j
+        console.out ⇇ "§ § §\n"("unreachable", i, j)
     }
 }
 

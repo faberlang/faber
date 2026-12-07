@@ -11,6 +11,8 @@ related = ["trapping<W, lo ‥ hi>", "get", "⊥"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # trapping<W, lo ‥ hi> — a contained range proves its index
 # =============================================================================
@@ -27,9 +29,9 @@ main {
     let list<f32, [8]> values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
     let tensor<f32, [8]> data ← values ↦ tensor<f32, [8]>
     let trapping<i32, 0 ‥ 8> row ← 3
-    print data[row]
-    print data.get([row])
-    print read(data, row)
+    console.out ⇇ "§\n"(data[row])
+    console.out ⇇ "§\n"(data.get([row]))
+    console.out ⇇ "§\n"(read(data, row))
 }
 
 +++ text stdout

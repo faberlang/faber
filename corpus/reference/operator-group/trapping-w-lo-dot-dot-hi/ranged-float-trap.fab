@@ -15,17 +15,19 @@ exit = 70
 stderr_contains = "does not fit in `trapping<f32, 0…1>`"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # trapping<f32, 0.0 … 1.0> — an out-of-range store traps and names the range
 # =============================================================================
 
 main {
     let trapping<f32, 0.0 … 1.0> ok ← 0.5
-    print ok
+    console.out ⇇ "§\n"(ok)
     # Arithmetic is unchecked: 1.5 prints before the store traps.
-    print ok + 1.0
+    console.out ⇇ "§\n"(ok + 1.0)
     let trapping<f32, 0.0 … 1.0> boom ← ok + 1.0
-    print boom
+    console.out ⇇ "§\n"(boom)
 }
 
 +++ text stdout

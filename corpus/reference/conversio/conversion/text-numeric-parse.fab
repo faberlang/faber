@@ -11,6 +11,8 @@ related = ["↦", "⊥", "numerus", "fractus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # text to number — checked parsing and defaults
 # =============================================================================
@@ -23,21 +25,21 @@ locale = "en"
 # only contrasts decimal text with integer text.
 
 main {
-    print "42" ↦ int ⊥ (-1)
-    print "+7" ↦ int ⊥ (-1)
-    print "-0" ↦ int ⊥ (-1)
-    print " 42" ↦ int ⊥ (-1)
-    print "42 " ↦ int ⊥ (-1)
-    print "1_000" ↦ int ⊥ (-1)
-    print "" ↦ int ⊥ (-1)
-    print "12a" ↦ int ⊥ (-1)
-    print "9223372036854775808" ↦ int ⊥ (-1)
-    print "1.5" ↦ float ⊥ (-1.0)
-    print "1.5" ↦ int ⊥ (-1)
-    print "0.1" ↦ d64 ⊥ 0.0
-    print "1e3" ↦ float ⊥ (-1.0)
-    print "1e3" ↦ int ⊥ (-1)
-    print "ff" ↦ i32 via hex ⊥ (-1)
+    console.out ⇇ "§\n"("42" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("+7" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("-0" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"(" 42" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("42 " ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("1_000" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("12a" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("9223372036854775808" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("1.5" ↦ float ⊥ (-1.0))
+    console.out ⇇ "§\n"("1.5" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("0.1" ↦ d64 ⊥ 0.0)
+    console.out ⇇ "§\n"("1e3" ↦ float ⊥ (-1.0))
+    console.out ⇇ "§\n"("1e3" ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"("ff" ↦ i32 via hex ⊥ (-1))
 }
 
 +++ text stdout

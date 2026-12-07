@@ -16,6 +16,8 @@ locale = "en"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # failable conversio with no handler — a helper must handle its own failure
 # =============================================================================
@@ -45,5 +47,5 @@ fn narrow(int x) → u8 {
 }
 
 main {
-    print "narrow is rejected"
+    console.out ⇇ "§\n"("narrow is rejected")
 }

@@ -11,6 +11,8 @@ related = ["sponte", "nihil"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # sponte at call sites — bare `optional` and `optional coalesce N` defaults
 # =============================================================================
@@ -37,13 +39,13 @@ fn many(int a, int b optional coalesce 10, int c optional coalesce 20) → int {
 }
 
 main {
-    print greet("A")
-    print greet("A", "Dr")
-    print pag()
-    print pag(7)
-    print many(1)
-    print many(1, 2)
-    print many(1, 2, 3)
+    console.out ⇇ "§\n"(greet("A"))
+    console.out ⇇ "§\n"(greet("A", "Dr"))
+    console.out ⇇ "§\n"(pag())
+    console.out ⇇ "§\n"(pag(7))
+    console.out ⇇ "§\n"(many(1))
+    console.out ⇇ "§\n"(many(1, 2))
+    console.out ⇇ "§\n"(many(1, 2, 3))
 }
 
 +++ text stdout

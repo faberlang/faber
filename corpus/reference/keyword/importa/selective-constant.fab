@@ -10,6 +10,8 @@ related = ["import", "importa", "constantia", "imported-constant"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # import — A selective import binds one exported constant by name, and a rename binds it under another.
 # =============================================================================
@@ -34,9 +36,9 @@ locale = "en"
 import from "./constantia" let { BASE, BASE as origin }
 
 main {
-    print BASE
-    print origin
-    print BASE * 2 + origin
+    console.out ⇇ "§\n"(BASE)
+    console.out ⇇ "§\n"(origin)
+    console.out ⇇ "§\n"(BASE * 2 + origin)
 }
 
 +++ text stdout

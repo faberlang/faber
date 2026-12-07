@@ -11,6 +11,8 @@ related = ["bits", "u8"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # bits — Literals take the cell's type
 # =============================================================================
@@ -43,18 +45,18 @@ incipit {
     sit b64 hex64 ← 18446744073709551615
     sit b64 bin64 ← 8
     sit b64 dec64 ← 255
-    nota hex8
-    nota bin8
-    nota dec8
-    nota hex16
-    nota bin16
-    nota dec16
-    nota hex32
-    nota bin32
-    nota dec32
-    nota hex64
-    nota bin64
-    nota dec64
+    console.out ⇇ "§\n"(hex8)
+    console.out ⇇ "§\n"(bin8)
+    console.out ⇇ "§\n"(dec8)
+    console.out ⇇ "§\n"(hex16)
+    console.out ⇇ "§\n"(bin16)
+    console.out ⇇ "§\n"(dec16)
+    console.out ⇇ "§\n"(hex32)
+    console.out ⇇ "§\n"(bin32)
+    console.out ⇇ "§\n"(dec32)
+    console.out ⇇ "§\n"(hex64)
+    console.out ⇇ "§\n"(bin64)
+    console.out ⇇ "§\n"(dec64)
 }
 
 +++ text stdout

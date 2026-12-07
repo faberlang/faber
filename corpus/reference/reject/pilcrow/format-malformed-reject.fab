@@ -17,6 +17,8 @@ diagnostic = "E1141"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ¶ — an unparseable format spec
 # =============================================================================
@@ -41,5 +43,5 @@ check_only = true
 
 main {
     let int n ← 42
-    print n ¶ "%.2f"
+    console.out ⇇ "§\n"(n ¶ "%.2f")
 }

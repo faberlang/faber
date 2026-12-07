@@ -9,6 +9,8 @@ related = ["nucleum", "tensor", "vector"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # A kernel range bracket is an alias: reads compose into the base tensor's
 # row-major address, and a vector slice builds its lanes from the same body.
 @ public
@@ -45,7 +47,7 @@ main {
     pick(src, mut out)
 
     for exclusive 4 let i {
-        print "§"(out[[i]])
+        console.out ⇇ "§\n"("§"(out[[i]]))
     }
 }
 

@@ -11,6 +11,8 @@ related = ["vector", "generic", "magnitudo"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # vector — a width-generic vector returned from a generic function
 # =============================================================================
@@ -42,10 +44,10 @@ fn dbl<size N>(vector<f32, [N]> v) → vector<f32, [N]> {
 
 main {
     let vector<f32, [3]> v ← [3.0, 4.0, 0.0] ↦ vector<f32, [3]>
-    print idv(v)
+    console.out ⇇ "§\n"(idv(v))
     let _ w ← dbl(v)
-    print w
-    print dbl(idv(v))
+    console.out ⇇ "§\n"(w)
+    console.out ⇇ "§\n"(dbl(idv(v)))
 }
 
 +++ text stdout

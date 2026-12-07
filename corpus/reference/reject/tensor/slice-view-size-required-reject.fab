@@ -16,8 +16,10 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 fn window(tf32[4, 2] raw) → void {
-    print raw.slice(1)
+    console.out ⇇ "§\n"(raw.slice(1))
 }
 
 main {}

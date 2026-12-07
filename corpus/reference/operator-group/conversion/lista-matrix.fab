@@ -11,6 +11,8 @@ related = ["↦", "lista", "matrix", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Flat lista to matrix conversio.
 # =============================================================================
@@ -34,7 +36,7 @@ locale = "en"
 main {
     let list<f32> l ← [1.0, 2.0, 3.0, 4.0]
     let matrix<f32, [2, 2]> m ← l ↦ matrix<f32, [2, 2]>
-    print m
+    console.out ⇇ "§\n"(m)
 }
 
 +++ text stdout

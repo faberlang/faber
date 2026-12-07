@@ -9,6 +9,8 @@ related = ["nucleum", "tensor", "float", "size"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 @ public
 kernel axpy<float F, size N>(
     F alpha,
@@ -34,9 +36,9 @@ main {
     let f32 expected ← 120.0
 
     if (got - expected).abs() ≺ 0.001 {
-        print "ok"
+        console.out ⇇ "§\n"("ok")
     } else {
-        print "fail"
+        console.out ⇇ "§\n"("fail")
     }
 }
 

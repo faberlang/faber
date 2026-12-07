@@ -11,6 +11,8 @@ syntax = "let Class snapshot ← copy original"
 related = ["genus"]
 
 +++ faber
+import from "norma:console"
+
 class Inner { mut int value }
 class Outer { let Inner item }
 class Generic<T> {
@@ -48,25 +50,25 @@ main {
     mut Wrapped wrapped_snapshot ← copy wrapped
     let Node node_snapshot ← copy head
     original.value ← 9
-    print outer.item.value
-    print envelope.item.item.value
-    print head.item.value
-    print generic_snapshot.label
-    print generic_snapshot.item.value
-    print envelope_snapshot.item.item.value
-    print slot.item.value
-    print slot_snapshot.item.value
-    print wrapped_snapshot.holder.slot.item.item.value
+    console.out ⇇ "§\n"(outer.item.value)
+    console.out ⇇ "§\n"(envelope.item.item.value)
+    console.out ⇇ "§\n"(head.item.value)
+    console.out ⇇ "§\n"(generic_snapshot.label)
+    console.out ⇇ "§\n"(generic_snapshot.item.value)
+    console.out ⇇ "§\n"(envelope_snapshot.item.item.value)
+    console.out ⇇ "§\n"(slot.item.value)
+    console.out ⇇ "§\n"(slot_snapshot.item.value)
+    console.out ⇇ "§\n"(wrapped_snapshot.holder.slot.item.item.value)
     mut Inner copied_other ← wrapped_snapshot.holder.slot.other.other
     copied_other.value ← 5
-    print wrapped_snapshot.holder.slot.item.item.value
-    print original.value
-    print node_snapshot.item.value
+    console.out ⇇ "§\n"(wrapped_snapshot.holder.slot.item.item.value)
+    console.out ⇇ "§\n"(original.value)
+    console.out ⇇ "§\n"(node_snapshot.item.value)
     let Link link ← node_snapshot.link
     let Node node_tail ← link.next coalesce tail
-    print node_tail.item.value
+    console.out ⇇ "§\n"(node_tail.item.value)
     let Link tail_link ← node_tail.link
-    print tail_link.next is none
+    console.out ⇇ "§\n"(tail_link.next is none)
 }
 
 +++ text stdout

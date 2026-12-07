@@ -11,6 +11,8 @@ related = ["↦", "list<b8>", "tensor", "magnitudo"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # ↦ — lista<b8> as a tensor whose extent is a magnitudo parameter witnessed by the
 # tensor argument.
@@ -60,23 +62,23 @@ incipit {
 
     fac {
         sit tensor<f32, [magnitudo n]> decoded ← decode(proto, raw)
-        nota decoded[[0]]
-        nota decoded[[2]]
+        console.out ⇇ "§\n"(decoded[[0]])
+        console.out ⇇ "§\n"(decoded[[2]])
         sit lista<numerus, [1]> dims ← proto.shape()
-        nota dims
+        console.out ⇇ "§\n"(dims)
     }
     cape err {
-        nota "unexpected"
+        console.out ⇇ "§\n"("unexpected")
     }
 
     sit lista<b8> short_raw ← |00 00 80 3f 00 00 00 40|
 
     fac {
         sit tensor<f32, [magnitudo n]> bad ← decode(proto, short_raw)
-        nota bad[[0]]
+        console.out ⇇ "§\n"(bad[[0]])
     }
     cape err {
-        nota "caught"
+        console.out ⇇ "§\n"("caught")
     }
 }
 

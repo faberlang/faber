@@ -11,6 +11,8 @@ related = ["↦", "valor", "lista", "tensor"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # valor — Compose valor ↔ tensor roundtrip via lista bridges (no dedicated valor↔tensor arms).
 # =============================================================================
@@ -39,10 +41,10 @@ main {
     let list<int> flat ← grid ↦ list<int>
     assert flat.length() ≡ 4
     let value roundtrip ← flat ↦ value
-    print roundtrip
+    console.out ⇇ "§\n"(roundtrip)
     let value obj ← { "alpha": 10, "beta": 20 } ↦ value
     let map<string, int> scores ← obj ↦ map<string, int>
-    print scores.get("alpha") coalesce 0
+    console.out ⇇ "§\n"(scores.get("alpha") coalesce 0)
 }
 
 +++ text stdout

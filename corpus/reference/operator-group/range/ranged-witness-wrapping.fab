@@ -11,6 +11,8 @@ related = ["wrapping<W, lo ‥ hi>", "let size N ← n"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # A run-time size witness ends a wrapping range
 # =============================================================================
@@ -28,7 +30,7 @@ main {
     let size N ← runtime_extent(6)
     mut wrapping<u32, 0 ‥ N> ring ← 0
     ring ← 8
-    print ring
+    console.out ⇇ "§\n"(ring)
     ring ← 0
     ring ↑
     ring ↑
@@ -37,7 +39,7 @@ main {
     ring ↑
     ring ↑
     ring ↑
-    print ring
+    console.out ⇇ "§\n"(ring)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["fixum", "lista"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — in-place list mutation needs mut (D-1 shallow law, tcs1)
 # =============================================================================
@@ -18,7 +20,7 @@ locale = "en"
 main {
     mut list<int> xs ← []
     xs.append(4)
-    print xs.length()
+    console.out ⇇ "§\n"(xs.length())
 }
 
 +++ text stdout

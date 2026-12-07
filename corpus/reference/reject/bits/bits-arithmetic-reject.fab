@@ -16,6 +16,8 @@ diagnostic = "E1107"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # bits — Arithmetic on bits is refused; use the bit operations or convert with ↦ first.
 # =============================================================================
@@ -36,5 +38,5 @@ check_only = true
 main {
     let b8 a ← 0x01
     let b8 b ← 0x02
-    print a + b
+    console.out ⇇ "§\n"(a + b)
 }

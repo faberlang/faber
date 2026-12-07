@@ -11,6 +11,8 @@ related = ["↦", "char", "string", "ascii", "list<b8>", "code"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # char — conversions of a one-letter string (littera, D10.6).
 # =============================================================================
@@ -40,55 +42,55 @@ locale = "en"
 main {
     # A number converted to text is its digits.
     let string s ← 7 ↦ string
-    print s
+    console.out ⇇ "§\n"(s)
     let ascii a ← 42 ↦ ascii
-    print a
+    console.out ⇇ "§\n"(a)
     let char seven ← 7 ↦ char ⊥ '?'
-    print seven
+    console.out ⇇ "§\n"(seven)
     let char two ← 42 ↦ char ⊥ '?'
-    print two
+    console.out ⇇ "§\n"(two)
 
     # A char parses as its digit.
     let char d ← '7'
     let int n ← d ↦ int ⊥ (-1)
-    print n
+    console.out ⇇ "§\n"(n)
     let char x ← 'x'
     let int bad ← x ↦ int ⊥ (-1)
-    print bad
+    console.out ⇇ "§\n"(bad)
 
     # A char is a one-letter string.
     let string letter ← x ↦ string
-    print letter
+    console.out ⇇ "§\n"(letter)
 
     # A string converts to a char only with exactly one letter.
     let string u ← "ü"
     let char uc ← u ↦ char ⊥ '?'
-    print uc
+    console.out ⇇ "§\n"(uc)
     let string pair ← "xy"
     let char pc ← pair ↦ char ⊥ '?'
-    print pc
+    console.out ⇇ "§\n"(pc)
 
     # Bytes decode to text; one byte converts through a window.
     let list<b8> raw ← |68 69 ff|
     let string hi ← raw[0 ‥ 2] ↦ string ⊥ "?"
-    print hi
+    console.out ⇇ "§\n"(hi)
     let string broken ← raw ↦ string ⊥ "?"
-    print broken
+    console.out ⇇ "§\n"(broken)
     let ascii first ← raw[0 ‥ 1] ↦ ascii ⊥ '--'
-    print first
+    console.out ⇇ "§\n"(first)
     let ascii high ← raw[2 ‥ 3] ↦ ascii ⊥ '--'
-    print high
+    console.out ⇇ "§\n"(high)
 
     # Code points use the code hint.
     let char big ← 'A'
     let u32 code ← big ↦ u32 via code
-    print code
+    console.out ⇇ "§\n"(code)
     let char back ← 65 ↦ char via code ⊥ '?'
-    print back
+    console.out ⇇ "§\n"(back)
     let char surrogate ← 55296 ↦ char via code ⊥ '?'
-    print surrogate
+    console.out ⇇ "§\n"(surrogate)
     let char beyond ← 1114112 ↦ char via code ⊥ '?'
-    print beyond
+    console.out ⇇ "§\n"(beyond)
 }
 
 +++ text stdout

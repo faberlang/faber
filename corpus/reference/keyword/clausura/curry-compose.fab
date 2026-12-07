@@ -12,6 +12,8 @@ related = ["clausura", "functio"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # clausura/curry-compose — closures returned from functions.
 # =============================================================================
@@ -46,15 +48,15 @@ fn curry(int a) → (int) capture → (int) capture → int {
 main {
     let () capture → int a ← mk(10)
     let () capture → int b ← mk(100)
-    print a()
-    print a()
-    print b()
-    print a()
+    console.out ⇇ "§\n"(a())
+    console.out ⇇ "§\n"(a())
+    console.out ⇇ "§\n"(b())
+    console.out ⇇ "§\n"(a())
     let (int) → int inc ← fn (int x) ∴ x + 1
     let (int) → int dbl ← fn (int x) ∴ x * 2
     let (int) capture → int both ← compose(inc, dbl)
-    print both(5)
-    print curry(1)(2)(3)
+    console.out ⇇ "§\n"(both(5))
+    console.out ⇇ "§\n"(curry(1)(2)(3))
     let list<(int) → int> fs ← [fn (int x) ∴ x + 1, fn (int x) ∴ x * 2, fn (int x) ∴ x - 3]
     mut int v ← 5
 
@@ -62,8 +64,8 @@ main {
         v ← f(v)
     }
 
-    print v
-    print fs[1](10)
+    console.out ⇇ "§\n"(v)
+    console.out ⇇ "§\n"(fs[1](10))
 }
 
 +++ text stdout

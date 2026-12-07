@@ -11,6 +11,8 @@ syntax = "reducta ex ordines fer 0 ut total sit ordo { sit numerus pars ← redu
 related = ["reducta", "itera"]
 
 +++ faber
+importa ex "norma:console"
+
 incipit {
     sit numerus cum_clausura ← reducta ex [1, 2, 3] fer 0 ut acc sit x {
         sit (numerus) → numerus scala ← functio (numerus v) → numerus {
@@ -18,7 +20,7 @@ incipit {
         }
         redde acc + scala(x)
     }
-    nota cum_clausura
+    console.out ⇇ "§\n"(cum_clausura)
 
     sit numerus siste_in_itera ← reducta ex [1, 2, 3] fer 0 ut acc sit x {
         itera ex [1, 2, 3] sit k {
@@ -29,7 +31,7 @@ incipit {
 
         redde acc + x
     }
-    nota siste_in_itera
+    console.out ⇇ "§\n"(siste_in_itera)
 
     sit lista<lista<numerus>> ordines ← [[2, 3, -1, 9], [4, -1, 8], [-1, 7], [100]]
     sit numerus nidificata ← reducta ex ordines fer 0 ut total sit ordo {
@@ -47,7 +49,7 @@ incipit {
 
         redde total + summa_ordinis
     }
-    nota nidificata
+    console.out ⇇ "§\n"(nidificata)
 }
 
 +++ text stdout

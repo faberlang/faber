@@ -14,6 +14,8 @@ locale = "en"
 diagnostics = ["E1765"]
 
 +++ faber
+import from "norma:console"
+
 main {
     let record<apples: int, pears: int, plums: int> harvest ← record<apples: int, pears: int, plums: int> { apples = 12, pears = 19, plums = 29 }
     mut int total ← 0
@@ -24,8 +26,8 @@ main {
         count ← count + 1
     }
 
-    print count
-    print total
+    console.out ⇇ "§\n"(count)
+    console.out ⇇ "§\n"(total)
 }
 
 +++ text stdout

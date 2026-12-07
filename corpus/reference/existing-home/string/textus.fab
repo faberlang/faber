@@ -13,6 +13,8 @@ related = ["block-string", "§", "textus", "char", "list", "set"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # string — Short quoted textus string literals and template application.
 # =============================================================================
@@ -56,10 +58,10 @@ locale = "en"
 
 main {
     let string greeting ← "Salve"
-    print greeting
+    console.out ⇇ "§\n"(greeting)
     let string nomen ← "Mundus"
     let string message ← "Salve, §!"(nomen)
-    print message
+    console.out ⇇ "§\n"(message)
 }
 
 +++ text stdout

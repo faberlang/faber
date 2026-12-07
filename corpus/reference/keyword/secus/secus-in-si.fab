@@ -12,6 +12,8 @@ related = ["si", "sin"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # secus — Runs the fallback branch when preceding conditional branches do not
 # match.
@@ -49,43 +51,43 @@ main {
     let int puncta ← 85
 
     if puncta ≽ 90 {
-        print "gradus: A"
+        console.out ⇇ "§\n"("gradus: A")
     }
     else {
         # 85 < 90 → this arm
-        print "gradus: B aut minor"
+        console.out ⇇ "§\n"("gradus: B aut minor")
     }
 
     # Each branch may contain several statements
     let int calor ← 22
 
     if calor ≻ 30 {
-        print "calidum"
-        print "aquam bibe"
+        console.out ⇇ "§\n"("calidum")
+        console.out ⇇ "§\n"("aquam bibe")
     }
     else {
         # 22 ≼ 30
-        print "commodum"
-        print "caelum mite"
+        console.out ⇇ "§\n"("commodum")
+        console.out ⇇ "§\n"("caelum mite")
     }
 
     # sin chains additional tests; first match wins (75 → C)
     let int gradus ← 75
 
     if gradus ≽ 90 {
-        print "A - optimum"
+        console.out ⇇ "§\n"("A - optimum")
     }
     elif gradus ≽ 80 {
-        print "B - bonum"
+        console.out ⇇ "§\n"("B - bonum")
     }
     elif gradus ≽ 70 {
-        print "C - satis"
+        console.out ⇇ "§\n"("C - satis")
     }
     elif gradus ≽ 60 {
-        print "D - transit"
+        console.out ⇇ "§\n"("D - transit")
     }
     else {
-        print "F - deficit"
+        console.out ⇇ "§\n"("F - deficit")
     }
 }
 

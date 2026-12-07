@@ -11,6 +11,8 @@ related = ["lineam", "scribe"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # lege-stdin — Reads all of stdin to end of input.
 # =============================================================================
@@ -24,7 +26,7 @@ locale = "en"
 
 main {
     let _ all ← read
-    print all
+    console.out ⇇ "§\n"(all)
 }
 
 +++ text stdin

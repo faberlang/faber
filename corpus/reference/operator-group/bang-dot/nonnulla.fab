@@ -11,6 +11,8 @@ related = ["!."]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # !. — Non-null assertion before member, index, or call access.
 # =============================================================================
@@ -50,13 +52,13 @@ class Persona {
 main {
     # Optional genus value — !. asserts it is not nihil before field access
     let Persona ∪ none p ← Persona { nomen = "Marcus", urbs = "Roma" }
-    print p!.nomen
-    print p!.urbs
+    console.out ⇇ "§\n"(p!.nomen)
+    console.out ⇇ "§\n"(p!.urbs)
 
     # !. on lista index — asserts element exists
     let list<string, [3]> litterae ← ["a", "b", "c"]
-    print litterae![0]
-    print litterae![2]
+    console.out ⇇ "§\n"(litterae![0])
+    console.out ⇇ "§\n"(litterae![2])
 }
 
 +++ text stdout

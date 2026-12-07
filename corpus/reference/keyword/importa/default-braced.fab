@@ -12,6 +12,8 @@ related = ["ex", "privata", "annotation-sugar"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — Canonical braced import record with private binding inferred from the path
 # =============================================================================
@@ -33,7 +35,7 @@ locale = "en"
 
 import from "norma:text"
 
-print "importa-braced"
+console.out ⇇ "§\n"("importa-braced")
 
 +++ text stdout
 importa-braced

@@ -8,12 +8,14 @@ grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = true
 
 +++ faber
+importa ex "norma:console"
+
 # Floats use IEEE total order: -0.0 sorts before +0.0, varia ascending order.
 incipit {
     sit lista<f64> xs ← [2.5, 0.0, -1.5, -0.0, 1.0, 0.0, -0.0]
-    nota ordinata via ascendens ex xs
-    nota ordinata via descendens ex xs
-    nota xs
+    console.out ⇇ "§\n"(ordinata via ascendens ex xs)
+    console.out ⇇ "§\n"(ordinata via descendens ex xs)
+    console.out ⇇ "§\n"(xs)
 }
 
 +++ text stdout

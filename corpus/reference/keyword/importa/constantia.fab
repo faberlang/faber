@@ -11,6 +11,8 @@ related = ["importa", "fixum", "publica"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # importa — Sibling module exporting a compile-time constant
 # =============================================================================
@@ -35,7 +37,7 @@ locale = "en"
 const int BASE = 5
 
 main {
-    print BASE
+    console.out ⇇ "§\n"(BASE)
 }
 
 +++ text stdout

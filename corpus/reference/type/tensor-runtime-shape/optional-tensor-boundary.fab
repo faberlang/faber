@@ -10,13 +10,15 @@ summary = "Present optional tensor arguments participate in repeated size checks
 related = ["tensor", "optional"]
 
 +++ faber
+import from "norma:console"
+
 fn check<size N>(tensor<f32, [N]> first optional, tensor<f32, [N]> second optional, tensor<f32, [N]> third optional) → int ⇥ string {
-    print "entered"
+    console.out ⇇ "§\n"("entered")
     return 1
 }
 
 fn check_matrix<size N>(tensor<f32, [N, 2]> first optional, tensor<f32, [N, 2]> second optional) → int ⇥ string {
-    print "matrix entered"
+    console.out ⇇ "§\n"("matrix entered")
     return 1
 }
 
@@ -25,14 +27,14 @@ main {
     let int m ← 3
     let tensor<f32, [size n]> a ← [1.0, 2.0] ↦ tensor<f32, [size n]>
     let tensor<f32, [size m]> b ← [1.0, 2.0, 3.0] ↦ tensor<f32, [size m]>
-    print check(a, a)
-    print check(a)
+    console.out ⇇ "§\n"(check(a, a))
+    console.out ⇇ "§\n"(check(a))
 
     do {
-        print check(a, b)
+        console.out ⇇ "§\n"(check(a, b))
     }
     catch error {
-        print "mismatch"
+        console.out ⇇ "§\n"("mismatch")
     }
 }
 

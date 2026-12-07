@@ -12,6 +12,8 @@ related = ["praepara", "postpara"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # omnia — Marks a test hook as applying to every case.
 # =============================================================================
@@ -55,7 +57,7 @@ fn narra(Condicio condicio) → string {
 
 main {
     let Condicio condicio ← variant Activa
-    print narra(condicio)
+    console.out ⇇ "§\n"(narra(condicio))
 }
 
 +++ text stdout

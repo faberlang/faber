@@ -11,6 +11,8 @@ related = ["↦", "lista", "tensor", "Figura"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Rectangular nested lista literal to tensor conversio.
 # =============================================================================
@@ -34,9 +36,9 @@ main {
     let tf32[3, 3] grid ← [[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [0.0, 0.0, 0.0]] ↦ tensor<f32, [3, 3]>
     let list<int, [2]> dims ← grid.shape()
     let list<f32> flat ← grid.flatten()
-    print dims
-    print grid.length()
-    print flat.length()
+    console.out ⇇ "§\n"(dims)
+    console.out ⇇ "§\n"(grid.length())
+    console.out ⇇ "§\n"(flat.length())
 }
 
 +++ text stdout

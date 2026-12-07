@@ -15,10 +15,12 @@ diagnostics = ["E1828"]
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<int> xs ← [1, 2, 3]
 
     for from xs at [i] thread lane let x while x ≺ 3 {
-        print i + x
+        console.out ⇇ "§\n"(i + x)
     }
 }

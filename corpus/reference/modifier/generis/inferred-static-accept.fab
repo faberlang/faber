@@ -10,6 +10,8 @@ related = ["generis", "static"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # inferred-static-accept — Same-module static inference across unlabeled chains.
 # =============================================================================
@@ -36,8 +38,8 @@ fn compute(Offset off, int x) static → int {
 
 main {
     let Offset off ← Offset { bias ← 5 }
-    print compute(off, 3)
-    print compute(off, 10)
+    console.out ⇇ "§\n"(compute(off, 3))
+    console.out ⇇ "§\n"(compute(off, 10))
 }
 
 +++ text stdout

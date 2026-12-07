@@ -10,6 +10,8 @@ related = ["genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mutabilitas — mut genus parameter
 # =============================================================================
@@ -36,7 +38,7 @@ main {
     mut Counter c ← Counter {}
     bump(mut c)
     twice(mut c)
-    print c.n
+    console.out ⇇ "§\n"(c.n)
 }
 
 +++ text stdout

@@ -12,6 +12,8 @@ related = ["fac", "cape", "omnia"]
 locale = "la"
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # fac omnia — marks a handled attempt for deferred kernel-error delivery.
 # =============================================================================
@@ -62,14 +64,14 @@ functio conatus(bivalens malum) → numerus {
 }
 
 incipit {
-    nota conatus(falsum)
-    nota conatus(verum)
+    console.out ⇇ "§\n"(conatus(falsum))
+    console.out ⇇ "§\n"(conatus(verum))
 
     fac omnia {
-        nota "planum"
+        console.out ⇇ "§\n"("planum")
     }
     cape err {
-        nota "interceptum"
+        console.out ⇇ "§\n"("interceptum")
     }
 }
 

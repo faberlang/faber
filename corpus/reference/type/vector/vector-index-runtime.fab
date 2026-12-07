@@ -11,6 +11,8 @@ related = ["vector", "dot"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # vector — run-time lane select with v[i]
 # =============================================================================
@@ -49,15 +51,15 @@ main {
         sum ← sum + v[i]
     }
 
-    print sum
+    console.out ⇇ "§\n"(sum)
     let int k ← 2
-    print v[k]
-    print lane(v, 1)
+    console.out ⇇ "§\n"(v[k])
+    console.out ⇇ "§\n"(lane(v, 1))
     mut vector<f32, [3]> w ← [0.0, 0.0, 0.0] ↦ vector<f32, [3]>
 
     for exclusive 3 let j {
         w[j] ← v[j] * 2.0
-        print w[j]
+        console.out ⇇ "§\n"(w[j])
     }
 }
 

@@ -16,8 +16,10 @@ check_only = true
 
 +++ faber
 
+import from "norma:console"
+
 describe "d" {
-    print 1
+    console.out ⇇ "§\n"(1)
 }
 
 # =============================================================================

@@ -11,6 +11,8 @@ locale = "en"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "typus_decl", "generic_params", "generic_param", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "incipit_stmt", "fixum_decl", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # typus — A generic typus alias applied to type arguments expands like its body
 # =============================================================================
@@ -35,12 +37,12 @@ fn count(Pairs<int> p) → int {
 
 main {
     let Pairs<int> p ← [1, 2]
-    print p.length()
-    print count(p)
-    print p
+    console.out ⇇ "§\n"(p.length())
+    console.out ⇇ "§\n"(count(p))
+    console.out ⇇ "§\n"(p)
     mut Table<string, int> t ← empty
     t.put("a", 1)
-    print t.length()
+    console.out ⇇ "§\n"(t.length())
 }
 
 +++ text stdout

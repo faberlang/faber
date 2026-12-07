@@ -12,6 +12,8 @@ related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # functio — Declares a named function or method
 # =============================================================================
@@ -48,14 +50,14 @@ locale = "en"
 # --- Shared borrow: read label without taking ownership ---
 
 fn imprime(ref string label) → void {
-    print label
+    console.out ⇇ "§\n"(label)
 }
 
 # --- Mutable borrow: double the caller's numerus in place ---
 
 fn duplica(mut int value) → void {
     value ← value * 2
-    print value
+    console.out ⇇ "§\n"(value)
 }
 
 # --- Consume: take ownership of textus and return it ---
@@ -71,7 +73,7 @@ main {
     duplica(mut value)
 
     # own consumes the literal into consume
-    print consume(own "salve")
+    console.out ⇇ "§\n"(consume(own "salve"))
 }
 
 +++ text stdout

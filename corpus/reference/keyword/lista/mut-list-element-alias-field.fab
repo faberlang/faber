@@ -11,6 +11,8 @@ related = ["lista", "mutabilitas", "genus"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # mut-list-element-alias-field — the element is reached through a record field.
 # =============================================================================
@@ -33,11 +35,11 @@ main {
     mut Comp c ← f.comps[0]
     c.pw ← 7
     c.plane.append(5)
-    print f.comps[0].pw
-    print f.comps[0].plane.length()
+    console.out ⇇ "§\n"(f.comps[0].pw)
+    console.out ⇇ "§\n"(f.comps[0].plane.length())
     mut Comp d ← f.comps[0]
     d.cid ← 42
-    print f.comps[0].cid
+    console.out ⇇ "§\n"(f.comps[0].cid)
 }
 
 +++ text stdout

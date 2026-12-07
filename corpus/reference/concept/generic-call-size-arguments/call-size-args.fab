@@ -11,6 +11,8 @@ related = ["tensor", "size", "generic"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn take<size M, size N>(tensor<f32, [M, N]> value) → tensor<f32, [M, N]> {
     return value
 }
@@ -19,8 +21,8 @@ main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     let tensor<f32, [2, 2]> grid ← flat ↦ tensor<f32, [2, 2]>
     let tensor<f32, [2, 2]> same ← take<size 2, size 2>(grid)
-    print same.shape()[0]
-    print same.shape()[1]
+    console.out ⇇ "§\n"(same.shape()[0])
+    console.out ⇇ "§\n"(same.shape()[1])
 }
 
 +++ text stdout

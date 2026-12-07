@@ -11,6 +11,8 @@ syntax = "<class> ∪ none"
 related = ["reduce", "first"]
 
 +++ faber
+import from "norma:console"
+
 class Inner { mut int value }
 type InnerAlias = Inner
 class Outer { let InnerAlias item }
@@ -32,11 +34,11 @@ main {
     mut MutableOuter mutable_outer ← MutableOuter { item = original }
     let MutableOuter mutable_copy ← copy mutable_outer
     original.value ← 8
-    print outer.item.value
-    print duplicate.item.value
-    print nested_copy.item.item.value
-    print mutable_copy.item.value
-    print held is none
+    console.out ⇇ "§\n"(outer.item.value)
+    console.out ⇇ "§\n"(duplicate.item.value)
+    console.out ⇇ "§\n"(nested_copy.item.item.value)
+    console.out ⇇ "§\n"(mutable_copy.item.value)
+    console.out ⇇ "§\n"(held is none)
 }
 
 +++ text stdout

@@ -11,6 +11,8 @@ related = ["↦", "numerus", "fractus", "bivalens"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Scalar numeric and bivalens primitive conversio.
 # =============================================================================
@@ -41,20 +43,20 @@ locale = "en"
 main {
     let float pi ← 3.7
     let int truncated ← pi ↦ int via trunc
-    print truncated
+    console.out ⇇ "§\n"(truncated)
     let bool fromFractus ← pi ↦ bool
-    print fromFractus
+    console.out ⇇ "§\n"(fromFractus)
     let int count ← 42
     let bool fromNumerus ← count ↦ bool
-    print fromNumerus
+    console.out ⇇ "§\n"(fromNumerus)
     let bool flag ← true
     let int asInt ← flag ↦ int
     let float asFloat ← flag ↦ float
-    print asInt
-    print asFloat
+    console.out ⇇ "§\n"(asInt)
+    console.out ⇇ "§\n"(asFloat)
     let ascii token ← 'true'
     let bool fromAscii ← token ↦ bool
-    print fromAscii
+    console.out ⇇ "§\n"(fromAscii)
 }
 
 +++ text stdout

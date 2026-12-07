@@ -16,6 +16,8 @@ diagnostic = "E1578"
 check_only = true
 
 +++ faber
+import from "norma:console"
+
 fn parse(bool fail) → int ⇥ string {
     if fail {
         throw "bad"
@@ -31,7 +33,7 @@ fn pick() → int {
         x ← parse(true)
     }
     catch err {
-        print x
+        console.out ⇇ "§\n"(x)
         return 0
     }
 
@@ -39,5 +41,5 @@ fn pick() → int {
 }
 
 main {
-    print pick()
+    console.out ⇇ "§\n"(pick())
 }

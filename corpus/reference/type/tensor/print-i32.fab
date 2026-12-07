@@ -9,12 +9,14 @@ summary = "Rank-one and rank-two signed integer tensors print their values, not 
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 main {
     let list<i32> values ← [-2147483648, -7, 0, 2147483647]
     let tensor<i32, [4]> row ← values ↦ tensor<i32, [4]>
     let tensor<i32, [2, 2]> grid ← values ↦ tensor<i32, [2, 2]>
-    print row
-    print grid
+    console.out ⇇ "§\n"(row)
+    console.out ⇇ "§\n"(grid)
 }
 
 +++ text stdout

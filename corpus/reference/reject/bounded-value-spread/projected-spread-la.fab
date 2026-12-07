@@ -16,6 +16,8 @@ diagnostics = ["E1666"]
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 genus Capsa {
     varia lista<lista<numerus, [4]>> valores
 }
@@ -23,5 +25,5 @@ genus Capsa {
 incipit {
     sit Capsa h ← Capsa { valores = [[1]] }
     sit _ exitus ← [sparge h.valores]
-    nota exitus[0][0]
+    console.out ⇇ "§\n"(exitus[0][0])
 }

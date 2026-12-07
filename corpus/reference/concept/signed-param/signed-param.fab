@@ -11,6 +11,8 @@ related = ["generic", "generic-defaults", "float-param", "unsigned-param"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 fn identity<signed I = i32>(I value) → I {
     return value
 }
@@ -22,10 +24,10 @@ fn named<signed>(signed value) → signed {
 main {
     let i8 small ← -3
     let i64 wide ← 9000000000
-    print identity(small)
-    print identity(wide)
-    print identity<i16>(-300)
-    print named(5)
+    console.out ⇇ "§\n"(identity(small))
+    console.out ⇇ "§\n"(identity(wide))
+    console.out ⇇ "§\n"(identity<i16>(-300))
+    console.out ⇇ "§\n"(named(5))
 }
 
 +++ text stdout

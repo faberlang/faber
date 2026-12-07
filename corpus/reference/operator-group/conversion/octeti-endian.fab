@@ -11,6 +11,8 @@ related = ["↦", "list<b8>", "int", "float"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 # =============================================================================
 # ↦ — Endian integer unpack from a list<b8> window.
 # =============================================================================
@@ -51,12 +53,12 @@ main {
     let _ f32_le ← |00 00 80 3f|[0 ‥ 4] ↦ f32 via le
     let _ f64_be ← |3f f0 00 00 00 00 00 00|[0 ‥ 8] ↦ f64 via be
     let _ f64_le ← |00 00 00 00 00 00 f0 3f|[0 ‥ 8] ↦ f64 via le
-    print be
-    print le
-    print f32_be
-    print f32_le
-    print f64_be
-    print f64_le
+    console.out ⇇ "§\n"(be)
+    console.out ⇇ "§\n"(le)
+    console.out ⇇ "§\n"(f32_be)
+    console.out ⇇ "§\n"(f32_le)
+    console.out ⇇ "§\n"(f64_be)
+    console.out ⇇ "§\n"(f64_le)
 }
 
 +++ text stdout

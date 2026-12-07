@@ -11,6 +11,8 @@ syntax = "reducta ex <fons> fer Status { ... } ut ctx sit <elementum> { redde St
 related = ["reducta", "genus"]
 
 +++ faber
+importa ex "norma:console"
+
 genus Status {
     sit numerus servatum
     sit numerus nota_id
@@ -31,15 +33,15 @@ incipit {
             summa = ctx.summa + x
         }
     }
-    nota finis.servatum
-    nota finis.nota_id
-    nota finis.summa
+    console.out ⇇ "§\n"(finis.servatum)
+    console.out ⇇ "§\n"(finis.nota_id)
+    console.out ⇇ "§\n"(finis.summa)
 
     sit Par permutatum ← reducta ex [1, 2, 3] fer Par { sinister = 1, dexter = 2 } ut p sit ? {
         redde Par { sinister = p.dexter, dexter = p.sinister }
     }
-    nota permutatum.sinister
-    nota permutatum.dexter
+    console.out ⇇ "§\n"(permutatum.sinister)
+    console.out ⇇ "§\n"(permutatum.dexter)
 }
 
 +++ text stdout

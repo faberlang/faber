@@ -11,13 +11,15 @@ related = ["function", "import"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
+
 @ public
 fn report(string line) → void {
-    print line
+    console.out ⇇ "§\n"(line)
 }
 
 main {
-    print "provider"
+    console.out ⇇ "§\n"("provider")
 }
 
 +++ text stdout

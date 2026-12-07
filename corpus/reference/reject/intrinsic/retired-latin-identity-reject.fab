@@ -16,6 +16,8 @@ diagnostic = "E0547"
 check_only = true
 
 +++ faber
+importa ex "norma:console"
+
 # =============================================================================
 # retired-latin-identity — the old Latin spellings are gone, no alias
 # =============================================================================
@@ -31,5 +33,5 @@ check_only = true
 
 incipit {
     sit f64 x ← 1.0
-    nota x.exponentia()
+    console.out ⇇ "§\n"(x.exponentia())
 }
