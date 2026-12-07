@@ -121,6 +121,8 @@ pub enum CollectionKernelPlan {
     CruxEntropia(CruxEntropiaPlan),
     /// Fused integer-target loss or logits-only cotangent.
     IntegerCrossEntropy(IntegerCrossEntropyPlan),
+    /// Strided log-sum-exp or its reverse rule over a single axis.
+    LogSumExp(LogSumExpPlan),
     /// Matrix contraction with block-local packed-weight dequantization and f32 accumulation. The
     /// admission path maps F32 weights to [`Self::TiledMatMul`] instead; see
     /// [`QuantizedMatMulPlan`].
@@ -1196,5 +1198,54 @@ impl OobPaddingPolicy {
         match self {
             Self::ZeroFill => index >= length,
         }
+    }
+}
+
+/// Row-major geometry for a static-axis f32 log-sum-exp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogSumExpPlan {
+    /// Full input axes in row-major order.
+    pub dims: Vec<u64>,
+    pub axis: u64,
+    pub outer: u32,
+    pub width: u32,
+    pub inner: u32,
+    pub vjp: bool,
+}
+
+impl LogSumExpPlan {
+    pub(crate) fn for_shape(dims: Vec<u64>, axis: u64, vjp: bool) -> Option<Self> {
+        let (outer, width, inner) = Self::geometry(&dims, axis)?;
+        let plan = Self {
+            dims,
+            axis,
+            outer,
+            width,
+            inner,
+            vjp,
+        };
+        plan.counts()?;
+        Some(plan)
+    }
+
+    fn geometry(dims: &[u64], axis: u64) -> Option<(u32, u32, u32)> {
+        let k = usize::try_from(axis).ok()?;
+        let width = *dims.get(k)?;
+        let product = |dims: &[u64]| dims.iter().copied().try_fold(1_u64, u64::checked_mul);
+        Some((
+            u32::try_from(product(&dims[..k])?).ok()?,
+            u32::try_from(width).ok()?,
+            u32::try_from(product(&dims[k + 1..])?).ok()?,
+        ))
+    }
+
+    /// Return the checked reduced and full element counts, respectively.
+    pub(crate) fn counts(&self) -> Option<(u32, u64)> {
+        if Self::geometry(&self.dims, self.axis)? != (self.outer, self.width, self.inner) {
+            return None;
+        }
+        let rows = self.outer.checked_mul(self.inner)?;
+        let total = u64::from(rows) * u64::from(self.width);
+        (rows != 0 && self.width != 0 && i64::try_from(total).is_ok()).then_some((rows, total))
     }
 }

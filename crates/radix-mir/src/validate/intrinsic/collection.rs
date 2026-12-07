@@ -120,6 +120,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::TensorLdexp
         | MirCollectionOp::TensorMath2(_)
         | MirCollectionOp::TensorSumAxis
+        | MirCollectionOp::TensorLogSumExp
         | MirCollectionOp::TensorReshape
         | MirCollectionOp::TensorExpand
         | MirCollectionOp::TensorShift
@@ -176,6 +177,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         // Integer-target cross-entropy is [logits, ids] or [logits, ids, weights].
         MirCollectionOp::TensorCruxEntropiaInteger => CollectionArity::Or(2, 3),
         MirCollectionOp::TensorCruxEntropiaIntegerVjp => CollectionArity::Or(3, 4),
+        MirCollectionOp::TensorLogSumExpVjp => CollectionArity::Exact(3),
         // A padded bounded-list snapshot adds fill after [seed, flat, shape]; the
         // unpadded form has no fill operand.
         MirCollectionOp::TensorFromFlat | MirCollectionOp::TensorSlice => CollectionArity::Or(3, 4),
@@ -415,6 +417,25 @@ impl Validator<'_, '_> {
             | MirCollectionOp::ArrayAnd
             | MirCollectionOp::ArrayOr => {
                 self.validate_array_binary_elementwise(scope, op, first_arg_ty, call, span);
+            }
+            MirCollectionOp::TensorLogSumExp | MirCollectionOp::TensorLogSumExpVjp => {
+                let shape = crate::abi::recipe_shape::LogSumExpCall::of(op, &call.args).and_then(
+                    |operands| {
+                        let upstream_ty = operands
+                            .upstream
+                            .and_then(|operand| self.validate_operand(scope, operand, span));
+                        operands.shape(call.return_ty, self.context, |operand| {
+                            if std::ptr::eq(operand, operands.input) {
+                                first_arg_ty
+                            } else {
+                                upstream_ty
+                            }
+                        })
+                    },
+                );
+                if shape.is_none() {
+                    self.error(span, "logsumexp requires f32 tensors, a constant in-range axis, and matching reduced and full shapes");
+                }
             }
             MirCollectionOp::TensorSumAxis => {
                 self.validate_tensor_sum_axis(first_arg_ty, call, span);

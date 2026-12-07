@@ -8432,3 +8432,11 @@ help = "deklariere eine Variante oder verwende `{numquam}` für den unbewohnten 
 [diagnostics.E1881]
 message = "Varianten können nicht mit runden Klammern konstruiert werden"
 help = "Verwende {finge} mit geschweiften Klammern, benannten Feldern und Union-Typ"
+
+[diagnostics.E1882]
+message = "logsumexp erfordert einen f32-Tensor"
+help = "verwende einen Tensor mit f32-Elementen"
+
+[diagnostics.E1883]
+message = "logsumexp erfordert einen Tensor mit statischer Form"
+help = "verwende einen Tensor mit zur Übersetzungszeit bekannten Dimensionen"

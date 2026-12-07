@@ -1759,6 +1759,8 @@ fn is_admitted_recipe_intrinsic(intrinsic: &MirIntrinsic) -> bool {
                 | MirCollectionOp::TensorBatchedAttention
                 | MirCollectionOp::TensorTranspose
                 | MirCollectionOp::TensorSumAxis
+                | MirCollectionOp::TensorLogSumExp
+                | MirCollectionOp::TensorLogSumExpVjp
                 | MirCollectionOp::TensorSoftmax
                 | MirCollectionOp::TensorLayerNorm
                 | MirCollectionOp::TensorRmsNorm

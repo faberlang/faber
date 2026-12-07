@@ -35,6 +35,10 @@ pub enum Recipe {
     IntegerCrossEntropy,
     /// Fused logits-only cotangent of integer-target cross-entropy.
     IntegerCrossEntropyVjp,
+    /// Strided log-sum-exp primal.
+    LogSumExp,
+    /// Strided log-sum-exp VJP.
+    LogSumExpVjp,
     /// Direct and shared-input GEMV ([`GemvSpec`](crate::gemv::GemvSpec)).
     Gemv,
     /// Matrix products ([`ProductSpec`](crate::product::ProductSpec)): the
@@ -82,6 +86,8 @@ pub fn recipe_of_plan(plan: &CollectionKernelPlan) -> Result<Recipe, LowerError>
             Recipe::IntegerCrossEntropyVjp
         }
         CollectionKernelPlan::IntegerCrossEntropy(_) => Recipe::IntegerCrossEntropy,
+        CollectionKernelPlan::LogSumExp(plan) if plan.vjp => Recipe::LogSumExpVjp,
+        CollectionKernelPlan::LogSumExp(_) => Recipe::LogSumExp,
         CollectionKernelPlan::SharedInputGemv(_) => Recipe::Gemv,
         CollectionKernelPlan::TiledMatMul(mm) if crate::gemv_recipe::admit_plan(mm).is_ok() => {
             Recipe::Gemv
@@ -129,6 +135,8 @@ pub fn recipe_name(plan: &CollectionKernelPlan) -> &'static str {
         CollectionKernelPlan::CruxEntropia(_) => "crux entropia",
         CollectionKernelPlan::IntegerCrossEntropy(plan) if plan.vjp => "integer cross-entropy VJP",
         CollectionKernelPlan::IntegerCrossEntropy(_) => "integer cross-entropy",
+        CollectionKernelPlan::LogSumExp(plan) if plan.vjp => "logsumexp VJP",
+        CollectionKernelPlan::LogSumExp(_) => "logsumexp",
         CollectionKernelPlan::QuantizedMatMul(_) => "quantized matmul",
         CollectionKernelPlan::GroupedMatMul(_) => "grouped matmul",
         CollectionKernelPlan::ScatterAdd(_) => "scatter add",

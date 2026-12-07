@@ -509,6 +509,8 @@ fn is_isolated_recipe(op: radix_mir::MirCollectionOp) -> bool {
             op,
             radix_mir::MirCollectionOp::TensorCruxEntropiaInteger
                 | radix_mir::MirCollectionOp::TensorCruxEntropiaIntegerVjp
+                | radix_mir::MirCollectionOp::TensorLogSumExp
+                | radix_mir::MirCollectionOp::TensorLogSumExpVjp
         )
 }
 

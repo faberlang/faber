@@ -1087,7 +1087,8 @@ fn collection_kernel_plan_carries_no_communication_variant() {
             CollectionKernelPlan::Rope(_) => true,
             CollectionKernelPlan::CausalMaskedSoftmax(_) => true,
             CollectionKernelPlan::CruxEntropia(_)
-            | CollectionKernelPlan::IntegerCrossEntropy(_) => true,
+            | CollectionKernelPlan::IntegerCrossEntropy(_)
+            | CollectionKernelPlan::LogSumExp(_) => true,
             CollectionKernelPlan::QuantizedMatMul(_) => true,
             CollectionKernelPlan::GroupedMatMul(_) => true,
             CollectionKernelPlan::BatchedAttention(_) => true,

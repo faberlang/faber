@@ -2059,6 +2059,8 @@ define_diagnostic_registry! {
     (PayloadVariantRequiresConstructor, "E1879", Error),
     (UnionRequiresVariant, "E1880", Error),
     (PositionalVariantConstructor, "E1881", Error),
+    (LogSumExpRequiresF32, "E1882", Error),
+    (LogSumExpShapeNotStatic, "E1883", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

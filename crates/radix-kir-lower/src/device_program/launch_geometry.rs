@@ -244,6 +244,45 @@ pub fn geometry_for_call(
             validate_elementwise_call_shapes(unit, shapes)?;
             generic_1d(unit, output_count(unit, &counts)?)
         }
+        CollectionKernelPlan::LogSumExp(plan) => {
+            let mismatch = || {
+                GeometryError::new(
+                    GEOMETRY_SHAPE_NOT_COVERED,
+                    vec![(
+                        "reason",
+                        "logsumexp resources disagree with the checked axis and shapes".to_owned(),
+                    )],
+                )
+            };
+            let (rows, _) = plan.counts().ok_or_else(mismatch)?;
+            let axis = usize::try_from(plan.axis).map_err(|_| mismatch())?;
+            let mut reduced = plan.dims.clone();
+            reduced.remove(axis);
+            let mut full_inputs = 0;
+            let mut upstreams = 0;
+            let mut outputs = 0;
+            for (resource, shape) in unit.resources.iter().zip(shapes) {
+                match resource.access {
+                    MirKernelResourceAccess::Read if *shape == plan.dims => full_inputs += 1,
+                    MirKernelResourceAccess::Read if *shape == reduced && plan.vjp => {
+                        upstreams += 1
+                    }
+                    MirKernelResourceAccess::Write
+                        if shape == if plan.vjp { &plan.dims } else { &reduced } =>
+                    {
+                        outputs += 1
+                    }
+                    _ => return Err(mismatch()),
+                }
+            }
+            if (full_inputs, upstreams, outputs) != (1, usize::from(plan.vjp), 1) {
+                return Err(mismatch());
+            }
+            Ok(CallGeometry {
+                grid: [rows, 1, 1],
+                block: [1, 1, 1],
+            })
+        }
         CollectionKernelPlan::Gather(_) => generic_1d(unit, output_count(unit, &counts)?),
         CollectionKernelPlan::RowSoftmax(softmax) if softmax.batched.is_none() => {
             generic_1d(unit, output_count(unit, &counts)?)
@@ -1575,6 +1614,7 @@ fn plan_name(plan: &CollectionKernelPlan) -> &'static str {
         CollectionKernelPlan::CausalMaskedSoftmax(_) => "CausalMaskedSoftmax",
         CollectionKernelPlan::CruxEntropia(_) => "CruxEntropia",
         CollectionKernelPlan::IntegerCrossEntropy(_) => "integer-cross-entropy",
+        CollectionKernelPlan::LogSumExp(_) => "logsumexp",
         CollectionKernelPlan::QuantizedMatMul(_) => "QuantizedMatMul",
         CollectionKernelPlan::GroupedMatMul(_) => "GroupedMatMul",
         CollectionKernelPlan::BatchedAttention(_) => "BatchedAttention",

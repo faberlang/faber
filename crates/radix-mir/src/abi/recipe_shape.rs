@@ -19,7 +19,7 @@ use crate::tensor_type::Dim;
 use crate::{
     MirCollectionOp, MirConstant, MirFunction, MirLayoutKind, MirOperand, MirPlace, MirPlaceBase,
     MirRuntimeCall, MirScalarLayout, MirStatement, MirStatementKind, MirTempId, MirTerminatorKind,
-    MirValidationContext, MirValueKind,
+    MirType, MirValidationContext, MirValueKind,
 };
 
 /// Read literal tensor dimensions and the recipe axis from the first matching call.
@@ -49,6 +49,22 @@ pub fn transformer_recipe_shape(
                 return None;
             }
             Some((dims, axis))
+        }
+        MirCollectionOp::TensorLogSumExp | MirCollectionOp::TensorLogSumExpVjp => {
+            let call = function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .find_map(|statement| {
+                    let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                        return None;
+                    };
+                    (call.intrinsic == crate::MirIntrinsic::Collection(op)).then_some(call)
+                })?;
+            let operands = LogSumExpCall::of(op, &call.args)?;
+            operands.shape(call.return_ty, validation, |operand| {
+                crate::local_ty::operand_ty(function, operand)
+            })
         }
         MirCollectionOp::TensorSoftmax => {
             let args = transformer_statement_args(function, MirCollectionOp::TensorSoftmax)?;
@@ -343,6 +359,68 @@ pub fn transformer_operand_dims_typed(
             .map(|entry| entry.ty)
     })?;
     crate::tensor_type::tensor_dims(ty, validation).ok()
+}
+
+/// Named operands shared by MIR validation and the strided KIR recipes.
+#[derive(Debug, Clone, Copy)]
+pub struct LogSumExpCall<'a> {
+    pub input: &'a MirOperand,
+    pub upstream: Option<&'a MirOperand>,
+    pub axis: u64,
+}
+
+impl<'a> LogSumExpCall<'a> {
+    /// Read `[input, axis]` or `[input, upstream, axis]`. The axis is never a buffer.
+    pub fn of(op: MirCollectionOp, args: &'a [MirOperand]) -> Option<Self> {
+        let (input, upstream, axis) = match (op, args) {
+            (MirCollectionOp::TensorLogSumExp, [input, axis]) => (input, None, axis),
+            (MirCollectionOp::TensorLogSumExpVjp, [input, upstream, axis]) => {
+                (input, Some(upstream), axis)
+            }
+            _ => return None,
+        };
+        Some(Self {
+            input,
+            upstream,
+            axis: const_non_negative(axis)?,
+        })
+    }
+
+    /// Require f32 and the exact axis-deleted shape, not just matching counts.
+    pub fn shape(
+        self,
+        result: MirType,
+        validation: &MirValidationContext<'_>,
+        mut operand_ty: impl FnMut(&MirOperand) -> Option<MirType>,
+    ) -> Option<(Vec<u64>, u64)> {
+        use radix_types::{NumericWidth, Primitive, Type};
+        let dims_of = |ty: MirType| {
+            let Type::Tensor(elem, _) = *validation.types.get(ty.semantic_id()) else {
+                return None;
+            };
+            if !matches!(
+                validation.types.get(elem),
+                Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
+            ) {
+                return None;
+            }
+            crate::tensor_type::tensor_literal_dims(ty, validation).ok()
+        };
+        let dims = dims_of(operand_ty(self.input)?)?;
+        let axis = usize::try_from(self.axis).ok()?;
+        dims.get(axis)?;
+        let mut reduced = dims.clone();
+        reduced.remove(axis);
+        let result_dims = dims_of(result)?;
+        if let Some(upstream) = self.upstream {
+            if result_dims != dims || dims_of(operand_ty(upstream)?)? != reduced {
+                return None;
+            }
+        } else if result_dims != reduced {
+            return None;
+        }
+        Some((dims, self.axis))
+    }
 }
 
 /// The precision a row operation computes in: `f64` for an `f64` tensor, `f32` for every other

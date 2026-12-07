@@ -8432,3 +8432,11 @@ help = "déclarez une variante, ou utilisez `{numquam}` pour le type inhabité"
 [diagnostics.E1881]
 message = "une variante ne peut pas être construite avec des parenthèses"
 help = "utilisez {finge} avec des accolades, des champs nommés et une ascription de l’union"
+
+[diagnostics.E1882]
+message = "logsumexp exige un tenseur f32"
+help = "utilisez un tenseur dont les éléments sont de type f32"
+
+[diagnostics.E1883]
+message = "logsumexp exige un tenseur de forme statique"
+help = "utilisez un tenseur dont les dimensions sont connues à la compilation"

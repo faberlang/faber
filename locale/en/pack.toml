@@ -573,6 +573,7 @@ lerp = "lerp"
 relu = "relu"
 # Shared stem for dense and fused integer-target calls.
 cross_entropy = "cross_entropy"
+logsumexp = "logsumexp"
 softmax = "softmax"
 eq = "eq"
 neq = "neq"
@@ -8590,3 +8591,11 @@ help = "declare a variant, or use `{numquam}` for the uninhabited type"
 [diagnostics.E1881]
 message = "variant construction cannot use parentheses"
 help = "use braced {finge} construction with named fields and a union ascription"
+
+[diagnostics.E1882]
+message = "logsumexp requires an f32 tensor"
+help = "use a tensor whose element type is f32"
+
+[diagnostics.E1883]
+message = "logsumexp requires a tensor with a static shape"
+help = "use a tensor with compile-time dimensions"

@@ -1368,6 +1368,8 @@ fn plan_spelling(plan: &CollectionKernelPlan) -> &'static str {
         CollectionKernelPlan::RowSoftmax(_) => "row-softmax",
         CollectionKernelPlan::CruxEntropia(_) => "crux-entropia",
         CollectionKernelPlan::IntegerCrossEntropy(_) => "integer-cross-entropy",
+        CollectionKernelPlan::LogSumExp(plan) if plan.vjp => "logsumexp-vjp",
+        CollectionKernelPlan::LogSumExp(_) => "logsumexp",
         CollectionKernelPlan::LayerNormalization(_) => "layer-normalization",
         CollectionKernelPlan::Gather(_) => "gather",
         CollectionKernelPlan::ScatterAdd(_) => "scatter-add",

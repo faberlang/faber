@@ -94,6 +94,8 @@ pub fn is_recipe_op(op: MirCollectionOp) -> bool {
             | MirCollectionOp::TensorTranspose
             | MirCollectionOp::TensorSumAxis
             | MirCollectionOp::TensorSoftmax
+            | MirCollectionOp::TensorLogSumExp
+            | MirCollectionOp::TensorLogSumExpVjp
             | MirCollectionOp::TensorLayerNorm
             // The pinned-row inference recipes are recipe boundaries like
             // the transformer ops; their admission and resolution follow the
@@ -126,6 +128,8 @@ pub fn is_transformer_recipe_op(op: MirCollectionOp) -> bool {
         op,
         MirCollectionOp::TensorSumAxis
             | MirCollectionOp::TensorSoftmax
+            | MirCollectionOp::TensorLogSumExp
+            | MirCollectionOp::TensorLogSumExpVjp
             | MirCollectionOp::TensorLayerNorm
             // The inference recipes follow the same
             // `from_transformer_op`-sibling admission path (no

@@ -1,12 +1,10 @@
-//! Standalone online log-sum-exp building block.
-//!
-//! This is not connected to language or MIR dispatch.
+//! Online log-sum-exp and its reverse rule over strided f32 rows.
 
 use crate::LowerError;
 use radix_kir::build::expr::{
     add, convert, div, eq, group_x, gt, lit_f32, lit_u32, lit_u64, math1, mul, rem, select, sub,
 };
-use radix_kir::build::{KernelBuilder, ProgramBuilder};
+use radix_kir::build::{BufferRef, KernelBuilder, ProgramBuilder};
 use radix_kir::ir::{ArithOp, MathFn};
 use radix_kir::{
     Access, Determinism, Expr, KernelTier, Launch, Program, ScalarType, SerialLaw, Size,
@@ -27,6 +25,22 @@ pub fn build_strided(
     inner: u32,
     target: &Target,
 ) -> Result<Program, LowerError> {
+    build_strided_bound(
+        outer,
+        width,
+        inner,
+        &[(Input, "input"), (Output, "output")],
+        target,
+    )
+}
+
+pub(crate) fn build_strided_bound(
+    outer: u32,
+    width: u32,
+    inner: u32,
+    bindings: &[(Role, &str)],
+    target: &Target,
+) -> Result<Program, LowerError> {
     let rows = outer.checked_mul(inner).ok_or(LowerError::Shape {
         reason: "invalid logsumexp row dimensions",
         class: crate::RefusalClass::Impossible,
@@ -43,8 +57,7 @@ pub fn build_strided(
         });
     }
     let mut k = KernelBuilder::new("logsumexp.rows");
-    let input = k.buffer("input", ScalarType::F32, Access::Read);
-    let output = k.buffer("output", ScalarType::F32, Access::Write);
+    let (input, _, output) = bind_buffers(&mut k, bindings, false)?;
     let row = group_x();
     let row64 = convert(row.clone(), ScalarType::U64);
     let base = k.bind(add(
@@ -118,6 +131,22 @@ pub fn build_vjp_strided(
     inner: u32,
     target: &Target,
 ) -> Result<Program, LowerError> {
+    build_vjp_strided_bound(
+        outer,
+        width,
+        inner,
+        &[(Input, "input"), (Upstream, "upstream"), (Output, "output")],
+        target,
+    )
+}
+
+pub(crate) fn build_vjp_strided_bound(
+    outer: u32,
+    width: u32,
+    inner: u32,
+    bindings: &[(Role, &str)],
+    target: &Target,
+) -> Result<Program, LowerError> {
     let rows = outer.checked_mul(inner).ok_or(LowerError::Shape {
         reason: "invalid logsumexp row dimensions",
         class: crate::RefusalClass::Impossible,
@@ -134,9 +163,9 @@ pub fn build_vjp_strided(
         });
     }
     let mut k = KernelBuilder::new("logsumexp.vjp.rows");
-    let input = k.buffer("input", ScalarType::F32, Access::Read);
-    let upstream = k.buffer("upstream", ScalarType::F32, Access::Read);
-    let output = k.buffer("output", ScalarType::F32, Access::Write);
+    let (input, Some(upstream), output) = bind_buffers(&mut k, bindings, true)? else {
+        return Err(binding_error());
+    };
     let row = group_x();
     let row64 = convert(row.clone(), ScalarType::U64);
     let base = k.bind(add(
@@ -201,4 +230,44 @@ pub fn build_vjp_strided(
         reason: SpanReason::Staged,
     });
     Ok(p.build())
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Role {
+    Input,
+    Upstream,
+    Output,
+}
+use Role::{Input, Output, Upstream};
+
+fn binding_error() -> LowerError {
+    LowerError::Shape {
+        reason: "invalid logsumexp buffer bindings",
+        class: crate::RefusalClass::Impossible,
+    }
+}
+
+fn bind_buffers(
+    kernel: &mut KernelBuilder,
+    bindings: &[(Role, &str)],
+    vjp: bool,
+) -> Result<(BufferRef, Option<BufferRef>, BufferRef), LowerError> {
+    let (mut input, mut upstream, mut output) = (None, None, None);
+    for &(role, name) in bindings {
+        let (slot, access) = match role {
+            Input => (&mut input, Access::Read),
+            Upstream if vjp => (&mut upstream, Access::Read),
+            Upstream => return Err(binding_error()),
+            Output => (&mut output, Access::Write),
+        };
+        if slot.is_some() {
+            return Err(binding_error());
+        }
+        *slot = Some(kernel.buffer(name, ScalarType::F32, access));
+    }
+    Ok((
+        input.ok_or_else(binding_error)?,
+        upstream,
+        output.ok_or_else(binding_error)?,
+    ))
 }

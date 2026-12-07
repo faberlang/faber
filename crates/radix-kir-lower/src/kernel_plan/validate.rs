@@ -886,6 +886,8 @@ pub enum PlanValidationError {
     },
     /// Invalid axis map, extent product, index domain, or workgroup for a permutation.
     PermuteInvalid,
+    /// Log-sum-exp axis, extents, or strided launch geometry are inconsistent.
+    LogSumExpInvalid,
     /// Transpose source extents must be positive. `m` is the source row count and `n` the source
     /// column count.
     TransposeZeroDimension { m: u64, n: u64 },
@@ -1094,6 +1096,7 @@ impl fmt::Display for PlanValidationError {
                 f,
                 "row-softmax batch law violated: batch={batch}, width={width}, mask_count={mask_count} (batch and width must be positive; a carried mask count must be positive and divide batch·width)"
             ),
+            Self::LogSumExpInvalid => write!(f, "invalid logsumexp dimensions or axis"),
             Self::PermuteInvalid => write!(f, "invalid permutation map, dimensions, or workgroup"),
             Self::TransposeZeroDimension { m, n } => write!(
                 f,

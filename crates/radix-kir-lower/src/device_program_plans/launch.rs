@@ -86,6 +86,10 @@ pub enum RecipeKind {
     IntegerCrossEntropy,
     /// Fused integer-target logits cotangent.
     IntegerCrossEntropyVjp,
+    /// Static-axis log-sum-exp.
+    LogSumExp,
+    /// Input-shaped log-sum-exp gradient.
+    LogSumExpVjp,
     /// Packed quantized GEMM recipe.
     QuantizedMatMul,
     /// Grouped packed GEMM recipe.
@@ -146,6 +150,8 @@ impl RecipeKind {
                 Self::IntegerCrossEntropyVjp
             }
             CollectionKernelPlan::IntegerCrossEntropy(_) => Self::IntegerCrossEntropy,
+            CollectionKernelPlan::LogSumExp(plan) if plan.vjp => Self::LogSumExpVjp,
+            CollectionKernelPlan::LogSumExp(_) => Self::LogSumExp,
             CollectionKernelPlan::QuantizedMatMul(_) => Self::QuantizedMatMul,
             CollectionKernelPlan::GroupedMatMul(_) => Self::GroupedMatMul,
             CollectionKernelPlan::BatchedAttention(_) => Self::BatchedAttention,
@@ -1757,6 +1763,7 @@ fn bind_dimensions(plan: &CollectionKernelPlan, output_extent: u64) -> (Vec<u64>
         // produced: a flat one-element bind.
         | CollectionKernelPlan::CruxEntropia(_)
         | CollectionKernelPlan::IntegerCrossEntropy(_)
+        | CollectionKernelPlan::LogSumExp(_)
         | CollectionKernelPlan::LaneGrid { .. }
         | CollectionKernelPlan::SingleLane
         | CollectionKernelPlan::GridReduce { .. }
@@ -2087,6 +2094,19 @@ fn dispatched_lanes(kernel: &KernelUnit) -> u64 {
         * u64::from(launch.workgroup.y)
         * launch.workgroup_count.z
         * u64::from(launch.workgroup.z);
+    // The strided VJP has one single-lane workgroup per reduced cell. Each group
+    // writes every input position on that axis slice, not merely one element.
+    if let CollectionKernelPlan::LogSumExp(plan) = &kernel.plan
+        && plan.vjp
+        && let Some((rows, _)) = plan.counts()
+        && launch.workgroup.x == 1
+        && launch.workgroup.y == 1
+        && launch.workgroup.z == 1
+        && launch.workgroup_count.y == 1
+        && launch.workgroup_count.z == 1
+    {
+        return launch.workgroup_count.x.min(u64::from(rows)) * u64::from(plan.width);
+    }
     if launch.workgroup.y == 1
         && launch.workgroup.z == 1
         && launch.workgroup.x == crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X
@@ -2144,6 +2164,7 @@ pub(super) fn plan_shared_memory_bytes(plan: &CollectionKernelPlan) -> u64 {
         // reduction, with no shared-memory layout of its own.
         | CollectionKernelPlan::CruxEntropia(_)
         | CollectionKernelPlan::IntegerCrossEntropy(_)
+        | CollectionKernelPlan::LogSumExp(_)
         | CollectionKernelPlan::QuantizedMatMul(_)
         | CollectionKernelPlan::GroupedMatMul(_)
         | CollectionKernelPlan::BatchedAttention(_)

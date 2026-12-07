@@ -8467,3 +8467,11 @@ help = "声明一个变体，或使用 `{numquam}` 表示不可居留类型"
 [diagnostics.E1881]
 message = "不能使用圆括号构造变体"
 help = "使用带具名字段和联合类型标注的花括号 {finge} 构造"
+
+[diagnostics.E1882]
+message = "logsumexp 需要 f32 张量。"
+help = "使用元素类型为 f32 的张量"
+
+[diagnostics.E1883]
+message = "logsumexp 需要具有静态形状的张量。"
+help = "使用维度在编译时已知的张量"

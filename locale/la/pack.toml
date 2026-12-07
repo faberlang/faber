@@ -335,6 +335,7 @@ inspice = "inspice"
 inanis = "inanis"
 # The cross-entropy stem is shared with English, including the integer-target overload.
 cross_entropy = "cross_entropy"
+logsumexp = "logsumexp"
 argsort = "argsort"
 topk = "topk"
 biseca = "biseca"
@@ -8273,3 +8274,11 @@ help = "declara variantem, aut adhibe `{numquam}` pro typo inhabitato"
 [diagnostics.E1881]
 message = "constructio variantis parentheses non admittit"
 help = "scribe constructionem {finge} cum campis nominatis et ascriptione unionis"
+
+[diagnostics.E1882]
+message = "logsumexp tensorem f32 requirit"
+help = "utere tensore cuius elementa f32 sunt"
+
+[diagnostics.E1883]
+message = "logsumexp tensorem forma statica requirit"
+help = "utere tensore dimensionibus staticis"

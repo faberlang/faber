@@ -121,6 +121,7 @@ pub mod kernel_decomposition;
 pub mod kernel_plan;
 pub mod lane;
 pub mod logsumexp;
+pub mod logsumexp_recipe;
 #[cfg(test)]
 mod packed_negative_matrix_test;
 pub mod product;

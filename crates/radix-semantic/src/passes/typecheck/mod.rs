@@ -2191,3 +2191,7 @@ mod never_channel_test;
 #[cfg(test)]
 #[path = "scaled_contraction_test.rs"]
 mod scaled_contraction_test;
+
+#[cfg(test)]
+#[path = "logsumexp_test.rs"]
+mod logsumexp_test;

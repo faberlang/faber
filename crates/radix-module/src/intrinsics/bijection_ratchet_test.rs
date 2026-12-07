@@ -349,6 +349,7 @@ fn row_override(key: &str, dtype: &Dtype) -> Option<(Option<String>, Vec<String>
             vec!["axis 1".into(), "ids".into()],
         ),
         "Tensor.matmul/1" => (Some(format!("{sugar}[2, 3] r, {sugar}[3, 2] p")), vec!["p".into()]),
+        "Tensor.logsumexp/1" => (None, vec!["axis 0".into()]),
         "Tensor.rms_norm/3" => (None, vec!["axis 0".into(), el.clone(), "r".into()]),
         "Tensor.rope/2" => (Some(format!("{sugar}[2, 4, 3] r")), vec!["0".into(), "r".into()]),
         "Tensor.rope_half/2" => (Some(format!("{sugar}[2, 4, 3] r")), vec!["0".into(), "r".into()]),
@@ -384,7 +385,14 @@ fn dtypes_for_row(row: &crate::intrinsics::MethodIntrinsic) -> Vec<Dtype> {
     if row.receiver == IntrinsicReceiver::List && row.faber_name == "sectio" && row.arg_count == 1 {
         return vec![byte_list_dtype()];
     }
-    dtypes_for(row.receiver)
+    let dtypes = dtypes_for(row.receiver);
+    if row.receiver == IntrinsicReceiver::Tensor && row.faber_name == "logsumexp" {
+        return dtypes
+            .into_iter()
+            .filter(|dtype| dtype.name == "tf32")
+            .collect();
+    }
+    dtypes
 }
 
 fn arg_expr(kind: IntrinsicParamKind, dtype: &Dtype, receiver_expr: &str) -> String {
@@ -1009,6 +1017,8 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         MirCollectionOp::TensorGelu,
         MirCollectionOp::TensorRelu,
         MirCollectionOp::TensorSoftmax,
+        MirCollectionOp::TensorLogSumExp,
+        MirCollectionOp::TensorLogSumExpVjp,
         MirCollectionOp::TensorTranspose,
         MirCollectionOp::TensorLdexp,
         MirCollectionOp::TensorFma,
@@ -1087,6 +1097,8 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         MirCollectionOp::TensorMax,
         MirCollectionOp::TensorMin,
         MirCollectionOp::TensorSumAxis,
+        // The backward transform emits this MIR op; no source method owns it.
+        MirCollectionOp::TensorLogSumExpVjp,
     ];
 
     let registry_ops: Vec<MirCollectionOp> = INTRINSICS.iter().filter_map(mir_collection_op).collect();

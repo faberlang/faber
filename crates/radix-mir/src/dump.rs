@@ -930,6 +930,8 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::ArgMax => "argmax",
         MirCollectionOp::ArgMin => "argmin",
         MirCollectionOp::TensorSumAxis => "tensor_sum_axis",
+        MirCollectionOp::TensorLogSumExp => "tensor_logsumexp",
+        MirCollectionOp::TensorLogSumExpVjp => "tensor_logsumexp_vjp",
         MirCollectionOp::Round => "round",
         MirCollectionOp::Floor => "floor",
         MirCollectionOp::Ceiling => "ceiling",

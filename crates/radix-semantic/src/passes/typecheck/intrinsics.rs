@@ -2307,6 +2307,9 @@ fn check_registered_intrinsic(
         let declared = entry.axis_arg == Some(index);
         checker.check_axis_marker(arg, declared);
     }
+    if entry.faber_name == IntrinsicId::LogSumExp.canonical_key() {
+        return check_logsumexp(checker, receiver_ty, args, span);
+    }
     if matches!(entry.faber_name, "gather" | "scatter")
         && entry.axis_arg == Some(0)
         && args
@@ -2354,6 +2357,69 @@ fn check_registered_intrinsic(
         );
     }
     result
+}
+
+/// Infer the axis-deleted tensor type and leave a checked literal axis for both lowerers.
+fn check_logsumexp(
+    checker: &mut TypeChecker<'_>,
+    receiver: TypeId,
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> TypeId {
+    use radix_diagnostics::DiagnosticId;
+
+    let [axis_arg] = args else {
+        return checker.error_type;
+    };
+    if axis_arg.name.is_some() || axis_arg.spread {
+        checker.wrong_arity(DiagnosticId::WrongNumberOfArguments, axis_arg.span);
+        return checker.error_type;
+    }
+    let receiver = checker.value_carrier_type(receiver);
+    let receiver = checker.value_carrier_type(checker.types.peel_access_marker(receiver).1);
+    let Type::Tensor(element, shape) = *checker.types.get(receiver) else {
+        return checker.error_type;
+    };
+    let element = checker.resolve_inferred_type(element);
+    if !matches!(
+        checker.types.get(element),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
+    ) {
+        checker.invalid_operand_types(DiagnosticId::LogSumExpRequiresF32, span);
+        return checker.error_type;
+    }
+    let shape = checker.resolve_index(shape);
+    let mut dims = match checker.types.get_index(shape) {
+        IndexExpr::Tuple(dims) => dims.clone(),
+        IndexExpr::Literal(_) => vec![shape],
+        _ => {
+            checker.invalid_operand_types(DiagnosticId::LogSumExpShapeNotStatic, span);
+            return checker.error_type;
+        }
+    };
+    for dim in &mut dims {
+        *dim = checker.resolve_index(*dim);
+        if !matches!(checker.types.get_index(*dim), IndexExpr::Literal(_)) {
+            checker.invalid_operand_types(DiagnosticId::LogSumExpShapeNotStatic, span);
+            return checker.error_type;
+        }
+    }
+    let Some(axis) = super::integer_range::const_int_value_resolved(
+        &axis_arg.expr,
+        &checker.const_values.const_int_values,
+    ) else {
+        checker.invalid_operand_types(DiagnosticId::AxisReductionNotConstant, axis_arg.span);
+        return checker.error_type;
+    };
+    let Some(axis) = usize::try_from(axis).ok().filter(|&axis| axis < dims.len()) else {
+        checker.invalid_operand_types(DiagnosticId::AxisReductionOutOfRange, axis_arg.span);
+        return checker.error_type;
+    };
+    axis_arg.expr.kind = HirExpressionKind::Literal(radix_hir::HirLiteral::Int(axis as u64));
+    axis_arg.expr.ty = Some(checker.number_type());
+    dims.remove(axis);
+    let shape = checker.types.intern_index(IndexExpr::Tuple(dims));
+    checker.types.tensor_with_shape(element, shape)
 }
 
 /// Check callback replacement with a compiler-supplied match parameter type.

@@ -1052,7 +1052,10 @@ pub fn transformer_shape_signature(
         MirCollectionOp::TensorCruxEntropia | MirCollectionOp::TensorCruxEntropiaInteger
     ) {
         1
-    } else if op == MirCollectionOp::TensorSumAxis {
+    } else if matches!(
+        op,
+        MirCollectionOp::TensorSumAxis | MirCollectionOp::TensorLogSumExp
+    ) {
         let reduced_dims = dims
             .iter()
             .enumerate()
@@ -1120,6 +1123,27 @@ pub fn transformer_shape_signature(
             ));
         }
         signature.output.binding = call.args.len() as u32;
+    }
+    if op == MirCollectionOp::TensorLogSumExpVjp {
+        let (call, _) = first_collection_call(function, |found| found == op)
+            .ok_or_else(|| PlanMappingError::mapping("missing logsumexp VJP call"))?;
+        let upstream = radix_mir::abi::recipe_shape::LogSumExpCall::of(op, &call.args)
+            .and_then(|operands| operands.upstream)
+            .and_then(radix_mir::read_analysis::operand_local)
+            .ok_or_else(|| PlanMappingError::mapping("logsumexp VJP upstream has no local"))?;
+        let upstream_ty = function_local_ty(function, upstream)?;
+        let upstream_count = literal_dim_product(
+            &radix_mir::tensor_type::tensor_literal_dims(upstream_ty, validation)
+                .map_err(PlanMappingError::mapping)?,
+        )?;
+        signature.extra_inputs.push(storage_input_with_local(
+            1,
+            element_ty,
+            upstream_count,
+            upstream,
+        ));
+        signature.output.binding = 2;
+        signature.dispatch_size.x = upstream_count;
     }
     // Gamma and any local epsilon are data resources, not constants embedded in a plan.
     // Their stable ordering must agree with recipe lookup before generic data flow is added.
@@ -1525,6 +1549,14 @@ fn scatter_add_updates_local(function: &MirFunction) -> Option<MirLocalId> {
 /// constant, temporary, and value operands cannot supply a local identity through this helper.
 fn transformer_operand_local(function: &MirFunction, op: MirCollectionOp) -> Option<MirLocalId> {
     let (call, _) = first_collection_call(function, |found| found == op)?;
+    if matches!(
+        op,
+        MirCollectionOp::TensorLogSumExp | MirCollectionOp::TensorLogSumExpVjp
+    ) {
+        return radix_mir::read_analysis::operand_local(
+            radix_mir::abi::recipe_shape::LogSumExpCall::of(op, &call.args)?.input,
+        );
+    }
     call.args
         .iter()
         .find_map(radix_mir::read_analysis::operand_local)
@@ -2257,7 +2289,9 @@ pub fn transformer_subchain_signature_for_emission_with_source(
     }
     if matches!(
         op,
-        MirCollectionOp::TensorCruxEntropiaInteger | MirCollectionOp::TensorCruxEntropiaIntegerVjp
+        MirCollectionOp::TensorCruxEntropiaInteger
+            | MirCollectionOp::TensorCruxEntropiaIntegerVjp
+            | MirCollectionOp::TensorLogSumExpVjp
     ) {
         bound.extend(
             signature
@@ -2380,7 +2414,9 @@ pub fn transformer_subchain_signature_for_emission_with_source(
     // A reduced [2] result plus a folded [2,8] tail needs 16 flat invocations, not two.
     // Taking the maximum covers every output; consumers must still guard each write
     // against that output's own extent to protect the smaller recipe buffer.
-    apply_transformer_union_dispatch(&mut signature);
+    if op != MirCollectionOp::TensorLogSumExpVjp {
+        apply_transformer_union_dispatch(&mut signature);
+    }
     // Cooperative row dispatch is safe only without extra consumed outputs: a row grid
     // could under-cover a folded elementwise tail, which keeps the flat union geometry.
     if matches!(

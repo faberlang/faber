@@ -903,6 +903,10 @@ pub enum MirCollectionOp {
     HeapPeek,
     /// Whether the bounded heap has no room for another element.
     HeapIsFull,
+    /// Stable f32 tensor log-sum-exp over `[input, axis]`, with that axis removed.
+    TensorLogSumExp,
+    /// Reverse rule over `[original_input, reduced_upstream, axis]`, returning the original shape.
+    TensorLogSumExpVjp,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

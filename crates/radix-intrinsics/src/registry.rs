@@ -231,6 +231,7 @@ intrinsic_ids! {
     Sinh => "sinh",
     ShiftLeft => "sinistra",
     ShiftedLeft => "sinistrata",
+    LogSumExp => "logsumexp",
     Softmax => "softmax",
     SoftmaxCausal => "softmax_causal",
     Space => "space",
@@ -2066,6 +2067,17 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         NumericInner,
         collection TensorCruxEntropiaInteger
     ),
+    MethodIntrinsic {
+        axis_arg: Some(0),
+        ..intrinsic!(
+            Tensor,
+            "logsumexp",
+            1,
+            &[IntrinsicParamKind::IntIndex],
+            SameAsReceiver,
+            collection TensorLogSumExp
+        )
+    },
     MethodIntrinsic {
         receiver: IntrinsicReceiver::Tensor,
         faber_name: "softmax",

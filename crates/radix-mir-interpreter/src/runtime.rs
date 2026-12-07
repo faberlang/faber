@@ -1439,6 +1439,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 span,
                 "tensor crux_entropia_integer is not interpreted",
             )),
+            MirCollectionOp::TensorLogSumExp | MirCollectionOp::TensorLogSumExpVjp => Err(
+                RunnerError::internal(span, "tensor logsumexp requires the device recipe"),
+            ),
             MirCollectionOp::TensorTranspose => self.tensor_transpose(args, span),
             MirCollectionOp::SparseGet => self.sparse_get(args, span),
             MirCollectionOp::SparseSet => self.sparse_set(args, span),

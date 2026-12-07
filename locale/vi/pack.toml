@@ -8467,3 +8467,11 @@ help = "khai báo một biến thể, hoặc dùng `{numquam}` cho kiểu không
 [diagnostics.E1881]
 message = "không thể tạo biến thể bằng dấu ngoặc tròn"
 help = "dùng {finge} với ngoặc nhọn, trường có tên và kiểu hợp"
+
+[diagnostics.E1882]
+message = "logsumexp yêu cầu một tensor f32"
+help = "dùng tensor có phần tử kiểu f32"
+
+[diagnostics.E1883]
+message = "logsumexp yêu cầu tensor có hình dạng tĩnh"
+help = "dùng tensor có kích thước đã biết khi biên dịch"

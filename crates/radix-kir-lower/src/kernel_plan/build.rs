@@ -555,6 +555,39 @@ impl CollectionKernelPlan {
         op: MirCollectionOp,
     ) -> Option<CollectionKernelPlan> {
         match op {
+            MirCollectionOp::TensorLogSumExp | MirCollectionOp::TensorLogSumExpVjp => {
+                let (dims, axis) = transformer_recipe_shape(function, validation, op)?;
+                let plan = super::LogSumExpPlan::for_shape(
+                    dims,
+                    axis,
+                    op == MirCollectionOp::TensorLogSumExpVjp,
+                )?;
+                let (rows, count) = plan.counts()?;
+                let args = transformer_statement_args(function, op)?;
+                let call = super::row_call::LogSumExpCall::of(op, args)?;
+                let expected = std::iter::once((call.input, count))
+                    .chain(call.upstream.map(|operand| (operand, u64::from(rows))));
+                let resources = std::iter::once(&signature.input).chain(&signature.extra_inputs);
+                if signature.extra_inputs.len() != usize::from(plan.vjp)
+                    || signature.output.element_count
+                        != if plan.vjp { count } else { u64::from(rows) }
+                    || expected.into_iter().any(|(operand, count)| {
+                        let Some(crate::product_recipe::Slot::Local(local)) =
+                            crate::product_recipe::slot_of_operand(operand)
+                        else {
+                            return true;
+                        };
+                        resources
+                            .clone()
+                            .filter(|r| r.source_local == Some(local) && r.element_count == count)
+                            .count()
+                            != 1
+                    })
+                {
+                    return None;
+                }
+                Some(CollectionKernelPlan::LogSumExp(plan))
+            }
             MirCollectionOp::TensorSumAxis => {
                 let (dims, axis) = transformer_recipe_shape(function, validation, op)?;
                 let input_count = dims_product(&dims)?;
@@ -892,6 +925,10 @@ impl CollectionKernelPlan {
             CollectionKernelPlan::Transpose(plan) => validate_transpose_plan(plan),
             CollectionKernelPlan::Permute(plan) => validate_permute_plan(plan),
             CollectionKernelPlan::AxisReduction(plan) => validate_axis_reduction_plan(plan),
+            CollectionKernelPlan::LogSumExp(plan) => plan
+                .counts()
+                .map(|_| ())
+                .ok_or(PlanValidationError::LogSumExpInvalid),
             // Row geometry and operand facts were checked during construction; only
             // the optional batch/mask count law is retained for static checking here.
             CollectionKernelPlan::RowSoftmax(plan) => validate_row_softmax_plan(plan),

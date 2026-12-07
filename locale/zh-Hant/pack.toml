@@ -8467,3 +8467,11 @@ help = "宣告一個變體，或使用 `{numquam}` 表示不可居留型別"
 [diagnostics.E1881]
 message = "不能使用圓括號建構變體"
 help = "使用帶具名欄位和聯集型別標註的花括號 {finge} 建構"
+
+[diagnostics.E1882]
+message = "logsumexp 需要 f32 張量。"
+help = "使用元素型別為 f32 的張量"
+
+[diagnostics.E1883]
+message = "logsumexp 需要具有靜態形狀的張量。"
+help = "使用維度在編譯時已知的張量"

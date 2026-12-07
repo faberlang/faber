@@ -12,7 +12,7 @@
 //! | `TensorRmsNorm` | `[input, axis, epsilon, gamma]` |
 //! | `TensorLayerNorm` | `[input, axis, epsilon]`, then optional `gamma`, then optional `beta` |
 
-pub use radix_mir::abi::recipe_shape::RowCall;
+pub use radix_mir::abi::recipe_shape::{LogSumExpCall, RowCall};
 
 #[cfg(test)]
 #[path = "row_call_test.rs"]

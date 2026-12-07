@@ -8432,3 +8432,11 @@ help = "declara una variante o usa `{numquam}` para el tipo inhabitable"
 [diagnostics.E1881]
 message = "no se puede construir una variante con paréntesis"
 help = "usa {finge} con llaves, campos nombrados y ascripción de la unión"
+
+[diagnostics.E1882]
+message = "logsumexp requiere un tensor f32"
+help = "usa un tensor con elementos f32"
+
+[diagnostics.E1883]
+message = "logsumexp requiere un tensor de forma estática"
+help = "usa un tensor con dimensiones conocidas en tiempo de compilación"
