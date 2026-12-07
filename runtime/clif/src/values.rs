@@ -1134,6 +1134,27 @@ pub unsafe extern "C" fn __faber_clif_v1_union_is_struct(
     i8::from(!record.variant && unsafe { text_bytes(record.name) == text_bytes(name) })
 }
 
+/// Whether a boxed payload is a variant with the supplied name.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload; `name` is a text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_union_is_variant(
+    _arena: *const Arena,
+    handle: *const Present,
+    name: *const u8,
+) -> i8 {
+    let Some(present) = (unsafe { handle.as_ref() }) else {
+        return 0;
+    };
+    if present.tag != TAG_STRUCT {
+        return 0;
+    }
+    let record = unsafe { &*(present.bits as *const Record) };
+    i8::from(record.variant && unsafe { text_bytes(record.name) == text_bytes(name) })
+}
+
 #[cfg(test)]
 #[path = "values_test.rs"]
 mod values_test;

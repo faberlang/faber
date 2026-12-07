@@ -265,6 +265,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_trap_float_store),
         sym!(values, __faber_clif_v1_union_has_tag),
         sym!(values, __faber_clif_v1_union_is_struct),
+        sym!(values, __faber_clif_v1_union_is_variant),
         sym!(numeric, __faber_clif_v1_wide_div),
         sym!(numeric, __faber_clif_v1_wide_hi),
         sym!(numeric, __faber_clif_v1_wide_mul),

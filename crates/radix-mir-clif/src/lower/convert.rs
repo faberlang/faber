@@ -5811,7 +5811,7 @@ pub(crate) enum MemberTest {
     /// Compare the payload tag alone, erasing semantic widths and collection element types.
     Tag(i64),
     /// A record definition from the matching program metadata, tested using its display name.
-    /// Direct record tests also distinguish variant records; boxed tests use `UNION_IS_STRUCT`.
+    /// Direct and boxed record tests distinguish variant records from nominal structs.
     Struct(radix_hir::DefId),
     /// An anonymous (structural) record. Nominal structs box with the same `TAG_STRUCT` tag,
     /// so the test reads the record's empty display name and non-variant posture instead:

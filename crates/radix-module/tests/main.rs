@@ -85,4 +85,5 @@ mod intersection_map_test;
 
 mod value_ascii_clif_test;
 
+mod family_record_variant_clif_test;
 mod optional_nested_shared_clif_test;

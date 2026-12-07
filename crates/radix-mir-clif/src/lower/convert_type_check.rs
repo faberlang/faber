@@ -110,7 +110,19 @@ impl FunctionLower<'_, '_> {
                         .ok_or_else(|| Decline::new("type check of an unnamed definition"))?
                         .clone();
                     let name = self.text_literal(name.as_bytes())?;
-                    self.call_runtime(&abi::UNION_IS_STRUCT, &[handle, name])?
+                    let is_variant = self
+                        .state
+                        .input
+                        .structs
+                        .enum_variants
+                        .values()
+                        .any(|variants| variants.contains(&def));
+                    let symbol = if is_variant {
+                        &abi::UNION_IS_VARIANT
+                    } else {
+                        &abi::UNION_IS_STRUCT
+                    };
+                    self.call_runtime(symbol, &[handle, name])?
                 }
             }
             .ok_or_else(|| Decline::new("type check result"))?;

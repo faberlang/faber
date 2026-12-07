@@ -1795,6 +1795,13 @@ pub const UNION_IS_STRUCT: RuntimeSymbol = RuntimeSymbol {
     ret: Some(I8),
 };
 
+/// Whether a boxed payload is a variant of the named type.
+pub const UNION_IS_VARIANT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_union_is_variant",
+    params: &[Ptr, Ptr],
+    ret: Some(I8),
+};
+
 /// Runtime entry called by the emitted C `main`: (argc, argv, incipit) -> process status.
 ///
 /// Unlike the other descriptors, this has no hidden arena argument: the runtime owns root
@@ -4174,6 +4181,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_DECODE,
     UNION_HAS_TAG,
     UNION_IS_STRUCT,
+    UNION_IS_VARIANT,
     RECORD_IS_NAMED,
     SET_DISPLAY_TOKENS,
     CLI_HELP,

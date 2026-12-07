@@ -1211,3 +1211,42 @@ fn matrix_recursive_display_empty_axes_and_heterogeneous_order() {
         element_order(TAG_MATRIX, integer as i64, text as i64).reverse()
     );
 }
+
+#[test]
+fn boxed_variant_membership_checks_tag_name_and_variant() {
+    let arena = crate::test_arena_ptr();
+    let name = text_new(arena, b"Message.Number");
+    let other = text_new(arena, b"Message.Empty");
+    let variant = unsafe { __faber_clif_v1_record_new(arena, name, 1) };
+    let nominal = unsafe { __faber_clif_v1_record_new(arena, name, 0) };
+    let boxed_variant = __faber_clif_v1_opt_some(arena, TAG_STRUCT, variant as i64);
+    let boxed_nominal = __faber_clif_v1_opt_some(arena, TAG_STRUCT, nominal as i64);
+    let boxed_int = __faber_clif_v1_opt_some(arena, TAG_INT, 7);
+    unsafe {
+        assert_eq!(
+            __faber_clif_v1_union_is_variant(arena, boxed_variant, name),
+            1
+        );
+        assert_eq!(
+            __faber_clif_v1_union_is_variant(arena, boxed_variant, other),
+            0
+        );
+        assert_eq!(
+            __faber_clif_v1_union_is_variant(arena, boxed_nominal, name),
+            0
+        );
+        assert_eq!(__faber_clif_v1_union_is_variant(arena, boxed_int, name), 0);
+        assert_eq!(
+            __faber_clif_v1_union_is_variant(arena, std::ptr::null(), name),
+            0
+        );
+        assert_eq!(
+            __faber_clif_v1_union_is_struct(arena, boxed_variant, name),
+            0
+        );
+        assert_eq!(
+            __faber_clif_v1_union_is_struct(arena, boxed_nominal, name),
+            1
+        );
+    }
+}
