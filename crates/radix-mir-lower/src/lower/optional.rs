@@ -133,8 +133,11 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(fallback_id);
-        let fallback = self.lower_expr_value(rhs)?;
-        self.assign(result_place.clone(), fallback, ty, rhs.span);
+        if let Some(fallback) = self.lower_expr_value(rhs) {
+            self.assign(result_place.clone(), fallback, ty, rhs.span);
+        } else if self.current_is_open() {
+            return None;
+        }
         let fallback_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join_id), expr.span);
 
         self.switch_to(present_id);

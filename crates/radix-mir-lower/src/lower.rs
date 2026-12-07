@@ -84,6 +84,7 @@ mod context;
 mod control;
 mod conversio_route;
 mod discerne;
+mod empty_channel;
 /// HIR-shape dispatch and expression visitor hooks; operations mutate the function builder.
 pub mod expr;
 mod fractus_potentia;
@@ -92,6 +93,7 @@ mod kernel_call_body;
 mod kernel_eligibility;
 /// Device launch-grid lowering for pre-scanned lane loops and whole-grid reductions.
 pub mod lane_form;
+
 /// Local generic instantiation and concrete shape finalization.
 pub mod monomorphize;
 mod ordered_reduction;
@@ -764,6 +766,7 @@ pub fn lower_analyzed_unit(
         // Shape substitution interns the concrete shapes/types each instance carries into the
         // lowering-owned arena before layouts and validation read them back.
         finalize_lowered_shapes(unit, &mut types, &mut program, &monomorphizations, &device_function_metadata)?;
+        empty_channel::canonicalize_specialized_errors(&types, &mut program.functions);
         if kernel_lowering == KernelLowering::Device {
             // Consume function-local identities before fragment composition alpha-renames values.
             // Generic instances clone their template's value identities during specialization.
@@ -4283,6 +4286,10 @@ mod range_head_nest_cases_test;
 #[cfg(test)]
 #[path = "lower/exact_comparison_literal_test.rs"]
 mod exact_comparison_literal_test;
+
+#[cfg(test)]
+#[path = "lower/never_call_test.rs"]
+mod never_call_test;
 
 #[cfg(test)]
 #[path = "lower/failable_copy_test.rs"]

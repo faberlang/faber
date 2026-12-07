@@ -85,6 +85,7 @@ use self::state::{
     Rebind, RecordField,
 };
 use super::borrow_region::RegionFacts;
+use super::normal_exit::{ExitAnalysis, Exits};
 
 use crate::scope::ImportedFileInterfaceMethod;
 use crate::{
@@ -152,7 +153,15 @@ pub fn analyze_modes(
     types: &TypeTable,
     interner: &Interner,
 ) -> Result<(), Vec<SemanticError>> {
-    run(resolver, hir, types, interner, CheckPolicy::ModesOnly, None)
+    run(
+        resolver,
+        hir,
+        types,
+        interner,
+        CheckPolicy::ModesOnly,
+        None,
+        None,
+    )
 }
 
 /// Check target-neutral access rules using optional inferred borrow lifetimes.
@@ -179,6 +188,7 @@ pub fn analyze_modes_with_regions(
         interner,
         CheckPolicy::ModesOnly,
         regions,
+        None,
     )
 }
 
@@ -204,6 +214,7 @@ pub fn analyze(
         types,
         interner,
         CheckPolicy::RustLifetime,
+        None,
         None,
     )
 }
@@ -232,6 +243,7 @@ pub fn analyze_with_regions(
         interner,
         CheckPolicy::RustLifetime,
         regions,
+        None,
     )
 }
 
@@ -248,6 +260,32 @@ pub fn analyze_rust_lifetime(
     Ok(())
 }
 
+/// Run the access checks with typecheck's resolved implicit throw sites.
+pub(crate) fn analyze_with_throw_sites(
+    hir: &HirModule,
+    resolver: &Resolver,
+    types: &TypeTable,
+    interner: &Interner,
+    regions: Option<&RegionFacts>,
+    throw_sites: &FxHashSet<HirId>,
+    borrow_analysis: bool,
+) -> Result<(), Vec<SemanticError>> {
+    let policy = if borrow_analysis {
+        CheckPolicy::RustLifetime
+    } else {
+        CheckPolicy::ModesOnly
+    };
+    run(
+        resolver,
+        hir,
+        types,
+        interner,
+        policy,
+        regions,
+        Some(throw_sites),
+    )
+}
+
 /// Share one traversal across the public policies; warnings also make the
 /// findings list nonempty and therefore use the `Err` channel.
 fn run(
@@ -257,8 +295,10 @@ fn run(
     interner: &Interner,
     policy: CheckPolicy,
     regions: Option<&RegionFacts>,
+    throw_sites: Option<&FxHashSet<HirId>>,
 ) -> Result<(), Vec<SemanticError>> {
     let mut checker = BorrowChecker::new(resolver, types, interner, policy, regions);
+    checker.throw_sites = throw_sites;
     checker.check_program(hir);
 
     if checker.errors.is_empty() {
@@ -284,6 +324,8 @@ struct BorrowChecker<'a> {
     policy: CheckPolicy,
     /// Inferred region facts consumed for local-borrow conflict decisions.
     regions: Option<&'a RegionFacts>,
+    /// Resolved implicit error edges in the analyzed HIR.
+    throw_sites: Option<&'a FxHashSet<HirId>>,
     /// Module-wide function, method, and record declaration indexes.
     index: ModuleIndex,
     /// Complete per-body flow, borrow, alias, and lexical state (reset per body).
@@ -503,6 +545,7 @@ impl<'a> BorrowChecker<'a> {
             resolver,
             policy,
             regions,
+            throw_sites: None,
             index: ModuleIndex::default(),
             body: BodyState::default(),
             own: OwnArgState::default(),
@@ -717,6 +760,10 @@ impl<'a> BorrowChecker<'a> {
         self.own.reset();
     }
 
+    fn exits(&self) -> ExitAnalysis<'_> {
+        ExitAnalysis::new(self.types).with_optional_throw_sites(self.throw_sites)
+    }
+
     /// Keep a block's borrows through its tail expression, then release them.
     fn check_block(&mut self, block: &HirBlock) {
         self.check_block_result(block, false);
@@ -729,10 +776,15 @@ impl<'a> BorrowChecker<'a> {
     fn check_block_result(&mut self, block: &HirBlock, returns: bool) {
         let frame = self.body.lexical.enter_block();
         self.push_scope();
+        let mut reaches = true;
         for stmt in &block.statements {
             self.check_stmt(stmt);
+            reaches = self.exits().stmt(stmt).has(Exits::NORMAL);
+            if !reaches {
+                break;
+            }
         }
-        if let Some(expr) = &block.expr {
+        if reaches && let Some(expr) = &block.expr {
             if returns {
                 self.check_return_expr(expr);
             } else {
@@ -769,6 +821,9 @@ impl<'a> BorrowChecker<'a> {
                 self.check_local_decl(local, stmt.span);
                 if let Some(init) = &local.init {
                     self.check_local_init(local, init);
+                    if local.is_await && self.exits().await_can_throw(init) {
+                        self.record_error_marks();
+                    }
                 }
             }
             HirStatementKind::Expr(expr) => {

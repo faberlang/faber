@@ -174,3 +174,13 @@ fn complex_tensor_read_cases_respect_proven_bounds() {
         );
     }
 }
+
+#[test]
+fn bottom_success_call_default_takes_its_type_from_the_recovery() {
+    let _ = test_support::analyze_ok_la(
+        "functio fail() → numquam ⇥ textus { iace \"stop\" }
+         functio f() → numerus { redde fail() ⊥ 7 }
+         incipit { sit _ recovered ← fail() ⊥ \"default\"
+             nota recovered }",
+    );
+}

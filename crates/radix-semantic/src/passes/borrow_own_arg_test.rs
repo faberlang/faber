@@ -227,3 +227,162 @@ fn an_element_read_of_a_live_source_after_bind_form_own_is_unmarked_into_own() {
     let live = "    let list<int, size 4> a ← [1, 2]\n    let list<int, size 4> b ← own a\n    print a[0]\n    print b[0]";
     assert_eq!(main_body(live), [Some(DiagnosticId::UnmarkedIntoOwn)]);
 }
+
+#[test]
+fn never_call_keeps_consumption_only_if_the_error_recovers() {
+    for (handler, expected) in [
+        ("", vec![]),
+        (
+            "catch err { print err }",
+            vec![Some(DiagnosticId::UseAfterOwn)],
+        ),
+    ] {
+        assert_eq!(
+            func(&format!(
+                "fn stop(own list<int> values) → never ⇥ string {{ throw \"stop\" }}
+             fn check(bool condition) → int ⇥ string {{
+                 mut list<int> values ← [1]
+                 if condition {{ stop(own values) }} {handler}
+                 return values.length()
+             }}",
+            )),
+            expected
+        );
+    }
+}
+
+#[test]
+fn catch_joins_ownership_at_error_sites_before_reassignment() {
+    for (body, catch_body, after, expected) in [
+        (
+            "risky()\n        eat(own a)\n        risky()\n        a ← [2]\n        risky()",
+            "print a.length()",
+            "",
+            vec![Some(DiagnosticId::UseAfterOwn)],
+        ),
+        (
+            "eat(own a)\n        risky()\n        a ← [2]",
+            "print err",
+            "print a.length()",
+            vec![Some(DiagnosticId::UseAfterOwn)],
+        ),
+        (
+            "eat(own a)\n        let _ parsed ← \"invalid\" ↦ int\n        a ← [2]",
+            "print a.length()",
+            "",
+            vec![Some(DiagnosticId::UseAfterOwn)],
+        ),
+        (
+            "eat(own a)\n        a ← replacement()",
+            "print a.length()",
+            "",
+            vec![Some(DiagnosticId::UseAfterOwn)],
+        ),
+        (
+            "eat(own a)\n        throw \"stop\"",
+            "a ← [2]",
+            "print a.length()",
+            vec![],
+        ),
+        (
+            "do { eat(own a)\n            risky() } catch inner { print inner }\n        a ← [2]\n        risky()",
+            "print a.length()",
+            "",
+            vec![],
+        ),
+        (
+            "do { eat(own a)\n            risky() } catch inner { throw inner }\n        a ← [2]",
+            "print a.length()",
+            "",
+            vec![Some(DiagnosticId::UseAfterOwn)],
+        ),
+        (
+            "eat(own a)\n        let _ caught ← trap { risky_value() }\n        a ← [2]\n        risky()",
+            "print a.length()",
+            "",
+            vec![],
+        ),
+        (
+            "eat(own a)\n        print risky_value() ⊥ risky_value()\n        a ← [2]",
+            "print a.length()",
+            "",
+            vec![Some(DiagnosticId::UseAfterOwn)],
+        ),
+        (
+            "risky()\n        eat(own a)\n        a ← [2]\n        risky()",
+            "print a.length()",
+            "print a.length()",
+            vec![],
+        ),
+        (
+            "risky()\n        eat(own a)",
+            "print a.length()",
+            "",
+            vec![],
+        ),
+    ] {
+        assert_eq!(
+            func(&format!(
+                "fn risky() → void ⇥ string {{ throw \"stop\" }}
+                 fn replacement() → list<int> ⇥ string {{ throw \"stop\" }}
+                 fn risky_value() → int ⇥ string {{ throw \"stop\" }}
+                 fn check() → void {{
+                     {LOCAL}
+                     do {{
+                         {body}
+                     }} catch err {{
+                         {catch_body}
+                     }}
+                     {after}
+                 }}",
+            )),
+            expected,
+            "protected body: {body}; catch: {catch_body}; continuation: {after}",
+        );
+    }
+}
+
+#[test]
+fn catch_keeps_exclusive_moves_from_failable_method_arguments() {
+    assert_eq!(
+        func(
+            "class Receiver {
+                 fn risky(own list<int> moved) → void ⇥ string {
+                     eat(own moved)
+                     throw \"stop\"
+                 }
+             }
+             fn check(own list<int> values) → void {
+                 let Receiver receiver ← Receiver {}
+                 do {
+                     receiver.risky(own values)
+                     values ← [2]
+                 } catch err {
+                     print values.length()
+                 }
+             }",
+        ),
+        [Some(DiagnosticId::SemanticUseAfterMove050)],
+    );
+}
+
+#[test]
+fn catch_preserves_the_exclusive_move_site_across_loop_iterations() {
+    assert_eq!(
+        func(
+            "fn risky() → void ⇥ string { throw \"stop\" }
+             fn check(own list<int> values, bool again) → void {
+                 for ∞ while again {
+                     do {
+                         eat(own values)
+                         risky()
+                         values ← [2]
+                     } catch err {
+                         print err
+                     }
+                 }
+             }",
+        ),
+        [Some(DiagnosticId::MovedInLoop)],
+    );
+}

@@ -621,6 +621,7 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
     let created_ids: FxHashSet<MirFunctionId> = state.created.iter().map(|function| function.id).collect();
     program.functions.extend(std::mem::take(&mut state.created));
     state.finalize_new_instances(program, &created_ids);
+    super::empty_channel::canonicalize_specialized_errors(state.types, &mut program.functions);
     if !state.errors.is_empty() {
         return Err(state.errors);
     }

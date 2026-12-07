@@ -3298,3 +3298,35 @@ fn reference_lockstep_lane_head_ranges() {
         );
     }
 }
+
+#[test]
+fn never_kernel_guard_proves_nonzero_only_without_recovery() {
+    for (catch, division_may_fail) in [("panic err", false), ("pass", true)] {
+        let fixture = analyze_en(&format!(
+            r#"
+@ kernel
+fn stop_now() → never ⇥ string {{ throw "zero" }}
+
+@ kernel
+@ public
+fn quotient(i32 x, i32 n) → void {{
+    if n ≼ 0 {{ stop_now() }} catch err {{ {catch} }}
+    let i32 quotient_value ← x % n
+}}
+main {{}}
+"#,
+        ));
+        if !division_may_fail {
+            assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+        }
+        let row = target_row(&fixture, "quotient", Target::MirMetal);
+        assert_eq!(
+            row.failures
+                .iter()
+                .any(|f| matches!(f, KernelRequirementFailure::DivideByZeroPossible { .. })),
+            division_may_fail,
+            "{:?}",
+            row.failures
+        );
+    }
+}

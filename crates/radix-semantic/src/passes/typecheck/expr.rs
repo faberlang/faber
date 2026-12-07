@@ -1269,6 +1269,14 @@ impl TypeChecker<'_> {
         self.expr_handoff.last_synthesized_type = Some(ty);
         self.expr_handoff.last_synthesized_expr = Some(expr.id);
         let synthesized = ty;
+        if self.is_bottom(synthesized) {
+            // No value reaches the destination. Preserve the expression's own
+            // type, without binding an expected hole or inserting a store.
+            let bottom = self.resolve_inferred_type(synthesized);
+            expr.ty = Some(bottom);
+            self.expr_handoff.pending_conversion = saved_conversion;
+            return bottom;
+        }
         self.record_exact_host_expr(expr, synthesized);
         if matches!(expr.kind, HirExpressionKind::Path(_)) {
             self.presentation.none_only_paths.remove(&expr.id);
@@ -1474,7 +1482,7 @@ impl TypeChecker<'_> {
         ty
     }
 
-    /// Check a thrown value against the active error sink and return `vacuum`.
+    /// Check a thrown value against the active error sink and return bottom.
     ///
     /// A declared function channel uses a throw store without imposing its
     /// expected type on the payload; local/trap sinks instead synthesize the
@@ -1512,7 +1520,7 @@ impl TypeChecker<'_> {
                 span,
             );
         }
-        self.vacuum_type()
+        self.types.primitive(Primitive::Never)
     }
 
     /// Begin comma-head `apud` splitting if `expr` is the outermost loop of a

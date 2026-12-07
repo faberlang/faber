@@ -17,19 +17,29 @@ use super::report::{
     KernelExtentCondition, KernelRangeExpr, KernelRequirementFailure, KernelValueRange,
 };
 use super::types::{
-    block_always_diverges, integer_slot, is_d64_type, is_integer_value_operator,
-    is_integer_value_type, is_modular_binary, is_modular_type, is_modular_unary,
-    is_non_homomorphic_observer, is_range_narrowable_type, is_tensor_type, modular_carrier_bounds,
-    shape_dimensions, tensor_element,
+    integer_slot, is_d64_type, is_integer_value_operator, is_integer_value_type, is_modular_binary,
+    is_modular_type, is_modular_unary, is_non_homomorphic_observer, is_range_narrowable_type,
+    is_tensor_type, modular_carrier_bounds, shape_dimensions, tensor_element,
 };
+use crate::passes::normal_exit::{ExitAnalysis, Exits};
 use crate::{ResolvedTensorEdgePolicy, Type, TypeId};
 use radix_hir::visit::walk_expr;
 use radix_hir::{
-    DefId, HirArrayElement, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirId,
+    DefId, HirArrayElement, HirBinOp, HirBlock, HirCatch, HirExpression, HirExpressionKind, HirId,
     HirReductionLockstep, HirUnOp,
 };
 use radix_lexer::{Span, Symbol};
 use radix_types::{IndexExpr, IndexId, evaluate_index_dimension};
+
+/// A missing range on either normal edge is not evidence for the other edge.
+fn join_conditional_ranges(
+    mut left: handroll::FxHashMap<DefId, AbstractRange>,
+    mut right: handroll::FxHashMap<DefId, AbstractRange>,
+) -> handroll::FxHashMap<DefId, AbstractRange> {
+    left.retain(|id, _| right.contains_key(id));
+    right.retain(|id, _| left.contains_key(id));
+    merge_ranges(&left, right)
+}
 
 /// Borrowed payload of an `HirExpressionKind::Reduction` passed to
 /// [`BodyFacts::evaluate_reduction`].
@@ -168,9 +178,15 @@ impl BodyFacts<'_> {
             HirExpressionKind::If {
                 cond,
                 then_block,
+                then_catch,
                 else_block,
-                ..
-            } => self.evaluate_si(expr.ty, cond, then_block, else_block.as_ref()),
+            } => self.evaluate_si(
+                expr.ty,
+                cond,
+                then_block,
+                then_catch.as_deref(),
+                else_block.as_ref(),
+            ),
             HirExpressionKind::Assert(cond, message) => {
                 self.evaluate(cond);
                 if let Some(message) = message {
@@ -693,6 +709,7 @@ impl BodyFacts<'_> {
         ty: Option<TypeId>,
         cond: &HirExpression,
         then_block: &HirBlock,
+        then_catch: Option<&HirCatch>,
         else_block: Option<&HirBlock>,
     ) -> AbstractRange {
         // Each branch is walked with the condition refined to its own truth
@@ -702,19 +719,41 @@ impl BodyFacts<'_> {
         self.flow.ranges.clone_from(&before);
         self.refine_condition(cond, true);
         self.visit_block_stateful(then_block);
-        let then_ranges = self.flow.ranges.clone();
-        let then_diverges = block_always_diverges(then_block);
+        let exits = ExitAnalysis::new(self.env.types);
+        let mut then_exits = exits.block(then_block);
+        let mut then_ranges = self.flow.ranges.clone();
+        if let Some(catch) = then_catch {
+            let caught = exits.block(&catch.body);
+            // The protected prefix may have changed locals before failing.
+            // A normal-tail snapshot cannot establish facts on that edge.
+            self.flow.ranges.clear();
+            self.visit_block_stateful(&catch.body);
+            if then_exits.has(Exits::ERROR) && caught.has(Exits::NORMAL) {
+                let catch_ranges = self.flow.ranges.clone();
+                then_ranges = if then_exits.has(Exits::NORMAL) {
+                    join_conditional_ranges(then_ranges, catch_ranges)
+                } else {
+                    catch_ranges
+                };
+            }
+            then_exits = then_exits.handled_by(caught);
+        }
+        let then_diverges = !then_exits.has(Exits::NORMAL);
         self.flow.ranges.clone_from(&before);
         self.refine_condition(cond, false);
         if let Some(else_block) = else_block {
             self.visit_block_stateful(else_block);
         }
         let else_ranges = self.flow.ranges.clone();
-        let else_diverges = else_block.is_some_and(block_always_diverges);
+        let else_diverges = else_block.is_some_and(|block| {
+            !ExitAnalysis::new(self.env.types)
+                .block(block)
+                .has(Exits::NORMAL)
+        });
         self.flow.ranges = match (then_diverges, else_diverges) {
             (true, false) => else_ranges,
             (false, true) => then_ranges,
-            _ => merge_ranges(&then_ranges, else_ranges),
+            _ => join_conditional_ranges(then_ranges, else_ranges),
         };
         self.declared_range(ty)
     }

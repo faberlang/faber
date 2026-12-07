@@ -332,6 +332,18 @@ fn try_bind_generic_type_witness(
         | (Type::Complex(expected_inner), Type::Complex(actual_inner)) => {
             try_bind_generic_type_witness(types, *expected_inner, *actual_inner, env, seen)
         }
+        (Type::PromiseFailable(success, _), Type::Promise(actual)) => {
+            // Infallible arguments widen to any alternate channel and do
+            // not overwrite the semantic checker's chosen error witness.
+            try_bind_generic_type_witness(types, *success, *actual, env, seen)
+        }
+        (
+            Type::PromiseFailable(success, error),
+            Type::PromiseFailable(actual_success, actual_error),
+        ) => {
+            try_bind_generic_type_witness(types, *success, *actual_success, env, seen)
+                && try_bind_generic_type_witness(types, *error, *actual_error, env, seen)
+        }
         (
             Type::Tensor(expected_inner, expected_shape),
             Type::Tensor(actual_inner, actual_shape),

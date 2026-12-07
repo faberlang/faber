@@ -506,6 +506,13 @@ impl FunctionBuilder<'_> {
         destination: MirPlace,
         ty: MirType,
     ) -> Option<()> {
+        if expr
+            .ty
+            .is_some_and(|ty| self.is_never(MirType::semantic(ty)))
+        {
+            self.lower_expr_value(expr);
+            return (!self.current_is_open()).then_some(());
+        }
         match &expr.kind {
             HirExpressionKind::Block(block) => self.lower_block_to_destination(block, destination, ty, expr.span),
             HirExpressionKind::If { cond, then_block, then_catch, else_block } => {
@@ -519,7 +526,11 @@ impl FunctionBuilder<'_> {
                 self.lower_si_to_destination(cond, then_block, else_block.as_ref(), destination, ty, expr.span)
             }
             _ => {
-                let value = self.lower_expr_value(expr)?;
+                let value = self.lower_expr_value(expr);
+                if !self.current_is_open() {
+                    return Some(());
+                }
+                let value = value?;
                 self.record_closure_destination(&destination, &value);
                 if self.needs_vec3_to_vec4_widen(ty, expr) {
                     self.emit_vec3_to_vec4_construct(destination, value, ty, expr.span);
@@ -613,14 +624,16 @@ impl FunctionBuilder<'_> {
     /// `vacuum` visitor errors accumulate even when a unit operand is returned.
     pub(super) fn lower_block_expr(&mut self, block: &HirBlock, expr: &HirExpression) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
-        if self.is_vacuum(ty) {
+        if self.is_vacuum(ty) || self.is_never(ty) {
             self.visit_block(block);
-            return Some(MirOperand::Constant(MirConstant::Unit));
+            return self
+                .current_is_open()
+                .then_some(MirOperand::Constant(MirConstant::Unit));
         }
 
         let temp = self.push_temp(ty, expr.span);
         self.lower_block_to_destination(block, MirPlace::temp(temp), ty, expr.span)?;
-        Some(MirOperand::Temp(temp))
+        self.current_is_open().then_some(MirOperand::Temp(temp))
     }
 
     /// Lower `si` to unit or a shared result temp on surviving branch paths.
@@ -644,9 +657,11 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
-        if self.is_vacuum(ty) {
+        if self.is_vacuum(ty) || self.is_never(ty) {
             self.lower_si_stmt(cond, then_block, then_catch, else_block, expr.span);
-            return Some(MirOperand::Constant(MirConstant::Unit));
+            return self
+                .current_is_open()
+                .then_some(MirOperand::Constant(MirConstant::Unit));
         }
 
         if then_catch.is_some() {
@@ -660,7 +675,7 @@ impl FunctionBuilder<'_> {
         let storage_ty = self.ref_view_storage_ty(ty);
         let temp = self.push_temp(storage_ty, expr.span);
         self.lower_si_to_destination(cond, then_block, else_block, MirPlace::temp(temp), storage_ty, expr.span)?;
-        Some(MirOperand::Temp(temp))
+        self.current_is_open().then_some(MirOperand::Temp(temp))
     }
 
     /// Storage type for a `si` result temp: a plain `ref` view stores its payload

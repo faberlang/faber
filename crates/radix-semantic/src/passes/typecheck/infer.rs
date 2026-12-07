@@ -315,6 +315,9 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         issue: radix_diagnostics::DiagnosticId,
     ) -> TypeId {
+        if let Some(ty) = self.bottom_join(a, b) {
+            return ty;
+        }
         self.unify_with_policy(a, b, span, issue, UnifyPolicy::Join)
     }
 
@@ -342,6 +345,9 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         issue: radix_diagnostics::DiagnosticId,
     ) -> TypeId {
+        if self.is_bottom(a) {
+            return b;
+        }
         // Contract subsumption enters at one insertion point, Assign only,
         // before the `types.is_assignable` delegation. Implemented as a
         // pre-check at this public funnel entry rather than an arm inside
@@ -418,6 +424,23 @@ impl TypeChecker<'_> {
                 Type::Alias(_, inner) => resolved = *inner,
                 _ => return resolved,
             }
+        }
+    }
+
+    pub(super) fn is_bottom(&self, ty: TypeId) -> bool {
+        matches!(
+            self.types.get(self.peel_nominal_aliases(ty)),
+            Type::Primitive(Primitive::Never)
+        )
+    }
+
+    pub(super) fn bottom_join(&self, a: TypeId, b: TypeId) -> Option<TypeId> {
+        if self.is_bottom(a) {
+            Some(b)
+        } else if self.is_bottom(b) {
+            Some(a)
+        } else {
+            None
         }
     }
 
@@ -607,6 +630,16 @@ impl TypeChecker<'_> {
             (Type::Promise(a), Type::Promise(b)) => {
                 let inner = self.unify_with_policy(a, b, span, issue, UnifyPolicy::Invariant);
                 return self.types.promissum(inner);
+            }
+            (Type::Promise(a), Type::PromiseFailable(b, err))
+                if matches!(policy, UnifyPolicy::Assign) =>
+            {
+                let err = self.resolve_inferred_type(err);
+                if self.infer_var_of(err).is_some() {
+                    self.infer.empty_promise_witnesses.push(err);
+                }
+                let success = self.unify_with_policy(a, b, span, issue, UnifyPolicy::Invariant);
+                return self.types.promissum(success);
             }
             (Type::PromiseFailable(asuccess, aerr), Type::PromiseFailable(bsuccess, berr)) => {
                 let success =

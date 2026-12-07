@@ -158,3 +158,61 @@ fn generic_body_tensor_element_cannot_specialize_to_never() {
         assert!(result.is_ok(), "{shape}: {:?}", result.diagnostics);
     }
 }
+
+#[test]
+fn inferred_promise_error_uses_never_only_without_an_inhabited_witness() {
+    let result = analyze_source_la(
+        "functio choose<E>(promissum<numerus ⇥ E> first, promissum<numerus ⇥ E> second) → numerus ⇥ E { redde 1 }
+         functio infallible(promissum<numerus> p) → numerus { redde choose(p, p) }
+         functio left(promissum<numerus> p, promissum<numerus ⇥ textus> q) → numerus ⇥ textus { redde choose(q, p) }
+         functio right(promissum<numerus> p, promissum<numerus ⇥ textus> q) → numerus ⇥ textus { redde choose(p, q) }",
+    );
+    let actual: Vec<_> = result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .flat_map(|call| {
+            call.bindings
+                .iter()
+                .filter_map(|binding| match binding.witness {
+                    crate::GenericWitness::Type(ty) => Some(ty),
+                    _ => None,
+                })
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            result.types.primitive(crate::Primitive::Never),
+            result.types.primitive(crate::Primitive::String),
+            result.types.primitive(crate::Primitive::String),
+        ],
+        "{:?}",
+        result.diagnostics
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::FailableCallRequiresHandler)),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bottom_call_result_does_not_make_callable_returns_covariant() {
+    let result = analyze_source_la(
+        "functio fail(numerus x) → numquam { mori \"stop\" }
+         functio wrap(numerus x) → numerus { redde fail(x) }
+         incipit { sit (numerus) → numerus callback ← fail }",
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ExpressionTypeMismatch)),
+        "{:?}",
+        result.diagnostics
+    );
+}

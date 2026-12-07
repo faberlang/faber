@@ -1272,22 +1272,14 @@ pub fn analyze_with_cli(
 
     // Declared mode checks apply on every target. The legacy combined path
     // already includes them, so choosing it must not run mode checks twice.
-    if config.borrow_analysis {
-        if let Err(e) = passes::borrow::analyze_with_regions(
-            &hir,
-            &resolver,
-            &types,
-            interner,
-            region_facts.as_ref(),
-        ) {
-            diagnostics.extend(e);
-        }
-    } else if let Err(e) = passes::borrow::analyze_modes_with_regions(
+    if let Err(e) = passes::borrow::analyze_with_throw_sites(
         &hir,
         &resolver,
         &types,
         interner,
         region_facts.as_ref(),
+        &implicit_throw_sites,
+        config.borrow_analysis,
     ) {
         diagnostics.extend(e);
     }
@@ -1321,7 +1313,12 @@ pub fn analyze_with_cli(
         }
     }
 
-    if let Err(e) = passes::return_path::analyze(&hir, &types, &enum_variants) {
+    if let Err(e) = passes::return_path::analyze_with_throw_sites(
+        &hir,
+        &types,
+        &enum_variants,
+        Some(&implicit_throw_sites),
+    ) {
         diagnostics.extend(e);
     }
 

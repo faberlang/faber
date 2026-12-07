@@ -881,7 +881,7 @@ impl TypeChecker<'_> {
             }
             HirExpressionKind::Panic(value) => {
                 self.check_expr(value);
-                self.vacuum_type()
+                self.types.primitive(Primitive::Never)
             }
             HirExpressionKind::Throw(value) => self.check_throw(value, expr.span),
             HirExpressionKind::Handled { body, catch } => {

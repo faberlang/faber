@@ -153,6 +153,7 @@ pub use method_receiver_mutation::{
     MutatingMethods, collect as collect_receiver_mutations,
     collect_with_seed as collect_receiver_mutations_with_seed, proves_no_receiver_mutation,
 };
+mod normal_exit;
 /// Materialize concrete instances of float-generic host functions before qualification.
 pub mod numeric_specialize;
 /// Resolve and validate specialized `<via V>` policy bindings on reduce, scan, and sort heads.

@@ -111,3 +111,66 @@ fn sibling_unit_with_failable_generic_library_call_validates() {
         );
     }
 }
+
+#[test]
+fn imported_never_channels_and_failable_generator_keep_distinct_abis() {
+    let dir = crate::test_support::test_temp_dir("imported-never-abi");
+    let entry = write_package(
+        dir.as_ref(),
+        r#"@ public
+fn items() generator → int ⇥ string {
+    yield 1
+    throw "end"
+}
+
+@ public
+fn pick<E>(list<E> contents) → int ⇥ E { return 7 }
+"#,
+        r#"import from "./util" util
+
+fn direct(list<never> contents) → int { return util.pick(contents) }
+fn explicit(list<never> contents) → int { return util.pick<never>(contents) }
+
+main {
+    do { let _ stream ← util.items() } catch err { print err }
+    let list<never> contents ← []
+    print direct(contents)
+    print explicit(contents)
+}
+"#,
+    );
+    with_lowered_package_mir(
+        &Config::default().with_target(radix_module::codegen::Target::MirClif),
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            let functions = &lowered.validated.program().functions;
+            let generator = functions.iter().find(|function| {
+                function.name.is_some_and(|name| lowered.interner.resolve(name) == "items") && function.is_generator
+            }).expect("linked generator definition");
+            assert!(generator.error_ty.is_some());
+            let constructs_cursor = functions.iter().any(|function| {
+                function.blocks.iter().flat_map(|block| &block.statements).any(|stmt| matches!(&stmt.kind,
+                    radix_mir::MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(&call.intrinsic, radix_mir::MirIntrinsic::CursorStream(stream) if Some(stream.callee) == generator.source)))
+            });
+            assert!(constructs_cursor, "the imported failable generator must construct a cursor");
+            for function in functions {
+                for block in &function.blocks {
+                    if let radix_mir::MirTerminatorKind::TryCall { callee, .. } = &block.terminator.kind {
+                        assert!(!matches!(callee, radix_mir::MirCallee::Definition { source, .. } if Some(*source) == generator.source));
+                        assert!(!matches!(callee, radix_mir::MirCallee::Function(id) if *id == generator.id));
+                    }
+                }
+            }
+            for name in ["direct", "explicit"] {
+                let function = functions.iter().find(|function| {
+                    function.name.is_some_and(|symbol| lowered.interner.resolve(symbol) == name)
+                }).expect("consumer wrapper");
+                assert!(function.blocks.iter().all(|block| !matches!(block.terminator.kind, radix_mir::MirTerminatorKind::TryCall { .. })), "{name}: {:?}", function.blocks);
+                assert!(function.blocks.iter().flat_map(|block| &block.statements).any(|stmt| matches!(stmt.kind, radix_mir::MirStatementKind::Call { .. })), "{name}");
+            }
+        },
+    )
+    .expect("independently analyzed sibling units link and validate");
+}

@@ -339,6 +339,7 @@ impl Validator<'_, '_> {
             callee,
             args,
             error_place,
+            ok_block,
             ..
         } = &terminator.kind
         else {
@@ -346,6 +347,21 @@ impl Validator<'_, '_> {
         };
         let cursor_settle = self.is_cursor_settle_callee(scope, callee, args);
         let sig = self.validate_callee(scope, callee, terminator.span, cursor_settle);
+        if sig
+            .as_ref()
+            .is_some_and(|sig| self.is_numquam(sig.return_ty))
+        {
+            if destination.is_some() {
+                self.error(terminator.span, "bottom success has a call destination");
+            }
+            if !scope.function.blocks.iter().any(|block| {
+                block.id == *ok_block
+                    && block.statements.is_empty()
+                    && matches!(block.terminator.kind, MirTerminatorKind::Unreachable)
+            }) {
+                self.error(terminator.span, "bottom success edge must be unreachable");
+            }
+        }
         let mut generic_bindings = GenericTypeBindings::default();
         let mut shape_bindings = MirShapeBindings::default();
         let mut policy_bindings = MirPolicyBindings::default();

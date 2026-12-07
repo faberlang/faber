@@ -922,3 +922,18 @@ fn unbounded_range_nested_inside_finite_loop_head_is_refused() {
         );
     }
 }
+
+#[test]
+fn never_guard_removes_only_a_nonrecovering_edge() {
+    let declarations = "functio fail() → numquam ⇥ textus { iace \"stop\" }";
+    for (handler, expected) in [("", Some(at_least(0))), ("cape err { nota err }", None)] {
+        let source = format!(
+            "{declarations}
+             functio f(numerus boundary) → numerus ⇥ textus {{
+                 si boundary ≺ 0 {{ fail() }} {handler}
+                 redde boundary
+             }}",
+        );
+        assert_eq!(reads(&source, "boundary").last(), Some(&expected));
+    }
+}

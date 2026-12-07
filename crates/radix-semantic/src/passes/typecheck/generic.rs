@@ -468,6 +468,7 @@ impl TypeChecker<'_> {
             let axis_key = callee.or(if user_function { None } else { policy_callee });
             axis_key.and_then(|key| self.callables.axis_params.get(&key).cloned())
         });
+        let promise_witness_start = self.infer.empty_promise_witnesses.len();
         let lifted = self.with_call_declared_params(declared_params.clone(), |tc| {
             tc.check_call_args_lifting(&sig, args, span, user_function, markers, axis.as_deref())
         });
@@ -517,6 +518,24 @@ impl TypeChecker<'_> {
                 self.unify_carrier_assign(
                     sig.ret,
                     expected,
+                    span,
+                    radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+                );
+            }
+        }
+        // Infallible promise arguments supply an empty alternate only when
+        // no inhabited argument or result context settled that parameter.
+        let witnessed: FxHashSet<_> = self.infer.empty_promise_witnesses[promise_witness_start..]
+            .iter()
+            .map(|ty| self.resolve_inferred_type(*ty))
+            .collect();
+        let never = self.types.primitive(Primitive::Never);
+        for ty in param_vars.values().copied() {
+            let ty = self.resolve_inferred_type(ty);
+            if witnessed.contains(&ty) && self.is_infer(ty) {
+                self.unify_invariant_issue(
+                    never,
+                    ty,
                     span,
                     radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
                 );
@@ -629,7 +648,13 @@ impl TypeChecker<'_> {
         if self.reject_failable_call(&sig, span) {
             return self.error_type;
         }
-        self.resolve_inferred_type(sig.ret)
+        let ret = self.resolve_inferred_type(sig.ret);
+        if let Type::PromiseFailable(success, error) = *self.types.get(ret)
+            && self.is_bottom(error)
+        {
+            return self.types.promissum(self.resolve_inferred_type(success));
+        }
+        ret
     }
 
     /// Call-site instantiation with no explicit type arguments: one fresh

@@ -941,6 +941,7 @@ impl<'a> TypeChecker<'a> {
                 next_infer: 0,
                 infer_ids: FxHashMap::default(),
                 substitutions: RefCell::new(FxHashMap::default()),
+                empty_promise_witnesses: Vec::new(),
                 canonical_cache: FxHashMap::default(),
                 occurs_cache: FxHashMap::default(),
                 union_members: RefCell::new(FxHashMap::default()),

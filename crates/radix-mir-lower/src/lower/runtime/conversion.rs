@@ -85,14 +85,14 @@ impl FunctionBuilder<'_> {
                         &[],
                         span,
                     )?;
-                    return Some(self.lower_failable_call(
+                    return self.lower_failable_call(
                         MirCallee::Function(helper),
                         vec![operand],
                         ty,
                         error_ty,
                         None,
                         span,
-                    ));
+                    );
                 }
                 if let Some(handler) = self.scopes.handlers.last().cloned() {
                     return self.lower_handled_conversio(HandledConversio {
@@ -338,7 +338,7 @@ impl FunctionBuilder<'_> {
                 .chain(shape.map(|(operand, _)| operand))
                 .chain(default_args)
                 .collect();
-            return Some(self.lower_failable_call(MirCallee::Function(helper), args, ty, error_ty, None, expr.span));
+            return self.lower_failable_call(MirCallee::Function(helper), args, ty, error_ty, None, expr.span);
         }
         // Implicit stores trap; only authored conversions take this recoverable handler route.
         if lowered_recovery.is_none()
@@ -388,14 +388,7 @@ impl FunctionBuilder<'_> {
                 .chain(shape.map(|(operand, _)| operand))
                 .chain(default_args)
                 .collect();
-            return Some(self.lower_failable_call(
-                MirCallee::Function(helper),
-                args,
-                ty,
-                value_ty,
-                Some(row),
-                expr.span,
-            ));
+            return self.lower_failable_call(MirCallee::Function(helper), args, ty, value_ty, Some(row), expr.span);
         }
         // An argument store whose witness ends name the callee's generic parameters cannot be
         // lowered here: the caller is still evaluating the arguments that bind them. Defer the

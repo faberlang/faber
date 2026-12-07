@@ -29,13 +29,13 @@ fn corpus_body(case: &str) -> &str {
 
 /// One reference case lowered for the clif target: the MIR program plus a
 /// function-ID → source-name map built while the lowering interner is alive.
-struct LoweredCase {
+pub(super) struct LoweredCase {
     program: MirProgram,
     names: HashMap<MirFunctionId, String>,
 }
 
 /// Parse, analyze, and lower one reference case for the clif target.
-fn lower_case(case: &str) -> LoweredCase {
+pub(super) fn lower_case(case: &str) -> LoweredCase {
     let source = corpus_body(case);
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("load English locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
@@ -133,7 +133,7 @@ fn region(function: &MirFunction, start: MirBlockId) -> Vec<MirBlockId> {
 }
 
 /// One lowered function by its source name.
-fn function_named<'a>(case: &'a LoweredCase, name: &str) -> &'a MirFunction {
+pub(super) fn function_named<'a>(case: &'a LoweredCase, name: &str) -> &'a MirFunction {
     case.program
         .functions
         .iter()

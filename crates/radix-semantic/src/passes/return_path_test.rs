@@ -432,3 +432,54 @@ fn return_path_anonymous_fn_effect_only_error_ownership_fixture() -> Result<(), 
     assert_accepts(source);
     Ok(())
 }
+
+#[test]
+fn never_call_satisfies_return_without_dummy_value() {
+    assert_accepts(
+        "functio stop() → numquam { mori \"hard stop\" }
+         functio fail() → numquam ⇥ textus { iace \"soft stop\" }
+         functio a() → numerus { stop() }
+         functio b() → numerus ⇥ textus { fail() }
+         functio c() → numerus { redde stop() }
+         functio d() → numerus { sit _ unused ← stop() }
+         functio e() → numerus { fac { fail() } cape err { redde 7 } }",
+    );
+}
+
+#[test]
+fn recovering_handlers_and_deferred_bottom_locals_do_not_satisfy_return() {
+    assert_rejects(
+        "functio fail() → numquam ⇥ textus { iace \"stop\" }
+         functio f(bivalens b) → numerus {
+             si b { fail() } cape err { nota err } secus { redde 1 }
+         }",
+    );
+    assert_rejects("functio f() → numerus { sit numquam deferred }");
+}
+
+#[test]
+fn unreachable_lint_warns_after_never_call_but_not_after_recovery() {
+    let source = "functio fail() → numquam ⇥ textus { iace \"stop\" }
+         functio nonrecovering() ⇥ textus {
+             fail()
+             nota \"dead\"
+         }
+         functio recovering() {
+             fac { fail() } cape err { nota err }
+             nota \"live\"
+         }";
+    let result = crate::test_support::analyze_source_la(source);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+    let warnings = result
+        .diagnostics
+        .iter()
+        .filter(|d| {
+            d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WarnUnreachableCode004)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(warnings.len(), 1, "{:?}", result.diagnostics);
+    assert_eq!(
+        warnings[0].span.start as usize,
+        source.find("nota \"dead\"").unwrap()
+    );
+}

@@ -110,7 +110,7 @@ impl FunctionBuilder<'_> {
                     let item_ty = self.expr_ty(item)?;
                     let error = MirType::semantic(self.types.primitive(Primitive::String));
                     let helper = self.push_bounded_append_helper(receiver_ty, item_ty, vacuum, error, span);
-                    Some(self.lower_failable_call(MirCallee::Function(helper), args, vacuum, error, None, span))
+                    self.lower_failable_call(MirCallee::Function(helper), args, vacuum, error, None, span)
                 } else {
                     Some(self.runtime_call_value(
                         MirIntrinsic::Collection(MirCollectionOp::HeapPush),

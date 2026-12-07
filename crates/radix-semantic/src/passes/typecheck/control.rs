@@ -53,6 +53,7 @@ use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
+use crate::passes::normal_exit::{ExitAnalysis, Exits};
 use crate::tensor_type_directed::CountTerm;
 use radix_hir::HirStoreKind;
 use radix_hir::HirUnOp;
@@ -158,7 +159,15 @@ impl TypeChecker<'_> {
         });
 
         self.check_cape(catch, err_ty);
-        body_ty
+        let exits = self.exit_analysis();
+        if self.is_bottom(body_ty)
+            && exits.block(body).has(Exits::ERROR)
+            && exits.block(&catch.body).has(Exits::NORMAL)
+        {
+            self.vacuum_type()
+        } else {
+            body_ty
+        }
     }
 
     /// Check `capta { ... }` and construct its tagged `trapped<R, T>` type.
@@ -320,6 +329,13 @@ impl TypeChecker<'_> {
 
         let success_ty = self.resolve_inferred_type(body_ty);
         let site = StoreSite::new(HirStoreKind::ConversionDefault);
+        if self.is_bottom(success_ty) {
+            // Only the caught edge can produce a value.
+            return match expected {
+                Some(slot) => self.check_store_expr(default, slot, site),
+                None => self.check_expr(default),
+            };
+        }
         let default_ty = self.check_store_expr(default, success_ty, site);
         self.unify_assign_issue(
             default_ty,
@@ -741,22 +757,48 @@ impl TypeChecker<'_> {
             .as_deref()
             .and_then(|block| block.expr.as_deref())
             .and_then(Self::const_join_range);
-        let catch_diverges = then_catch
-            .as_ref()
-            .is_none_or(|catch| self.block_diverges(&catch.body));
         let (then_ty, then_state, then_diverges) = self.with_flow_frame(|tc| {
-            let (ty, state) = if let Some(catch) = then_catch {
+            if let Some(catch) = then_catch {
                 let err_ty = tc.fresh_infer();
-                let result = tc.with_error_sink(Some(ErrorSink::Local(err_ty)), |tc| {
+                let (ty, state) = tc.with_error_sink(Some(ErrorSink::Local(err_ty)), |tc| {
                     tc.check_block_with_refinement(then_block, block_expected, then_refine)
                 });
+                let protected = tc.exit_analysis().block(then_block);
+                // A handler can start after any effect in the protected
+                // block, not with facts from its successful tail.
+                let touched = assignment_targets_in_block(then_block);
+                for &def_id in &touched {
+                    tc.invalidate_flow_fact(def_id);
+                }
+                tc.kill_ranges_for_loop_effects(then_block);
                 tc.check_cape(catch, err_ty);
-                result
+                let handler = tc.exit_analysis().block(&catch.body);
+                let recovered = protected.has(Exits::ERROR) && handler.has(Exits::NORMAL);
+                let state = if recovered {
+                    tc.kill_ranges_for_loop_effects(&catch.body);
+                    let mut caught = tc.capture_flow_edge_state();
+                    caught.mark_all_invalidated(touched);
+                    caught.mark_all_invalidated(assignment_targets_in_block(&catch.body));
+                    if protected.has(Exits::NORMAL) {
+                        tc.join_flow_states(&incoming, &[&state, &caught])
+                    } else {
+                        caught
+                    }
+                } else {
+                    state
+                };
+                let ty = if recovered && tc.is_bottom(ty) {
+                    tc.vacuum_type()
+                } else {
+                    ty
+                };
+                (ty, state, !protected.handled_by(handler).has(Exits::NORMAL))
             } else {
-                tc.check_block_with_refinement(then_block, block_expected, then_refine)
-            };
-            let diverges = tc.block_diverges(then_block);
-            (ty, state, diverges)
+                let (ty, state) =
+                    tc.check_block_with_refinement(then_block, block_expected, then_refine);
+                let diverges = !tc.exit_analysis().block(then_block).has(Exits::NORMAL);
+                (ty, state, diverges)
+            }
         });
 
         // The then frame pop restored the incoming edge before the
@@ -767,7 +809,6 @@ impl TypeChecker<'_> {
         let mut condition_effects = AssignmentTargetCollector::default();
         condition_effects.visit_expr(cond);
         if then_diverges
-            && catch_diverges
             && !condition_effects.kills_ranges
             && condition_effects.targets.is_empty()
             && condition_effects.field_roots.is_empty()
@@ -780,7 +821,7 @@ impl TypeChecker<'_> {
             Some(block) => {
                 let (ty, state) =
                     tc.check_block_with_refinement(block, block_expected, else_refine);
-                let diverges = tc.block_diverges(block);
+                let diverges = !tc.exit_analysis().block(block).has(Exits::NORMAL);
                 (ty, state, diverges)
             }
             None => (
@@ -1519,6 +1560,7 @@ impl TypeChecker<'_> {
         } else {
             self.vacuum_type()
         };
+        let ty = self.normal_block_type(block, ty);
         let mut state = self.capture_flow_edge_state();
         state.mark_all_invalidated(assignment_targets_in_block(block));
         self.pop_assert_refinement_frame();
@@ -2337,81 +2379,8 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Classify divergence from a checked block's tail, or its last statement.
-    ///
-    /// An empty block returns false. Earlier statements are not scanned when
-    /// a tail exists; this is a syntactic join heuristic, not a CFG analysis.
-    fn block_diverges(&self, block: &HirBlock) -> bool {
-        if let Some(expr) = &block.expr {
-            return self.expression_diverges(expr);
-        }
-        block
-            .statements
-            .last()
-            .is_some_and(|stmt| self.statement_diverges(stmt))
-    }
-
-    /// Recognize return, break, continue, and diverging expression statements.
-    ///
-    /// Other statements return false. Loop exits count as divergent relative
-    /// to the current branch even though execution may continue outside it.
-    fn statement_diverges(&self, stmt: &HirStatement) -> bool {
-        match &stmt.kind {
-            // Loop exits remove this branch from the local join. This helper
-            // does not compute a separate state for the loop's exit edges.
-            HirStatementKind::Return(_)
-            | HirStatementKind::ReturnThread(_)
-            | HirStatementKind::ReduceNext(_)
-            | HirStatementKind::ReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue => true,
-            HirStatementKind::Expr(expr) => self.expression_diverges(expr),
-            // Every other statement kind completes normally relative to the
-            // current branch, so its edge stays in the local flow join. Listed
-            // exhaustively so a new statement kind cannot silently absorb
-            // into a default.
-            HirStatementKind::Local(_)
-            | HirStatementKind::Pass
-            | HirStatementKind::IncDec(_)
-            | HirStatementKind::Guard(_)
-            | HirStatementKind::UnsupportedReduceStop => false,
-        }
-    }
-
-    /// Syntactically classify expressions for excluding edges from the flow join.
-    ///
-    /// Throw and panic are recognized directly. Blocks and loops inspect their
-    /// body; `si` requires both explicit branches, nonempty matches require all
-    /// arms, and handled blocks require both body and catch to classify as
-    /// divergent. Unlisted forms return false even if their type or callee
-    /// could imply nontermination. This does not consult a full control-flow
-    /// graph, a catch attached to `si`, or loop break reachability.
-    fn expression_diverges(&self, expr: &HirExpression) -> bool {
-        match &expr.kind {
-            HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
-            HirExpressionKind::Block(block) | HirExpressionKind::Loop(block) => {
-                self.block_diverges(block)
-            }
-            HirExpressionKind::If {
-                then_block,
-                else_block: Some(else_block),
-                ..
-            } => self.block_diverges(then_block) && self.block_diverges(else_block),
-            HirExpressionKind::Match { arms, .. } => {
-                // An empty match still completes (it types to `vacuum`), so
-                // only a match whose every arm diverges counts as diverging.
-                !arms.is_empty() && arms.iter().all(|arm| self.expression_diverges(&arm.body))
-            }
-            HirExpressionKind::PolicyDispatch { arms, .. } => {
-                !arms.is_empty() && arms.iter().all(|arm| self.expression_diverges(&arm.body))
-            }
-            HirExpressionKind::Handled { body, catch } => {
-                self.block_diverges(body) && self.block_diverges(&catch.body)
-            }
-            // Every other expression kind completes normally: only the
-            // multi-edge forms above can diverge on all of their edges.
-            _ => false,
-        }
+    pub(super) fn exit_analysis(&self) -> ExitAnalysis<'_> {
+        ExitAnalysis::new(self.types).with_throw_sites(&self.failable_calls.throw_sites)
     }
 }
 

@@ -106,13 +106,25 @@ impl OwnArgState {
 
 /// Partial flow snapshot used to keep sibling branches independent.
 ///
-/// Only moved flags and deferred unmarked transfers participate. Borrow counts, move spans, capture
-/// records, and the set of known definitions remain in the parent checker.
+/// Only moved flags and their blame spans, and deferred unmarked transfers, participate.
+/// Borrow counts, captures, and the set of known definitions remain in the parent checker.
+#[derive(Clone, Default)]
 pub(super) struct FlowMarks {
     /// Definitions whose parent state currently carries the moved flag.
     moved: FxHashSet<DefId>,
+    /// Blame spans for explicit moves, used if another iteration uses the binding.
+    move_spans: FxHashMap<DefId, radix_lexer::Span>,
     /// Unmarked transfers still awaiting a later use, keyed to the transfer span.
     pending: FxHashMap<DefId, radix_lexer::Span>,
+}
+
+impl FlowMarks {
+    /// Union the dead names from distinct paths to the same destination.
+    pub(super) fn merge(&mut self, other: Self) {
+        self.moved.extend(other.moved);
+        self.move_spans.extend(other.move_spans);
+        self.pending.extend(other.pending);
+    }
 }
 
 /// Loop-entry snapshot distinguishing outer bindings from locals created in the body.
@@ -228,19 +240,26 @@ impl BorrowChecker<'_> {
 
     /// Snapshot moved flags and pending transfers before a branch or loop check.
     pub(super) fn flow_marks(&self) -> FlowMarks {
+        let moved = self.body.ledger.snapshot_moved();
+        let move_spans = moved
+            .iter()
+            .filter_map(|id| self.own.move_spans.get(id).map(|span| (*id, *span)))
+            .collect();
         FlowMarks {
-            moved: self.body.ledger.snapshot_moved(),
+            moved,
+            move_spans,
             pending: self.own.pending.clone(),
         }
     }
 
-    /// Restore the snapshot's two fact classes on the currently known definitions.
+    /// Restore ownership marks on the currently known definitions.
     ///
     /// Definitions absent from `marks.moved` become unmoved; this neither restores lexical scopes
-    /// nor rolls back diagnostics or the auxiliary move-span and capture maps. Borrow counts are
+    /// nor rolls back diagnostics or the capture map. Borrow counts are
     /// unchanged: the caller's scoped borrow ledger, not these marks, owns borrow release.
     pub(super) fn restore_marks(&mut self, marks: &FlowMarks) {
         self.body.ledger.restore_moved(&marks.moved);
+        self.own.move_spans.clone_from(&marks.move_spans);
         self.own.pending.clone_from(&marks.pending);
     }
 
@@ -251,13 +270,11 @@ impl BorrowChecker<'_> {
     /// input clears both fact classes; when several pending entries name one binding, the last
     /// supplied branch supplies its blame span.
     pub(super) fn join_marks(&mut self, branches: Vec<FlowMarks>) {
-        let mut moved = FxHashSet::default();
-        let mut pending = FxHashMap::default();
+        let mut joined = FlowMarks::default();
         for branch in branches {
-            moved.extend(branch.moved);
-            pending.extend(branch.pending);
+            joined.merge(branch);
         }
-        self.restore_marks(&FlowMarks { moved, pending });
+        self.restore_marks(&joined);
     }
 
     /// Snapshot known and already-dead bindings immediately before traversing a loop body.
@@ -350,20 +367,6 @@ impl BorrowChecker<'_> {
             );
         }
     }
-}
-
-/// Recognize a narrow syntactic terminator for branch-state merging.
-///
-/// True only for a block with no tail expression whose final statement is `redde`, `rumpe`, or
-/// `perge`. Nested control flow and other diverging expressions are not analyzed here.
-pub(super) fn block_diverges(block: &HirBlock) -> bool {
-    block.expr.is_none()
-        && block.statements.last().is_some_and(|stmt| {
-            matches!(
-                stmt.kind,
-                HirStatementKind::Return(_) | HirStatementKind::Break | HirStatementKind::Continue
-            )
-        })
 }
 
 /// The loop body contains a statement that can leave the loop or the function.

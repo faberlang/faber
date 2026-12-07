@@ -2775,9 +2775,10 @@ impl TypeChecker<'_> {
         let Some(err_ty) = sig.err else {
             return false;
         };
-        if sig.is_async {
+        if sig.is_async || self.is_bottom(err_ty) {
             return false;
         }
+        let err_ty = self.resolve_inferred_type(err_ty);
         self.failable_calls.record_failable_call();
         if let Some(id) = self.active_throw_expr {
             self.failable_calls.throw_sites.insert(id);

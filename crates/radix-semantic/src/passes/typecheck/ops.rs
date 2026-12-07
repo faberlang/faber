@@ -610,6 +610,10 @@ impl TypeChecker<'_> {
             lhs.ty = Some(lhs_ty);
         }
         self.reject_coalesce_on_failable_call(lhs, lhs_ty, failable_before);
+        if self.is_bottom(lhs_ty) {
+            self.check_expr(rhs);
+            return lhs_ty;
+        }
         if let Some(result) = self.refuse_plain_tensor_coalesce(lhs_ty, lhs.span, rhs) {
             return result;
         }

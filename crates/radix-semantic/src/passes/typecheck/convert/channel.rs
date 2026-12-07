@@ -9,6 +9,13 @@
 use super::*;
 
 impl TypeChecker<'_> {
+    /// Publish the edge where a conversion's failure leaves the expression.
+    fn record_conversion_throw_site(&mut self) {
+        if let Some(id) = self.active_throw_expr {
+            self.failable_calls.throw_sites.insert(id);
+        }
+    }
+
     /// Check text-channel propagation for a bare conversion in a known
     /// failable family.
     ///
@@ -97,6 +104,7 @@ impl TypeChecker<'_> {
             self.reject_unhandled_conversion(source_ty, target_resolved, span);
             return;
         };
+        self.record_conversion_throw_site();
         // A bare failable `↦` inside a `capta` accumulates its text
         // failure payload into the trap hole, exactly as a failable call's
         // error type does (`reject_failable_call`).
@@ -169,6 +177,7 @@ impl TypeChecker<'_> {
             self.check_text_failure_channel(source_ty, target_resolved, span);
             return;
         }
+        self.record_conversion_throw_site();
         let value_ty = self.types.primitive(Primitive::Value);
         // A bare failable `↦` inside a `capta` accumulates its failure
         // payload into the trap hole, exactly as a failable call's error type
@@ -245,6 +254,7 @@ impl TypeChecker<'_> {
         }) else {
             return true;
         };
+        self.record_conversion_throw_site();
         let error_ty = self.resolve_inferred_type(error_ty);
         if self.is_infer(error_ty) {
             self.unify_assign_issue(

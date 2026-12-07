@@ -236,12 +236,8 @@ impl FunctionBuilder<'_> {
             Some(error_ty) => nested.lower_failable_call(callee, args, return_ty, error_ty, None, span),
             None => nested.emit_call(callee, args, return_ty, span),
         };
-        let returned = if nested.is_vacuum(return_ty) {
-            None
-        } else {
-            Some(result)
-        };
-        nested.terminate_current(MirTerminatorKind::Return(returned), span);
+        let returned = if nested.is_vacuum(return_ty) { None } else { result };
+        nested.terminate_open_current(MirTerminatorKind::Return(returned), span);
         let blocks = nested.finish_blocks();
         let nested_error_count = nested.errors.len();
         self.errors.extend(nested.errors);
@@ -580,7 +576,7 @@ impl FunctionBuilder<'_> {
         args: Vec<MirOperand>,
         return_ty: MirType,
         span: Span,
-    ) -> MirOperand {
+    ) -> Option<MirOperand> {
         if let Some(closure) = self.closure_callee_for_operand(&callee) {
             return self.emit_call(MirCallee::Closure(closure), args, return_ty, span);
         }
@@ -599,7 +595,7 @@ impl FunctionBuilder<'_> {
         args: Vec<MirOperand>,
         return_ty: MirType,
         span: Span,
-    ) -> MirOperand {
+    ) -> Option<MirOperand> {
         self.emit_call(callee, args, return_ty, span)
     }
 
@@ -608,18 +604,24 @@ impl FunctionBuilder<'_> {
     /// Alternate exits require a terminator and cannot be represented here.
     /// `append_stmt` diagnoses a sealed frontier rather than accepting a call
     /// after a terminator; the returned operand alone does not prove emission.
-    fn emit_call(&mut self, callee: MirCallee, args: Vec<MirOperand>, return_ty: MirType, span: Span) -> MirOperand {
-        if self.is_vacuum(return_ty) {
-            self.append_stmt(MirStatement { kind: MirStatementKind::Call { destination: None, callee, args }, span });
-            return MirOperand::Constant(MirConstant::Unit);
-        }
-
-        let destination = self.push_temp(return_ty, span);
+    pub(super) fn emit_call(
+        &mut self,
+        callee: MirCallee,
+        args: Vec<MirOperand>,
+        return_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let destination = self.call_success_destination(return_ty, span);
         self.append_stmt(MirStatement {
-            kind: MirStatementKind::Call { destination: Some(MirPlace::temp(destination)), callee, args },
+            kind: MirStatementKind::Call { destination: destination.map(MirPlace::temp), callee, args },
             span,
         });
-        MirOperand::Temp(destination)
+        if self.is_never(return_ty) {
+            self.terminate_current(MirTerminatorKind::Unreachable, span);
+            None
+        } else {
+            Some(destination.map_or(MirOperand::Constant(MirConstant::Unit), MirOperand::Temp))
+        }
     }
 
     /// Return type for an arrowless closure head.

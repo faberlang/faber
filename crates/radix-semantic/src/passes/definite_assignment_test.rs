@@ -1278,3 +1278,27 @@ main {
         DiagnosticId::ImmutableSecondAssignment,
     );
 }
+
+#[test]
+fn never_call_branch_needs_initialization_only_after_recovery() {
+    for (handler, rejected) in [("", false), ("cape err { nota err }", true)] {
+        let source = format!(
+            "functio fail() → numquam ⇥ textus {{ iace \"stop\" }}
+             functio choose(bivalens cond) → numerus ⇥ textus {{
+                 sit numerus value
+                 si cond {{ fail() }} {handler} secus {{ value ← 1 }}
+                 redde value
+             }}",
+        );
+        let result = crate::test_support::analyze_source_la(&source);
+        if rejected {
+            expect_structured_error(
+                &result.diagnostics,
+                SemanticErrorKind::UseBeforeInit,
+                DiagnosticId::PossiblyUninitialized,
+            );
+        } else {
+            assert!(result.is_ok(), "{:?}", result.diagnostics);
+        }
+    }
+}

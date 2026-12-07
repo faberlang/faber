@@ -51,7 +51,7 @@ impl FunctionBuilder<'_> {
         let shape_ty = MirType::semantic(lista_numerus_type(self.types)?);
         let textus = MirType::semantic(self.types.primitive(Primitive::String));
         let helper = self.push_tensor_from_flat_helper(flat_ty, shape_ty, return_ty, textus, span);
-        Some(self.lower_failable_call(MirCallee::Function(helper), vec![flat, shape], return_ty, textus, None, span))
+        self.lower_failable_call(MirCallee::Function(helper), vec![flat, shape], return_ty, textus, None, span)
     }
 
     /// Cache a helper that calls `TensorFromFlat` and returns a tensor through its declared error

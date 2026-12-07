@@ -30,15 +30,13 @@
 //! `live_tuus_cursor_escape`; only the complete analysis decides module success.
 //! This pass performs no file access, process execution, or source evaluation.
 
-use crate::passes::exhaustive::{
-    combined_policy_domains, discerne_definitely_covered, policy_dispatch_definitely_covered,
-    policy_domains_from_params,
-};
+use super::normal_exit::{ExitAnalysis, Exits};
+use crate::passes::exhaustive::{combined_policy_domains, policy_domains_from_params};
 use crate::{SemanticError, SemanticErrorKind, TypeTable};
-use handroll::FxHashMap;
+use handroll::{FxHashMap, FxHashSet};
 use radix_hir::{
-    HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind, HirModule,
-    HirStatement, HirStatementKind,
+    HirBlock, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind,
+    HirModule, HirStatement, HirStatementKind,
     visit::{HirVisitor, walk_expr, walk_function, walk_item, walk_program},
 };
 use radix_lexer::Symbol;
@@ -76,9 +74,19 @@ pub fn analyze(
     types: &TypeTable,
     enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
 ) -> Result<(), Vec<SemanticError>> {
+    analyze_with_throw_sites(hir, types, enum_variants, None)
+}
+
+pub(crate) fn analyze_with_throw_sites(
+    hir: &HirModule,
+    types: &TypeTable,
+    enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
+    throw_sites: Option<&FxHashSet<HirId>>,
+) -> Result<(), Vec<SemanticError>> {
     let mut checker = ReturnPathChecker {
         types,
         enum_variants,
+        throw_sites,
         errors: Vec::new(),
     };
     checker.check_program(hir);
@@ -96,6 +104,7 @@ struct ReturnPathChecker<'a> {
     types: &'a TypeTable,
     /// Complete known variant lists; missing keys remain unknown to coverage.
     enum_variants: &'a FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
+    throw_sites: Option<&'a FxHashSet<HirId>>,
     /// Declaration findings followed by findings from the closure walk.
     errors: Vec<SemanticError>,
 }
@@ -111,6 +120,7 @@ impl ReturnPathChecker<'_> {
             &mut ClosureReturnPathVisitor {
                 types: self.types,
                 enum_variants: self.enum_variants,
+                throw_sites: self.throw_sites,
                 policy_domains: Vec::new(),
                 errors: &mut self.errors,
             },
@@ -159,13 +169,10 @@ impl ReturnPathChecker<'_> {
             return;
         }
         let Some(body) = &func.body else { return };
-        if !block_terminates(
-            body,
-            self.types,
-            self.enum_variants,
-            policy_domains,
-            ExitMode::Return,
-        ) {
+        let analysis = ExitAnalysis::new(self.types)
+            .with_coverage(self.enum_variants, policy_domains)
+            .with_optional_throw_sites(self.throw_sites);
+        if !ExitMode::Return.accepts(analysis.block(body)) {
             push_missing_return(&mut self.errors, span);
         }
     }
@@ -177,6 +184,7 @@ struct ClosureReturnPathVisitor<'a> {
     types: &'a TypeTable,
     /// Coverage input shared with the named-body checker.
     enum_variants: &'a FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
+    throw_sites: Option<&'a FxHashSet<HirId>>,
     /// Lexical stack of enclosing bounded policy domains for closures inside generic items.
     policy_domains: Vec<FxHashMap<Symbol, Vec<Symbol>>>,
     /// Appends closure findings after the existing declaration findings.
@@ -230,13 +238,10 @@ impl HirVisitor for ClosureReturnPathVisitor<'_> {
                     && is_statement_bodied_closure(body)
                 {
                     let domains = self.merged_policy_domains();
-                    if !expr_terminates(
-                        body,
-                        self.types,
-                        self.enum_variants,
-                        &domains,
-                        ExitMode::Return,
-                    ) {
+                    let analysis = ExitAnalysis::new(self.types)
+                        .with_coverage(self.enum_variants, &domains)
+                        .with_optional_throw_sites(self.throw_sites);
+                    if !ExitMode::Return.accepts(analysis.expr(body)) {
                         push_missing_return(self.errors, expr.span);
                     }
                 }
@@ -244,13 +249,10 @@ impl HirVisitor for ClosureReturnPathVisitor<'_> {
             HirExpressionKind::CarriedReduce { levels, nest, .. } => {
                 if let Some(body) = carried_reduce_body(nest, *levels) {
                     let domains = self.merged_policy_domains();
-                    if !block_terminates(
-                        body,
-                        self.types,
-                        self.enum_variants,
-                        &domains,
-                        ExitMode::Carried,
-                    ) {
+                    let analysis = ExitAnalysis::new(self.types)
+                        .with_coverage(self.enum_variants, &domains)
+                        .with_optional_throw_sites(self.throw_sites);
+                    if !ExitMode::Carried.accepts(analysis.block(body)) {
                         self.errors.push(SemanticError::from_id(
                             radix_diagnostics::DiagnosticId::ReductionCarryFallthrough,
                             SemanticErrorKind::ReturnAbsent,
@@ -324,193 +326,19 @@ fn is_statement_bodied_closure(body: &HirExpression) -> bool {
     )
 }
 
-/// Classify a block by its statements, then its optional tail.
-///
-/// The first statement classified as terminating suffices. This does not track
-/// reachability or distinguish loop jumps from ordinary fallthrough.
-fn block_terminates(
-    block: &HirBlock,
-    types: &TypeTable,
-    enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
-    policy_domains: &FxHashMap<Symbol, Vec<Symbol>>,
-    mode: ExitMode,
-) -> bool {
-    // Lowering places control-flow expressions in block tails, so inspect both.
-    if block
-        .statements
-        .iter()
-        .any(|stmt| stmt_terminates(stmt, types, enum_variants, policy_domains, mode))
-    {
-        return true;
-    }
-    block
-        .expr
-        .as_ref()
-        .is_some_and(|expr| expr_terminates(expr, types, enum_variants, policy_domains, mode))
-}
-
-/// Only a return or an expression with a recognized terminating form suffices.
-/// Return operand validity is left to typecheck, including a missing operand.
-fn stmt_terminates(
-    stmt: &HirStatement,
-    types: &TypeTable,
-    enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
-    policy_domains: &FxHashMap<Symbol, Vec<Symbol>>,
-    mode: ExitMode,
-) -> bool {
-    match &stmt.kind {
-        // `redde` satisfies ordinary functions/closures; `ReduceNext`/`ReduceStop` satisfy carried bodies.
-        HirStatementKind::Return(_) => mode == ExitMode::Return,
-        HirStatementKind::ReduceNext(_)
-        | HirStatementKind::ReduceStop
-        | HirStatementKind::UnsupportedReduceStop => mode == ExitMode::Carried,
-        // Control-flow expressions embedded as statements may terminate; other
-        // expression statements (calls, assignments, projections) fall through.
-        HirStatementKind::Expr(expr) => {
-            expr_terminates(expr, types, enum_variants, policy_domains, mode)
-        }
-        // A loop jump does not supply a function result. Other statement forms,
-        // including local initializers, are not analyzed for divergence here.
-        _ => false,
-    }
-}
-
-/// Recognize returns embedded in structured expressions and explicit divergence.
-/// Unlisted forms return false even if evaluating a child could diverge. Neither
-/// an expression's result type nor a callee's behavior is evidence here; a call
-/// is not recognized as divergent simply because it never returns at runtime.
-fn expr_terminates(
-    expr: &HirExpression,
-    types: &TypeTable,
-    enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
-    policy_domains: &FxHashMap<Symbol, Vec<Symbol>>,
-    mode: ExitMode,
-) -> bool {
-    match &expr.kind {
-        // Recoverable throw and unrecoverable panic diverge the current path.
-        HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
-        // Without an else, the false path can reach the following statement.
-        // This rule inspects the two blocks, not an attached `then_catch`.
-        HirExpressionKind::If {
-            then_block,
-            else_block,
-            ..
-        } => else_block.as_ref().is_some_and(|els| {
-            block_terminates(then_block, types, enum_variants, policy_domains, mode)
-                && block_terminates(els, types, enum_variants, policy_domains, mode)
-        }),
-        // Coverage alone does not establish termination. The separate arm scan
-        // must also succeed; its catchall cutoff is described at the helper.
-        HirExpressionKind::Match {
-            scrutinees, arms, ..
-        } => {
-            discerne_definitely_covered(scrutinees, arms, types, enum_variants)
-                && reachable_arms_all_terminate(arms, types, enum_variants, policy_domains, mode)
-        }
-        HirExpressionKind::PolicyDispatch { param, arms, .. } => {
-            policy_dispatch_definitely_covered(*param, arms, policy_domains, types)
-                && reachable_policy_arms_all_terminate(
-                    arms,
-                    types,
-                    enum_variants,
-                    policy_domains,
-                    mode,
-                )
-        }
-        // A lowered do-while has a synthetic conditional break. Excluding that
-        // tail is justified only by a literal-true test; all user statements
-        // still participate in the conservative break search. No general
-        // constant evaluation or loop-body termination proof is attempted.
-        HirExpressionKind::Loop(body) => match body.fac_dum_parts() {
-            Some((stmts, _test, cond)) => {
-                is_literal_true(cond)
-                    && stmts.iter().all(|stmt| !contains_rumpe_stmt(stmt))
-                    && body
-                        .expr
-                        .as_ref()
-                        .is_none_or(|expr| !contains_rumpe_expr(expr))
-            }
-            None => !contains_rumpe_block(body),
-        },
-        HirExpressionKind::While(cond, body) => {
-            is_literal_true(cond) && !contains_rumpe_block(body)
-        }
-        HirExpressionKind::For {
-            iter, guard, body, ..
-        } if radix_hir::is_unbounded_intervallum(iter) => {
-            guard.is_none() && !contains_rumpe_block(body)
-        }
-        // Both paths are required even if the body cannot throw. This pass
-        // does not prove catch reachability or infer a return from a catch's
-        // tail value, so a fallthrough catch prevents this classification.
-        HirExpressionKind::Handled { body, catch } => {
-            block_terminates(body, types, enum_variants, policy_domains, mode)
-                && block_terminates(&catch.body, types, enum_variants, policy_domains, mode)
-        }
-        // A nested block expression terminates iff its inner block does.
-        HirExpressionKind::Block(inner) => {
-            block_terminates(inner, types, enum_variants, policy_domains, mode)
-        }
-        _ => false,
-    }
-}
-
-/// Require terminating arm bodies through the first arm with a catchall pattern.
-///
-/// An empty list passes this scan; the separate coverage check decides whether
-/// it covers the scrutinees. The cutoff uses any catchall component, not a proof
-/// that a whole multi-scrutinee pattern row shadows every following arm.
-fn reachable_arms_all_terminate(
-    arms: &[radix_hir::HirMatchArm],
-    types: &TypeTable,
-    enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
-    policy_domains: &FxHashMap<Symbol, Vec<Symbol>>,
-    mode: ExitMode,
-) -> bool {
-    for arm in arms {
-        if !expr_terminates(&arm.body, types, enum_variants, policy_domains, mode) {
-            return false;
-        }
-        // A single-subject catchall shadows later arms. This cutoff also applies
-        // to any catchall component of a multi-subject row, without testing the
-        // remaining components for totality.
-        if arm.patterns.iter().any(is_catchall_pattern) {
-            break;
-        }
-    }
-    true
-}
-
-fn reachable_policy_arms_all_terminate(
-    arms: &[radix_hir::HirPolicyDispatchArm],
-    types: &TypeTable,
-    enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
-    policy_domains: &FxHashMap<Symbol, Vec<Symbol>>,
-    mode: ExitMode,
-) -> bool {
-    for arm in arms {
-        if !expr_terminates(&arm.body, types, enum_variants, policy_domains, mode) {
-            return false;
-        }
-        if arm.pattern.is_catchall() {
-            break;
-        }
-    }
-    true
-}
-
-/// Recognize total patterns through aliases and alternatives, without types.
-fn is_catchall_pattern(pattern: &radix_hir::HirPattern) -> bool {
-    use radix_hir::HirPattern;
-    match pattern {
-        HirPattern::Wildcard | HirPattern::Binding(_, _) => true,
-        HirPattern::Alias(_, _, inner) => is_catchall_pattern(inner),
-        HirPattern::Or(alternatives) => alternatives.iter().any(is_catchall_pattern),
-        HirPattern::Variant(_, _)
-        | HirPattern::TypeTest { .. }
-        | HirPattern::Family { .. }
-        | HirPattern::Literal(_)
-        | HirPattern::NegatedLiteral(_) => false,
+impl ExitMode {
+    fn accepts(self, exits: Exits) -> bool {
+        let wrong_destination = match self {
+            Self::Return => Exits::REDUCE,
+            Self::Carried => Exits::RETURN,
+        };
+        !exits.has(
+            Exits::NORMAL
+                .or(Exits::LANE)
+                .or(Exits::BREAK)
+                .or(Exits::CONTINUE)
+                .or(wrong_destination),
+        )
     }
 }
 

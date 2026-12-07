@@ -1623,7 +1623,7 @@ impl FunctionBuilder<'_> {
                 let mut lowered_args = self.lower_positional_call_args(args)?;
                 self.coerce_call_args_for_callable_ty(object.ty, args, &mut lowered_args, expr.span);
                 let ty = self.expr_ty(expr)?;
-                Some(self.call_value_operand(MirOperand::Place(place), lowered_args, ty, expr.span))
+                self.call_value_operand(MirOperand::Place(place), lowered_args, ty, expr.span)
             }
         }
     }

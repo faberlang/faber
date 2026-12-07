@@ -494,7 +494,18 @@ impl TypeChecker<'_> {
         let ty = self.check_expr(expr);
         let ty = self.word_inferred_slot(expr, ty, site);
         let ty = self.strip_inferred_policy_int(expr, ty, site.mutable_hole, site);
-        self.unify_expected(ty, slot_ty, expr.span)
+        if self.is_bottom(ty) {
+            // This declaration has no other source of type evidence. Unlike
+            // a call argument, the initializer alone defines its inferred type.
+            self.unify_invariant_issue(
+                ty,
+                slot_ty,
+                expr.span,
+                radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+            )
+        } else {
+            self.unify_expected(ty, slot_ty, expr.span)
+        }
     }
 
     /// Strip a non-Plain integer store policy (`saturating<W>`, `wrapping<W>`,

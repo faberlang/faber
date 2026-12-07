@@ -1562,6 +1562,10 @@ pub(crate) struct InferState {
     /// Interior-mutable so `resolve_inferred_type` can path-compress under `&self`.
     pub(crate) substitutions: RefCell<FxHashMap<InferVar, TypeId>>,
 
+    /// An infallible promise can widen to any error slot. Use its empty
+    /// channel as a default witness only if other arguments supply no type.
+    pub(crate) empty_promise_witnesses: Vec<TypeId>,
+
     /// Finalization memo from input `TypeId` to canonical `TypeId`.
     /// Reuse assumes the relevant substitutions are settled before canonicalization.
     pub(crate) canonical_cache: FxHashMap<TypeId, TypeId>,

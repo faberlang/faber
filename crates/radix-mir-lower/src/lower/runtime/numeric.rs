@@ -225,7 +225,7 @@ impl FunctionBuilder<'_> {
             let rhs = self.lower_call_arg_value(&arg.expr)?;
             let helper = self.push_scalar_arith_helper(op, place_ty, arg_ty, op_ty, textus, expr.span);
             let value =
-                self.lower_failable_call(MirCallee::Function(helper), vec![lhs, rhs], op_ty, textus, None, expr.span);
+                self.lower_failable_call(MirCallee::Function(helper), vec![lhs, rhs], op_ty, textus, None, expr.span)?;
             let stored = if self.is_integer_store_slot(place_ty) {
                 let site = self.assignment_store_site(receiver, &place);
                 self.integer_store_convert(value, op_ty, place_ty, site, expr.span)
@@ -239,7 +239,7 @@ impl FunctionBuilder<'_> {
             let rhs = self.lower_call_arg_value(&arg.expr)?;
             let helper =
                 self.push_scalar_arith_helper(op, MirType::semantic(payload_ty), arg_ty, op_ty, textus, expr.span);
-            Some(self.lower_failable_call(MirCallee::Function(helper), vec![lhs, rhs], op_ty, textus, None, expr.span))
+            self.lower_failable_call(MirCallee::Function(helper), vec![lhs, rhs], op_ty, textus, None, expr.span)
         }
     }
 
@@ -322,14 +322,14 @@ impl FunctionBuilder<'_> {
                     textus,
                     expr.span,
                 );
-                Some(self.lower_failable_call(
+                self.lower_failable_call(
                     MirCallee::Function(helper),
                     vec![base_arg, exponent_arg],
                     ty,
                     textus,
                     None,
                     expr.span,
-                ))
+                )
             }
             Type::Primitive(Primitive::Float)
             | Type::SizedNumeric(Primitive::Float, _)

@@ -725,7 +725,7 @@ impl FunctionBuilder<'_> {
             .projections
             .push(MirProjection::Index(MirOperand::Place(MirPlace::local(index))));
         let item = MirOperand::Place(item_place);
-        let predicate = self.call_callback_callee(callback, vec![item.clone()], bivalens, expr.span);
+        let predicate = self.call_callback_callee(callback, vec![item.clone()], bivalens, expr.span)?;
         if !self.current_is_open() {
             return None;
         }
@@ -928,7 +928,7 @@ impl FunctionBuilder<'_> {
         };
         // The call result is a temp, so the append block may read it across the
         // branch. `item` remains an indexed place, not a pre-callback value copy.
-        let mapped = self.call_callback_callee(callback, vec![item.clone()], callback_return, span);
+        let mapped = self.call_callback_callee(callback, vec![item.clone()], callback_return, span)?;
         if !self.current_is_open() {
             return None;
         }
@@ -1394,7 +1394,7 @@ impl FunctionBuilder<'_> {
             vec![MirOperand::Place(accumulator.clone()), MirOperand::Place(item_place)],
             result_ty,
             expr.span,
-        );
+        )?;
         self.assign(accumulator.clone(), next_accumulator, result_ty, expr.span);
         if !self.current_is_open() {
             return None;
@@ -1505,7 +1505,7 @@ impl FunctionBuilder<'_> {
             vec![MirOperand::Place(accumulator.clone()), MirOperand::Place(item_place)],
             accumulator_ty,
             expr.span,
-        );
+        )?;
         self.assign(accumulator.clone(), next_accumulator, accumulator_ty, expr.span);
         if !self.current_is_open() {
             return None;

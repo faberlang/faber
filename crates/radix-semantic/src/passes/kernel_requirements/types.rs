@@ -360,36 +360,6 @@ pub(super) fn is_integer_value_operator(op: HirBinOp) -> bool {
     )
 }
 
-/// Whether a block unconditionally diverges (`redde`, `iace`, `mori`, or branching
-/// where every arm diverges), so a false guard `si cond { throw ... }` propagates.
-pub(super) fn block_always_diverges(block: &HirBlock) -> bool {
-    if block.expr.as_deref().is_some_and(expr_always_diverges) {
-        return true;
-    }
-    block.statements.iter().any(|stmt| match &stmt.kind {
-        HirStatementKind::Return(_)
-        | HirStatementKind::ReturnThread(_)
-        | HirStatementKind::ReduceNext(_)
-        | HirStatementKind::ReduceStop
-        | HirStatementKind::UnsupportedReduceStop => true,
-        HirStatementKind::Expr(expr) => expr_always_diverges(expr),
-        _ => false,
-    })
-}
-
-fn expr_always_diverges(expr: &HirExpression) -> bool {
-    match &expr.kind {
-        HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
-        HirExpressionKind::Block(block) => block_always_diverges(block),
-        HirExpressionKind::If {
-            then_block,
-            else_block: Some(else_block),
-            ..
-        } => block_always_diverges(then_block) && block_always_diverges(else_block),
-        _ => false,
-    }
-}
-
 pub(super) fn is_prelaunch_scalar_param_ty(types: &TypeTable, mut ty: TypeId) -> bool {
     loop {
         match types.get(ty) {

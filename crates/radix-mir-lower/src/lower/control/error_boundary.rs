@@ -87,7 +87,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
-        if !self.is_vacuum(ty) {
+        if !self.is_vacuum(ty) && !self.is_never(ty) {
             self.errors.push(MirError::not_yet(
                 expr.span,
                 "expression-valued cape handler before value-join MIR lowering",
@@ -96,7 +96,8 @@ impl FunctionBuilder<'_> {
         }
 
         self.lower_handled_block(body, catch, expr.span);
-        Some(MirOperand::Constant(MirConstant::Unit))
+        self.current_is_open()
+            .then_some(MirOperand::Constant(MirConstant::Unit))
     }
 
     /// Install a typed `cape` context around `body`, not around the catch itself.
@@ -192,19 +193,25 @@ impl FunctionBuilder<'_> {
         let destination = MirPlace::temp(destination_temp);
         let join = self.fresh_block(span);
         let success_ty = self.trapped_success_slot(mir_ty, span)?;
-        let success_temp = self.push_temp(MirType::semantic(success_ty), span);
+        let success_ty = MirType::semantic(success_ty);
+        let success_temp = (!self.is_never(success_ty)).then(|| self.push_temp(success_ty, span));
         let resource_depth = self.resource_scope_depth();
 
         let trap = self
             .scopes
             .next_trap_context(destination.clone(), join, carrier, resource_depth);
         let (body_result, trap) = self.with_trap(trap, |builder| {
-            builder.lower_block_to_destination_in_resource_scope(
-                body,
-                MirPlace::temp(success_temp),
-                MirType::semantic(success_ty),
-                span,
-            )
+            if let Some(success_temp) = success_temp {
+                builder.lower_block_to_destination_in_resource_scope(
+                    body,
+                    MirPlace::temp(success_temp),
+                    success_ty,
+                    span,
+                )
+            } else {
+                builder.visit_block(body);
+                Some(())
+            }
         });
         body_result?;
         let Some(trap) = trap else {
@@ -218,6 +225,11 @@ impl FunctionBuilder<'_> {
         let body_reaches = self.current_is_open();
         self.drop_inner_resource_scopes(trap.resource_depth);
         if body_reaches {
+            let Some(success_temp) = success_temp else {
+                self.errors
+                    .push(MirError::validation(span, "bottom trap body completed normally"));
+                return None;
+            };
             let value = MirOperand::Temp(success_temp);
             let returned_fields = self.variant_payload(returned_variant, vec![value], span);
             let wrapped = self.construct_temp(
@@ -234,7 +246,8 @@ impl FunctionBuilder<'_> {
         } else {
             self.seal_unreachable(join, span);
         }
-        Some(MirOperand::Temp(destination_temp))
+        self.current_is_open()
+            .then_some(MirOperand::Temp(destination_temp))
     }
 
     /// Resolve a `trapped<R, T>` application to its `returned`/`thrown` variant IDs.

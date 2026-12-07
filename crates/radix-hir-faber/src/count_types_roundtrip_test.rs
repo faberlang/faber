@@ -140,3 +140,39 @@ fn empty_channel_format_keeps_nonempty_channels_and_comments() {
     assert!(output.contains("⇥ string"), "{output}");
     assert!(!output.contains("⇥ never"), "{output}");
 }
+
+#[test]
+fn interface_empty_channel_strips_only_the_clause_on_roundtrip() {
+    let source = "interface Source {\n    # keep next to erased clause\n    fn read() → int ⇥ never\n    # keep inhabited clause\n    fn retry() → int ⇥ string\n}\n";
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let surface = Surface(PackSurface::locale(config.locale_pack.as_ref().unwrap()));
+    let reemit = |source: &str| {
+        let mut parsed = radix_parser::parse(lex_with_locale_pack(
+            source,
+            config.locale_pack.as_ref().unwrap(),
+        ));
+        assert!(parsed.success(), "{:?}\n{source}", parsed.errors);
+        let analysis = radix_semantic::analyze(
+            &parsed.program.take().unwrap(),
+            &config,
+            &mut parsed.interner,
+        );
+        assert!(analysis.success(), "{:?}", analysis.diagnostics);
+        FaberCodegen::new(&analysis.types, &parsed.interner)
+            .generate(
+                analysis.hir.as_ref().unwrap(),
+                &analysis.presentation,
+                &surface,
+            )
+            .unwrap()
+            .code
+    };
+    let output = reemit(source);
+    assert!(!output.contains("⇥ never"), "{output}");
+    assert!(output.contains("⇥ string"), "{output}");
+    assert!(output.contains("# keep next to erased clause"), "{output}");
+    assert!(output.contains("# keep inhabited clause"), "{output}");
+    assert_eq!(reemit(&output), output);
+}

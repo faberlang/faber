@@ -348,3 +348,14 @@ fn is_primitive(
 ) -> bool {
     matches!(result.types.get(ty), Type::Primitive(found) if *found == primitive)
 }
+
+#[test]
+fn trap_of_bottom_success_keeps_both_tagged_slots() {
+    let result = test_support::analyze_ok_la(
+        "functio fail() → numquam ⇥ textus { iace \"stop\" }
+         incipit { sit _ result ← capta { fail() } }",
+    );
+    let (success, error) = trapped_slots(&result, entry_local_tys(&result)[0]);
+    assert!(is_primitive(&result, success, Primitive::Never));
+    assert!(is_primitive(&result, error, Primitive::String));
+}

@@ -26,9 +26,8 @@ use super::exhaustive::{
     policy_dispatch_definitely_covered, policy_domains_from_params,
 };
 use super::method_receiver_mutation::{self, MutatingMethods};
-use super::return_path::{
-    contains_rumpe_block, contains_rumpe_expr, contains_rumpe_stmt, is_literal_true,
-};
+use super::normal_exit::{ExitAnalysis, Exits};
+use super::return_path::is_literal_true;
 use crate::init_state::{InitState, PromiseState, join_pending};
 use crate::{Resolver, SemanticError, SemanticErrorKind, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
@@ -339,6 +338,9 @@ impl<'a> DefiniteAssignmentChecker<'a> {
                     self.states = self.run_branches(2, incoming, |checker, index| {
                         if index == 0 {
                             checker.check_block(&clause.body);
+                            checker.exits().block(&clause.body).has(Exits::NORMAL)
+                        } else {
+                            true
                         }
                     });
                 }
@@ -380,6 +382,9 @@ impl<'a> DefiniteAssignmentChecker<'a> {
                 })
             {
                 self.record_promise_throw();
+            }
+            if !self.exits().expr(init).has(Exits::NORMAL) {
+                return;
             }
             self.mark_assigned(local.def_id);
             if self.promise_reachable
@@ -732,16 +737,23 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             (false, _) => caught_promises,
         };
         let caught = std::mem::take(&mut self.states);
-        self.states = if block_exits(
-            &catch.body,
-            self.types,
-            &self.enum_variants,
-            &self.policy_domains,
-        ) {
-            normal
-        } else {
-            join_states(normal, caught)
+        let exits = self.exits();
+        let protected = exits.block(body);
+        // A protected store can fault before committing. Retain the existing
+        // conservative catch join for bodies with a normal store path.
+        let recovers = protected.has(Exits::ERROR.or(Exits::NORMAL))
+            && exits.block(&catch.body).has(Exits::NORMAL);
+        self.states = match (protected.has(Exits::NORMAL), recovers) {
+            (true, true) => join_states(normal, caught),
+            (false, true) => caught,
+            (_, false) => normal,
         };
+    }
+
+    fn exits(&self) -> ExitAnalysis<'_> {
+        ExitAnalysis::new(self.types)
+            .with_coverage(&self.enum_variants, &self.policy_domains)
+            .with_throw_sites(&self.throw_sites)
     }
 
     /// Analyze one branch after making its pattern-bound inputs available.
@@ -788,12 +800,12 @@ impl<'a> DefiniteAssignmentChecker<'a> {
     /// Callers move `self.states` out with `std::mem::take` to avoid a separate save-point clone.
     /// Only initialization state is forked and joined; binding-policy sets and diagnostics remain
     /// shared across branch visits. Branch-local IDs must therefore be distinct and out of scope
-    /// after their arm. There is no special treatment of non-returning branch exits.
+    /// after their arm. The callback reports whether the branch reaches the normal join.
     fn run_branches(
         &mut self,
         branch_count: usize,
         incoming: FxHashMap<DefId, InitState>,
-        mut body: impl FnMut(&mut Self, usize),
+        mut body: impl FnMut(&mut Self, usize) -> bool,
     ) -> FxHashMap<DefId, InitState> {
         let mut merged: Option<FxHashMap<DefId, InitState>> = None;
         let incoming_promises = self.promises.clone();
@@ -804,20 +816,22 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             self.states.clone_from(&incoming);
             self.promises.clone_from(&incoming_promises);
             self.promise_reachable = incoming_reachable;
-            body(self, index);
+            let reaches = body(self, index);
             // Returns report immediately; breaks, continues, and throws are recorded
             // in their enclosing exit frames, not merged into the continuing path.
-            if self.promise_reachable {
+            if reaches && self.promise_reachable {
                 merged_promises = Some(match merged_promises {
                     None => self.promises.clone(),
                     Some(acc) => join_promise_maps(acc, self.promises.clone()),
                 });
             }
-            let branch_state = std::mem::take(&mut self.states);
-            merged = Some(match merged {
-                None => branch_state,
-                Some(acc) => join_states(acc, branch_state),
-            });
+            if reaches {
+                let branch_state = std::mem::take(&mut self.states);
+                merged = Some(match merged {
+                    None => branch_state,
+                    Some(acc) => join_states(acc, branch_state),
+                });
+            }
         }
         self.promise_reachable =
             merged_promises.is_some() || (branch_count == 0 && incoming_reachable);
@@ -863,90 +877,6 @@ fn join_states(
         }
     }
     a
-}
-
-// Conservative structural proof that control cannot reach the end of a handler.
-fn block_exits(
-    block: &HirBlock,
-    types: &TypeTable,
-    variants: &FxHashMap<DefId, Vec<DefId>>,
-    policy_domains: &FxHashMap<radix_lexer::Symbol, Vec<radix_lexer::Symbol>>,
-) -> bool {
-    block.statements.iter().any(|stmt| match &stmt.kind {
-        HirStatementKind::Return(_)
-        | HirStatementKind::ReturnThread(_)
-        | HirStatementKind::Break
-        | HirStatementKind::Continue => true,
-        HirStatementKind::Expr(expr) => expr_exits(expr, types, variants, policy_domains),
-        _ => false,
-    }) || block
-        .expr
-        .as_ref()
-        .is_some_and(|expr| expr_exits(expr, types, variants, policy_domains))
-}
-
-fn expr_exits(
-    expr: &HirExpression,
-    types: &TypeTable,
-    variants: &FxHashMap<DefId, Vec<DefId>>,
-    policy_domains: &FxHashMap<radix_lexer::Symbol, Vec<radix_lexer::Symbol>>,
-) -> bool {
-    match &expr.kind {
-        HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
-        HirExpressionKind::Block(block) => block_exits(block, types, variants, policy_domains),
-        HirExpressionKind::Handled { body, catch } => {
-            block_exits(body, types, variants, policy_domains)
-                && block_exits(&catch.body, types, variants, policy_domains)
-        }
-        HirExpressionKind::If {
-            then_block,
-            then_catch,
-            else_block,
-            ..
-        } => {
-            block_exits(then_block, types, variants, policy_domains)
-                && then_catch
-                    .as_ref()
-                    .is_none_or(|catch| block_exits(&catch.body, types, variants, policy_domains))
-                && else_block
-                    .as_ref()
-                    .is_some_and(|block| block_exits(block, types, variants, policy_domains))
-        }
-        HirExpressionKind::Loop(body) => match body.fac_dum_parts() {
-            Some((stmts, _test, cond)) => {
-                is_literal_true(cond)
-                    && stmts.iter().all(|stmt| !contains_rumpe_stmt(stmt))
-                    && body
-                        .expr
-                        .as_ref()
-                        .is_none_or(|expr| !contains_rumpe_expr(expr))
-            }
-            None => !contains_rumpe_block(body),
-        },
-        HirExpressionKind::While(cond, body) => {
-            is_literal_true(cond) && !contains_rumpe_block(body)
-        }
-        HirExpressionKind::For {
-            iter, guard, body, ..
-        } if radix_hir::is_unbounded_intervallum(iter) => {
-            guard.is_none() && !contains_rumpe_block(body)
-        }
-        HirExpressionKind::Match {
-            scrutinees, arms, ..
-        } => {
-            discerne_definitely_covered(scrutinees, arms, types, variants)
-                && arms
-                    .iter()
-                    .all(|arm| expr_exits(&arm.body, types, variants, policy_domains))
-        }
-        HirExpressionKind::PolicyDispatch { param, arms, .. } => {
-            policy_dispatch_definitely_covered(*param, arms, policy_domains, types)
-                && arms
-                    .iter()
-                    .all(|arm| expr_exits(&arm.body, types, variants, policy_domains))
-        }
-        _ => false,
-    }
 }
 
 impl HirVisitor for DefiniteAssignmentChecker<'_> {
@@ -1041,6 +971,9 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 self.states = self.run_branches(2, incoming, |checker, index| {
                     if index == 1 {
                         checker.visit_expr(right);
+                        checker.exits().expr(right).has(Exits::NORMAL)
+                    } else {
+                        true
                     }
                 });
             }
@@ -1056,7 +989,9 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     self.report_promise(id);
                     self.promises.insert(id, PromiseState::Pending);
                 }
-                self.assign_binding(target);
+                if self.exits().expr(value).has(Exits::NORMAL) {
+                    self.assign_binding(target);
+                }
             }
             // `target ⇇ value` writes the storage `target` already names: the
             // value is read, the target is read (it must be initialized), and
@@ -1107,19 +1042,40 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 for scrutinee in scrutinees {
                     self.visit_expr(scrutinee);
                 }
-                // Each arm starts after scrutinee evaluation, never after a previous arm's writes.
-                // No extra miss branch is added, even if coverage has not yet been established.
-                // A zero-arm match leaves the incoming map unchanged.
+                let has_miss =
+                    !discerne_definitely_covered(scrutinees, arms, self.types, &self.enum_variants);
                 let incoming = std::mem::take(&mut self.states);
-                self.states = self.run_branches(arms.len(), incoming, |checker, index| {
-                    checker.check_casu_arm(&arms[index]);
-                });
+                self.states = self.run_branches(
+                    arms.len() + usize::from(has_miss),
+                    incoming,
+                    |checker, index| {
+                        let Some(arm) = arms.get(index) else {
+                            return true;
+                        };
+                        checker.check_casu_arm(arm);
+                        checker.exits().expr(&arm.body).has(Exits::NORMAL)
+                    },
+                );
             }
-            HirExpressionKind::PolicyDispatch { arms, .. } => {
+            HirExpressionKind::PolicyDispatch { param, arms, .. } => {
+                let has_miss = !policy_dispatch_definitely_covered(
+                    *param,
+                    arms,
+                    &self.policy_domains,
+                    self.types,
+                );
                 let incoming = std::mem::take(&mut self.states);
-                self.states = self.run_branches(arms.len(), incoming, |checker, index| {
-                    checker.visit_expr(&arms[index].body);
-                });
+                self.states = self.run_branches(
+                    arms.len() + usize::from(has_miss),
+                    incoming,
+                    |checker, index| {
+                        let Some(arm) = arms.get(index) else {
+                            return true;
+                        };
+                        checker.visit_expr(&arm.body);
+                        checker.exits().expr(&arm.body).has(Exits::NORMAL)
+                    },
+                );
             }
             // Iteration bodies below are checked once. Their resulting state is not joined with
             // a skipped iteration, so this is not a proof of initialization after a zero-trip loop.
@@ -1498,11 +1454,20 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     if index == 0 {
                         if let Some(catch) = then_catch {
                             checker.check_handled(then_block, catch);
+                            let exits = checker.exits();
+                            exits
+                                .block(then_block)
+                                .handled_by(exits.block(&catch.body))
+                                .has(Exits::NORMAL)
                         } else {
                             checker.visit_block(then_block);
+                            checker.exits().block(then_block).has(Exits::NORMAL)
                         }
                     } else if let Some(else_block) = else_block {
                         checker.visit_block(else_block);
+                        checker.exits().block(else_block).has(Exits::NORMAL)
+                    } else {
+                        true
                     }
                 });
             }
@@ -1523,6 +1488,15 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
         }
         if self.throw_sites.contains(&expr.id) {
             self.record_promise_throw();
+        }
+        if matches!(
+            expr.kind,
+            HirExpressionKind::Call(..)
+                | HirExpressionKind::MethodCall(..)
+                | HirExpressionKind::Panic(_)
+        ) && !self.exits().expr(expr).has(Exits::NORMAL)
+        {
+            self.promise_reachable = false;
         }
     }
 

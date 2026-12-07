@@ -47,13 +47,14 @@ impl FunctionBuilder<'_> {
             TrapCarrier::RawError,
             resource_depth,
         );
-        let (_, trap) = self.with_trap(trap, |builder| {
+        let (body_result, trap) = self.with_trap(trap, |builder| {
             builder.lower_block_to_destination_in_resource_scope(body, destination.clone(), ty, span)
         });
         let error_paths = trap.is_some_and(|trap| {
             self.drop_inner_resource_scopes(trap.resource_depth);
             trap.error_paths
         });
+        body_result?;
         let body_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join), span);
 
         let mut default_reaches = false;
@@ -70,7 +71,8 @@ impl FunctionBuilder<'_> {
         } else {
             self.seal_unreachable(join, span);
         }
-        Some(MirOperand::Temp(destination_temp))
+        self.current_is_open()
+            .then_some(MirOperand::Temp(destination_temp))
     }
 
     /// Lower one kernel call default. Total floating `power` lowers the body once

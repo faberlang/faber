@@ -10,8 +10,9 @@ use super::state::{BindingFlags, BorrowKind, BorrowLedger, Rebind};
 use super::views::{captured_view, closure_captures_tensor_view};
 use super::{
     BorrowChecker, ISSUE_ASSIGN_TO_DE_PARAMETER, ISSUE_BOUNDED_BUFFER_CAPTURE,
-    ISSUE_TENSOR_VIEW_ESCAPE, ISSUE_TENSOR_VIEW_READ_ONLY, own_arg,
+    ISSUE_TENSOR_VIEW_ESCAPE, ISSUE_TENSOR_VIEW_READ_ONLY,
 };
+use crate::passes::normal_exit::Exits;
 use crate::{SemanticError, SemanticErrorKind, Type, TypeId, TypeTable};
 use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_expr};
@@ -48,7 +49,6 @@ impl HirVisitor for BorrowChecker<'_> {
 
     /// Apply access events in the pass's HIR traversal order. Explicit cases
     /// own their recursive visits; all other shapes use the shared HIR walker.
-    /// Only `Si` and `Discerne` restore sibling dead-name marks.
     fn visit_expr(&mut self, expr: &HirExpression) {
         let returns = self.body.control.take_return();
         if returns {
@@ -89,6 +89,30 @@ impl HirVisitor for BorrowChecker<'_> {
                 else_block.as_ref(),
                 returns,
             ),
+            HirExpressionKind::Handled { body, catch } => {
+                self.visit_handled_branch(body, catch, returns);
+            }
+            HirExpressionKind::Trap(body) => {
+                self.visit_error_boundary(body, false, |_| true);
+            }
+            HirExpressionKind::CallDefault { body, default, .. } => {
+                self.visit_error_boundary(body, false, |checker| {
+                    checker.visit_expr(default);
+                    checker.exits().expr(default).has(Exits::NORMAL)
+                });
+            }
+            HirExpressionKind::Throw(value) => {
+                self.visit_expr(value);
+                if self.exits().expr(value).has(Exits::NORMAL) {
+                    self.record_error_marks();
+                }
+            }
+            HirExpressionKind::Await(value) | HirExpressionKind::ReturnAwait(value) => {
+                self.visit_expr(value);
+                if self.exits().await_can_throw(value) {
+                    self.record_error_marks();
+                }
+            }
             HirExpressionKind::While(cond, block) => {
                 self.visit_at_cfg_node(cond);
                 self.visit_loop_body(block);
@@ -176,6 +200,28 @@ impl HirVisitor for BorrowChecker<'_> {
             HirExpressionKind::SinkInto { sink, item } => self.visit_sink_into(expr, sink, item),
             _ => walk_expr(self, expr),
         }
+        if !self.body.error_marks.is_empty() && self.exits().is_implicit_throw_site(expr) {
+            let exits = self.exits();
+            let completes = |operand| exits.expr(operand).has(Exits::NORMAL);
+            let operands_complete = match &expr.kind {
+                HirExpressionKind::Call(callee, _, args, _)
+                | HirExpressionKind::MethodCall(callee, _, _, args, _) => {
+                    completes(callee) && args.iter().all(|arg| completes(&arg.expr))
+                }
+                HirExpressionKind::Conversion { source, .. } => completes(source),
+                HirExpressionKind::ConversionAssign { target, source, .. } => {
+                    completes(target) && completes(source)
+                }
+                HirExpressionKind::ShapedConversion(conversion) => completes(&conversion.source),
+                HirExpressionKind::ShapedConversionAssign(assignment) => {
+                    completes(&assignment.target) && completes(&assignment.source)
+                }
+                _ => true,
+            };
+            if operands_complete {
+                self.record_error_marks();
+            }
+        }
     }
 }
 
@@ -231,8 +277,7 @@ impl BorrowChecker<'_> {
                 self.visit_expr(&arm.body);
             }
             self.pop_scope();
-            if !matches!(&arm.body.kind, HirExpressionKind::Block(block) if own_arg::block_diverges(block))
-            {
+            if self.exits().expr(&arm.body).has(Exits::NORMAL) {
                 joined.push(self.flow_marks());
             }
         }
@@ -255,8 +300,7 @@ impl BorrowChecker<'_> {
                 self.visit_expr(&arm.body);
             }
             self.pop_scope();
-            if !matches!(&arm.body.kind, HirExpressionKind::Block(block) if own_arg::block_diverges(block))
-            {
+            if self.exits().expr(&arm.body).has(Exits::NORMAL) {
                 joined.push(self.flow_marks());
             }
         }
@@ -277,20 +321,21 @@ impl BorrowChecker<'_> {
     ) {
         self.visit_at_cfg_node(cond);
         // A missing else is a fallthrough path with the incoming facts.
-        // Syntactically diverging blocks do not constrain later uses.
         let base = self.flow_marks();
-        self.check_branch_block(then_block, returns);
-        if let Some(catch) = then_catch {
-            self.visit_cape(catch);
-        }
+        let then_reaches = if let Some(catch) = then_catch {
+            self.visit_handled_branch(then_block, catch, returns)
+        } else {
+            self.check_branch_block(then_block, returns);
+            self.exits().block(then_block).has(Exits::NORMAL)
+        };
         let mut joined = Vec::new();
-        if !own_arg::block_diverges(then_block) {
+        if then_reaches {
             joined.push(self.flow_marks());
         }
         self.restore_marks(&base);
         if let Some(else_block) = else_block {
             self.check_branch_block(else_block, returns);
-            if !own_arg::block_diverges(else_block) {
+            if self.exits().block(else_block).has(Exits::NORMAL) {
                 joined.push(self.flow_marks());
             }
         } else {
@@ -300,6 +345,68 @@ impl BorrowChecker<'_> {
             joined.push(base);
         }
         self.join_marks(joined);
+    }
+
+    fn visit_handled_branch(&mut self, body: &HirBlock, catch: &HirCatch, returns: bool) -> bool {
+        self.visit_error_boundary(body, returns, |checker| {
+            checker.visit_cape(catch);
+            checker.exits().block(&catch.body).has(Exits::NORMAL)
+        })
+    }
+
+    pub(super) fn record_error_marks(&mut self) {
+        let Some(index) = self.body.error_marks.len().checked_sub(1) else {
+            return;
+        };
+        let marks = self.flow_marks();
+        let sink = &mut self.body.error_marks[index];
+        if let Some(joined) = sink {
+            joined.merge(marks);
+        } else {
+            *sink = Some(marks);
+        }
+    }
+
+    /// Only errors raised by the protected code enter this handler. Any error
+    /// raised while recovering is recorded at the enclosing sink instead.
+    fn visit_error_boundary(
+        &mut self,
+        body: &HirBlock,
+        returns: bool,
+        recover: impl FnOnce(&mut Self) -> bool,
+    ) -> bool {
+        let incoming = self.flow_marks();
+        self.body.error_marks.push(None);
+        self.check_branch_block(body, returns);
+        let thrown = self.body.error_marks.pop().flatten();
+        let mut joined = Vec::new();
+        if self.exits().block(body).has(Exits::NORMAL) {
+            joined.push(self.flow_marks());
+        }
+        if let Some(thrown) = thrown {
+            self.restore_marks(&thrown);
+            if recover(self) {
+                joined.push(self.flow_marks());
+            }
+        } else {
+            // Still check access rules in a dead handler, but do not let its
+            // errors reach enclosing sinks or its moves reach the join.
+            self.restore_marks(&incoming);
+            self.without_outer_error_sink(recover);
+        }
+        let reaches = !joined.is_empty();
+        if !reaches {
+            joined.push(incoming);
+        }
+        self.join_marks(joined);
+        reaches
+    }
+
+    fn without_outer_error_sink<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        let sinks = std::mem::take(&mut self.body.error_marks);
+        let result = run(self);
+        self.body.error_marks = sinks;
+        result
     }
 
     /// Route a branch block through either return-position or ordinary block checking.
@@ -453,14 +560,12 @@ impl BorrowChecker<'_> {
         // Type checking already diagnoses bounded named assignment sources.
         let rebind = self.body.control.assign_rebind();
         self.body.control.enter_nested_flow();
-        // A whole-binding replacement can revive a dead name before checking
-        // its new write. Projection writes cannot revive the containing value,
-        // and nested assignments only may rebind.
-        self.revive_on_assign(target);
-        self.check_lvalue(target);
-        if !matches!(target.kind, HirExpressionKind::Path(_))
-            || !target.ty.is_some_and(|ty| self.types.is_ref_view(ty))
-        {
+        let whole_binding = matches!(target.kind, HirExpressionKind::Path(_));
+        if !whole_binding {
+            self.check_lvalue(target);
+            self.update_assign_provenance(target, value, rebind);
+        }
+        if !whole_binding || !target.ty.is_some_and(|ty| self.types.is_ref_view(ty)) {
             self.check_bounded_view_store(value);
         }
         if self.stores_tensor_view(value) {
@@ -472,8 +577,14 @@ impl BorrowChecker<'_> {
         } else {
             self.check_mut_tensor_param_rebind(target);
         }
-        self.update_assign_provenance(target, value, rebind);
         self.check_assign_rhs(target, value, rebind);
+        if whole_binding && self.exits().expr(value).has(Exits::NORMAL) {
+            // The slot is live again only once the replacement has a value.
+            // A failure while evaluating the RHS still observes the old move.
+            self.revive_on_assign(target);
+            self.check_lvalue(target);
+            self.update_assign_provenance(target, value, rebind);
+        }
         self.body.control.exit_nested_flow();
     }
 
@@ -695,7 +806,7 @@ impl BorrowChecker<'_> {
         for param in params {
             self.register_closure_param(param);
         }
-        self.check_return_expr(body);
+        self.without_outer_error_sink(|checker| checker.check_return_expr(body));
         self.body.control.ret_ty = previous_ret;
         self.body.control.return_params = previous_params;
         self.pop_scope();

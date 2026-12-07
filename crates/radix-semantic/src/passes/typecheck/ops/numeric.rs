@@ -929,6 +929,9 @@ impl TypeChecker<'_> {
     pub fn common_type(&mut self, a: TypeId, b: TypeId, span: Span) -> TypeId {
         let left = self.resolve_inferred_type(a);
         let right = self.resolve_inferred_type(b);
+        if let Some(ty) = self.bottom_join(left, right) {
+            return ty;
+        }
 
         // Open union holes accumulate peers instead of binding to the first branch.
         // Preserve the hole so finalization can solve it after all contributions.

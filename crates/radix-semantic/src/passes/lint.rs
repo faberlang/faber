@@ -24,6 +24,7 @@
 //! are read, no tools are launched, and no side table leaves the pass.
 
 use super::method_receiver_mutation::{self, MutatingMethods};
+use super::normal_exit::{ExitAnalysis, Exits};
 use crate::{
     Primitive, Resolver, SemanticError, SemanticErrorKind, SemanticParamMode, Type, TypeTable,
     error::WarningKind, locale::LocalePack, scope::BuiltinWord,
@@ -600,13 +601,9 @@ impl<'a> LintContext<'a> {
                 continue;
             }
             self.check_stmt(stmt, in_loop);
-            if matches!(stmt.kind, HirStatementKind::Return(_))
-                || (in_loop
-                    && matches!(
-                        stmt.kind,
-                        HirStatementKind::Break | HirStatementKind::Continue
-                    ))
-            {
+            let exits = ExitAnalysis::new(self.types).stmt(stmt);
+            let invalid_jump = !in_loop && exits.has(Exits::BREAK.or(Exits::CONTINUE));
+            if !invalid_jump && !exits.has(Exits::NORMAL) {
                 terminator = Some(index);
             }
         }

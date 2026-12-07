@@ -453,7 +453,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let textus = MirType::semantic(self.types.primitive(Primitive::String));
         let helper = self.push_checked_tensor_helper(op, param_tys, ty, textus, span)?;
-        Some(self.lower_failable_call(MirCallee::Function(helper), lowered_args, ty, textus, None, span))
+        self.lower_failable_call(MirCallee::Function(helper), lowered_args, ty, textus, None, span)
     }
 
     /// Cache a borrowed-receiver strict read guarded by key presence or `0 <= index < length`.
@@ -621,7 +621,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let textus = MirType::semantic(self.types.primitive(Primitive::String));
         let helper = self.push_checked_tensor_slice_helper(param_tys, return_ty, textus, span)?;
-        Some(self.lower_failable_call(MirCallee::Function(helper), lowered_args, return_ty, textus, None, span))
+        self.lower_failable_call(MirCallee::Function(helper), lowered_args, return_ty, textus, None, span)
     }
 
     /// Cache and build a failable tensor slice that checks `0 <= start <= end <= axis0`.

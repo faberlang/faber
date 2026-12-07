@@ -185,6 +185,9 @@ impl TypeChecker<'_> {
                 span,
                 radix_diagnostics::DiagnosticId::IncompatibleReturnTypes,
             );
+            if self.is_bottom(existing) && !self.is_bottom(value_ty) {
+                self.body.return_channel = super::state::ReturnChannel::Infer(Some(value_ty));
+            }
         }
     }
 
@@ -1200,8 +1203,8 @@ impl TypeChecker<'_> {
     /// Blocks are expression-compatible in Faber, so callers can pass an
     /// expected type that guides only the trailing expression (`None` requests synthesis).
     /// The expectation does not establish a return contract or constrain explicit `redde`.
-    /// Blocks without a tail produce `vacuum` even if every path returns; no bottom type is
-    /// invented for control-flow statements. The block opens a
+    /// A block without a tail produces `vacuum` only if it can complete normally.
+    /// The block opens a
     /// lexical scope and an assert-refinement frame, both popped after the
     /// tail expression is checked, so refinements earned inside do not leak
     /// past the block; persistent field facts armed inside are dropped at
@@ -1231,7 +1234,16 @@ impl TypeChecker<'_> {
         self.flow
             .persistent_field_facts
             .retain(|key, _| persistent_at_entry.contains_key(key));
-        ty
+        self.normal_block_type(block, ty)
+    }
+
+    pub(super) fn normal_block_type(&self, block: &HirBlock, ty: TypeId) -> TypeId {
+        use crate::passes::normal_exit::Exits;
+        if self.exit_analysis().block(block).has(Exits::NORMAL) || ty == self.error_type {
+            ty
+        } else {
+            self.types.primitive(Primitive::Never)
+        }
     }
 }
 

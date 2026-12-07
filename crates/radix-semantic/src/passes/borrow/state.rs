@@ -923,6 +923,8 @@ pub(in super::super) struct BodyState {
     pub(in super::super) aliases: AliasState,
     /// Flow depth, return position, kernel flag, page params, and statement CFG cursor.
     pub(in super::super) control: BodyControl,
+    /// One may-be-moved snapshot per installed error sink (innermost last).
+    pub(super) error_marks: Vec<Option<super::own_arg::FlowMarks>>,
 }
 
 /// Indexed declaration contract for one function or method `DefId`.

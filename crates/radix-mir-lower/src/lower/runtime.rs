@@ -633,16 +633,16 @@ impl FunctionBuilder<'_> {
                 self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
                 let ty = self.expr_ty(expr)?;
                 if let Some(err) = signature.err {
-                    return Some(self.lower_failable_call(
+                    return self.lower_failable_call(
                         MirCallee::Value(callee),
                         lowered_args,
                         ty,
                         MirType::semantic(err),
                         conversion,
                         expr.span,
-                    ));
+                    );
                 }
-                return Some(self.call_value_operand(callee, lowered_args, ty, expr.span));
+                return self.call_value_operand(callee, lowered_args, ty, expr.span);
             }
         }
 
@@ -1180,14 +1180,14 @@ impl FunctionBuilder<'_> {
             let textus = MirType::semantic(self.types.primitive(Primitive::String));
             // The bare read has no recoverable edge; guard it in a failable helper first.
             let helper = self.push_checked_at_helper(keyed, [receiver_ty, index_ty], expr_ty, textus, expr.span);
-            return Some(self.lower_failable_call(
+            return self.lower_failable_call(
                 MirCallee::Function(helper),
                 lowered_args,
                 expr_ty,
                 textus,
                 None,
                 expr.span,
-            ));
+            );
         }
         if op == MirCollectionOp::Slice
             && method_name == "sectio"
@@ -1208,14 +1208,14 @@ impl FunctionBuilder<'_> {
                 let textus = MirType::semantic(self.types.primitive(Primitive::String));
                 let helper =
                     self.push_checked_trim_helper(op, &[receiver_ty, start_ty, end_ty], expr_ty, textus, expr.span);
-                return Some(self.lower_failable_call(
+                return self.lower_failable_call(
                     MirCallee::Function(helper),
                     lowered_args,
                     expr_ty,
                     textus,
                     None,
                     expr.span,
-                ));
+                );
             }
         }
         if matches!(
@@ -1234,14 +1234,14 @@ impl FunctionBuilder<'_> {
         {
             let textus = MirType::semantic(self.types.primitive(Primitive::String));
             let helper = self.push_checked_trim_helper(op, &[receiver_ty, count_ty], expr_ty, textus, expr.span);
-            return Some(self.lower_failable_call(
+            return self.lower_failable_call(
                 MirCallee::Function(helper),
                 lowered_args,
                 expr_ty,
                 textus,
                 None,
                 expr.span,
-            ));
+            );
         }
         if matches!(
             op,
@@ -1257,14 +1257,14 @@ impl FunctionBuilder<'_> {
             };
             let textus = MirType::semantic(self.types.primitive(Primitive::String));
             let helper = self.push_ranged_list_helper(op, receiver_ty, item_ty, limit, call_ty, textus, expr.span);
-            return Some(self.lower_failable_call(
+            return self.lower_failable_call(
                 MirCallee::Function(helper),
                 lowered_args,
                 call_ty,
                 textus,
                 None,
                 expr.span,
-            ));
+            );
         }
         if matches!(op, MirCollectionOp::Append | MirCollectionOp::HeapPush)
             && (self.is_bounded_append_recoverable(receiver)
@@ -1280,14 +1280,14 @@ impl FunctionBuilder<'_> {
         {
             let textus = MirType::semantic(self.types.primitive(Primitive::String));
             let helper = self.push_bounded_append_helper(receiver_ty, item_ty, call_ty, textus, expr.span);
-            return Some(self.lower_failable_call(
+            return self.lower_failable_call(
                 MirCallee::Function(helper),
                 lowered_args,
                 call_ty,
                 textus,
                 None,
                 expr.span,
-            ));
+            );
         }
         let rounding_hint_index = match op {
             MirCollectionOp::Floor => Some(0),
@@ -1317,14 +1317,14 @@ impl FunctionBuilder<'_> {
                 &[],
                 expr.span,
             )?;
-            return Some(self.lower_failable_call(
+            return self.lower_failable_call(
                 MirCallee::Function(helper),
                 lowered_args,
                 call_ty,
                 textus,
                 None,
                 expr.span,
-            ));
+            );
         }
         if op == MirCollectionOp::IntervalClamp
             && args.len() == 1
@@ -1449,19 +1449,17 @@ impl FunctionBuilder<'_> {
             self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
             let ty = self.expr_ty(expr)?;
             if let Some(error_ty) = self.callable_error_ty(callee) {
-                return Some(
-                    self.lower_failable_call(
-                        self.closure_callee_for_operand(&callee_operand)
-                            .map_or_else(|| MirCallee::Value(callee_operand.clone()), MirCallee::Closure),
-                        lowered_args,
-                        ty,
-                        error_ty,
-                        conversion,
-                        expr.span,
-                    ),
+                return self.lower_failable_call(
+                    self.closure_callee_for_operand(&callee_operand)
+                        .map_or_else(|| MirCallee::Value(callee_operand.clone()), MirCallee::Closure),
+                    lowered_args,
+                    ty,
+                    error_ty,
+                    conversion,
+                    expr.span,
                 );
             }
-            return Some(self.call_value_operand(callee_operand, lowered_args, ty, expr.span));
+            return self.call_value_operand(callee_operand, lowered_args, ty, expr.span);
         }
 
         let HirExpressionKind::Path(def_id) = &callee.kind else {
@@ -1534,61 +1532,6 @@ impl FunctionBuilder<'_> {
         }
 
         let explicit_type_args = type_args.iter().copied().map(MirType::semantic).collect();
-
-        // Linked IDs can be allocated after this module's context tables. Preserve generator
-        // behavior from the callee signature instead of emitting a mismatched ordinary call.
-        if !self
-            .context
-            .frozen
-            .callables
-            .function_generator
-            .get(def_id)
-            .copied()
-            .unwrap_or(false)
-            && self.callable_is_generator(callee)
-        {
-            self.coerce_call_args_for_definition(*def_id, Some(callee), None, args, &mut lowered_args, 0, expr.span);
-            self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
-            return Some(self.runtime_call_value(
-                MirIntrinsic::CursorStream(radix_mir::MirCursorStream { callee: *def_id, stepped: false }),
-                lowered_args,
-                ty,
-                expr.span,
-            ));
-        }
-
-        // Linked signatures can likewise be the only remaining source of an error channel.
-        if !self
-            .context
-            .frozen
-            .callables
-            .function_errors
-            .contains_key(def_id)
-            && !self
-                .context
-                .frozen
-                .callables
-                .function_generator
-                .get(def_id)
-                .copied()
-                .unwrap_or(false)
-            && !self.callable_is_generator(callee)
-            && let Some(error_ty) = self
-                .callable_error_ty(callee)
-                .or_else(|| self.callable_async_error_ty(callee))
-        {
-            if self.awaited_operand != Some(expr.id)
-                && self.callable_error_ty(callee).is_none()
-                && self.callable_async_error_ty(callee).is_some()
-            {
-                self.errors
-                    .push(MirError::not_yet(expr.span, "async value carrier"));
-                return None;
-            }
-            self.coerce_call_args_for_definition(*def_id, Some(callee), None, args, &mut lowered_args, 0, expr.span);
-            let callee = MirCallee::definition_with_type_args(*def_id, explicit_type_args);
-            return Some(self.lower_failable_call(callee, lowered_args, ty, error_ty, conversion, expr.span));
-        }
 
         self.lower_definition_call(*def_id, explicit_type_args, lowered_args, conversion, 0, expr)
     }
@@ -1697,14 +1640,14 @@ impl FunctionBuilder<'_> {
         let lowered_offset = self.lower_expr_value(&args[0].expr)?;
         let textus = MirType::semantic(self.types.primitive(Primitive::String));
         let helper = self.push_byte_view_helper(&[receiver_ty, offset_ty], result_ty, textus, expr.span);
-        Some(self.lower_failable_call(
+        self.lower_failable_call(
             MirCallee::Function(helper),
             vec![lowered_receiver, lowered_offset],
             result_ty,
             textus,
             None,
             expr.span,
-        ))
+        )
     }
 
     fn collection_method_op(

@@ -80,14 +80,14 @@ impl FunctionBuilder<'_> {
             expr.span,
             insert,
         );
-        Some(self.lower_failable_call(
+        self.lower_failable_call(
             MirCallee::Function(helper),
             vec![MirOperand::Place(receiver), index, second],
             result_ty,
             error_ty,
             conversion,
             expr.span,
-        ))
+        )
     }
 
     /// Admit implemented numeric, instant, character and open-data widenings.

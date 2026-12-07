@@ -596,7 +596,7 @@ impl FunctionBuilder<'_> {
     pub(in crate::lower) fn lower_definition_call(
         &mut self,
         def_id: DefId,
-        explicit_type_args: Vec<MirType>,
+        mut explicit_type_args: Vec<MirType>,
         mut lowered_args: Vec<MirOperand>,
         conversion: Option<DefId>,
         callee_parameter_offset: u32,
@@ -622,12 +622,8 @@ impl FunctionBuilder<'_> {
         self.emit_definition_call_shape_check(expr.id, &mut lowered_args, callee_parameter_offset, expr.span, def_id)?;
         let ty = self.expr_ty(expr)?;
         let ty = self.access_payload_ty(ty);
-        let ty = if self.definition_call_is_async(def_id, expr) {
-            self.async_payload_ty(ty)
-        } else {
-            ty
-        };
-        let callee = MirCallee::definition_with_type_args(def_id, explicit_type_args);
+        let is_async = self.definition_call_is_async(def_id, expr);
+        let ty = if is_async { self.async_payload_ty(ty) } else { ty };
 
         if self
             .context
@@ -637,7 +633,11 @@ impl FunctionBuilder<'_> {
             .get(&def_id)
             .copied()
             .unwrap_or(false)
+            || callee_expr.is_some_and(|callee| self.callable_is_generator(callee))
         {
+            // A generator call constructs a cursor; its error channel belongs
+            // to iteration, never to an ordinary TryCall. Imported definitions
+            // may carry this fact only in the callee's HIR signature.
             return Some(self.runtime_call_value(
                 MirIntrinsic::CursorStream(radix_mir::MirCursorStream { callee: def_id, stepped: false }),
                 lowered_args,
@@ -646,37 +646,77 @@ impl FunctionBuilder<'_> {
             ));
         }
 
-        if let Some(err_ty) = self
+        if is_async && self.is_never(ty) && self.awaited_operand != Some(expr.id) {
+            // The eager host lowering cannot represent deferred execution
+            // of a bottom-success future as a normally returned promise.
+            self.errors
+                .push(MirError::not_yet(expr.span, "async value carrier"));
+            return None;
+        }
+
+        let error = self
             .context
             .frozen
             .callables
             .function_errors
             .get(&def_id)
             .copied()
+            .or_else(|| {
+                callee_expr.and_then(|callee| {
+                    self.callable_error_ty(callee)
+                        .or_else(|| self.callable_async_error_ty(callee))
+                })
+            });
+        let row = self.call_resolved_generic_row(Some(def_id), expr.id);
+        let error = error.map(|error| self.substitute_call_error(error, row, expr.span));
+        if error.is_some_and(|error| self.is_never(error))
+            && explicit_type_args.is_empty()
+            && let Some(row) = row
+            && let Some(inferred) = row
+                .bindings
+                .iter()
+                .map(|binding| match binding.witness {
+                    radix_types::GenericWitness::Type(ty) => Some(MirType::semantic(ty)),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
         {
+            // MIR cannot infer E from a widened infallible promise or
+            // from the absent error place. Carry the checked witness.
+            explicit_type_args = inferred;
+        }
+        let callee = MirCallee::definition_with_type_args(def_id, explicit_type_args);
+        if let Some(err_ty) = error.filter(|error| !self.is_never(*error)) {
             // Without a deferred-error carrier, only immediately awaited calls are safe.
-            if self.awaited_operand != Some(expr.id) && self.definition_call_is_async(def_id, expr) {
+            if self.awaited_operand != Some(expr.id) && is_async {
                 self.errors
                     .push(MirError::not_yet(expr.span, "async value carrier"));
                 return None;
             }
-            return Some(self.lower_failable_call(callee, lowered_args, ty, err_ty, conversion, expr.span));
+            return self.lower_failable_call(callee, lowered_args, ty, err_ty, conversion, expr.span);
         }
 
-        if self.is_vacuum(ty) {
-            self.append_stmt(MirStatement {
-                kind: MirStatementKind::Call { destination: None, callee: callee.clone(), args: lowered_args },
-                span: expr.span,
-            });
-            return Some(MirOperand::Constant(MirConstant::Unit));
-        }
+        self.emit_call(callee, lowered_args, ty, expr.span)
+    }
 
-        let destination = self.push_temp(ty, expr.span);
-        self.append_stmt(MirStatement {
-            kind: MirStatementKind::Call { destination: Some(MirPlace::temp(destination)), callee, args: lowered_args },
-            span: expr.span,
-        });
-        Some(MirOperand::Temp(destination))
+    fn substitute_call_error(
+        &self,
+        error: MirType,
+        row: Option<&radix_types::ResolvedGenericCall>,
+        span: Span,
+    ) -> MirType {
+        let Some(row) = row else { return error };
+        let bindings = row
+            .bindings
+            .iter()
+            .filter_map(|binding| {
+                let radix_types::GenericWitness::Type(ty) = binding.witness else {
+                    return None;
+                };
+                Some((binding.name, MirType::semantic(ty)))
+            })
+            .collect();
+        radix_mir::instantiate_existing_generic_type(self.types, error, &bindings, span).unwrap_or(error)
     }
 
     /// Read a function signature's explicit error type through aliases.
@@ -686,7 +726,10 @@ impl FunctionBuilder<'_> {
     pub(in crate::lower) fn callable_error_ty(&self, callee: &HirExpression) -> Option<MirType> {
         fn error_ty(types: &TypeTable, ty: TypeId) -> Option<MirType> {
             match types.get(ty) {
-                Type::Func(signature) => signature.err.map(MirType::semantic),
+                Type::Func(signature) => signature
+                    .err
+                    .filter(|err| !types.equals(*err, types.primitive(Primitive::Never)))
+                    .map(MirType::semantic),
                 Type::Alias(_, inner) => error_ty(types, *inner),
                 _ => None,
             }
@@ -766,55 +809,30 @@ impl FunctionBuilder<'_> {
             }
     }
 
-    /// Split an already evaluated call into `TryCall` success and error continuations.
-    ///
-    /// The deepest active trap/handler captures first. Otherwise the declared error channel
-    /// receives the error (using `conversion` if supplied or recoverable from the registry), or
-    /// failure panics. A member error cannot be written directly into a union handler; until
-    /// injection is available, this records an unsupported error and returns a placeholder.
-    /// Otherwise selects the new success block and returns its temp, or unit for `vacuum`.
+    /// Split an evaluated call. The nearest capture owns the error edge; only
+    /// inhabited success types allocate a destination. `None` with the success
+    /// frontier sealed means the call has no normal operand, not a failed lowering.
     pub(in crate::lower) fn lower_failable_call(
         &mut self,
         callee: MirCallee,
-        lowered_args: Vec<MirOperand>,
+        args: Vec<MirOperand>,
         ty: MirType,
         err_ty: MirType,
         conversion: Option<DefId>,
         span: Span,
-    ) -> MirOperand {
-        // Depth decides between traps and handlers; captured errors must not reach ReturnError.
+    ) -> Option<MirOperand> {
         if let Some(trap) = self.take_innermost_trap() {
             let ok_block = self.fresh_block(span);
             let error_block = self.fresh_block(span);
             let error_temp = self.push_temp(err_ty, span);
-            let error_place = MirPlace::temp(error_temp);
-            if self.is_vacuum(ty) {
-                self.terminate_current(
-                    MirTerminatorKind::TryCall {
-                        destination: None,
-                        callee,
-                        args: lowered_args,
-                        ok_block,
-                        error_place,
-                        error_block,
-                    },
-                    span,
-                );
-                self.switch_to(error_block);
-                self.store_trapped_error(&trap, MirOperand::Temp(error_temp), err_ty, span);
-                self.terminate_current(MirTerminatorKind::Goto(trap.join_block), span);
-                self.switch_to(ok_block);
-                return MirOperand::Constant(MirConstant::Unit);
-            }
-
-            let destination = self.push_temp(ty, span);
+            let destination = self.call_success_destination(ty, span);
             self.terminate_current(
                 MirTerminatorKind::TryCall {
-                    destination: Some(MirPlace::temp(destination)),
+                    destination: destination.map(MirPlace::temp),
                     callee,
-                    args: lowered_args,
+                    args,
                     ok_block,
-                    error_place,
+                    error_place: MirPlace::temp(error_temp),
                     error_block,
                 },
                 span,
@@ -822,16 +840,14 @@ impl FunctionBuilder<'_> {
             self.switch_to(error_block);
             self.store_trapped_error(&trap, MirOperand::Temp(error_temp), err_ty, span);
             self.terminate_current(MirTerminatorKind::Goto(trap.join_block), span);
-            self.switch_to(ok_block);
-            return MirOperand::Temp(destination);
+            return self.finish_call_success(ok_block, destination, ty, span);
         }
 
         if let Some(handler) = self.scopes.handlers.last().cloned() {
             if !self.handler_accepts_error(&handler, err_ty, span) {
-                return MirOperand::Constant(MirConstant::Unit);
+                return None;
             }
-            // A TryCall writes its declared error representation.  Give member errors
-            // their own slot, then widen on a separate edge into the handler union.
+            // Widen a member error only after TryCall writes its own representation.
             let inject = matches!(self.normalized_type(handler.error_ty.semantic_id()), Type::Union(_))
                 && !self
                     .types
@@ -842,12 +858,12 @@ impl FunctionBuilder<'_> {
                 |(temp, block)| (MirPlace::temp(temp), block),
             );
             let ok_block = self.fresh_block(span);
-            let destination = (!self.is_vacuum(ty)).then(|| self.push_temp(ty, span));
+            let destination = self.call_success_destination(ty, span);
             self.terminate_current(
                 MirTerminatorKind::TryCall {
                     destination: destination.map(MirPlace::temp),
                     callee,
-                    args: lowered_args,
+                    args,
                     ok_block,
                     error_place,
                     error_block,
@@ -859,59 +875,22 @@ impl FunctionBuilder<'_> {
                 self.assign(handler.error_place, MirOperand::Temp(temp), err_ty, span);
                 self.terminate_current(MirTerminatorKind::Goto(handler.error_block), span);
             }
-            self.switch_to(ok_block);
-            return destination.map_or(MirOperand::Constant(MirConstant::Unit), MirOperand::Temp);
+            return self.finish_call_success(ok_block, destination, ty, span);
         }
 
-        self.lower_failable_call_declared(callee, lowered_args, ty, err_ty, conversion, span)
-    }
-
-    /// Send an uncaptured error through the declared channel, applying its conversion row if
-    /// needed.
-    ///
-    /// Without a declared channel, use the unhandled-panic path. Leaves the success block selected.
-    pub(super) fn lower_failable_call_declared(
-        &mut self,
-        callee: MirCallee,
-        lowered_args: Vec<MirOperand>,
-        ty: MirType,
-        err_ty: MirType,
-        conversion: Option<DefId>,
-        span: Span,
-    ) -> MirOperand {
         let Some(destination_ty) = self.signature.error_ty else {
-            return self.lower_unhandled_call_panic(callee, lowered_args, ty, err_ty, span);
+            return self.lower_unhandled_call_panic(callee, args, ty, err_ty, span);
         };
         let conversion = self.declared_error_conversion(err_ty, destination_ty, conversion);
-
         let ok_block = self.fresh_block(span);
         let error_block = self.fresh_block(span);
         let error_temp = self.push_temp(err_ty, span);
-        if self.is_vacuum(ty) {
-            self.terminate_current(
-                MirTerminatorKind::TryCall {
-                    destination: None,
-                    callee,
-                    args: lowered_args,
-                    ok_block,
-                    error_place: MirPlace::temp(error_temp),
-                    error_block,
-                },
-                span,
-            );
-            self.switch_to(error_block);
-            let propagated = self.lower_propagated_error(error_temp, destination_ty, conversion, span);
-            self.terminate_current(MirTerminatorKind::ReturnError(propagated), span);
-            self.switch_to(ok_block);
-            return MirOperand::Constant(MirConstant::Unit);
-        }
-
-        let destination = self.push_temp(ty, span);
+        let destination = self.call_success_destination(ty, span);
         self.terminate_current(
             MirTerminatorKind::TryCall {
-                destination: Some(MirPlace::temp(destination)),
+                destination: destination.map(MirPlace::temp),
                 callee,
-                args: lowered_args,
+                args,
                 ok_block,
                 error_place: MirPlace::temp(error_temp),
                 error_block,
@@ -921,8 +900,35 @@ impl FunctionBuilder<'_> {
         self.switch_to(error_block);
         let propagated = self.lower_propagated_error(error_temp, destination_ty, conversion, span);
         self.terminate_current(MirTerminatorKind::ReturnError(propagated), span);
-        self.switch_to(ok_block);
-        MirOperand::Temp(destination)
+        self.finish_call_success(ok_block, destination, ty, span)
+    }
+
+    pub(in crate::lower) fn is_never(&self, ty: MirType) -> bool {
+        matches!(self.normalized_type(ty.semantic_id()), Type::Primitive(Primitive::Never))
+    }
+
+    pub(in crate::lower) fn call_success_destination(
+        &mut self,
+        ty: MirType,
+        span: Span,
+    ) -> Option<radix_mir::MirTempId> {
+        (!self.is_vacuum(ty) && !self.is_never(ty)).then(|| self.push_temp(ty, span))
+    }
+
+    fn finish_call_success(
+        &mut self,
+        ok_block: radix_mir::MirBlockId,
+        destination: Option<radix_mir::MirTempId>,
+        ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        if self.is_never(ty) {
+            self.seal_unreachable(ok_block, span);
+            None
+        } else {
+            self.switch_to(ok_block);
+            Some(destination.map_or(MirOperand::Constant(MirConstant::Unit), MirOperand::Temp))
+        }
     }
 
     /// Use the error payload as a panic argument when no capture or declared error channel exists.
@@ -936,11 +942,11 @@ impl FunctionBuilder<'_> {
         ty: MirType,
         err_ty: MirType,
         span: Span,
-    ) -> MirOperand {
+    ) -> Option<MirOperand> {
         let ok_block = self.fresh_block(span);
         let error_block = self.fresh_block(span);
         let error_temp = self.push_temp(err_ty, span);
-        let destination = (!self.is_vacuum(ty)).then(|| self.push_temp(ty, span));
+        let destination = self.call_success_destination(ty, span);
         self.terminate_current(
             MirTerminatorKind::TryCall {
                 destination: destination.map(MirPlace::temp),
@@ -966,7 +972,6 @@ impl FunctionBuilder<'_> {
             span,
         });
         self.terminate_current(MirTerminatorKind::Unreachable, span);
-        self.switch_to(ok_block);
-        destination.map_or(MirOperand::Constant(MirConstant::Unit), MirOperand::Temp)
+        self.finish_call_success(ok_block, destination, ty, span)
     }
 }
