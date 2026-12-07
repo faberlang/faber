@@ -103,6 +103,8 @@ mod kir_build;
 pub mod kir_document;
 #[cfg(feature = "hir-rust")]
 mod library_link;
+/// Managed local source-library snapshots.
+pub mod local_install;
 mod locale;
 mod manifest;
 #[cfg(all(test, feature = "run", feature = "kir", feature = "device-runtime"))]

@@ -1325,13 +1325,13 @@ pub struct LibraryArgs {
 /// Library subcommands under `faber library`.
 #[derive(Subcommand, Debug)]
 pub enum LibraryCommand {
-    /// Install a local development plugin link
+    /// Install a local source library or development plugin link
     Install(crate::commands::library_links::InstallArgs),
-    /// List managed development plugin links
+    /// List managed libraries and development plugin links
     List,
-    /// Refresh a managed development plugin link
+    /// Update managed libraries or inspect development plugin links
     Update(crate::commands::library_links::UpdateArgs),
-    /// Remove managed development plugin links
+    /// Remove a managed library or development plugin link
     Remove(crate::commands::library_links::RemoveArgs),
 
     /// Check a named library from the library home (dev checkout root only)

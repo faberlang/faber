@@ -41,6 +41,8 @@ pub enum LibraryHomeSource {
     Configured,
     /// Discovered directly by materializing the embedded runtime, not read from the setting.
     Embedded,
+    /// Managed source libraries under the user's Faber home.
+    Managed,
 }
 
 impl LibraryHomeSource {
@@ -49,6 +51,7 @@ impl LibraryHomeSource {
         match self {
             Self::Configured => "configured",
             Self::Embedded => "embedded",
+            Self::Managed => "managed",
         }
     }
 }
@@ -158,15 +161,14 @@ pub fn configure_library_home(flag: Option<&Path>, probe: Option<&Path>) {
 /// Configure embedded Norma for commands that use the standalone module import resolver.
 ///
 /// The embedded home is always installed as the Norma-only secondary home. When no primary home
-/// is configured, it is also installed as the primary home for existing reporting and lookup
-/// behavior. Materialization failure is ignored; an existing configured home is kept. The unset
+/// is configured, the managed library home is preferred, falling back to the embedded home. Materialization failure is ignored; an existing configured home is kept. The unset
 /// check and install are separate operations, not an atomic compare-and-set; the caller's policy
 /// coordination must also cover this fallback step.
 pub fn configure_embedded_library_home_if_unset() {
     let embedded = embedded_library_home();
     radix::program::set_norma_fallback_library_home(embedded.clone());
     if radix::program::configured_library_home_setting().is_none()
-        && let Some(home) = embedded
+        && let Some(home) = managed_library_home().or(embedded)
     {
         radix::program::set_configured_library_home(Some(home));
     }
@@ -176,7 +178,7 @@ pub fn configure_embedded_library_home_if_unset() {
 ///
 /// `faber format` accepts several inputs, each potentially governed by a different manifest: every
 /// file gets its own `[paths] library_home` instead of sharing the first input's. A file whose
-/// manifest selects no home resets the setting (or installs the embedded home when
+/// manifest selects no home resets the setting (or selects the managed/embedded home when
 /// `embedded_fallback` holds, matching a single-input run of the same gated command).
 ///
 /// Does not retain an earlier CLI flag selection: callers that accept `--library-home` should use
@@ -191,7 +193,7 @@ pub fn reconfigure_library_home_for_input(probe: &Path, embedded_fallback: bool)
 ///
 /// Precedence matches [`configure_library_home`]: `flag` (made absolute against the current
 /// directory), else the nearest manifest's `[paths] library_home` walked up from `probe`, else the
-/// embedded Norma home when `embedded_fallback` holds. The Norma-only secondary home is always
+/// managed home or embedded Norma home when `embedded_fallback` holds. The Norma-only secondary home is always
 /// updated from `embedded_fallback` so `norma:*` imports keep working even when `flag` or the
 /// manifest points to a directory without `norma/`.
 pub fn reconfigure_library_home_for_input_with_override(
@@ -204,6 +206,7 @@ pub fn reconfigure_library_home_for_input_with_override(
     let chosen = flag
         .map(|flag| std::path::absolute(flag).unwrap_or_else(|_| flag.to_path_buf()))
         .or_else(|| manifest_library_home(Some(probe)))
+        .or_else(|| embedded_fallback.then(managed_library_home).flatten())
         .or(embedded);
     radix::program::set_configured_library_home(chosen);
 }
@@ -272,16 +275,30 @@ pub fn resolved_library_home() -> Option<ResolvedLibraryHome> {
         });
     }
 
-    // Embedded home: `lib/` (holds `norma/`) under the materialized runtime root, so a released or
-    // relocated binary needs no checkout.
+    // Prefer installed libraries; the embedded Norma home remains a separate fallback.
+    if let Some(path) = managed_library_home() {
+        return Some(ResolvedLibraryHome {
+            path,
+            source: LibraryHomeSource::Managed,
+        });
+    }
     embedded_library_home().map(|path| ResolvedLibraryHome {
         path,
         source: LibraryHomeSource::Embedded,
     })
 }
 
-/// `lib/` under the materialized embedded runtime root, when it holds a `norma/` provider
-/// directory. Cache I/O failure and absent provider both return `None`.
+/// Managed library home, when already present.
+fn managed_library_home() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    if !home.is_absolute() {
+        return None;
+    }
+    let libraries = home.join(".faber/libraries");
+    libraries.is_dir().then_some(libraries)
+}
+
+/// `lib/` under the materialized runtime root, when it holds a `norma/` provider.
 fn embedded_library_home() -> Option<PathBuf> {
     let embedded = embedded_runtime_root()?.join("lib");
     embedded.join("norma").is_dir().then_some(embedded)

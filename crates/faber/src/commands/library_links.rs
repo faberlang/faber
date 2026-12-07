@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(clap::Args, Debug)]
 pub(crate) struct InstallArgs {
-    /// Package specification (remote and directory installations are not yet supported).
+    /// Local source-library directory (remote and executable packages are not yet supported).
     spec: Option<String>,
     /// Executable local development plugin, named faber-emit-NAME[.fab] or faber-lift-NAME[.fab].
     #[arg(long)]
@@ -16,13 +16,13 @@ pub(crate) struct InstallArgs {
 
 #[derive(clap::Args, Debug)]
 pub(crate) struct UpdateArgs {
-    /// Plugin target to inspect; omit to inspect all links.
+    /// Package or plugin name; omit to update all managed installations.
     name: Option<String>,
 }
 
 #[derive(clap::Args, Debug)]
 pub(crate) struct RemoveArgs {
-    /// Plugin target to remove.
+    /// Package or plugin name to remove.
     name: String,
 }
 
@@ -220,13 +220,19 @@ fn report(result: Result<(), String>) {
 
 pub(crate) fn install(args: InstallArgs) {
     report((|| {
-        if args.spec.is_some() {
-            return Err(
-                "package specifications are not yet supported; use --link for a local plugin"
-                    .into(),
-            );
+        if let Some(spec) = args.spec {
+            if args.link.is_some() {
+                return Err("spec and --link cannot be combined".into());
+            }
+            let path = Path::new(&spec);
+            if !path.is_dir() {
+                return Err("only local library directories are currently supported".into());
+            }
+            return faber_cli::package::local_install::install(&home()?, path);
         }
-        let path = args.link.ok_or("install requires --link PATH")?;
+        let path = args
+            .link
+            .ok_or("install requires a package path or --link PATH")?;
         eprintln!(
             "warning: a development link trusts executable local code and future edits; effects are not screened"
         );
@@ -236,7 +242,15 @@ pub(crate) fn install(args: InstallArgs) {
 
 pub(crate) fn list() {
     report((|| {
-        for (name, prefix, source) in records(&home()?)? {
+        let home = home()?;
+        for (provider, name, version, source) in faber_cli::package::local_install::list(&home)? {
+            println!(
+                "{name}\tlibrary:{provider}\t{version}\tlocal:{}\t{}",
+                source.display(),
+                home.join("libraries").join(&provider).display()
+            );
+        }
+        for (name, prefix, source) in records(&home)? {
             println!("{name}\t{prefix}\tdevelopment link\t{}", source.display());
         }
         Ok(())
@@ -245,35 +259,68 @@ pub(crate) fn list() {
 
 pub(crate) fn update(args: UpdateArgs) {
     report((|| {
-        let records = records(&home()?)?;
-        if args
-            .name
-            .as_ref()
-            .is_some_and(|name| !records.iter().any(|(n, _, _)| n == name))
-        {
-            return Err("no such managed development link".into());
+        let home = home()?;
+        let links = records(&home)?;
+        let libraries = faber_cli::package::local_install::list(&home)?;
+        let selected_libs: Vec<_> = libraries
+            .iter()
+            .filter(|(provider, name, _, _)| {
+                args.name
+                    .as_ref()
+                    .is_none_or(|n| n == provider || n == name)
+            })
+            .collect();
+        let selected_links: Vec<_> = links
+            .iter()
+            .filter(|(name, prefix, _)| {
+                args.name
+                    .as_ref()
+                    .is_none_or(|n| n == name || n == &format!("{prefix}{name}"))
+            })
+            .collect();
+        if args.name.is_some() && selected_libs.len() + selected_links.len() != 1 {
+            return Err("name is missing or ambiguous".into());
         }
-        for (name, prefix, source) in records {
-            if args
-                .name
-                .as_ref()
-                .is_none_or(|requested| requested == &name)
-            {
-                if prefix == Role::Emitter.prefix() {
-                    super::emitter_plugin::capabilities(&source, &name)
-                        .map_err(|e| e.to_string())?;
-                } else if !source.is_file() {
-                    return Err(format!("lifter source is missing: {}", source.display()));
-                }
-                println!("{name}: live link, no update needed");
+        for (provider, _, _, _) in selected_libs {
+            faber_cli::package::local_install::update(&home, provider)?;
+            println!("{provider}: updated");
+        }
+        for (name, prefix, source) in selected_links {
+            if prefix == Role::Emitter.prefix() {
+                super::emitter_plugin::capabilities(source, name).map_err(|e| e.to_string())?;
+            } else if !source.is_file() {
+                return Err(format!("lifter source is missing: {}", source.display()));
             }
+            println!("{name}: live link, no update needed");
         }
         Ok(())
     })());
 }
 
 pub(crate) fn remove(args: RemoveArgs) {
-    report(home().and_then(|home| remove_link(&home, &args.name)));
+    report((|| {
+        let home = home()?;
+        let libraries = faber_cli::package::local_install::list(&home)?;
+        let selected: Vec<_> = libraries
+            .iter()
+            .filter(|(provider, name, _, _)| &args.name == provider || &args.name == name)
+            .collect();
+        let links = records(&home)?;
+        let count = links
+            .iter()
+            .filter(|(name, prefix, _)| {
+                args.name == *name || args.name == format!("{prefix}{name}")
+            })
+            .count();
+        if selected.len() + count > 1 {
+            return Err("name identifies more than one installation".into());
+        }
+        if let Some((provider, _, _, _)) = selected.first() {
+            faber_cli::package::local_install::remove(&home, provider)
+        } else {
+            remove_link(&home, &args.name)
+        }
+    })());
 }
 
 #[cfg(test)]
