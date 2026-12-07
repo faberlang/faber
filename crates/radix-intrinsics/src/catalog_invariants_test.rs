@@ -1661,3 +1661,26 @@ fn list_mutations_have_specialized_mir_owners() {
         assert!(lookup_method(IntrinsicReceiver::List, name, 1).is_none());
     }
 }
+#[test]
+fn heap_catalog_exposes_only_priority_methods_on_both_capacity_modes() {
+    let mut types = radix_types::TypeTable::new();
+    let int = types.primitive(radix_types::Primitive::Int);
+    let zero = types.intern_index(radix_types::IndexExpr::Literal(0));
+    for capacity in [None, Some(zero)] {
+        let heap = types.heap(int, capacity, radix_types::HeapDirection::Descending);
+        for (name, arity, op, mutates) in [
+            ("inice", 1, radix_types::MirCollectionOp::HeapPush, true),
+            ("exime", 0, radix_types::MirCollectionOp::HeapPop, true),
+            ("inspice", 0, radix_types::MirCollectionOp::HeapPeek, false),
+            ("longitudo", 0, radix_types::MirCollectionOp::Length, false),
+            ("inanis", 0, radix_types::MirCollectionOp::IsEmpty, false),
+        ] {
+            let row = crate::lookup_method_for_type_id(heap, &types, name, arity).unwrap();
+            assert_eq!(row.receiver, crate::IntrinsicReceiver::Heap);
+            assert_eq!(crate::mir_collection_op(row), Some(op));
+            assert_eq!(crate::is_mutating_receiver(row), mutates);
+        }
+        assert!(crate::lookup_method_for_type_id(heap, &types, "vacua", 0).is_none());
+        assert!(crate::lookup_method_for_type_id(heap, &types, "inice", 0).is_none());
+    }
+}

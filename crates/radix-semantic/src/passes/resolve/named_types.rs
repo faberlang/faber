@@ -531,6 +531,31 @@ fn lower_collection_named_type(
     if matches!(collection, CollectionKind::Queue | CollectionKind::Stack) {
         return lower_queue_stack_type(collection, params, resolver, interner, types);
     }
+    if collection == CollectionKind::Heap {
+        let (element, capacity, direction) =
+            crate::heap_type::slots(params, interner).map_err(TypeLowerError::Issue)?;
+        let element = lower_generic_type_arg(element, resolver, interner, types)?;
+        if !crate::heap_type::orderable(types, element) {
+            let display = crate::format_type::format_faber_type(element, types, interner, &|def| {
+                format!("type#{}", def.0)
+            });
+            return Err(TypeLowerError::HeapElementUnordered(display));
+        }
+        let capacity = capacity
+            .map(|shape| {
+                crate::lower_figura_expr(shape, resolver, types)
+                    .ok()
+                    .filter(|index| {
+                        matches!(
+                            types.get_index(*index),
+                            IndexExpr::Literal(_) | IndexExpr::Param(_)
+                        )
+                    })
+                    .ok_or(TypeLowerError::Issue(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL))
+            })
+            .transpose()?;
+        return Ok(types.heap(element, capacity, direction));
+    }
     if !collection.accepts_arity(params.len()) {
         return Err(TypeLowerError::CollectionArity(collection));
     }

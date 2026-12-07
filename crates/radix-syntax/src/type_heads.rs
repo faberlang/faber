@@ -61,6 +61,8 @@ pub enum SyntaxBuiltinTypeHead {
     Queue,
     /// `stack` — LIFO stack.
     Stack,
+    /// `heap` — priority queue with optional capacity and direction.
+    Heap,
 
     // Tensor / shaped families
     /// `tensor` — dense shaped container.

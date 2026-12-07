@@ -64,7 +64,7 @@ These holes occupy different slots and never substitute for each other.
   its type. `_` is refused in a name slot — a loop binder, a lone typed binding (`let int _ ← e`)
   or an array-pattern element reports `E0259` / `E0323`;
   `?` fills those name slots. Bounded capacity and shape slots use `[_]` as their inference hole (`string[_]`, `ascii[_]`, `list<T, [_]>`, `queue<T, [_]>`, `stack<T, [_]>`, `vector<T, [_]>`, `tensor<T, [_]>`). A policy
-  generic slot uses `via _` as its inference hole (`heap<int, via _>`); bare `_` there is `E0705`. `mut ?`, `const ?` and `ref ?` are refused by name
+  generic slot uses `via _` as its inference hole (`f<via _>(x)`); bare `_` there is `E0705`. `mut ?`, `const ?` and `ref ?` are refused by name
   (`E0302`): `?` binds nothing, so there is nothing to write. A
   `T?` type suffix is refused (`E0428`; write `T ∪ none`); `int ?` with a
   space in a name slot is the name hole, not that suffix. Every written `for` binder opens with `let` or `mut`; the
@@ -674,7 +674,7 @@ domain (`E1228`). Member names are always bare identifiers — at call sites (`f
 (including those forwarded to `rope` or `softmax`) to be subsets; unbounded forwarding to these
 bounded consumers is `E1230`. Inside a generic body, a bounded `via P` supports compile-time dispatch by its bare parameter name (mirroring `<size P>`): exhaustive statement dispatch `match P { case a { ... } case b { ... } default { ... } }` (la `discerne P { casu a { ... } casu b { ... } ceterum { ... } }`, also admitting `case a or b` / `casu a aut b` and `case _` / `casu _`) and compile-time boolean predicates `P ≡ a` / `P ≢ a` (valid in `if` and value conditionals). All arm/comparand members and `match P` exhaustiveness are verified at definition time (`E1228`, `E1707`, `E1515`), specialization folds dispatch and predicates in concrete clones so dead branches emit zero runtime branching, and value-position uses of `P` remain refused (`E0505`). Call sites pass policy arguments inside angle brackets with
 `via` (`f<via sum>(x)`, or forwarding an enclosing policy parameter `g<via V>(x)`); the hole
-spelling `via _` (`heap<int, size _, via _>`, `f<via _>(x)`) is the policy inference hole:
+spelling `via _` (`f<via _>(x)`) is the policy inference hole:
 solved from initializer/expected or call-argument types, an unsolved hole is `E0706`
 (never falling back to a default), conflicting witnesses are `E1719`, a hole
 in a parameter/return signature is `E0704` (declare `via P`

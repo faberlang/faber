@@ -17,12 +17,12 @@ use crate::index::{
 };
 use crate::{
     AccessMarker, AppliedArg, BuiltinTensorEdgePolicy, CollectionKind, FloatPolicy, FuncSig,
-    GenericParamDescriptor, GenericParamSort, InferVar, IntPolicy, ParamType, Primitive,
-    SemanticGenericParamDefault, SemanticMutability, SemanticParamMode, TensorFamilyKind, Type,
-    TypeParamConstraint, TypeTable, TypeTableSnapshot, collection_type_specs,
-    is_atomic_element_type, is_intervallum_bound_type, lookup_collection_type_spec,
-    lookup_primitive_type_spec, lookup_tensor_family_type_spec, primitive_type_specs,
-    tensor_family_type_specs,
+    GenericParamDescriptor, GenericParamSort, HeapDirection, InferVar, IntPolicy, ParamType,
+    Primitive, SemanticGenericParamDefault, SemanticMutability, SemanticParamMode,
+    TensorFamilyKind, Type, TypeParamConstraint, TypeTable, TypeTableSnapshot,
+    collection_type_specs, is_atomic_element_type, is_intervallum_bound_type,
+    lookup_collection_type_spec, lookup_primitive_type_spec, lookup_tensor_family_type_spec,
+    primitive_type_specs, tensor_family_type_specs,
 };
 
 #[test]
@@ -3699,4 +3699,30 @@ fn promise_empty_error_is_canonical_but_empty_success_is_not() {
     assert!(
         matches!(types.get(failable), Type::PromiseFailable(ok, err) if *ok == never && *err == text)
     );
+}
+
+#[test]
+fn heap_type_identity_is_invariant_in_all_three_components() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let one = types.intern_index(IndexExpr::Literal(1));
+    let asc = HeapDirection::Ascending;
+    let desc = HeapDirection::Descending;
+    let default = CollectionKind::Heap.lower(&mut types, &[int]);
+    assert_eq!(default, types.heap(int, None, asc));
+    let bound = types.heap(int, Some(zero), asc);
+    for other in [
+        types.heap(int, Some(zero), desc),
+        types.heap(int, Some(one), asc),
+        types.heap(text, Some(zero), asc),
+        default,
+    ] {
+        assert!(!types.equals(bound, other));
+        assert!(!types.is_assignable(bound, other));
+        assert!(!types.is_assignable(other, bound));
+    }
+    let descending = types.heap(int, None, desc);
+    assert!(!types.equals(default, descending));
 }

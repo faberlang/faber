@@ -308,6 +308,7 @@ copia = "set"
 promissum = "promise"
 cursor = "iterator"
 queue = "queue"
+heap = "heap"
 stack = "stack"
 # Tensor family: tensor, vector, matrix and atomic keep their English spellings;
 # sparsa -> sparse and intervallum -> range (ruling 2026-10-17). The pack owns the rows
@@ -366,6 +367,10 @@ exemplars = ["./exemplars/salve-munde.en.fab"]
 # -----------------------------------------------------------------------------
 
 [intrinsics]
+inice = "push"
+exime = "pop"
+inspice = "peek"
+inanis = "isempty"
 # atomic (4) — canonical spellings are already English; identity rows.
 compare_exchange = "compare_exchange"
 exchange = "exchange"
@@ -8557,3 +8562,23 @@ help = "write `class Name { let T field }` (every field needs `let`, `mut`, or `
 [diagnostics.E1873]
 message = "`norma:math` has been retired"
 help = "use built-in float methods such as `x.sin()` and the `π` literal"
+
+[diagnostics.E1874]
+message = "heap requires an element type, with optional capacity and direction"
+help = "give `{heap}` an element type, with optional `{magnitudo} N` capacity and `{via} asc | desc` direction"
+
+[diagnostics.E1875]
+message = "heap direction must be `asc` or `desc`, found `{direction}`"
+help = "write `{via} asc` for smallest-first or `{via} desc` for largest-first"
+
+[diagnostics.E1876]
+message = "heap generic arguments are out of order"
+help = "write `{heap}<T, {magnitudo} N, {via} asc | desc>`: `{magnitudo} N` comes before `{via} …`"
+
+[diagnostics.E1877]
+message = "heap element type `{type}` is not orderable"
+help = "use an element type with a built-in order, such as a number, text or bool"
+
+[diagnostics.E1878]
+message = "heap does not support equality comparison"
+help = "compare `peek` or `pop` results instead of whole heaps"

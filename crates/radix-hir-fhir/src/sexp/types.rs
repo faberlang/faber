@@ -40,6 +40,18 @@ pub fn encode_type(value: &Type, interner: &Interner) -> Result<Sexp, HirArtifac
         Type::BoundedStack { element, capacity } => {
             node("bounded-stack", [ty(element), ix(capacity)])
         }
+        Type::Heap {
+            element,
+            capacity,
+            direction,
+        } => node(
+            "heap",
+            [
+                ty(element),
+                capacity.map_or(Sexp::Nil, |capacity| ix(&capacity)),
+                Sexp::Symbol(direction.canonical_name().to_owned()),
+            ],
+        ),
         Type::BoundedString { capacity } => node("bounded-string", [ix(capacity)]),
         Type::BoundedAscii { capacity } => node("bounded-ascii", [ix(capacity)]),
         Type::BoundedBytes { capacity } => node("bounded-bytes", [ix(capacity)]),
@@ -190,6 +202,19 @@ pub fn decode_type(value: &Sexp, interner: &mut Interner) -> Result<Type, HirArt
         ("bounded-stack", [element, capacity]) => Type::BoundedStack {
             element: ty(element)?,
             capacity: ix(capacity)?,
+        },
+        ("heap", [element, capacity, direction]) => Type::Heap {
+            element: ty(element)?,
+            capacity: if matches!(capacity, Sexp::Nil) {
+                None
+            } else {
+                Some(ix(capacity)?)
+            },
+            direction: match direction {
+                Sexp::Symbol(word) if word == "asc" => radix_types::HeapDirection::Ascending,
+                Sexp::Symbol(word) if word == "desc" => radix_types::HeapDirection::Descending,
+                _ => return Err(invalid("invalid heap direction")),
+            },
         },
         ("bounded-string", [capacity]) => Type::BoundedString {
             capacity: ix(capacity)?,

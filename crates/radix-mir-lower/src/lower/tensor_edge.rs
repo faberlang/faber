@@ -680,6 +680,7 @@ pub(super) fn portable_tensor_edge_type_identity(
         | Type::BoundedQueue { .. }
         | Type::Stack(_)
         | Type::BoundedStack { .. }
+        | Type::Heap { .. }
         | Type::BoundedString { .. }
         | Type::BoundedAscii { .. }
         | Type::BoundedBytes { .. }

@@ -494,6 +494,7 @@ impl<'a> ComparableParamCollector<'a> {
             | Type::BoundedQueue { element: inner, .. }
             | Type::Stack(inner)
             | Type::BoundedStack { element: inner, .. }
+            | Type::Heap { element: inner, .. }
             | Type::Option(inner)
             | Type::Ref(_, inner)
             | Type::Alias(_, inner)

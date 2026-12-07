@@ -1213,6 +1213,7 @@ fn layout_kind_for_type(
         | Type::Func(_)
         | Type::BoundedQueue { .. }
         | Type::BoundedStack { .. }
+        | Type::Heap { .. }
         | Type::SymbolicFloat { .. }
         | Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }

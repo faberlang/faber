@@ -1302,6 +1302,14 @@ fn collect_value_parameter_extents(
         | Type::Option(inner)
         | Type::Ref(_, inner)
         | Type::Alias(_, inner) => check_type(*inner, seen_types, seen_indices, out),
+        Type::Heap {
+            element, capacity, ..
+        } => {
+            if let Some(capacity) = capacity {
+                check_index(*capacity, seen_indices, out);
+            }
+            check_type(*element, seen_types, seen_indices, out);
+        }
         Type::BoundedArray { element, capacity }
         | Type::BoundedQueue { element, capacity }
         | Type::BoundedStack { element, capacity } => {

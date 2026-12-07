@@ -499,7 +499,8 @@ impl UseVisitor<'_> {
             Type::BoundedArray { element, .. }
             | Type::RangedArray { element, .. }
             | Type::BoundedQueue { element, .. }
-            | Type::BoundedStack { element, .. } => vec![element],
+            | Type::BoundedStack { element, .. }
+            | Type::Heap { element, .. } => vec![element],
             Type::PromiseFailable(success, alternate) | Type::AsyncCursor(success, alternate) => {
                 vec![success, alternate]
             }

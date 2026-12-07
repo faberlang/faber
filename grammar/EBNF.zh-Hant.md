@@ -535,7 +535,7 @@ json_literal ::= '{' (json_member (',' json_member)*)? '}'
 # [262] json_member
 json_member ::= STRING ':' json_value
 # [263] typed_constructor
-typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
+typed_constructor ::= (type_annotation | hole_type) ('{' field_list? '}' construction_source? | json_literal) | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
 # [264] field_list
 field_list ::= field_init (',' field_init)*
 # [265] field_init

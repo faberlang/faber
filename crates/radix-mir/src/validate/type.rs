@@ -1148,6 +1148,25 @@ impl Validator<'_, '_> {
             | Type::RangedArray { element: inner, .. }
             | Type::BoundedQueue { element: inner, .. }
             | Type::BoundedStack { element: inner, .. } => self.validate_type_id(inner, span, seen),
+            Type::Heap {
+                element, capacity, ..
+            } => {
+                self.validate_type_id(element, span, seen);
+                if let Some(capacity) = capacity {
+                    let types = &self.context.types;
+                    if capacity.0 as usize >= types.index_count()
+                        || !matches!(
+                            types.get_index(capacity),
+                            radix_types::IndexExpr::Literal(_) | radix_types::IndexExpr::Param(_)
+                        )
+                    {
+                        self.error(
+                            span,
+                            "heap capacity must be a static natural or a size parameter",
+                        );
+                    }
+                }
+            }
             Type::PromiseFailable(success, alternate) | Type::AsyncCursor(success, alternate) => {
                 self.validate_type_id(success, span, seen);
                 self.validate_type_id(alternate, span, seen);

@@ -1621,6 +1621,26 @@ pub(super) fn generic_alias_body_matches(
                 && recurse(*body_child, *witness_child)
         }
         (
+            Type::Heap {
+                element: body,
+                capacity: body_cap,
+                direction: body_dir,
+            },
+            Type::Heap {
+                element: witness,
+                capacity: witness_cap,
+                direction: witness_dir,
+            },
+        ) => {
+            body_dir == witness_dir
+                && recurse(*body, *witness)
+                && match (body_cap, witness_cap) {
+                    (None, None) => true,
+                    (Some(body), Some(witness)) => index_matches(*body, *witness),
+                    _ => false,
+                }
+        }
+        (
             radix_types::Type::BoundedArray {
                 element: body_child,
                 capacity: body_capacity,
@@ -2740,6 +2760,29 @@ fn validate_type_form(
                 radix_types::Type::Queue(element) | radix_types::Type::Stack(element) => {
                     if level.0 != 0 || form.args.len() != 1 {
                         return Err(type_presentation_issue("queue_stack_shape", site));
+                    }
+                    validate_type_arg(
+                        &form.args[0],
+                        *element,
+                        site,
+                        root_slot,
+                        types,
+                        named_defs,
+                        alias_params,
+                        named_defaults,
+                        conversation,
+                        check_symbol,
+                        check_def,
+                        check_type,
+                        check_index,
+                    )?;
+                }
+                radix_types::Type::Heap { element, .. } => {
+                    if level.0 != 0 || form.args.len() > 1 {
+                        return Err(type_presentation_issue("heap_shape", site));
+                    }
+                    if form.args.is_empty() {
+                        return Ok(()); // Canonical expansion of an imported applied heap alias.
                     }
                     validate_type_arg(
                         &form.args[0],

@@ -2541,7 +2541,9 @@ impl Parser {
                     radix_types::TensorFamilyKind::Tensor
                         | radix_types::TensorFamilyKind::Vector
                         | radix_types::TensorFamilyKind::Matrix
-                ) | radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::List)
+                ) | radix_types::BuiltinTypeHead::Collection(
+                    radix_types::CollectionKind::List | radix_types::CollectionKind::Heap
+                )
             )
         )
     }
@@ -3680,6 +3682,20 @@ impl Parser {
                 Some(ty) => ty,
                 None => self.parse_type()?,
             };
+            if matches!(
+                ty.builtin_head,
+                Some(radix_syntax::SyntaxBuiltinTypeHead::Heap)
+            ) && self.check(&TokenKind::LBrace)
+                && self.peek_at(1).kind == TokenKind::RBrace
+            {
+                self.advance();
+                self.advance();
+                return Ok(Expr {
+                    id: self.next_id(),
+                    kind: ExprKind::Construct(ty),
+                    span: start.merge(self.previous_span()),
+                });
+            }
             // `list<T, size N> {}` is not claimed: only tensor, vector and matrix
             // types have a typed zero. A collection head followed by `[` is
             // the stated bracket constructor instead, with the element list

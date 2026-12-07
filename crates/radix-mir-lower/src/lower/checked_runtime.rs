@@ -25,7 +25,10 @@ impl FunctionBuilder<'_> {
             && (!self.scopes.handlers.is_empty() || !self.scopes.traps.is_empty() || self.signature.error_ty.is_some())
             && matches!(
                 self.types.get(self.method_receiver_payload_id(receiver_ty)),
-                Type::BoundedArray { .. } | Type::BoundedQueue { .. } | Type::BoundedStack { .. }
+                Type::BoundedArray { .. }
+                    | Type::BoundedQueue { .. }
+                    | Type::BoundedStack { .. }
+                    | Type::Heap { capacity: Some(_), .. }
             )
     }
 
@@ -191,6 +194,7 @@ impl FunctionBuilder<'_> {
             self.device.role,
             None,
         );
+        let heap = matches!(self.types.get(receiver_ty.semantic_id()), Type::Heap { .. });
         let bounded_capacity = match self.types.get(receiver_ty.semantic_id()) {
             Type::BoundedArray { capacity, .. }
             | Type::BoundedQueue { capacity, .. }
@@ -221,7 +225,18 @@ impl FunctionBuilder<'_> {
         let append = nested.fresh_block(span);
         let fail = nested.fresh_block(span);
         nested.switch_to(entry);
-        if let Some(capacity) = bounded_capacity {
+        if heap {
+            let full = nested.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::HeapIsFull),
+                vec![operands[0].clone()],
+                MirType::semantic(self.types.primitive(Primitive::Bool)),
+                span,
+            );
+            nested.terminate_current(
+                MirTerminatorKind::Branch { condition: full, then_block: fail, else_block: append },
+                span,
+            );
+        } else if let Some(capacity) = bounded_capacity {
             let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
             let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
             let length = nested.runtime_call_value(
@@ -247,7 +262,11 @@ impl FunctionBuilder<'_> {
         nested.switch_to(append);
         nested.runtime_call_to_place(
             None,
-            MirIntrinsic::Collection(MirCollectionOp::Append),
+            MirIntrinsic::Collection(if heap {
+                MirCollectionOp::HeapPush
+            } else {
+                MirCollectionOp::Append
+            }),
             operands,
             return_ty,
             span,

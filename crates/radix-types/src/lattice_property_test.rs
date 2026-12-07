@@ -582,6 +582,7 @@ impl TypeName for Type {
             Type::BoundedQueue { .. } => "queue_n",
             Type::Stack(_) => "stack",
             Type::BoundedStack { .. } => "stack_n",
+            Type::Heap { .. } => "heap",
             Type::BoundedString { .. } => "textus_n",
             Type::BoundedAscii { .. } => "ascii_n",
             Type::BoundedBytes { .. } => "octeti_n",

@@ -102,6 +102,7 @@ impl TypeChecker<'_> {
             | Type::BoundedArray { element: inner, .. }
             | Type::RangedArray { element: inner, .. }
             | Type::BoundedQueue { element: inner, .. }
+            | Type::Heap { element: inner, .. }
             | Type::BoundedStack { element: inner, .. }
             | Type::Option(inner)
             | Type::Ref(_, inner)
@@ -1064,6 +1065,32 @@ impl TypeChecker<'_> {
                 return self.types.bounded_array(element, capacity);
             }
             (
+                Type::Heap {
+                    element: ea,
+                    capacity: ca,
+                    direction: da,
+                },
+                Type::Heap {
+                    element: eb,
+                    capacity: cb,
+                    direction: db,
+                },
+            ) if da == db && ca.is_some() == cb.is_some() => {
+                let element = self.unify_with_policy(ea, eb, span, issue, UnifyPolicy::Invariant);
+                let capacity = match (ca, cb) {
+                    (Some(ca), Some(cb)) => {
+                        let Ok(cap) =
+                            super::tensor_index::unify_tensor_shape_indices(self, ca, cb, span)
+                        else {
+                            return self.error_type;
+                        };
+                        Some(cap)
+                    }
+                    _ => None,
+                };
+                return self.types.heap(element, capacity, da);
+            }
+            (
                 Type::BoundedQueue {
                     element: ea,
                     capacity: ca,
@@ -1736,7 +1763,13 @@ impl TypeChecker<'_> {
             return ty;
         };
         let Some(param_names) = self.nominals.alias_type_params.get(&def).cloned() else {
-            return ty;
+            return self
+                .resolver
+                .generic_param_descriptors(def)
+                .and_then(|descriptors| {
+                    crate::heap_type::apply_alias(self.types, body, descriptors, &args)
+                })
+                .unwrap_or(ty);
         };
         if param_names.len() != args.len() {
             return ty;

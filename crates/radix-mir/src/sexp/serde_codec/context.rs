@@ -47,7 +47,8 @@ pub(super) fn check_arena(
                 Type::BoundedArray { element, .. }
                 | Type::RangedArray { element, .. }
                 | Type::BoundedQueue { element, .. }
-                | Type::BoundedStack { element, .. } => add(*element),
+                | Type::BoundedStack { element, .. }
+                | Type::Heap { element, .. } => add(*element),
                 Type::Map(a, b)
                 | Type::Ledger(a, b)
                 | Type::PromiseFailable(a, b)

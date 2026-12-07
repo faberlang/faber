@@ -71,6 +71,8 @@ pub(super) enum TypeLowerError {
     CountRange { issue: &'static str, count: u64 },
     /// Argument-count failure whose issue depends on the collection family.
     CollectionArity(CollectionKind),
+    /// A priority queue element has no supported ordering.
+    HeapElementUnordered(String),
 }
 
 /// Register declaration-ordered generic sorts and defaults after alias lowering.
@@ -194,6 +196,14 @@ fn record_type_lowering_error(
                     .with_arg("count", count.to_string()),
             );
         }
+        TypeLowerError::HeapElementUnordered(display) => errors.push(
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::HeapElementUnordered,
+                SemanticErrorKind::LoweringError,
+                span,
+            )
+            .with_arg("type", display.clone()),
+        ),
         TypeLowerError::CollectionArity(collection) => {
             errors.push(lowering_collection_arity_error(*collection, span));
         }
@@ -393,7 +403,11 @@ fn resolve_schema_column(
     // and interns the recovery sentinel so the ordered metadata stays complete.
     let ty = match lower_type_expr(&column.ty, resolver, interner, types) {
         Ok(ty) => ty,
-        Err(error @ (TypeLowerError::CountRange { .. } | TypeLowerError::IssueAt(..))) => {
+        Err(
+            error @ (TypeLowerError::CountRange { .. }
+            | TypeLowerError::IssueAt(..)
+            | TypeLowerError::HeapElementUnordered(_)),
+        ) => {
             record_type_lowering_error(&error, column.ty.span, errors);
             types.intern(Type::Error)
         }

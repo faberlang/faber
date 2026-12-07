@@ -895,6 +895,14 @@ pub enum MirCollectionOp {
     TopK,
     /// Scalar circular pair `[sin(x), cos(x)]`, with one range reduction.
     SinCos,
+    /// Priority insertion into a heap. A bounded insertion must be capacity-checked first.
+    HeapPush,
+    /// Remove the heap's priority element, returning none if empty.
+    HeapPop,
+    /// Read the heap's priority element without mutation, returning none if empty.
+    HeapPeek,
+    /// Whether the bounded heap has no room for another element.
+    HeapIsFull,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

@@ -293,6 +293,7 @@ copia = "集合"
 promissum = "期约"
 cursor = "游标"
 queue = "队列"
+heap = "heap"
 stack = "栈"
 # Tensor family: real simplified-Chinese glosses (D1) — pack-owned, no inherits substitute.
 tensor = "张量"
@@ -8072,6 +8073,10 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+inice = "推入"
+exime = "弹出"
+inspice = "查看堆顶"
+inanis = "判空"
 scatter = "散布"
 biseca = "二分"
 positio = "位置"
@@ -8434,3 +8439,23 @@ help = "请写作 `类 Name { 设 T field }`（每个字段都需要 `设`、`�
 [diagnostics.E1873]
 message = "`norma:math` 已停用"
 help = "使用内置浮点方法（如 `x.sin()`）和字面量 `π`"
+
+[diagnostics.E1874]
+message = "heap 需要元素类型，容量和方向为可选项"
+help = "为 `{heap}` 指定元素类型，可选容量 `{magnitudo} N` 和方向 `{via} asc | desc`"
+
+[diagnostics.E1875]
+message = "heap 的方向必须是 `asc` 或 `desc`，实际为 `{direction}`"
+help = "最小优先请写 `{via} asc`，最大优先请写 `{via} desc`"
+
+[diagnostics.E1876]
+message = "heap 的泛型参数顺序错误"
+help = "请写 `{heap}<T, {magnitudo} N, {via} asc | desc>`：`{magnitudo} N` 位于 `{via} …` 之前"
+
+[diagnostics.E1877]
+message = "heap 的元素类型 `{type}` 不可排序"
+help = "请使用具有自然顺序的元素类型，例如数字、文本或布尔值"
+
+[diagnostics.E1878]
+message = "heap 不支持相等比较"
+help = "请比较 `peek` 或 `pop` 的结果，而不是整个 heap"

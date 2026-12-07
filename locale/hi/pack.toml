@@ -293,6 +293,7 @@ copia = "समुच्चय"
 promissum = "वादा"
 cursor = "कर्सर"
 queue = "कतार"
+heap = "heap"
 stack = "स्टैक"
 # Tensor family: real Hindi glosses (D1) — pack-owned, no inherits substitute.
 tensor = "टेंसर"
@@ -8072,6 +8073,10 @@ exemplars = ["./exemplars/salve-munde.hi.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+inice = "डालो"
+exime = "निकालो"
+inspice = "झाँको"
+inanis = "खालीहै"
 scatter = "बिखेरें"
 biseca = "द्विभाजित"
 positio = "स्थान"
@@ -8434,3 +8439,23 @@ help = "`वर्ग Name { बैठा T field }` लिखें (हर फ
 [diagnostics.E1873]
 message = "`norma:math` को हटा दिया गया है"
 help = "अंतर्निहित फ्लोट विधियों जैसे `x.sin()` और लिटरल `π` का उपयोग करें"
+
+[diagnostics.E1874]
+message = "heap को एक element type चाहिए, capacity और direction वैकल्पिक हैं"
+help = "`{heap}` को एक element type दें, वैकल्पिक capacity `{magnitudo} N` और direction `{via} asc | desc` के साथ"
+
+[diagnostics.E1875]
+message = "heap की direction `asc` या `desc` होनी चाहिए, मिला `{direction}`"
+help = "सबसे छोटा पहले के लिए `{via} asc` या सबसे बड़ा पहले के लिए `{via} desc` लिखें"
+
+[diagnostics.E1876]
+message = "heap के generic arguments क्रम से बाहर हैं"
+help = "`{heap}<T, {magnitudo} N, {via} asc | desc>` लिखें: `{magnitudo} N`, `{via} …` से पहले आता है"
+
+[diagnostics.E1877]
+message = "heap का element type `{type}` क्रमबद्ध नहीं है"
+help = "ऐसा element type दें जिसमें स्वाभाविक क्रम हो, जैसे संख्या, पाठ या `{bivalens}`"
+
+[diagnostics.E1878]
+message = "heap समानता की तुलना का समर्थन नहीं करता"
+help = "पूरे heap के बजाय `peek` या `pop` के परिणामों की तुलना करें"

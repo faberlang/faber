@@ -274,6 +274,7 @@ objectum = "objeto"
 paginae = "páginas"
 promissum = "promessa"
 queue = "fila"
+heap = "heap"
 quidlibet = "qualquer"
 ratio = "registro"
 reflexa = "reflexão"
@@ -301,6 +302,10 @@ system_prompt_snippet = "Emit Brazilian Portuguese (pt-BR) reader-locale Faber u
 exemplars = ["./exemplars/salve-munde.pt-BR.fab"]
 
 [intrinsics]
+inice = "empilhar"
+exime = "desempilhar"
+inspice = "espiar"
+inanis = "estavazia"
 biseca = "bissectar"
 positio = "posição"
 dot4 = "dot4"
@@ -8399,3 +8404,23 @@ help = "escreva `classe Name { seja T field }` (cada campo exige `seja`, `mutáv
 [diagnostics.E1873]
 message = "`norma:math` foi descontinuado"
 help = "use métodos de ponto flutuante integrados como `x.sin()` e o literal `π`"
+
+[diagnostics.E1874]
+message = "heap requer um tipo de elemento, com capacidade e direção opcionais"
+help = "dê a `{heap}` um tipo de elemento, com capacidade opcional `{magnitudo} N` e direção `{via} asc | desc`"
+
+[diagnostics.E1875]
+message = "a direção de heap deve ser `asc` ou `desc`, encontrada `{direction}`"
+help = "escreva `{via} asc` para o menor primeiro ou `{via} desc` para o maior primeiro"
+
+[diagnostics.E1876]
+message = "os argumentos genéricos de heap estão fora de ordem"
+help = "escreva `{heap}<T, {magnitudo} N, {via} asc | desc>`: `{magnitudo} N` vem antes de `{via} …`"
+
+[diagnostics.E1877]
+message = "o tipo de elemento `{type}` de heap não é ordenável"
+help = "use um tipo de elemento com ordem natural, como um número, texto ou booleano"
+
+[diagnostics.E1878]
+message = "heap não suporta comparação de igualdade"
+help = "compare os resultados de `peek` ou `pop` em vez de heaps inteiros"

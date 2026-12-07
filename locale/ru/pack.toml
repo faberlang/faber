@@ -274,6 +274,7 @@ objectum = "объект"
 paginae = "страницы"
 promissum = "обещание"
 queue = "очередь"
+heap = "heap"
 quidlibet = "всякое"
 ratio = "запись"
 reflexa = "отражение"
@@ -301,6 +302,10 @@ system_prompt_snippet = "Пишите код Faber в русской читат�
 exemplars = ["./exemplars/salve-munde.ru.fab"]
 
 [intrinsics]
+inice = "добавить"
+exime = "извлечь"
+inspice = "подглядеть"
+inanis = "пустали"
 biseca = "разделить_пополам"
 positio = "позиция"
 dot4 = "dot4"
@@ -8399,3 +8404,23 @@ help = "напишите `класс Name { пусть T field }` (каждом�
 [diagnostics.E1873]
 message = "`norma:math` выведен из употребления"
 help = "используйте встроенные методы чисел с плавающей точкой, например `x.sin()`, и литерал `π`"
+
+[diagnostics.E1874]
+message = "heap требует тип элемента, вместимость и направление необязательны"
+help = "укажите для `{heap}` тип элемента, с необязательной вместимостью `{magnitudo} N` и направлением `{via} asc | desc`"
+
+[diagnostics.E1875]
+message = "направление heap должно быть `asc` или `desc`, найдено `{direction}`"
+help = "напишите `{via} asc` для меньшего первым или `{via} desc` для большего первым"
+
+[diagnostics.E1876]
+message = "родовые аргументы heap идут не по порядку"
+help = "напишите `{heap}<T, {magnitudo} N, {via} asc | desc>`: `{magnitudo} N` идёт перед `{via} …`"
+
+[diagnostics.E1877]
+message = "тип элемента `{type}` heap не упорядочивается"
+help = "используйте тип элемента с естественным порядком, например число, текст или логическое значение"
+
+[diagnostics.E1878]
+message = "heap не поддерживает сравнение на равенство"
+help = "сравнивайте результаты `peek` или `pop`, а не целые heap"

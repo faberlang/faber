@@ -3748,6 +3748,14 @@ pub(crate) fn validate_referential_integrity(
                 checks.check_type(*t)?;
                 checks.check_index(*i)?;
             }
+            radix_types::Type::Heap {
+                element, capacity, ..
+            } => {
+                checks.check_type(*element)?;
+                if let Some(capacity) = capacity {
+                    checks.check_index(*capacity)?;
+                }
+            }
             radix_types::Type::BoundedString { capacity }
             | radix_types::Type::BoundedAscii { capacity }
             | radix_types::Type::BoundedBytes { capacity }

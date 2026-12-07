@@ -23,6 +23,9 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
     match op {
         MirCollectionOp::Length
         | MirCollectionOp::IsEmpty
+        | MirCollectionOp::HeapPop
+        | MirCollectionOp::HeapPeek
+        | MirCollectionOp::HeapIsFull
         | MirCollectionOp::First
         | MirCollectionOp::Last
         | MirCollectionOp::RemoveFirst
@@ -86,6 +89,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::ArrayAnd
         | MirCollectionOp::ArrayOr
         | MirCollectionOp::Append
+        | MirCollectionOp::HeapPush
         | MirCollectionOp::SortByKeys
         | MirCollectionOp::Compare
         | MirCollectionOp::AppendImmutable
@@ -258,6 +262,12 @@ impl Validator<'_, '_> {
                 span,
                 "collection contains result is not bivalens",
             ),
+            MirCollectionOp::HeapPush
+            | MirCollectionOp::HeapPop
+            | MirCollectionOp::HeapPeek
+            | MirCollectionOp::HeapIsFull => {
+                self.validate_heap_operation(scope, op, first_arg_ty, call, span);
+            }
             MirCollectionOp::Append | MirCollectionOp::AppendImmutable => {
                 self.validate_collection_append(scope, first_arg_ty, call, span);
             }
@@ -531,6 +541,69 @@ impl Validator<'_, '_> {
             .and_then(|arg| self.validate_operand(scope, arg, span));
         if let (Some(lhs), Some(rhs)) = (first_arg_ty, second_arg_ty) {
             self.require_assignable(rhs, lhs, span, "collection compare operands differ");
+        }
+    }
+
+    fn validate_heap_operation(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        op: MirCollectionOp,
+        receiver: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver) = receiver else { return };
+        let types = &self.context.types;
+        let receiver = types.peel_access_marker(receiver.semantic_id()).1;
+        let Type::Heap {
+            element, capacity, ..
+        } = *types.get(receiver)
+        else {
+            self.error(span, "priority operation requires a heap receiver");
+            return;
+        };
+        let element = MirType::semantic(element);
+        match op {
+            MirCollectionOp::HeapPush => {
+                self.require_exact(
+                    call.return_ty,
+                    self.primitive(Primitive::Void),
+                    span,
+                    "heap push must return void",
+                );
+                if let Some(item) = call.args.get(1)
+                    && let Some(item_ty) = self.validate_operand(scope, item, span)
+                {
+                    self.require_assignable_or_fitting_constant(
+                        item,
+                        item_ty,
+                        element,
+                        span,
+                        "heap item type mismatch",
+                    );
+                }
+            }
+            MirCollectionOp::HeapIsFull => {
+                if capacity.is_none() {
+                    self.error(span, "heap fullness check requires a bounded heap");
+                }
+                self.require_exact(
+                    call.return_ty,
+                    self.primitive(Primitive::Bool),
+                    span,
+                    "heap fullness result must be bool",
+                );
+            }
+            _ => {
+                if !self
+                    .context
+                    .types
+                    .nullable_inner(call.return_ty.semantic_id())
+                    .is_some_and(|inner| self.context.types.equals(inner, element.semantic_id()))
+                {
+                    self.error(span, "heap read must return an optional element");
+                }
+            }
         }
     }
 

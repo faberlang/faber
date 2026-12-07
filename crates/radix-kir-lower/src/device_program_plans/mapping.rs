@@ -180,6 +180,21 @@ fn kernel_plan_for_function_with_options(
     limit: StorageBufferLimitRecord,
     resident_transposes: bool,
 ) -> Result<Option<CollectionKernelPlan>, PlanMappingError> {
+    let heap = |ty: radix_mir::MirType| {
+        let carrier = validation.types.peel_access_marker(ty.semantic_id()).1;
+        matches!(
+            validation.types.get(carrier),
+            radix_types::Type::Heap { .. }
+        )
+    };
+    if function.locals.iter().any(|local| heap(local.ty))
+        || function.temps.iter().any(|temp| heap(temp.ty))
+    {
+        return Err(
+            PlanMappingError::mapping("priority heaps have no KIR device representation")
+                .with_arg("reason", "priority_heap_host_only"),
+        );
+    }
     if crate::elementwise_plan::function_uses_complex_element(function, validation)
         || signature.resources().any(|resource| {
             crate::elementwise_plan::is_complex_element(resource.element_ty, validation)

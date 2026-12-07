@@ -784,6 +784,16 @@ pub(crate) fn import_semantic_type_basic(
             let inner = import_semantic_type_basic(source, target, inner, imported);
             target.stack(inner)
         }
+        Type::Heap {
+            element,
+            capacity,
+            direction,
+        } => {
+            let element = import_semantic_type_basic(source, target, element, imported);
+            let capacity =
+                capacity.map(|capacity| import_index_expr_basic(source, target, capacity));
+            target.heap(element, capacity, direction)
+        }
         Type::AsyncCursor(item, alternate) => {
             let item = import_semantic_type_basic(source, target, item, imported);
             let alternate = import_semantic_type_basic(source, target, alternate, imported);
@@ -981,6 +991,23 @@ impl CallTypeUnifier<'_> {
                 self.unify_type(*fe, *ae);
                 self.unify_index(*fs, *as_);
             }
+            (
+                Type::Heap {
+                    element: fe,
+                    capacity: fc,
+                    direction: fd,
+                },
+                Type::Heap {
+                    element: ae,
+                    capacity: ac,
+                    direction: ad,
+                },
+            ) if fd == ad && fc.is_some() == ac.is_some() => {
+                self.unify_type(*fe, *ae);
+                if let (Some(fc), Some(ac)) = (fc, ac) {
+                    self.unify_index(*fc, *ac);
+                }
+            }
             (Type::Array(fe), Type::Array(ae))
             | (Type::Queue(fe), Type::Queue(ae))
             | (Type::Stack(fe), Type::Stack(ae))
@@ -1092,6 +1119,14 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
         | Type::Option(inner)
         | Type::Ref(_, inner)
         | Type::Alias(_, inner) => type_contains_symbolic(*inner, types, require_concrete_sizes),
+        Type::Heap {
+            element, capacity, ..
+        } => {
+            type_contains_symbolic(*element, types, require_concrete_sizes)
+                || capacity.is_some_and(|capacity| {
+                    require_concrete_sizes && index_contains_symbolic(capacity, types)
+                })
+        }
         Type::BoundedArray { element, capacity }
         | Type::BoundedQueue { element, capacity }
         | Type::BoundedStack { element, capacity } => {

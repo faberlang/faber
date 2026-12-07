@@ -148,6 +148,34 @@ impl super::FaberCodegen<'_> {
                 surface,
             ),
 
+            Type::Heap {
+                element,
+                capacity,
+                direction,
+            } => {
+                let mut out = format!(
+                    "{}<{}",
+                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Heap)),
+                    self.type_to_faber(*element, names, surface)
+                );
+                if let Some(capacity) = capacity {
+                    out.push_str(&format!(
+                        ", {} {}",
+                        surface.keyword(TokenKind::Magnitudo),
+                        self.format_figura(*capacity, surface)
+                    ));
+                }
+                if *direction != radix_types::HeapDirection::Ascending {
+                    out.push_str(&format!(
+                        ", {} {}",
+                        surface.keyword(TokenKind::Via),
+                        surface.contextual_keyword(radix_lexer::KeywordId::Descendens)
+                    ));
+                }
+                out.push('>');
+                out
+            }
+
             Type::Map(key, value) => self.format_binary_type(
                 surface.type_surface(TypeBindingKind::Collection(CollectionKind::Map)),
                 *key,
@@ -1601,6 +1629,38 @@ impl super::FaberCodegen<'_> {
                     surface.type_surface(TypeBindingKind::Collection(CollectionKind::Stack)),
                     self.bracketed_capacity_to_faber(*capacity, surface)
                 ))
+            }
+            // The priority queue re-emits from its canonical witness: the
+            // authored form does not carry a separate direction argument list.
+            Type::Heap {
+                capacity,
+                direction,
+                ..
+            } => {
+                if form.args.is_empty() {
+                    return Ok(self.type_to_faber(form.ty, names, surface));
+                }
+                let elem = self.single_type_form_child(form, names, surface)?;
+                let mut out = format!(
+                    "{}<{elem}",
+                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Heap))
+                );
+                if let Some(capacity) = capacity {
+                    out.push_str(&format!(
+                        ", {} {}",
+                        surface.keyword(TokenKind::Magnitudo),
+                        self.format_figura(*capacity, surface)
+                    ));
+                }
+                if *direction != radix_types::HeapDirection::Ascending {
+                    out.push_str(&format!(
+                        ", {} {}",
+                        surface.keyword(TokenKind::Via),
+                        surface.contextual_keyword(radix_lexer::KeywordId::Descendens)
+                    ));
+                }
+                out.push('>');
+                Ok(out)
             }
             Type::Option(_) => match form.args.as_slice() {
                 // Union-normalized or solved option witnesses carry no

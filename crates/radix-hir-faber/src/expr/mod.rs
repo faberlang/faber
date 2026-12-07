@@ -475,7 +475,10 @@ impl super::FaberCodegen<'_> {
                 source,
                 target,
                 entries: None,
-            } if self.is_typed_zero_register(expr.id, source, *target) => {
+            } if self.is_typed_zero_register(expr.id, source, *target)
+                || matches!(source.kind, HirExpressionKind::Empty)
+                    && matches!(self.types.get(*target), radix_types::Type::Heap { .. }) =>
+            {
                 self.write_typed_zero(expr.id, *target, env, writer);
             }
             HirExpressionKind::Ascribe {

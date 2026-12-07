@@ -1164,6 +1164,7 @@ impl TypeTable {
                 | Type::RangedArray { element, .. }
                 | Type::BoundedQueue { element, .. }
                 | Type::BoundedStack { element, .. }
+                | Type::Heap { element, .. }
                 | Type::Tensor(element, _)
                 | Type::Vector(element, _)
                 | Type::Matrix(element, _)
@@ -1530,6 +1531,7 @@ impl TypeTable {
             | Type::RangedArray { max: None, .. }
             | Type::Queue(_)
             | Type::Stack(_)
+            | Type::Heap { capacity: None, .. }
             | Type::Map(..)
             | Type::Ledger(..)
             | Type::Set(_)
@@ -1755,6 +1757,22 @@ impl TypeTable {
     /// Allocate a bounded `stack<T, N>` collection.
     pub fn bounded_stack(&mut self, element: TypeId, capacity: IndexId) -> TypeId {
         self.intern(Type::BoundedStack { element, capacity })
+    }
+
+    /// Allocate a `heap<T[, size N][, via asc | desc]>` priority queue.
+    /// `capacity` is `None` for the unbounded form and `direction` carries the
+    /// pop order (ascending is the family default).
+    pub fn heap(
+        &mut self,
+        element: TypeId,
+        capacity: Option<IndexId>,
+        direction: HeapDirection,
+    ) -> TypeId {
+        self.intern(Type::Heap {
+            element,
+            capacity,
+            direction,
+        })
     }
 
     /// Allocate a `textus<N>` bounded Unicode buffer.
@@ -2646,6 +2664,26 @@ impl TypeTable {
             | (Type::Queue(ae), Type::Queue(be))
             | (Type::Stack(ae), Type::Stack(be)) => self.equals(*ae, *be),
             (
+                Type::Heap {
+                    element: ae,
+                    capacity: ac,
+                    direction: ad,
+                },
+                Type::Heap {
+                    element: be,
+                    capacity: bc,
+                    direction: bd,
+                },
+            ) => {
+                self.equals(*ae, *be)
+                    && ad == bd
+                    && match (ac, bc) {
+                        (None, None) => true,
+                        (Some(ac), Some(bc)) => self.index_equals(*ac, *bc),
+                        _ => false,
+                    }
+            }
+            (
                 Type::BoundedArray {
                     element: ae,
                     capacity: ac,
@@ -3146,6 +3184,29 @@ impl TypeTable {
             | (Type::Cursor(from_elem), Type::Cursor(to_elem))
             | (Type::Queue(from_elem), Type::Queue(to_elem))
             | (Type::Stack(from_elem), Type::Stack(to_elem)) => self.equals(*from_elem, *to_elem),
+
+            // A heap's element, direction and capacity are all invariant: a
+            // descending heap is never assignable to an ascending one.
+            (
+                Type::Heap {
+                    element: from_elem,
+                    capacity: from_cap,
+                    direction: from_dir,
+                },
+                Type::Heap {
+                    element: to_elem,
+                    capacity: to_cap,
+                    direction: to_dir,
+                },
+            ) => {
+                self.equals(*from_elem, *to_elem)
+                    && from_dir == to_dir
+                    && match (from_cap, to_cap) {
+                        (None, None) => true,
+                        (Some(from_cap), Some(to_cap)) => self.index_equals(*from_cap, *to_cap),
+                        _ => false,
+                    }
+            }
 
             // Infallible promissum<T> widens to promissum<T ⇥ E> (numquam bottom).
             (Type::PromiseFailable(ft, fe), Type::PromiseFailable(tt, te)) => {
@@ -3660,6 +3721,15 @@ pub enum Type {
         width: IndexId,
         scale: IndexId,
     },
+    /// `heap<T>`, `heap<T, size N>`, `heap<T, via asc|desc>` priority queue.
+    /// The ascending unbounded form is the family default, so a bare `heap<T>`
+    /// and `heap<T, via asc>` share one identity. A descending or bounded form
+    /// is a distinct type.
+    Heap {
+        element: TypeId,
+        capacity: Option<IndexId>,
+        direction: HeapDirection,
+    },
 }
 
 impl Hash for Type {
@@ -3706,6 +3776,15 @@ impl Hash for Type {
             | Self::BoundedStack { element, capacity } => {
                 element.hash(state);
                 capacity.hash(state);
+            }
+            Self::Heap {
+                element,
+                capacity,
+                direction,
+            } => {
+                element.hash(state);
+                capacity.hash(state);
+                direction.hash(state);
             }
             Self::RangedArray { element, min, max } => {
                 element.hash(state);
@@ -4217,6 +4296,40 @@ pub fn lookup_primitive_type_spec(text: &str) -> Option<&'static PrimitiveTypeSp
     PRIMITIVE_TYPE_SPECS.iter().find(|spec| spec.text == text)
 }
 
+/// Pop order of a `heap<T, via asc | desc>` priority queue.
+///
+/// Ascending (`asc`, the default) pops the smallest element first; descending
+/// (`desc`) pops the largest. The word is type identity: `heap<T>` and
+/// `heap<T, via asc>` are one type, `heap<T, via desc>` is another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HeapDirection {
+    /// Smallest element pops first (the unwritten default).
+    Ascending,
+    /// Largest element pops first.
+    Descending,
+}
+
+impl HeapDirection {
+    /// Canonical surface word for this direction.
+    #[must_use]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Ascending => "asc",
+            Self::Descending => "desc",
+        }
+    }
+
+    /// Resolve the parser’s canonical direction key.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match radix_lexer::KeywordId::from_canonical_key(name) {
+            Some(radix_lexer::KeywordId::Ascendens) => Some(Self::Ascending),
+            Some(radix_lexer::KeywordId::Descendens) => Some(Self::Descending),
+            _ => None,
+        }
+    }
+}
+
 /// Source-level collection families with fixed generic arity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CollectionKind {
@@ -4238,6 +4351,8 @@ pub enum CollectionKind {
     Queue,
     /// `stack`: LIFO.
     Stack,
+    /// `heap`: priority queue, optionally bounded and directional.
+    Heap,
 }
 
 impl CollectionKind {
@@ -4260,6 +4375,7 @@ impl CollectionKind {
             Self::Cursor => "cursor",
             Self::Queue => "queue",
             Self::Stack => "stack",
+            Self::Heap => "heap",
         }
     }
 
@@ -4269,6 +4385,7 @@ impl CollectionKind {
     pub fn arity(self) -> usize {
         match self {
             Self::List | Self::Set | Self::Promise | Self::Cursor | Self::Queue | Self::Stack => 1,
+            Self::Heap => 1,
             Self::Map | Self::Ledger => 2,
         }
     }
@@ -4281,6 +4398,7 @@ impl CollectionKind {
     pub fn accepts_arity(self, n: usize) -> bool {
         match self {
             Self::List | Self::Queue | Self::Stack => n == 1 || n == 2,
+            Self::Heap => (1..=3).contains(&n),
             other => n == other.arity(),
         }
     }
@@ -4297,6 +4415,7 @@ impl CollectionKind {
             Self::Cursor => "cursor_arity",
             Self::Queue => "queue_arity",
             Self::Stack => "stack_arity",
+            Self::Heap => "heap_arity",
         }
     }
 
@@ -4316,6 +4435,9 @@ impl CollectionKind {
             Self::Cursor => types.cursor(params[0]),
             Self::Queue => types.queue(params[0]),
             Self::Stack => types.stack(params[0]),
+            // The heap's capacity and direction are lowered by their own path;
+            // this unary constructor is the default ascending unbounded form.
+            Self::Heap => types.heap(params[0], None, HeapDirection::Ascending),
         }
     }
 }
@@ -4375,6 +4497,11 @@ pub static COLLECTION_TYPE_SPECS: &[CollectionTypeSpec] = &[
     CollectionTypeSpec {
         text: "stack",
         kind: CollectionKind::Stack,
+        canonical: true,
+    },
+    CollectionTypeSpec {
+        text: "heap",
+        kind: CollectionKind::Heap,
         canonical: true,
     },
 ];
@@ -4685,6 +4812,7 @@ impl BuiltinTypeHead {
             Self::Collection(CollectionKind::Cursor) => Syntax::Stream,
             Self::Collection(CollectionKind::Queue) => Syntax::Queue,
             Self::Collection(CollectionKind::Stack) => Syntax::Stack,
+            Self::Collection(CollectionKind::Heap) => Syntax::Heap,
             Self::TensorFamily(TensorFamilyKind::Tensor) => Syntax::Tensor,
             Self::TensorFamily(TensorFamilyKind::Vector) => Syntax::Vector,
             Self::TensorFamily(TensorFamilyKind::Matrix) => Syntax::Matrix,
@@ -4745,6 +4873,7 @@ impl BuiltinTypeHead {
             Syntax::Stream => Self::Collection(CollectionKind::Cursor),
             Syntax::Queue => Self::Collection(CollectionKind::Queue),
             Syntax::Stack => Self::Collection(CollectionKind::Stack),
+            Syntax::Heap => Self::Collection(CollectionKind::Heap),
             Syntax::Tensor => Self::TensorFamily(TensorFamilyKind::Tensor),
             Syntax::Vector => Self::TensorFamily(TensorFamilyKind::Vector),
             Syntax::Matrix => Self::TensorFamily(TensorFamilyKind::Matrix),
@@ -4964,6 +5093,9 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         | Type::Complex(e)
         | Type::Ref(_, e)
         | Type::Alias(_, e) => type_in_bounds(e),
+        Type::Heap {
+            element, capacity, ..
+        } => type_in_bounds(element) && capacity.is_none_or(|cap| index_in_bounds(&cap)),
         Type::Map(k, v)
         | Type::Ledger(k, v)
         | Type::PromiseFailable(k, v)

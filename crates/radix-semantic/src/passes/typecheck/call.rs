@@ -2918,7 +2918,7 @@ impl TypeChecker<'_> {
         } else {
             self.check_expr(target)
         };
-        let resolved = self.resolve_inferred_type(target_ty);
+        let resolved = self.value_carrier_type(target_ty);
 
         if self.is_unresolved(resolved) {
             self.check_expr(value);
@@ -2944,6 +2944,12 @@ impl TypeChecker<'_> {
             );
             self.attach_copy_into_mismatch_args(before, target_ty, value_ty);
             return CopyIntoDecision::Checked(vacuum);
+        }
+
+        let payload = self.types.peel_access_marker(resolved).1;
+        let payload = self.value_carrier_type(payload);
+        if matches!(self.types.get(payload), Type::Heap { .. }) {
+            return CopyIntoDecision::Sink(payload);
         }
 
         // Resolve all sink representations before the legacy tensor-only refusal. The
@@ -3070,6 +3076,51 @@ impl TypeChecker<'_> {
         };
 
         let (_, inner) = self.types.peel_access_marker(resolved);
+        if let Type::Heap { capacity, .. } = *self.types.get(inner) {
+            super::intrinsics::check_sink_target_writability(self, sink, span);
+            let item_ty =
+                self.check_store_expr(item, expected, StoreSite::new(HirStoreKind::Element));
+            let before = self.errors.len();
+            self.unify_assign_issue(
+                item_ty,
+                expected,
+                item.span,
+                radix_diagnostics::DiagnosticId::SinkIntoItemTypeMismatch,
+            );
+            let target = self.format_type_for_diagnostic(resolved);
+            let value = self.format_type_for_diagnostic(item_ty);
+            for diagnostic in &mut self.errors[before..] {
+                if diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::SinkIntoItemTypeMismatch)
+                {
+                    diagnostic.args.push(radix_diagnostics::DiagnosticArg::new(
+                        "target",
+                        target.clone(),
+                    ));
+                    diagnostic.args.push(radix_diagnostics::DiagnosticArg::new(
+                        "value",
+                        value.clone(),
+                    ));
+                }
+            }
+            let ret = self.vacuum_type();
+            if capacity.is_some() {
+                let sig = FuncSig {
+                    type_params: Vec::new(),
+                    params: Vec::new(),
+                    ret,
+                    err: Some(self.text_type()),
+                    is_async: false,
+                    is_generator: false,
+                    is_capturing: false,
+                    is_pure: false,
+                    is_readonly: false,
+                    is_static: false,
+                };
+                self.reject_failable_call(&sig, span);
+            }
+            return ret;
+        }
         if self.expr_is_ref_view(sink)
             || matches!(
                 self.types.get(inner),
@@ -3236,9 +3287,9 @@ impl TypeChecker<'_> {
                     .and_then(|bound| item_of(&bound.args))
             }
             Type::Array(elem) | Type::Set(elem) => Some(self.resolve_inferred_type(elem)),
-            Type::BoundedArray { element, .. } | Type::RangedArray { element, .. } => {
-                Some(self.resolve_inferred_type(element))
-            }
+            Type::Heap { element, .. }
+            | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. } => Some(self.resolve_inferred_type(element)),
             _ => None,
         }
     }

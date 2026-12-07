@@ -238,6 +238,7 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         | Type::BoundedBytes { .. } => &[IntrinsicReceiver::List],
         Type::Queue(_) | Type::BoundedQueue { .. } => &[IntrinsicReceiver::Queue],
         Type::Stack(_) | Type::BoundedStack { .. } => &[IntrinsicReceiver::Stack],
+        Type::Heap { .. } => &[IntrinsicReceiver::Heap],
         Type::Map(_, _) => &[IntrinsicReceiver::Map],
         Type::Set(_) => &[IntrinsicReceiver::Set],
         Type::Primitive(Primitive::Char) => &[IntrinsicReceiver::Char],
@@ -551,6 +552,7 @@ pub fn is_mutating_receiver(entry: &MethodIntrinsic) -> bool {
                 MirCollectionOp::Delete
                     | MirCollectionOp::RemoveFirst
                     | MirCollectionOp::RemoveLast
+                    | MirCollectionOp::HeapPop
             ) | IntrinsicMirKind::Atomic(MirAtomicOp::Exchange | MirAtomicOp::CompareExchange)
         ),
     }

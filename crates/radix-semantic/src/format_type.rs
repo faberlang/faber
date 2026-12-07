@@ -146,6 +146,37 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
             rec(*element),
             format_capacity(*capacity, types, interner, locale_pack)
         ),
+        Type::Heap {
+            element,
+            capacity,
+            direction,
+        } => {
+            // A bare `heap<T>` is the ascending default, so the direction word
+            // is emitted only when it changes the type's identity.
+            let mut out = format!(
+                "{}<{}",
+                type_word(TypeBindingKind::Collection(CollectionKind::Heap)),
+                rec(*element)
+            );
+            if let Some(capacity) = capacity {
+                out.push_str(&format!(
+                    ", {}",
+                    format_capacity(*capacity, types, interner, locale_pack)
+                ));
+            }
+            if *direction != radix_types::HeapDirection::Ascending {
+                out.push_str(&format!(
+                    ", {} {}",
+                    kw_word(TokenKind::Via),
+                    locale_pack.map_or(direction.canonical_name(), |pack| pack
+                        .contextual_keyword_surface(
+                            radix_lexer::KeywordId::Descendens.canonical_key()
+                        ))
+                ));
+            }
+            out.push('>');
+            out
+        }
         Type::BoundedString { capacity } => format!(
             "{}<{}>",
             type_word(TypeBindingKind::Primitive(Primitive::String)),

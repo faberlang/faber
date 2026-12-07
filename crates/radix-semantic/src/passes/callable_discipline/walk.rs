@@ -102,7 +102,7 @@ impl HirVisitor for StaticVerifier<'_> {
 
 impl StaticVerifier<'_> {
     fn check_static_expr(&mut self, expr: &HirExpression) {
-        match classify_static_expr(expr) {
+        match classify_static_expr(expr, self.types) {
             StaticExprAction::Allocating(ty) => self.check_allocating_type(ty, expr.span),
             StaticExprAction::AllocatingFamily(family) => {
                 self.report_allocation(family, expr.span);

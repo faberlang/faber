@@ -301,6 +301,26 @@ fn try_bind_generic_type_witness(
     }
 
     match (types.get(expected), types.get(actual)) {
+        (
+            Type::Heap {
+                element: a,
+                capacity: ca,
+                direction: da,
+            },
+            Type::Heap {
+                element: b,
+                capacity: cb,
+                direction: db,
+            },
+        ) => {
+            da == db
+                && match (ca, cb) {
+                    (None, None) => true,
+                    (Some(ca), Some(cb)) => try_bind_index_witness(types, *ca, *cb, env.shape),
+                    _ => false,
+                }
+                && try_bind_generic_type_witness(types, *a, *b, env, seen)
+        }
         (Type::Array(expected_inner), Type::Array(actual_inner))
         | (Type::Set(expected_inner), Type::Set(actual_inner))
         | (Type::Promise(expected_inner), Type::Promise(actual_inner))
@@ -1621,6 +1641,26 @@ fn instantiate_type_id<W: InstantiateWalk>(
         Type::Cursor(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Cursor),
         Type::Queue(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Queue),
         Type::Stack(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Stack),
+        Type::Heap {
+            element,
+            capacity,
+            direction,
+        } => {
+            let element = instantiate_type_id(types, element, env, span, index)?;
+            let capacity = capacity
+                .map(|capacity| types.substitute_index(capacity, env.shape, span))
+                .transpose()?;
+            resolve_type(
+                types,
+                &Type::Heap {
+                    element,
+                    capacity,
+                    direction,
+                },
+                span,
+                index,
+            )
+        }
         Type::AsyncCursor(item, alternate) => {
             let item = instantiate_type_id(types, item, env, span, index)?;
             let alternate = instantiate_type_id(types, alternate, env, span, index)?;
@@ -2396,6 +2436,26 @@ fn type_matches_candidate(types: &TypeTable, id: TypeId, candidate: &Type) -> bo
                 && a.iter()
                     .all(|(name, a_ty)| b.get(name).is_some_and(|b_ty| types.equals(*a_ty, *b_ty)))
         }
+        (
+            Type::Heap {
+                element: a,
+                capacity: ca,
+                direction: da,
+            },
+            Type::Heap {
+                element: b,
+                capacity: cb,
+                direction: db,
+            },
+        ) => {
+            da == db
+                && types.equals(*a, *b)
+                && match (ca, cb) {
+                    (None, None) => true,
+                    (Some(ca), Some(cb)) => types.index_equals(*ca, *cb),
+                    _ => false,
+                }
+        }
         (Type::Array(a), Type::Array(b))
         | (Type::Set(a), Type::Set(b))
         | (Type::Promise(a), Type::Promise(b))
@@ -2601,6 +2661,12 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         | Type::BoundedQueue { element, capacity }
         | Type::BoundedStack { element, capacity } => {
             index_contains_param(types, *capacity)
+                || type_contains_param_inner(types, *element, seen)
+        }
+        Type::Heap {
+            element, capacity, ..
+        } => {
+            capacity.is_some_and(|capacity| index_contains_param(types, capacity))
                 || type_contains_param_inner(types, *element, seen)
         }
         Type::BoundedString { capacity }

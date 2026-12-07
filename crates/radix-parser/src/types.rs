@@ -667,6 +667,15 @@ impl Parser {
             self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
             return Ok(TypeExprKind::FieldListHole);
         }
+        if head == Some(BuiltinTypeHead::Collection(CollectionKind::Heap))
+            && self.check(&TokenKind::GtAscii)
+        {
+            return Err(ParseError::from_id(
+                DiagnosticId::HeapArity,
+                ParseErrorKind::TypeInvalid,
+                self.current_span(),
+            ));
+        }
         let mut params = Vec::new();
         let mut labels = HashSet::new();
         loop {
@@ -699,6 +708,10 @@ impl Parser {
                 GenericArgExpr::Type(self.parse_tuple_type_argument(&mut labels)?)
             } else if path.len() == 1 && head == Some(BuiltinTypeHead::Record) {
                 GenericArgExpr::Type(self.parse_record_type_argument(&mut labels)?)
+            } else if path.len() == 1
+                && head == Some(BuiltinTypeHead::Collection(CollectionKind::Heap))
+            {
+                self.parse_heap_type_argument()?
             } else if path.len() == 1 && is_bounded_capacity_head(head) {
                 // list/queue/stack/text/ascii spell their capacity in
                 // the type surface itself, so their arguments keep
@@ -1696,6 +1709,47 @@ impl Parser {
             return self.parse_policy_generic_arg();
         }
         Ok(GenericArgExpr::Type(self.parse_type()?))
+    }
+
+    /// Heap capacity uses a size marker, not the bracket form of other containers.
+    fn parse_heap_type_argument(&mut self) -> Result<GenericArgExpr, ParseError> {
+        if self.check_keyword_ident(TokenKind::Magnitudo) {
+            return Ok(GenericArgExpr::Size(self.parse_shape()?));
+        }
+        if !self.starts_via_generic_arg() {
+            return Ok(GenericArgExpr::Type(self.parse_type()?));
+        }
+        let via = self.current_span();
+        self.advance();
+        let claim = match self.peek().kind {
+            TokenKind::Ident(sym) => self.keyword_claim_id(sym),
+            _ => None,
+        };
+        let direction = match claim {
+            Some(radix_lexer::KeywordId::Ascendens) => radix_lexer::KeywordId::Ascendens,
+            Some(radix_lexer::KeywordId::Descendens) => radix_lexer::KeywordId::Descendens,
+            _ => {
+                let span = self.current_span();
+                let direction = match self.peek().kind {
+                    TokenKind::Ident(sym) => self.interner.resolve(sym).to_owned(),
+                    TokenKind::Sigma => "∑".to_owned(),
+                    TokenKind::Underscore(_) => "_".to_owned(),
+                    _ => format!("{:?}", self.peek().kind),
+                };
+                return Err(ParseError::from_id(
+                    DiagnosticId::HeapDirection,
+                    ParseErrorKind::TypeInvalid,
+                    span,
+                )
+                .with_arg("direction", direction));
+            }
+        };
+        let name = self.keyword_ident_id(direction, self.current_span());
+        self.advance();
+        Ok(GenericArgExpr::Policy {
+            span: via.merge(name.span),
+            name,
+        })
     }
 
     /// Parse one explicit type argument at a call site or bounded-container

@@ -123,7 +123,8 @@ impl FunctionBuilder<'_> {
             | Type::Queue(_)
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
-            | Type::BoundedStack { .. } => Some(self.construct_temp(
+            | Type::BoundedStack { .. }
+            | Type::Heap { .. } => Some(self.construct_temp(
                 MirAggregateKind::Array,
                 MirAggregateFields::Ordered(Vec::new()),
                 ty,
@@ -452,6 +453,12 @@ impl FunctionBuilder<'_> {
         let mut target = target;
         while let Type::Alias(_, inner) = self.types.get(target) {
             target = *inner;
+        }
+        if entries.is_none()
+            && matches!(self.types.get(target), Type::Heap { .. })
+            && matches!(&source.kind, HirExpressionKind::Empty)
+        {
+            return self.lower_vacua(source);
         }
         // An explicitly parameterised constructor (`Cista<int> { … }`) carries
         // the applied type as the cast target: construct the struct at that

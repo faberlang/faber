@@ -873,6 +873,10 @@ impl<'a> ClifCapability<'a> {
             | Type::Stack(element)
             | Type::BoundedQueue { element, .. }
             | Type::BoundedStack { element, .. } => self.type_gap(MirType::semantic(*element)),
+            Type::Heap { .. } => Some(gap_not_yet!(
+                "priority_heap",
+                "priority heap (Rust host only)"
+            )),
             Type::Map(key, value) | Type::Ledger(key, value) => self.map_type_gap(*key, *value),
             Type::Set(element) => self.type_gap(MirType::semantic(*element)).or_else(|| {
                 self.is_letter(*element)

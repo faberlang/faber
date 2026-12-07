@@ -274,6 +274,7 @@ objectum = "objekt"
 paginae = "seiten"
 promissum = "versprechen"
 queue = "warteschlange"
+heap = "heap"
 quidlibet = "beliebig"
 ratio = "datensatz"
 reflexa = "gespiegelt"
@@ -301,6 +302,10 @@ system_prompt_snippet = "Schreibe Faber-Quelltext ausschließlich in der deutsch
 exemplars = ["./exemplars/salve-munde.de.fab"]
 
 [intrinsics]
+inice = "hinzufügen"
+exime = "entnehmen"
+inspice = "spitze"
+inanis = "leerprüfen"
 biseca = "halbiere"
 positio = "position"
 dot4 = "dot4"
@@ -8399,3 +8404,23 @@ help = "schreibe `klasse Name { sei T field }` (jedes Feld braucht `sei`, `ände
 [diagnostics.E1873]
 message = "`norma:math` wurde eingestellt"
 help = "verwende eingebaute Gleitkommamethoden wie `x.sin()` und das Literal `π`"
+
+[diagnostics.E1874]
+message = "heap erfordert einen Elementtyp, mit optionaler Kapazität und Richtung"
+help = "gib `{heap}` einen Elementtyp, mit optionaler Kapazität `{magnitudo} N` und Richtung `{via} asc | desc`"
+
+[diagnostics.E1875]
+message = "die Richtung von heap muss `asc` oder `desc` sein, gefunden wurde `{direction}`"
+help = "schreibe `{via} asc` für kleinster zuerst oder `{via} desc` für größter zuerst"
+
+[diagnostics.E1876]
+message = "die generischen Argumente von heap sind falsch geordnet"
+help = "schreibe `{heap}<T, {magnitudo} N, {via} asc | desc>`: `{magnitudo} N` kommt vor `{via} …`"
+
+[diagnostics.E1877]
+message = "der Elementtyp `{type}` von heap kann nicht geordnet werden"
+help = "verwende einen Elementtyp mit natürlicher Ordnung, etwa eine Zahl, einen Text oder einen booleschen Wert"
+
+[diagnostics.E1878]
+message = "heap unterstützt keinen Gleichheitsvergleich"
+help = "vergleiche die Ergebnisse von `peek` oder `pop` statt ganzer heaps"

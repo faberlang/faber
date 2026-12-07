@@ -156,6 +156,7 @@ fn endian_read_width_bytes(ty: &Type) -> Option<usize> {
         | Type::BoundedQueue { .. }
         | Type::Stack(_)
         | Type::BoundedStack { .. }
+        | Type::Heap { .. }
         | Type::BoundedString { .. }
         | Type::BoundedAscii { .. }
         | Type::BoundedBytes { .. }
@@ -709,6 +710,7 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
         | Type::BoundedQueue { .. }
         | Type::Stack(_)
         | Type::BoundedStack { .. }
+        | Type::Heap { .. }
         | Type::BoundedString { .. }
         | Type::BoundedAscii { .. }
         | Type::BoundedBytes { .. }
@@ -2607,6 +2609,7 @@ impl TypeChecker<'_> {
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
+            | Type::Heap { .. }
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
@@ -2724,6 +2727,7 @@ impl TypeChecker<'_> {
                 | Type::BoundedQueue { .. }
                 | Type::Stack(_)
                 | Type::BoundedStack { .. }
+                | Type::Heap { .. }
                 | Type::BoundedString { .. }
                 | Type::BoundedAscii { .. }
                 | Type::BoundedBytes { .. }
@@ -2791,6 +2795,7 @@ impl TypeChecker<'_> {
                 | Type::BoundedQueue { .. }
                 | Type::Stack(_)
                 | Type::BoundedStack { .. }
+                | Type::Heap { .. }
                 | Type::BoundedString { .. }
                 | Type::BoundedAscii { .. }
                 | Type::BoundedBytes { .. }
@@ -2955,6 +2960,7 @@ impl TypeChecker<'_> {
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
+            | Type::Heap { .. }
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
@@ -3070,6 +3076,7 @@ impl TypeChecker<'_> {
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
+            | Type::Heap { .. }
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
@@ -3258,6 +3265,7 @@ impl TypeChecker<'_> {
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
+            | Type::Heap { .. }
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::Map(_, _)
@@ -3552,6 +3560,7 @@ impl TypeChecker<'_> {
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
+            | Type::Heap { .. }
             | Type::BoundedString { .. }
             | Type::BoundedBytes { .. }
             | Type::Map(_, _)
@@ -3735,6 +3744,7 @@ impl TypeChecker<'_> {
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
+            | Type::Heap { .. }
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
@@ -3933,6 +3943,7 @@ impl TypeChecker<'_> {
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
+            | Type::Heap { .. }
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::Map(_, _)
@@ -4041,6 +4052,7 @@ impl TypeChecker<'_> {
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
+            | Type::Heap { .. }
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
@@ -4102,6 +4114,7 @@ impl TypeChecker<'_> {
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
+            | Type::Heap { .. }
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
@@ -4262,6 +4275,7 @@ impl TypeChecker<'_> {
                 | Type::BoundedQueue { .. }
                 | Type::Stack(_)
                 | Type::BoundedStack { .. }
+                | Type::Heap { .. }
                 | Type::BoundedString { .. }
                 | Type::BoundedAscii { .. }
                 | Type::BoundedBytes { .. }
@@ -4473,6 +4487,7 @@ impl TypeChecker<'_> {
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
+            | Type::Heap { .. }
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
@@ -4642,6 +4657,7 @@ impl TypeChecker<'_> {
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
+            | Type::Heap { .. }
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }

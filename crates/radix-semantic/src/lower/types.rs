@@ -1471,6 +1471,9 @@ impl Lowerer<'_> {
             // Selective and qualified imports must share the imported TypeId, rather than
             // manufacturing a new local nominal identity from the authored spelling.
             if let Some(type_id) = self.resolver.lookup_selective_import_type(name.name) {
+                if let Some(heap) = self.lower_imported_heap_alias(type_id, params) {
+                    return heap;
+                }
                 self.record_imported_named_head(type_id, vec![name.name], !params.is_empty());
                 if let Some(def_id) = self.imported_nominal_def_id(type_id)
                     && self.resolver.generic_param_descriptors(def_id).is_some()
@@ -2438,6 +2441,9 @@ impl Lowerer<'_> {
         if matches!(collection, CollectionKind::Queue | CollectionKind::Stack) {
             return self.lower_queue_stack_type(collection, params);
         }
+        if collection == CollectionKind::Heap {
+            return self.lower_heap_type(params);
+        }
         if !collection.accepts_arity(params.len()) {
             self.error(collection_arity_diagnostic_id(collection));
             return self.types.intern(Type::Error);
@@ -2527,6 +2533,52 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Lower the type, capacity index, and canonical direction together.
+    fn lower_heap_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
+        let (element, capacity, direction) = match crate::heap_type::slots(params, self.interner) {
+            Ok(slots) => slots,
+            Err(issue) => {
+                self.error(match issue {
+                    "heap_arity" => radix_diagnostics::DiagnosticId::HeapArity,
+                    "heap_generic_order" => radix_diagnostics::DiagnosticId::HeapGenericOrder,
+                    "heap_direction" => radix_diagnostics::DiagnosticId::HeapDirection,
+                    _ => radix_diagnostics::DiagnosticId::BoundedCapacityNotNatural,
+                });
+                return self.types.intern(Type::Error);
+            }
+        };
+        let element = self.lower_generic_type_arg(element);
+        if !crate::heap_type::orderable(self.types, element) {
+            let display =
+                crate::format_type::format_faber_type(element, self.types, self.interner, &|def| {
+                    format!("type#{}", def.0)
+                });
+            self.error_with_args(
+                radix_diagnostics::DiagnosticId::HeapElementUnordered,
+                vec![DiagnosticArg::new("type", display)],
+            );
+            return self.types.intern(Type::Error);
+        }
+        let capacity = match capacity {
+            None => None,
+            Some(shape) => match self.lower_figura_expr(shape) {
+                Ok(index)
+                    if matches!(
+                        self.types.get_index(index),
+                        IndexExpr::Literal(_) | IndexExpr::Param(_)
+                    ) =>
+                {
+                    Some(index)
+                }
+                _ => {
+                    self.error(radix_diagnostics::DiagnosticId::BoundedCapacityNotNatural);
+                    return self.types.intern(Type::Error);
+                }
+            },
+        };
+        self.types.heap(element, capacity, direction)
+    }
+
     /// Authored-form capture for an imported named type: record the imported
     /// definition beside the spelled `path` so the completed head is a `Named`
     /// constructor exactly as a locally declared type's is.
@@ -2567,6 +2619,29 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Imported heap aliases expand to their canonical structural form in presentation.
+    fn lower_imported_heap_alias(
+        &mut self,
+        ty: TypeId,
+        params: &[GenericArgExpr],
+    ) -> Option<TypeId> {
+        let Type::Alias(def, body) = *self.types.get(ty) else {
+            return None;
+        };
+        if !matches!(self.types.get(body), Type::Heap { .. }) {
+            return None;
+        }
+        let descriptors = self.resolver.generic_param_descriptors(def)?.to_vec();
+        let args = self.lower_declared_applied_args(def, params);
+        let heap = args
+            .as_ref()
+            .and_then(|args| crate::heap_type::apply_alias(self.types, body, &descriptors, args));
+        if let Some(frame) = self.form_frames.last_mut() {
+            frame.args.clear();
+        }
+        Some(heap.unwrap_or_else(|| self.types.intern(Type::Error)))
+    }
+
     /// Resolve a namespace-qualified type using the first and last path segments.
     ///
     /// File-interface types already carry imported identity; exported local members fall back
@@ -2595,6 +2670,9 @@ impl Lowerer<'_> {
             .resolver
             .namespace_file_type(namespace.name, type_name.name)
         {
+            if let Some(heap) = self.lower_imported_heap_alias(type_id, params) {
+                return heap;
+            }
             self.record_imported_named_head(
                 type_id,
                 path.iter().map(|segment| segment.name).collect(),
@@ -3045,6 +3123,7 @@ const fn collection_arity_diagnostic_id(
         CollectionKind::Cursor => DiagnosticId::CursorArity,
         CollectionKind::Queue => DiagnosticId::QueueArity,
         CollectionKind::Stack => DiagnosticId::StackArity,
+        CollectionKind::Heap => DiagnosticId::HeapArity,
     }
 }
 

@@ -265,7 +265,10 @@ impl TypeChecker<'_> {
                 if matches!(self.types.get(*base), Type::Alias(def, _)
                     if self.nominals.alias_type_params.contains_key(def)));
         if carrier != resolved
-            && (matches!(self.types.get(carrier), Type::Vector(..)) || local_tensor_alias)
+            && (matches!(
+                self.types.get(carrier),
+                Type::Vector(..) | Type::Heap { .. }
+            ) || local_tensor_alias)
         {
             return self.canonicalize_type(carrier);
         }
@@ -289,6 +292,15 @@ impl TypeChecker<'_> {
             Type::Queue(element) => {
                 let element = self.canonicalize_type(element);
                 self.types.queue(element)
+            }
+            Type::Heap {
+                element,
+                capacity,
+                direction,
+            } => {
+                let element = self.canonicalize_type(element);
+                let capacity = capacity.map(|capacity| self.canonicalize_index(capacity));
+                self.types.heap(element, capacity, direction)
             }
             Type::BoundedQueue { element, capacity } => {
                 let element = self.canonicalize_type(element);
@@ -602,6 +614,12 @@ impl TypeChecker<'_> {
     /// or missing-annotation diagnostic of its own.
     fn finalize_param_type(&mut self, param: &mut HirParam) {
         param.ty = self.canonicalize_type(param.ty);
+        if matches!(
+            self.types.get(self.types.peel_access_marker(param.ty).1),
+            Type::Heap { .. }
+        ) {
+            self.validate_complex_types_in(param.ty, param.span);
+        }
     }
 
     /// Normalize a present expression annotation after surrounding constraints ran.
@@ -733,6 +751,7 @@ impl TypeChecker<'_> {
             | Type::BoundedArray { element: inner, .. }
             | Type::Queue(inner)
             | Type::BoundedQueue { element: inner, .. }
+            | Type::Heap { element: inner, .. }
             | Type::Stack(inner)
             | Type::BoundedStack { element: inner, .. }
             | Type::Atomic(inner)
@@ -814,6 +833,7 @@ impl TypeChecker<'_> {
             | Type::RangedArray { element: inner, .. }
             | Type::Queue(inner)
             | Type::BoundedQueue { element: inner, .. }
+            | Type::Heap { element: inner, .. }
             | Type::Stack(inner)
             | Type::BoundedStack { element: inner, .. }
             | Type::Atomic(inner)
@@ -999,6 +1019,7 @@ impl TypeChecker<'_> {
             | Type::RangedArray { element: inner, .. }
             | Type::Queue(inner)
             | Type::BoundedQueue { element: inner, .. }
+            | Type::Heap { element: inner, .. }
             | Type::Stack(inner)
             | Type::BoundedStack { element: inner, .. }
             | Type::Atomic(inner)

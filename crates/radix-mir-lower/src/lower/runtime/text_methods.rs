@@ -101,6 +101,25 @@ impl FunctionBuilder<'_> {
             .get(self.method_receiver_payload_id(sink_ty))
             .clone();
         match payload {
+            Type::Heap { capacity, .. } => {
+                let receiver_ty = MirType::semantic(self.method_receiver_payload_id(sink_ty));
+                let receiver = self.lower_expr_value(sink)?;
+                let value = self.lower_expr_value(item)?;
+                let args = vec![receiver, value];
+                return if capacity.is_some() {
+                    let item_ty = self.expr_ty(item)?;
+                    let error = MirType::semantic(self.types.primitive(Primitive::String));
+                    let helper = self.push_bounded_append_helper(receiver_ty, item_ty, vacuum, error, span);
+                    Some(self.lower_failable_call(MirCallee::Function(helper), args, vacuum, error, None, span))
+                } else {
+                    Some(self.runtime_call_value(
+                        MirIntrinsic::Collection(MirCollectionOp::HeapPush),
+                        args,
+                        vacuum,
+                        span,
+                    ))
+                };
+            }
             Type::Array(_) | Type::Set(_) | Type::RangedArray { max: None, .. } => {
                 let receiver = self.lower_expr_value(sink)?;
                 let item = self.lower_expr_value(item)?;

@@ -65,6 +65,7 @@ pub mod format_type;
 /// Function effect, capture, and call-graph facts for analyzed snapshots.
 pub mod function_facts;
 /// Index identities from `radix-types` and alias-argument substitution support.
+mod heap_type;
 pub mod index;
 /// Shape constraints, inference substitutions, and finalization.
 pub mod index_infer;
@@ -1921,3 +1922,6 @@ mod implied_lockstep_corpus_test;
 #[cfg(test)]
 #[path = "map_staged_test.rs"]
 mod map_staged_test;
+
+#[cfg(test)]
+mod heap_type_test;

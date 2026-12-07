@@ -1229,6 +1229,7 @@ impl Lowerer<'_> {
             | Type::RangedArray { element: inner, .. }
             | Type::BoundedQueue { element: inner, .. }
             | Type::BoundedStack { element: inner, .. }
+            | Type::Heap { element: inner, .. }
             | Type::Option(inner)
             | Type::Set(inner)
             | Type::Promise(inner)

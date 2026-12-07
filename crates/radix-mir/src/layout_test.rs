@@ -210,6 +210,7 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::BoundedQueue { .. }
         | Type::Stack(_)
         | Type::BoundedStack { .. }
+        | Type::Heap { .. }
         | Type::Ref(_, _)
         | Type::Interface(_)
         | Type::Func(_)

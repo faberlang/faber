@@ -67,6 +67,10 @@ intrinsic_ids! {
     Flip => "alterna",
     Flipped => "alternata",
     Append => "appende",
+    HeapPush => "inice",
+    HeapPop => "exime",
+    HeapPeek => "inspice",
+    HeapIsEmpty => "inanis",
     Apply => "applica",
     Approx => "approximata",
     At => "apud",
@@ -297,6 +301,8 @@ pub enum IntrinsicReceiver {
     Queue,
     /// LIFO stack methods for plain and capacity-bounded receivers.
     Stack,
+    /// Priority queue, with optional static capacity.
+    Heap,
     /// Compiled regex methods operating on text, including matching and replacement.
     Regex,
     /// Regex match accessors; the match type is reached through inference, not a source type name.
@@ -1176,7 +1182,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         )
     },
     intrinsic!(List, "inverte", 0, &[], Void, collection ReverseInPlace),
-    intrinsic!(List, "longitudo", 0, &[], Int, collection Length),
+    intrinsic!(List, IntrinsicId::Length.canonical_key(), 0, &[], Int, collection Length),
     intrinsic!(List, "maximus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Maximum),
     intrinsic!(List, "minimus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Minimum),
     intrinsic!(
@@ -1308,7 +1314,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Map, "claves", 0, &[], ArrayKey, collection Keys),
     intrinsic!(Map, "dele", 1, &[IntrinsicParamKind::Key], Bool, collection Delete),
     intrinsic!(Map, "habet", 1, &[IntrinsicParamKind::Key], Bool, collection Contains),
-    intrinsic!(Map, "longitudo", 0, &[], Int, collection Length),
+    intrinsic!(Map, IntrinsicId::Length.canonical_key(), 0, &[], Int, collection Length),
     intrinsic!(
         Map,
         "pone",
@@ -1398,11 +1404,17 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // queue (FIFO)
     intrinsic!(Queue, "appende", 1, &[IntrinsicParamKind::Inner], Void, collection Append),
     intrinsic!(Queue, "decapita", 0, &[], OptionInner, collection RemoveFirst),
-    intrinsic!(Queue, "longitudo", 0, &[], Int, collection Length),
+    intrinsic!(Queue, IntrinsicId::Length.canonical_key(), 0, &[], Int, collection Length),
     // stack (LIFO)
     intrinsic!(Stack, "appende", 1, &[IntrinsicParamKind::Inner], Void, collection Append),
     intrinsic!(Stack, "detrahe", 0, &[], OptionInner, collection RemoveLast),
-    intrinsic!(Stack, "longitudo", 0, &[], Int, collection Length),
+    intrinsic!(Stack, IntrinsicId::Length.canonical_key(), 0, &[], Int, collection Length),
+    // priority queue
+    intrinsic!(Heap, IntrinsicId::HeapPush.canonical_key(), 1, &[IntrinsicParamKind::Inner], Void, collection HeapPush),
+    intrinsic!(Heap, IntrinsicId::HeapPop.canonical_key(), 0, &[], OptionInner, collection HeapPop),
+    intrinsic!(Heap, IntrinsicId::HeapPeek.canonical_key(), 0, &[], OptionInner, collection HeapPeek),
+    intrinsic!(Heap, IntrinsicId::Length.canonical_key(), 0, &[], Int, collection Length),
+    intrinsic!(Heap, IntrinsicId::HeapIsEmpty.canonical_key(), 0, &[], Bool, collection IsEmpty),
     // numeric (numerus + fractus)
     intrinsic!(Numeric, "abs", 0, &[], SameAsReceiver, collection Absolute),
     intrinsic!(

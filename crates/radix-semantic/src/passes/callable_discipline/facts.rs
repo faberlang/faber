@@ -418,7 +418,7 @@ impl HirVisitor for FactScanner<'_> {
             self.pure_ok = false;
         }
 
-        match classify_static_expr(expr) {
+        match classify_static_expr(expr, self.ctx.types) {
             StaticExprAction::Allocating(ty) => self.check_allocating(ty),
             StaticExprAction::AllocatingFamily(_) => self.static_ok = false,
             StaticExprAction::Assign { target, value } => {

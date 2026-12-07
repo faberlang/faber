@@ -302,6 +302,7 @@ copia = "copia"
 promissum = "promissum"
 cursor = "cursor_t"
 queue = "queue"
+heap = "heap"
 stack = "stack"
 # Tensor family: identity rows (D6) so scaffold + completeness move together.
 tensor = "tensor"
@@ -328,6 +329,10 @@ meus = "meus"
 tuus = "tuus"
 
 [intrinsics]
+inice = "inice"
+exime = "exime"
+inspice = "inspice"
+inanis = "inanis"
 # The cross-entropy stem is shared with English, including the integer-target overload.
 cross_entropy = "cross_entropy"
 argsort = "argsort"
@@ -8240,3 +8245,23 @@ help = "scribe `genus Nomen { sit T campus }` (omnis campus `sit`, `varia`, aut 
 [diagnostics.E1873]
 message = "`norma:math` remotus est"
 help = "utere methodis fractis nativis ut `x.sin()` et litterali `π`"
+
+[diagnostics.E1874]
+message = "`{heap}` typum elementi requirit, cum capacitate et directione optionalibus"
+help = "da `{heap}` typum elementi, cum capacitate `{magnitudo} N` et directione `{via} ascendens | descendens` optionalibus"
+
+[diagnostics.E1875]
+message = "directio `{heap}` debet esse `ascendens` aut `descendens`, inventa `{direction}`"
+help = "scribe `{via} ascendens` pro minimo primo aut `{via} descendens` pro maximo primo"
+
+[diagnostics.E1876]
+message = "argumenta generica `{heap}` ordine praepostero scripta sunt"
+help = "scribe `{heap}<T, {magnitudo} N, {via} ascendens | descendens>`: `{magnitudo} N` ante `{via} …` venit"
+
+[diagnostics.E1877]
+message = "typus elementi `{type}` ordinari non potest"
+help = "utare typo elementi ordine nativo praedito, velut numero, textu aut bivalente"
+
+[diagnostics.E1878]
+message = "`{heap}` comparationem aequalitatis non sustinet"
+help = "compara exitus `{inspice}` aut `{exime}` potius quam `{heap}` totos"

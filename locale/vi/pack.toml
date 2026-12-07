@@ -293,6 +293,7 @@ copia = "tập_hợp"
 promissum = "lời_hứa"
 cursor = "bộ_lặp"
 queue = "hàng_đợi"
+heap = "heap"
 stack = "ngăn_xếp"
 # Tensor family: real Vietnamese glosses (D1) — pack-owned, no inherits substitute.
 tensor = "ten_xo"
@@ -8072,6 +8073,10 @@ exemplars = ["./exemplars/salve-munde.vi.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+inice = "đẩy"
+exime = "lấyra"
+inspice = "xemđỉnh"
+inanis = "rỗngkhông"
 scatter = "phân_tán"
 biseca = "chia_đôi"
 positio = "vị_trí"
@@ -8434,3 +8439,23 @@ help = "viết `kiểu Name { đặt T field }` (mỗi trường cần `đặt`,
 [diagnostics.E1873]
 message = "`norma:math` đã ngừng sử dụng"
 help = "dùng các phương thức số thực tích hợp như `x.sin()` và hằng ký tự `π`"
+
+[diagnostics.E1874]
+message = "heap yêu cầu một kiểu phần tử, với dung lượng và hướng tùy chọn"
+help = "hãy cho `{heap}` một kiểu phần tử, với dung lượng tùy chọn `{magnitudo} N` và hướng `{via} asc | desc`"
+
+[diagnostics.E1875]
+message = "hướng của heap phải là `asc` hoặc `desc`, nhưng tìm thấy `{direction}`"
+help = "hãy viết `{via} asc` để lấy nhỏ nhất trước hoặc `{via} desc` để lấy lớn nhất trước"
+
+[diagnostics.E1876]
+message = "các đối số generic của heap bị sai thứ tự"
+help = "hãy viết `{heap}<T, {magnitudo} N, {via} asc | desc>`: `{magnitudo} N` đứng trước `{via} …`"
+
+[diagnostics.E1877]
+message = "kiểu phần tử `{type}` của heap không thể sắp thứ tự"
+help = "hãy dùng kiểu phần tử có thứ tự tự nhiên, chẳng hạn như số, chuỗi văn bản hoặc bool"
+
+[diagnostics.E1878]
+message = "heap không hỗ trợ so sánh bằng"
+help = "hãy so sánh kết quả của `peek` hoặc `pop` thay vì toàn bộ heap"

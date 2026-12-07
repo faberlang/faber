@@ -109,3 +109,42 @@ fn comparison_with_a_type_word_name_still_parses() {
         vec![radix_diagnostics::DiagnosticId::ComparisonAsciiRetired]
     );
 }
+
+#[test]
+fn heap_typed_empty_keeps_size_and_policy_slots() {
+    let result = parse_source("sit _ h ← heap<numerus, magnitudo 0, via descendens> {}");
+    assert!(result.success(), "{:?}", result.errors);
+    let StmtKind::Var(decl) = &result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("variable declaration");
+    };
+    let ExprKind::Construct(ty) = &decl.init.as_ref().unwrap().kind else {
+        panic!("typed construction");
+    };
+    let radix_syntax::TypeExprKind::Named(_, args) = &ty.kind else {
+        panic!("heap arguments");
+    };
+    use radix_syntax::{GenericArgExpr, LiftExtent, ShapeExpr};
+    assert!(
+        matches!(args.as_slice(), [GenericArgExpr::Type(_), GenericArgExpr::Size(ShapeExpr::Lift(n)), GenericArgExpr::Policy { name, .. }]
+        if matches!(&**n, LiftExtent::Literal(0)) && result.interner.resolve(name.name) == "descendens")
+    );
+}
+
+#[test]
+fn heap_direction_refuses_glyphs_wrong_locale_words_and_holes() {
+    use radix_diagnostics::DiagnosticId;
+    for word in ["∑", "desc", "_"] {
+        let result = parse_source(&format!("typus H = heap<numerus, via {word}>"));
+        assert!(
+            result.errors.iter().any(|error| {
+                error.diagnostic_id == Some(DiagnosticId::HeapDirection)
+                    && error
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "direction" && arg.value == word)
+            }),
+            "{word}: {:?}",
+            result.errors
+        );
+    }
+}

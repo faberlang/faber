@@ -256,6 +256,7 @@ pub fn symbolic_int_in_types(
             | Type::RangedArray { element: t, .. }
             | Type::BoundedQueue { element: t, .. }
             | Type::BoundedStack { element: t, .. }
+            | Type::Heap { element: t, .. }
             | Type::Tensor(t, _)
             | Type::Vector(t, _)
             | Type::Matrix(t, _)

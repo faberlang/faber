@@ -293,6 +293,7 @@ copia = "ชุด"
 promissum = "คำมั่น"
 cursor = "ตัวชี้"
 queue = "คิว"
+heap = "heap"
 stack = "สแตก"
 # Tensor family: real Thai glosses (D1) — pack-owned, no inherits substitute.
 tensor = "เทนเซอร์"
@@ -8072,6 +8073,10 @@ exemplars = ["./exemplars/salve-munde.th-TH.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+inice = "ดัน"
+exime = "เอาออก"
+inspice = "ดูยอด"
+inanis = "ว่างไหม"
 scatter = "กระจาย"
 biseca = "แบ่งครึ่ง"
 positio = "ตําแหน่ง"
@@ -8434,3 +8439,23 @@ help = "เขียน `ชนิด Name { กำหนด T field }` (ทุ�
 [diagnostics.E1873]
 message = "`norma:math` เลิกใช้งานแล้ว"
 help = "ใช้เมธอดจำนวนทศนิยมในตัว เช่น `x.sin()` และลิเทอรัล `π`"
+
+[diagnostics.E1874]
+message = "heap ต้องมีชนิดสมาชิก โดยความจุและทิศทางเป็นตัวเลือก"
+help = "กำหนดชนิดสมาชิกให้ `{heap}` พร้อมความจุ `{magnitudo} N` และทิศทาง `{via} asc | desc` ที่เลือกได้"
+
+[diagnostics.E1875]
+message = "ทิศทางของ heap ต้องเป็น `asc` หรือ `desc` แต่พบ `{direction}`"
+help = "เขียน `{via} asc` เพื่อให้ค่าน้อยมาก่อน หรือ `{via} desc` เพื่อให้ค่ามากมาก่อน"
+
+[diagnostics.E1876]
+message = "อาร์กิวเมนต์แบบ generic ของ heap อยู่นอกลำดับ"
+help = "เขียน `{heap}<T, {magnitudo} N, {via} asc | desc>`: `{magnitudo} N` ต้องมาก่อน `{via} …`"
+
+[diagnostics.E1877]
+message = "ชนิดสมาชิก `{type}` ของ heap เรียงลำดับไม่ได้"
+help = "ใช้ชนิดสมาชิกที่มีลำดับตามธรรมชาติ เช่น ตัวเลข ข้อความ หรือ bool"
+
+[diagnostics.E1878]
+message = "heap ไม่รองรับการเปรียบเทียบความเท่าเกิน"
+help = "เปรียบเทียบผลของ `peek` หรือ `pop` แทนการเปรียบเทียบ heap ทั้งก้อน"

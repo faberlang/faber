@@ -1266,8 +1266,15 @@ impl FunctionBuilder<'_> {
                 expr.span,
             ));
         }
-        if op == MirCollectionOp::Append
-            && self.is_bounded_append_recoverable(receiver)
+        if matches!(op, MirCollectionOp::Append | MirCollectionOp::HeapPush)
+            && (self.is_bounded_append_recoverable(receiver)
+                || op == MirCollectionOp::HeapPush
+                    && receiver.ty.is_some_and(|ty| {
+                        matches!(
+                            self.types.get(self.method_receiver_payload_id(ty)),
+                            Type::Heap { capacity: Some(_), .. }
+                        )
+                    }))
             && let (Some(item_ty), Some(receiver_ty)) =
                 (self.expr_ty(&args[0].expr), self.checked_tensor_receiver_ty(receiver))
         {

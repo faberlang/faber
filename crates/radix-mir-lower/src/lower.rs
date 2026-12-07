@@ -4334,3 +4334,7 @@ fn shadowed_owner_size_params<'a>(strukt: &'a HirStruct, method: &HirMethod) -> 
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "lower/heap_pipeline_test.rs"]
+mod heap_pipeline_test;

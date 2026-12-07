@@ -443,6 +443,9 @@ pub(crate) fn lowering_diagnostic_id(issue: &'static str) -> radix_diagnostics::
         "qualified_type_prefix_not_namespace" => {
             DiagnosticId::SemanticQualifiedTypePrefixNotNamespace008
         }
+        "heap_arity" => DiagnosticId::HeapArity,
+        "heap_generic_order" => DiagnosticId::HeapGenericOrder,
+        "heap_direction" => DiagnosticId::HeapDirection,
         "queue_arity" => DiagnosticId::QueueArity,
         WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE => DiagnosticId::RangedListBoundNegative,
         WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT => DiagnosticId::RangedListBoundNotConstant,

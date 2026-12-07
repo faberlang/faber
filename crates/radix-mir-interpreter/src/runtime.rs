@@ -582,6 +582,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         match op {
+            MirCollectionOp::HeapPush
+            | MirCollectionOp::HeapPop
+            | MirCollectionOp::HeapPeek
+            | MirCollectionOp::HeapIsFull => Err(RunnerError::internal(
+                span,
+                "priority heaps are not supported by this runner",
+            )),
             MirCollectionOp::Length => {
                 let [receiver] = args else {
                     return Err(RunnerError::internal(span, "collection length arity"));

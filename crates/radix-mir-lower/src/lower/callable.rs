@@ -997,6 +997,12 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             | Type::RangedArray { element, .. } => {
                 visit_type(types, *element, seen_types, seen_indices, output);
             }
+            Type::Heap { element, capacity, .. } => {
+                visit_type(types, *element, seen_types, seen_indices, output);
+                if let Some(capacity) = capacity {
+                    visit_index(types, *capacity, seen_indices, output);
+                }
+            }
             Type::BoundedArray { element, capacity }
             | Type::BoundedQueue { element, capacity }
             | Type::BoundedStack { element, capacity } => {

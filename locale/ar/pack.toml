@@ -293,6 +293,7 @@ copia = "مجموعة"
 promissum = "وعد"
 cursor = "مؤشر"
 queue = "طابور"
+heap = "heap"
 stack = "مكدس"
 # Tensor family: real Arabic glosses (D1) — pack-owned, no inherits substitute.
 tensor = "موتر"
@@ -8072,6 +8073,10 @@ exemplars = ["./exemplars/salve-munde.ar.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+inice = "ادفع"
+exime = "اسحب"
+inspice = "استطلع"
+inanis = "أفارغ"
 biseca = "اقسم_نصفين"
 positio = "موضع"
 dot4 = "dot4"
@@ -8434,3 +8439,23 @@ help = "اكتب `صنف Name { ليكن T field }` (كل حقل يحتاج `ل�
 [diagnostics.E1873]
 message = "تم إيقاف `norma:math`"
 help = "استخدم دوال الأعداد العائمة المدمجة مثل `x.sin()` والقيمة الحرفية `π`"
+
+[diagnostics.E1874]
+message = "يتطلب heap نوع عنصر، مع سعة واتجاه اختياريين"
+help = "أعطِ `{heap}` نوع عنصر، مع سعة اختيارية `{magnitudo} N` واتجاه `{via} asc | desc`"
+
+[diagnostics.E1875]
+message = "يجب أن يكون اتجاه heap هو `asc` أو `desc`، وُجد `{direction}`"
+help = "اكتب `{via} asc` للأصغر أولًا أو `{via} desc` للأكبر أولًا"
+
+[diagnostics.E1876]
+message = "وسائط heap العامة خارج الترتيب"
+help = "اكتب `{heap}<T, {magnitudo} N, {via} asc | desc>`: يأتي `{magnitudo} N` قبل `{via} …`"
+
+[diagnostics.E1877]
+message = "نوع العنصر `{type}` في heap غير قابل للترتيب"
+help = "استخدم نوع عنصر له ترتيب طبيعي، مثل عدد أو نص أو قيمة منطقية"
+
+[diagnostics.E1878]
+message = "heap لا يدعم مقارنة المساواة"
+help = "قارن نتائج `peek` أو `pop` بدلاً من heap كامل"

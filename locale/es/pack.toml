@@ -274,6 +274,7 @@ objectum = "objeto"
 paginae = "páginas"
 promissum = "promesa"
 queue = "cola"
+heap = "heap"
 quidlibet = "cualquiera"
 ratio = "registro"
 reflexa = "reflejo"
@@ -301,6 +302,10 @@ system_prompt_snippet = "Escribe código Faber usando las palabras clave del esp
 exemplars = ["./exemplars/salve-munde.es.fab"]
 
 [intrinsics]
+inice = "empujar"
+exime = "sacar"
+inspice = "mirar"
+inanis = "estavacia"
 biseca = "bisecar"
 positio = "posición"
 dot4 = "dot4"
@@ -8399,3 +8404,23 @@ help = "escribe `clase Name { sea T field }` (cada campo requiere `sea`, `mutabl
 [diagnostics.E1873]
 message = "`norma:math` se ha retirado"
 help = "usa métodos integrados de coma flotante como `x.sin()` y el literal `π`"
+
+[diagnostics.E1874]
+message = "heap requiere un tipo de elemento, con capacidad y dirección opcionales"
+help = "dale a `{heap}` un tipo de elemento, con capacidad opcional `{magnitudo} N` y dirección `{via} asc | desc`"
+
+[diagnostics.E1875]
+message = "la dirección de heap debe ser `asc` o `desc`, se encontró `{direction}`"
+help = "escribe `{via} asc` para el menor primero o `{via} desc` para el mayor primero"
+
+[diagnostics.E1876]
+message = "los argumentos genéricos de heap están fuera de orden"
+help = "escribe `{heap}<T, {magnitudo} N, {via} asc | desc>`: `{magnitudo} N` va antes de `{via} …`"
+
+[diagnostics.E1877]
+message = "el tipo de elemento `{type}` de heap no es ordenable"
+help = "usa un tipo de elemento con orden natural, como un número, texto o bool"
+
+[diagnostics.E1878]
+message = "heap no admite la comparación de igualdad"
+help = "compara los resultados de `peek` o `pop` en lugar de heaps completos"

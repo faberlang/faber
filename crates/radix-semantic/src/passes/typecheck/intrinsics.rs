@@ -112,6 +112,7 @@ impl IntrinsicTypeContext {
             | Type::RangedArray { element: inner, .. }
             | Type::Queue(inner)
             | Type::BoundedQueue { element: inner, .. }
+            | Type::Heap { element: inner, .. }
             | Type::Stack(inner)
             | Type::BoundedStack { element: inner, .. }
             | Type::Set(inner)
@@ -997,6 +998,18 @@ pub(super) fn check_intrinsic_method_call(
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }
+    if let Type::Heap { element, .. } = *checker.types.get(payload_ty) {
+        let element = checker.resolve_inferred_type(element);
+        if !crate::heap_type::orderable(checker.types, element) {
+            checker.invalid_operand_types_with_args(
+                radix_diagnostics::DiagnosticId::HeapElementUnordered,
+                span,
+                &[("type", checker.format_type_for_diagnostic(element))],
+            );
+            checker.typecheck_call_arg_exprs(args);
+            return Some(checker.error_type);
+        }
+    }
     if !validate_intrinsic_method_generics(checker, entry, explicit_type_args, args, span) {
         return Some(checker.error_type);
     }
@@ -1483,7 +1496,15 @@ fn collection_method_is_failable(receiver: &Type, method: Option<IntrinsicId>) -
         method,
         Some(IntrinsicId::RemoveFirst | IntrinsicId::RemoveLast)
     ) && matches!(receiver, Type::RangedArray { .. });
-    append || removal
+    let heap_push = method == Some(IntrinsicId::HeapPush)
+        && matches!(
+            receiver,
+            Type::Heap {
+                capacity: Some(_),
+                ..
+            }
+        );
+    append || removal || heap_push
 }
 
 /// Check the tensor view's arguments before issuing its lowering refusal.

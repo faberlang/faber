@@ -1390,6 +1390,21 @@ impl Lowerer<'_> {
             false,
             false,
         );
+        if matches!(
+            self.types.get(self.types.peel_access_marker(claimed).1),
+            crate::Type::Heap { .. }
+        ) {
+            return HirExpressionKind::Ascribe {
+                source: Box::new(HirExpression {
+                    id: self.next_hir_id(),
+                    kind: HirExpressionKind::Empty,
+                    ty: None,
+                    span,
+                }),
+                target: claimed,
+                entries: None,
+            };
+        }
         match &ty.kind {
             radix_syntax::TypeExprKind::Tensor(..)
             | radix_syntax::TypeExprKind::Vector(..)

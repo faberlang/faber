@@ -1428,6 +1428,15 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
             crate::semantic::format_figura(*capacity, &analysis.types, &analysis.interner)
         ),
         Type::Stack(element) => format!("stack<{}>", canonical_type_shape(analysis, *element, active)),
+        Type::Heap { element, capacity, direction } => format!(
+            "heap<{},{},{}>",
+            canonical_type_shape(analysis, *element, active),
+            capacity.map_or_else(
+                || "-".to_owned(),
+                |capacity| crate::semantic::format_figura(capacity, &analysis.types, &analysis.interner)
+            ),
+            direction.canonical_name()
+        ),
         Type::BoundedStack { element, capacity } => format!(
             "bounded-stack<{},{}>",
             canonical_type_shape(analysis, *element, active),

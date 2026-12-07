@@ -165,7 +165,10 @@ pub(super) enum StaticExprAction<'a> {
 ///
 /// Exhaustive over `HirExpressionKind` so new expression variants force an
 /// explicit static-discipline decision rather than falling through silently.
-pub(super) fn classify_static_expr(expr: &HirExpression) -> StaticExprAction<'_> {
+pub(super) fn classify_static_expr<'a>(
+    expr: &'a HirExpression,
+    types: &TypeTable,
+) -> StaticExprAction<'a> {
     match &expr.kind {
         HirExpressionKind::FormatCall(..)
         | HirExpressionKind::Format { .. }
@@ -201,6 +204,15 @@ pub(super) fn classify_static_expr(expr: &HirExpression) -> StaticExprAction<'_>
         HirExpressionKind::CopyInto { target, value } => target
             .ty
             .or(value.ty)
+            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
+        HirExpressionKind::SinkInto { sink, .. } => sink
+            .ty
+            .filter(|ty| {
+                matches!(
+                    types.get(types.peel_access_marker(*ty).1),
+                    Type::Heap { .. }
+                )
+            })
             .map_or(StaticExprAction::None, StaticExprAction::Allocating),
         HirExpressionKind::Assign(target, value) => StaticExprAction::Assign { target, value },
         HirExpressionKind::Call(callee, _, args, _)
@@ -280,7 +292,6 @@ pub(super) fn classify_static_expr(expr: &HirExpression) -> StaticExprAction<'_>
         | HirExpressionKind::Ref(..)
         | HirExpressionKind::Deref(_)
         | HirExpressionKind::TypeCheck { .. }
-        | HirExpressionKind::SinkInto { .. }
         | HirExpressionKind::Error
         | HirExpressionKind::Reduction { .. }
         | HirExpressionKind::CarriedReduction { .. }

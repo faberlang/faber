@@ -706,6 +706,12 @@ pub enum InterfaceTypeSnapshot {
     BuiltinNominal(InterfaceBuiltinNominal),
     /// User/library nominal reference resolved by home-module identity or legacy name lookup.
     Nominal(InterfaceNominalType),
+    /// Priority queue element, optional capacity, and pop direction.
+    Heap(
+        Box<InterfaceTypeSnapshot>,
+        Option<InterfaceIndexSnapshot>,
+        radix_types::HeapDirection,
+    ),
 }
 
 /// Portable compile-time policy argument in an interface snapshot.
@@ -908,6 +914,7 @@ impl InterfaceCallable {
                     | InterfaceTypeSnapshot::BoundedQueue(..)
                     | InterfaceTypeSnapshot::Stack(..)
                     | InterfaceTypeSnapshot::BoundedStack(..)
+                    | InterfaceTypeSnapshot::Heap(..)
                     | InterfaceTypeSnapshot::Map(..)
                     | InterfaceTypeSnapshot::Ledger(..)
                     | InterfaceTypeSnapshot::Record(..)
@@ -1471,6 +1478,23 @@ fn snapshot_interface_type_inner(
         Type::Stack(element) => Ok(InterfaceTypeSnapshot::Stack(Box::new(
             snapshot_interface_type_inner(*element, types, interner, resolver, module_identity)?,
         ))),
+        Type::Heap {
+            element,
+            capacity,
+            direction,
+        } => Ok(InterfaceTypeSnapshot::Heap(
+            Box::new(snapshot_interface_type_inner(
+                *element,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            capacity
+                .map(|index| snapshot_interface_index(index, types, interner))
+                .transpose()?,
+            *direction,
+        )),
         Type::BoundedStack { element, capacity } => Ok(InterfaceTypeSnapshot::BoundedStack(
             Box::new(snapshot_interface_type_inner(
                 *element,
@@ -1982,6 +2006,14 @@ fn import_interface_type_inner(
             let element = import_interface_type_inner(element, types, interner, resolver)?;
             let capacity = import_interface_index(capacity, types, interner)?;
             Ok(types.bounded_stack(element, capacity))
+        }
+        InterfaceTypeSnapshot::Heap(element, capacity, direction) => {
+            let element = import_interface_type_inner(element, types, interner, resolver)?;
+            let capacity = capacity
+                .as_ref()
+                .map(|index| import_interface_index(index, types, interner))
+                .transpose()?;
+            Ok(types.heap(element, capacity, *direction))
         }
         InterfaceTypeSnapshot::Map(key, value) => {
             let key = import_interface_type_inner(key, types, interner, resolver)?;

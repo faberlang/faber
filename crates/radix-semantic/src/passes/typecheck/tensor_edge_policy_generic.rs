@@ -787,6 +787,7 @@ fn type_contains_param(
         | Type::RangedArray { element, .. }
         | Type::BoundedQueue { element, .. }
         | Type::BoundedStack { element, .. }
+        | Type::Heap { element, .. }
         | Type::Tensor(element, _)
         | Type::Vector(element, _)
         | Type::Matrix(element, _)

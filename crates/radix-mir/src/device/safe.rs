@@ -800,6 +800,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::Cursor(_)
             | Type::Queue(_)
             | Type::Stack(_)
+            | Type::Heap { .. }
             | Type::Sparse(_, _)
             | Type::Range(..)
             | Type::Option(_)

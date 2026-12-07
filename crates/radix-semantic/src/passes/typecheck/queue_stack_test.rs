@@ -215,3 +215,49 @@ fn queue_stack_arithmetic_diagnostic_is_localized_in_en_and_la() {
         assert_eq!(rendered.message, expected, "locale {locale}");
     }
 }
+
+#[test]
+fn heap_requires_element_before_size_and_direction() {
+    for source in [
+        "functio f(heap<magnitudo 4, numerus> h) → vacuum {}",
+        "functio f(heap<via descendens, numerus> h) → vacuum {}",
+        "functio f(heap<numerus, via descendens, magnitudo 4> h) → vacuum {}",
+    ] {
+        assert_rejects_with_id_la(source, DiagnosticId::HeapGenericOrder);
+    }
+    crate::test_support::assert_accepts_la(
+        "functio f(heap<numerus> a, heap<numerus, via descendens> b, heap<numerus, magnitudo 4> c, heap<numerus, magnitudo 4, via descendens> d) → vacuum {}",
+    );
+}
+
+#[test]
+fn heap_reordered_element_corpus_reports_order_error() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    for fixture in [
+        include_str!("../../../../../corpus/behavior/heap/rejects-element-after-size/main.fab"),
+        include_str!(
+            "../../../../../corpus/behavior/heap/rejects-element-after-direction/main.fab"
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let mut config = crate::PassConfig::base();
+        config.locale_pack = Some(pack.clone());
+        let result = crate::analyze(
+            parsed.program.as_ref().unwrap(),
+            &config,
+            &mut parsed.interner,
+        );
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::HeapGenericOrder)),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+}

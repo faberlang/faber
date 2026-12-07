@@ -1238,6 +1238,19 @@ fn contains_unresolved_type(
         Type::RangedArray { element, .. } => {
             contains_unresolved_type(*element, types, seen, require_concrete_sizes)
         }
+        Type::Heap {
+            element, capacity, ..
+        } => {
+            contains_unresolved_type(*element, types, seen, require_concrete_sizes)
+                || capacity.is_some_and(|capacity| {
+                    !index_is_specializable(
+                        capacity,
+                        types,
+                        &mut FxHashSet::default(),
+                        require_concrete_sizes,
+                    )
+                })
+        }
         Type::BoundedArray { element, capacity }
         | Type::BoundedQueue { element, capacity }
         | Type::BoundedStack { element, capacity } => {
@@ -2125,6 +2138,22 @@ fn substitute_type(
             ),
             min,
             max,
+        },
+        Type::Heap {
+            element,
+            capacity,
+            direction,
+        } => Type::Heap {
+            element: substitute_type(
+                element,
+                type_map,
+                index_map,
+                policy_bindings,
+                types,
+                interner,
+            ),
+            capacity: capacity.map(|capacity| substitute_index(capacity, index_map, types)),
+            direction,
         },
         Type::BoundedArray { element, capacity } => Type::BoundedArray {
             element: substitute_type(

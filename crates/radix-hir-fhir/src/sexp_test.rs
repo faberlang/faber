@@ -2111,3 +2111,22 @@ fn sexp_hir_conversion_route_roundtrip_and_tamper() {
         );
     }
 }
+
+#[test]
+fn sexp_heap_carries_direction_and_optional_capacity() {
+    use radix_types::{HeapDirection, IndexId, Type, TypeId};
+
+    let mut interner = Interner::new();
+    for capacity in [None, Some(IndexId(0))] {
+        for direction in [HeapDirection::Ascending, HeapDirection::Descending] {
+            let heap = Type::Heap {
+                element: TypeId(3),
+                capacity,
+                direction,
+            };
+            let encoded = text_roundtrip(encode_type(&heap, &interner).unwrap());
+            assert_eq!(decode_type(&encoded, &mut interner).unwrap(), heap);
+        }
+    }
+    assert!(decode_type(&parse("(heap 3 #nil ∑)").unwrap(), &mut interner).is_err());
+}

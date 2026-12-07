@@ -1585,6 +1585,12 @@ type_head       := IDENTIFIER | 'modulus'
 # (`numeric_wrapper_retired`), not a production of this grammar. A width marker
 # is its own type (`width_type_sugar`); only the policy words `modulus`,
 # `saturatus` and `exactus` wrap a marker (`modulus<u32>`).
+# The built-in heap head is a type word like `queue` and `stack`, spelled by
+# the locale pack, and restricts these arguments to
+# `heap<T[, magnitudo N][, via ascendens | descendens]>` (en `size`, `asc`,
+# `desc`). T is required and first; N is a compile-time natural, including 0.
+# Bracket capacities and direction glyphs or holes are not heap arguments.
+# Omitted direction is the same type as explicit ascending, not inference.
 type_arguments  := '<' type_argument (',' type_argument)* '>'
 type_argument   := labeled_type_argument | policy_arg | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
 # Bounded capacities use `[...]` canonically: `textus[N]` / `textus[_]`
@@ -1943,10 +1949,11 @@ iuncta_expr := 'iuncta' type_arguments '[' argument_list? ']'
 # builds the stated list from its elements (an `array_literal` body), and
 # `lista<_> [ … ]` infers the element type. A tensor, vector, or matrix type
 # word before `[` is the retired bare type form and stays
-# `PARSE030 constructor_requires_empty_braces`.
+# `PARSE030 constructor_requires_empty_braces`. A heap typed constructor
+# accepts only empty braces: `heap<T> {}`.
 json_literal := '{' (json_member (',' json_member)*)? '}'
 json_member  := STRING ':' json_value
-typed_constructor := type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
+typed_constructor := (type_annotation | hole_type) ('{' field_list? '}' construction_source? | json_literal) | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
 field_list := field_init (',' field_init)*
 field_init := (field_key ('←' | '=') expression) | (field_key '↤' expression via_clause? inline_default?) | IDENTIFIER
 field_key := IDENTIFIER | STRING | '[' expression ']'

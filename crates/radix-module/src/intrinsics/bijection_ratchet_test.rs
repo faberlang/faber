@@ -174,6 +174,16 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
             "numerus",
             "0",
         )],
+        IntrinsicReceiver::Heap => vec![dtype(
+            "numerus",
+            "heap<numerus>",
+            "varia heap<numerus> r ← vacua",
+            "",
+            "",
+            "1",
+            "numerus",
+            "0",
+        )],
         IntrinsicReceiver::Tensor => vec![
             dtype(
                 "tf32",

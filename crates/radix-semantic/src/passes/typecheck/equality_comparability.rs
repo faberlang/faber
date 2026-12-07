@@ -68,7 +68,11 @@ impl TypeChecker<'_> {
             | Type::Promise(_)
             | Type::PromiseFailable(_, _)
             | Type::Func(_)
-            | Type::Interface(_) => (true, None),
+            | Type::Interface(_)
+            // A heap has no element order to compare: two heaps that yield the
+            // same removals may hold different internal layouts, and no
+            // target carrier implements heap equality.
+            | Type::Heap { .. } => (true, None),
             Type::Option(t)
             | Type::Ref(_, t)
             | Type::Alias(_, t)

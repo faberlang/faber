@@ -1355,3 +1355,225 @@ fn empty_error_channel_imports_as_infallible_callable_and_promise() {
         }
     }
 }
+
+#[test]
+fn heap_file_interface_preserves_analyzed_types() {
+    let source = include_str!("../../../corpus/behavior/heap/direction-reemit/main.fab")
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1;
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = crate::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = crate::analyze(
+        parsed.program.as_ref().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let radix_hir::HirItemKind::Function(function) = &analysis.hir.as_ref().unwrap().items[0].kind
+    else {
+        panic!("function")
+    };
+    let german =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("de"))
+            .unwrap();
+    let formatted = crate::format_type::format_faber_type_for_locale(
+        function.params[2].ty,
+        &analysis.types,
+        &parsed.interner,
+        Some(&german),
+        &|_| "unused".into(),
+    );
+    assert_eq!(formatted, "heap<ganzzahl, über absteigend>");
+    for (param, direction, capacity) in function
+        .params
+        .iter()
+        .zip([
+            (radix_types::HeapDirection::Ascending, None),
+            (radix_types::HeapDirection::Ascending, None),
+            (radix_types::HeapDirection::Descending, None),
+            (radix_types::HeapDirection::Descending, Some(8)),
+        ])
+        .map(|(p, (d, c))| (p, d, c))
+    {
+        let snapshot =
+            snapshot_interface_type(param.ty, &analysis.types, &parsed.interner).unwrap();
+        let mut interface = FileInterface::new();
+        interface.insert(FileExport {
+            name: "Priority".to_owned(),
+            kind: FileExportKind::TypeAlias(crate::file_interface::InterfaceAliasExport {
+                name: "Priority".to_owned(),
+                params: vec![],
+                body: snapshot.clone(),
+            }),
+        });
+        let consumer_source =
+            "import from \"./producer\" let producer\nfn useheap(producer.Priority h) → void {}";
+        let mut consumer = radix_parser::parse(radix_lexer::lex_with_locale_pack(
+            consumer_source,
+            config.locale_pack.as_ref().unwrap(),
+        ));
+        assert!(consumer.success(), "{:?}", consumer.errors);
+        let mut consumer_config = crate::PassConfig::base();
+        consumer_config.locale_pack = config.locale_pack.clone();
+        consumer_config
+            .file_interfaces
+            .insert("producer".into(), interface);
+        let consumer_analysis = crate::analyze(
+            consumer.program.as_ref().unwrap(),
+            &consumer_config,
+            &mut consumer.interner,
+        );
+        assert!(
+            consumer_analysis.success(),
+            "{:?}",
+            consumer_analysis.diagnostics
+        );
+        let radix_hir::HirItemKind::Function(consumer_function) =
+            &consumer_analysis.hir.as_ref().unwrap().items[1].kind
+        else {
+            panic!("consumer function")
+        };
+        let consumer_snapshot = snapshot_interface_type(
+            consumer_function.params[0].ty,
+            &consumer_analysis.types,
+            &consumer.interner,
+        )
+        .unwrap();
+        assert_eq!(consumer_snapshot, snapshot);
+        let mut target_types = TypeTable::new();
+        let mut target_interner = Interner::new();
+        let imported =
+            import_interface_type(&snapshot, &mut target_types, &mut target_interner).unwrap();
+        let Type::Heap {
+            element,
+            capacity: actual,
+            direction: actual_direction,
+        } = target_types.get(imported)
+        else {
+            panic!("heap")
+        };
+        assert!(matches!(
+            target_types.get(*element),
+            Type::Primitive(Primitive::Int)
+        ));
+        assert_eq!(*actual_direction, direction);
+        assert_eq!(
+            actual.map(|i| match target_types.get_index(i) {
+                IndexExpr::Literal(n) => *n,
+                other => panic!("{other:?}"),
+            }),
+            capacity
+        );
+    }
+}
+
+#[test]
+fn heap_file_interface_preserves_generic_capacity() {
+    let source = "fn f<size N>(heap<int, size N, via desc> h) → void {}";
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = crate::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = crate::analyze(
+        parsed.program.as_ref().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let radix_hir::HirItemKind::Function(function) = &analysis.hir.as_ref().unwrap().items[0].kind
+    else {
+        panic!("function")
+    };
+    let snapshot =
+        snapshot_interface_type(function.params[0].ty, &analysis.types, &parsed.interner).unwrap();
+    assert!(
+        matches!(&snapshot, InterfaceTypeSnapshot::Heap(_, Some(InterfaceIndexSnapshot::Param(name)), radix_types::HeapDirection::Descending) if name == "N")
+    );
+    let mut consumer_types = TypeTable::new();
+    let mut consumer_interner = Interner::new();
+    consumer_interner.intern("different symbol");
+    let imported =
+        import_interface_type(&snapshot, &mut consumer_types, &mut consumer_interner).unwrap();
+    let Type::Heap {
+        capacity: Some(capacity),
+        direction,
+        ..
+    } = consumer_types.get(imported)
+    else {
+        panic!("bounded heap")
+    };
+    assert_eq!(*direction, radix_types::HeapDirection::Descending);
+    assert!(
+        matches!(consumer_types.get_index(*capacity), IndexExpr::Param(name) if consumer_interner.resolve(*name) == "N")
+    );
+}
+
+#[test]
+fn heap_file_interface_applies_exported_alias_parameters() {
+    use crate::file_interface::{InterfaceAliasExport, InterfaceGenericParam};
+
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    let source = "type Priority<T, size N> = heap<T, size N, via desc>";
+    let mut producer = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(producer.success(), "{:?}", producer.errors);
+    let mut config = crate::PassConfig::base();
+    config.locale_pack = Some(pack.clone());
+    let analysis = crate::analyze(
+        producer.program.as_ref().unwrap(),
+        &config,
+        &mut producer.interner,
+    );
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let radix_hir::HirItemKind::TypeAlias(alias) = &analysis.hir.as_ref().unwrap().items[0].kind
+    else {
+        panic!("alias")
+    };
+    let body = snapshot_interface_type(alias.ty, &analysis.types, &producer.interner).unwrap();
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "Priority".to_owned(),
+        kind: FileExportKind::TypeAlias(InterfaceAliasExport {
+            name: "Priority".to_owned(),
+            params: vec![
+                InterfaceGenericParam::new("T", GenericParamKind::Type),
+                InterfaceGenericParam::new("N", GenericParamKind::Size),
+            ],
+            body,
+        }),
+    });
+    config
+        .file_interfaces
+        .insert("producer".into(), interface.clone());
+    config
+        .file_interfaces
+        .insert("./producer".into(), interface);
+    let source = r#"import from "./producer" let producer
+import from "./producer" let { Priority }
+type Local = producer.Priority<int, size 3>
+fn useheap(mut Priority<int, size 3> h) → int ∪ none ⇥ string {
+    h.push(2)
+    h ⇇ 1
+    return h.pop()
+}
+fn keep(Local h) → heap<int, size 3, via desc> { return h }
+"#;
+    let mut consumer = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(consumer.success(), "{:?}", consumer.errors);
+    let analysis = crate::analyze(
+        consumer.program.as_ref().unwrap(),
+        &config,
+        &mut consumer.interner,
+    );
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+}

@@ -454,6 +454,15 @@ impl Validator<'_, '_> {
         items: &[MirAggregateItem],
         span: Span,
     ) {
+        if matches!(self.type_kind(aggregate_ty), Type::Heap { .. })
+            && (!matches!(kind, MirAggregateKind::Array) || !items.is_empty())
+        {
+            self.error(
+                span,
+                "heap aggregate construction requires an empty array payload",
+            );
+            return;
+        }
         let element_ty = self.collection_element_type(kind, aggregate_ty, span);
         for item in items {
             let (value, is_spread) = unpack_aggregate_item(item);
@@ -488,6 +497,7 @@ impl Validator<'_, '_> {
             | Type::BoundedQueue { element: inner, .. }
             | Type::Stack(inner)
             | Type::BoundedStack { element: inner, .. }
+            | Type::Heap { element: inner, .. }
             | Type::Set(inner) => Some(MirType::semantic(*inner)),
             Type::Primitive(Primitive::Value) if matches!(kind, MirAggregateKind::Array) => {
                 // Dynamic array elements have no single expected static type, but

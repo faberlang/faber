@@ -1675,6 +1675,17 @@ pub(super) fn import_semantic_type_with_nominal(
             let inner = import_semantic_type_with_nominal(source, target, inner, imported, nominal);
             target.stack(inner)
         }
+        Type::Heap {
+            element,
+            capacity,
+            direction,
+        } => {
+            let element =
+                import_semantic_type_with_nominal(source, target, element, imported, nominal);
+            let capacity = capacity
+                .map(|capacity| import_index_expr_with_nominal(source, target, capacity, nominal));
+            target.heap(element, capacity, direction)
+        }
         Type::AsyncCursor(item, alternate) => {
             let item = import_semantic_type_with_nominal(source, target, item, imported, nominal);
             let alternate =

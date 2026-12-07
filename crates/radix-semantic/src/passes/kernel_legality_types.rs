@@ -131,6 +131,7 @@ impl Walk<'_> {
             Type::Array(_) => Some(CollectionKind::List.canonical_name()),
             Type::Queue(_) => Some(CollectionKind::Queue.canonical_name()),
             Type::Stack(_) => Some(CollectionKind::Stack.canonical_name()),
+            Type::Heap { .. } => Some(CollectionKind::Heap.canonical_name()),
             Type::Map(..) => Some(CollectionKind::Map.canonical_name()),
             Type::Ledger(..) => Some(CollectionKind::Ledger.canonical_name()),
             Type::Set(_) => Some(CollectionKind::Set.canonical_name()),

@@ -70,6 +70,14 @@ pub(crate) fn substitute_alias_params(
             let element = substitute_alias_params(types, element, vars);
             types.bounded_queue(element, capacity)
         }
+        Type::Heap {
+            element,
+            capacity,
+            direction,
+        } => {
+            let element = substitute_alias_params(types, element, vars);
+            types.heap(element, capacity, direction)
+        }
         Type::Stack(inner) => {
             let inner = substitute_alias_params(types, inner, vars);
             types.stack(inner)
@@ -269,6 +277,15 @@ pub fn freshen_alias_index_holes(types: &mut TypeTable, ty: TypeId) -> TypeId {
             let element = freshen_alias_index_holes(types, element);
             let capacity = freshen_index_holes(types, capacity);
             types.bounded_queue(element, capacity)
+        }
+        Type::Heap {
+            element,
+            capacity,
+            direction,
+        } => {
+            let element = freshen_alias_index_holes(types, element);
+            let capacity = capacity.map(|capacity| freshen_index_holes(types, capacity));
+            types.heap(element, capacity, direction)
         }
         Type::Stack(inner) => {
             let inner = freshen_alias_index_holes(types, inner);

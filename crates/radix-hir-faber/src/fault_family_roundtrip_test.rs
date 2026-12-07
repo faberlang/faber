@@ -977,3 +977,100 @@ fn closure_then_shape_roundtrips_in_both_locales() {
         }
     }
 }
+
+#[test]
+fn heap_directions_survive_authored_type_emission() {
+    let source = include_str!("../../../corpus/behavior/heap/direction-reemit/main.fab")
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1;
+    let pack = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("en"),
+    )
+    .unwrap();
+    let mut parsed = parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().unwrap();
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(&program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let surface = EnSurface(radix_semantic::locale::KeywordSurface::locale(
+        config.locale_pack.as_ref().unwrap(),
+    ));
+    let emitted = FaberCodegen::new(&analysis.types, &parsed.interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &surface,
+        )
+        .unwrap()
+        .code;
+    assert!(emitted.contains("heap<int, via desc>"), "{emitted}");
+    assert!(emitted.contains("heap<int, size 8, via desc>"), "{emitted}");
+    assert!(!emitted.contains("via asc"), "{emitted}");
+    let mut reparsed = parse(lex_with_locale_pack(
+        &emitted,
+        config.locale_pack.as_ref().unwrap(),
+    ));
+    assert!(reparsed.success(), "{:?}: {emitted}", reparsed.errors);
+    let program = reparsed.program.take().unwrap();
+    let result = radix_semantic::analyze(&program, &config, &mut reparsed.interner);
+    assert!(result.success(), "{:?}: {emitted}", result.diagnostics);
+}
+
+#[test]
+fn descending_heap_emits_localized_via_and_round_trips() {
+    let source = include_str!("../../../corpus/behavior/heap/direction-reemit/main.fab")
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1;
+    let english = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("en"),
+    )
+    .unwrap();
+    let german = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("de"),
+    )
+    .unwrap();
+    let mut parsed = parse(lex_with_locale_pack(source, &english));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(english);
+    let analysis = radix_semantic::analyze(
+        parsed.program.as_ref().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let surface = EnSurface(radix_semantic::locale::KeywordSurface::locale(&german));
+    let radix_hir::HirItemKind::Function(function) = &analysis.hir.as_ref().unwrap().items[0].kind
+    else {
+        panic!("function")
+    };
+    let canonical = FaberCodegen::new(&analysis.types, &parsed.interner).type_to_faber(
+        function.params[3].ty,
+        &Default::default(),
+        &surface,
+    );
+    assert_eq!(canonical, "heap<ganzzahl, größe 8, über absteigend>");
+    let emitted = FaberCodegen::new(&analysis.types, &parsed.interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &surface,
+        )
+        .unwrap()
+        .code;
+    assert!(emitted.contains("größe 8, über absteigend"), "{emitted}");
+    assert!(!emitted.contains("via desc"), "{emitted}");
+    let mut reparsed = parse(lex_with_locale_pack(&emitted, &german));
+    assert!(reparsed.success(), "{:?}: {emitted}", reparsed.errors);
+    config.locale_pack = Some(german);
+    let result = radix_semantic::analyze(
+        reparsed.program.as_ref().unwrap(),
+        &config,
+        &mut reparsed.interner,
+    );
+    assert!(result.success(), "{:?}: {emitted}", result.diagnostics);
+}

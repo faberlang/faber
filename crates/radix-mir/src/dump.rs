@@ -1014,6 +1014,10 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::TensorFma => "tensor_fma",
         MirCollectionOp::Argsort => "argsort",
         MirCollectionOp::TopK => "topk",
+        MirCollectionOp::HeapPush => "heap_push",
+        MirCollectionOp::HeapPop => "heap_pop",
+        MirCollectionOp::HeapPeek => "heap_peek",
+        MirCollectionOp::HeapIsFull => "heap_is_full",
     }
 }
 

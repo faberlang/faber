@@ -745,6 +745,46 @@ impl TypeChecker<'_> {
                     self.validate_complex_types_in_inner(inner, span, seen)
                 }
             }
+            Type::Heap {
+                element, capacity, ..
+            } => {
+                let element = self.value_carrier_type(element);
+                let invalid_element = !crate::heap_type::orderable(self.types, element);
+                if invalid_element {
+                    let id = radix_diagnostics::DiagnosticId::HeapElementUnordered;
+                    if !self
+                        .errors
+                        .iter()
+                        .any(|error| error.diagnostic_id == Some(id) && error.span == span)
+                    {
+                        self.invalid_operand_types_with_args(
+                            id,
+                            span,
+                            &[("type", self.format_type_for_diagnostic(element))],
+                        );
+                    }
+                }
+                let invalid_capacity = capacity.is_some_and(|capacity| {
+                    let capacity = self.canonicalize_index(capacity);
+                    !matches!(
+                        self.types.get_index(capacity),
+                        radix_types::IndexExpr::Literal(_)
+                            | radix_types::IndexExpr::Param(_)
+                            | radix_types::IndexExpr::Infer(_)
+                    )
+                });
+                if invalid_capacity {
+                    let id = radix_diagnostics::DiagnosticId::BoundedCapacityNotNatural;
+                    if !self
+                        .errors
+                        .iter()
+                        .any(|error| error.diagnostic_id == Some(id) && error.span == span)
+                    {
+                        self.invalid_operand_types(id, span);
+                    }
+                }
+                invalid_element || invalid_capacity
+            }
             Type::Alias(_, inner)
             | Type::Array(inner)
             | Type::RangedArray { element: inner, .. }
@@ -891,7 +931,7 @@ impl TypeChecker<'_> {
         err
     }
 
-    /// Revalidate complex components and tensor-family elements in an instantiated signature.
+    /// Revalidate constrained carrier elements in an instantiated signature.
     pub(super) fn validate_complex_components_in_sig(&mut self, sig: &FuncSig, span: Span) -> bool {
         let mut err = false;
         for param in &sig.params {
@@ -904,7 +944,7 @@ impl TypeChecker<'_> {
         err
     }
 
-    /// Revalidate complex components and tensor elements inside generic bodies for every
+    /// Revalidate constrained carriers inside generic bodies for every
     /// recorded generic call site (including types absent from the signature).
     pub(super) fn validate_resolved_generic_call_bodies(&mut self, hir: &HirModule) {
         if self.types.resolved_generic_calls.is_empty() {
@@ -1042,6 +1082,7 @@ fn type_mentions_complex(
     }
     match types.get(ty) {
         Type::Complex(_)
+        | Type::Heap { .. }
         | Type::SymbolicDecimal { .. }
         | Type::Tensor(_, _)
         | Type::Vector(_, _)

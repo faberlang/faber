@@ -2193,6 +2193,7 @@ impl TypeChecker<'_> {
                     | Type::BoundedQueue { .. }
                     | Type::Stack(_)
                     | Type::BoundedStack { .. }
+                    | Type::Heap { .. }
                     | Type::Map(_, _)
                     | Type::Ledger(_, _)
                     | Type::Set(_)
@@ -2242,7 +2243,19 @@ impl TypeChecker<'_> {
         }
         // An optional / union slot (`list<T> ∪ none`) hands the literal its
         // single collection member, as for a list literal.
+        let resolved = self.value_carrier_type(resolved);
         let resolved = self.vacua_collection_member(resolved).unwrap_or(resolved);
+        if let Type::Heap { element, .. } = *self.types.get(resolved) {
+            let element = self.resolve_inferred_type(element);
+            if !crate::heap_type::orderable(self.types, element) {
+                self.invalid_operand_types_with_args(
+                    radix_diagnostics::DiagnosticId::HeapElementUnordered,
+                    span,
+                    &[("type", self.format_type_for_diagnostic(element))],
+                );
+                return self.error_type;
+            }
+        }
 
         // A length range never admits the empty list: its low end is at
         // least one (`list<T, size 0…N>` is the bounded list), so `empty` in such a
@@ -2258,6 +2271,7 @@ impl TypeChecker<'_> {
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
             | Type::BoundedStack { .. }
+            | Type::Heap { .. }
             | Type::Map(_, _)
             | Type::Ledger(_, _)
             | Type::Set(_) => {

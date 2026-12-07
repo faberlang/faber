@@ -1,0 +1,42 @@
++++ toml
+embed = true
+term = "heap"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "typus_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "functio_decl", "param_list", "parameter", "return_clause"]
+category = "list"
+canonical = false
+summary = "Heap priority-queue types with optional size and direction generic arguments."
+syntax = "heap<T[, size N][, via asc | desc]>"
+related = ["heap", "queue", "stack"]
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# heap<T[, size N][, via asc | desc]> — declaration surface
+# =============================================================================
+#
+# The unwritten direction is ascending and `heap<T>` is the same type as
+# `heap<T, via asc>`; `heap<T, via desc>` is a distinct type. The capacity
+# slot is optional and precedes the direction slot.
+# =============================================================================
+
+type IntHeap = heap<int>
+
+type AscendingIntHeap = heap<int, via asc>
+
+type DescendingIntHeap = heap<int, via desc>
+
+type BoundedIntHeap = heap<int, size 8>
+
+type BoundedDescendingIntHeap = heap<int, size 8, via desc>
+
+fn accepts(heap<int> h, heap<int, via desc> d, heap<int, size 8> b, heap<int, size 8, via desc> bd) → void {
+}
+
+fn same_default(heap<int> h) → heap<int, via asc> {
+    return h
+}

@@ -721,6 +721,15 @@ impl TypeChecker<'_> {
             HirExpressionKind::Ascribe {
                 source,
                 target,
+                entries: None,
+            } if matches!(source.kind, HirExpressionKind::Empty)
+                && matches!(self.types.get(*target), Type::Heap { .. }) =>
+            {
+                self.check_expr_with_expected(source, Some(*target))
+            }
+            HirExpressionKind::Ascribe {
+                source,
+                target,
                 entries,
             } => {
                 // `_ /pattern/`: the inferred regex hole takes its type from

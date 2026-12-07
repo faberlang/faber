@@ -500,7 +500,7 @@ impl Resolver {
 
     /// Phase 2a per namespace: remap type aliases and constant exports.
     fn install_namespace_type_aliases_and_consts(
-        &self,
+        &mut self,
         ctx: &mut InterfaceInstallContext<'_>,
         imported: &mut ImportedFileInterface,
         skipped: &mut Vec<FileInterfaceSkippedExport>,
@@ -546,9 +546,39 @@ impl Resolver {
                     continue;
                 }
             };
+            // A heap alias needs its binder names, not only the parameter sorts:
+            // its element and capacity may refer to any corresponding declaration slot.
+            let (ty, def_id) = match &export.kind {
+                FileExportKind::TypeAlias(alias)
+                    if !alias.params.is_empty()
+                        && matches!(ctx.types.get(ty), Type::Heap { .. }) =>
+                {
+                    let id = self.fresh_def_id();
+                    self.register_imported_generic_param_descriptors(
+                        id,
+                        &alias.params,
+                        ctx.types,
+                        ctx.interner,
+                    );
+                    let alias_ty = ctx.types.intern(Type::Alias(id, ty));
+                    self.symbols.insert(
+                        id,
+                        Symbol {
+                            def_id: id,
+                            name: ctx.interner.intern(member),
+                            kind: SymbolKind::TypeAlias,
+                            ty: Some(ty),
+                            mutable: false,
+                            span: Span::default(),
+                        },
+                    );
+                    (alias_ty, Some(id))
+                }
+                _ => (ty, None),
+            };
             let exported = ImportedFileExport::Type(ImportedFileType {
                 ty,
-                def_id: None,
+                def_id,
                 methods: Vec::new(),
                 decl_param_kinds,
             });

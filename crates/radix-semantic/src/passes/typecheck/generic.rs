@@ -1602,6 +1602,16 @@ impl TypeChecker<'_> {
                 let inner = self.freshen_anonymous_type_holes(inner, holes);
                 self.types.queue(inner)
             }
+            Type::Heap {
+                element,
+                capacity,
+                direction,
+            } => {
+                let element = self.freshen_anonymous_type_holes(element, holes);
+                let capacity =
+                    capacity.map(|capacity| self.freshen_anonymous_index_holes(capacity, holes));
+                self.types.heap(element, capacity, direction)
+            }
             Type::BoundedQueue { element, capacity } => {
                 let element = self.freshen_anonymous_type_holes(element, holes);
                 let capacity = self.freshen_anonymous_index_holes(capacity, holes);
@@ -2039,6 +2049,22 @@ impl TypeChecker<'_> {
                 let inner =
                     self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
                 self.types.queue(inner)
+            }
+            Type::Heap {
+                element,
+                capacity,
+                direction,
+            } => {
+                let element = self.substitute_type_params_with_policies(
+                    element,
+                    vars,
+                    shape_vars.as_deref_mut(),
+                    policy_vars,
+                );
+                let capacity = capacity.map(|capacity| {
+                    self.substitute_index_params(capacity, shape_vars.as_deref_mut())
+                });
+                self.types.heap(element, capacity, direction)
             }
             Type::BoundedQueue { element, capacity } => {
                 let element = self.substitute_type_params_with_policies(
@@ -3202,6 +3228,7 @@ impl TypeChecker<'_> {
             | Type::BoundedArray { element: inner, .. }
             | Type::RangedArray { element: inner, .. }
             | Type::BoundedQueue { element: inner, .. }
+            | Type::Heap { element: inner, .. }
             | Type::BoundedStack { element: inner, .. } => {
                 self.validate_applied_policy_args_inner(inner, span, seen);
             }
@@ -3437,6 +3464,7 @@ fn collect_type_param_symbols(
         | Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
         | Type::BoundedQueue { element, .. }
+        | Type::Heap { element, .. }
         | Type::BoundedStack { element, .. } => collect(*element, seen_types, symbols),
         Type::Func(signature) => {
             for param in &signature.params {
@@ -3504,6 +3532,9 @@ fn type_mentions_size(
         | Type::Ref(_, inner)
         | Type::Alias(_, inner)
         | Type::RangedArray { element: inner, .. } => type_mentions_size(*inner, sym, types, seen),
+        Type::Heap {
+            element, capacity, ..
+        } => capacity.is_some_and(has_index) || type_mentions_size(*element, sym, types, seen),
         Type::Range(inner, idx)
         | Type::Tensor(inner, idx)
         | Type::Vector(inner, idx)
@@ -3602,6 +3633,11 @@ fn first_index_arithmetic_error_in_type(
         | radix_types::Type::Option(inner)
         | radix_types::Type::Ref(_, inner)
         | radix_types::Type::Alias(_, inner) => check_type(*inner, seen_types, seen_indices),
+        radix_types::Type::Heap {
+            element, capacity, ..
+        } => capacity
+            .and_then(|capacity| check_index(capacity, seen_indices))
+            .or_else(|| check_type(*element, seen_types, seen_indices)),
         radix_types::Type::BoundedArray { element, capacity }
         | radix_types::Type::BoundedQueue { element, capacity }
         | radix_types::Type::BoundedStack { element, capacity } => {

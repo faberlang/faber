@@ -413,7 +413,8 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
         | Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
         | Type::BoundedQueue { element, .. }
-        | Type::BoundedStack { element, .. } => vec![*element],
+        | Type::BoundedStack { element, .. }
+        | Type::Heap { element, .. } => vec![*element],
         Type::PromiseFailable(first, alternate) | Type::AsyncCursor(first, alternate) => {
             vec![*first, *alternate]
         }

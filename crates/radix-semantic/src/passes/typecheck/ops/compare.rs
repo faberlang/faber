@@ -522,6 +522,15 @@ impl TypeChecker<'_> {
             if !matches!(op, HirBinOp::Is | HirBinOp::IsNot) {
                 let left = self.equality_operand_carrier(lhs, lhs_ty);
                 let right = self.equality_operand_carrier(rhs, rhs_ty);
+                if self.types.equals(left, right) && self.is_heap_equality_carrier(left) {
+                    // No target carrier compares heaps: equal removal order
+                    // does not imply an equal internal layout.
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::HeapEqualityUnsupported,
+                        lhs.span,
+                    );
+                }
                 if self.types.equals(left, right) && self.is_nominal_equality_carrier(left) {
                     let (bad, field) = self.equality_non_comparable_field(left);
                     if bad {
@@ -554,6 +563,18 @@ impl TypeChecker<'_> {
                 Type::Alias(_, inner) | Type::Option(inner) => ty = *inner,
                 Type::Applied(base, _) => ty = *base,
                 Type::Struct(_) | Type::Enum(_) => return true,
+                _ => return false,
+            }
+        }
+    }
+
+    fn is_heap_equality_carrier(&self, ty: TypeId) -> bool {
+        let mut ty = self.resolve_inferred_type(ty);
+        loop {
+            ty = self.types.peel_access_marker(ty).1;
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Heap { .. } => return true,
                 _ => return false,
             }
         }
