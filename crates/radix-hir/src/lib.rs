@@ -28,6 +28,8 @@
 pub mod capture;
 pub mod comparable_keys;
 pub mod failable;
+/// Shared list-to-tensor admission facts.
+pub mod list_tensor;
 mod nodes;
 #[cfg(test)]
 mod nodes_test;
