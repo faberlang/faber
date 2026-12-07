@@ -482,6 +482,17 @@ fn is_splittable_recipe(op: radix_mir::MirCollectionOp) -> bool {
     )
 }
 
+/// Scalar reductions that can be separated from a tensor-valued continuation.
+fn is_scalar_reduction(op: radix_mir::MirCollectionOp) -> bool {
+    matches!(
+        op,
+        radix_mir::MirCollectionOp::Sum
+            | radix_mir::MirCollectionOp::TensorMean
+            | radix_mir::MirCollectionOp::TensorMax
+            | radix_mir::MirCollectionOp::TensorMin
+    )
+}
+
 /// Whether `op` is a row operation, whose recipe loads its input from one buffer and therefore
 /// cannot carry a computed prefix.
 fn is_row_recipe(op: radix_mir::MirCollectionOp) -> bool {
@@ -1105,7 +1116,17 @@ pub fn decompose_kernel_function_split(
                             | radix_mir::MirCollectionOp::TensorScatterAdd
                     )
                     && group_computes(&current);
+                // A reduction cannot also publish a tensor computed in its operand prefix.
+                // Materialize the prefix when the continuation needs one of its values.
+                let reduction_prefix_is_shared = split_recipes
+                    && is_scalar_reduction(op)
+                    && block.statements[index + 1..].iter().any(|later| {
+                        current_writes.iter().any(|local| {
+                            radix_mir::read_analysis::statement_reads_local(later, *local)
+                        })
+                    });
                 if current_has_recipe
+                    || reduction_prefix_is_shared
                     || !current_lineage.is_empty()
                     || row_stages_prefix
                     || indexed_rows_stage_prefix
@@ -1191,9 +1212,19 @@ pub fn decompose_kernel_function_split(
         } else {
             false
         };
+        // Scalar-only tails stay fused. A later tensor operation needs its own lane domain
+        // and reads the reduction result through a materialized scalar buffer.
         if current_has_recipe
             && (!is_plain_move(statement) || (isolated_group && !forwards_current))
-            && ((split_recipes && group_recipe(&current).is_some_and(is_splittable_recipe))
+            && ((split_recipes
+                && group_recipe(&current).is_some_and(|op| {
+                    is_splittable_recipe(op)
+                        || (is_scalar_reduction(op)
+                            && block.statements[index..].iter().any(|later| {
+                                radix_mir::collection_ops::statement_collection_op(later)
+                                    .is_some_and(is_elementwise_collection_op)
+                            }))
+                }))
                 || isolated_group)
         {
             close_current(

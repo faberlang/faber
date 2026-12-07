@@ -2235,16 +2235,20 @@ impl<'a> KernelBuilder<'a> {
         ) else {
             return false;
         };
-        let plain_count = decompose_kernel_function_split(
+        let plain = decompose_kernel_function_split(
             function,
             validation,
             limit,
             self.resident_transposes,
             false,
         )
-        .ok()
-        .map(|plain| plain.subchains.len());
-        if plain_count == Some(split.subchains.len()) {
+        .ok();
+        // Equal group counts need not mean equal boundaries: splitting after a
+        // reduction can move a computed operand into the next reduction's group.
+        if plain
+            .as_ref()
+            .is_some_and(|plain| plain.subchains == split.subchains)
+        {
             return false;
         }
         let Ok(mut types) = TypeTable::from_snapshot(validation.types.snapshot()) else {
