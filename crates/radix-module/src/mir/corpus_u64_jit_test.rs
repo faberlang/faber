@@ -10,90 +10,10 @@
 #[cfg(feature = "mir-clif")]
 #[test]
 fn u64_corpus_neighbors_execute_clif_jit() {
-    use std::ffi::c_void;
-    use std::sync::Mutex;
+    const CHILD_CASE: &str = "FABER_TEST_U64_JIT_CASE";
+    const STDOUT_START: &str = "--- corpus stdout ---\n";
+    const STDOUT_END: &str = "--- end corpus stdout ---\n";
 
-    static TRAPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    static UNSUPPORTED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
-
-    extern "C" fn boundary(_: *const c_void) {}
-    extern "C" fn tokens(
-        _: *const c_void,
-        _: *const u8,
-        _: i64,
-        _: *const u8,
-        _: i64,
-        _: *const u8,
-        _: i64,
-        _: *const u8,
-        _: i64,
-    ) {
-    }
-    unsafe extern "C" fn trap(suffix: *const u8, length: i64) {
-        // SAFETY: the runtime hands a live suffix slice; the test records its text.
-        let text = unsafe { std::slice::from_raw_parts(suffix, length.max(0) as usize) };
-        TRAPS
-            .lock()
-            .unwrap()
-            .push(String::from_utf8_lossy(text).into_owned());
-    }
-    unsafe extern "C" fn trap_store(_value: i64, suffix: *const u8, length: i64, _unsigned: i8) {
-        // SAFETY: the runtime hands a live suffix slice; the test records its text.
-        let text = unsafe { std::slice::from_raw_parts(suffix, length.max(0) as usize) };
-        TRAPS
-            .lock()
-            .unwrap()
-            .push(String::from_utf8_lossy(text).into_owned());
-    }
-    unsafe extern "C" fn trap_store_wide(_low: i64, _high: i64, suffix: *const u8, length: i64, _unsigned: i8) {
-        // SAFETY: the runtime hands a live suffix slice; the test records its text.
-        let text = unsafe { std::slice::from_raw_parts(suffix, length.max(0) as usize) };
-        TRAPS
-            .lock()
-            .unwrap()
-            .push(String::from_utf8_lossy(text).into_owned());
-    }
-    unsafe extern "C" fn trap_conversion(suffix: *const u8, length: i64) {
-        // SAFETY: the runtime hands a live suffix slice; the test records its text.
-        let text = unsafe { std::slice::from_raw_parts(suffix, length.max(0) as usize) };
-        TRAPS
-            .lock()
-            .unwrap()
-            .push(String::from_utf8_lossy(text).into_owned());
-    }
-    unsafe extern "C" fn print_wide(arena: *mut Vec<String>, _: i32, low: i64, high: i64) {
-        // SAFETY: the test passes a live output vector as the arena for this invocation.
-        unsafe { &mut *arena }.push(((i128::from(high) << 64) | i128::from(low as u64)).to_string());
-    }
-    unsafe extern "C" fn print_int(arena: *mut Vec<String>, _: i32, value: i64) {
-        // SAFETY: the test passes a live output vector as the arena for this invocation.
-        unsafe { &mut *arena }.push(value.to_string());
-    }
-    unsafe extern "C" fn print_f64(arena: *mut Vec<String>, _: i32, value: f64, _narrow: i32) {
-        // SAFETY: the test passes a live output vector as the arena for this invocation.
-        unsafe { &mut *arena }.push(format!("{value}"));
-    }
-    unsafe extern "C" fn print_bool(arena: *mut Vec<String>, _: i32, value: i8) {
-        // SAFETY: the test passes a live output vector as the arena for this invocation.
-        unsafe { &mut *arena }.push(if value != 0 { "true" } else { "false" }.to_string());
-    }
-    unsafe extern "C" fn print_text(arena: *mut Vec<String>, _: i32, _handle: *const c_void) {
-        // SAFETY: the test passes a live output vector as the arena for this invocation.
-        UNSUPPORTED.lock().unwrap().push("print_text");
-        unsafe { &mut *arena }.push("<text>".to_string());
-    }
-    unsafe extern "C" fn print_bits(arena: *mut Vec<String>, _: i32, _pattern: i64, _width: i32) {
-        // SAFETY: the test passes a live output vector as the arena for this invocation.
-        UNSUPPORTED.lock().unwrap().push("print_bits");
-        unsafe { &mut *arena }.push("<bits>".to_string());
-    }
-    // Every other runtime symbol is outside this harness: recording it keeps the
-    // case honest instead of feeding the program a fabricated result.
-    unsafe extern "C" fn unsupported() {
-        UNSUPPORTED.lock().unwrap().push("runtime symbol");
-    }
-
-    // Corpus programs whose whole runtime surface is integer/boolean printing.
     let cases = [
         "keyword/numerus/sized-numerus.fab",
         "concept/unsigned-param/unsigned-param.fab",
@@ -107,71 +27,84 @@ fn u64_corpus_neighbors_execute_clif_jit() {
         "../behavior/saturating-word/saturating-word-shifts-saturate-at-the-store/main.fab",
     ];
 
-    for case in cases {
+    let child_case = std::env::var(CHILD_CASE).ok();
+    let cases = match child_case.as_deref() {
+        Some(case) => {
+            let index = cases
+                .iter()
+                .position(|&candidate| candidate == case)
+                .unwrap_or_else(|| panic!("unknown corpus case: {case}"));
+            &cases[index..=index]
+        }
+        None => &cases[..],
+    };
+    for &case in cases {
         let path = format!("{}/../../corpus/reference/{case}", env!("CARGO_MANIFEST_DIR"));
         let fixture = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{case} unreadable"));
-        let source = fixture
-            .split_once("+++ faber\n")
-            .map(|(_, rest)| rest)
-            .unwrap_or_else(|| panic!("{case} has no faber section"));
-        let (source, expected_stdout) = match source.split_once("+++ text stdout\n") {
-            Some((source, expected)) => (source, expected.trim()),
-            None => (source, ""),
-        };
-        let source = format!("{}+++ faber\n{source}", fixture.split_once("+++ faber\n").unwrap().0);
+        assert!(fixture.contains("+++ faber\n"), "{case} has no faber section");
+        let (source, expected_stdout) = fixture
+            .split_once("+++ text stdout\n")
+            .unwrap_or_else(|| panic!("{case} has no stdout golden"));
 
-        TRAPS.lock().unwrap().clear();
-        UNSUPPORTED.lock().unwrap().clear();
-        let symbols = radix_mir_clif::abi::RUNTIME_SYMBOLS
-            .iter()
-            .map(|symbol| {
-                (
-                    symbol.name,
-                    match symbol.name {
-                        "__faber_clif_v1_call_enter" | "__faber_clif_v1_call_leave" => boundary as *const u8,
-                        "__faber_clif_v1_set_display_tokens" => tokens as *const u8,
-                        "__faber_clif_v1_print_wide" => print_wide as *const u8,
-                        "__faber_clif_v1_print_i64" => print_int as *const u8,
-                        "__faber_clif_v1_print_f64" => print_f64 as *const u8,
-                        "__faber_clif_v1_print_bool" => print_bool as *const u8,
-                        "__faber_clif_v1_print_text" => print_text as *const u8,
-                        "__faber_clif_v1_print_bits" => print_bits as *const u8,
-                        "__faber_clif_v1_trap" => trap as *const u8,
-                        "__faber_clif_v1_trap_store" => trap_store as *const u8,
-                        "__faber_clif_v1_trap_store_wide" => trap_store_wide as *const u8,
-                        "__faber_clif_v1_trap_conversion" => trap_conversion as *const u8,
-                        _ => unsupported as *const u8,
-                    },
-                )
-            })
-            .collect();
+        if child_case.is_none() {
+            // A production runtime trap exits the process. Isolate each image so a trap
+            // reports the failing corpus case instead of stopping the entire test binary.
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "mir::corpus_u64_jit_test::u64_corpus_neighbors_execute_clif_jit",
+                    "--nocapture",
+                ])
+                .env(CHILD_CASE, case)
+                .output()
+                .unwrap_or_else(|err| panic!("{case}: could not spawn JIT test: {err}"));
+            let stdout = String::from_utf8(output.stdout).expect("UTF-8 JIT output");
+            assert!(
+                output.status.success(),
+                "{case}: JIT child failed ({}):\n{stdout}\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr),
+            );
+            let actual = stdout
+                .split_once(STDOUT_START)
+                .and_then(|(_, rest)| rest.rsplit_once(STDOUT_END))
+                .unwrap_or_else(|| panic!("{case}: missing JIT output delimiters: {stdout:?}"))
+                .0;
+            assert_eq!(
+                actual.strip_suffix('\n').unwrap_or(actual),
+                expected_stdout.trim(),
+                "{case} stdout mismatch"
+            );
+            continue;
+        }
+
+        faber_cli::package::register_clif_runtime();
+        let runtime = crate::installed_clif_runtime().expect("linked CLIF runtime");
+        let host = crate::installed_clif_host_ops().expect("linked CLIF host operations");
         let session = crate::Session::new(
             crate::Config::default()
                 .with_target(crate::Target::MirClif)
                 .with_latin_locale()
                 .with_dev_locale_root()
-                .with_clif_engine(crate::ClifEngine::Jit(crate::ClifRuntimeTable::new(symbols))),
+                .with_clif_engine(crate::ClifEngine::Jit(runtime.clone())),
         );
         let result =
-            crate::driver::compile(&session, "corpus.fab", &source, crate::driver::ModuleCompileRequest::default());
-        assert!(
-            result.success(),
-            "{case} declined to compile: {:?}",
-            result.diagnostics.first().map(|d| format!("{:?}", d.code))
-        );
+            crate::driver::compile(&session, "corpus.fab", source, crate::driver::ModuleCompileRequest::default());
+        assert!(result.success(), "{case} declined to compile: {:?}", result.diagnostics);
         let Some(crate::Output::ClifJit(output)) = result.output else {
             panic!("{case} produced no JIT image");
         };
-        let mut printed = Vec::<String>::new();
-        // SAFETY: the image stays alive, and its invoked runtime callbacks use this live vector.
-        let status = unsafe { (output.program.incipit())((&raw mut printed).cast()) };
-        assert_eq!(status, 0, "{case} exited with {status}");
-        assert!(TRAPS.lock().unwrap().is_empty(), "{case} trapped: {:?}", TRAPS.lock().unwrap());
-        assert!(
-            UNSUPPORTED.lock().unwrap().is_empty(),
-            "{case} needs runtime symbols the harness does not provide"
-        );
-        assert_eq!(printed.join("\n"), expected_stdout, "{case} stdout mismatch");
+        print!("{STDOUT_START}");
+        let mut status = None;
+        // SAFETY: the arena and imports come from the same linked runtime, and
+        // the image is live throughout the call.
+        unsafe {
+            (host.run_with_arena)(Vec::new(), &mut |arena| {
+                status = Some((output.program.incipit())(arena.cast_mut()));
+            });
+        }
+        assert_eq!(status, Some(0), "{case} failed");
+        print!("{STDOUT_END}");
     }
 }
 
