@@ -77,7 +77,7 @@ impl TypeChecker<'_> {
     ///
     /// `param_idx` is zero-based, including the filtered text at position zero. Only positions
     /// one and two of a recognized function name qualify, and `param_ty` must resolve to
-    /// unbounded `textus` in this arena. Returns false for bounded text and other carriers.
+    /// unbounded `textus` or its nullable form in this arena. Returns false for bounded text and other carriers.
     /// `item.rs` stores a true result on the parameter binding for use in the function body.
     pub fn interval_bound_param_is_scalar_text(
         &self,
@@ -87,7 +87,12 @@ impl TypeChecker<'_> {
     ) -> bool {
         Self::is_interval_bound_helper_name(func_name)
             && INTERVAL_BOUND_PARAM_INDICES.contains(&param_idx)
-            && self.is_text(param_ty)
+            && self.is_interval_bound_text(param_ty)
+    }
+
+    fn is_interval_bound_text(&self, ty: TypeId) -> bool {
+        let ty = self.resolve_inferred_type(ty);
+        self.is_text(self.types.nullable_inner(ty).unwrap_or(ty))
     }
 
     /// Return the resolver's interned spelling for an analysis-local definition as owned text.
@@ -103,7 +108,7 @@ impl TypeChecker<'_> {
     /// Validate scalar-text evidence for present bounds of an already-checked helper call.
     ///
     /// `method_name`, `sig`, and `args` must use this analysis's symbols and types. Runs only
-    /// for a recognized spelling whose signature's second parameter is unbounded `textus`;
+    /// for a recognized spelling whose signature's second parameter is unbounded `textus` or nullable `textus`;
     /// that parameter gates validation of both argument positions one and two. The third
     /// parameter's type is not independently inspected. Missing arguments are skipped because
     /// ordinary call checking owns arity and defaults; no interner means no validation.
@@ -127,14 +132,35 @@ impl TypeChecker<'_> {
         let Some(second_param) = sig.params.get(1) else {
             return;
         };
-        if !self.is_text(second_param.ty) {
+        if !self.is_interval_bound_text(second_param.ty) {
             return;
         }
         for idx in INTERVAL_BOUND_PARAM_INDICES {
             let Some(arg) = args.get(idx) else {
                 continue;
             };
-            if !self.is_provably_single_scalar_text(&arg.expr) {
+            // Path expression nodes retain their slot type; the visible binding carries
+            // the branch-local null refinement and is invalidated on assignment.
+            let binding_is_none = match &arg.expr.kind {
+                HirExpressionKind::Path(def_id) => {
+                    self.lookup_binding(*def_id).is_some_and(|info| {
+                        matches!(
+                            self.types.get(self.resolve_inferred_type(info.ty)),
+                            Type::Primitive(Primitive::None)
+                        )
+                    })
+                }
+                _ => false,
+            };
+            let is_none = binding_is_none
+                || arg.expr.ty.is_some_and(|ty| {
+                    matches!(
+                        self.types.get(self.resolve_inferred_type(ty)),
+                        Type::Primitive(Primitive::None)
+                    )
+                })
+                || matches!(arg.expr.kind, HirExpressionKind::Literal(HirLiteral::Nil));
+            if !is_none && !self.is_provably_single_scalar_text(&arg.expr) {
                 self.invalid_operand_types(
                     radix_diagnostics::DiagnosticId::IntervalBoundSingleScalar,
                     arg.expr.span,

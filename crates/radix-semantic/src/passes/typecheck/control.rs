@@ -1171,7 +1171,8 @@ impl TypeChecker<'_> {
     }
 
     /// Refinement for a type test against the null type (`x non est nihil`
-    /// narrows the taken branch, `x est nihil` the fallthrough).
+    /// narrows the taken branch, `x est nihil` the fallthrough). The opposite
+    /// edge narrows a bare binding to `nihil`, so consumers can prove absence.
     ///
     /// The operand is a binding, or a genus-field path rooted at a binding,
     /// whose leaf type peels a null member. Missing bindings, unprojectable
@@ -1221,10 +1222,19 @@ impl TypeChecker<'_> {
         } else {
             FactKey::Field { base, path }
         };
-        if positive {
-            (None, Some((key, FactValue::ty(refined))))
+        let absent = if matches!(key, FactKey::Binding(_)) {
+            let ty = match marker {
+                Some(marker) => self.types.access_marker(marker, nihil),
+                None => nihil,
+            };
+            Some((key.clone(), FactValue::ty(ty)))
         } else {
-            (Some((key, FactValue::ty(refined))), None)
+            None
+        };
+        if positive {
+            (absent, Some((key, FactValue::ty(refined))))
+        } else {
+            (Some((key, FactValue::ty(refined))), absent)
         }
     }
 

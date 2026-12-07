@@ -20,6 +20,9 @@ main {
     print text.drop_if("a1b2c3", fn (string c) ∴ c ≡ "1")
     print text.keep_between("hello world", "a", "m")
     print text.drop_between("hello world", "a", "m")
+    print text.keep_between("abc")
+    print text.keep_between("abc", null, "b")
+    print text.drop_between("abc")
     print text.suffix("hello", 2)
     print text.collapse_spaces("a   b    c")
     print text.split_n("a,b,c,d", ",", 2).length()
@@ -43,6 +46,9 @@ ab
 ab2c3
 hellld
 o wor
+abc
+ab
+
 llo
 a b c
 2

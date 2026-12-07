@@ -140,3 +140,33 @@ fn map_get_error_default_reports_infallible_call_default() {
         [Some(DiagnosticId::CallDefaultOnInfallibleCall)]
     );
 }
+
+#[test]
+fn defaulted_parameter_body_reads_keep_declared_types() {
+    let source = r#"
+fn maybe(f64 ∪ none value coalesce null) → f64 ∪ none { return value }
+fn flag(bool value coalesce false) → bool { return value }
+"#;
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(en_pack());
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
+    let hir = fixture.result.hir.as_ref().unwrap();
+    let functions: Vec<_> = hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(function) => Some(function),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(functions.len(), 2);
+    for function in functions {
+        let radix_hir::HirStatementKind::Return(Some(expr)) =
+            &function.body.as_ref().unwrap().statements[0].kind
+        else {
+            panic!("expected return expression");
+        };
+        assert_eq!(expr.ty, Some(function.params[0].ty));
+    }
+}

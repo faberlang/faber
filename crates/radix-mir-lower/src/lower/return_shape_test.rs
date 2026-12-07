@@ -589,3 +589,11 @@ incipit {}
             .any(|error| error.issue == "unsupported_mir_lowering_async_value_carrier_not_yet")
     );
 }
+
+#[test]
+fn nullable_default_forwarding_lowers() {
+    let case = include_str!("../../../../corpus/behavior/call-defaults/nullable-forwarding/main.fab");
+    let source = corpus_body(case).split_once("+++ text stdout").unwrap().0;
+    lower_source_in("en", source, &["describe", "relay", "fallback", "flag"])
+        .expect("nullable defaults and forwarding lower to valid MIR");
+}

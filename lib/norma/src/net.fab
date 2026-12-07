@@ -43,13 +43,13 @@ fn listen_tls(int port, string cert, string key) → listener.Listener ⇥ fault
 }
 
 @ public
-fn connect(string host, int port, bool secure optional coalesce false) → connection.Socket ⇥ fault.IoFault {
+fn connect(string host, int port, bool secure coalesce false) → connection.Socket ⇥ fault.IoFault {
     let int id ← call 'caelum:necte' ([host ↦ value, port ↦ value, secure ↦ value]) ↦ int
     return connection.Socket { id ← id }
 }
 
 @ public
-fn connect_async(string host, int port, bool secure optional coalesce false) async → connection.Socket ⇥ fault.IoFault {
+fn connect_async(string host, int port, bool secure coalesce false) async → connection.Socket ⇥ fault.IoFault {
     let int id ← call 'caelum:nectet' ([host ↦ value, port ↦ value, secure ↦ value]) ↦ int
     return connection.Socket { id ← id }
 }

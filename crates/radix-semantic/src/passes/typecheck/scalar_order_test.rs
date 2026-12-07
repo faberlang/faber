@@ -196,3 +196,55 @@ fn char_to_integer_relational_rejects() {
         DiagnosticId::SemanticNumericOperandsRequired011,
     );
 }
+
+#[test]
+fn nullable_interval_bound_refusal_points_at_bad_argument() {
+    let case = include_str!(
+        "../../../../../corpus/behavior/scalar-order/nullable-interval-bound-rejects-multi-scalar/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let result = compile(source);
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::IntervalBoundSingleScalar))
+        .expect("scalar-bound diagnostic");
+    assert_eq!(
+        &source[diagnostic.span.start as usize..diagnostic.span.end as usize],
+        "\"ab\""
+    );
+}
+
+#[test]
+fn nullable_absent_interval_bound_forwarding() {
+    let case = include_str!(
+        "../../../../../corpus/behavior/scalar-order/nullable-absent-bound-forwarding/main.fab"
+    );
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("+++ text stdout")
+        .unwrap()
+        .0;
+    let result = compile(source);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn nullable_present_interval_bound_without_scalar_proof_is_rejected() {
+    let case = include_str!(
+        "../../../../../corpus/behavior/scalar-order/nullable-unknown-bound-rejected/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    rejects_with_id(&compile(source), DiagnosticId::IntervalBoundSingleScalar);
+}
+
+#[test]
+fn nullable_bound_mutation_invalidates_absence() {
+    let case = include_str!(
+        "../../../../../corpus/behavior/scalar-order/nullable-bound-mutation-rejected/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    rejects_with_id(&compile(source), DiagnosticId::IntervalBoundSingleScalar);
+}

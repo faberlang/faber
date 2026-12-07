@@ -24,11 +24,11 @@ class Socket {
     mut int id = 0
 
     # A clean close is an empty read today (not a `Closed` error).
-    fn read_bytes(int n optional) → list<b8> ∪ none ⇥ fault.IoFault {
+    fn read_bytes(int ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault {
         return socket_read(self, n)
     }
 
-    fn read_bytes_async(int n optional) async → list<b8> ∪ none ⇥ fault.IoFault {
+    fn read_bytes_async(int ∪ none n coalesce null) async → list<b8> ∪ none ⇥ fault.IoFault {
         return socket_read(self, n)
     }
 
@@ -53,7 +53,7 @@ class Socket {
     }
 }
 
-fn socket_read(Socket socket, int n optional) → list<b8> ∪ none ⇥ fault.IoFault {
+fn socket_read(Socket socket, int ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault {
     if n is none {
         let list<b8> data ← call 'caelum:hauri' (socket.id) ↦ list<b8>
 

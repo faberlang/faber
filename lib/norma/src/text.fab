@@ -143,10 +143,10 @@ fn keep_if(string s, (string) → bool pred) → string {
 # Morphologia: Perfectum result adjective; interval bounds select what is
 # retained in the returned cord.
 # Why: Inclusive scalar-order filtering.
-# Edge: sponte bounds are open ends; nihil infimum means no lower bound,
+# Edge: nullable bounds are open ends; nihil infimum means no lower bound,
 # nihil supremum means no upper bound.
 @ public
-fn keep_between(string s, string lower optional, string upper optional) → string {
+fn keep_between(string s, string ∪ none lower coalesce null, string ∪ none upper coalesce null) → string {
     mut list<string> kept ← []
 
     # Start optimistic for each scalar and rule it out only when a present
@@ -195,10 +195,10 @@ fn drop_if(string s, (string) → bool pred) → string {
 # Morphologia: Perfectum result adjective; interval bounds describe the
 # scalar region purged from the returned cord.
 # Why: Remove scalars inside inclusive bounds and keep scalars outside them.
-# Edge: sponte bounds are open ends; with both bounds absent, every scalar is
+# Edge: nullable bounds are open ends; with both bounds absent, every scalar is
 # inside the open interval and is therefore purged.
 @ public
-fn drop_between(string s, string lower optional, string upper optional) → string {
+fn drop_between(string s, string ∪ none lower coalesce null, string ∪ none upper coalesce null) → string {
     mut list<string> kept ← []
 
     # Start with each scalar inside the purged interval; present bounds can
