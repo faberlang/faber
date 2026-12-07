@@ -61,7 +61,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | dimensional-types-when-fixed | non-preferred | fixed-size data uses dimensional types (`vf32[3]`, `tf32[4]`) or the bounded `list<T, [N]>` family |
 | numeric-type-sugar-by-context | non-preferred | bare widths everywhere (wrapped forms are rejected); collection sugar only in numeric modules per the sugar guide |
 | endian-conversion-not-manual-packing | non-preferred | `list<b8>` + `↦ u32 via be|le` instead of hand-rolled shift packing |
-| range-loop-over-open-while | non-preferred | `for range a ‥ b` over open-ended index `while` — ranges are unrollable |
+| range-loop-over-open-while | non-preferred | `for range a ‥ b` over open-ended guarded iteration — ranges are unrollable |
 | generics-when-shape-allows | non-preferred | parameterize with `fn<T>` / `class<A, B>` / `union<T>` instead of duplicating per type |
 | locale-pin-at-manifest | non-preferred | locale pinned once in `faber.toml [locale]`; frontmatter only to deviate |
 | leaf-module-imports | non-preferred | import one-concern leaf modules; broad maps are facades, not the import surface |
@@ -575,7 +575,7 @@ non-preferred · Evidence: `corpus/reference/concept/summa/max-min.fab`; `crates
 # ✗ row-max loop: a sentinel and a second counter walk the flat carrier
 mut f32 maximum ← x.data.get(i * cols) coalesce 0.0
 mut int j ← 0
-while j ≺ end {
+for ∞ while j ≺ end {
     let f32 value ← x.data.get(i * cols + j) coalesce 0.0
     if value ≻ maximum {
         maximum ← value
@@ -708,14 +708,14 @@ main {
 
 ## range-loop-over-open-while
 
-**Index loops over a known span are `for range a ‥ b let i` (la `itera ab`), not open-ended `while` with a manual counter — the range states the bounds and stride directly (compile-time-known bounds may enable unrolling; ordinary bounds and steps may be run-time values). A zero-start loop prefers `for exclusive n` / `for inclusive n`; other starts use the explicit `for range a ‥ b` / `for range a … b` forms. A constant stride is spelled `per` (en `step`): `for range a ‥ b step n let i`.**
+**Index loops over a known span are `for range a ‥ b let i` (la `itera ab`), not unbounded guarded iteration with a manual counter — the range states the bounds and stride directly (compile-time-known bounds may enable unrolling; ordinary bounds and steps may be run-time values). A zero-start loop prefers `for exclusive n` / `for inclusive n`; other starts use the explicit `for range a ‥ b` / `for range a … b` forms. A constant stride is spelled `per` (en `step`): `for range a ‥ b step n let i`.**
 
 non-preferred · Evidence: the range states bounds and stride directly; a run-time step is checked at loop entry and must be positive (`corpus/reference/operator-group/itera/range-runtime-step.fab`); `grammar/EBNF.md` `range_tail` / `itera_stmt`. Probed and run: `for exclusive values.length() step 3 let i` checks, and `faber run` over seven elements sums indices 0, 3, 6.
 
 ```text
 # ✗ open-ended counter walk over a fixed span
 mut int i ← 0
-while i ≺ values.length() {
+for ∞ while i ≺ values.length() {
     out ← out + values[i]
     i ← i + 1
 }
@@ -741,7 +741,7 @@ fn sum_step(list<int> values) → int {
 }
 ```
 
-`while` stays correct when the index advances by computed (data-dependent) strides or the bound is genuinely open (`lib/norma/src/text.fab` `count`) — that exception is accepted practice, not a violation.
+`for ∞ while` stays correct when the index advances by computed (data-dependent) strides or the bound is genuinely open (`lib/norma/src/text.fab` `count`) — that exception is accepted practice, not a violation.
 
 ## generics-when-shape-allows
 
@@ -955,7 +955,7 @@ Live-surface notes from the exemplar: mixed forms share one positional sequence 
 
 **`catch` (la `cape`) attaches to the narrowest block that can actually recover — the failing branch, loop, or resource block — one handler per distinct recovery strategy. Wrapping an entire function body in a single `do { … } catch { … }` to reach one deep throw collapses distinct failures into one handler and pushes recovery far from the failure.**
 
-non-preferred · Evidence: EBNF `cape_clause?` attachment points — `do` blocks, every `if`/`elif`/`else` arm, `while`, `for`, `switch` (`grammar/EBNF.md` productions `arm`, `else_arm`, `dum_stmt`, `itera_stmt`, `elige_stmt`, `fac_stmt`); `corpus/reference/keyword/cape/cape.fab`, `corpus/reference/keyword/cape/repro.fab` (arm-attached cape emits and rustc-compiles). Both shapes below check today; the whole-body form is a style finding, not a rejection.
+non-preferred · Evidence: EBNF `cape_clause?` attachment points — `do` blocks, every `if`/`elif`/`else` arm, `for`, `switch` (`grammar/EBNF.md` productions `arm`, `else_arm`, `itera_stmt`, `elige_stmt`, `fac_stmt`); `corpus/reference/keyword/cape/cape.fab`, `corpus/reference/keyword/cape/repro.fab` (arm-attached cape emits and rustc-compiles). Both shapes below check today; the whole-body form is a style finding, not a rejection.
 
 ```text
 # ✗ one whole-body handler for three different failures; recovery knows nothing
@@ -1012,7 +1012,7 @@ fn handle(int x) → string ⇥ string {
 }
 ```
 
-Ordering facts from the grammar: on `do`-`while` (la `fac`-`dum`), `catch` binds before the trailing `while`; an arm-attached `catch` may catch `throw` (la `iace`) without an enclosing `⇥`, and a failable call (`→ T ⇥ E`) propagates to the function's own error channel without any wrapper. Report the whole-body wrapper whenever it collapses genuinely distinct recoveries into one handler.
+An arm-attached `catch` may catch `throw` (la `iace`) without an enclosing `⇥`, and a failable call (`→ T ⇥ E`) propagates to the function's own error channel without any wrapper. Report the whole-body wrapper whenever it collapses genuinely distinct recoveries into one handler.
 
 ## guard-rebind-over-rebuild
 

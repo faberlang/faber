@@ -1825,12 +1825,12 @@ fn config_with_library_home(library_home: &Path) -> Config {
 fn check_package_reports_the_locale_an_undeclared_file_reads_as() {
     // `faber check <file>` takes the package route; the default `en` reading
     // of Latin keywords fails, and the advisory names the locale that fits.
-    // Latin surface copied from corpus/reference/keyword/fac/fac-omnia-dum.fab, no frontmatter.
+    // Latin surface with guarded iteration and a handled block, no frontmatter.
     let dir = test_temp_dir("undeclared-latin-file");
     let entry = dir.join("main.fab");
     fs::write(
         &entry,
-        "incipit {\n    varia numerus i ← 0\n    fac omnia {\n        i ← i + 1\n        nota \"iteratio §\"(i)\n        si i ≽ 3 {\n            iace \"tertia\"\n        }\n    }\n    cape err {\n        nota \"interceptum\"\n    } dum i ≺ 10\n    nota \"finis §\"(i)\n}\n",
+        "incipit {\n    varia numerus i ← 0\n    varia bivalens first ← verum\n    itera ∞ dum first aut i ≺ 10 {\n        first ← falsum\n        fac omnia {\n            i ← i + 1\n            nota \"iteratio §\"(i)\n            si i ≽ 3 {\n                iace \"tertia\"\n            }\n        } cape err {\n            nota \"interceptum\"\n            rumpe\n        }\n    }\n    nota \"finis §\"(i)\n}\n",
     )
     .expect("write entry");
 

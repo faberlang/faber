@@ -77,8 +77,8 @@ main {
 
 #[test]
 fn block_statements_gain_one_empty_line_on_each_sibling_edge() {
-    let source = "main {\n    let int start ← 0\n    if true { print 1 }\n    print 2\n    while false { print 3 }\n    for range 0 ‥ 0 let i { print i }\n    do { print 4 } while false\n    switch 1 {\n        case 1 { print 5 }\n        default { print 6 }\n    }\n    do { print 7 } catch err { print err }\n    print 8\n}\n";
-    let expected = "main {\n    let int start ← 0\n\n    if true {\n        print 1\n    }\n\n    print 2\n\n    while false {\n        print 3\n    }\n\n    for range 0 ‥ 0 let i {\n        print i\n    }\n\n    do {\n        print 4\n    } while false\n\n    switch 1 {\n        case 1 {\n            print 5\n        }\n        default {\n            print 6\n        }\n    }\n\n    do {\n        print 7\n    }\n    catch err {\n        print err\n    }\n\n    print 8\n}\n";
+    let source = "main {\n    let int start ← 0\n    if true { print 1 }\n    print 2\n    for ∞ while false { print 3 }\n    for range 0 ‥ 0 let i { print i }\n    do { print 4 }\n    switch 1 {\n        case 1 { print 5 }\n        default { print 6 }\n    }\n    do { print 7 } catch err { print err }\n    print 8\n}\n";
+    let expected = "main {\n    let int start ← 0\n\n    if true {\n        print 1\n    }\n\n    print 2\n\n    for ∞ while false {\n        print 3\n    }\n\n    for range 0 ‥ 0 let i {\n        print i\n    }\n\n    do {\n        print 4\n    }\n\n    switch 1 {\n        case 1 {\n            print 5\n        }\n        default {\n            print 6\n        }\n    }\n\n    do {\n        print 7\n    }\n    catch err {\n        print err\n    }\n\n    print 8\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
@@ -91,8 +91,9 @@ fn block_statements_at_both_block_edges_add_no_empty_lines() {
 
 #[test]
 fn consecutive_block_statements_have_exactly_one_separator() {
-    let source = "main {\n    if true { print 1 }\n\n\n    if false { print 2 }\n    do { print 3 } while false\n}\n";
-    let expected = "main {\n    if true {\n        print 1\n    }\n\n    if false {\n        print 2\n    }\n\n    do {\n        print 3\n    } while false\n}\n";
+    let source =
+        "main {\n    if true { print 1 }\n\n\n    if false { print 2 }\n    do { print 3 }\n}\n";
+    let expected = "main {\n    if true {\n        print 1\n    }\n\n    if false {\n        print 2\n    }\n\n    do {\n        print 3\n    }\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
@@ -105,11 +106,11 @@ fn comments_belong_to_blocks_and_the_separator_moves_above_them() {
 
 #[test]
 fn every_supported_continuation_stays_attached_and_commented_ones_own_the_gap() {
-    let source = "main {\n    if true { print 1 }\n    elif false { print 2 }\n    else { print 3 }\n    do { print 4 } catch err { print err }\n    do { print 5 } while false\n}\n";
-    let expected = "main {\n    if true {\n        print 1\n    }\n    elif false {\n        print 2\n    }\n    else {\n        print 3\n    }\n\n    do {\n        print 4\n    }\n    catch err {\n        print err\n    }\n\n    do {\n        print 5\n    } while false\n}\n";
+    let source = "main {\n    if true { print 1 }\n    elif false { print 2 }\n    else { print 3 }\n    do { print 4 } catch err { print err }\n    do { print 5 }\n}\n";
+    let expected = "main {\n    if true {\n        print 1\n    }\n    elif false {\n        print 2\n    }\n    else {\n        print 3\n    }\n\n    do {\n        print 4\n    }\n    catch err {\n        print err\n    }\n\n    do {\n        print 5\n    }\n}\n";
     assert_eq!(format_idempotent(source), expected);
 
-    let commented = "main {\n    let int start ← 0\n    if true { print 1 }\n\n    # elif continuation comment\n    elif false { print 2 }\n\n    # else continuation comment\n    else { print 3 }\n    do { print 4 } catch err { print err }\n    do { print 5 } while false\n}\n";
+    let commented = "main {\n    let int start ← 0\n    if true { print 1 }\n\n    # elif continuation comment\n    elif false { print 2 }\n\n    # else continuation comment\n    else { print 3 }\n    do { print 4 } catch err { print err }\n    do { print 5 }\n}\n";
     let formatted = format_idempotent(commented);
     assert!(
         formatted.contains("    }\n\n    # elif continuation comment\n    elif false {"),
@@ -122,9 +123,9 @@ fn every_supported_continuation_stays_attached_and_commented_ones_own_the_gap() 
 }
 
 #[test]
-fn comments_on_catch_and_do_while_continuations_stay_above_the_keyword() {
-    let source = "main {\n    do { print 1 }\n    # catch continuation comment\n    catch err { print err }\n    if true { print 3 }\n    # conditional catch comment\n    catch caught { print caught }\n    do { print 2 }\n    # do-while continuation comment\n    while false\n}\n";
-    let expected = "main {\n    do {\n        print 1\n    }\n\n    # catch continuation comment\n    catch err {\n        print err\n    }\n\n    if true {\n        print 3\n    }\n\n    # conditional catch comment\n    catch caught {\n        print caught\n    }\n\n    do {\n        print 2\n    }\n\n    # do-while continuation comment\n    while false\n}\n";
+fn comments_on_catch_continuations_stay_above_the_keyword() {
+    let source = "main {\n    do { print 1 }\n    # catch continuation comment\n    catch err { print err }\n    if true { print 3 }\n    # conditional catch comment\n    catch caught { print caught }\n}\n";
+    let expected = "main {\n    do {\n        print 1\n    }\n\n    # catch continuation comment\n    catch err {\n        print err\n    }\n\n    if true {\n        print 3\n    }\n\n    # conditional catch comment\n    catch caught {\n        print caught\n    }\n}\n";
     assert_eq!(format_idempotent(source), expected);
 }
 
@@ -198,7 +199,7 @@ fn blank_lines_survive_inside_nested_blocks() {
         total ← total + 3
     }
 
-    while total ≺ 10 {
+    for ∞ while total ≺ 10 {
         total ← total + 1
 
         print total
@@ -227,7 +228,7 @@ fn blank_lines_survive_inside_nested_blocks() {
         total ← total + 3
     }
 
-    while total ≺ 10 {
+    for ∞ while total ≺ 10 {
         total ← total + 1
 
         print total

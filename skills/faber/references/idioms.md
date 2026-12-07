@@ -107,7 +107,7 @@ Tool failure statuses are 64 bad arguments, 65 source errors, 66 missing input, 
 
 `fmir` and `fmir-text` are image outputs, not inputs to `faber run`; run the source package. Release binaries include the LLVM host runtime, so the LLVM route needs LLVM tools but not Cargo. A relative `--library-home` resolves against the working directory.
 
-`faber format --width N` opts into wrapping at legal token boundaries (indentation counts; `[format] width = N` is the package default and the flag wins; unwrapped otherwise; an unbreakable string, comment or protected span may exceed the width). Formatting keeps authored range spellings. Block statements and nested function declarations get exactly one empty line before and after, except at a block edge; continuations (`else`/`elif`, `catch`, and do-while `while`) stay attached. A leading comment belongs to its statement, so the separator before a block or declaration goes above the comment. Other statements retain their spacing while runs of empty lines collapse to one.
+`faber format --width N` opts into wrapping at legal token boundaries (indentation counts; `[format] width = N` is the package default and the flag wins; unwrapped otherwise; an unbreakable string, comment or protected span may exceed the width). Formatting keeps authored range spellings. Block statements and nested function declarations get exactly one empty line before and after, except at a block edge; continuations (`else`/`elif` and `catch`) stay attached. A leading comment belongs to its statement, so the separator before a block or declaration goes above the comment. Other statements retain their spacing while runs of empty lines collapse to one.
 
 ## Package Style
 
@@ -928,7 +928,7 @@ and usage frequency alone is never why a pattern is preferred.
 Language models have seen far more C and Python softmax, RoPE, matmul, and
 stride-walk code, written without language-level tensor or collection
 constructs, than Faber. That habit produces accumulator variables,
-counter-`while` loops, `while`+`for` pairs, nested counter walks, and folds
+counter-guarded loops, guarded-iteration and range-loop pairs, nested counter walks, and folds
 through a hand-managed binding, because those languages have no streamlined
 forms. It is the wrong habit for Faber.
 Faber puts the fold into the expression itself:
@@ -946,7 +946,7 @@ its imperative scaffolding.
 
 | Hand-rolled habit | Faber construct |
 | --- | --- |
-| counter-`while` / managed counter walks | nested `for range` clauses (the first is outermost); aligned collections use lockstep `for from a with b let x with y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
+| counter-guarded / managed counter walks | nested `for range` clauses (the first is outermost); aligned collections use lockstep `for from a with b let x with y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
 | accumulator variable + loop | `.reduce(fn (int acc, int x) ∴ expr, init)` — no managed binding; closure parameters are typed |
 | transform loop building a new list | `.map(fn (int x) ∴ expr)` |
 | predicate loop with appends | `.filter(fn (int x) ∴ pred)` |

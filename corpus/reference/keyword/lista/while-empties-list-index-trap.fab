@@ -20,7 +20,7 @@ stderr_contains = "array index out of bounds"
 # =============================================================================
 #
 # What this teaches:
-#   • `i ≺ xs.length()` holds at the guard. The `while` loop then removes every
+#   • `i ≺ xs.length()` holds at the guard. The guarded iteration then removes every
 #     element, so `xs[i]` after the loop reads past the end and the run aborts
 #     with the index error (exit 70).
 #   • The compiler keeps the index check here. A length fact dies at every

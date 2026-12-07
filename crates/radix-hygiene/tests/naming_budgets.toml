@@ -1,4 +1,4 @@
-mixed_pair_identifiers = 123
+mixed_pair_identifiers = 122
 # The export omits private backend and generator trees, so these identifiers are
 # intentionally absent there while the private-workspace ceiling remains intact.
 mixed_pair_identifiers_public_floor = 84

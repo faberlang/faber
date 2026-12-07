@@ -1,13 +1,27 @@
 //! `fac omnia` (en `do all`) marker on the `fac` construct.
 //!
 //! The marker is surface-only: host semantics stay those of plain `fac`. It
-//! parses between `fac` and the body block and combines with `cape` and with
-//! the trailing `dum` condition (`fac omnia { … } cape err { … } dum cond`).
+//! parses between `fac` and the body block and combines with `cape`, including
+//! inside guarded iteration.
 
 use crate::parse;
 use crate::test_support::parse_ok_la;
 use radix_lexer::KeywordPack;
 use radix_syntax::{DoModifier, StmtKind};
+
+fn guarded_body_statement(stmt: &radix_syntax::Stmt) -> &StmtKind {
+    let StmtKind::For(iter) = &stmt.kind else {
+        panic!("expected iteration")
+    };
+    assert_eq!(
+        iter.guard.as_ref().map(|guard| guard.polarity),
+        Some(radix_syntax::ForGuardPolarity::While)
+    );
+    let radix_syntax::IfBody::Block(body) = &iter.body else {
+        panic!("expected iteration block")
+    };
+    &body.statements[0].kind
+}
 
 #[test]
 fn parses_fac_omnia_with_cape() {
@@ -40,18 +54,17 @@ fn parses_plain_fac_without_omnia() {
 }
 
 #[test]
-fn fac_omnia_dum_parses_with_marker_and_condition() {
-    let result = parse_ok_la("fac omnia { tacet } cape err { tacet } dum verum");
+fn fac_omnia_inside_guarded_iteration_preserves_marker_and_catch() {
+    let result = parse_ok_la("itera ∞ dum verum { fac omnia { tacet } cape err { tacet } }");
     let program = result
         .program
         .as_ref()
         .expect("parser should produce a program");
-    let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
+    let StmtKind::Do(fac_stmt) = guarded_body_statement(&program.statements[0]) else {
         panic!("expected fac statement");
     };
     assert_eq!(fac_stmt.modifier, DoModifier::All);
     assert!(fac_stmt.catch.is_some(), "handler must be recorded");
-    assert!(fac_stmt.while_.is_some(), "dum condition must be recorded");
 }
 
 /// Minimal en surface carrying the `do all` spellings (`fac`/`omnia`/`cape`).
@@ -79,6 +92,7 @@ impl KeywordPack for EnFacOmniaPack {
             "eligible" => Some("idonea"),
             "catch" => Some("cape"),
             "while" => Some("dum"),
+            "for" => Some("itera"),
             "pass" => Some("tacet"),
             _ => None,
         }
@@ -108,21 +122,21 @@ fn english_do_all_parses_through_the_same_flag() {
 }
 
 #[test]
-fn english_do_all_while_parses_through_the_same_flag() {
-    let source = "do all { pass } catch err { pass } while true";
+fn english_do_all_inside_guarded_iteration() {
+    let source = "for ∞ while true { do all { pass } catch err { pass } }";
     let lexed = radix_lexer::lex_with_locale_pack(source, &EnFacOmniaPack);
     let result = parse(lexed);
     assert!(
         result.success(),
-        "en `do all … catch … while` must parse, got: {:?}",
+        "en guarded iteration containing `do all … catch` must parse, got: {:?}",
         result.errors
     );
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
+    let StmtKind::Do(fac_stmt) = guarded_body_statement(&program.statements[0]) else {
         panic!("expected fac statement");
     };
     assert_eq!(fac_stmt.modifier, DoModifier::All);
-    assert!(fac_stmt.while_.is_some());
+    assert!(fac_stmt.catch.is_some());
 }
 
 #[test]
@@ -216,14 +230,14 @@ fn closure_fac_body_accepts_batch_modifier() {
 }
 
 #[test]
-fn parses_fac_machina_with_cape_and_dum() {
-    let result = parse_ok_la("fac machina { tacet } cape err { tacet } dum verum");
+fn parses_fac_machina_with_cape_inside_guarded_iteration() {
+    let result = parse_ok_la("itera ∞ dum verum { fac machina { tacet } cape err { tacet } }");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
+    let StmtKind::Do(fac_stmt) = guarded_body_statement(&program.statements[0]) else {
         panic!("expected fac statement");
     };
     assert_eq!(fac_stmt.modifier, DoModifier::Device);
-    assert!(fac_stmt.catch.is_some() && fac_stmt.while_.is_some());
+    assert!(fac_stmt.catch.is_some());
 }
 
 #[test]
@@ -248,40 +262,40 @@ fn two_fac_modifiers_are_refused_by_name_in_either_order() {
 
 #[test]
 fn english_do_device_parses_as_machina() {
-    let source = "do device { pass } catch err { pass } while true";
+    let source = "for ∞ while true { do device { pass } catch err { pass } }";
     let lexed = radix_lexer::lex_with_locale_pack(source, &EnFacOmniaPack);
     let result = parse(lexed);
     assert!(result.success(), "{:?}", result.errors);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
+    let StmtKind::Do(fac_stmt) = guarded_body_statement(&program.statements[0]) else {
         panic!("expected fac statement");
     };
     assert_eq!(fac_stmt.modifier, DoModifier::Device);
-    assert!(fac_stmt.catch.is_some() && fac_stmt.while_.is_some());
+    assert!(fac_stmt.catch.is_some());
 }
 
 #[test]
-fn fac_idonea_preserves_handler_and_trailing_condition() {
-    let result = parse_ok_la("fac idonea { tacet } cape err { tacet } dum verum");
+fn fac_idonea_preserves_handler_inside_guarded_iteration() {
+    let result = parse_ok_la("itera ∞ dum verum { fac idonea { tacet } cape err { tacet } }");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Do(fac) = &program.statements[0].kind else {
+    let StmtKind::Do(fac) = guarded_body_statement(&program.statements[0]) else {
         panic!("expected fac statement");
     };
     assert_eq!(fac.modifier, DoModifier::Eligible);
-    assert!(fac.catch.is_some() && fac.while_.is_some());
+    assert!(fac.catch.is_some());
 }
 
 #[test]
 fn english_do_eligible_uses_the_canonical_modifier() {
-    let source = "do eligible { pass } catch err { pass } while true";
+    let source = "for ∞ while true { do eligible { pass } catch err { pass } }";
     let result = parse(radix_lexer::lex_with_locale_pack(source, &EnFacOmniaPack));
     assert!(result.success(), "{:?}", result.errors);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Do(fac) = &program.statements[0].kind else {
+    let StmtKind::Do(fac) = guarded_body_statement(&program.statements[0]) else {
         panic!("expected fac statement");
     };
     assert_eq!(fac.modifier, DoModifier::Eligible);
-    assert!(fac.catch.is_some() && fac.while_.is_some());
+    assert!(fac.catch.is_some());
 }
 
 #[test]

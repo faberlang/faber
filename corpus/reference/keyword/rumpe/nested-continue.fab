@@ -12,7 +12,7 @@ locale = "en"
 
 +++ faber
 # =============================================================================
-# rumpe — break and continue in nested while and for-range loops
+# rumpe — break and continue in nested unbounded and range loops
 # =============================================================================
 #
 # What this teaches:

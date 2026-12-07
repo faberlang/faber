@@ -20,7 +20,7 @@ frequency alone is never the reason a pattern is preferred.
 Language models have seen far more C and Python softmax, RoPE, matmul, and
 stride-walk code, written without language-level tensor or collection
 constructs, than Faber. That habit produces accumulator variables,
-counter-`while` loops, `while`+`for` pairs, nested counter walks, and folds
+counter-guarded loops, guarded-iteration and range-loop pairs, nested counter walks, and folds
 through a hand-managed binding, because those languages have no streamlined
 forms. It is the wrong habit for Faber.
 Faber puts the fold into the expression itself:
@@ -38,7 +38,7 @@ its imperative scaffolding.
 
 | Hand-rolled habit | Faber construct |
 | --- | --- |
-| counter-`while` / managed counter walks | nested `for range` clauses (the first is outermost); aligned collections use lockstep `for from a with b let x with y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
+| counter-guarded / managed counter walks | nested `for range` clauses (the first is outermost); aligned collections use lockstep `for from a with b let x with y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
 | accumulator variable + loop | `.reduce(fn (int acc, int x) ∴ expr, init)` — no managed binding; closure parameters are typed |
 | transform loop building a new list | `.map(fn (int x) ∴ expr)` |
 | predicate loop with appends | `.filter(fn (int x) ∴ pred)` |
@@ -352,10 +352,10 @@ dropped and `0 - 1` negation was written as `-1`.
 ```text
 for exclusive m let i {
     mut int j ← 0
-    while j ≺ n {
+    for ∞ while j ≺ n {
         mut f32 s ← 0.0
         mut int p ← 0
-        while p ≺ k {
+        for ∞ while p ≺ k {
             let f32 va ← a.data.get(i * k + p) coalesce 0.0
             let f32 vb ← b.data.get(p * n + j) coalesce 0.0
             s ← s + va * vb
@@ -385,9 +385,9 @@ for exclusive m let i {
 
 Sub-forms:
 
-- Inclusive bound becomes an exclusive end `+ 1`: `mut int k ← 0; while k ≼ k_max { …; k ← k + 1 }` → `for exclusive (k_max + 1) let k`.
-- Non-zero start rides the range: `mut int k ← 7; while k ≺ parts.length() { … }` → `for range 7 ‥ parts.length() let k`.
-- An unused loop name is `?`, not `_`: `mut int j3 ← end; while j3 ≺ cols { out.append(0.0); j3 ← j3 + 1 }` → `for range end ‥ cols { out.append(0.0) }` (or `let ?`). `?` binds nothing; `_` remains a type/shape hole and a `case _` catch-all. Written `for` binders open with `let` or `mut`.
+- Inclusive bound becomes an exclusive end `+ 1`: `mut int k ← 0; for ∞ while k ≼ k_max { …; k ← k + 1 }` → `for exclusive (k_max + 1) let k`.
+- Non-zero start rides the range: `mut int k ← 7; for ∞ while k ≺ parts.length() { … }` → `for range 7 ‥ parts.length() let k`.
+- An unused loop name is `?`, not `_`: `mut int j3 ← end; for ∞ while j3 ≺ cols { out.append(0.0); j3 ← j3 + 1 }` → `for range end ‥ cols { out.append(0.0) }` (or `let ?`). `?` binds nothing; `_` remains a type/shape hole and a `case _` catch-all. Written `for` binders open with `let` or `mut`.
 
 This is the conversion that `range-loop-over-open-while` in
 `references/patterns.md` records.
@@ -398,7 +398,7 @@ This is the conversion that `range-loop-over-open-while` in
 
 ```text
 mut int i ← 0
-while i ≺ target_ids.length() and i ≺ candidate_ids.length() {
+for ∞ while i ≺ target_ids.length() and i ≺ candidate_ids.length() {
     if (target_ids.get(i) coalesce -1) ≢ (candidate_ids.get(i) coalesce -1) {
         return GreedyAcceptance {accepted_prefix ← i, divergence ← i}
     }
@@ -425,12 +425,12 @@ Write the hoisted
 
 ### 3. Keep-class: open predicates, shrinking searches and data-dependent strides
 
-Keep `while` for genuinely open predicates, shrinking search bounds and
+Keep `for ∞ while` for genuinely open predicates, shrinking search bounds and
 data-dependent advancement that is not a range step:
 
 ```text
 # ✓ kept while — shrinking search bound
-while length ≽ MIN_SUFFIX_LENGTH {
+for ∞ while length ≽ MIN_SUFFIX_LENGTH {
     …
     length ← length - 1
 }

@@ -475,11 +475,9 @@ is compile-time only and takes `=`.
 The contextual `idonea` identity (en `eligible`) occupies the single `fac`
 modifier slot alongside `omnia` and `machina`. Syntax/HIR support is implemented;
 runtime integration remains in progress. `FacIdonea` marks a regular breakable
-body, while `FacIdoneaLoop` marks the synthesized loop and is not a breakable
-scope. `HirBlock::fac_dum_parts` separates the authored body from its trailing
-condition. Execution permission must cover only the body, including synchronous
-callees, and restore surrounding permission before that condition and on every
-exit. Eligibility is independent of deferred faults: `defers_faults` admits only
+body. Legacy HIR retains `FacIdoneaLoop` and `HirBlock::fac_dum_parts` for
+older artifacts. Execution permission must cover only the body, including synchronous
+callees, and restore surrounding permission on every exit. Eligibility is independent of deferred faults: `defers_faults` admits only
 `omnia` and `machina`. HIR enum changes update FHIR schema/version and its derived
 wire-shape gate. Parser, formatter, and artifact proofs do not establish device
 placement or runtime permission behavior.

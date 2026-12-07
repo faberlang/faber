@@ -37,7 +37,7 @@ The en forms writers most often need (all probed against the built binary):
 | `for from xs let x (while \| until) <cond> if <cond> { … }` | `itera ex xs sit x (dum \| donec) <cond> si <cond> { … }` | single optional mutually exclusive `while`/`dum` continuation guard (breaks when false; seeds `cond` directly into `flow_range` and narrowing) or `until`/`donec` stop guard (breaks when true; seeds `¬cond` into `flow_range` and narrowing; single-clause & lockstep `with` only, refused on comma multi-heads/`thread`/reductions), preserved verbatim by `faber format`, followed by single optional `if`/`si` filter guard (false skips / `continue`) |
 | `reduce via sum from x at [i]? thread lane let s if cond? { … }` | `reducta via summa ex x apud? filum lane sit s si cond? { … }` | reduction with optional repeatable `if`/`si` filter guard after binders (false contributes the operator identity; guarded `max`/`min`/`argmax`/`argmin` return `T ∪ none`) |
 | `reduce via sum from a with b let x with y { … }` | `reducta via summa ex a cum b sit x cum y { … }` | lockstep reduction: `with`/`cum` joins tight sources to one head (same joining rule as a `for` head) with one binder per source; a body is required; sources need provably equal extents and share one `at [i]`; a comma clause, `per` and `thread` are refused; tensor/matrix heads desugar; other heads are refused with `E0734` except supported Haskell, C, clif and COBOL range forms (below); boolean `and` on the result requires parentheses (`(reduce via all from flags) and ready`) |
-| `while` | `dum` | pre-test loop (`do … while` = post-test; la `fac … dum`) |
+| `for ∞ while <cond> { … }` | `itera ∞ dum <cond> { … }` | unbounded iteration with a continuation guard |
 | `if` / `elif` / `else` | `si` / `sin` / `secus` | conditionals |
 | `then` | `ergo` | one-statement body joint |
 | `let` / `mut` / `ref` / `const` | `sit` / `varia` / `de` / `fixum` | run-time bindings (write-once / writable / read-only `ref`) and the compile-time constant (`const` / la `fixum` takes `=` only); a type-usable run-time size witness is `let size N ← n`. `ref` (la `de`) is a re-pointable read-only name over aliasing containers (including `pages`/`pages[N]`) and classes, a borrowed read-only view over bounded buffers that freezes the source while live (`E1535` on a write, `E1537` on an `own` move, released after the view's last use); bounded views cannot escape by storage or return except a `ref` return rooted entirely in borrowed parameters or the borrowed receiver (`E1539` otherwise), closure capture is currently always refused (`E1538`), and escaping storage is refused with `E1832`; `let _ c ← b` inherits a bounded view’s roots and freezes them until its last use, and re-pointing an existing `ref` view slot (`cur ← other`) is allowed if the new source lives at least as long as the slot; `ref` is refused with `E0739` on scalars and register-class `vector`/`matrix` |
@@ -71,7 +71,7 @@ Major statement families include:
 
 - declarations: `fn`, `class`, `interface`, `type`, `enum`, `union`
 - imports: `import`; file name: `module` (below)
-- flow and control: `if`, `while`, `for`, `switch`, `match`, `guard`, `do`/`catch`
+- flow and control: `if`, `for`, `switch`, `match`, `guard`, `do`/`catch`
 - imperative forms: `return`, `break`, `continue`, `throw`, `panic`, `assert`, `write`, `warn`, `debug`, `print` (la `redde`, `rumpe`, `perge`, `iace`, `mori`, `adfirma`, `scribe`, `mone`, `vide`, `nota`)
 - entry and test forms: `main`, `main async`, `test`, `describe` (la `incipit`, `incipit fiet`, `proba`, `probandum`)
 - inferred locals: `let`
@@ -538,7 +538,7 @@ Banned:
 
 - `if` / `elif` / `else` (la `si` / `sin` / `secus`) — conditionals; `elif` takes its condition directly (`elif if b` and `else if b` are parse errors)
 - `then` (la `ergo`) introduces one statement; `∴ expr` means `then return expr` on control-flow arms, named callables and anonymous functions. Reduce, sort and scan accept a block or `∴ expr`; a void return uses `then return`.
-- `while` — loops
+- `for` — loops, including `for ∞ while <cond>`
 - `for from` / `for ref` / `for range` — iteration (values / keys / range, `exclusive 10 step 2`); commas open nested loop clauses from outer to inner, with one comma-separated binder group per clause. Within a `from` clause, `with` (`cum`) joins lockstep sources and matching name binders; a `range` clause has one range, and `ref` stays unary. Every written binder opens with `let`/`mut` (`ref` is refused, `E0304`). The whole binder series may be omitted to discard values; if present, it covers the complete head. A single-source clause may use a name or an array/object pattern; lockstep binders are names only. `?` is the non-binding name hole; `_` is refused as a loop binder. `at [..]` on `from` clauses binds coordinates clause-by-clause outer-first and shares one coordinate set across a lockstep clause; `let mut` applies mutability to every binder in the head.
 - `switch` / `case` / `default` — switch-like dispatch; alternatives use commas: `case a, b { ... }` (la `casu a, b { ... }`)
 - `match` / `case` — pattern-match dispatch, a statement not an expression; `match all` (la `discerne omnia`) is the exhaustive form and forbids `default` (`E1524`, `E1517`); patterns are flat (no nesting, no guards, no range patterns)
@@ -581,7 +581,7 @@ Banned:
   binding (module/block constant, `class` field default), else `E1657`. Body stands
   alone: no enclosing params/locals/`self`, no type parameters (`E1652`,
   `E1660`); no `⇥` channel inside — failable calls must be handled within the block
-- `do { ... }` — explicit do block; `do { ... } while cond` is the post-test loop
+- `do { ... }` — explicit breakable block
 - `catch` — structured local handler on `do` and other named forms, not arbitrary bare blocks
 - `pass` (la `tacet`) — no-op
 - `main { ... }` (la `incipit`) — entry block
@@ -738,7 +738,7 @@ Grounded in `EBNF.md` and probes against the built binary.
 - `for … at […] thread lane let value { … }` (la `itera … filum`) is shipped lane-loop syntax; a comma-separated head with one `thread` clause spans one lane domain, with the left clause outermost and range binders as coordinates. Kernel legality admits unranged `trapping<f16|bf16|f32|f64>` cells, subject to target support; `saturating<float>` and ranged float cells are refused with `E0691` and `E0684`. Superscript powers (`x²`) and general run-time container capacities remain unshipped (supported run-time tensor extents are a separate case, e.g. `tensor<f32, [2, size n]>`). See "Admitted, Not Shipped" in `grammar/EBNF.md`.
 - **Return placement:** A newline ends a bare `return`; its value must begin on the same line. `return thread` would end only the current lane (no value, also from a nested ordinary loop); plain `return` cannot leave a lane. Correctly placed `return thread` is currently refused as `E1037` until lowering supports it. Outside a lane (`E1038`), with a value (`E1039`), or inside a nested closure or reduction body (`E1036`) each has a dedicated placement diagnostic.
 - **Ordered prefix scan:** `scan via op [total inclusive|exclusive] from source [at […]] [per key] [order asc|desc] thread lane let value { … }` (square-bracketed clauses optional; default inclusive, row-major; operators `sum product max min all any count`, exclusive extrema refused by name; lowers on `clif-jit` (the default run's CPU device), the runner, Metal and CUDA). The shape is the grammar's `scan_expr`; see `corpus/behavior/scan/inclusive-exclusive-and-descending-sum-scans-keep-source-order/`.
-- `do pure`, `do readonly`, and `do static` (la `fac purus`, `fac immutata`, `fac generis`) compose in any order with at most one runtime modifier. Each discipline may appear once; repeats or a second runtime word are `E0363`. Nested disciplines accumulate; the trailing `while` condition and `catch` handler do not inherit the block discipline. There is no `do free` or `static async`.
+- `do pure`, `do readonly`, and `do static` (la `fac purus`, `fac immutata`, `fac generis`) compose in any order with at most one runtime modifier. Each discipline may appear once; repeats or a second runtime word are `E0363`. Nested disciplines accumulate; the `catch` handler does not inherit the block discipline. There is no `do free` or `static async`.
 - `do batch { … } catch e { … }` (la `fac gregatim`; legacy `do all` stays accepted in the same modifier slot) defers kernel fault delivery to the block exit; `do device { … } catch e { … }` also checks device-region legality and runs as `do batch` in 1.17. `faber check --device cpu|metal|cuda` reports placement and synchronisation advice (`I0001`–`I0007`) without running.
 
 ### Math prefix words

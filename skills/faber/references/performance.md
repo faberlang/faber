@@ -189,7 +189,7 @@ per launch, a `size` generic at a literal shape 1.2 us (the instance reads its
 size as the literal), a guarded or immutable-copy bound 1.5 us, an unproven
 bound 2.3 us. A mutable or converted copy of a guarded bound loses the guard's
 floor. Strides are literal-step ranges: `for range p ‥ 960 step 32 let k` —
-3.8 us against 4.6-5.1 us for the `while` form; a run-time positive step is
+3.8 us in that measurement; a run-time positive step is
 admitted and traps on a non-positive step before any iteration. Indexes the
 checker cannot prove stay checked — `W0053`, one
 compare per lane per access; bounding the index with a ranged type (such as `saturating<int, 0 ‥ N>`) or

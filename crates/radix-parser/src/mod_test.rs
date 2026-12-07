@@ -2369,19 +2369,23 @@ fn parses_si_control_flow() {
 }
 
 #[test]
-fn parses_dum_while_loop() {
-    let result = parse_ok_la("dum verum { perge } cape err {}");
+fn parses_guarded_iteration_with_catch() {
+    let result = parse_ok_la("itera ∞ dum verum { perge } cape err {}");
     let program = result
         .program
         .as_ref()
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
 
-    let StmtKind::While(while_stmt) = &program.statements[0].kind else {
-        panic!("expected while statement");
+    let StmtKind::For(iter_stmt) = &program.statements[0].kind else {
+        panic!("expected iteration statement");
     };
-    assert!(matches!(while_stmt.body, IfBody::Block(_)));
-    assert!(while_stmt.catch.is_some());
+    assert_eq!(
+        iter_stmt.guard.as_ref().map(|guard| guard.polarity),
+        Some(radix_syntax::ForGuardPolarity::While)
+    );
+    assert!(matches!(iter_stmt.body, IfBody::Block(_)));
+    assert!(iter_stmt.catch.is_some());
 }
 
 #[test]
@@ -3594,7 +3598,7 @@ fn parses_ergo_keyword_as_statement_tail() {
     let result = parse_ok_la(
         r#"
 si verum ergo nota "yes"
-dum falsum ergo tacet
+itera ∞ dum falsum ergo tacet
 itera ab items sit item ergo redde item
 "#,
     );
@@ -3604,9 +3608,13 @@ itera ab items sit item ergo redde item
         panic!("expected si statement");
     };
     assert!(matches!(stmt.then, IfBody::Then(_)));
-    let StmtKind::While(stmt) = &program.statements[1].kind else {
-        panic!("expected dum statement");
+    let StmtKind::For(stmt) = &program.statements[1].kind else {
+        panic!("expected guarded iteration");
     };
+    assert_eq!(
+        stmt.guard.as_ref().map(|guard| guard.polarity),
+        Some(radix_syntax::ForGuardPolarity::While)
+    );
     assert!(matches!(stmt.body, IfBody::Then(_)));
 }
 
@@ -3827,7 +3835,7 @@ fn parses_structured_cape_attachment_targets() {
     let result = parse_ok_la(
         r"
 si verum { tacet } cape err {} sin falsum { tacet } cape err {} secus { tacet } cape err {}
-dum verum { tacet } cape err {}
+itera ∞ dum verum { tacet } cape err {}
 fac { tacet } cape err {}
 ",
     );
@@ -3850,10 +3858,14 @@ fac { tacet } cape err {}
     };
     assert!(catch.is_some());
 
-    let StmtKind::While(dum_stmt) = &program.statements[1].kind else {
-        panic!("expected dum");
+    let StmtKind::For(iter_stmt) = &program.statements[1].kind else {
+        panic!("expected iteration");
     };
-    assert!(dum_stmt.catch.is_some());
+    assert_eq!(
+        iter_stmt.guard.as_ref().map(|guard| guard.polarity),
+        Some(radix_syntax::ForGuardPolarity::While)
+    );
+    assert!(iter_stmt.catch.is_some());
 
     let StmtKind::Do(fac_stmt) = &program.statements[2].kind else {
         panic!("expected fac");
@@ -4149,8 +4161,8 @@ fn elige_without_block_rejected() {
 }
 
 #[test]
-fn dum_without_block_rejected() {
-    let result = parse_program_la("dum verum tacet");
+fn guarded_iteration_without_block_rejected() {
+    let result = parse_program_la("itera ∞ dum verum tacet");
     let err = result
         .errors
         .iter()
