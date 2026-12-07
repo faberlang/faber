@@ -35,6 +35,7 @@ pub use radix_semantic::coverage;
 pub mod c;
 /// Conversion from analyzed CLI programs to the neutral emitter-facing CLI model.
 pub mod cli_ir;
+mod console_policy;
 /// Structural conversion-coverage classifier; separate from production target admission.
 pub mod conversio_coverage;
 #[cfg(feature = "hir-faber")]
@@ -48,6 +49,7 @@ pub(crate) mod hygiene;
 /// Read-only analyzed-fact and carried-provider contracts for HIR source emission.
 pub mod input;
 mod names;
+use console_policy::is_console_module;
 /// Feature-gated structural import/helper/runtime requirement collectors.
 pub mod needs;
 #[cfg(feature = "hir-python")]
@@ -511,7 +513,11 @@ pub fn generate_from_analyzed_with_host(
             let member = analysis.interner().lookup("read_line")?;
             Some((module, member))
         });
-    let console = input::DeprecatedConsoleEmission::new(analysis);
+    let console = if target.is_swift() {
+        None
+    } else {
+        input::DeprecatedConsoleEmission::new(analysis)
+    };
     let analysis = console
         .as_ref()
         .map_or(analysis, |view| view as &dyn CodegenAnalysis);
@@ -2133,32 +2139,6 @@ fn go_selective_import_bindings(
     found
 }
 
-/// Whether an import edge names the console library module: the path spells
-/// `norma:console` (either separator form) and the interface identity agrees.
-///
-/// EDGE: the same module carries two documented identity shapes
-/// (`lib/norma/locale/*/pack.toml`): `provider = "norma"` on the driver path
-/// and `provider = "package", package = "norma"` on the package path. A
-/// local sibling module never matches: its path is relative (`./…`), and a
-/// project named `norma` still imports its own `console.fab` by a relative
-/// path, never by the library spelling.
-#[cfg(any(feature = "hir-go", feature = "hir-rust"))]
-fn is_console_module(import_path: &str, identity: Option<&crate::file_interface::InterfaceLibraryIdentity>) -> bool {
-    let Some((provider, module)) = import_path.split_once([':', '/']) else {
-        return false;
-    };
-    if provider != "norma" || module != "console" {
-        return false;
-    }
-    matches!(
-        identity,
-        Some(identity)
-            if identity.module_path.as_slice() == ["console"]
-                && (identity.provider == "norma"
-                    || identity.package.as_deref() == Some("norma"))
-    )
-}
-
 /// Whether the interface signature of a console write member is the fixed
 /// shape checked here: one parameter (text, or a byte list), a void result,
 /// a declared alternate-exit channel, no generics, and neither async nor generator
@@ -2293,6 +2273,7 @@ pub fn generate_swift_package_member_from_analyzed(
 ) -> Result<SwiftPackageMemberOutput, CodegenError> {
     radix_codegen_shared::reject_reduction_binder_conversion(hir, Target::HirSwift)?;
     let mut generator = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
+    swift::console::install(&mut generator, analysis, hir);
     generator.set_discard_bindings(analysis.discard_binding_exprs().iter().copied());
     generator.set_display_tokens(display_tokens_for_module(analysis));
     generator.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
@@ -2359,6 +2340,7 @@ pub fn generate_swift_package_entry_from_analyzed(
 ) -> Result<SwiftPackageMemberOutput, CodegenError> {
     radix_codegen_shared::reject_reduction_binder_conversion(hir, Target::HirSwift)?;
     let mut generator = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
+    swift::console::install(&mut generator, analysis, hir);
     generator.set_discard_bindings(analysis.discard_binding_exprs().iter().copied());
     generator.set_display_tokens(display_tokens_for_module(analysis));
     generator.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
@@ -2499,6 +2481,7 @@ fn generate_swift_from_analyzed(
     }
 
     let mut r#gen = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
+    swift::console::install(&mut r#gen, analysis, hir);
     r#gen.set_discard_bindings(analysis.discard_binding_exprs().iter().copied());
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
@@ -3092,7 +3075,8 @@ pub fn generate_swift_cli(
 /// Reject unsupported native leaf routes across an analyzed module and its providers.
 ///
 /// Collects local `ad` routes, imported handler routes from the resolver, and routes
-/// in recursively carried provider analyses. All symbols must use their own unit's
+/// in recursively carried provider analyses. Swift's directly lowered console
+/// namespace does not link the substituted provider bodies. All symbols must use their own unit's
 /// interner; the provider graph must be finite and acyclic. Absent or failed provider
 /// entries are skipped by this check, not validated as successful analyses.
 ///
@@ -3111,7 +3095,7 @@ pub fn reject_unsupported_leaves(
     target: Target,
 ) -> Result<(), CodegenError> {
     let mut routes = Vec::new();
-    collect_analysis_ad_routes(analysis, &mut routes);
+    collect_analysis_ad_routes(analysis, target, &mut routes);
     radix_codegen_shared::reject_unsupported_leaf(&routes, target)
 }
 
@@ -3120,9 +3104,10 @@ pub fn reject_unsupported_leaves(
 /// independent of source assembly: a policy rejection must not require rendering a
 /// provider or interpreting its symbols with the consumer's interner. Shared provider
 /// subgraphs contribute routes only once.
-fn collect_analysis_ad_routes(analysis: &dyn CodegenAnalysis, routes: &mut Vec<String>) {
+fn collect_analysis_ad_routes(analysis: &dyn CodegenAnalysis, target: Target, routes: &mut Vec<String>) {
     fn collect(
         analysis: &dyn CodegenAnalysis,
+        target: Target,
         routes: &mut Vec<String>,
         visited: &mut std::collections::HashSet<*const HirModule>,
     ) {
@@ -3130,14 +3115,23 @@ fn collect_analysis_ad_routes(analysis: &dyn CodegenAnalysis, routes: &mut Vec<S
             return;
         }
         collect_module_ad_routes(analysis.hir(), analysis.interner(), analysis.resolver(), routes);
-        for key in analysis.provider_keys() {
+        let mut keys = analysis.provider_keys();
+        if target.is_swift() {
+            // The first missing leaf is the diagnostic; provider hash order
+            // must not change which missing capability gets reported.
+            keys.sort_unstable();
+        }
+        for key in keys {
             if let Some(CodegenProvider::Unit(unit)) = analysis.provider(&key) {
-                collect(&*unit, routes, visited);
+                if target.is_swift() && console_policy::replaces_provider(analysis, &key) {
+                    continue;
+                }
+                collect(&*unit, target, routes, visited);
             }
         }
     }
 
-    collect(analysis, routes, &mut std::collections::HashSet::new());
+    collect(analysis, target, routes, &mut std::collections::HashSet::new());
 }
 
 /// Include resolver-owned imported handlers even when no local HIR body names them.
