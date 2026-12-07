@@ -110,3 +110,46 @@ fn cpu_dispatch_corpus_cases_run_on_clif_jit() {
         eprintln!("{case}: passed");
     }
 }
+
+#[test]
+fn anonymous_fn_cpu() {
+    const CHILD: &str = "FABER_ANONYMOUS_FN_CPU";
+    const MARKER: &str = "-- anonymous fn stdout --\n";
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/anonymous-fn/failable-effect-only/main.fab");
+    if std::env::var_os(CHILD).is_some() {
+        package::register_clif_runtime();
+        let kernel = KernelPolicy::default();
+        let (config, pack) = package::config_with_locale(Target::MirClif, &input, None, None).unwrap();
+        print!("{MARKER}");
+        std::io::stdout().flush().unwrap();
+        package::cmd_run_clif_jit(
+            &input,
+            None,
+            None,
+            kernel,
+            Some((kernel.apply(config, Some(&input)), pack)),
+            DeviceChoice::Cpu.selection(),
+            CpuDeviceShape::default(),
+            false,
+            HostRunRouting::default(),
+            &[],
+            None,
+            Default::default(),
+        );
+        panic!("CPU JIT returned without executing");
+    }
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "mir::cpu_dispatch_corpus_jit_test::anonymous_fn_cpu",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .current_dir(input.parent().unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout.split_once(MARKER).expect("JIT started").1, "block\ninner\n7\n");
+}
