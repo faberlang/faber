@@ -14,7 +14,7 @@ fn int_lit(id: u32, value: i64) -> HirExpression {
     }
 }
 
-fn threaded_lockstep(domain: u32, first: Symbol, second: Symbol) -> HirExpression {
+fn threaded_lockstep(thread: Option<HirFilum>, first: Symbol, second: Symbol) -> HirExpression {
     HirExpression {
         id: HirId(20),
         kind: HirExpressionKind::ForLockstep {
@@ -26,25 +26,25 @@ fn threaded_lockstep(domain: u32, first: Symbol, second: Symbol) -> HirExpressio
             filter: None,
             body: HirBlock::simple(Vec::new(), None, Span::default()),
             mutable: false,
-            thread: Some(HirFilum {
-                mode: HirFilumMode::Lane,
-                domain,
-            }),
+            thread,
         },
         ty: None,
         span: Span::default(),
     }
 }
 
-fn artifact_with(domain: u32) -> HirArtifact {
+fn artifact_with(thread: HirFilum) -> HirArtifact {
     let mut artifact = stub_artifact();
+    let function_id = DefId(radix_types::USER_DEF_ID_BASE + 1);
+    artifact.hir.items[0].def_id = function_id;
+    artifact.kernel_eligibility.functions[0].0 = function_id;
     let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
         panic!("stub artifact must contain a function");
     };
     function.body = Some(HirBlock::simple(
         vec![HirStatement {
             id: HirId(1),
-            kind: HirStatementKind::Expr(threaded_lockstep(domain, Symbol(0), Symbol(1))),
+            kind: HirStatementKind::Expr(threaded_lockstep(Some(thread), Symbol(0), Symbol(1))),
             span: Span::default(),
         }],
         None,
@@ -54,11 +54,20 @@ fn artifact_with(domain: u32) -> HirArtifact {
 }
 
 #[test]
-fn lockstep_thread_mode_and_domain_round_trip_in_postcard() {
-    let artifact = artifact_with(7);
-    let bytes = crate::decode::encode(&artifact).expect("encode threaded lockstep");
-    let decoded = crate::decode::decode(&bytes).expect("decode threaded lockstep");
-    assert_eq!(decoded.hir.items, artifact.hir.items);
+fn lockstep_thread_mode_and_domain_round_trip_in_both_codecs() {
+    for (mode, domain) in [(HirFilumMode::Lane, 7), (HirFilumMode::Group, 44)] {
+        let artifact = artifact_with(HirFilum { mode, domain });
+        let bytes = crate::encode(&artifact).expect("encode threaded lockstep");
+        assert_eq!(
+            crate::decode(&bytes).expect("decode threaded lockstep"),
+            artifact
+        );
+        let text = crate::encode_sexp(&artifact).expect("encode threaded lockstep as text");
+        assert_eq!(
+            crate::decode_sexp(&text).expect("decode threaded lockstep from text"),
+            artifact
+        );
+    }
 }
 
 #[test]
@@ -68,10 +77,7 @@ fn lockstep_thread_round_trips_through_the_sexp_codec() {
     let second = i.intern("b");
     let types = radix_types::TypeTable::new();
     for (mode, domain) in [(HirFilumMode::Lane, 7), (HirFilumMode::Group, 44)] {
-        let mut e = threaded_lockstep(domain, first, second);
-        if let HirExpressionKind::ForLockstep { thread, .. } = &mut e.kind {
-            *thread = Some(HirFilum { mode, domain });
-        }
+        let e = threaded_lockstep(Some(HirFilum { mode, domain }), first, second);
         let wire = crate::sexp::encode_hir_expression(&e, &i).unwrap();
         assert!(
             format!("{wire:?}").contains("thread"),
@@ -82,10 +88,7 @@ fn lockstep_thread_round_trips_through_the_sexp_codec() {
             e
         );
     }
-    let mut plain = threaded_lockstep(0, first, second);
-    if let HirExpressionKind::ForLockstep { thread, .. } = &mut plain.kind {
-        *thread = None;
-    }
+    let plain = threaded_lockstep(None, first, second);
     let wire = crate::sexp::encode_hir_expression(&plain, &i).unwrap();
     assert_eq!(
         crate::sexp::decode_hir_expression(&wire, &mut i, &types).unwrap(),
@@ -106,7 +109,10 @@ fn the_wire_schema_version_covers_the_lockstep_thread_directive() {
 #[test]
 fn lockstep_thread_rejects_the_immediately_previous_schema_in_both_codecs() {
     let previous = SCHEMA_VERSION - 1;
-    let mut artifact = artifact_with(7);
+    let mut artifact = artifact_with(HirFilum {
+        mode: HirFilumMode::Lane,
+        domain: 7,
+    });
     artifact.schema_version = previous;
     let bytes = crate::decode::encode(&artifact).expect("encode old schema header");
     assert!(matches!(
@@ -117,6 +123,12 @@ fn lockstep_thread_rejects_the_immediately_previous_schema_in_both_codecs() {
     let bytes = format!("(artifact (header {previous} {}))", artifact.shape_hash);
     assert!(matches!(
         crate::decode_sexp(&bytes),
+        Err(HirArtifactError::UnsupportedSchemaVersion { found, expected })
+            if found == previous && expected == SCHEMA_VERSION
+    ));
+    let text = crate::encode_sexp(&artifact).expect("encode old schema field");
+    assert!(matches!(
+        crate::decode_sexp(&text),
         Err(HirArtifactError::UnsupportedSchemaVersion { found, expected })
             if found == previous && expected == SCHEMA_VERSION
     ));

@@ -1453,7 +1453,7 @@ fn float_nbody_bench_skeleton_narrows_both_triangular_sites_to_plain_native_walk
 #[test]
 fn raw_threaded_lockstep_refuses_statement_value_and_handled_routes() {
     use radix_codegen_shared::Codegen;
-    use radix_hir::HirStatementKind;
+    use radix_hir::{HirExpression, HirExpressionKind, HirId, HirOutputKind, HirStatementKind};
     use radix_module::codegen::Target;
     let (unit, statement, handled) =
         radix_module::test_support::raw_threaded_lockstep(Target::HirC);
@@ -1461,13 +1461,24 @@ fn raw_threaded_lockstep_refuses_statement_value_and_handled_routes() {
     let HirStatementKind::Expr(walk) = value.kind else {
         unreachable!()
     };
-    value.kind = HirStatementKind::Return(Some(walk));
-    for route in [statement, value, handled] {
+    // Print consumes its argument as a value without a return-signature check
+    // masking the refusal in the expression emitter.
+    value.kind = HirStatementKind::Expr(HirExpression {
+        id: HirId(1002),
+        ty: None,
+        span: walk.span,
+        kind: HirExpressionKind::Output(HirOutputKind::Print, vec![walk]),
+    });
+    for (name, route) in [
+        ("statement", statement),
+        ("value", value),
+        ("handled", handled),
+    ] {
         let mut hir = unit.hir.clone();
         hir.entry.as_mut().unwrap().statements = vec![route];
         let error = crate::CCodegen::new(&hir, &unit.interner)
             .generate(&hir, &unit.types, &unit.interner)
             .expect_err("emitter must not drop the lane directive");
-        assert!(error.args.iter().any(|arg| arg.name == "construct" && arg.value == "thread lane on a lockstep walk"), "{error:?}");
+        assert!(error.args.iter().any(|arg| arg.name == "construct" && arg.value == "thread lane on a lockstep walk"), "{name}: {error:?}");
     }
 }

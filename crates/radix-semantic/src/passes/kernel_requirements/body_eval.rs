@@ -198,6 +198,7 @@ impl BodyFacts<'_> {
                 coordinates,
                 bindings,
                 body,
+                thread,
                 ..
             } => {
                 for source in sources {
@@ -206,7 +207,10 @@ impl BodyFacts<'_> {
                 let Some(first) = sources.first() else {
                     return AbstractRange::unknown();
                 };
-                self.visit_tensor_loop_many(first, coordinates, bindings, body);
+                let lane_sources = thread
+                    .filter(|thread| thread.mode == radix_hir::HirFilumMode::Lane)
+                    .map_or(&[][..], |_| sources.as_slice());
+                self.visit_tensor_loop_many(first, coordinates, bindings, body, lane_sources);
                 self.declared_range(expr.ty)
             }
             HirExpressionKind::ForRange {
@@ -591,7 +595,7 @@ impl BodyFacts<'_> {
                 // lockstep reduction can never carry one.
                 let mut bindings = vec![*binding];
                 bindings.extend(spec.lockstep.iter().map(|extra| extra.binding));
-                self.visit_tensor_loop_many(spec.source, &coordinates, &bindings, body);
+                self.visit_tensor_loop_many(spec.source, &coordinates, &bindings, body, &[]);
             }
             self.scope.return_type = return_type;
         } else {

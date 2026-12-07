@@ -18,7 +18,7 @@
 use super::call_graph::{AnalysisContext, imported_int_const};
 use super::range::{
     AbstractRange, add, checked_floor_quotient, expr_contains_shape, extract_shape, maximum,
-    merge_loop_ranges, merge_ranges, minimum, mutated_bindings_in_loop, refine_interval,
+    merge_loop_ranges, merge_ranges, minimum, multiply, mutated_bindings_in_loop, refine_interval,
     reverse_comparison, subtract, symbolic_bounds, unary_range,
 };
 use super::report::{
@@ -657,20 +657,24 @@ impl BodyFacts<'_> {
                 .get(axis)
                 .copied()
                 .map_or_else(AbstractRange::unknown, |dim| self.coordinate_range_for(dim));
-            if let Some(extent) = &range.0 {
-                self.check_intermediate_with_bounds(
-                    span,
-                    AbstractRange(Some(KernelValueRange {
-                        minimum: extent.minimum.clone(),
-                        maximum: add(extent.maximum.clone(), KernelRangeExpr::Constant(1)),
-                    })),
-                    i128::from(i32::MIN),
-                    i128::from(i32::MAX),
-                );
-            }
-            self.flow.ranges.insert(*def_id, range);
-            self.coords.range_only_bindings.insert(*def_id);
+            self.bind_coordinate_range(*def_id, range, span);
         }
+    }
+
+    fn bind_coordinate_range(&mut self, def_id: DefId, range: AbstractRange, span: Span) {
+        if let Some(extent) = &range.0 {
+            self.check_intermediate_with_bounds(
+                span,
+                AbstractRange(Some(KernelValueRange {
+                    minimum: extent.minimum.clone(),
+                    maximum: add(extent.maximum.clone(), KernelRangeExpr::Constant(1)),
+                })),
+                i128::from(i32::MIN),
+                i128::from(i32::MAX),
+            );
+        }
+        self.flow.ranges.insert(def_id, range);
+        self.coords.range_only_bindings.insert(def_id);
     }
 
     /// Walk one tensor loop: bind the coordinates from the source's shape,
@@ -725,24 +729,64 @@ impl BodyFacts<'_> {
         self.flow.ranges = merge_loop_ranges(before, &after, &mutated);
     }
 
-    /// Lockstep loop over several sources: coordinates come from the first
-    /// source's shape, and each element binding is unknown, because the
-    /// sources may disagree.
+    /// A lane walk binds each element from its own source type and uses a
+    /// flattened shared coordinate. Ordinary walks and reductions keep the
+    /// conservative unknown element bounds.
     pub(super) fn visit_tensor_loop_many(
         &mut self,
         first: &HirExpression,
         coordinates: &[(DefId, Symbol)],
         bindings: &[(DefId, Symbol)],
         body: &HirBlock,
+        lane_sources: &[HirExpression],
     ) {
         let mutated = mutated_bindings_in_loop(None, body);
         let before = self.flow.ranges.clone();
         self.widen_mutated_loop_ranges(&mutated);
-        self.bind_tensor_coordinates(first, coordinates, body.span);
-        for (def_id, _) in bindings {
-            self.flow.ranges.insert(*def_id, AbstractRange::unknown());
+        let dims = first
+            .ty
+            .filter(|_| !lane_sources.is_empty())
+            .map_or_else(Vec::new, |ty| shape_dimensions(ty, self.env.types));
+        if let [(coordinate, _)] = coordinates
+            && dims.len() > 1
+        {
+            let extent = dims
+                .iter()
+                .try_fold(KernelRangeExpr::Constant(1), |total, dim| {
+                    let axis = self.coordinate_range_for(*dim).0?;
+                    Some(multiply(
+                        total,
+                        add(axis.maximum, KernelRangeExpr::Constant(1)),
+                    ))
+                });
+            self.bind_coordinate_range(
+                *coordinate,
+                AbstractRange(extent.map(|extent| KernelValueRange {
+                    minimum: KernelRangeExpr::Constant(0),
+                    maximum: subtract(extent, KernelRangeExpr::Constant(1)),
+                })),
+                body.span,
+            );
+        } else {
+            self.bind_tensor_coordinates(first, coordinates, body.span);
         }
+        for (index, (def_id, _)) in bindings.iter().enumerate() {
+            let element = lane_sources
+                .get(index)
+                .and_then(|source| source.ty)
+                .and_then(|ty| tensor_element(ty, self.env.types));
+            let range = if let Some(element) = element {
+                self.record_type(element, body.span);
+                AbstractRange::from_type(element, self.env.types)
+            } else {
+                AbstractRange::unknown()
+            };
+            self.flow.ranges.insert(*def_id, range);
+        }
+        let previous_positive_extents = self.scope.lane_positive_extents.clone();
+        self.scope.lane_positive_extents.extend(dims);
         self.visit_block_stateful(body);
+        self.scope.lane_positive_extents = previous_positive_extents;
         let after = self.flow.ranges.clone();
         self.flow.ranges = merge_loop_ranges(before, &after, &mutated);
     }
