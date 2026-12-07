@@ -29,9 +29,9 @@ functio applica((numerus) captura → numerus f, numerus v) → numerus {
 incipit {
     sit numerus basis ← 10
     sit (numerus) captura → numerus f ← functio (numerus x) captura → numerus ∴ x + basis
-    console.out ⇇ "§"(f(32))
-    console.out ⇇ "§"(applica(f, 9))
-    console.out ⇇ "§"(applica(adde_unum, 9))
+    console.out ⇇ "§\n"(f(32))
+    console.out ⇇ "§\n"(applica(f, 9))
+    console.out ⇇ "§\n"(applica(adde_unum, 9))
 }
 
 +++ text stdout
