@@ -288,7 +288,12 @@ impl Target {
         self.is_mir_backed()
             || matches!(
                 self,
-                Self::HirRust | Self::HirC | Self::HirSwift | Self::HirPython | Self::HirTypeScript
+                Self::HirRust
+                    | Self::HirC
+                    | Self::HirGo
+                    | Self::HirSwift
+                    | Self::HirPython
+                    | Self::HirTypeScript
             )
     }
 
