@@ -8391,3 +8391,7 @@ help = "restringe con `si x ≢ nulo`, usa `x suplir default` o acceso no nulo `
 message = "Faber declara tipos de registro con nombre usando `clase`, no `record` ni `struct`"
 help = "escribe `clase Name { sea T field }` (cada campo requiere `sea`, `mutable` o `constante`) o el estructural `registro<field: T>`"
 
+
+[diagnostics.E1873]
+message = "`norma:math` se ha retirado"
+help = "usa métodos integrados de coma flotante como `x.sin()` y el literal `π`"

@@ -2,104 +2,102 @@
 locale = "en"
 
 +++ faber
-import from "norma:math"
-
-# Preserve catalog coverage while the module remains public.
+# Built-in replacements for the retired catalog.
 main {
-    print math.PI() ≡ π
-    print math.E() ≡ 1.0.exp()
-    print math.TAU() ≡ 2.0 * π
-    print math.clamp(5.0, 0.0, 3.0) ≡ 3.0
-    print math.add(1.5, 2.0) ≡ 3.5
-    print math.subtract(1.5, 2.0) ≡ -0.5
-    print math.multiply(1.5, 2.0) ≡ 3.0
-    print math.divide(6.0, 2.0) ≡ 3.0
-    print math.modulo(7.5, 2.0) ≡ 1.5
-    print math.negate(2.0) ≡ -2.0
-    print math.less(1.0, 2.0)
-    print math.greater(2.0, 1.0)
-    print math.at_most(2.0, 2.0)
-    print math.at_least(2.0, 2.0)
-    print math.bit_and(12, 10) ≡ 8
-    print math.bit_or(12, 10) ≡ 14
-    print math.bit_xor(12, 10) ≡ 6
-    print math.bit_not(5) ≡ -6
-    print math.shift_left(1, 10) ≡ 1024
-    print math.shift_right(-8, 1) ≡ -4
-    print math.sin(0.0) ≡ 0.0
-    print math.cos(0.0) ≡ 1.0
-    print math.tan(0.0) ≡ 0.0
-    print math.exp(0.0) ≡ 1.0
-    print math.ln(1.0) ≡ 0.0
-    print math.log10(1.0) ≡ 0.0
-    print math.sqrt(4.0) ≡ 2.0
-    print math.pow(2.0, 0.0) ≡ 1.0
-    # Range reduction and non-finite inputs remain catalog regressions.
-    let bool angle_1 ← (math.sin(1.0e300) - (-0.8178819121159085)).abs() ≺ 1.0e-14
+    print π ≡ π
+    print 1.0.exp() ≡ 1.0.exp()
+    print 2.0 * π ≡ 2.0 * π
+    print 5.0.maximum(0.0).minimum(3.0) ≡ 3.0
+    print 1.5 + 2.0 ≡ 3.5
+    print 1.5 - 2.0 ≡ -0.5
+    print 1.5 * 2.0 ≡ 3.0
+    print 6.0 / 2.0 ≡ 3.0
+    print 7.5 % 2.0 ≡ 1.5
+    print -2.0 ≡ -2.0
+    print 1.0 ≺ 2.0
+    print 2.0 ≻ 1.0
+    print 2.0 ≼ 2.0
+    print 2.0 ≽ 2.0
+    print 12 ∧ 10 ≡ 8
+    print 12 ∨ 10 ≡ 14
+    print 12 ⊻ 10 ≡ 6
+    print ¬ 5 ≡ -6
+    print 1 ⇐ 10 ≡ 1024
+    print -8 ⇒ 1 ≡ -4
+    print sin(0.0) ≡ 0.0
+    print cos(0.0) ≡ 1.0
+    print tan(0.0) ≡ 0.0
+    print exp(0.0) ≡ 1.0
+    print ln(1.0) ≡ 0.0
+    print 1.0.log10() ≡ 0.0
+    print 4.0.sqrt() ≡ 2.0
+    print 2.0.power(0.0) ≡ 1.0
+    # Range reduction and non-finite inputs remain built-in regressions.
+    let bool angle_1 ← ((1.0e300).sin() - (-0.8178819121159085)).abs() ≺ 1.0e-14
     print angle_1
-    let bool angle_2 ← (math.cos(5.319372648326541e255) - (-4.687165924254628e-19)).abs() ≺ 1.0e-30
+    let bool angle_2 ← ((5.319372648326541e255).cos() - (-4.687165924254628e-19)).abs() ≺ 1.0e-30
     print angle_2
-    let bool angle_3 ← (math.tan(1.0e10) - (-0.5583496378112419)).abs() ≺ 1.0e-14
+    let bool angle_3 ← ((1.0e10).tan() - (-0.5583496378112419)).abs() ≺ 1.0e-14
     print angle_3
-    let bool angle_4 ← (math.sin(2.0) - 0.9092974268256817).abs() ≺ 1.0e-12
+    let bool angle_4 ← ((2.0).sin() - 0.9092974268256817).abs() ≺ 1.0e-12
     print angle_4
-    let bool angle_5 ← (math.sin(-2.0) + 0.9092974268256817).abs() ≺ 1.0e-12
+    let bool angle_5 ← ((-2.0).sin() + 0.9092974268256817).abs() ≺ 1.0e-12
     print angle_5
-    let bool angle_6 ← (math.cos(2.0) + 0.4161468365471424).abs() ≺ 1.0e-12
+    let bool angle_6 ← ((2.0).cos() + 0.4161468365471424).abs() ≺ 1.0e-12
     print angle_6
-    print math.sin(∞) ≢ math.sin(∞)
-    print math.cos(-∞) ≢ math.cos(-∞)
-    print math.tan(NaN) ≢ math.tan(NaN)
-    # Original math-ops catalog regression inputs.
-    print math.PI()
-    print math.E()
-    print math.TAU()
-    print math.clamp(5.0, 0.0, 3.0)
-    print math.add(1.5, 2.0)
-    print math.subtract(1.5, 2.0)
-    print math.multiply(1.5, 2.0)
-    print math.divide(1.0, 0.0)
-    print math.divide(-1.0, 0.0)
-    print math.modulo(7.5, 2.0)
-    print math.modulo(-7.5, 2.0)
-    print math.negate(2.0)
-    print math.less(1.0, 2.0)
-    print math.greater(1.0, 2.0)
-    print math.at_most(2.0, 2.0)
-    print math.at_least(1.0, 2.0)
-    print math.bit_and(12, 10)
-    print math.bit_or(12, 10)
-    print math.bit_xor(12, 10)
-    print math.bit_not(5)
-    print math.shift_left(1, 10)
-    print math.shift_right(-8, 1)
-    print math.sin(0.0)
-    print math.cos(0.0)
-    print math.tan(0.0)
-    print math.exp(0.0)
-    print math.ln(1.0)
-    print math.log10(1000.0)
-    print math.sqrt(2.0)
-    print math.pow(2.0, 10.0)
+    print sin(∞) ≢ (∞).sin()
+    print cos(-∞) ≢ (-∞).cos()
+    print tan(NaN) ≢ (NaN).tan()
+    # Original math-ops regression inputs.
+    print π
+    print 1.0.exp()
+    print 2.0 * π
+    print 5.0.maximum(0.0).minimum(3.0)
+    print 1.5 + 2.0
+    print 1.5 - 2.0
+    print 1.5 * 2.0
+    print 1.0 / 0.0
+    print -1.0 / 0.0
+    print 7.5 % 2.0
+    print -7.5 % 2.0
+    print -2.0
+    print 1.0 ≺ 2.0
+    print 1.0 ≻ 2.0
+    print 2.0 ≼ 2.0
+    print 1.0 ≽ 2.0
+    print 12 ∧ 10
+    print 12 ∨ 10
+    print 12 ⊻ 10
+    print ¬ 5
+    print 1 ⇐ 10
+    print -8 ⇒ 1
+    print sin(0.0)
+    print cos(0.0)
+    print tan(0.0)
+    print exp(0.0)
+    print ln(1.0)
+    print 1000.0.log10()
+    print 2.0.sqrt()
+    print 2.0.power(10.0)
 
-    # Original math-trig catalog regression inputs.
-    print math.sin(100.0)
-    print math.sin(-3.0)
-    print math.cos(-3.0)
-    print math.tan(0.7)
-    print math.cos(1.0e6)
-    print math.sin(1.0e22)
-    print math.sin(1.0e300)
-    print math.cos(1.0e300)
-    print math.tan(1.0e10)
-    print math.cos(5.319372648326541e255)
-    print math.sin(1.0e-300)
-    print math.cos(0.0)
-    print math.tan(0.0)
-    print math.tan(math.PI() / 2.0)
-    print math.sin(∞) ≢ math.sin(∞)
-    print math.cos(-∞) ≢ math.cos(-∞)
-    print math.tan(NaN) ≢ math.tan(NaN)
+    # Original math-trig regression inputs.
+    print sin(100.0)
+    print sin(-3.0)
+    print cos(-3.0)
+    print tan(0.7)
+    print cos(1.0e6)
+    print sin(1.0e22)
+    print sin(1.0e300)
+    print cos(1.0e300)
+    print tan(1.0e10)
+    print cos(5.319372648326541e255)
+    print sin(1.0e-300)
+    print cos(0.0)
+    print tan(0.0)
+    print tan(π / 2.0)
+    print sin(∞) ≢ (∞).sin()
+    print cos(-∞) ≢ (-∞).cos()
+    print tan(NaN) ≢ (NaN).tan()
 }
 
 +++ text stdout
@@ -167,18 +165,18 @@ false
 0.0
 1.0
 0.0
-2.9999999999999996
-1.414213562373095
+3.0
+1.4142135623730951
 1024.0
--0.5063656411097589
--0.14112000805986724
+-0.5063656411097588
+-0.1411200080598672
 -0.9899924966004454
-0.8422883804630794
+0.8422883804630793
 0.9367521275331447
--0.8522008497671889
+-0.8522008497671888
 -0.8178819121159085
 -0.5753861119575491
--0.5583496378112417
+-0.5583496378112419
 -0.0000000000000000004687165924254628
 0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001
 1.0

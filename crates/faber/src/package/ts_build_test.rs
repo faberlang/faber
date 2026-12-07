@@ -391,10 +391,7 @@ fn a_reference_case_importing_a_norma_provider_builds_and_runs_on_ts() {
             "concept/fs-lege-carpe-hauri/solum-lege-generic.fab",
             &["src/norma-fs.ts", "src/norma-process.ts"][..],
         ),
-        (
-            "concept/norma-python-import/python-norma-import.fab",
-            &["src/norma-math.ts"][..],
-        ),
+        ("type/json/json.fab", &["src/norma-json.ts"][..]),
         (
             "operator-group/size/lista-tensor-explicit-shape.fab",
             &["src/norma-tensor.ts"][..],

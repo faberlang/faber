@@ -1515,3 +1515,15 @@ fn en_map_lookup_error_default_and_coalesce_guidance() {
     let rendered = render_plain_with_pack(&diagnostic, &pack).expect("render E1870");
     assert!(rendered.contains("x.get(k) coalesce default"), "{rendered}");
 }
+
+#[test]
+fn retired_norma_math_rendering_includes_migration_help() {
+    let diagnostic = crate::program::compile::norma_math_retired_diagnostic(std::path::Path::new("test.fab"));
+    for locale in ["en", "la"] {
+        let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).unwrap();
+        let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
+        let help = rendered.help.expect("migration help");
+        assert!(help.contains("x.sin()"), "{locale}: {help}");
+        assert!(help.contains('π'), "{locale}: {help}");
+    }
+}

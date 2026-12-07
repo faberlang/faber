@@ -6,7 +6,7 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl", "block_stmt", "incipit_stmt", "unary_expr", "MATH_WORD", "expression", "literal", "redde_stmt"]
 category = "arithmetic"
 summary = "An imported name spelled like a math word refuses the prefix form."
-syntax = "import from \"norma:math\" / let { cos } / cos <operand> — rejected"
+syntax = "import from \"norma:time\" / let { now as cos } / cos <operand> — rejected"
 related = ["math-word"]
 no_expected = "rejects"
 diagnostics = ["E0504"]
@@ -15,8 +15,8 @@ diagnostics = ["E0504"]
 check_only = true
 
 +++ faber
-import from "norma:math"
-let { cos }
+import from "norma:time"
+let { now as cos }
 
 main {
     let f64 x ← 0.5

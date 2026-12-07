@@ -385,9 +385,9 @@ fn a_norma_importing_file_is_package_shaped_for_a_ts_and_go_build() {
 }
 
 #[test]
-fn the_qualified_math_word_corpus_case_uses_a_go_package_build() {
+fn the_norma_json_corpus_case_uses_a_go_package_build() {
     let case = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/reference/operator-group/math-word/math-word-qualified.fab");
+        .join("../../corpus/reference/type/json/json.fab");
     assert!(case.is_file(), "missing corpus case {}", case.display());
     assert!(super::use_package_compiler_for_build(
         Target::HirGo,
@@ -397,7 +397,8 @@ fn the_qualified_math_word_corpus_case_uses_a_go_package_build() {
     // A prelude-only file without imports keeps the single-file lane.
     assert!(!super::use_package_compiler_for_build(
         Target::HirGo,
-        &case.with_file_name("math-word.fab"),
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference/operator-group/math-word/math-word.fab"),
         false,
     ));
 }

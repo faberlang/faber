@@ -784,6 +784,9 @@ fn import_site_parse_failure_diagnostic(consumer: &Path, failure: &ImportSiteFai
 
 /// Render a provider resolution failure as `PKG001`, retaining its structured underlying issue.
 fn import_resolve_failure_diagnostic(consumer: &Path, failure: &ImportResolveFailure) -> crate::Diagnostic {
+    if failure.cause_issue == "import_resolve_norma_math_retired" {
+        return norma_math_retired_diagnostic(consumer);
+    }
     crate::Diagnostic::from_id_bridged_with_message(
         crate::diagnostics::DiagnosticId::UnknownLibraryModule,
         format!(
@@ -796,6 +799,17 @@ fn import_resolve_failure_diagnostic(consumer: &Path, failure: &ImportResolveFai
     .with_arg("specifier", failure.import_path.clone())
     .with_arg("provider", failure.provider.clone())
     .with_arg("cause_issue", failure.cause_issue)
+}
+
+/// Diagnose the retired Norma math module consistently in file and package imports.
+#[must_use]
+pub fn norma_math_retired_diagnostic(consumer: &Path) -> crate::Diagnostic {
+    crate::Diagnostic::from_id_bridged_with_message(
+        crate::diagnostics::DiagnosticId::NormaMathRetired,
+        "`norma:math` has been retired; use built-in float methods such as `x.sin()` and the `π` literal",
+    )
+    .with_phase(crate::diagnostics::DiagnosticPhase::Analysis)
+    .with_file(consumer.display().to_string())
 }
 
 impl ImportContract {

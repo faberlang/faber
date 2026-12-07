@@ -8391,3 +8391,7 @@ help = "restrinja com `se x ≢ nulo`, forneça padrão com `x coalesça default
 message = "Faber declara tipos de registro nomeados com `classe`, não com `record` ou `struct`"
 help = "escreva `classe Name { seja T field }` (cada campo exige `seja`, `mutável` ou `constante`) ou use o estrutural `registro<field: T>`"
 
+
+[diagnostics.E1873]
+message = "`norma:math` foi descontinuado"
+help = "use métodos de ponto flutuante integrados como `x.sin()` e o literal `π`"

@@ -527,7 +527,7 @@ fn a_library_imported_export_refuses_its_missing_home_by_name() {
         &dir,
         &[(
             "main.fab",
-            "import from \"norma:math\" math\n\nmain {\n    print math.add(1.0, 2.0)\n}\n",
+            "import from \"norma:time\" clock\n\nmain {\n    print clock.SECOND()\n}\n",
         )],
     );
     let diagnostics = build_units(

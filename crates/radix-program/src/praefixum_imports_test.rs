@@ -123,7 +123,7 @@ const MAIN_CALLS_METHOD: &str = "import from \"./consts\" consts\n\nfn probe() �
 
 const MAIN_CALLS_SEVEN: &str = "import from \"./consts\" consts\n\nfn probe() {\n    consts.seven()\n}\n\nmain {\n    print 0\n}\n";
 
-const MAIN_CALLS_MATH_ADD: &str = "import from \"norma:math\" math\n\nfn probe() → float {\n    return math.add(1.5, 2.5)\n}\n\nmain {\n    print 0\n}\n";
+const MAIN_CALLS_TIME_SECOND: &str = "import from \"norma:time\" clock\n\nfn probe() → int {\n    return clock.SECOND()\n}\n\nmain {\n    print 0\n}\n";
 
 #[test]
 fn pure_callee_is_pure() {
@@ -203,7 +203,7 @@ fn prefix_imports_library_without_bodies_is_unavailable() {
     write(
         dir,
         "main.fab",
-        "import from \"norma:math\" math\n\nfn probe() → float {\n    return math.PI()\n}\n\nmain {\n    print 0\n}\n",
+        "import from \"norma:time\" clock\n\nfn probe() → int {\n    return clock.SECOND()\n}\n\nmain {\n    print 0\n}\n",
     );
     let program = analyze(dir);
     assert_eq!(answers(&program, dir), vec![ImportedCallee::Unavailable]);
@@ -213,7 +213,7 @@ fn prefix_imports_library_without_bodies_is_unavailable() {
 fn prefix_imports_library_pure_callee_is_pure() {
     let dir = test_temp_dir("imports-library-pure");
     let dir = dir.as_ref();
-    write(dir, "main.fab", MAIN_CALLS_MATH_ADD);
+    write(dir, "main.fab", MAIN_CALLS_TIME_SECOND);
     let (program, bodies) = analyze_with_library_bodies(dir);
     assert_eq!(
         answers_with(&program, dir, &bodies),
@@ -256,7 +256,7 @@ fn prefix_imports_library_printing_callee_names_the_library_hop() {
 fn prefix_imports_library_unknown_member_is_unavailable() {
     let dir = test_temp_dir("imports-library-unknown");
     let dir = dir.as_ref();
-    write(dir, "main.fab", MAIN_CALLS_MATH_ADD);
+    write(dir, "main.fab", MAIN_CALLS_TIME_SECOND);
     let (program, bodies) = analyze_with_library_bodies(dir);
     let (id, reference) = first_reference(&program, dir);
     let (_, main) = program.node_by_path(&dir.join("main.fab")).unwrap();

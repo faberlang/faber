@@ -480,10 +480,10 @@ fn configured_library_home_ignores_environment_variable() {
 #[test]
 fn norma_resolves_from_in_tree_lib_when_no_home_configured() {
     // No thread-local override on a fresh test thread; the process env var is
-    // not set by the suite. `norma:math` must come from `<repo>/lib/norma/src`.
+    // not set by the suite. `norma:time` must come from `<repo>/lib/norma/src`.
     let in_tree = in_tree_library_home().expect("<repo>/lib exists in the tree");
-    let resolved = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "norma:math", None)
-        .expect("norma:math resolves with no home configured");
+    let resolved = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "norma:time", None)
+        .expect("norma:time resolves with no home configured");
     let expected_root = in_tree.join("norma/src");
     assert!(
         resolved.starts_with(&expected_root),
@@ -505,13 +505,13 @@ fn norma_resolves_from_tree_when_configured_home_lacks_it() {
     std::fs::write(fake_src.join("thing.fab"), "").unwrap();
     let previous = library_home_test_support::set_thread_library_home(Some(dir.path().to_path_buf()));
 
-    let norma = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "norma:math", None);
+    let norma = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "norma:time", None);
     let fake = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "fakeprov:thing", None);
 
     library_home_test_support::set_thread_library_home(previous);
 
     let in_tree = in_tree_library_home().expect("<repo>/lib exists in the tree");
-    let norma = norma.expect("norma:math resolves from the in-tree lib");
+    let norma = norma.expect("norma:time resolves from the in-tree lib");
     assert!(norma.starts_with(in_tree.join("norma/src")), "{}", norma.display());
     let fake = fake.expect("fakeprov:thing resolves from the configured home");
     assert!(fake.starts_with(dir.path()), "{}", fake.display());
@@ -1017,4 +1017,16 @@ fn resolve_namespace_import_excludes_synthetic_input_paths_from_owning_package()
             .issue,
         "import_resolve_provider_not_found"
     );
+}
+
+#[test]
+fn retired_norma_math_refuses_even_an_installed_copy() {
+    let dir = crate::test_support::test_temp_dir("retired-norma-math-installed");
+    let source = dir.path().join("norma/src");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("math.fab"), "").unwrap();
+    let previous = library_home_test_support::set_thread_library_home(Some(dir.path().to_path_buf()));
+    let error = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "norma:math", None).unwrap_err();
+    library_home_test_support::set_thread_library_home(previous);
+    assert_eq!(error.issue, "import_resolve_norma_math_retired");
 }

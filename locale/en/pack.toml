@@ -8552,3 +8552,7 @@ help = "narrow with `if x ≢ null`, provide a fallback with `x coalesce default
 message = "Faber declares named record types with `class`, not `record` or `struct`"
 help = "write `class Name { let T field }` (every field needs `let`, `mut`, or `const`), or use structural `record<field: T>`"
 
+
+[diagnostics.E1873]
+message = "`norma:math` has been retired"
+help = "use built-in float methods such as `x.sin()` and the `π` literal"

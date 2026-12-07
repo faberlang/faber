@@ -8235,3 +8235,7 @@ help = "coangusta per `si x ≢ nulla`, praebe subsidium per `x vel default`, au
 message = "Faber typos datorum nominatos per `genus` declarat, non per `record` aut `struct`"
 help = "scribe `genus Nomen { sit T campus }` (omnis campus `sit`, `varia`, aut `fixum` requirit), aut utere `ratio<campus: T>`"
 
+
+[diagnostics.E1873]
+message = "`norma:math` remotus est"
+help = "utere methodis fractis nativis ut `x.sin()` et litterali `π`"

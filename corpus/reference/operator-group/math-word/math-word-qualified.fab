@@ -11,11 +11,16 @@ locale = "en"
 
 +++ faber
 # WHY: the shadowing refusal covers only bare uses of a math word; a
-# qualified namespace member and a method call are not bare uses.
+# qualified member and a method call are not bare uses.
 
-import from "norma:math"
+class TrigBox {
+    fn cos(f64 value) → f64 {
+        return value + 1.0
+    }
+}
 
 main {
+    let TrigBox math ← TrigBox {}
     print math.cos(0.0)
     let f64 x ← 0.5
     print x.cos()

@@ -430,11 +430,11 @@ fn package_mir_transitive_variant_payload_types_do_not_require_struct_schema() {
 }
 
 #[test]
-fn package_mir_transitive_norma_math_import_keeps_linked_schemas() {
-    let dir = crate::test_support::test_temp_dir("norma-math-type-arena");
+fn package_mir_transitive_norma_time_import_keeps_linked_schemas() {
+    let dir = crate::test_support::test_temp_dir("norma-time-type-arena");
     let entry = write_nominal_package(
         &dir,
-        "import from \"norma:math\" let math\n\n@ public\nfn value() → int {\n    return 1\n}\n",
+        "import from \"norma:time\" let clock\n\n@ public\nfn value() → int {\n    return 1\n}\n",
         "import from \"./util\" util\n\nmain {\n    print util.value()\n}\n",
     );
     with_interpreted_lowered_package_mir(
@@ -443,12 +443,12 @@ fn package_mir_transitive_norma_math_import_keeps_linked_schemas() {
         &crate::test_support::test_mir_seams(),
         |_| {},
     )
-    .expect("transitive norma math import must link");
+    .expect("transitive norma time import must link");
 }
 
 #[test]
 fn standalone_test_norma_import_links_test_scope() {
-    for import in ["math", "net"] {
+    for import in ["time", "net"] {
         let dir = crate::test_support::test_temp_dir(&format!("standalone-test-{import}"));
         let entry = dir.join("resolve.fab");
         fs::write(

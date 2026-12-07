@@ -8426,3 +8426,7 @@ help = "请使用 `如果 x ≢ 缺失` 窄化、使用 `x 兜底 default` 提�
 message = "Faber 使用 `类` 声明具名记录类型，而不是 `record` 或 `struct`"
 help = "请写作 `类 Name { 设 T field }`（每个字段都需要 `设`、`可变` 或 `常量`），或使用结构化类型 `记录<field: T>`"
 
+
+[diagnostics.E1873]
+message = "`norma:math` 已停用"
+help = "使用内置浮点方法（如 `x.sin()`）和字面量 `π`"

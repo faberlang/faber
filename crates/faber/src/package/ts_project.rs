@@ -274,7 +274,7 @@ fn common_unit_root(package: &AnalyzedProgram) -> PathBuf {
 ///
 /// Destinations use `<provider>-<dash-joined-module-path>.ts` at the generated `src/` root; for
 /// example, `norma:console` yields `norma-console.ts`. This plan supplies files, not import
-/// rewriting. Single-segment `norma:math`, `norma:time` and `norma:json` imports are included
+/// rewriting. Single-segment `norma:time` and `norma:json` imports are included
 /// because the package emission keeps their namespace imports.
 ///
 /// Uses `config` to initialize the product library cache and each expanded import's package

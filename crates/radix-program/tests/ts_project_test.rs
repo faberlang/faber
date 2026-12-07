@@ -59,16 +59,16 @@ fn ts_project_fs_and_process_imports_resolve_for_both_read_postures() {
 }
 
 #[test]
-fn ts_project_math_call_uses_the_exported_provider_binding() {
-    let plan = plan_reference_case("norma-python-import/python-norma-import.fab");
-    let (entry, math) = entry_and_provider(&plan, "math", "norma-math");
-    assert!(entry.contains("display.value(math.PI(),"), "{entry}");
+fn ts_project_json_call_uses_the_exported_provider_binding() {
+    let plan = plan_reference_case("../type/json/json.fab");
+    let (entry, json) = entry_and_provider(&plan, "json_", "norma-json");
+    assert!(entry.contains("json.stringifyBigInt("), "{entry}");
     assert!(
-        math.lines().any(|line| {
+        json.lines().any(|line| {
             line.strip_prefix("export { ")
                 .and_then(|exports| exports.strip_suffix(" };"))
-                .is_some_and(|exports| exports.split(", ").any(|name| name == "PI"))
+                .is_some_and(|exports| exports.split(", ").any(|name| name == "stringify"))
         }),
-        "provider does not export PI: {math}"
+        "provider does not export stringify: {json}"
     );
 }

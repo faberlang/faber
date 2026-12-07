@@ -8391,3 +8391,7 @@ help = "schränke mit `wenn x ≢ null` ein, nutze `x sonstwert default` oder Ni
 message = "Faber deklariert benannte Datensatztypen mit `klasse`, nicht mit `record` oder `struct`"
 help = "schreibe `klasse Name { sei T field }` (jedes Feld braucht `sei`, `änderbar` oder `konstante`) oder strukturelles `datensatz<field: T>`"
 
+
+[diagnostics.E1873]
+message = "`norma:math` wurde eingestellt"
+help = "verwende eingebaute Gleitkommamethoden wie `x.sin()` und das Literal `π`"

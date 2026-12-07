@@ -602,6 +602,12 @@ pub fn resolve_import(
     from_file: &Path,
     import_path: &str,
 ) -> ImportResolution {
+    if import_path == "norma:math" {
+        return ImportResolution::Error(
+            radix_module::program::compile::norma_math_retired_diagnostic(from_file),
+        );
+    }
+
     if radix_module::kernel::is_kernel_import_path(import_path) {
         return ImportResolution::Error(kernel_import_script_only_diagnostic(
             from_file,

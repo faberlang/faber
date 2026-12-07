@@ -6001,3 +6001,51 @@ fn retained_math_catalog_corpus_analyzes() {
         assert!(result.is_ok(), "{case}: {:?}", result.err());
     }
 }
+
+#[test]
+fn retired_norma_math_import_reports_migration_diagnostic() {
+    for import in [
+        "import from \"norma:math\" let math",
+        "import from \"norma:math\" let { sin }",
+    ] {
+        let (_td, home) = temp_dir("retired-norma-math");
+        let app = home.join("main.fab");
+        fs::write(&app, format!("+++\nlocale = \"en\"\n+++\n{import}\nmain {{}}\n")).unwrap();
+        let result = crate::program::compile_cli_path(&app, false, crate::codegen::Target::MirSexp);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::NormaMathRetired))
+        );
+    }
+}
+
+#[test]
+fn migrated_math_reference_cases_analyze() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for case in [
+        "corpus/reference/concept/norma-python-import/python-norma-import.fab",
+        "corpus/reference/operator-group/math-word/math-word-qualified.fab",
+    ] {
+        let path = root.join(case);
+        let source = std::fs::read_to_string(&path).unwrap();
+        let session = crate::driver::Session::new(crate::driver::Config::default());
+        let result = crate::program::analyze_prepared_program_path(&session, &path, &source);
+        assert!(result.is_ok(), "{case}: {:?}", result.err());
+    }
+    let path = root.join("corpus/reference/reject/math-word/import-prefix.fab");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let session = crate::driver::Session::new(crate::driver::Config::default());
+    let result = crate::program::analyze_prepared_program_path(&session, &path, &source);
+    let errors = match result {
+        Ok(_) => panic!("shadowed prefix must be refused"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::MathWordShadowed)),
+        "{errors:?}"
+    );
+}

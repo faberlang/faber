@@ -1446,8 +1446,8 @@ pub fn use_package_compiler_with_locale(
 ///
 /// A `norma:` import widens the Go and TypeScript builds too: their package
 /// builders carry the provider module and its namespace binding, which
-/// single-file emission does not supply (a lone Go file imports `norma:math`
-/// whole but emits only an undeclared `math_` reference).
+/// single-file emission does not supply (a lone Go file imports `norma:time`
+/// whole but emits only an undeclared namespace reference).
 ///
 /// The extra cases use the same source-reading import probe as `clif`: kernel
 /// imports alone do not widen the route, and probe failures do not become

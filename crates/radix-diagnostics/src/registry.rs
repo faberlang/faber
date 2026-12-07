@@ -2051,6 +2051,7 @@ define_diagnostic_registry! {
     (CoalesceOnBracketIndex, "E1870", Error),
     (PostfixBangUnwrapRejected, "E1871", Error),
     (RecordDeclKeywordUseClass, "E1872", Error),
+    (NormaMathRetired, "E1873", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

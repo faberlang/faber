@@ -8426,3 +8426,7 @@ help = "thu hẹp bằng `nếu x ≢ vắng`, dùng giá trị mặc định `x
 message = "Faber khai báo kiểu bản ghi có tên bằng `kiểu`, không dùng `record` hay `struct`"
 help = "viết `kiểu Name { đặt T field }` (mỗi trường cần `đặt`, `khả_biến` hoặc `hằng`) hoặc dùng kiểu cấu trúc `bản_ghi<field: T>`"
 
+
+[diagnostics.E1873]
+message = "`norma:math` đã ngừng sử dụng"
+help = "dùng các phương thức số thực tích hợp như `x.sin()` và hằng ký tự `π`"

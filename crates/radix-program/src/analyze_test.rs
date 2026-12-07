@@ -1580,3 +1580,35 @@ fn swift_package_cross_module_units_qualify_imported_names() {
 
 #[path = "portable_hir_test.rs"]
 mod portable_hir_tests;
+
+#[test]
+fn retired_norma_math_package_import_reports_migration_diagnostic() {
+    for import in [
+        "import from \"norma:math\" let math",
+        "import from \"norma:math\" let { sin }",
+    ] {
+        let dir = temp_root("retired-norma-math");
+        let entry = dir.join("main.fab");
+        fs::write(&entry, format!("{import}\nmain {{}}\n")).unwrap();
+        let spec = discover_package(&entry).unwrap();
+        let resolver = locked_empty_provider_resolver(&dir);
+        let Err(diagnostics) = analyze_package_spec_with_deadline(
+            &Config::default(),
+            spec,
+            &resolver,
+            false,
+            None,
+            None,
+            &test_seams(),
+            SourceSelection::Automatic,
+        ) else {
+            panic!("retired module must fail package analysis");
+        };
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::NormaMathRetired))
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

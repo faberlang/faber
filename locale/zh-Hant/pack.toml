@@ -8426,3 +8426,7 @@ help = "請使用 `若 x ≢ 缺失` 窄化、使用 `x 或取 default` 提供�
 message = "Faber 使用 `類型` 宣告具名記錄型別，而不是 `record` 或 `struct`"
 help = "請寫作 `類型 Name { 設為 T field }`（每個欄位都需要 `設為`、`可變` 或 `定值`），或使用結構化型別 `記錄<field: T>`"
 
+
+[diagnostics.E1873]
+message = "`norma:math` 已停用"
+help = "使用內建浮點方法（如 `x.sin()`）和常值 `π`"

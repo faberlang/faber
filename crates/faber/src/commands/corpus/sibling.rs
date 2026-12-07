@@ -524,7 +524,7 @@ fn references_module(rust_code: &str, module: &str) -> bool {
 
 /// Whether emitted Python already names a dotted module path in an `import`
 /// or `from ... import` statement, the only two shapes the emitter spells.
-/// A bridge inlined for `norma:json`, `norma:tensor`, `norma:math`, or
+/// A bridge inlined for `norma:json`, `norma:tensor`, or
 /// `norma:crypto` imports none of them, and an identifier merely prefixed by
 /// the module path is not a reference to it.
 fn references_python_module(python_code: &str, module: &str) -> bool {

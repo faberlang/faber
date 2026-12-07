@@ -182,6 +182,14 @@ pub fn resolve_namespace_import(
         });
     }
 
+    if import_path == "norma:math" {
+        return Err(ImportResolveError {
+            message: "norma:math has been retired; use built-in float methods such as x.sin() and the π literal"
+                .to_owned(),
+            issue: "import_resolve_norma_math_retired",
+        });
+    }
+
     if let Some(module_path) = import_path.strip_prefix("norma:") {
         match resolve_self_provider_import(session, from_file, "norma", module_path) {
             SelfProviderLookup::Resolved(path) => return Ok(path),

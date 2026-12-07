@@ -8391,3 +8391,7 @@ help = "affinez avec `si x ≢ nul`, utilisez `x coalescer default` ou l'accès 
 message = "Faber déclare les types d'enregistrement nommés avec `classe`, pas `record` ni `struct`"
 help = "écrivez `classe Name { soit T field }` (chaque champ exige `soit`, `mutable` ou `constante`) ou le structurel `enregistrement<field: T>`"
 
+
+[diagnostics.E1873]
+message = "`norma:math` a été retiré"
+help = "utilise les méthodes flottantes intégrées comme `x.sin()` et le littéral `π`"

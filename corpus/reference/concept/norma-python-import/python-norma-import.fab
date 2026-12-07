@@ -6,16 +6,14 @@ kind = "concept"
 category = "package"
 canonical = false
 origin = "corpus/simulations/swarm-decimal/repros/g09-python-norma-import.fab"
-summary = "A single-file Python provider import uses the local Norma math bridge for PI()."
+summary = "The built-in π literal needs no provider import in single-file Python output."
 grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl", "importa_sugar", "named_import", "incipit_stmt", "block_stmt", "nota_stmt", "call_expr", "call_suffix", "member_suffix", "expression"]
 
 +++ faber
-# Single-file Python emission supplies a local bridge for the PI surface used
-# here, rather than requiring a separately installed norma package.
-import from "norma:math"
+# The π literal needs no separately installed Norma package.
 
 main {
-    print math.PI()
+    print π
 }
 
 +++ text stdout

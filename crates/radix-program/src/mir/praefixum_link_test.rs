@@ -312,14 +312,14 @@ fn prefix_link_library_import_is_unavailable() {
     write(
         dir,
         "main.fab",
-        "import from \"norma:math\" math\n\n\
-         const float L = comptime {\n    return math.add(1.5, 2.5)\n}\n\n\
+        "import from \"norma:time\" clock\n\n\
+         const int L = comptime {\n    return clock.SECOND()\n}\n\n\
          main {\n    print L\n}\n",
     );
     let diagnostics = analyze_err(dir);
     let diagnostic = sem064(&diagnostics, DiagnosticId::ComptimeImportUnavailable);
     assert_eq!(arg(diagnostic, "name"), "L");
-    assert_eq!(arg(diagnostic, "callee"), "math.add");
+    assert_eq!(arg(diagnostic, "callee"), "clock.SECOND");
 }
 
 #[test]
@@ -523,7 +523,7 @@ fn prefix_link_method_homonym_type_effect_is_its_own() {
 /// ST2-2.11c: a library callee is available only when the analyzed body of
 /// the library reaches the import-effect resolver. The package analysis hook
 /// supplies no library bodies, so the site is refused as unavailable; the
-/// evaluated-4.0 arm stays asserted for the day bodies are supplied.
+/// evaluated-1000 arm stays asserted for the day bodies are supplied.
 #[test]
 fn prefix_link_library_callee_evaluates_or_is_unavailable() {
     let dir = test_temp_dir("praefixum-link-library-callee");
@@ -531,8 +531,8 @@ fn prefix_link_library_callee_evaluates_or_is_unavailable() {
     write(
         dir,
         "main.fab",
-        "import from \"norma:math\" math\n\n\
-         const float L = comptime {\n    return math.add(1.5, 2.5)\n}\n\n\
+        "import from \"norma:time\" clock\n\n\
+         const int L = comptime {\n    return clock.SECOND()\n}\n\n\
          main {\n    print L\n}\n",
     );
     let seams = test_mir_seams();
@@ -540,10 +540,10 @@ fn prefix_link_library_callee_evaluates_or_is_unavailable() {
         Ok(package) => {
             let (_, node) = package.node_by_path(&dir.join("main.fab")).unwrap();
             match &constant(node, "L").kind {
-                HirExpressionKind::Literal(HirLiteral::Float(value)) => {
-                    assert_eq!(*value, 4.0, "the library body evaluates math.add");
+                HirExpressionKind::Literal(HirLiteral::Int(value)) => {
+                    assert_eq!(*value, 1000, "the library body evaluates clock.SECOND");
                 }
-                other => panic!("expected the evaluated float literal, got {other:?}"),
+                other => panic!("expected the evaluated integer literal, got {other:?}"),
             }
         }
         Err(diagnostics) => {
@@ -559,7 +559,7 @@ fn prefix_link_library_callee_evaluates_or_is_unavailable() {
                 "an unresolved library callee yields exactly one refusal: {diagnostics:?}"
             );
             assert_eq!(arg(matches[0], "name"), "L");
-            assert_eq!(arg(matches[0], "callee"), "math.add");
+            assert_eq!(arg(matches[0], "callee"), "clock.SECOND");
         }
     }
 }
