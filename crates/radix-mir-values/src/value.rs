@@ -1464,7 +1464,7 @@ impl TensorValue {
     pub fn read_physical(&self, physical: usize) -> Option<Value> {
         if !self
             .residency
-            .ensure_host(physical..physical.saturating_add(1))
+            .ensure_host_element(physical, self.data.len())
         {
             return None;
         }

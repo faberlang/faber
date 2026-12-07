@@ -225,6 +225,25 @@ pub trait KernelDispatcher {
     }
 }
 
+/// Sequential element-read tracking for adaptive read-ahead on host loops.
+#[derive(Default)]
+struct ReadAheadState {
+    /// End index of the previous downloaded single-element or read-ahead range.
+    last_end: usize,
+    /// Consecutive adjacent misses observed at `last_end`.
+    streak: u32,
+    /// Current read-ahead window in elements (`0` until the streak threshold is reached).
+    window: usize,
+}
+
+/// Consecutive adjacent misses before sequential read-ahead engages (keeps 1-2
+/// sparse/neighbor element reads exact).
+const READAHEAD_STREAK_THRESHOLD: u32 = 3;
+/// Initial read-ahead window in elements once a sequential scan is detected.
+const READAHEAD_INITIAL_WINDOW: usize = 256;
+/// Maximum single read-ahead download in elements.
+const READAHEAD_MAX_WINDOW: usize = 1_048_576;
+
 /// Device residency of one tensor storage, shared by every view of it.
 struct Residency {
     /// Buffer identifier in `hook`'s namespace.
@@ -233,6 +252,8 @@ struct Residency {
     device_current: bool,
     /// Sorted, coalesced backing ranges whose host copy is current.
     host_current: Vec<ElementRange>,
+    /// Adaptive sequential read-ahead state for single-element host reads.
+    read_ahead: ReadAheadState,
     /// Owning dispatcher, retained as long as this storage is marked resident.
     hook: ResidencyHook,
     /// Last failed host synchronization, retained until taken or the marker is replaced.
@@ -302,6 +323,7 @@ impl ResidencySlot {
             } else {
                 Vec::new()
             },
+            read_ahead: ReadAheadState::default(),
             hook,
             error: None,
         });
@@ -315,6 +337,7 @@ impl ResidencySlot {
             device_current: false,
             #[allow(clippy::single_range_in_vec_init)] // one whole-buffer range
             host_current: vec![0..usize::MAX],
+            read_ahead: ReadAheadState::default(),
             hook,
             error: None,
         });
@@ -339,6 +362,58 @@ impl ResidencySlot {
             .borrow_mut()
             .as_mut()
             .and_then(|residency| residency.error.take())
+    }
+
+    /// Host read of a single physical element at `index` within a backing of `backing_len`
+    /// elements. Sparse or short neighbor reads download only that element; sustained forward
+    /// sequential scans coalesce into exponentially growing read-ahead chunks capped at
+    /// `backing_len` and the next already-covered range.
+    #[must_use]
+    pub fn ensure_host_element(&self, index: usize, backing_len: usize) -> bool {
+        let single = index..index.saturating_add(1);
+        let fetch = {
+            let mut guard = self.0.borrow_mut();
+            let Some(residency) = guard.as_mut() else {
+                return true;
+            };
+            if !residency.device_current || covered(&residency.host_current, &single) {
+                return true;
+            }
+            if index < backing_len {
+                let state = &mut residency.read_ahead;
+                if state.streak > 0 && index == state.last_end {
+                    state.streak = state.streak.saturating_add(1);
+                } else {
+                    state.streak = 1;
+                    state.window = 0;
+                }
+                let fetch_len = if state.streak >= READAHEAD_STREAK_THRESHOLD {
+                    let next_window = if state.window == 0 {
+                        READAHEAD_INITIAL_WINDOW
+                    } else {
+                        state.window.saturating_mul(2).min(READAHEAD_MAX_WINDOW)
+                    };
+                    state.window = next_window;
+                    next_window
+                } else {
+                    1
+                };
+                let mut end = index.saturating_add(fetch_len).min(backing_len);
+                if let Some(next_covered) = residency
+                    .host_current
+                    .iter()
+                    .find(|covered_range| covered_range.start > index)
+                {
+                    end = end.min(next_covered.start);
+                }
+                let range = index..end.max(index.saturating_add(1));
+                state.last_end = range.end;
+                range
+            } else {
+                single
+            }
+        };
+        self.ensure_host(fetch)
     }
 
     /// Host read of `range`: download it once if the device copy is the
@@ -418,3 +493,7 @@ impl ResidencySlot {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "kernel_dispatch_test.rs"]
+mod tests;
