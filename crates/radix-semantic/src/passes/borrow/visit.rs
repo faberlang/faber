@@ -561,7 +561,13 @@ impl BorrowChecker<'_> {
         let rebind = self.body.control.assign_rebind();
         self.body.control.enter_nested_flow();
         let whole_binding = matches!(target.kind, HirExpressionKind::Path(_));
-        if !whole_binding {
+        if whole_binding {
+            // Check borrows on `target` before the RHS acquires any new borrows
+            // (for example, `mut` rebind from a field of a wrapper that aliases
+            // `target`), while leaving moved/dead status unrevived until the RHS
+            // completes normally.
+            self.check_whole_binding_lvalue_before_rhs(target);
+        } else {
             self.check_lvalue(target);
             self.update_assign_provenance(target, value, rebind);
         }
@@ -582,7 +588,6 @@ impl BorrowChecker<'_> {
             // The slot is live again only once the replacement has a value.
             // A failure while evaluating the RHS still observes the old move.
             self.revive_on_assign(target);
-            self.check_lvalue(target);
             self.update_assign_provenance(target, value, rebind);
         }
         self.body.control.exit_nested_flow();

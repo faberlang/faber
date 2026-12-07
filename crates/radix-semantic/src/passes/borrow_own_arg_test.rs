@@ -386,3 +386,33 @@ fn catch_preserves_the_exclusive_move_site_across_loop_iterations() {
         [Some(DiagnosticId::MovedInLoop)],
     );
 }
+
+#[test]
+fn mut_param_rebind_from_wrapper_field_inside_do_catch_is_not_self_conflict() {
+    assert_eq!(
+        func(
+            "class Inner {
+                 mut list<int> xs
+             }
+             class Wrapper {
+                 mut Inner kv
+             }
+             fn work(mut Wrapper w) → int ⇥ string {
+                 w.kv.xs.append(1)
+                 return w.kv.xs.length()
+             }
+             fn wrap_and_restore(mut Inner sess) → int ⇥ string {
+                 mut Wrapper hs ← Wrapper { kv = sess }
+                 do {
+                     let int n ← work(mut hs)
+                     sess ← hs.kv
+                     return n
+                 } catch err {
+                     sess ← hs.kv
+                     throw err
+                 }
+             }",
+        ),
+        [] as [Option<DiagnosticId>; 0],
+    );
+}

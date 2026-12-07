@@ -536,6 +536,20 @@ impl BorrowChecker<'_> {
         }
     }
 
+    /// Check a whole-binding replacement target before RHS evaluation so borrows
+    /// are validated before the RHS acquires borrows of its own, while dead or
+    /// moved slots stay unrevived until the RHS completes normally.
+    pub(super) fn check_whole_binding_lvalue_before_rhs(&mut self, target: &HirExpression) {
+        if !self.tensor_view_origins(target).is_empty() {
+            self.error(
+                SemanticErrorKind::ModeMismatch,
+                ISSUE_TENSOR_VIEW_READ_ONLY,
+                target.span,
+            );
+        }
+        self.check_lvalue_access_mode(target, false);
+    }
+
     /// Refuse writes through tensor-view origins, then check ordinary access
     /// demands. Plain rebinding and writes through projections are distinct.
     pub(super) fn check_lvalue(&mut self, target: &HirExpression) {
@@ -546,11 +560,11 @@ impl BorrowChecker<'_> {
                 target.span,
             );
         }
-        self.check_lvalue_access(target);
+        self.check_lvalue_access_mode(target, true);
     }
 
     /// Access rules for writing `target`, shared by assignment and `⇇`.
-    fn check_lvalue_access(&mut self, target: &HirExpression) {
+    fn check_lvalue_access_mode(&mut self, target: &HirExpression, check_moved: bool) {
         let Some(def_id) = Self::root_def_id(target) else {
             // A projected call result is a place with no named root. It is
             // nevertheless read-only when the projection crosses a bounded view.
@@ -585,7 +599,7 @@ impl BorrowChecker<'_> {
         } else {
             StorageAccess::RebindSlot
         };
-        self.write_use_with_access(def_id, target.span, access);
+        self.write_use_with_access_mode(def_id, target.span, access, check_moved);
     }
 
     fn projects_through_bounded_view(&self, target: &HirExpression) -> bool {
@@ -926,8 +940,20 @@ impl BorrowChecker<'_> {
 
     /// Record write demand even if access fails, then reject moved or borrowed storage.
     fn write_use_with_access(&mut self, def_id: DefId, span: Span, access: StorageAccess) {
-        self.note_live_unmarked_own_bind(def_id);
-        self.note_live_own_arg(def_id);
+        self.write_use_with_access_mode(def_id, span, access, true);
+    }
+
+    fn write_use_with_access_mode(
+        &mut self,
+        def_id: DefId,
+        span: Span,
+        access: StorageAccess,
+        check_moved: bool,
+    ) {
+        if check_moved {
+            self.note_live_unmarked_own_bind(def_id);
+            self.note_live_own_arg(def_id);
+        }
         if let Some(usage) = self.body.bindings.param_usage_mut(def_id)
             && !matches!(usage.mode, HirParamMode::Ref)
         {
@@ -943,7 +969,7 @@ impl BorrowChecker<'_> {
         }
         let (_region_mut_live, region_any_live) = self.region_liveness(def_id);
         let state = self.body.ledger.entry_mut(def_id);
-        if state.moved {
+        if check_moved && state.moved {
             self.error(SemanticErrorKind::UseAfterMove, ISSUE_USE_AFTER_MOVE, span);
             return;
         }
