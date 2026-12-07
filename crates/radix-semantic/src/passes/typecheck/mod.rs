@@ -2150,6 +2150,10 @@ mod bounded_text_argument_test;
 mod sink_method_test;
 
 #[cfg(test)]
+#[path = "width_constant_test.rs"]
+mod width_constant_test;
+
+#[cfg(test)]
 #[path = "type_word_value_name_test.rs"]
 mod type_word_value_name_test;
 

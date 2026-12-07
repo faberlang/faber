@@ -535,6 +535,10 @@ mod visit_unit;
 mod eligible_scope_tests;
 
 #[cfg(all(test, feature = "mir-clif"))]
+#[path = "width_constant_test.rs"]
+mod width_constant_test;
+
+#[cfg(all(test, feature = "mir-clif"))]
 #[path = "negative_power_jit_test.rs"]
 mod negative_power_jit_test;
 

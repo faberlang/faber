@@ -953,6 +953,19 @@ fn resolve_member_expr(
     {
         return;
     }
+    if let ExprKind::Ident(base) = &expr.object.kind {
+        let resolved = resolver.lookup(base.name);
+        if resolved.is_some_and(|def| {
+            resolver.width_marker(def).is_some()
+                || resolver
+                    .get_symbol(def)
+                    .is_some_and(|symbol| symbol.kind == SymbolKind::TypeParam)
+        }) || (resolved.is_none()
+            && radix_types::NumericWidth::constant_marker(interner.resolve(base.name)).is_some())
+        {
+            return;
+        }
+    }
     resolve_expr(resolver, interner, &expr.object, errors);
     // Strict library-pack surfaces are total for the library they
     // define: only the listed surface spellings resolve at the source

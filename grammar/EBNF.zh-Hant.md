@@ -2194,12 +2194,13 @@ A sized numeric type uses `signed[W]` or `unsigned[W]` (la `signatus[W]` or `無
 
 Bare `numerus` / `小數` remain shorthand for `i64` / `f64`.
 
-**Ruled, implementation pending:** Numeric width types expose compile-time members using
+Numeric width types expose compile-time members using
 `Type.MEMBER`. For signed integer widths and `numerus` (en `int`), `MIN` is
 `-2^(N-1)` and `MAX` is `2^(N-1)-1`. For unsigned integer widths, `MIN` is
 zero and `MAX` is `2^N-1`. For `f16`, `bf16`, `f32`, `f64` and `小數`
 (en `float`), `MAX` is the largest finite value, `MIN` the most negative finite
-value, and `NAN` a canonical quiet NaN. These members are constants, not float
+value, `INFINITY` and `NEG_INFINITY` the signed infinities, and `NAN` a
+canonical quiet NaN. These members are constants, not float
 classification tests. On numeric generic parameters (`有號 I`, `無號 U`,
 `小數 F`; en `signed I`, `unsigned U`, `float F`) the corresponding members
 resolve for the concrete type at monomorphization. They are legal in constant

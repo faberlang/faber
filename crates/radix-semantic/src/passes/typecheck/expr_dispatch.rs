@@ -52,6 +52,7 @@ impl TypeChecker<'_> {
         let mut rewrite_copy_into_to_sink = false;
         let mut rewrite_shaped_compare: Option<super::ops::shaped_compare::ShapedCompareRewrite> =
             None;
+        let mut width_rewrite = None;
         // A concrete field walk is unrolled at typecheck; the checked pieces
         // replace the authored `Itera` node after the caller releases the borrow.
         let mut field_walk: Option<super::for_fields::FieldWalk> = None;
@@ -185,7 +186,61 @@ impl TypeChecker<'_> {
                 self.kill_persistent_field_facts();
                 ty
             }
-            HirExpressionKind::Field(object, name) => self.check_field(object, *name),
+            HirExpressionKind::Field(object, name) => {
+                if let HirExpressionKind::Path(def) = object.kind
+                    && let Some(member) = self.interner.map(|i| i.resolve(*name).to_owned())
+                    && (self.resolver.width_marker(def).is_some()
+                        || self.fn_scope.generics.width_params.contains_key(&def))
+                {
+                    let width = self.resolver.width_marker(def);
+                    let param = self.fn_scope.generics.width_params.get(&def).copied();
+                    let allowed = if let Some(width) = width {
+                        radix_types::numeric_width::width_constant(width, &member).is_some()
+                    } else {
+                        use radix_syntax::NumericParamKind as N;
+                        use radix_types::TypeParamConstraint as C;
+                        let constraint = match param.and_then(|(_, family)| family) {
+                            Some(N::Signed) => C::Signed,
+                            Some(N::Unsigned) => C::Unsigned,
+                            Some(N::Float) => C::Float,
+                            _ => C::Any,
+                        };
+                        constraint.supports_width_constant(&member)
+                    };
+                    if !allowed {
+                        let span = radix_lexer::Span::new(
+                            expr.span.end.saturating_sub(member.len() as u32),
+                            expr.span.end,
+                        );
+                        self.error_id_with_args(
+                            SemanticErrorKind::MemberUndefined,
+                            radix_diagnostics::DiagnosticId::WidthConstantUnknown,
+                            span,
+                            &[("member", member)],
+                        );
+                        self.error_type
+                    } else if let Some(width) = width {
+                        let ty = self
+                            .resolver
+                            .get_symbol(def)
+                            .and_then(|s| s.ty)
+                            .unwrap_or_else(|| {
+                                let prim = if width.float_format().is_some() {
+                                    Primitive::Float
+                                } else {
+                                    Primitive::Int
+                                };
+                                self.types.sized_numeric(prim, width)
+                            });
+                        width_rewrite = Some((width, member));
+                        ty
+                    } else {
+                        self.types.intern(Type::Param(param.expect("parameter").0))
+                    }
+                } else {
+                    self.check_field(object, *name)
+                }
+            }
             HirExpressionKind::Index(object, index) => {
                 let ty = self.check_index(object, index);
                 super::tensor_index::check_kernel_slice_access(self, object, index);
@@ -944,6 +999,10 @@ impl TypeChecker<'_> {
                 self.error_type
             }
         };
+        if let Some((width, member)) = width_rewrite {
+            let inner_id = self.fresh_hir_id();
+            assert!(expr.rewrite_width_constant(width, &member, ty, inner_id));
+        }
         let ty = self.wrap_rounding_result(expr, ty, expected, store);
         KindCheck::Checked {
             ty,

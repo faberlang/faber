@@ -1999,7 +1999,42 @@ impl Lowerer<'_> {
             };
             cursor = previous;
         }
-        let mut object = lower_expr(self, &cursor.object);
+        let mut object = if let radix_syntax::ExprKind::Ident(base) = &cursor.object.kind {
+            let local = self
+                .local_scopes
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(&base.name).copied());
+            let param = self.lexical_type_param(base.name).and_then(|(def, kind)| {
+                (kind == radix_syntax::GenericParamKind::Type).then_some(def)
+            });
+            let marker = if local.is_none()
+                && param.is_none()
+                && self.resolver.lookup(base.name).is_none()
+            {
+                radix_types::NumericWidth::constant_marker(self.interner.resolve(base.name)).map(
+                    |width| {
+                        let def = self.resolver.fresh_builtin_def_id();
+                        self.resolver.record_width_marker(def, width);
+                        def
+                    },
+                )
+            } else {
+                None
+            };
+            if let Some(def) = param.filter(|_| local.is_none()).or(marker) {
+                radix_hir::HirExpression {
+                    id: self.next_hir_id(),
+                    kind: HirExpressionKind::Path(def),
+                    ty: None,
+                    span: cursor.object.span,
+                }
+            } else {
+                lower_expr(self, &cursor.object)
+            }
+        } else {
+            lower_expr(self, &cursor.object)
+        };
         for (index, item) in chain.iter().rev().enumerate() {
             let item_id = if index + 1 == chain.len() {
                 id

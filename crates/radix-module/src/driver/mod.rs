@@ -549,6 +549,7 @@ pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: A
         session.config.module_name.as_deref(),
         session.config.no_fuse,
         session.config.device_mode,
+        session.config.kernel_lowering,
         &session.config.target_bindings,
         session.config.host_worker_count,
         #[cfg(feature = "mir-clif")]
@@ -593,7 +594,13 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
         #[cfg(feature = "mir-clif")]
         Target::MirClif => {
             let mut analysis = analysis;
-            match generate_clif_output(&mut analysis, no_fuse, config.device_mode, &config.clif_engine) {
+            match generate_clif_output(
+                &mut analysis,
+                no_fuse,
+                config.device_mode,
+                config.kernel_lowering,
+                &config.clif_engine,
+            ) {
                 Ok(output) => CompileResult { output: Some(output), diagnostics: analysis.diagnostics },
                 Err(err) => compile_codegen_error(analysis, name, source, err),
             }
@@ -1056,6 +1063,7 @@ fn generate_output(
     module_name: Option<&str>,
     no_fuse: bool,
     device_mode: DeviceMode,
+    _kernel_lowering: radix_types::KernelLowering,
     _target_bindings: &TargetBindings,
     host_worker_count: Option<HostWorkerCount>,
     #[cfg(feature = "mir-clif")] clif_engine: &crate::ClifEngine,
@@ -1109,7 +1117,7 @@ fn generate_output(
         #[cfg(not(feature = "mir-wasm"))]
         Target::MirWasm => Err(unavailable_target_spanned(Target::MirWasm)),
         #[cfg(feature = "mir-clif")]
-        Target::MirClif => generate_clif_output(analysis, no_fuse, device_mode, clif_engine),
+        Target::MirClif => generate_clif_output(analysis, no_fuse, device_mode, _kernel_lowering, clif_engine),
         #[cfg(not(feature = "mir-clif"))]
         Target::MirClif => Err(unavailable_target_spanned(Target::MirClif)),
         Target::MirAmd => {
@@ -1238,6 +1246,7 @@ fn generate_clif_output(
     analysis: &mut AnalyzedModule,
     no_fuse: bool,
     device_mode: DeviceMode,
+    kernel_lowering: radix_types::KernelLowering,
     engine: &crate::ClifEngine,
 ) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
@@ -1246,7 +1255,15 @@ fn generate_clif_output(
         .cli_program
         .as_ref()
         .and_then(codegen::cli_ir::native_entry_help);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
+    let mir = lower_mir_with_options_for_target(
+        analysis,
+        no_fuse,
+        crate::mir::MirLoweringOptions {
+            kernel_lowering,
+            infer_kernel_helpers: device_mode.infers_local_kernel_helpers(),
+            ..crate::mir::MirLoweringOptions::default()
+        },
+    )?;
     match engine {
         crate::ClifEngine::Object => {
             // The empty route binds the runtime archive's host-tensor entries

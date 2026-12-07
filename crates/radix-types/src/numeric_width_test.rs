@@ -1941,6 +1941,14 @@ fn width_constant_endpoints_and_refusals() {
             constant(width, "NAN"),
             Some(C::FloatBits(0x7ff8_0000_0000_0000))
         );
+        assert_eq!(
+            constant(width, "INFINITY"),
+            Some(C::FloatBits(f64::INFINITY.to_bits()))
+        );
+        assert_eq!(
+            constant(width, "NEG_INFINITY"),
+            Some(C::FloatBits(f64::NEG_INFINITY.to_bits()))
+        );
         assert_eq!(constant(width, "OTHER"), None);
     }
     for width in [
@@ -1953,6 +1961,8 @@ fn width_constant_endpoints_and_refusals() {
         assert_eq!(constant(width, "MAX"), None);
     }
     assert_eq!(constant(W::I8, "NAN"), None);
+    assert_eq!(constant(W::I8, "INFINITY"), None);
+    assert_eq!(constant(W::U64, "NEG_INFINITY"), None);
 }
 
 #[test]

@@ -2384,7 +2384,11 @@ impl<'a> MirLowerer<'a> {
         } else {
             device_role_for_function(function)
         };
-        let shader_stage = self.compute_shader_stage(function, def_id, span);
+        let shader_stage = if self.options.kernel_lowering == KernelLowering::Host && function.is_kernel {
+            None
+        } else {
+            self.compute_shader_stage(function, def_id, span)
+        };
         // The host launches a public infallible kernel as a grid; every other lowering runs inside
         // a caller's invocation.
         let lane_role = if is_public_entry(annotations, self.interner) && error_ty.is_none() {

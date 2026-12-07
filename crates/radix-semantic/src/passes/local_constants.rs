@@ -12,7 +12,9 @@
 //! presentation witnesses remain unchanged. Only diagnostics and any newly
 //! interned fold-result text leave the pass. This is admission, not runtime
 //! initialization or a proof that every initializer becomes a literal; the
-//! evaluator can also leave deferred or opaque values. No files are read and
+//! evaluator can also leave deferred or opaque values. Direct numeric parameter
+//! members and their copies remain symbolic until specialization; operations
+//! requiring witness-specific checks are not accepted here. No files are read and
 //! no build-time code or external process is executed here.
 
 use super::statics;
@@ -109,7 +111,9 @@ pub fn check(
         next_id += 1;
     }
 
-    statics::fold_with_imports(&mut scratch, types, interner, resolver)
+    let mut params = WidthParams::default();
+    walk_program(&mut params, hir);
+    statics::fold_local_constants(&mut scratch, types, interner, resolver, &params.0)
 }
 
 /// Collect owned copies of marked locals across functions, methods, and entry.
@@ -128,5 +132,22 @@ impl HirVisitor for Collector<'_> {
         }
         // A marked initializer can itself contain blocks with marked locals.
         walk_local(self, local);
+    }
+}
+
+#[derive(Default)]
+struct WidthParams(FxHashSet<DefId>);
+
+impl HirVisitor for WidthParams {
+    fn visit_type_param(&mut self, param: &radix_hir::HirTypeParam) {
+        use radix_hir::HirTypeParamConstraint;
+        if matches!(
+            param.constraint,
+            HirTypeParamConstraint::Signed
+                | HirTypeParamConstraint::Unsigned
+                | HirTypeParamConstraint::Float
+        ) {
+            self.0.insert(param.def_id);
+        }
     }
 }

@@ -34,7 +34,7 @@
 use super::float_literal_fold::rounded_tree;
 use crate::file_interface::InterfaceConstValue;
 use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type, TypeTable};
-use handroll::FxHashMap;
+use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{
     DefId, HirArrayElement, HirBinOp, HirExpression, HirExpressionKind, HirId, HirItemKind,
@@ -216,7 +216,7 @@ pub fn reject_top_level_bindings(hir: &HirModule, interner: &Interner) -> Vec<Se
 /// exhaustion may panic in overflow-checked builds or wrap otherwise. Callers
 /// must leave ID headroom even when no replacement ultimately needs a child.
 pub fn fold(hir: &mut HirModule, types: &TypeTable, interner: &mut Interner) -> Vec<SemanticError> {
-    fold_inner(hir, types, interner, None, false)
+    fold_inner(hir, types, interner, None, false, None)
 }
 
 /// Fold module constants with imported scalar values from installed interfaces.
@@ -244,7 +244,25 @@ pub fn fold_with_imports(
     interner: &mut Interner,
     resolver: &Resolver,
 ) -> Vec<SemanticError> {
-    fold_inner(hir, types, interner, Some(resolver), false)
+    fold_inner(hir, types, interner, Some(resolver), false, None)
+}
+
+/// Validate local constants while preserving width-parameter members symbolically.
+pub(crate) fn fold_local_constants(
+    hir: &mut HirModule,
+    types: &TypeTable,
+    interner: &mut Interner,
+    resolver: &Resolver,
+    width_params: &FxHashSet<DefId>,
+) -> Vec<SemanticError> {
+    fold_inner(
+        hir,
+        types,
+        interner,
+        Some(resolver),
+        false,
+        Some(width_params),
+    )
 }
 
 /// Fold module constants and class field defaults with imported scalar values,
@@ -264,6 +282,7 @@ pub fn fold_with_imports_preserving_field_defaults(
         interner,
         Some(resolver),
         preserve_field_defaults,
+        None,
     )
 }
 
@@ -300,6 +319,7 @@ pub fn export_value(
         inits: FxHashMap::default(),
         state: FxHashMap::default(),
         allow_nonfinite_float: false,
+        width_params: None,
     };
     let allow_nonfinite = declared.is_some_and(|ty| evaluator.is_policy_float(ty));
     evaluator.allow_nonfinite_float = allow_nonfinite;
@@ -322,7 +342,7 @@ fn scalar_value(value: Value) -> Option<InterfaceConstValue> {
         Value::Float(v) => Some(InterfaceConstValue::Float(v)),
         Value::Bool(b) => Some(InterfaceConstValue::Bool(b)),
         Value::Text(text) => Some(InterfaceConstValue::Text(text)),
-        Value::Opaque => None,
+        Value::Opaque | Value::Symbolic(_) => None,
     }
 }
 
@@ -365,6 +385,7 @@ fn fold_inner(
     interner: &mut Interner,
     imports: Option<&Resolver>,
     preserve_field_defaults: bool,
+    width_params: Option<&FxHashSet<DefId>>,
 ) -> Vec<SemanticError> {
     // Snapshotting lets dependency evaluation remain independent of source order
     // and prevents a rewritten initializer from changing another evaluation.
@@ -395,6 +416,7 @@ fn fold_inner(
         inits,
         state: FxHashMap::default(),
         allow_nonfinite_float: false,
+        width_params,
     };
     // Keep a source-order list alongside the lookup map: DFS may evaluate a
     // later declaration first, but diagnostic ordering must not depend on the
@@ -558,6 +580,7 @@ fn fold_inner(
             inits: FxHashMap::default(),
             state,
             allow_nonfinite_float: false,
+            width_params,
         },
         next_id: max_hir_id(hir) + 1,
     };
@@ -693,6 +716,8 @@ enum Value {
     /// A constant with no scalar fold: a collection literal of constants,
     /// `nihil`, a JSON/regex/ascii/bytes literal, or a decimal-width value.
     Opaque,
+    /// A checked numeric parameter member awaiting specialization.
+    Symbolic(TypeId),
 }
 
 /// Internal failure transported until the owning constant supplies its name.
@@ -753,6 +778,8 @@ struct Evaluator<'a> {
     /// When true, non-finite float intermediates pass through `fit` so the
     /// enclosing policy float slot (`fit_slot`) can clamp `±∞` or reject `NaN`.
     allow_nonfinite_float: bool,
+    /// Numeric type parameter identities admitted by the local-constant pass.
+    width_params: Option<&'a FxHashSet<DefId>>,
 }
 
 impl Evaluator<'_> {
@@ -859,6 +886,14 @@ impl Evaluator<'_> {
     /// `None` or an unclassified type adds no check; other value kinds pass
     /// through. Expression intermediates use `fit`'s wider bounds instead.
     fn fit_slot(&self, value: Value, declared: Option<TypeId>, span: Span) -> Result<Value, Fault> {
+        // A symbolic member can only be stored in its unresolved parameter slot.
+        // Policy and concrete slots require a witness-specific store check.
+        if let Value::Symbolic(source_ty) = value
+            && !declared
+                .is_some_and(|ty| ty == source_ty && matches!(self.types.get(ty), Type::Param(_)))
+        {
+            return Err(Fault::at(ISSUE_NOT_CONSTANT, span));
+        }
         match (value, self.class(declared)) {
             (Value::Int(v), Some(Class::Int { policy, lo, hi })) => match policy {
                 IntPolicy::Trapping => {
@@ -1047,9 +1082,15 @@ impl Evaluator<'_> {
                         _ => Fault::at(ISSUE_DEPENDENCY, expr.span),
                     })?
             }
-            HirExpressionKind::Field(object, member) => self
-                .imported_value(object, *member)
-                .ok_or(Fault::at(ISSUE_NOT_CONSTANT, expr.span))?,
+            HirExpressionKind::Field(object, member) => {
+                if matches!(object.kind, HirExpressionKind::Path(def) if self.width_params.is_some_and(|params| params.contains(&def)))
+                {
+                    Value::Symbolic(expr.ty.ok_or(Fault::at(ISSUE_NOT_CONSTANT, expr.span))?)
+                } else {
+                    self.imported_value(object, *member)
+                        .ok_or(Fault::at(ISSUE_NOT_CONSTANT, expr.span))?
+                }
+            }
             HirExpressionKind::Comptime(_) => return Err(Fault::at(ISSUE_DEFERRED, expr.span)),
             // An implicit store node (a narrowing into the static's slot), or
             // an explicit/desugared list-to-static-tensor (`[...] ↦ tensor<T, [N]>`)
@@ -1096,7 +1137,9 @@ impl Evaluator<'_> {
                 for element in elements {
                     match element {
                         HirArrayElement::Expr(inner) => {
-                            self.eval(inner, interner)?;
+                            if matches!(self.eval(inner, interner)?, Value::Symbolic(_)) {
+                                return Err(Fault::at(ISSUE_NOT_CONSTANT, inner.span));
+                            }
                         }
                         HirArrayElement::Spread(inner) => {
                             return Err(Fault::at(ISSUE_NOT_CONSTANT, inner.span));
@@ -1110,18 +1153,24 @@ impl Evaluator<'_> {
             }
             HirExpressionKind::Tuple(elements, ..) => {
                 for inner in elements {
-                    self.eval(inner, interner)?;
+                    if matches!(self.eval(inner, interner)?, Value::Symbolic(_)) {
+                        return Err(Fault::at(ISSUE_NOT_CONSTANT, inner.span));
+                    }
                 }
                 Value::Opaque
             }
             HirExpressionKind::Ascribe {
                 source, entries, ..
             } => {
-                self.eval(source, interner)?;
+                if matches!(self.eval(source, interner)?, Value::Symbolic(_)) {
+                    return Err(Fault::at(ISSUE_NOT_CONSTANT, source.span));
+                }
                 for field in entries.iter().flatten() {
                     match (&field.key, &field.value) {
                         (HirObjectKey::Ident(_) | HirObjectKey::String(_), Some(value)) => {
-                            self.eval(value, interner)?;
+                            if matches!(self.eval(value, interner)?, Value::Symbolic(_)) {
+                                return Err(Fault::at(ISSUE_NOT_CONSTANT, value.span));
+                            }
                         }
                         _ => return Err(Fault::at(ISSUE_NOT_CONSTANT, expr.span)),
                     }
@@ -1214,7 +1263,15 @@ impl Evaluator<'_> {
                 Ok(Value::Float(radix_types::Magnus::from_i128(v).to_f64()))
             }
             (Value::Float(v), Some(Class::Float { .. }))
-                if !v.is_finite() && !self.allow_nonfinite_float =>
+                if !v.is_finite()
+                    && !self.allow_nonfinite_float
+                    && !matches!(
+                        expr.kind,
+                        HirExpressionKind::Literal(HirLiteral::Float(_))
+                            | HirExpressionKind::Path(_)
+                            | HirExpressionKind::Field(..)
+                            | HirExpressionKind::Widen { .. }
+                    ) =>
             {
                 Err(Fault::at(ISSUE_OVERFLOW, expr.span))
             }
@@ -1392,7 +1449,7 @@ impl Rewriter<'_> {
         else {
             return false;
         };
-        if value != Value::Opaque {
+        if value != Value::Opaque && !matches!(value, Value::Symbolic(_)) {
             if value == Value::Int(i128::from(i64::MIN)) {
                 return false;
             }
@@ -1414,7 +1471,7 @@ impl Rewriter<'_> {
         let Ok(value) = self.evaluator.eval(expr, interner) else {
             return false;
         };
-        if value != Value::Opaque {
+        if value != Value::Opaque && !matches!(value, Value::Symbolic(_)) {
             // Keep the existing expression for a computed signed minimum;
             // this materialization path deliberately avoids constructing its
             // unsigned magnitude as the child of a new negative literal.
@@ -1515,15 +1572,8 @@ impl Rewriter<'_> {
                 }
             }
             Value::Float(v) => {
-                if v.is_nan() {
-                    literal(HirLiteral::NaN, original.id)
-                } else if v.is_infinite() {
-                    if v.is_sign_negative() {
-                        let inner = literal(HirLiteral::Infinity, self.fresh_id());
-                        negated(inner)
-                    } else {
-                        literal(HirLiteral::Infinity, original.id)
-                    }
+                if !v.is_finite() {
+                    literal(HirLiteral::Float(v), original.id)
                 } else if v.is_sign_negative() {
                     let inner = literal(HirLiteral::Float(-v), self.fresh_id());
                     negated(inner)
@@ -1533,7 +1583,7 @@ impl Rewriter<'_> {
             }
             Value::Bool(b) => literal(HirLiteral::Bool(b), original.id),
             Value::Text(text) => literal(HirLiteral::String(interner.intern(&text)), original.id),
-            Value::Opaque => original.clone(),
+            Value::Opaque | Value::Symbolic(_) => original.clone(),
         }
     }
 }

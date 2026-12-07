@@ -605,6 +605,37 @@ pub fn has_only_size_params(function: &radix_hir::HirFunction) -> bool {
             .all(|param| param.kind == radix_syntax::GenericParamKind::Size)
 }
 
+/// Kernels normally retain their numeric parameters for MIR monomorphization. A width
+/// member needs a concrete HIR witness before lowering, so specialize those kernels earlier.
+fn kernel_has_width_constant(function: &HirFunction) -> bool {
+    struct Finder {
+        params: FxHashSet<DefId>,
+        found: bool,
+    }
+    impl HirVisitor for Finder {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Field(base, _) = &expr.kind
+                && let HirExpressionKind::Path(id) = base.kind
+                && self.params.contains(&id)
+            {
+                self.found = true;
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut finder = Finder {
+        params: function
+            .type_params
+            .iter()
+            .filter(|p| p.constraint.numeric_family().is_some())
+            .map(|p| p.def_id)
+            .collect(),
+        found: false,
+    };
+    finder.visit_function(function);
+    finder.found
+}
+
 /// Copy generic top-level functions matching `selector`, preserving authored annotations.
 fn collect_templates(
     hir: &HirModule,
@@ -625,6 +656,7 @@ fn collect_templates(
                 SpecializationSelector::NumericHost => {
                     lanes.lane_for(item.def_id) != Some(RadixLane::Air)
                         && (!function.is_kernel
+                            || kernel_has_width_constant(function)
                             || function
                                 .type_params
                                 .iter()

@@ -129,6 +129,8 @@ pub fn width_constant(width: NumericWidth, member: &str) -> Option<WidthConstant
         "MIN" => format.min_finite().to_bits(),
         "MAX" => format.max_finite().to_bits(),
         "NAN" => 0x7ff8_0000_0000_0000,
+        "INFINITY" => f64::INFINITY.to_bits(),
+        "NEG_INFINITY" => f64::NEG_INFINITY.to_bits(),
         _ => return None,
     };
     Some(WidthConstant::FloatBits(bits))
