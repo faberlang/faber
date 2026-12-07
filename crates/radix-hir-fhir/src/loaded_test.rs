@@ -1,6 +1,10 @@
 use super::*;
 use crate::test_support::stub_artifact;
 
+fn load(bytes: &[u8]) -> Result<LoadedUnit, HirArtifactError> {
+    reconstruct(crate::decode(bytes)?)
+}
+
 #[test]
 fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
     let mut artifact = stub_artifact();

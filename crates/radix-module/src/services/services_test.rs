@@ -932,10 +932,10 @@ fn emit_fhir_round_trip_hello_world() {
         .expect("hello-world fixture should analyze");
 
     let artifact = crate::hir::serialize::from_analyzed(&unit, "hello-sha256", "hello-world.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("postcard serialization should succeed");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("FHIR text serialization should succeed");
 
     // Deserialize round-trip
-    let loaded = crate::hir::artifact::load_fhir(&bytes).expect("hello-world FHIR artifact should load");
+    let loaded = crate::hir::artifact::load_fhir_sexp(&bytes).expect("hello-world FHIR artifact should load");
 
     // Prove the loaded unit produces identical codegen output for Faber target.
     let pack = crate::locale::latin_locale_pack();
@@ -1176,8 +1176,8 @@ fn implied_range_source_survives_fhir_load_and_faber_reanalysis() {
             .expect("implied-range fixture analyzes");
         let original_ranges = assert_fhir_range_provenance(&original);
         let artifact = crate::hir::serialize::from_analyzed(&original, "range-fixture", "implied-ranges.fab");
-        let bytes = postcard::to_allocvec(&artifact).expect("FHIR artifact serializes");
-        let loaded = crate::hir::artifact::load_fhir(&bytes).expect("FHIR artifact loads");
+        let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("FHIR artifact serializes");
+        let loaded = crate::hir::artifact::load_fhir_sexp(&bytes).expect("FHIR artifact loads");
         let loaded_ranges = assert_fhir_range_provenance(&loaded);
         assert_eq!(original_ranges, loaded_ranges, "FHIR load retains ordered range semantics");
 

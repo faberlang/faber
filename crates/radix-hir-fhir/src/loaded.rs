@@ -109,11 +109,6 @@ pub struct LoadedProvider {
     pub nested: BTreeMap<String, LoadedProviderEntry>,
 }
 
-/// Decode and reconstruct a postcard unit.
-pub fn load(bytes: &[u8]) -> Result<LoadedUnit, HirArtifactError> {
-    reconstruct(crate::decode(bytes)?)
-}
-
 /// Decode and reconstruct an S-expression unit, optionally preceded by `+++ sexp hir`.
 /// A section header is accepted only on the first line; additional sections are rejected
 /// by the underlying single-document codec.

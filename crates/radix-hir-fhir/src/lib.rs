@@ -5,8 +5,7 @@
 //! HIR alone is not proof of completed analysis: producers must assemble coherent
 //! analyzed state. The wire records in [`artifact`] are public data, not validation tokens.
 //!
-//! [`encode`] writes a unit as positional `postcard` without validating or updating its
-//! header. [`decode()`] checks the exact schema version and derived wire-shape hash,
+//! [`decode()`] checks the exact schema version and derived wire-shape hash,
 //! deserializes exactly one unit, and rejects integrity violations before returning
 //! [`HirArtifact`]. These checks do not rerun semantic analysis, authenticate source,
 //! or establish target support. IDs remain module-local, and carried provider modules
@@ -94,8 +93,10 @@ mod widen_node_test;
 pub use artifact::DisplayTokensWire;
 /// Unit wire records; their contracts are documented in [`artifact`].
 pub use artifact::*;
-/// Positional postcard unit codec and integrity-checked decoding boundary.
-pub use decode::{decode, encode};
+/// Positional postcard unit decoding boundary.
+pub use decode::decode;
+#[cfg(test)]
+pub use decode::encode;
 /// Structured unit decode, integrity, and reconstruction failures.
 pub use error::HirArtifactError;
 /// Package metadata, defined in [`package`].

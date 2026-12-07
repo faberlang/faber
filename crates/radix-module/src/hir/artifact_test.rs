@@ -2220,11 +2220,11 @@ fn cli_binding_symbols_survive_fhir_round_trip() {
     assert!(!expected.is_empty(), "fixture declares CLI options or operands");
 
     let artifact = crate::hir::serialize::from_analyzed(&direct, "cli-symbols", "cli.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize CLI program");
-    let lean = radix_hir_fhir::loaded::load(&bytes).expect("lean CLI load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize CLI program");
+    let lean = radix_hir_fhir::loaded::load_sexp(&bytes).expect("lean CLI load");
     assert_eq!(lean.failable_facts.failable, direct.function_facts.failable_defs());
     assert_eq!(lean.failable_facts.async_defs, direct.function_facts.async_defs());
-    let loaded = load_fhir(&bytes).expect("CLI binding symbols survive validated FHIR load");
+    let loaded = load_fhir_sexp(&bytes).expect("CLI binding symbols survive validated FHIR load");
     assert_eq!(
         format!("{:?}", lean.cli_program.as_ref().expect("lean CLI")),
         format!(
@@ -3282,7 +3282,7 @@ functio noisy(f32 x) → f32 { scribe x redde x }";
         analyze_source(&session, "eligibility.fab", source, AnalyzeRequest::default()).expect("fixture analyzes");
     let artifact = crate::hir::serialize::from_analyzed(&direct, "eligibility", "eligibility.fab");
     assert!(artifact.kernel_eligibility.functions.iter().any(|(_, row)| row.reasons.iter().any(|reason| matches!(reason, radix_hir_fhir::EligibilityReasonWire::Legality(error) if error.issue.is_some()))));
-    let bytes = radix_hir_fhir::encode(&artifact).expect("encode facts");
+    let bytes = postcard::to_allocvec(&artifact).expect("encode facts");
     let loaded = load_fhir(&bytes).expect("load facts");
     assert_eq!(direct.kernel_eligibility, loaded.kernel_eligibility);
     assert_eq!(
@@ -3295,7 +3295,7 @@ functio noisy(f32 x) → f32 { scribe x redde x }";
 fn fhir_missing_eligibility_fact_fails_closed() {
     let mut artifact = minimal_test_artifact();
     artifact.kernel_eligibility.functions.clear();
-    let bytes = radix_hir_fhir::encode(&artifact).expect("encode malformed facts");
+    let bytes = postcard::to_allocvec(&artifact).expect("encode malformed facts");
     assert!(matches!(
         load_fhir(&bytes),
         Err(HirArtifactError::MalformedSnapshot { kind: "kernel eligibility", .. })
@@ -3309,7 +3309,7 @@ fn fhir_proven_eligibility_with_missing_callee_fails_closed() {
     row.status = radix_hir_fhir::EligibilityStatusWire::Proven;
     row.reasons.clear();
     row.dependencies.push(radix_types::DefId(999_999));
-    let bytes = radix_hir_fhir::encode(&artifact).expect("encode malformed facts");
+    let bytes = postcard::to_allocvec(&artifact).expect("encode malformed facts");
     assert!(matches!(
         load_fhir(&bytes),
         Err(HirArtifactError::MalformedSnapshot { kind: "kernel eligibility", .. })

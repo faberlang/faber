@@ -1,7 +1,7 @@
 //! Yield-await wire witnesses must describe the actual lowering, not authored locals.
 
 use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
-use radix_module::hir::artifact::load_fhir;
+use radix_module::hir::artifact::load_fhir_sexp;
 
 #[test]
 fn yield_await_wire_accepts_lowering_and_rejects_authored_binding() {
@@ -16,8 +16,8 @@ fn yield_await_wire_accepts_lowering_and_rejects_authored_binding() {
     let unit =
         analyze_source(&session, "yield-wire.fab", source, AnalyzeRequest::default()).expect("analyze generator");
     let artifact = radix_module::hir::serialize::from_analyzed(&unit, "hash", "yield-wire.fab");
-    let bytes = radix_hir_fhir::encode(&artifact).unwrap();
-    let loaded = load_fhir(&bytes).expect("load synthetic expansion");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).unwrap();
+    let loaded = load_fhir_sexp(&bytes).expect("load synthetic expansion");
     let latin = radix_module::locale::latin_locale_pack();
     let surface = radix_module::locale::KeywordSurface::new(&latin);
     let output =
@@ -50,9 +50,9 @@ fn yield_await_wire_accepts_lowering_and_rejects_authored_binding() {
         .presentation
         .decls
         .mark(local, radix_hir::HirDefMarkKind::YieldAwait);
-    let bytes = radix_hir_fhir::encode(&forged).unwrap();
+    let bytes = radix_hir_fhir::encode_sexp(&forged).unwrap();
     assert!(matches!(
-        load_fhir(&bytes),
+        load_fhir_sexp(&bytes),
         Err(radix_hir_fhir::HirArtifactError::InvalidPresentation { issue: "invalid_yield_await_expansion", .. })
     ));
 
@@ -93,9 +93,9 @@ fn yield_await_wire_accepts_lowering_and_rejects_authored_binding() {
         unreachable!()
     };
     expr.span = span;
-    let bytes = radix_hir_fhir::encode(&forged).unwrap();
+    let bytes = radix_hir_fhir::encode_sexp(&forged).unwrap();
     assert!(matches!(
-        load_fhir(&bytes),
+        load_fhir_sexp(&bytes),
         Err(radix_hir_fhir::HirArtifactError::InvalidPresentation { issue: "invalid_yield_await_expansion", .. })
     ));
 }

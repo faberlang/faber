@@ -1,6 +1,6 @@
 //! Receiver-bearing bounded borrow provenance survives artifact serialization.
 
-use super::load_fhir;
+use super::load_fhir_sexp;
 use crate::driver::{AnalyzeRequest, Session, analyze_source};
 use crate::hir::serialize::from_analyzed;
 use radix_types::ReturnedBorrowProvenance;
@@ -50,8 +50,8 @@ incipit {}
     };
     assert_eq!(unit.provenance.get(method.def_id).unwrap().returned_borrow, expected);
     let artifact = from_analyzed(&unit, "deadbeef", "receiver.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize receiver provenance");
-    let loaded = load_fhir(&bytes).expect("load receiver provenance");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize receiver provenance");
+    let loaded = load_fhir_sexp(&bytes).expect("load receiver provenance");
     assert_eq!(
         loaded
             .provenance

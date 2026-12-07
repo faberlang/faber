@@ -123,10 +123,10 @@ fn until_cases_roundtrip_through_fhir_and_faber_formatter_verbatim() {
         let unit = analyze_with_locale(rel_path, &source, locale)
             .unwrap_or_else(|diags| panic!("{rel_path} failed analysis: {diags:?}"));
 
-        // Roundtrip through FHIR binary artifact.
+        // Roundtrip through the portable FHIR artifact.
         let artifact = radix_module::hir::serialize::from_analyzed(&unit, "hash", rel_path);
-        let bytes = postcard::to_allocvec(&artifact).expect("postcard encode");
-        let loaded = radix_module::hir::artifact::load_fhir(&bytes).expect("FHIR decode");
+        let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("FHIR encode");
+        let loaded = radix_module::hir::artifact::load_fhir_sexp(&bytes).expect("FHIR decode");
 
         let pack = pack_for(locale);
         let surface = KeywordSurface::new(&pack);

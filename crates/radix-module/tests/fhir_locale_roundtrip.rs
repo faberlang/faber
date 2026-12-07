@@ -4,8 +4,8 @@
 //!
 //! Proves the locale contract end to end through the FHIR artifact
 //! intermediary: a Latin-authored source is analyzed once, exported to a
-//! FHIR artifact (the low-level postcard codec), re-imported
-//! via `load_fhir`, and the SAME loaded semantic core is rendered into
+//! FHIR artifact (the S-expression codec), re-imported
+//! via `load_fhir_sexp`, and the SAME loaded semantic core is rendered into
 //! multiple reader-locale surfaces.
 //!
 //! The proof has two halves:
@@ -26,7 +26,7 @@
 use radix_module::Output;
 use radix_module::codegen::{Target, generate_from_analyzed};
 use radix_module::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};
-use radix_module::hir::artifact::load_fhir;
+use radix_module::hir::artifact::load_fhir_sexp;
 use radix_module::locale::{KeywordSurface, LocalePack};
 
 /// Installed reader pack for a locale, resolved from the repo stdlib tree.
@@ -62,10 +62,10 @@ fn analyze_latin_source() -> AnalyzedModule {
     }
 }
 
-/// Export the unit through the low-level postcard codec.
-fn export_fhir(unit: &AnalyzedModule) -> Vec<u8> {
+/// Export the unit through the S-expression codec.
+fn export_fhir(unit: &AnalyzedModule) -> String {
     let artifact = radix_module::hir::serialize::from_analyzed(unit, "test_hash", "fhir-locale.fab");
-    postcard::to_allocvec(&artifact).expect("postcard serialization should succeed")
+    radix_hir_fhir::encode_sexp(&artifact).expect("FHIR text serialization should succeed")
 }
 
 /// Render an analyzed unit under one reader pack through the radix bridge.
@@ -81,7 +81,7 @@ fn render(unit: &AnalyzedModule, pack: &LocalePack) -> String {
 #[test]
 fn fhir_intermediary_renders_identically_to_direct_format_in_every_locale() {
     let unit = analyze_latin_source();
-    let loaded = load_fhir(&export_fhir(&unit)).expect("FHIR artifact should load");
+    let loaded = load_fhir_sexp(&export_fhir(&unit)).expect("FHIR artifact should load");
 
     for locale in ["la", "en", "th-TH"] {
         let pack = pack_for(locale);
@@ -97,7 +97,7 @@ fn fhir_intermediary_renders_identically_to_direct_format_in_every_locale() {
 #[test]
 fn fhir_core_renders_localized_surfaces_and_reparses_idempotently() {
     let unit = analyze_latin_source();
-    let loaded = load_fhir(&export_fhir(&unit)).expect("FHIR artifact should load");
+    let loaded = load_fhir_sexp(&export_fhir(&unit)).expect("FHIR artifact should load");
 
     let la = render(&loaded, &pack_for("la"));
     let en = render(&loaded, &pack_for("en"));
@@ -180,7 +180,7 @@ fn fhir_core_renders_localized_surfaces_and_reparses_idempotently() {
 #[test]
 fn fhir_double_locale_round_trip_la_thai_la_restores_latin_surface() {
     // la -> fhir: export the Latin core.
-    let loaded_la = load_fhir(&export_fhir(&analyze_latin_source())).expect("la FHIR should load");
+    let loaded_la = load_fhir_sexp(&export_fhir(&analyze_latin_source())).expect("la FHIR should load");
     let la_before = render(&loaded_la, &pack_for("la"));
     let th = render(&loaded_la, &pack_for("th-TH"));
 
@@ -191,7 +191,7 @@ fn fhir_double_locale_round_trip_la_thai_la_restores_latin_surface() {
     let th_session = Session::new(th_config);
     let th_unit = analyze_source(&th_session, "fhir-locale-th.fab", &th, AnalyzeRequest::default())
         .unwrap_or_else(|diagnostics| panic!("Thai render must re-analyze under th-TH: {diagnostics:?}"));
-    let loaded_th = load_fhir(&export_fhir(&th_unit)).expect("thai FHIR should load");
+    let loaded_th = load_fhir_sexp(&export_fhir(&th_unit)).expect("thai FHIR should load");
 
     // fhir -> la: render the re-imported Thai-core FHIR back into Latin.
     let la_after = render(&loaded_th, &pack_for("la"));

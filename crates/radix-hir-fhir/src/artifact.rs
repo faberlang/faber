@@ -11,8 +11,8 @@
 //! not package-global numbers. Each carried provider has its own companion arenas.
 //!
 //! These serde-derived carriers neither validate themselves nor perform I/O. Unit
-//! `crate::encode` preserves supplied fields and order; `crate::decode` checks the exact
-//! version and shape, rejects trailing bytes, and runs integrity validation before
+//! `crate::decode_sexp` checks the exact version and shape, rejects trailing text,
+//! and runs integrity validation before
 //! returning a snapshot. Reconstruction may reject further arena-structure errors;
 //! successful decoding does not rerun typechecking or establish backend support.
 //!

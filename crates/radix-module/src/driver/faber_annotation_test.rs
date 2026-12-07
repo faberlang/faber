@@ -592,7 +592,7 @@ fn old_fn() → int {
 
     let artifact = crate::hir::serialize::from_analyzed(&unit, "hash", "fhir_dep.fab");
     assert_eq!(artifact.schema_version, radix_hir_fhir::SCHEMA_VERSION);
-    let bytes = radix_hir_fhir::encode(&artifact).expect("encode fhir");
-    let loaded = crate::hir::artifact::load_fhir(&bytes).expect("load_fhir");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("encode fhir");
+    let loaded = crate::hir::artifact::load_fhir_sexp(&bytes).expect("load FHIR text");
     assert_eq!(loaded.deprecations, unit.deprecations);
 }

@@ -59,8 +59,8 @@ fn bare_integer_result_with_word_operand_carries_the_word_route() {
     );
 
     let artifact = crate::hir::serialize::from_analyzed(&analyzed, "word-route", "word-route.fab");
-    let bytes = postcard::to_allocvec(&artifact).expect("serialize word routes");
-    let loaded = crate::hir::artifact::load_fhir(&bytes).expect("load word routes");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("serialize word routes");
+    let loaded = crate::hir::artifact::load_fhir_sexp(&bytes).expect("load word routes");
     assert_eq!(
         loaded.tensor_edge_policies.word_routes, analyzed.tensor_edge_policies.word_routes,
         "the producer's fact survives the analyzed artifact boundary"

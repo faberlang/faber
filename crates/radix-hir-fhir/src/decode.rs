@@ -1,7 +1,6 @@
 //! Positional `postcard` codec and load-time integrity boundary for one FHIR module.
 //!
-//! Encoding allocates bytes but does not validate, canonicalize, or stamp the supplied
-//! snapshot. Decoding checks the schema version, then the derived wire-shape hash,
+//! Decoding checks the schema version, then the derived wire-shape hash,
 //! before interpreting the full payload. It rejects trailing data and runs the
 //! integrity walker in `validate.rs`; errors return no partially accepted artifact.
 //! The walk checks arena bounds, collected definition/node membership, presentation,
@@ -17,23 +16,8 @@ use crate::error::HirArtifactError;
 use crate::shape::wire_shape_hash;
 use crate::validate::validate_referential_integrity;
 
-/// Serialize a module snapshot into owned positional `postcard` bytes.
-///
-/// Fields, vector order, and header values are written exactly as supplied. Callers
-/// must set `schema_version` to [`SCHEMA_VERSION`] and `shape_hash` to
-/// [`crate::wire_shape_hash()`], and keep HIR, arenas, and side tables coherent if the
-/// result is intended for [`decode()`]. No validation or sorting is performed here:
-/// successful serialization does not prove that the loader will accept the bytes.
-/// The same field values and collection order produce the same encoding. No files are written or
-/// package envelope added; persistence and package assembly belong to the caller.
-///
-/// # Errors
-///
-/// Returns the serializer's `postcard::Error` if the snapshot cannot be encoded.
-/// Invalid semantic references are not serialization errors; they are checked on load.
-pub fn encode(artifact: &HirArtifact) -> Result<Vec<u8>, postcard::Error> {
-    postcard::to_allocvec(artifact)
-}
+#[cfg(test)]
+pub use postcard::to_allocvec as encode;
 
 /// Decode exactly one module snapshot and check its wire and reference integrity.
 ///

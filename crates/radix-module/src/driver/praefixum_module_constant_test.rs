@@ -40,8 +40,8 @@ fn analyze_english_ok(source: &str) -> AnalyzedModule {
 
 fn assert_fhir_loads(unit: &AnalyzedModule) {
     let artifact = crate::hir::serialize::from_analyzed(unit, "test", "module_constant.fab");
-    let bytes = radix_hir_fhir::encode(&artifact).expect("encode HIR artifact");
-    crate::hir::artifact::load_fhir(&bytes).expect("FHIR validation and load");
+    let bytes = radix_hir_fhir::encode_sexp(&artifact).expect("encode HIR artifact");
+    crate::hir::artifact::load_fhir_sexp(&bytes).expect("FHIR validation and load");
 }
 
 #[test]
