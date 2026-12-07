@@ -573,7 +573,7 @@ impl TypeChecker<'_> {
         loop {
             ty = self.types.peel_access_marker(ty).1;
             match self.types.get(ty) {
-                Type::Alias(_, inner) => ty = *inner,
+                Type::Alias(_, inner) | Type::Option(inner) => ty = *inner,
                 Type::Heap { .. } => return true,
                 _ => return false,
             }

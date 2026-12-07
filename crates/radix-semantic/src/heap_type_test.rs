@@ -127,3 +127,35 @@ fn heap_equality_is_rejected_for_whole_heaps_and_heap_fields() {
         DiagnosticId::EqualityFieldNotComparable,
     );
 }
+
+#[test]
+fn optional_heap_equality_is_rejected_but_null_checks_are_valid() {
+    for (declaration, carrier) in [
+        ("", "heap<int> ∪ none"),
+        ("type H = heap<int> ∪ none", "H"),
+        ("type Inner = heap<int>\ntype H = Inner ∪ none", "H"),
+        ("type Optional = heap<int> ∪ none\ntype H = Optional", "H"),
+    ] {
+        for op in ["≡", "≢"] {
+            let source = format!(
+                "+++ faber\n{declaration}\nfn eq({carrier} a, {carrier} b) → bool {{ return a {op} b }}\n"
+            );
+            let result = analyze_heap_case(&source);
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.diagnostic_id == Some(DiagnosticId::HeapEqualityUnsupported)),
+                "{declaration}, {op}: {:?}",
+                result.diagnostics
+            );
+            for expression in [format!("a {op} null"), format!("null {op} a")] {
+                let source = format!(
+                    "+++ faber\n{declaration}\nfn check({carrier} a) → bool {{ return {expression} }}\n"
+                );
+                let result = analyze_heap_case(&source);
+                assert!(result.success(), "{expression}: {:?}", result.diagnostics);
+            }
+        }
+    }
+}
