@@ -215,9 +215,14 @@ fn integer_power_codegen_uses_integer_pow_without_float_guard() {
     nota result
 }";
     let code = compile_rust("potentia-numerus.fab", source);
+    // An inferred power keeps its 256-bit range in the fixed-limb carrier
+    // (#11598, #11742): the stored value is the checked narrowing of the
+    // exact product, never a floating-point identity.
     assert!(
-        code.contains("faber::exact::pow(l_base as i128, 3_i128)"),
-        "integer potentia must use the exact i128 power helper:\n{code}"
+        code.contains(
+            "faber::exact::pow_wide::<4>(l_base as i128, 3_i128, 256, true).into_product().widen::<4>().store::<i64>("
+        ),
+        "integer potentia must use the exact fixed-limb power helper:\n{code}"
     );
     assert!(
         !code.contains("<= 0.0"),

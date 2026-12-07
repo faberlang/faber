@@ -8075,6 +8075,10 @@ exemplars = ["./exemplars/salve-munde.ar.fab"]
 biseca = "اقسم_نصفين"
 positio = "موضع"
 dot4 = "dot4"
+# Standard math names kept untranslated (index sort, k-largest, paired sin/cos).
+argsort = "argsort"
+topk = "topk"
+sincos = "sincos"
 finite = "محدود"
 infinite = "لانهائي"
 nan = "nan"

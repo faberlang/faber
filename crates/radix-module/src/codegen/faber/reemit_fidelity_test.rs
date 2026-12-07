@@ -2386,7 +2386,11 @@ fn an_extra_expression_ascription_beside_a_remainder_still_fails() {
         .code;
     let close = emitted.rfind('}').expect("program body closes");
     let mut extra = emitted.clone();
-    extra.insert_str(close, "    let _ unrelated ← (metrics.steps + 1) ∷ int\n");
+    // The unrelated ascription must reanalyze cleanly: a ranged cell read is a
+    // proven fact for `int`, while a runtime sum (`metrics.steps + 1`) is
+    // refused as E1392 by the verte-ascription law before the authored-form
+    // check runs. So the authored-form count is what refuses the output.
+    extra.insert_str(close, "    let _ unrelated ← metrics.steps ∷ int\n");
     let diagnostic = crate::driver::faber_format::compile::revalidate_emitted_output(
         &session,
         "record-rest-extra.fab",

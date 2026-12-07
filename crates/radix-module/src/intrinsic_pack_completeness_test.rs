@@ -95,10 +95,49 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "lane",
     "scan",
     "bits",
+    // keywords — shared annotation families, directives and finite roles
+    // (`@ pipeline`, `@ air`, `@ mir`, `@ verte`, shader stages, resource
+    // bindings, `@ meta`, `@ alias`, `@ contract`) are registered as identity
+    // rows in every installed pack (#11762).
+    "air",
+    "mir",
+    "hir-direct",
+    "backward",
+    "ordering",
+    "closing",
+    "sinking",
+    "vertex_layout",
+    "varying",
+    "fragment_output",
+    "pipeline",
+    "resource_binding",
+    "bound_resource_binding",
+    "alias",
+    "contract",
+    "shader_contract",
+    "meta",
     // keywords — the `@ annotation` attachment-slot key and target words are
     // English terms kept as identity rows in every pack (ruling #8940).
     "target",
     "field",
+    // keywords — compiler-owned annotation record keys (`@ cli` binding,
+    // `@ radix typus`, `@ verte`, `@ ad`, shader-contract, `@ nucleum`,
+    // `@ faber deprecated` and `@ nondum` slots): identity rows in every
+    // installed pack (#9306, #9391), asserted pack-wide by the semantic-side
+    // `installed_annotation_record_keys_and_foreign_surface_table_agree`.
+    "binding",
+    "param",
+    "allowed",
+    "methodus",
+    "forma",
+    "route",
+    "role",
+    "tier",
+    "since",
+    "note",
+    "replace",
+    "retired",
+    "ratio",
     // keywords — proper names; the language and compiler spellings, kept by default.
     "radix",
     "faber",
@@ -247,6 +286,12 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "attention",
     // The four-lane dot product keeps its technical name.
     "dot4",
+    // intrinsics — standard list/tensor math names kept as canonical keys:
+    // the index-sorting twin of `sort`, the paired sin/cos helper, and the
+    // k-largest selection (#11274 rows).
+    "argsort",
+    "sincos",
+    "topk",
     // intrinsics — the float classification family's canonical keys are the
     // standard IEEE terms (finite/infinite/nan) kept in English.
     "finite",
@@ -300,6 +345,9 @@ const KEPT_IDENTITY: &[&str] = &["formata", "swizzle", "nan"];
 /// `rank`, `norm`, `exp2`, `log2`, `expm1`, `log1p`, and `hypot`.
 const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "dot4",
+    "argsort",
+    "sincos",
+    "topk",
     "sqrt",
     "rsqrt",
     "cbrt",

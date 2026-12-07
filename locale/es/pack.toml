@@ -304,6 +304,10 @@ exemplars = ["./exemplars/salve-munde.es.fab"]
 biseca = "bisecar"
 positio = "posición"
 dot4 = "dot4"
+# Standard math names kept untranslated (index sort, k-largest, paired sin/cos).
+argsort = "argsort"
+topk = "topk"
+sincos = "sincos"
 abs = "abs"
 accipe = "obtener"
 acos = "acos"

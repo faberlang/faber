@@ -23,9 +23,51 @@ const TRANSLATED_KEPT_IDENTITY: &[&str] = &[
     "cli",
     "cursor",
     "scan", // English keywords.
+    // Shared annotation families, directives and finite roles (`@ pipeline`,
+    // `@ air`, `@ mir`, `@ verte`, shader stages, resource bindings, `@ meta`,
+    // `@ alias`, `@ contract`): identity rows in every installed pack (#11762).
+    "air",
+    "mir",
+    "hir-direct",
+    "backward",
+    "ordering",
+    "closing",
+    "sinking",
+    "vertex_layout",
+    "varying",
+    "fragment_output",
+    "pipeline",
+    "resource_binding",
+    "bound_resource_binding",
+    "alias",
+    "contract",
+    "shader_contract",
+    "meta",
     "target",
     "field", // The `@ annotation` attachment-slot key and target words are
     // English terms kept as identity rows in every pack (ruling #8940).
+    // Compiler-owned annotation record keys (`@ cli` binding, `@ radix typus`,
+    // `@ verte`, `@ ad`, shader-contract, `@ nucleum`, `@ faber deprecated`
+    // and `@ nondum` slots) are identity rows in every installed pack (#9306,
+    // #9391); the semantic-side
+    // `installed_annotation_record_keys_and_foreign_surface_table_agree` pins
+    // the same rows pack-wide.
+    "binding",
+    "param",
+    "allowed",
+    "methodus",
+    "forma",
+    "route",
+    "role",
+    "tier",
+    "since",
+    "note",
+    "replace",
+    "retired",
+    "ratio",
+    // Bisect bound policy words (`.biseca<via superior>`): every translated
+    // pack ships the canonical spelling as a deliberate fallback because no
+    // established short native term exists (#9764).
     "radix", // The project's own name, kept by default.
     "faber", // The language's own name, kept by default.
     "ascii",
@@ -46,6 +88,8 @@ const TRANSLATED_KEPT_IDENTITY: &[&str] = &[
     "half",
     "full",
     "causal",
+    "inferior",
+    "superior",
     // Built-in fault union members: the family words use the shared source
     // spelling in every reader pack.
     "ConversioFault",
@@ -207,7 +251,7 @@ fn key_set_drift(section: &str, sections: &[(&str, BTreeSet<String>)]) -> Vec<St
 }
 
 /// The eight installed packs carry one key set per table (modulo the sealed
-/// keyword omissions and the staged English-only scatter row), so the locale table
+/// keyword omissions), so the locale table
 /// can join them on the Latin key. `[keywords]` and `[types]` are compared
 /// across all eight; `[intrinsics]` across the seven non-la packs (la owns no
 /// section: identity-by-absence, asserted by the intrinsic completeness gate).
@@ -235,12 +279,15 @@ fn installed_packs_carry_one_key_set_per_section() {
     ));
     assert!(drift.is_empty(), "locale pack key-set drift: {drift:#?}");
 
-    // Scatter is staged only for en; translated packs must not expose its Latin key.
+    // Scatter is localized in every translated pack (#10674): the row is owned,
+    // but its surface must not be the Latin key.
     for (locale, pack) in &packs {
         if !matches!(*locale, "en" | "la") {
-            assert!(
-                !pack.intrinsics.contains_key("scatter"),
-                "{locale} must not expose staged scatter"
+            assert!(pack.intrinsics.contains_key("scatter"), "{locale} must own the `scatter` row");
+            assert_ne!(
+                pack.intrinsic_surface("scatter"),
+                "scatter",
+                "{locale} must not expose the staged Latin scatter spelling"
             );
         }
     }
