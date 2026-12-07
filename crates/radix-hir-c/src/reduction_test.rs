@@ -1337,7 +1337,7 @@ fn mixed_source_lockstep_reductions_execute_both_orders() {
     assert_eq!(crate::test_support::run_c_code(&code), "9\n9\n1\n3\n2\n1\n");
 
     // A static length mismatch between the tensor and its range companion is
-    // refused by the admission law before any target sees the head.
+    // refused as `E0924` with both lengths before any target sees the head.
     let mismatch = "main {\n let tensor<int, [2]> ys ← [1, 2] ↦ tensor<int, [2]>\n print reduce via sum from ys with exclusive 3 let i with j { return i + j }\n}";
     let mismatched = analyze_source(
         &session,
@@ -1345,15 +1345,26 @@ fn mixed_source_lockstep_reductions_execute_both_orders() {
         mismatch,
         AnalyzeRequest::default(),
     );
+    let Err(diagnostics) = mismatched else {
+        panic!("static mismatch is refused")
+    };
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)
+        })
+        .expect("E0924");
     assert!(
-        mismatched
-            .err()
-            .is_some_and(|diagnostics| diagnostics.iter().any(|diagnostic| diagnostic
-                .code
-                .as_deref()
-                == Some("SEM010")
-                && diagnostic.issue() == Some("itera_lockstep_length_mismatch"))),
-        "static mismatch keeps its named admission refusal"
+        diagnostic
+            .args
+            .iter()
+            .any(|arg| arg.name == "expected" && arg.value == "2")
+            && diagnostic
+                .args
+                .iter()
+                .any(|arg| arg.name == "actual" && arg.value == "3"),
+        "{diagnostic:?}"
     );
 }
 

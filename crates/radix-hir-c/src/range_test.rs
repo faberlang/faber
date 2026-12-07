@@ -913,24 +913,16 @@ fn lockstep_range_with_text_list_companion_binds_text() {
     assert_eq!(run_c(source), "a\nb\n");
 }
 
-/// A range-led mixed head executes; the reverse mixed mode is refused by analysis.
+/// A mixed head executes in either authored order under the equal-length law.
 #[test]
 fn lockstep_range_and_list_companions_follow_authored_order() {
     let source = "main {\n for exclusive 2 with [10, 20] let i with j { print i, j }\n}";
     assert_eq!(run_c(source), "0 10\n1 20\n");
-    let reverse = crate::test_support::inline(
-        "main {\n for from [10, 20] with exclusive 2 let i with j { print i, j }\n}",
-    );
+    let reverse_body = "main {\n for from [10, 20] with exclusive 2 let i with j { print i, j }\n}";
+    let reverse = crate::test_support::inline(reverse_body);
     let result = crate::test_support::compile_c("mixed-lockstep.fab", &reverse);
-    assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| { diagnostic.code == Some("E0650") }),
-        "{:?}",
-        result.diagnostics
-    );
+    assert!(result.output.is_some(), "{:?}", result.diagnostics);
+    assert_eq!(run_c(reverse_body), "10 0\n20 1\n");
 }
 
 /// `continue` and `break` inside a range lockstep walk target the walk.
