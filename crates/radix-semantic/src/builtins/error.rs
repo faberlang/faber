@@ -52,7 +52,10 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
         mutable: false,
         span: Span::default(),
     });
-    debug_assert!(defined.is_ok(), "builtin erratum registers exactly once");
+    debug_assert!(
+        defined.is_ok(),
+        "builtin error carrier registers exactly once"
+    );
 }
 
 /// Look up the visible canonical `erratum` type and accept only a builtin-range ID.
