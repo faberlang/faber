@@ -1,4 +1,4 @@
-//! FHIR package metadata, shared envelope checks, and the legacy postcard package codec.
+//! FHIR package metadata and shared envelope checks.
 //!
 //! A package groups ordered module artifacts with entry, import, and dependency coordinates. Each
 //! unit retains its own HIR, type, symbol, resolver, and presentation tables; numeric IDs are not
@@ -9,8 +9,7 @@
 //!
 //! [`FhirPackage`] holds postcard unit bytes in memory. The live package codecs,
 //! [`crate::encode_package_msgpack`] and [`crate::decode_package_msgpack`], translate those bytes
-//! to and from nested named `MessagePack` values. [`encode_package`] and [`decode_package`] here
-//! retain the separate, version-1 postcard envelope; neither decoder falls back to the other.
+//! to and from nested named `MessagePack` values.
 //! Package and unit schema versions are independent gates.
 //!
 //! Producers supply package-relative canonical paths and coherent module metadata. Decoding checks
@@ -25,25 +24,14 @@
 //! [`FhirPackageError`] without a partial package. All operations are in memory: no source reads,
 //! filesystem discovery, external processes, diagnostic emission, or frontend passes occur here.
 
-use crate::artifact::{HirArtifact, SCHEMA_VERSION};
-use crate::decode::decode as decode_unit;
 use serde::{Deserialize, Serialize};
 
-/// Version accepted by the live `MessagePack` package decoder, independent of [`SCHEMA_VERSION`].
+/// Version accepted by the live `MessagePack` package decoder, independent of [`crate::artifact::SCHEMA_VERSION`].
 ///
 /// Version 2 identifies the named-map envelope. Writers must stamp this value themselves;
 /// serialization does not replace a caller-supplied version. The live decoder rejects other
 /// envelope versions and classifies recognized legacy prefixes separately.
 pub const PACKAGE_SCHEMA_VERSION: u32 = 2;
-
-/// Version accepted by [`decode_package`], the legacy postcard envelope decoder.
-///
-/// This is not a unit artifact version. The live `MessagePack` decoder does not load this envelope
-/// as a compatibility fallback.
-pub const LEGACY_PACKAGE_SCHEMA_VERSION: u32 = 1;
-
-/// Conventional package artifact extension, without the leading dot; codecs do not inspect names.
-pub const FHIR_PACKAGE_EXTENSION: &str = "fhirpkg";
 
 // ---------------------------------------------------------------------------
 // Wire types
@@ -188,7 +176,7 @@ pub struct FhirPackageModule {
     pub source_hash: String,
     /// Manifest copy of the unit schema version, checked separately for module-attributed errors.
     pub unit_schema_version: u32,
-    /// Postcard-encoded [`HirArtifact`] with its own version, shape hash, and companion tables.
+    /// Postcard-encoded [`crate::artifact::HirArtifact`] with its own version, shape hash, and companion tables.
     /// The live `MessagePack` package wire embeds a named value instead, converting at codec
     /// boundaries. Empty bytes cannot decode as a unit; there is no absent-unit sentinel.
     pub unit: Vec<u8>,
@@ -205,8 +193,7 @@ pub struct FhirPackageModule {
 /// bytes through the package codec entry points rather than treating `Deserialize` as validation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FhirPackage {
-    /// Envelope version: [`PACKAGE_SCHEMA_VERSION`] for live `MessagePack`, or
-    /// [`LEGACY_PACKAGE_SCHEMA_VERSION`] for legacy postcard. First positional field in postcard;
+    /// Envelope version: [`PACKAGE_SCHEMA_VERSION`] for `MessagePack`. First positional field in postcard;
     /// emitted first as a named key in `MessagePack`, whose decoder looks it up by name.
     pub package_schema_version: u32,
     /// Manifest coordinates, preserved without manifest validation.
@@ -289,51 +276,6 @@ pub(crate) fn validate_manifest_tables(pkg: &BundleManifest) -> Result<(), FhirP
     validate_module_table(pkg, false)?;
     validate_dependencies(pkg)?;
     validate_local_links(pkg)
-}
-
-/// Legacy-decoder module record with an owned, decoded unit in place of postcard bytes.
-///
-/// Produced by [`decode_package`] after unit validation; this is portable data, not a reconstructed
-/// compiler module or an unforgeable validation token. The live `MessagePack` decoder instead
-/// returns [`FhirPackage`] with postcard unit bytes.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DecodedFhirPackageModule {
-    /// Module ordering key, copied from `FhirPackageModule::path` without normalization.
-    pub path: String,
-    /// Logical module-name segments, copied without checking their relation to `path`.
-    pub module_segments: Vec<String>,
-    /// Entry designation, checked against the enclosing package's `entry_path`.
-    pub is_entry: bool,
-    /// Recorded public exports; neither sorted nor semantically checked by the decoder.
-    pub export_names: Vec<String>,
-    /// Validated binding order/uniqueness and target membership, not resolved export identities.
-    pub local_links: Vec<LocalLinkWire>,
-    /// Recorded library coordinates, not acquired dependency artifacts.
-    pub library_imports: Vec<LibraryImportWire>,
-    /// Decoded artifact with its unit-local arenas and side tables; no compiler arena
-    /// reconstruction.
-    pub unit: HirArtifact,
-}
-
-/// Legacy postcard decoder's owned result after unit and package checks.
-///
-/// Ordering and metadata meanings match [`FhirPackage`]. Unit schema and source-hash manifest
-/// copies are omitted after checking; each decoded unit retains its own header and source identity.
-/// Callers can construct or mutate this value, so the type itself does not preserve a validation
-/// proof.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DecodedFhirPackage {
-    /// Package coordinates, copied without manifest interpretation.
-    pub identity: PackageIdentityWire,
-    /// Path of the one module whose entry flag is set.
-    pub entry_path: String,
-    /// Unparsed entry frontmatter; `None` means absent, not a parse failure.
-    pub entry_frontmatter: Option<String>,
-    /// Validated modules in strict path order; successful decoding requires a nonempty list.
-    pub modules: Vec<DecodedFhirPackageModule>,
-    /// Strictly name-ordered dependency coordinates; empty is permitted and acquisition is
-    /// external.
-    pub dependencies: Vec<PackageDependencyWire>,
 }
 
 // ---------------------------------------------------------------------------
@@ -535,120 +477,6 @@ impl From<crate::msgpack::MsgpackError> for FhirPackageError {
             }
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Codec
-// ---------------------------------------------------------------------------
-
-/// Serialize a package to legacy postcard envelope bytes without validating it.
-///
-/// The caller must stamp [`LEGACY_PACKAGE_SCHEMA_VERSION`] for [`decode_package`] to accept the
-/// result. This function preserves supplied order and versions, including invalid ones; package
-/// assembly owns canonicalization. The live package writer is [`crate::encode_package_msgpack`].
-/// Serialization is deterministic for a fixed value and performs no I/O.
-///
-/// # Errors
-///
-/// Returns the underlying `postcard::Error` if serialization fails. Success alone proves neither
-/// package validity nor decodability under the selected version.
-pub fn encode_package(pkg: &FhirPackage) -> Result<Vec<u8>, postcard::Error> {
-    postcard::to_allocvec(pkg)
-}
-
-/// Decode a legacy postcard envelope into owned module artifacts after integrity checks.
-///
-/// Accepts only [`LEGACY_PACKAGE_SCHEMA_VERSION`]. The live package decoder is
-/// [`crate::decode_package_msgpack`], which does not fall back to this function. Checks run in
-/// order:
-///
-/// 1. read the envelope's positional version prefix, then deserialize the envelope;
-/// 2. for each module in supplied order, check its manifest unit version, call [`crate::decode()`]
-///    for unit version/shape/integrity checks, then compare the source-hash strings;
-/// 3. check module order and entry flags, dependency order/uniqueness, and local-link
-///    order/targets.
-///
-/// The prefix check deliberately runs before full envelope decoding: a foreign positional layout
-/// must produce a compatibility error rather than a misleading payload-field failure. Unlike the
-/// standalone unit decoder, this legacy path delegates envelope consumption to
-/// `postcard::from_bytes` and has no explicit check for a remaining byte slice.
-///
-/// Returns portable artifacts, not reconstructed analyzed compiler modules. No frontend phase,
-/// dependency lookup, source read, or frontmatter parsing runs. Paths and other unchecked metadata
-/// retain the producer obligations described on [`FhirPackage`].
-///
-/// # Errors
-///
-/// Returns [`FhirPackageError::TruncatedPackage`] or [`FhirPackageError::Malformed`] for envelope
-/// decoding failures, or [`FhirPackageError::UnsupportedPackageSchemaVersion`] for a wrong prefix.
-/// A manifest unit-version mismatch is [`FhirPackageError::UnsupportedUnitSchemaVersion`]; all
-/// errors from the unit decoder, including its version/shape gates, become
-/// [`FhirPackageError::MalformedUnit`] with module attribution. Hash disagreement and shared table
-/// checks return their corresponding [`FhirPackageError`] variants. No partial package is returned.
-pub fn decode_package(bytes: &[u8]) -> Result<DecodedFhirPackage, FhirPackageError> {
-    let (schema_version, _rest) = postcard::take_from_bytes::<u32>(bytes).map_err(|e| {
-        if matches!(e, postcard::Error::DeserializeUnexpectedEnd) {
-            FhirPackageError::TruncatedPackage
-        } else {
-            FhirPackageError::Malformed(e)
-        }
-    })?;
-    if schema_version != LEGACY_PACKAGE_SCHEMA_VERSION {
-        return Err(FhirPackageError::UnsupportedPackageSchemaVersion {
-            found: schema_version,
-            expected: LEGACY_PACKAGE_SCHEMA_VERSION,
-        });
-    }
-
-    let pkg: FhirPackage = postcard::from_bytes(bytes).map_err(|e| {
-        if matches!(e, postcard::Error::DeserializeUnexpectedEnd) {
-            FhirPackageError::TruncatedPackage
-        } else {
-            FhirPackageError::Malformed(e)
-        }
-    })?;
-
-    let mut modules = Vec::with_capacity(pkg.modules.len());
-    // Keep decoded units beside the envelope until all shared checks pass.
-    for module in &pkg.modules {
-        if module.unit_schema_version != SCHEMA_VERSION {
-            return Err(FhirPackageError::UnsupportedUnitSchemaVersion {
-                module: module.path.clone(),
-                found: module.unit_schema_version,
-                expected: SCHEMA_VERSION,
-            });
-        }
-        let unit = decode_unit(&module.unit).map_err(|error| FhirPackageError::MalformedUnit {
-            module: module.path.clone(),
-            detail: error.to_string(),
-        })?;
-        if unit.source_identity.content_hash != module.source_hash {
-            return Err(FhirPackageError::MismatchedContentHash {
-                module: module.path.clone(),
-                expected: module.source_hash.clone(),
-                actual: unit.source_identity.content_hash.clone(),
-            });
-        }
-        modules.push(DecodedFhirPackageModule {
-            path: module.path.clone(),
-            module_segments: module.module_segments.clone(),
-            is_entry: module.is_entry,
-            export_names: module.export_names.clone(),
-            local_links: module.local_links.clone(),
-            library_imports: module.library_imports.clone(),
-            unit,
-        });
-    }
-
-    validate_manifest_tables(&BundleManifest::from(&pkg))?;
-
-    Ok(DecodedFhirPackage {
-        identity: pkg.identity,
-        entry_path: pkg.entry_path,
-        entry_frontmatter: pkg.entry_frontmatter,
-        modules,
-        dependencies: pkg.dependencies,
-    })
 }
 
 // ---------------------------------------------------------------------------

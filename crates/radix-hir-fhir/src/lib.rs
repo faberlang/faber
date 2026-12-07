@@ -21,8 +21,7 @@
 //!
 //! Package envelopes have an independent schema: [`encode_package_msgpack`] and
 //! [`decode_package_msgpack`] implement the live named-field `MessagePack` format.
-//! [`encode_package`] and [`decode_package`] expose the legacy postcard envelope;
-//! the live decoder does not fall back to it. Package structure and errors live in
+//! Package structure and errors live in
 //! [`package`], separately from the unit contract.
 //!
 //! This crate works on in-memory data, returning structured errors rather than emitting
@@ -57,7 +56,7 @@ pub use conversion_policy::conversion_policy_verdicts;
 mod decode;
 mod error;
 mod msgpack;
-/// Independently versioned package envelope, metadata, and legacy postcard codec.
+/// Independently versioned package envelope and metadata.
 ///
 /// The live named-field format uses [`encode_package_msgpack`] and [`decode_package_msgpack`];
 /// package-envelope acceptance remains distinct from unit reconstruction and compiler admission.
@@ -107,15 +106,12 @@ pub use error::HirArtifactError;
 /// Derived serialized-shape fingerprint implemented in `shape.rs`; see [`wire_shape_hash`]
 /// for its cache, reflection-failure fallback, and coverage limits.
 pub use shape::wire_shape_hash;
-// The MessagePack package codecs are the live `.fhirpkg` wire; the postcard
-// package codec below is the legacy path.
+// The MessagePack package codecs are the live package wire.
 /// Live named-field `MessagePack` package codec, implemented in `msgpack.rs`.
 pub use msgpack::{MsgpackError, decode_package_msgpack, encode_package_msgpack};
-/// Package metadata and legacy postcard codec, defined in [`package`].
+/// Package metadata, defined in [`package`].
 pub use package::{
-    BUNDLE_SCHEMA_VERSION, BundleManifest, BundleModule, DecodedFhirPackage,
-    DecodedFhirPackageModule, FhirPackage, FhirPackageError, FhirPackageModule,
-    LEGACY_PACKAGE_SCHEMA_VERSION, LibraryImportWire, LocalLinkWire, PACKAGE_SCHEMA_VERSION,
-    PackageDependencyWire, PackageIdentityWire, decode_package, encode_package,
-    validate_bundle_manifest,
+    BUNDLE_SCHEMA_VERSION, BundleManifest, BundleModule, FhirPackage, FhirPackageError,
+    FhirPackageModule, LibraryImportWire, LocalLinkWire, PACKAGE_SCHEMA_VERSION,
+    PackageDependencyWire, PackageIdentityWire, validate_bundle_manifest,
 };

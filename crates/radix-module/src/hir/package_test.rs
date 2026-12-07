@@ -90,54 +90,36 @@ fn output_code(output: &crate::Output) -> &str {
     }
 }
 
-/// Extract the code string from a codegen [`crate::Output`] (Faber lane).
-fn faber_code(output: &crate::Output) -> &str {
-    match output {
-        crate::Output::Faber(o) => &o.code,
-        _ => panic!("unexpected non-Faber output variant in package test"),
-    }
-}
-
-/// Loads a legacy v1 postcard envelope through the legacy codec and the
-/// same reconstruction steps as [`load_package`] (FPF-4 proof seam: the
-/// retired wire, exercised without the product loader).
-fn load_package_legacy_postcard(bytes: &[u8]) -> LoadedHirPackage {
-    let decoded = decode_package(bytes).expect("decode legacy postcard package");
-    let mut modules = Vec::with_capacity(decoded.modules.len());
-    for module in decoded.modules {
-        let unit = crate::hir::artifact::reconstruct_unit(module.unit).expect("reconstruct legacy postcard unit");
-        modules.push(LoadedHirModule {
-            relative_path: module.path,
-            module_segments: module.module_segments,
-            is_entry: module.is_entry,
-            export_names: module.export_names,
-            local_links: module.local_links,
-            library_imports: module.library_imports,
-            unit,
-        });
-    }
-    let nucleum = nucleum_metadata_from_loaded_modules(&modules).expect("legacy postcard nucleum metadata");
-    LoadedHirPackage {
-        identity: decoded.identity,
-        entry_path: decoded.entry_path,
-        entry_frontmatter: decoded.entry_frontmatter,
-        modules,
-        dependencies: decoded.dependencies,
-        nucleum,
-    }
-}
-
 #[test]
-fn both_codec_loaded_package_equivalence() {
-    // FPF-4 (post-FPF-5): one real analyzed package, encoded through both
-    // codecs (the live MessagePack wire + the retired legacy postcard v1
-    // envelope), loaded through the matching decode paths, must reconstruct
-    // equal `LoadedHirPackage`s and emit identical canonical Faber from the
-    // loaded HIR. The product loader (`load_package`) takes only the
-    // MessagePack wire; the postcard side rides the legacy codec directly.
-    let main = analyze("main.fab", main_equivalence_source());
-    let aux = analyze("aux.fab", aux_equivalence_source());
-
+fn loaded_package_preserves_links_and_faber_output() {
+    let main = analyze(
+        "main.fab",
+        r#"
+discretio Event { Click { numerus x }, Quit }
+@ publica
+functio computa(numerus x) → numerus {
+    si x ≻ 10 { redde x * 2 }
+    redde x + 1
+}
+incipit {
+    sit Event event ← finge Click { x = 7 }
+    discerne event {
+        casu Click sit x { nota computa(x) }
+        casu Quit { nota "quit" }
+    }
+}
+"#,
+    );
+    let aux = analyze(
+        "aux.fab",
+        r"
+@ publica
+functio auxilia(numerus x) → numerus {
+    sit numerus duplum ← x * 2
+    redde duplum + 1
+}
+",
+    );
     let mut main_input = input("main.fab", true, &main);
     main_input.export_names = vec!["computa".to_owned()];
     main_input.local_links = vec![LocalLinkWire { binding: "aux".to_owned(), target: "aux.fab".to_owned() }];
@@ -148,8 +130,7 @@ fn both_codec_loaded_package_equivalence() {
     }];
     let mut aux_input = input("aux.fab", false, &aux);
     aux_input.export_names = vec!["auxilia".to_owned()];
-
-    let mut pkg = build_package(
+    let pkg = build_package(
         PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
         "main.fab",
         None,
@@ -157,133 +138,35 @@ fn both_codec_loaded_package_equivalence() {
         sample_dependencies(),
     )
     .expect("build package");
-
-    // Live wire (FPF-5): `.fhirpkg` carries the v2 MessagePack envelope and
-    // `load_package` decodes it directly.
-    let msgpack_bytes = encode_package_msgpack(&pkg).expect("encode package (msgpack)");
-    let loaded_msgpack = load_package(&msgpack_bytes).expect("load package (msgpack)");
-
-    // Legacy v1 postcard envelope: still decodable through the legacy codec
-    // for the equivalence proof, but rejected by the product loader with the
-    // named legacy error (no fallback decode).
-    pkg.package_schema_version = LEGACY_PACKAGE_SCHEMA_VERSION;
-    let postcard_bytes = encode_package(&pkg).expect("encode package (legacy postcard)");
-    assert_ne!(msgpack_bytes, postcard_bytes, "the two codecs must produce distinct wires");
-    match load_package(&postcard_bytes) {
-        Err(FhirPackageError::LegacyPostcardPackage { found: 1, expected: 2 }) => {}
-        Err(other) => panic!("expected the named legacy rejection, got {other:?}"),
-        Ok(loaded) => panic!("legacy postcard bytes must not load, got {} modules", loaded.modules.len()),
-    }
-    let loaded_postcard = load_package_legacy_postcard(&postcard_bytes);
-
-    // LoadedHirPackage equality: envelope, module table, dependencies, and
-    // kernel metadata all agree between the two load paths.
-    assert_eq!(loaded_postcard.identity, loaded_msgpack.identity);
-    assert_eq!(loaded_postcard.entry_path, loaded_msgpack.entry_path);
-    assert_eq!(loaded_postcard.entry_frontmatter, loaded_msgpack.entry_frontmatter);
-    assert_eq!(loaded_postcard.dependencies, loaded_msgpack.dependencies);
-    assert_eq!(loaded_postcard.nucleum, loaded_msgpack.nucleum);
-    assert_eq!(loaded_postcard.modules.len(), loaded_msgpack.modules.len());
-
+    let loaded = load_package(&encode_package_msgpack(&pkg).expect("encode")).expect("load");
+    assert_eq!(loaded.identity, pkg.identity);
+    assert_eq!(loaded.entry_path, pkg.entry_path);
+    assert_eq!(loaded.entry_frontmatter, pkg.entry_frontmatter);
+    assert_eq!(loaded.dependencies, pkg.dependencies);
+    assert_eq!(loaded.modules.len(), 2);
     let latin = latin_locale_pack();
     let surface = KeywordSurface::new(&latin);
-    for (postcard_module, msgpack_module) in loaded_postcard.modules.iter().zip(&loaded_msgpack.modules) {
-        assert_eq!(postcard_module.relative_path, msgpack_module.relative_path);
-        assert_eq!(postcard_module.module_segments, msgpack_module.module_segments);
-        assert_eq!(postcard_module.is_entry, msgpack_module.is_entry);
-        assert_eq!(postcard_module.export_names, msgpack_module.export_names);
-        assert_eq!(postcard_module.local_links, msgpack_module.local_links);
-        assert_eq!(postcard_module.library_imports, msgpack_module.library_imports);
-
-        // Reconstructed AnalyzedModule equality: both loads run the same
-        // `reconstruct_unit`; equality of the re-serialized unit artifacts
-        // proves every loader-carried fact family (HIR, presentation, types,
-        // interner, resolver, libraries, facts, uses) agrees.
-        let postcard_artifact = crate::hir::serialize::from_analyzed(
-            &postcard_module.unit,
-            &format!("sha256:{}", postcard_module.relative_path),
-            &postcard_module.relative_path,
-        );
-        let msgpack_artifact = crate::hir::serialize::from_analyzed(
-            &msgpack_module.unit,
-            &format!("sha256:{}", msgpack_module.relative_path),
-            &msgpack_module.relative_path,
-        );
-        assert_eq!(
-            postcard_artifact, msgpack_artifact,
-            "unit `{}` must reconstruct identically from both codecs",
-            postcard_module.relative_path
-        );
-
-        // Canonical-Faber emit equality from the loaded HIR.
-        let postcard_output = generate_from_analyzed(Target::HirFaber, &postcard_module.unit, &surface)
-            .expect("canonical Faber (postcard)");
-        let msgpack_output = generate_from_analyzed(Target::HirFaber, &msgpack_module.unit, &surface)
-            .expect("canonical Faber (msgpack)");
-        let postcard_faber = faber_code(&postcard_output);
-        let msgpack_faber = faber_code(&msgpack_output);
-        assert_eq!(
-            postcard_faber, msgpack_faber,
-            "canonical Faber emit from unit `{}` must be codec-independent",
-            postcard_module.relative_path
-        );
-        assert!(!postcard_faber.is_empty(), "canonical Faber emit must not be empty");
-    }
-
-    // Both loaded programs emit the same canonical Faber as the original
-    // in-session analysis (loaded HIR is as capable as the analyzed HIR).
-    for (relative_path, original) in [("aux.fab", &aux), ("main.fab", &main)] {
+    for (module, original) in loaded.modules.iter().zip([&aux, &main]) {
+        let record = pkg
+            .modules
+            .iter()
+            .find(|record| record.path == module.relative_path)
+            .expect("record");
+        assert_eq!(module.module_segments, record.module_segments);
+        assert_eq!(module.is_entry, record.is_entry);
+        assert_eq!(module.export_names, record.export_names);
+        assert_eq!(module.local_links, record.local_links);
+        assert_eq!(module.library_imports, record.library_imports);
         let original_output = generate_from_analyzed(Target::HirFaber, original, &surface).expect("original emit");
-        let original_faber = faber_code(&original_output);
-        for loaded in [&loaded_postcard, &loaded_msgpack] {
-            let module = loaded
-                .modules
-                .iter()
-                .find(|module| module.relative_path == relative_path)
-                .expect("module paired with original");
-            let loaded_output = generate_from_analyzed(Target::HirFaber, &module.unit, &surface).expect("loaded emit");
-            let loaded_faber = faber_code(&loaded_output);
-            assert_eq!(
-                loaded_faber, original_faber,
-                "loaded unit `{relative_path}` must emit canonical Faber as the original"
-            );
-        }
+        let loaded_output = generate_from_analyzed(Target::HirFaber, &module.unit, &surface).expect("loaded emit");
+        let (crate::Output::Faber(original_output), crate::Output::Faber(loaded_output)) =
+            (original_output, loaded_output)
+        else {
+            panic!("expected Faber output");
+        };
+        assert!(!loaded_output.code.is_empty());
+        assert_eq!(loaded_output.code, original_output.code);
     }
-}
-
-fn main_equivalence_source() -> &'static str {
-    r#"
-discretio Event {
-    Click { numerus x },
-    Quit
-}
-
-@ publica
-functio computa(numerus x) → numerus {
-    si x ≻ 10 {
-        redde x * 2
-    }
-    redde x + 1
-}
-
-incipit {
-    sit Event event ← finge Click { x = 7 }
-    discerne event {
-        casu Click sit x { nota computa(x) }
-        casu Quit { nota "quit" }
-    }
-}
-"#
-}
-
-fn aux_equivalence_source() -> &'static str {
-    r"
-@ publica
-functio auxilia(numerus x) → numerus {
-    sit numerus duplum ← x * 2
-    redde duplum + 1
-}
-"
 }
 
 #[test]
@@ -374,8 +257,8 @@ fn load_package_rejects_legacy_postcard_fail_closed() {
         vec![],
     )
     .expect("build package");
-    pkg.package_schema_version = LEGACY_PACKAGE_SCHEMA_VERSION;
-    let legacy_bytes = encode_package(&pkg).expect("encode legacy postcard package");
+    pkg.package_schema_version = 1;
+    let legacy_bytes = postcard::to_allocvec(&pkg).expect("encode legacy postcard package");
 
     match load_package(&legacy_bytes) {
         Err(FhirPackageError::LegacyPostcardPackage { found, expected }) => {
@@ -813,11 +696,6 @@ fn importable_device_bodies_carry_canonical_mir_artifact() {
     let decoded: crate::mir::MirFunction = postcard::from_bytes(&body.mir).expect("decode MIR function");
     assert_eq!(decoded.source, Some(crate::hir::DefId(k.def_id)));
     assert_eq!(body.body_hash, format!("sha256:{}", handroll::sha256_hex(&body.mir)));
-
-    let bytes = encode_nucleum_metadata(&metadata).expect("encode sidecar");
-    let round = decode_nucleum_metadata(&bytes).expect("decode sidecar");
-    assert_eq!(round.items.len(), metadata.items.len());
-    assert_eq!(round.items, metadata.items);
 }
 
 #[cfg(feature = "mir-core")]
@@ -947,21 +825,6 @@ fn device_contract_bridge_carries_role_visibility_and_template() {
 }
 
 #[test]
-fn kernel_sidecar_is_deterministic_and_rejects_foreign_bytes() {
-    // DFV2-5 (f): rebuilding the same unit yields identical sidecar bytes.
-    let unit = analyze("device.fab", kernel_source());
-    let first = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
-    let second = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
-    let first_bytes = encode_nucleum_metadata(&first).expect("encode");
-    let second_bytes = encode_nucleum_metadata(&second).expect("encode");
-    assert_eq!(first_bytes, second_bytes, "sidecar bytes must be deterministic");
-
-    // A payload that is not this metadata shape fails closed on decode —
-    // pre-DFV2-5 sidecars (no visibility field) cannot load silently.
-    assert!(decode_nucleum_metadata(&[0xde, 0xad, 0xbe, 0xef]).is_err());
-}
-
-#[test]
 fn device_callee_in_a_copy_into_value_is_recorded() {
     // `walk_expr_callees` covers `HirExpressionKind::CopyInto`: a device
     // function called in the value of `target ⇇ value` is a called device
@@ -1013,18 +876,6 @@ fn compiled_device_bodies_require_matching_mode() {
     ));
 }
 
-#[test]
-fn unversioned_device_metadata_is_rejected() {
-    let metadata = NucleumProgramMetadata::new();
-    let legacy = postcard::to_allocvec(&metadata).expect("legacy metadata");
-    assert!(decode_nucleum_metadata(&legacy).is_err());
-    let current = encode_nucleum_metadata(&metadata).expect("current metadata");
-    assert_eq!(decode_nucleum_metadata(&current).expect("decode current"), metadata);
-    let mut stale = current;
-    stale[4] = 0;
-    assert!(decode_nucleum_metadata(&stale).is_err());
-}
-
 #[cfg(feature = "mir-core")]
 #[test]
 fn compiled_device_metadata_preserves_both_compilation_modes() {
@@ -1034,16 +885,14 @@ fn compiled_device_metadata_preserves_both_compilation_modes() {
         crate::mir::lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("lower");
     for mode in [radix_types::DeviceMode::Explicit, radix_types::DeviceMode::Eligible] {
         metadata.attach_canonical_mir(lowered.validated.program(), "device.fab", mode);
-        let bytes = encode_nucleum_metadata(&metadata).expect("encode mode");
-        let decoded = decode_nucleum_metadata(&bytes).expect("decode mode");
-        decoded
+        metadata
             .require_compilation_mode(mode)
             .expect("matching mode");
         // The launch entry's canonical body attaches; the private helper is
         // inlined into its caller and pruned from the lowered program, so its
-        // sidecar body stays a stub without a canonical mode.
+        // metadata body stays a stub without a canonical mode.
         assert_eq!(
-            kernel_item(&decoded, "k")
+            kernel_item(&metadata, "k")
                 .body
                 .as_ref()
                 .expect("body")

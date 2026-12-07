@@ -15,8 +15,7 @@ use radix_module::diagnostics::Diagnostic;
 use radix_module::driver::{Config, splice_hir_cache_section, split_frontmatter};
 use radix_module::hir::HirItemKind;
 use radix_module::hir::package::{
-    FhirPackage, LibraryImportWire, LocalLinkWire, PackageDependencyWire, PackageIdentityWire,
-    PackageUnitInput, build_package,
+    LibraryImportWire, LocalLinkWire, PackageDependencyWire, PackageIdentityWire,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -499,49 +498,6 @@ fn write_bundle_file(path: &Path, bytes: &[u8]) -> Result<(), Vec<Diagnostic>> {
         vec![fhir_issue_diag(
             path,
             "fhir_artifact_write_failed",
-            error.to_string(),
-        )]
-    })
-}
-
-/// Assemble the old envelope for tests and the binary seam probe until they migrate to bundles.
-///
-/// # Errors
-/// Returns analysis, metadata, and legacy unit-encoding diagnostics.
-#[doc(hidden)]
-pub fn assemble_legacy_fhir_package(
-    config: &Config,
-    input: &Path,
-    seams: &AnalysisSeams,
-) -> Result<FhirPackage, Vec<Diagnostic>> {
-    let package = crate::analyze::analyze_package(config, input, seams)?;
-    let manifest = manifest_for_spec(&package.spec).map_err(|diagnostic| vec![*diagnostic])?;
-    let index = package_index(&package, manifest.as_ref().map(|(_, manifest)| manifest))?;
-    let mut inputs = Vec::with_capacity(package.nodes.len());
-    for unit in package.nodes.values() {
-        let (record, _) = module_record(&package, unit)?;
-        inputs.push(PackageUnitInput {
-            relative_path: record.path,
-            module_segments: record.module_segments,
-            is_entry: record.is_entry,
-            export_names: record.export_names,
-            local_links: record.local_links,
-            library_imports: record.library_imports,
-            content_hash: record.source_hash,
-            analysis: &unit.analysis,
-        });
-    }
-    build_package(
-        index.identity,
-        &index.entry_path,
-        index.entry_frontmatter,
-        inputs,
-        index.dependencies,
-    )
-    .map_err(|error| {
-        vec![fhir_issue_diag(
-            input,
-            "fhir_package_invalid",
             error.to_string(),
         )]
     })

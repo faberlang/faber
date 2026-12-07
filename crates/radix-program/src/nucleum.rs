@@ -1,9 +1,8 @@
-//! Collect package device metadata and attach MIR bodies for a separate nucleum sidecar.
+//! Collect package device metadata and attach MIR bodies.
 //!
 //! Analyzed package nodes supply coherent HIR, resolver/type/symbol arenas, and export names.
 //! `radix_module::hir::package` owns the schema, local call scan, body encoding, and validation
-//! routines. This layer merges records and can write `nucleum-fragments.bin` for callers
-//! that need a separate sidecar.
+//! routines. This layer merges records.
 //!
 //! Collection checks body presence and cycles in the recorded same-module device graph, not
 //! complete import-resolved acyclicity or canonical byte integrity. Module keys selected here are
@@ -11,25 +10,19 @@
 //! even if its producer normally uses package-relative paths. Basename uniqueness is not checked.
 //!
 //! Collection and lowering fail with diagnostics rather than emitting them. Attachment is not
-//! transactional: earlier bodies can remain installed on failure. Only the sidecar writer does
-//! file I/O; it overwrites the destination without creating directories, coordinating envelope
-//! writes, or invoking a target toolchain. Export filtering is a query, not an admission gate.
+//! transactional: earlier bodies can remain installed on failure. Export filtering is a query,
+//! not an admission gate.
 
 use crate::analyze::{AnalyzedProgram, AnalyzedProgramNode};
 use radix_module::diagnostics::{Diagnostic, DiagnosticPhase};
 use radix_module::hir::package::{
-    NucleumPackageError, NucleumProgramMetadata, collect_nucleum_metadata, encode_nucleum_metadata,
+    NucleumPackageError, NucleumProgramMetadata, collect_nucleum_metadata,
 };
-use std::path::{Path, PathBuf};
-
-/// Fixed filename joined to the caller's artifact directory by `write_nucleum_sidecar`.
-///
-/// The file contains encoded nucleum metadata and attached bodies, not the FHIR package envelope.
-pub const NUCLEUM_FRAGMENT_ARTIFACT_FILE: &str = "nucleum-fragments.bin";
+use std::path::Path;
 
 /// Relative path key for a unit: its file name when present, otherwise the
 /// full display path. The same key names the unit in fragment metadata and the
-/// canonical MIR sidecar. No root stripping or path normalization occurs; distinct directories
+/// canonical MIR metadata. No root stripping or path normalization occurs; distinct directories
 /// containing the same filename produce the same key.
 fn node_relative_path(node: &AnalyzedProgramNode) -> String {
     node.path.file_name().map_or_else(
@@ -104,36 +97,6 @@ pub fn target_symbol_exports(program: &AnalyzedProgram) -> Vec<String> {
     names.sort();
     names.dedup();
     names
-}
-
-/// Encode metadata and overwrite the sidecar in `artifact_root`, returning its joined path.
-///
-/// The directory must already exist. Encoding serializes the supplied state without validating
-/// bodies, compilation modes, versions, or acyclicity; callers must collect, validate, and attach
-/// first. Even empty metadata is encoded and written. The write is neither a temporary-file rename
-/// nor atomic with the FHIR envelope write, and does not remove an existing envelope on failure.
-///
-/// # Errors
-///
-/// Returns a one-element vector containing a package diagnostic on encoding or filesystem failure.
-/// A failed write may have truncated the destination; no cleanup or retry occurs. These local
-/// writer errors carry the message and `PKG001` code, without a structured issue or file label.
-pub fn write_nucleum_sidecar(
-    artifact_root: &Path,
-    metadata: &NucleumProgramMetadata,
-) -> Result<PathBuf, Vec<Diagnostic>> {
-    let path = artifact_root.join(NUCLEUM_FRAGMENT_ARTIFACT_FILE);
-    let bytes = encode_nucleum_metadata(metadata).map_err(|error| {
-        vec![crate::package_diagnostic_error(format!(
-            "could not encode nucleum fragment artifacts: {error}"
-        ))]
-    })?;
-    std::fs::write(&path, bytes).map_err(|error| {
-        vec![crate::package_diagnostic_error(format!(
-            "could not write nucleum fragment artifacts: {error}"
-        ))]
-    })?;
-    Ok(path)
 }
 
 /// Preserve structured metadata issues while attributing them to the package import boundary.

@@ -39,12 +39,10 @@ use radix_types::DeviceMode;
 use serde::{Deserialize, Serialize};
 
 /// Package wire records, schema constants, and codecs owned by `radix_hir_fhir`.
-/// `encode_package`/`decode_package` are the legacy postcard codec; `load_package` uses
-/// `MessagePack`.
+/// `load_package` uses `MessagePack`.
 pub use radix_hir_fhir::{
-    DecodedFhirPackage, FhirPackage, FhirPackageError, LEGACY_PACKAGE_SCHEMA_VERSION, LibraryImportWire, LocalLinkWire,
-    PACKAGE_SCHEMA_VERSION, PackageDependencyWire, PackageIdentityWire, decode_package, decode_package_msgpack,
-    encode_package, encode_package_msgpack,
+    FhirPackage, FhirPackageError, LibraryImportWire, LocalLinkWire, PACKAGE_SCHEMA_VERSION, PackageDependencyWire,
+    PackageIdentityWire, decode_package_msgpack, encode_package_msgpack,
 };
 
 /// Compiler crate version used for exact device-body compatibility checks and cache identity.
@@ -863,42 +861,6 @@ pub fn device_body_cache_key(
     push_field(&mut canonical, "types", types.join(",").as_bytes());
     push_field(&mut canonical, "shapes", shapes.join(",").as_bytes());
     content_hash(&canonical)
-}
-
-/// Sidecar magic and encoding revision, independent of the compiler and device-body ABI versions.
-const NUCLEUM_METADATA_HEADER: &[u8] = b"FNMD\x01";
-
-/// Encode device metadata with its sidecar header and a postcard payload.
-///
-/// Preserves item order and empty skeletons; no version, mode, body, or call-graph check runs.
-/// The returned bytes are separate from the FHIR package envelope. Callers own sidecar placement
-/// and persistence; this function performs no I/O.
-///
-/// # Errors
-///
-/// Returns `postcard::Error` if serialization fails; no partial byte vector is returned.
-pub fn encode_nucleum_metadata(metadata: &NucleumProgramMetadata) -> Result<Vec<u8>, postcard::Error> {
-    let mut bytes = NUCLEUM_METADATA_HEADER.to_vec();
-    bytes.extend(postcard::to_allocvec(metadata)?);
-    Ok(bytes)
-}
-
-/// Deserialize postcard sidecar bytes without validating versions, bodies, or the call graph.
-///
-/// A successfully decoded record may still contain empty or incompatible artifacts. Call the
-/// required `NucleumProgramMetadata` validation methods before using it as import metadata.
-/// This function does not load a FHIR envelope or access files.
-///
-/// # Errors
-///
-/// Returns `postcard::Error::DeserializeBadEncoding` when the sidecar header is absent or differs,
-/// including empty input and unversioned postcard payloads. Otherwise returns the postcard
-/// deserialization error for a malformed payload; semantic compatibility is not checked.
-pub fn decode_nucleum_metadata(bytes: &[u8]) -> Result<NucleumProgramMetadata, postcard::Error> {
-    let payload = bytes
-        .strip_prefix(NUCLEUM_METADATA_HEADER)
-        .ok_or(postcard::Error::DeserializeBadEncoding)?;
-    postcard::from_bytes(payload)
 }
 
 /// Collect and merge device metadata from coherent analyzed package inputs.

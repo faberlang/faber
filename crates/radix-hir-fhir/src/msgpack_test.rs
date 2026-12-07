@@ -1170,28 +1170,19 @@ fn package_msgpack_encode_fails_closed_on_undecodable_unit() {
 
 #[test]
 fn package_msgpack_is_the_live_wire_and_postcard_is_rejected_legacy() {
-    // FPF-5: `.fhirpkg` carries the v2 MessagePack envelope. The v1
-    // postcard envelope still decodes through the legacy codec (equivalence
-    // and migration reads), but the MessagePack decoder — the only load
-    // path — rejects it with the named legacy error; no fallback decode.
+    // The MessagePack decoder rejects a v1 postcard envelope with the named legacy error.
     let mut pkg = multi_module_package();
     let msgpack_bytes = encode_package_msgpack(&pkg).expect("msgpack encode");
-    pkg.package_schema_version = crate::package::LEGACY_PACKAGE_SCHEMA_VERSION;
-    let legacy_bytes = crate::package::encode_package(&pkg).expect("postcard encode");
+    pkg.package_schema_version = 1;
+    let legacy_bytes = postcard::to_allocvec(&pkg).expect("postcard encode");
     assert_ne!(msgpack_bytes, legacy_bytes);
-
-    let via_msgpack = decode_package_msgpack(&msgpack_bytes).expect("msgpack decode");
-    let via_legacy = crate::package::decode_package(&legacy_bytes).expect("legacy postcard decode");
-    assert_eq!(via_msgpack.identity, via_legacy.identity);
-    assert_eq!(via_msgpack.entry_path, via_legacy.entry_path);
-    assert_eq!(via_msgpack.modules.len(), via_legacy.modules.len());
 
     match decode_package_msgpack(&legacy_bytes) {
         Err(MsgpackError::InvalidPackage(FhirPackageError::LegacyPostcardPackage {
             found,
             expected,
         })) => {
-            assert_eq!(found, crate::package::LEGACY_PACKAGE_SCHEMA_VERSION);
+            assert_eq!(found, 1);
             assert_eq!(expected, PACKAGE_SCHEMA_VERSION);
         }
         other => panic!("expected the named legacy rejection, got {other:?}"),
