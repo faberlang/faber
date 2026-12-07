@@ -294,7 +294,10 @@ impl Target {
     #[must_use]
     pub const fn guards_dynamic_range_reductions(self) -> bool {
         self.guards_mixed_tensor_range_reductions()
-            || matches!(self, Self::HirGo | Self::HirPython | Self::HirTypeScript)
+            || matches!(
+                self,
+                Self::HirGo | Self::HirPython | Self::HirTypeScript | Self::HirSwift
+            )
     }
 
     /// Whether mixed tensor and written-range reductions compare extents at entry.
