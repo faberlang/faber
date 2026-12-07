@@ -329,7 +329,49 @@ fn outer_locals_case_also_requires_kernel_scan_support() {
 }
 
 #[test]
-fn argument_reference_also_requires_arg_extrema_with_bodies() {
+fn carried_fault_references_handle_direct_fault_without_fold() {
+    for (name, source, carried, direct) in [
+        (
+            "fault-en",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-carry-fault-en/reducta-carry-fault-en.fab"
+            ),
+            "reduce from [3, 4, -1, 8] carry 0 as acc let x {\n            let int v ← accept_positive(x)\n            return acc + v\n        }",
+            "accept_positive(-1)",
+        ),
+        (
+            "fault-la",
+            include_str!(
+                "../../../corpus/reference/concept/reducta-carry-fault-la/reducta-carry-fault-la.fab"
+            ),
+            "reducta ex [3, 4, -1, 8] fer 0 ut acc sit x {\n            sit numerus v ← accipe_positivum(x)\n            redde acc + v\n        }",
+            "accipe_positivum(-1)",
+        ),
+    ] {
+        assert!(source.contains(carried), "{name}");
+        let edited = source.replace(carried, direct);
+        let expected = source.split_once("+++ text stdout\n").unwrap().1;
+        let code = crate::test_support::program(name, &edited);
+        assert_eq!(crate::test_support::run_c_code(&code), expected, "{name}");
+    }
+}
+
+#[test]
+fn first_kernel_reference_host_twin_runs_without_kernel() {
+    let source = include_str!(
+        "../../../corpus/reference/concept/reducta-first-kernel-en/reducta-first-kernel-en.fab"
+    );
+    let mut edited = source.to_owned();
+    let first = edited.find("kernel t_first(").unwrap();
+    let last = edited.find("fn p_first(").unwrap();
+    edited.replace_range(first..last, "");
+    let expected = source.split_once("+++ text stdout\n").unwrap().1;
+    let code = crate::test_support::program("first-host-twin.fab", &edited);
+    assert_eq!(crate::test_support::run_c_code(&code), expected);
+}
+
+#[test]
+fn argument_reference_flat_forms_run_without_tuple_functions() {
     let source = include_str!("../../../corpus/reference/concept/reducta-arg/reducta-arg.fab");
     let start = source.find("functio optimum_plana").unwrap();
     let end = source.find("functio optimum_vacua").unwrap();
@@ -338,15 +380,9 @@ fn argument_reference_also_requires_arg_extrema_with_bodies() {
     let start = edited.find("    sit iuncta<numerus, numerus> hi").unwrap();
     let end = edited.find("    nota optimum_vacua()").unwrap();
     edited.replace_range(start..end, "");
-    let result = crate::test_support::compile_c("arg-without-tuples.fab", &edited);
-    assert!(result.output.is_none());
-    let errors: Vec<_> = result
-        .diagnostics
-        .iter()
-        .filter(|d| d.severity == radix_diagnostics::Severity::Error)
-        .collect();
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].code, Some("E1765"));
-    assert!(errors[0].args.iter().any(|arg| arg.name == "construct"
-        && arg.value == "tensor arg-extremum outside the flat C subset"));
+    let code = crate::test_support::program("arg-without-tuples.fab", &edited);
+    assert_eq!(
+        crate::test_support::run_c_code(&code),
+        "0\n1\n1\n1\nnihil\n"
+    );
 }

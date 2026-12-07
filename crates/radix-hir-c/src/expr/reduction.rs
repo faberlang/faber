@@ -157,18 +157,6 @@ impl Emitter<'_> {
         if exits.0 {
             return Err(not_yet("range-sum term outside a single return"));
         }
-        if !prefix.is_empty()
-            && !indexed_tensor
-            && !matches!(
-                op,
-                radix_hir::HirReductionOp::First
-                    | radix_hir::HirReductionOp::Max
-                    | radix_hir::HirReductionOp::Min
-            )
-        {
-            return Err(not_yet("range-sum term outside a single return"));
-        }
-
         if term.is_none() && (filter.is_some() || !prelude.is_empty()) {
             return Err(not_yet(
                 "range reduction conversion or filter without a term body",
@@ -670,6 +658,9 @@ impl Emitter<'_> {
                 walk_coordinates,
                 *mutable,
                 |emitter, out| {
+                    for statement in prefix {
+                        emitter.statement(out, statement)?;
+                    }
                     let previous = emitter.modular_mode;
                     emitter.modular_mode = ModularMode::ExactWide;
                     let value = emitter.expr(term);

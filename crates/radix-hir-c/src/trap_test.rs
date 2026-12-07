@@ -178,6 +178,19 @@ fn wide_product_divrem_obeys_floor_signs_and_zero_traps() {
 }
 
 #[test]
+fn wide_range_product_runs_body_prefix_for_each_accepted_term() {
+    let body = "let int unused ← 1 / (2 - k)\n return 9223372036854775807 * (k + 1)";
+    let failing = format!(
+        "main {{ let int result ← (reduce via product inclusive 2 let k {{ {body} }}) % 7\n print result }}"
+    );
+    assert!(run_c_failure(&failing).contains("integer division failed"));
+    let filtered = format!(
+        "main {{ let int result ← (reduce via product inclusive 2 let k if k ≢ 2 {{ {body} }}) % 7\n print result }}"
+    );
+    assert_eq!(run_c(&filtered), "0\n");
+}
+
+#[test]
 fn filtered_wide_product_supports_bounded_consumers() {
     let stdout = run_c(
         "main { let int a ← (reduce via product inclusive 2 let k if k ≡ 0 { return 9223372036854775807 * (k + 1) }) / 2\n let int b ← (reduce via product inclusive 2 let k if k ≡ 0 { return 9223372036854775807 * (k + 1) }) % 2\n print a\n print b }",

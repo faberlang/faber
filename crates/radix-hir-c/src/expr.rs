@@ -5108,11 +5108,14 @@ impl Emitter<'_> {
             op,
             source,
             coordinates,
+            walk_coordinates,
+            lockstep,
             group,
             filum,
             binding,
             body,
             identity,
+            mutable,
             ..
         } = &expression.kind
         else {
@@ -5121,13 +5124,37 @@ impl Emitter<'_> {
         if !matches!(
             op,
             radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin
-        ) || !coordinates.is_empty()
+        ) || !lockstep.is_empty()
+            || coordinates.len() > 1
+            || walk_coordinates.len() > 1
+            || (!coordinates.is_empty() && !walk_coordinates.is_empty())
             || group.is_some()
             || filum.is_some()
-            || binding.is_some()
-            || body.is_some()
+            || *mutable
             || identity.is_some()
         {
+            return Err(not_yet("tensor arg-extremum outside the flat C subset"));
+        }
+        if (body.is_some() || !coordinates.is_empty() || !walk_coordinates.is_empty())
+            && source
+                .ty
+                .and_then(|ty| crate::tensor::tensor_shape_rank(self.types, ty))
+                != Some(1)
+        {
+            return Err(not_yet("tensor arg-extremum outside the flat C subset"));
+        }
+        let term = match (binding, body) {
+            (None, None) => None,
+            (Some(_), Some(body)) if body.statements.is_empty() => body.expr.as_deref(),
+            (Some(_), Some(body)) if body.expr.is_none() && body.statements.len() == 1 => {
+                match &body.statements[0].kind {
+                    radix_hir::HirStatementKind::Return(Some(term)) => Some(term),
+                    _ => return Err(not_yet("tensor arg-extremum outside the flat C subset")),
+                }
+            }
+            _ => return Err(not_yet("tensor arg-extremum outside the flat C subset")),
+        };
+        if body.is_some() && term.is_none() {
             return Err(not_yet("tensor arg-extremum outside the flat C subset"));
         }
         let mut tensor = self.expr(source)?;
@@ -5166,9 +5193,53 @@ impl Emitter<'_> {
         } else {
             "<"
         };
+        let mut declarations = String::new();
+        if let Some((id, _)) = binding {
+            let name = format!("faber_arg{n}");
+            declarations.push_str(&format!(
+                "{} {name} = faber_tensor_{}_flat_at({}, {index}); (void){name}; ",
+                elem.c_type(),
+                elem.marker(),
+                tensor.text
+            ));
+            self.locals.insert(
+                *id,
+                crate::Local {
+                    name,
+                    ty: elem.ty(),
+                    constant: None,
+                },
+            );
+        }
+        for (id, _) in coordinates.iter().chain(walk_coordinates.iter()) {
+            let name = format!("faber_coord{n}");
+            declarations.push_str(&format!(
+                "int64_t {name} = (int64_t){index}; (void){name}; "
+            ));
+            self.locals.insert(
+                *id,
+                crate::Local {
+                    name,
+                    ty: Ty::Int,
+                    constant: None,
+                },
+            );
+        }
+        let candidate_value = if let Some(term) = term {
+            let value = self.expr(term)?;
+            if !matches!(value.value, Value::Float | Value::Float32) {
+                return Err(not_yet("tensor arg-extremum with non-floating term"));
+            }
+            value.text
+        } else {
+            format!(
+                "faber_tensor_{}_flat_at({}, {index})",
+                elem.marker(),
+                tensor.text
+            )
+        };
         let text = format!(
-            "(__extension__ ({{ bool {found} = false; int64_t {winner} = 0; {cell} {best} = 0; for (size_t {index} = 0; {index} < {tensor}.storage->length; ++{index}) {{ {cell} {candidate} = faber_tensor_{marker}_flat_at({tensor}, {index}); if (!{found} || (isnan({best}) ? !isnan({candidate}) : (!isnan({candidate}) && {candidate} {operator} {best}))) {{ {found} = true; {winner} = (int64_t){index}; {best} = {candidate}; }} }} {result}; }}))",
-            cell = elem.c_type(),
+            "(__extension__ ({{ bool {found} = false; int64_t {winner} = 0; double {best} = 0; for (int64_t {index} = 0; {index} < faber_tensor_{marker}_length({tensor}); ++{index}) {{ {declarations} double {candidate} = {candidate_value}; if (!{found} || (isnan({best}) ? !isnan({candidate}) : (!isnan({candidate}) && {candidate} {operator} {best}))) {{ {found} = true; {winner} = (int64_t){index}; {best} = {candidate}; }} }} {result}; }}))",
             marker = elem.marker(),
             tensor = tensor.text,
             result = if optional {

@@ -1990,6 +1990,25 @@ fn filtered_tensor_fold_handles_empty_source() {
 }
 
 #[test]
+fn range_fold_body_prefixes_run_for_selected_members() {
+    let source = "main {\n print reduce via sum inclusive 3 let k if k ≻ 0 { let int x ← k + 1\n return x }\n print reduce via product inclusive 3 let k { let int x ← k + 1\n return x }\n print reduce via count inclusive 3 let k { let int x ← k + 1\n return x ≻ 2 }\n print reduce via all inclusive 3 let k { let int x ← k + 1\n return x ≻ 0 }\n print reduce via any inclusive 3 let k { let int x ← k + 1\n return x ≡ 3 }\n print reduce via sum inclusive 2 let k { let f64 x ← k ↦ f64\n return x * 0.5 }\n print reduce via sum exclusive 0 let k { let int x ← k + 1\n return x }\n}";
+    assert_eq!(
+        crate::test_support::run_c(source),
+        "9\n24\n2\ntrue\ntrue\n1.5\n0\n"
+    );
+}
+
+#[test]
+fn boolean_range_fold_prefixes_run_after_result_is_known() {
+    for (op, value) in [("any", "true"), ("all", "false")] {
+        let source = format!(
+            "main {{ print reduce via {op} inclusive 2 let k {{ let int x ← 1 / (2 - k)\n return {value} }} }}"
+        );
+        assert!(crate::test_support::run_c_failure(&source).contains("integer division failed"));
+    }
+}
+
+#[test]
 fn filtered_range_folds_skip_terms_and_keep_empty_identities() {
     let source = "main {\n print reduce via sum from 0 … 3 let x if x ≻ 0 { return 12 / x }\n print reduce via count from 0 … 3 let x if x ≻ 9 { return 1 / x ≻ 0 }\n print reduce via all from 0 … 3 let x if x ≻ 9 { return false }\n print reduce via any from 0 … 3 let x if x ≻ 9 { return true }\n}";
     assert_eq!(crate::test_support::run_c(source), "22\n0\ntrue\nfalse\n");

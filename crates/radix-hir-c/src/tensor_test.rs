@@ -1888,6 +1888,55 @@ fn tensor_arg_extrema_read_logical_cells() {
 }
 
 #[test]
+fn tensor_arg_extrema_accept_rank_one_body_and_coordinate() {
+    let source = "main {\n let tensor<f32, [4]> xs ← [3.0, 1.0, 3.0, 2.0] ↦ tensor<f32, [4]>\n print reduce via argmax from xs at [i] let x { return 0.0 - x }\n print reduce via argmin from xs at [i] let x { return x + (i ↦ f32) }\n let tensor<f64, [3]> ys ← [NaN, 2.0, 2.0] ↦ tensor<f64, [3]>\n print reduce via argmax from ys at [i] let y { return y }\n let tensor<f64, [2]> nans ← [NaN, NaN] ↦ tensor<f64, [2]>\n print reduce via argmin from nans at [i] let y { return y }\n let tensor<f32, [0]> empty ← empty\n print reduce via argmax from empty at [i]\n}";
+    let code = crate::test_support::program("arg-body.fab", &crate::test_support::inline(source));
+    let output = crate::test_support::run_c_output_with(
+        &code,
+        &["-Wall", "-Werror", "-Wno-unused-const-variable"],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"1\n1\n1\n0\nnone\n");
+}
+
+#[test]
+fn tensor_arg_extrema_evaluate_source_once_and_each_term() {
+    let source = "fn values() → tf32[3] { print 42\n return [3.0, 1.0, 2.0] ↦ tensor<f32, [3]> }\nmain { print reduce via argmax from values() at [i] let x { return x } }";
+    assert_eq!(crate::test_support::run_c(source), "42\n0\n");
+    let fault = "main { let tf32[3] xs ← [3.0, 1.0, 2.0] ↦ tensor<f32, [3]>\n print reduce via argmax from xs at [i] let x { return x + ((1 / (i - 2)) ↦ f32) } }";
+    assert!(crate::test_support::run_c_failure(fault).contains("integer division failed"));
+}
+
+#[test]
+fn tensor_arg_extrema_refuse_statement_bodies() {
+    let source = "main { let tf32[2] xs ← [1.0, 2.0] ↦ tensor<f32, [2]>\n print reduce via argmax from xs at [i] let x { let f32 y ← x + 1.0\n return y } }";
+    assert_eq!(
+        crate::test_support::rejected(source),
+        "tensor arg-extremum outside the flat C subset"
+    );
+    let filtered = "main { let tf32[2] xs ← [1.0, 2.0] ↦ tensor<f32, [2]>\n print reduce via argmax from xs let x if x ≻ 0.0 { return x } }";
+    assert_eq!(
+        crate::test_support::rejected(filtered),
+        "filtered reduction"
+    );
+    let mutable = "main { let tf32[2] xs ← [1.0, 2.0] ↦ tensor<f32, [2]>\n print reduce via argmax from xs mut x { return x } }";
+    assert_eq!(
+        crate::test_support::rejected(mutable),
+        "tensor arg-extremum outside the flat C subset"
+    );
+}
+
+#[test]
+fn tensor_arg_extrema_walk_only_the_logical_slice() {
+    let source = "main {\n let tf32[4] xs ← [2.0, 100.0, 3.0, 200.0] ↦ tensor<f32, [4]>\n let tf32[2] view ← xs.slice(0, 4, 2)\n print reduce via argmax from view\n print reduce via argmin from view at [i] let x { return x + (i ↦ f32) }\n}";
+    assert_eq!(crate::test_support::run_c(source), "1\n0\n");
+}
+
+#[test]
 fn whole_tensor_binderless_f32_extrema_keep_scalar_format() {
     let body = "main {\n    let tensor<f32, [2]> values ← [0.1, 0.2] ↦ tensor<f32, [2]>\n    print reduce via max from values\n    print reduce via min from values\n    let tensor<f64, [2]> doubles ← [0.1, 0.2] ↦ tensor<f64, [2]>\n    print reduce via max from doubles\n}";
     assert_eq!(crate::test_support::run_c(body), "0.2\n0.1\n0.2\n");
