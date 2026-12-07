@@ -12,6 +12,19 @@ fn encode_decode_round_trip_preserves_artifact() {
 }
 
 #[test]
+fn encode_decode_round_trip_preserves_parenthesized_call_mark() {
+    let mut artifact = stub_artifact();
+    artifact.presentation.exprs.mark(
+        radix_hir::HirId(7),
+        radix_hir::HirExprMarkKind::ParenthesizedCall,
+    );
+    let bytes = encode(&artifact).expect("encode artifact");
+    let decoded = decode(&bytes).expect("decode artifact");
+    assert_eq!(artifact.presentation, decoded.presentation);
+    assert!(SCHEMA_VERSION >= 156);
+}
+
+#[test]
 fn encode_decode_round_trip_preserves_await_assignment_presentation() {
     use radix_hir::{HirBlock, HirId, HirItemKind, HirLocal, HirStatement, HirStatementKind};
     use radix_lexer::{Span, Symbol};

@@ -8264,8 +8264,12 @@ help = "compara exitus `{inspice}` aut `{exime}` potius quam `{heap}` totos"
 
 [diagnostics.E1879]
 message = "varians cum oneribus sine invocatione constructoris adhiberi non potest"
-help = "invoca constructorem variantis cum valoribus onerum"
+help = "scribe constructionem {finge} cum campis nominatis et ascriptione unionis"
 
 [diagnostics.E1880]
 message = "declaratio `{discretio}` saltem unum variantem requirit"
 help = "declara variantem, aut adhibe `{numquam}` pro typo inhabitato"
+
+[diagnostics.E1881]
+message = "constructio variantis parentheses non admittit"
+help = "scribe constructionem {finge} cum campis nominatis et ascriptione unionis"

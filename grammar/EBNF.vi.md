@@ -3694,6 +3694,8 @@ in-scope definition); otherwise they are the builtin. The same binding-wins rule
 applies to `văn_bản_hóa`'s paren-claimed form and to the `vacua` empty-collection
 marker: builtin claims are defaults, not reservations.
 
+Parenthesized variant calls `Variant(...)` and `Union.Variant(...)` are rejected (`E1881`); construct variants with `tạo Variant { field ← value } ∷ Union` (en `variant`). Ordinary function calls are unaffected.
+
 `tạo` variant construction accepts a qualified variant path
 (`tạo pkg.Bonum { … }`), so an imported union's variants construct through
 the import alias, and the `∷` cast is a full type annotation

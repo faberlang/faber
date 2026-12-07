@@ -2288,13 +2288,7 @@ impl TypeChecker<'_> {
             .iter()
             .map(|field_ty| self.substitute_type_params(*field_ty, &mut vars, None))
             .collect();
-        // Any named payload selects name-based field matching for the whole constructor;
-        // positional recovery below is intentionally a separate path, not a reordering.
-        if site.args.iter().any(|arg| arg.name.is_some()) {
-            self.check_named_variant_args(site.args, &field_names, &field_types);
-        } else {
-            self.check_positional_variant_args(site.args, &field_types);
-        }
+        self.check_named_variant_args(site.args, &field_names, &field_types);
         if self.nominal_is_generic(parent) {
             let base = self.types.intern(Type::Enum(parent));
             let witnesses = witnesses
@@ -2365,30 +2359,6 @@ impl TypeChecker<'_> {
                     radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
                 );
             }
-        }
-    }
-
-    /// Check positional variant constructor arguments in declared field order.
-    /// Positional arguments are policy stores, not authored `=` facts.
-    fn check_positional_variant_args(&mut self, args: &mut [HirCallArg], field_types: &[TypeId]) {
-        for (arg, field_ty) in args.iter_mut().zip(field_types.iter()) {
-            let arg_ty = self.check_store_expr(
-                &mut arg.expr,
-                *field_ty,
-                StoreSite::new(HirStoreKind::Field),
-            );
-            self.reject_explicit_named_construction_field(
-                &arg.expr,
-                arg_ty,
-                Some(*field_ty),
-                radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace,
-            );
-            self.unify_assign_issue(
-                arg_ty,
-                *field_ty,
-                arg.span,
-                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
-            );
         }
     }
 

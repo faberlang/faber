@@ -8581,8 +8581,12 @@ help = "compare `peek` or `pop` results instead of whole heaps"
 
 [diagnostics.E1879]
 message = "a payload variant cannot be used without a constructor call"
-help = "call the variant constructor with its payload values"
+help = "use braced {finge} construction with named fields and a union ascription"
 
 [diagnostics.E1880]
 message = "a `{discretio}` declaration requires at least one variant"
 help = "declare a variant, or use `{numquam}` for the uninhabited type"
+
+[diagnostics.E1881]
+message = "variant construction cannot use parentheses"
+help = "use braced {finge} construction with named fields and a union ascription"

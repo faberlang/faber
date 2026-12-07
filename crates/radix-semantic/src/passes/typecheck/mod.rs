@@ -589,6 +589,7 @@ pub(crate) struct TypeChecker<'a> {
     pub(super) field_conversion_assigns: FxHashSet<HirId>,
     /// Construction values authored as facts with `=`.
     pub(super) field_equals: FxHashSet<HirId>,
+    pub(super) parenthesized_calls: FxHashSet<HirId>,
     /// Result type of each `t.sum(axis n)` expansion, read as the expected
     /// bucket shape when the synthesized reduction node is checked.
     axis_reduction_results: FxHashMap<HirId, TypeId>,
@@ -820,6 +821,11 @@ pub(crate) fn typecheck_with_config(
                 .exprs
                 .ids_with_mark(radix_hir::HirExprMarkKind::FieldEquals),
         );
+        checker.parenthesized_calls.extend(
+            presentation
+                .exprs
+                .ids_with_mark(radix_hir::HirExprMarkKind::ParenthesizedCall),
+        );
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
@@ -928,6 +934,7 @@ impl<'a> TypeChecker<'a> {
             coalesce_each_ids: FxHashSet::default(),
             field_conversion_assigns: FxHashSet::default(),
             field_equals: FxHashSet::default(),
+            parenthesized_calls: FxHashSet::default(),
             axis_reduction_results: FxHashMap::default(),
             axis_reduction_ranks: FxHashMap::default(),
             infer: InferState {

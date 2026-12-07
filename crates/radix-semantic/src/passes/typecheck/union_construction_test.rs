@@ -648,3 +648,97 @@ incipit {
         "imported-only bare name must keep resolving, got: {diagnostics:?}"
     );
 }
+
+#[test]
+fn positional_variant_calls_are_rejected() {
+    for call in ["Plena(1)", "Forma.Plena(1)", "Vacua()", "Forma.Vacua()"] {
+        let source = format!(
+            "discretio Forma {{ Plena {{ numerus res }}, Vacua }}\nfunctio construct() → Forma {{ redde {call} }}"
+        );
+        let fixture = crate::test_support::analyze_source_la(&source);
+        assert!(
+            fixture.diagnostics.iter().any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::PositionalVariantConstructor)),
+            "{call}: {:?}",
+            fixture.diagnostics
+        );
+        assert!(
+            !fixture.diagnostics.iter().any(
+                |d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)
+            ),
+            "{call}: {:?}",
+            fixture.diagnostics
+        );
+    }
+}
+
+#[test]
+fn braced_variants_and_ordinary_calls_remain_valid() {
+    let source = r#"discretio Forma { Plena { numerus res }, Vacua }
+functio value() → numerus { redde 1 }
+functio construct() → Forma { redde finge Plena { res ← value() } ∷ Forma }
+functio empty() → Forma { redde finge Vacua { } ∷ Forma }"#;
+    let fixture = crate::test_support::analyze_source_la(source);
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+}
+
+#[test]
+fn imported_positional_variant_call_is_rejected() {
+    let fixture = analyze_consumer(
+        "importa ex \"./token\" token\nfunctio construct() → token.TokenKind { redde token.TokenKind.Numerus(7) }",
+    );
+    assert!(
+        fixture.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::PositionalVariantConstructor)),
+        "{:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn ordinary_method_on_shadowing_value_is_not_a_variant_call() {
+    let source = r#"discretio Forma { Plena { numerus res } }
+genus Lector { functio Plena() → numerus { redde 2 } }
+functio read(Lector Forma) → numerus { redde Forma.Plena() }"#;
+    let fixture = crate::test_support::analyze_source_la(source);
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+}
+
+#[test]
+fn generic_variant_call_is_rejected() {
+    let source = r#"discretio Cista<T> { Plena { T res } }
+functio construct() → Cista<numerus> { redde Plena<numerus>(1) }"#;
+    let fixture = crate::test_support::analyze_source_la(source);
+    assert!(
+        fixture.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::PositionalVariantConstructor)),
+        "{:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn parenthesized_enum_members_are_rejected() {
+    for call in ["rubrum()", "Color.rubrum()"] {
+        let source = format!(
+            "ordo Color {{ rubrum, caeruleum }}\nfunctio construct() → Color {{ redde {call} }}"
+        );
+        let fixture = crate::test_support::analyze_source_la(&source);
+        assert!(
+            fixture.diagnostics.iter().any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::PositionalVariantConstructor)),
+            "{call}: {:?}",
+            fixture.diagnostics
+        );
+    }
+}
+
+#[test]
+fn braced_variant_ascription_keeps_explicit_generic_witness() {
+    let source = include_str!(
+        "../../../../../corpus/behavior/generic-construction/explicit-variant-type-args-build-the-applied-union-type/main.fab"
+    );
+    let source = source.split("+++ faber\n").nth(1).unwrap();
+    let fixture = crate::test_support::analyze_source_la(source);
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+}

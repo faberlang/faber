@@ -282,6 +282,8 @@ impl PresentationIndex {
                 }
                 HirExprMark::FieldEquals(id) => (id, ExprWitnessFlags::FIELD_EQUALS),
                 HirExprMark::ClosureThen(id) => (id, ExprWitnessFlags::CLOSURE_THEN),
+                // This mark is consumed by typechecking, not source emission.
+                HirExprMark::ParenthesizedCall(_) => continue,
                 HirExprMark::FieldConversionAssign(id) => {
                     (id, ExprWitnessFlags::FIELD_CONVERSION_ASSIGN)
                 }

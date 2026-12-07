@@ -205,7 +205,22 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         }
         ExprKind::Unary(unary) => lowerer.lower_unarius(unary, id),
         ExprKind::Ternary(ternary) => lowerer.lower_ternary(ternary),
-        ExprKind::Call(call) => lowerer.lower_vocare(call, id),
+        ExprKind::Call(call) => {
+            let kind = lowerer.lower_vocare(call, id);
+            if let HirExpressionKind::Call(callee, ..) = &kind
+                && let HirExpressionKind::Path(def) = callee.kind
+                && matches!(
+                    lowerer.resolver.get_symbol(def).map(|s| s.kind),
+                    Some(crate::SymbolKind::Variant)
+                )
+            {
+                lowerer
+                    .presentation
+                    .exprs
+                    .mark(id, radix_hir::HirExprMarkKind::ParenthesizedCall);
+            }
+            kind
+        }
         ExprKind::Member(member) => lowerer.lower_membrum(member, id),
         ExprKind::Index(index) => lowerer.lower_index(index),
         ExprKind::Gradient(gradient) => lowerer.lower_gradient(gradient),
@@ -1331,6 +1346,48 @@ impl Lowerer<'_> {
                 HirExpressionKind::MethodCall(Box::new(recv), method.name, type_args, args, None)
             }
             ExprKind::Member(member) => {
+                // Variant paths are calls, not methods on the union namespace.
+                let mut path = vec![member.member.name];
+                let mut root = &member.object;
+                while let ExprKind::Member(part) = &root.kind {
+                    path.push(part.member.name);
+                    root = &part.object;
+                }
+                if let ExprKind::Ident(base) = &root.kind {
+                    path.push(base.name);
+                    path.reverse();
+                    let local = if path.len() == 2 {
+                        self.lookup_name(base.name).and_then(|parent| {
+                            self.resolver.variant_child(parent, member.member.name)
+                        })
+                    } else {
+                        None
+                    };
+                    let qualified =
+                        if self.lookup_name(base.name) == self.resolver.lookup(base.name) {
+                            match self.resolver.qualified_variant_path(&path) {
+                                crate::QualifiedVariantPathLookup::Variant(def) => Some(def),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                    if let Some(def) = local.or(qualified) {
+                        self.record_variant_path(def, &path);
+                        let callee = HirExpression {
+                            id: self.next_hir_id(),
+                            kind: HirExpressionKind::Path(def),
+                            ty: None,
+                            span: member.member.span,
+                        };
+                        return HirExpressionKind::Call(
+                            Box::new(callee),
+                            type_args,
+                            self.lower_call_args(&call.args),
+                            None,
+                        );
+                    }
+                }
                 let member_span = member.member.span;
                 let (recv, name) = self.flatten_dotted_method_callee(member);
                 let name = self.canonicalize_namespace_member(&recv, name);

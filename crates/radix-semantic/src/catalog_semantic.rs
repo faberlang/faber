@@ -1249,7 +1249,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "specify each of `re` and `im` at most once".to_owned(),
         ),
         "payload_variant_requires_constructor" => Some(
-            "call the variant constructor with its payload values".to_owned(),
+            "use braced variant construction with named fields and a union ascription".to_owned(),
         ),
         "verte_source_not_constructor" => Some(
             "construct the aggregate explicitly, or ascribe an existing value of the target type".to_owned(),

@@ -8458,8 +8458,12 @@ help = "hãy so sánh kết quả của `peek` hoặc `pop` thay vì toàn bộ 
 
 [diagnostics.E1879]
 message = "không thể dùng biến thể có dữ liệu mà không gọi hàm tạo"
-help = "gọi hàm tạo biến thể với các giá trị dữ liệu"
+help = "dùng {finge} với ngoặc nhọn, trường có tên và kiểu hợp"
 
 [diagnostics.E1880]
 message = "khai báo `{discretio}` cần ít nhất một biến thể"
 help = "khai báo một biến thể, hoặc dùng `{numquam}` cho kiểu không có giá trị"
+
+[diagnostics.E1881]
+message = "không thể tạo biến thể bằng dấu ngoặc tròn"
+help = "dùng {finge} với ngoặc nhọn, trường có tên và kiểu hợp"

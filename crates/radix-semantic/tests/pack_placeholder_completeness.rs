@@ -906,3 +906,18 @@ fn semantic_control_flow_messages_project_the_canonical_keyword_argument() {
         "Latin keeps the issue-specific help: {latin_absent_help}"
     );
 }
+
+#[test]
+fn positional_variant_diagnostic_guides_braced_construction() {
+    for (locale, keyword) in [("en", "variant"), ("la", "finge")] {
+        let pack = load_pack(locale);
+        let diagnostic = Diagnostic::from_id_bridged(DiagnosticId::PositionalVariantConstructor);
+        let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
+        let help = rendered.help.unwrap();
+        assert!(help.contains(keyword), "{locale}: {help}");
+        assert!(
+            help.contains(if locale == "en" { "braced" } else { "campis" }),
+            "{locale}: {help}"
+        );
+    }
+}

@@ -111,6 +111,17 @@ impl TypeChecker<'_> {
             }
             HirExpressionKind::Unary(op, operand) => self.check_unary(*op, operand, expected),
             HirExpressionKind::Call(callee, type_args, args, conversion) => {
+                if self.parenthesized_calls.contains(&expr.id)
+                    && let HirExpressionKind::Path(def) = callee.kind
+                    && self.variants.variant_parent.contains_key(&def)
+                {
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::PositionalVariantConstructor,
+                        callee.span,
+                    );
+                    self.typecheck_call_arg_exprs(args);
+                    return KindCheck::Refused(self.error_type);
+                }
                 // Nested calls each own their argument contracts; the id is
                 // the diagnostic anchor while the arguments are checked.
                 let ty = self.with_shape_call(expr.id, |tc| {

@@ -3,7 +3,7 @@
 //! These tests directly exercise `TypeChecker::check_call` on constructed HIR expressions and
 //! checker state so internal invariants — argument traversal on recovery vs non-traversal on
 //! concrete non-callable fallback, `callee.ty` annotation on optional-chain methods, GPU builtin
-//! check ordering, variant constructor witness substitution and named/positional validation, and
+//! check ordering, variant constructor witness substitution and named field validation, and
 //! selective field-walk / namespace dispatch — stay locked across refactors.
 
 use super::test_support::{args_have_no_legacy_message, semantic_error_has_id, test_span};
@@ -440,7 +440,7 @@ fn direct_function_call_checks_with_and_without_symbol_metadata() {
 }
 
 #[test]
-fn variant_constructor_generic_substitutes_witnesses_and_checks_positional_args() {
+fn variant_constructor_generic_substitutes_witnesses_and_checks_named_args() {
     let mut interner = Interner::new();
     let enum_def = DefId(50);
     let variant_def = DefId(51);
@@ -472,9 +472,13 @@ fn variant_constructor_generic_substitutes_witnesses_and_checks_positional_args(
         .type_params_by_def
         .insert(enum_def, vec![t_sym]);
 
-    // Explicit witness matches positional integer argument.
+    // Explicit witness matches named integer field.
     let mut callee = expr(0, HirExpressionKind::Path(variant_def));
-    let mut ok_args = vec![int_arg(1, 10)];
+    let mut ok_args = vec![named_arg(
+        1,
+        field_sym,
+        HirExpressionKind::Literal(HirLiteral::Int(10)),
+    )];
     let result = checker.check_call(&mut callee, &[num_ty], &mut ok_args, None);
     assert_eq!(result, expected_applied);
     assert!(checker.errors.is_empty(), "{:?}", checker.errors);
@@ -482,7 +486,7 @@ fn variant_constructor_generic_substitutes_witnesses_and_checks_positional_args(
     // Expected applied enum supplies witness and catches mismatched argument type.
     let mut callee = expr(2, HirExpressionKind::Path(variant_def));
     let mut bad_args = vec![HirCallArg {
-        name: None,
+        name: Some(field_sym),
         spread: false,
         marker: None,
         expr: expr(3, HirExpressionKind::Literal(HirLiteral::Bool(true))),

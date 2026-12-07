@@ -8423,8 +8423,12 @@ help = "compare les résultats de `peek` ou `pop` plutôt que des heaps entiers"
 
 [diagnostics.E1879]
 message = "une variante avec données ne peut pas être utilisée sans appel au constructeur"
-help = "appelez le constructeur de la variante avec les valeurs des données"
+help = "utilisez {finge} avec des accolades, des champs nommés et une ascription de l’union"
 
 [diagnostics.E1880]
 message = "une déclaration `{discretio}` exige au moins une variante"
 help = "déclarez une variante, ou utilisez `{numquam}` pour le type inhabité"
+
+[diagnostics.E1881]
+message = "une variante ne peut pas être construite avec des parenthèses"
+help = "utilisez {finge} avec des accolades, des champs nommés et une ascription de l’union"

@@ -2058,6 +2058,7 @@ define_diagnostic_registry! {
     (HeapEqualityUnsupported, "E1878", Error),
     (PayloadVariantRequiresConstructor, "E1879", Error),
     (UnionRequiresVariant, "E1880", Error),
+    (PositionalVariantConstructor, "E1881", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

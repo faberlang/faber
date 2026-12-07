@@ -396,7 +396,7 @@ union Event {
 }
 ```
 
-Class, record, and variant construction uses runtime field stores such as `Type { field ← expr }` or `Type { field ↤ expr via policy ⊥ fallback }`. Legacy `field = expr` remains accepted during migration; an out-of-range constant integer fact is `E1069` even for a wrapping or saturating field, whereas `←` applies the destination policy. Bare `{ field ← value }` takes an expected class or record type (without one it defaults to `record<*>`); the quoted-key `{ "key": constant }` is the JSON-literal form.
+Variant calls `Variant(...)` and `Union.Variant(...)` are rejected (`E1881`); use `variant Variant { field ← value } ∷ Union` (la `finge`). Class, record, and variant construction uses runtime field stores such as `Type { field ← expr }` or `Type { field ↤ expr via policy ⊥ fallback }`. Legacy `field = expr` remains accepted during migration; an out-of-range constant integer fact is `E1069` even for a wrapping or saturating field, whereas `←` applies the destination policy. Bare `{ field ← value }` takes an expected class or record type (without one it defaults to `record<*>`); the quoted-key `{ "key": constant }` is the JSON-literal form.
 
 **Copy with changes:** `Class { field ← value, … } from source` (la `ex`) builds a new value: the braced fields
 override, every other field comes from `source` by value (`from` takes values: an omitted list or object field is

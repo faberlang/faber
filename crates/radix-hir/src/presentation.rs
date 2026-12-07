@@ -439,6 +439,8 @@ pub enum HirExprMarkKind {
     FieldEquals,
     /// Closure authored with a single `then` statement.
     ClosureThen,
+    /// Authored parenthesized call.
+    ParenthesizedCall,
 }
 
 /// One boolean authored-surface mark attached to an expression [`HirId`].
@@ -469,6 +471,8 @@ pub enum HirExprMark {
     FieldEquals(HirId),
     /// Closure authored with a single `then` statement.
     ClosureThen(HirId),
+    /// Authored parenthesized call.
+    ParenthesizedCall(HirId),
 }
 
 impl HirExprMark {
@@ -487,6 +491,7 @@ impl HirExprMark {
             HirExprMarkKind::FieldConversionAssign => Self::FieldConversionAssign(id),
             HirExprMarkKind::FieldEquals => Self::FieldEquals(id),
             HirExprMarkKind::ClosureThen => Self::ClosureThen(id),
+            HirExprMarkKind::ParenthesizedCall => Self::ParenthesizedCall(id),
         }
     }
 
@@ -504,7 +509,8 @@ impl HirExprMark {
             | Self::InferredConstructor(id)
             | Self::FieldConversionAssign(id)
             | Self::FieldEquals(id)
-            | Self::ClosureThen(id) => id,
+            | Self::ClosureThen(id)
+            | Self::ParenthesizedCall(id) => id,
         }
     }
 
@@ -523,6 +529,7 @@ impl HirExprMark {
             Self::FieldConversionAssign(_) => HirExprMarkKind::FieldConversionAssign,
             Self::FieldEquals(_) => HirExprMarkKind::FieldEquals,
             Self::ClosureThen(_) => HirExprMarkKind::ClosureThen,
+            Self::ParenthesizedCall(_) => HirExprMarkKind::ParenthesizedCall,
         }
     }
 }

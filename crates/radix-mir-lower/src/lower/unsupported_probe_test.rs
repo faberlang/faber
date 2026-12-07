@@ -410,7 +410,9 @@ fn payload_variant_paths() {
         Ok(())
     );
     assert_eq!(
-        lower_source(&format!("{declaration} incipit {{ sit _ x ← PortaNumerus(1) }}")),
+        lower_source(&format!(
+            "{declaration} incipit {{ sit _ x ← finge PortaNumerus {{ numerus ← 1 }} }}"
+        )),
         Ok(())
     );
     assert_eq!(

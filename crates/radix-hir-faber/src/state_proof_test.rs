@@ -317,6 +317,9 @@ fn presentation_index_builds_all_witness_buckets_from_sidecar() {
     presentation.exprs.mark(HirId(1), HirExprMarkKind::GuardIf);
     presentation
         .exprs
+        .mark(HirId(1), HirExprMarkKind::ParenthesizedCall);
+    presentation
+        .exprs
         .mark(HirId(2), HirExprMarkKind::SwitchExpression);
     presentation.exprs.mark(HirId(3), HirExprMarkKind::Glyph);
     presentation

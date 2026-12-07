@@ -3694,6 +3694,8 @@ in-scope definition); otherwise they are the builtin. The same binding-wins rule
 applies to `формат`'s paren-claimed form and to the `vacua` empty-collection
 marker: builtin claims are defaults, not reservations.
 
+Parenthesized variant calls `Variant(...)` and `Union.Variant(...)` are rejected (`E1881`); construct variants with `вариант Variant { field ← value } ∷ Union` (en `variant`). Ordinary function calls are unaffected.
+
 `вариант` variant construction accepts a qualified variant path
 (`вариант pkg.Bonum { … }`), so an imported union's variants construct through
 the import alias, and the `∷` cast is a full type annotation
