@@ -112,3 +112,7 @@ fn stablehlo_error(error: StableHloError) -> SpannedCodegenError {
 #[cfg(test)]
 #[path = "stablehlo_output_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "stablehlo_parity_test.rs"]
+mod parity_tests;

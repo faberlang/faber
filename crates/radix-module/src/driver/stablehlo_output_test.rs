@@ -139,3 +139,146 @@ fn stablehlo_error_categories_and_spans() {
         );
     }
 }
+
+#[test]
+fn stablehlo_generated_gradient_reference() {
+    use super::super::{AnalyzeRequest, analyze_source};
+    use crate::air::reverse_ad_callgraph::generate_companions_bottom_up;
+    use crate::air::{AirNameAllocator, independent_reference::reference_gradients_f32};
+
+    let source = include_str!("../../../../scripta/fixtures/stablehlo-xla/source/gradient.fab");
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(Target::AirStableHlo),
+    );
+    let mut analysis = analyze_source(&session, "stablehlo.fab", source, AnalyzeRequest::default()).unwrap();
+    let bundle = super::air_backward::prepare_air_backward_bundle(&mut analysis)
+        .unwrap_or_else(|e| panic!("{}", e.message))
+        .unwrap();
+    let primals = super::air_backward::backward_primal_metadata(&analysis, &bundle.air_program)
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    let ids = primals.iter().map(|p| p.primal_def_id).collect::<Vec<_>>();
+    let names = primals
+        .iter()
+        .map(|p| (p.primal_def_id, p.companion_name))
+        .collect();
+    let declared = primals
+        .iter()
+        .map(|p| (p.primal_def_id, p.companion_def_id))
+        .collect();
+    let generated = generate_companions_bottom_up(
+        &bundle.air_program,
+        &ids,
+        &names,
+        &declared,
+        &mut AirNameAllocator::new(),
+        &analysis.types,
+        &bundle.matmul_transpose_types,
+        &mut analysis.interner,
+    )
+    .unwrap();
+    let x = vec![1., 2., 3., 4., 5.];
+    let y = vec![5., 4., 3., 2., 1.];
+    let gradients =
+        reference_gradients_f32(&generated.annotated_companions[0], &[x.clone(), y.clone()], 1., 5).unwrap();
+    let scaled_gradients =
+        reference_gradients_f32(&generated.annotated_companions[0], &[x.clone(), y.clone()], -0.5, 5).unwrap();
+    assert_eq!(gradients.len(), 2);
+    assert!((gradients[0][0] - 1.0).abs() < 1e-6);
+    assert!((gradients[1][0] - 0.2).abs() < 1e-6);
+    let emitted = emit(source);
+    assert!(emitted.contains("loss_backward"));
+    if let Some(python) = std::env::var_os("STABLEHLO_XLA_PYTHON") {
+        let dir = tempfile::tempdir().unwrap();
+        let mlir = dir.path().join("program.mlir");
+        let cases = dir.path().join("cases.json");
+        let reference = dir.path().join("reference.json");
+        let outputs = dir.path().join("outputs.json");
+        std::fs::write(&mlir, emitted).unwrap();
+        let tensor = |data: serde_json::Value| serde_json::json!({"dtype":"f32", "shape":[5], "data":data});
+        let input_case = |name: &str, seed: f64| serde_json::json!({"name":name, "inputs":[tensor(x.clone().into()), tensor(y.clone().into()), {"dtype":"f32", "shape":[], "data":[seed]}]});
+        std::fs::write(
+            &cases,
+            serde_json::json!({"cases":[input_case("gradient", 1.), input_case("scaled", -0.5)]}).to_string(),
+        )
+        .unwrap();
+        let output_case = |name: &str, values: Vec<Vec<f32>>| serde_json::json!({"name":name, "outputs":values.into_iter().map(|g| tensor(g.into())).collect::<Vec<_>>()});
+        std::fs::write(
+            &reference,
+            serde_json::json!({"cases":[output_case("gradient", gradients.clone()), output_case("scaled", scaled_gradients)]})
+                .to_string(),
+        )
+        .unwrap();
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripta/run-stablehlo-xla.py");
+        let platform = std::env::var("STABLEHLO_XLA_PLATFORM").unwrap_or_else(|_| "cpu".into());
+        let status = std::process::Command::new(python)
+            .arg(script)
+            .arg("--mlir")
+            .arg(&mlir)
+            .arg("--cases")
+            .arg(&cases)
+            .arg("--reference")
+            .arg(&reference)
+            .arg("--outputs")
+            .arg(&outputs)
+            .args([
+                "--entry",
+                "loss_backward",
+                "--unit-arg",
+                "2",
+                "--tuple-output",
+                "--platform",
+                &platform,
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success(), "PJRT gradient verification failed: {status}");
+
+        // Feed the measured gradient into an SGD update and independently
+        // interpret the same primal AIR on the updated inputs.
+        use crate::air::independent_reference::forward::{Data, Tensor, evaluate};
+        let actual: serde_json::Value = serde_json::from_slice(&std::fs::read(outputs).unwrap()).unwrap();
+        let grad = actual["cases"][0]["outputs"][0]["data"].as_array().unwrap();
+        let updated: Vec<f32> = x
+            .iter()
+            .zip(grad)
+            .map(|(&v, g)| v as f32 - 0.1 * g.as_f64().unwrap() as f32)
+            .collect();
+        let input = |data: Vec<f32>| Tensor { shape: vec![5], data: Data::F32(data) };
+        let expected = evaluate(
+            &bundle.air_program.functions[0],
+            &analysis.types,
+            &[input(updated.clone()), input(y.iter().map(|&v| v as f32).collect())],
+        )
+        .unwrap();
+        let Data::F32(loss) = expected.data else {
+            panic!("expected f32 loss")
+        };
+        std::fs::write(
+            &cases,
+            serde_json::json!({"cases":[{"name":"sgd", "inputs":[tensor(updated.into()), tensor(y.into())]}]})
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            &reference,
+            serde_json::json!({"cases":[{"name":"sgd", "outputs":[{"dtype":"f32", "shape":[], "data":loss}]}]})
+                .to_string(),
+        )
+        .unwrap();
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripta/run-stablehlo-xla.py");
+        let status = std::process::Command::new(std::env::var_os("STABLEHLO_XLA_PYTHON").unwrap())
+            .arg(script)
+            .arg("--mlir")
+            .arg(&mlir)
+            .arg("--cases")
+            .arg(&cases)
+            .arg("--reference")
+            .arg(&reference)
+            .args(["--entry", "loss", "--platform", &platform])
+            .status()
+            .unwrap();
+        assert!(status.success(), "PJRT SGD primal verification failed: {status}");
+    }
+}
