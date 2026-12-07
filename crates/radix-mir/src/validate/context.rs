@@ -247,6 +247,48 @@ pub struct MirCarriedRange {
     pub latch: crate::MirBlockId,
     pub exit: crate::MirBlockId,
     pub replacements: Vec<crate::MirBlockId>,
+    /// Private compute step extracted from an admitted device-route record fold, or `None` for
+    /// an inline-only fold.
+    pub step: Option<MirCarriedStep>,
+}
+
+/// A carried fold's step body extracted into a private synthetic compute function.
+///
+/// The step takes the incoming state and the iteration binder and returns the state to carry
+/// forward: a replacement after `ReduceNext`, or the incoming state after `ReduceStop`. Every
+/// reference is in the enclosing function `entry`'s numbering except `function`, the step's ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirCarriedStep {
+    /// The enclosing function holding the inline fold.
+    pub entry: crate::MirFunctionId,
+    /// The private step function.
+    pub function: crate::MirFunctionId,
+    /// The step's carried state parameter local.
+    pub state: crate::MirLocalId,
+    /// The step's iteration input parameter locals, one per lockstep binder in
+    /// source order (one for a plain range).
+    pub inputs: Vec<crate::MirLocalId>,
+    /// Enclosing locals the step body reads, each copied into a trailing step parameter.
+    pub captures: Vec<MirCarriedCapture>,
+    /// The carried state type.
+    pub state_ty: crate::MirType,
+    /// The enclosing fold's exit block.
+    pub exit: crate::MirBlockId,
+    /// The enclosing fold's innermost loop counter.
+    pub innermost_loop: crate::MirLocalId,
+    /// The enclosing fold's evaluated source bound. An admitted head is an exclusive
+    /// unit-stride range from an implied zero start, so this local holds the actual step
+    /// count, zero for an empty range.
+    pub bound: crate::MirLocalId,
+}
+
+/// An enclosing-function local copied into a private carried step as a trailing parameter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirCarriedCapture {
+    /// The enclosing function's local the body reads.
+    pub source: crate::MirLocalId,
+    /// The step's parameter local holding the copy.
+    pub param: crate::MirLocalId,
 }
 
 #[derive(Clone)]

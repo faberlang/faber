@@ -228,6 +228,7 @@ impl FunctionBuilder<'_> {
                 latch: increment_id,
                 exit: frame.exit_block,
                 replacements: Vec::new(),
+                step: None,
             });
         }
 
@@ -771,6 +772,7 @@ impl FunctionBuilder<'_> {
                 latch: increment_id,
                 exit: frame.exit_block,
                 replacements: Vec::new(),
+                step: None,
             });
         }
 

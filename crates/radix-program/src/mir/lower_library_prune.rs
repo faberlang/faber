@@ -148,6 +148,9 @@ pub(super) struct LibraryMirParts {
     pub(super) display_tokens: radix_mir::MirDisplayTokens,
     /// Single-unit generic instances recorded before package linking.
     pub(super) monomorphizations: Vec<radix_mir::MirMonomorphization>,
+    /// Carried-reduction markers in this library's local function numbering, each keeping
+    /// its private step function when it has one.
+    pub(super) carried_ranges: Vec<radix_mir::validate::MirCarriedRange>,
 }
 
 /// Prune library bodies using a global fixpoint over linked definition-source edges.
@@ -178,6 +181,7 @@ pub(super) fn prune_unreachable_library_functions(
                 &library.program,
                 &library.templates,
                 &library.device_function_metadata,
+                &library.carried_ranges,
                 reachable_seed,
             );
             keep_sets.push(reachable);
@@ -226,6 +230,14 @@ pub(super) fn prune_unreachable_library_functions(
             library
                 .monomorphizations
                 .retain(|mono| keep.contains(&mono.function));
+            // A marker goes with its entry function and its private step.
+            library.carried_ranges.retain(|range| {
+                keep.contains(&range.entry)
+                    && range
+                        .step
+                        .as_ref()
+                        .is_none_or(|step| keep.contains(&step.function))
+            });
             // Keep retained program IDs dense for subsequent package transformations. The
             // append offset itself uses the maximum reserved ID, not the function count.
             reindex_function_ids(
@@ -235,6 +247,7 @@ pub(super) fn prune_unreachable_library_functions(
                 &mut library.device_function_metadata,
                 &mut library.display_tokens,
                 &mut library.monomorphizations,
+                &mut library.carried_ranges,
             );
             let retained_prelaunch_templates: HashSet<MirFunctionId> = library
                 .templates
@@ -277,8 +290,9 @@ pub(super) fn prune_unreachable_library_functions(
 /// The caller must already have pruned device rows belonging to discarded functions. Metadata
 /// keys/parents and display-token keys follow the map; absent keys keep their IDs. Template IDs
 /// remain outside the executable mapping, but their body references are visited. Block/local/temp
-/// and closure-environment IDs are unchanged. If program IDs are already contiguous in vector
-/// order, metadata is still remapped before returning early. Template calls to retained local
+/// and closure-environment IDs are unchanged; carried-range markers follow their entry and
+/// private step functions. If program IDs are already contiguous in vector order, metadata is
+/// still remapped before returning early. Template calls to retained local
 /// helpers must follow the executable map or risk naming an unrelated compacted function.
 ///
 /// # Panics
@@ -292,6 +306,7 @@ fn reindex_function_ids(
     device_function_metadata: &mut MirDeviceFunctionMetadataMap,
     display_tokens: &mut radix_mir::MirDisplayTokens,
     monomorphizations: &mut Vec<radix_mir::MirMonomorphization>,
+    carried_ranges: &mut [radix_mir::validate::MirCarriedRange],
 ) {
     let mut remap = HashMap::new();
     for (function, index) in program.functions.iter().zip(0_u32..) {
@@ -303,6 +318,13 @@ fn reindex_function_ids(
         .map(|(function, id)| (remap.get(&function).copied().unwrap_or(function), id))
         .collect();
     monomorphizations.retain(|mono| remap.contains_key(&mono.function));
+    for range in carried_ranges {
+        remap_function_id(&mut range.entry, &remap);
+        if let Some(step) = range.step.as_mut() {
+            remap_function_id(&mut step.entry, &remap);
+            remap_function_id(&mut step.function, &remap);
+        }
+    }
     let contiguous = program
         .functions
         .iter()
@@ -571,6 +593,7 @@ fn reachable_library_function_set(
     program: &MirProgram,
     templates: &[MirFunction],
     device_function_metadata: &MirDeviceFunctionMetadataMap,
+    carried_ranges: &[radix_mir::validate::MirCarriedRange],
     reachable_seed: &HashSet<DefId>,
 ) -> (HashSet<MirFunctionId>, Vec<DefId>) {
     let mut work: Vec<MirFunctionId> = Vec::new();
@@ -626,6 +649,14 @@ fn reachable_library_function_set(
             .and_then(|row| row.prelaunch)
         {
             work.push(prelaunch);
+        }
+        // A kept fold keeps the private step extracted from its body.
+        for step in carried_ranges
+            .iter()
+            .filter(|range| range.entry == function_id)
+            .filter_map(|range| range.step.as_ref())
+        {
+            work.push(step.function);
         }
         let scan = scan_mir_function_references(program, function_id);
         work.extend(scan.functions);
@@ -891,3 +922,7 @@ mod prune_device_metadata_tests;
 #[cfg(test)]
 #[path = "display_tokens_clone_test.rs"]
 mod display_tokens_clone_tests;
+
+#[cfg(test)]
+#[path = "carried_reduce_package_test.rs"]
+mod carried_reduce_package_tests;

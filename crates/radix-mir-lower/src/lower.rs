@@ -2001,6 +2001,7 @@ struct CallableLoweringParts {
     /// Whether the selected lane region is the whole-grid reduction this body returns.
     returned_grid_reduction: bool,
     carried_seeds: FxHashSet<MirValueId>,
+    carried_ranges: Vec<radix_mir::validate::MirCarriedRange>,
 }
 
 /// Capture only the coordinates materialized by an authored group head.
@@ -2416,6 +2417,7 @@ impl<'a> MirLowerer<'a> {
             group_outer_axes,
             returned_grid_reduction,
             carried_seeds,
+            carried_ranges,
         } = if let Some(replacement) = self.options.air_forward_bodies.get(&def_id) {
             CallableLoweringParts {
                 params: replacement.params.clone(),
@@ -2432,6 +2434,7 @@ impl<'a> MirLowerer<'a> {
                 group_outer_axes: None,
                 returned_grid_reduction: false,
                 carried_seeds: Default::default(),
+                carried_ranges: Vec::new(),
             }
         } else {
             self.lower_callable_body(
@@ -2460,6 +2463,7 @@ impl<'a> MirLowerer<'a> {
         self.device_function_metadata
             .extend(device_function_metadata);
 
+        self.carried_ranges.extend(carried_ranges);
         self.carried_seeds
             .entry(def_id)
             .or_default()
@@ -2743,6 +2747,8 @@ impl<'a> MirLowerer<'a> {
         self.device_function_metadata
             .extend(builder.take_device_function_metadata());
         self.errors.extend(builder.errors);
+        self.carried_ranges
+            .append(&mut builder.scopes.carried_ranges);
         self.push_function_with_synthetics(
             MirFunction {
                 id: prelaunch_id,
@@ -2932,6 +2938,7 @@ impl<'a> MirLowerer<'a> {
             group_outer_axes,
             returned_grid_reduction,
             carried_seeds: builder.carried_seeds,
+            carried_ranges: builder.scopes.carried_ranges,
         }
     }
 
@@ -3034,7 +3041,8 @@ impl<'a> MirLowerer<'a> {
                     builder.terminate_open_current(MirTerminatorKind::Return(None), entry.span);
                 }
             }
-            self.carried_ranges = std::mem::take(&mut builder.scopes.carried_ranges);
+            self.carried_ranges
+                .append(&mut builder.scopes.carried_ranges);
             let blocks = builder.finish_blocks();
             let synthetics = builder.take_synthetic_functions();
             let closure_environments = builder.take_closure_environments();
@@ -3293,6 +3301,9 @@ struct CarriedReduceContext {
     /// Whether any `ReduceStop` actually jumped to `exit_block`.
     stop_used: bool,
     range: Option<radix_mir::validate::MirCarriedRange>,
+    /// Set in an extracted step body: `ReduceNext` and `ReduceStop` return the state slot from
+    /// the step instead of jumping through the enclosing fold's loop and exit blocks.
+    step: bool,
 }
 
 /// Exact temporaries for one reduction bucket; no per-operation store policy applies. A valued

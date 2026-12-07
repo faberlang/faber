@@ -101,6 +101,7 @@ fn library_unit_display_tokens_survive_the_link() {
         device_function_metadata: MirDeviceFunctionMetadataMap::default(),
         display_tokens: table,
         monomorphizations: Vec::new(),
+        carried_ranges: Vec::new(),
     }];
     // Only function 3 (source 103) is reachable; it becomes function 0.
     let mut reachable: HashSet<DefId> = [DefId(103)].into_iter().collect();

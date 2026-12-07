@@ -1054,7 +1054,8 @@ pub(in crate::mir) fn lower_package_units_with_mode<'a>(
                         return;
                     }
                     extra_validation.merge(&validation);
-                    let (library_program, library_context) = lowered.validated.into_parts();
+                    let (library_program, mut library_context) = lowered.validated.into_parts();
+                    let carried_ranges = std::mem::take(&mut library_context.carried_ranges);
                     record_template_display_tokens(
                         &mut template_tokens,
                         &lowered.generic_templates,
@@ -1069,6 +1070,7 @@ pub(in crate::mir) fn lower_package_units_with_mode<'a>(
                         tensor_edge_policy_metadata: lowered.tensor_edge_policy_metadata,
                         device_function_metadata: lowered.device_function_metadata,
                         monomorphizations: lowered.monomorphizations,
+                        carried_ranges,
                     });
                 };
                 lower_step();

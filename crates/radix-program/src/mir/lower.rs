@@ -1149,6 +1149,12 @@ fn rewrite_validation_type_ids(
             rewrite_type_id(&mut capture.ty, rewrites);
         }
     }
+    // An extracted step's carried state type crosses the package boundary with its unit.
+    for range in &mut context.carried_ranges {
+        if let Some(step) = range.step.as_mut() {
+            rewrite_type_id(&mut step.state_ty, rewrites);
+        }
+    }
     context.scalar_value_domains = std::mem::take(&mut context.scalar_value_domains)
         .into_iter()
         .map(|(mut ty, domain)| {
@@ -2764,9 +2770,10 @@ fn append_shifted_program<'merged>(
     consumer_device_roles: &HashMap<DefId, radix_mir::MirDeviceRole>,
     consumer_launch_entries: &HashSet<DefId>,
 ) -> Result<(LoweredMirUnit<'merged>, LibraryMirParts, u32), Vec<Diagnostic>> {
-    let (program, incoming_context) = incoming.validated.into_parts();
+    let (program, mut incoming_context) = incoming.validated.into_parts();
     let parts = LibraryMirParts {
         program,
+        carried_ranges: std::mem::take(&mut incoming_context.carried_ranges),
         environments: incoming.closure_environments,
         templates: incoming.generic_templates,
         generic_params: incoming.generic_params,
@@ -2833,6 +2840,15 @@ fn append_shifted_library_parts<'a>(
         &incoming_ids,
         diagnostic_path,
     )?;
+    // The incoming unit's carried markers join the merged context in the shifted ID space.
+    for range in &mut library.carried_ranges {
+        range.entry = checked_shifted_function_id(range.entry, offset, diagnostic_path)?;
+        if let Some(step) = range.step.as_mut() {
+            step.entry = checked_shifted_function_id(step.entry, offset, diagnostic_path)?;
+            step.function = checked_shifted_function_id(step.function, offset, diagnostic_path)?;
+        }
+    }
+    context.carried_ranges.append(&mut library.carried_ranges);
     merge_shifted_device_function_metadata(
         &mut merged.device_function_metadata,
         &library.device_function_metadata,

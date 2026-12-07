@@ -448,7 +448,7 @@ pub(super) fn scan_device_key_domain(domain: HirScanKeyDomain) -> Option<(i128, 
 /// one, and the surrounding lowering allocator must leave room for these offsets. Nested helpers
 /// contribute to that count after transfer; neither the count nor the returned ID is a global
 /// reservation. `None` means the count or addition exceeds `u32`; no diagnostic is emitted here.
-fn scan_synthetic_function_id(builder: &FunctionBuilder<'_>) -> Option<MirFunctionId> {
+pub(in crate::lower) fn scan_synthetic_function_id(builder: &FunctionBuilder<'_>) -> Option<MirFunctionId> {
     let offset = u32::try_from(builder.synthetics.functions.len())
         .ok()?
         .checked_add(1)?;
@@ -464,7 +464,7 @@ fn scan_synthetic_function_id(builder: &FunctionBuilder<'_>) -> Option<MirFuncti
 ///
 /// # Panics
 /// With overflow checks enabled, an ID below its parent panics when computing the ordinal.
-fn scan_closure_metadata(parent: MirFunctionId, id: MirFunctionId) -> MirDeviceFunctionMetadata {
+pub(in crate::lower) fn scan_closure_metadata(parent: MirFunctionId, id: MirFunctionId) -> MirDeviceFunctionMetadata {
     MirDeviceFunctionMetadata {
         identity: MirSyntheticFunctionIdentity { parent, ordinal: id.0 - parent.0 },
         role: MirDeviceRole::Kernel,

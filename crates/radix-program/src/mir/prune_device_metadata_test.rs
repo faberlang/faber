@@ -87,6 +87,7 @@ fn library(
         device_function_metadata,
         display_tokens: radix_mir::MirDisplayTokens::default(),
         monomorphizations: Vec::new(),
+        carried_ranges: Vec::new(),
     }
 }
 

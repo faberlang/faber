@@ -8,11 +8,11 @@ use radix_mir::MirNamedOperand;
 
 use super::{
     ArrayIteraLowering, BreakableContext, CollectionIteraKind, DefId, FilumCapture, FunctionBuilder, HirBlock,
-    HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirForMode, HirRangeKind, HirVisitor, IndexId,
-    LocalBinding, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp,
-    MirConstant, MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirLiftOp, MirLocalDecl, MirOperand,
-    MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind,
-    MirSwitchCase, MirTerminatorKind, MirType, MirValueKind, Primitive, Span, Symbol, Type, TypeId,
+    HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirForMode, HirId, HirRangeKind, HirVisitor,
+    IndexId, LocalBinding, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCallee,
+    MirCollectionOp, MirConstant, MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirLiftOp, MirLocalDecl,
+    MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProjection, MirRuntimeCall, MirStatement,
+    MirStatementKind, MirSwitchCase, MirTerminatorKind, MirType, MirValueKind, Primitive, Span, Symbol, Type, TypeId,
     body_bracket_stores_into, bounded_kernel_reduction_identity, i64s_from_literal_index,
 };
 
@@ -1369,7 +1369,9 @@ impl FunctionBuilder<'_> {
         let Ok(shared_length) = i64::try_from(lengths[0]) else {
             return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr);
         };
-        if shared_length == 0 {
+        // An empty walk lowers no loop, except as an admitted carried fold's innermost loop:
+        // its private step and zero-count marker still need the index, binder locals and blocks.
+        if shared_length == 0 && !self.lockstep_is_carried_fold_innermost(expr.id) {
             return Some(MirOperand::Constant(MirConstant::Unit));
         }
 
@@ -1418,6 +1420,16 @@ impl FunctionBuilder<'_> {
         let body_id = self.fresh_block(body.span);
         let increment_id = self.fresh_block(span);
         let after_id = self.fresh_block(span);
+        // A carried fold's innermost lockstep walk records its range for the step routes.
+        self.record_carried_lockstep_range(
+            MirOperand::Constant(MirConstant::Int(shared_length)),
+            index,
+            body_id,
+            increment_id,
+            after_id,
+            expr.id,
+            span,
+        );
         self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
 
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
@@ -1493,6 +1505,60 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 
+    /// Whether `hir_id` is the active carried fold's innermost loop, lowered at the fold's own
+    /// breakable depth.
+    fn lockstep_is_carried_fold_innermost(&self, hir_id: HirId) -> bool {
+        self.scopes.carried_reduces.last().is_some_and(|frame| {
+            frame.innermost_loop_ids.as_slice() == [hir_id]
+                && self.scopes.breakables.len() == frame.entry_breakables_len
+        })
+    }
+
+    /// Record the aligned count and unit stride for a carried fold's lockstep loop.
+    fn record_carried_lockstep_range(
+        &mut self,
+        count: MirOperand,
+        index: MirLocalId,
+        body_id: MirBlockId,
+        increment_id: MirBlockId,
+        after_id: MirBlockId,
+        hir_id: HirId,
+        span: Span,
+    ) {
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        if !self.lockstep_is_carried_fold_innermost(hir_id) {
+            return;
+        }
+        let store = |builder: &mut Self, value: MirOperand| {
+            let id = builder.next_local_id();
+            builder
+                .storage
+                .locals
+                .push(MirLocalDecl { id, name: None, ty: numerus, mutable: false, span });
+            builder.assign(MirPlace::local(id), value, numerus, span);
+            id
+        };
+        let stride = store(self, MirOperand::Constant(MirConstant::Int(1)));
+        let bound = store(self, count);
+        let Some(frame) = self.scopes.carried_reduces.last_mut() else {
+            return;
+        };
+        frame.range = Some(radix_mir::validate::MirCarriedRange {
+            entry: self.signature.parent_function_id,
+            state: frame.state_local,
+            start: index,
+            bound,
+            stride,
+            inclusive: false,
+            counter: index,
+            body: body_id,
+            latch: increment_id,
+            exit: after_id,
+            replacements: Vec::new(),
+            step: None,
+        });
+    }
+
     // Compare exact extent keys before walking guarded cursors in parallel.
     // The keys avoid overflowing signed counts spanning the integer carrier.
     fn lower_dynamic_lockstep_ranges(
@@ -1505,6 +1571,20 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         use super::range_loop::RangeAdmission;
         let span = expr.span;
+        let extract_step = self.lockstep_is_carried_fold_innermost(expr.id)
+            && self
+                .scopes
+                .carried_reduces
+                .last()
+                .is_some_and(|frame| self.is_device_carried_record(frame.state_ty));
+        if extract_step
+            && !sources
+                .iter()
+                .all(super::carried_reduce::carried_step_range_admitted)
+        {
+            self.refuse_carried_step_range(span);
+            return None;
+        }
         let number = MirType::semantic(self.types.primitive(Primitive::Int));
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let mut axes = Vec::with_capacity(sources.len());
@@ -1631,6 +1711,12 @@ impl FunctionBuilder<'_> {
         let body_id = self.fresh_block(body.span);
         let increment = self.fresh_block(span);
         let after = self.fresh_block(span);
+        if extract_step {
+            // Alignment succeeded. For these zero-start, exclusive, unit-stride axes,
+            // the shared count is the first evaluated endpoint, clamped at zero.
+            let count = self.nonnegative_carried_count(axes[0].1, number, span);
+            self.record_carried_lockstep_range(count, axes[0].0, body_id, increment, after, expr.id, span);
+        }
         self.terminate_current(MirTerminatorKind::Goto(cond), span);
         let mut check = cond;
         for (i, (index, bound, stride, kind, ascending, _, _)) in axes.iter().enumerate() {
