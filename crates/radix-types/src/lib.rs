@@ -208,6 +208,9 @@ mod smoke_tests;
 mod record_projection_tests;
 
 #[cfg(test)]
+mod ranged_wrap_test;
+
+#[cfg(test)]
 mod shaped_compare_test;
 
 #[cfg(test)]

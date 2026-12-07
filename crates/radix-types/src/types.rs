@@ -3893,6 +3893,27 @@ pub enum IntPolicy {
 }
 
 impl IntPolicy {
+    /// Reduce `value` into the inclusive range `lo ‥ hi` of a wrapping cell
+    /// (`lo <= hi`): the span and the offset from `lo` are exact as `u128`, and
+    /// the difference is taken as a sign and a magnitude, so a value at either
+    /// end of the `i128` carrier, or a span of 2^128 (the whole carrier), never
+    /// overflows. The same reduction is `faber_ranged_wrapping` in the C runtime.
+    #[must_use]
+    pub fn wrap_range(value: i128, lo: i128, hi: i128) -> i128 {
+        let span = (hi as u128).wrapping_sub(lo as u128);
+        if span == u128::MAX {
+            return value;
+        }
+        let span = span + 1;
+        let offset = if value >= lo {
+            (value as u128).wrapping_sub(lo as u128) % span
+        } else {
+            let below = span - (lo as u128).wrapping_sub(value as u128) % span;
+            if below == span { 0 } else { below }
+        };
+        (lo as u128).wrapping_add(offset) as i128
+    }
+
     /// Policy word used in diagnostics and pretty-print.
     #[must_use]
     pub fn word(self) -> &'static str {

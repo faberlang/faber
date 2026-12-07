@@ -446,6 +446,61 @@ FABER_SATURATE(u16, uint16_t, 0, UINT16_MAX)
 FABER_SATURATE(u32, uint32_t, 0, UINT32_MAX)
 FABER_SATURATE(u64, uint64_t, 0, UINT64_MAX)
 
+/* Ranged integer stores (`policy<W, lo ‥ hi>` with inclusive ends `lo` and
+ * `hi`): the range applies once, when the exact value enters the cell, before
+ * the width's own store. A trapping cell fails outside the range with the
+ * runner's `<v> does not fit in `<cell>` (<at>)`; a wrapping cell reduces
+ * modulo the span `hi - lo + 1` (the remainder is taken non-negative, so a
+ * value below `lo` folds back in); a saturating cell clamps at the ends. The
+ * checker keeps a static range inside the width, so the width store that
+ * follows cannot fail. An exact source may sit at either end of the `i128`
+ * carrier, so the wrapping reduction counts in unsigned arithmetic and takes
+ * the difference from `lo` as a sign and a magnitude: no step overflows. */
+static inline faber_i128 faber_ranged_trapping(faber_i128 value, faber_i128 lo,
+                                               faber_i128 hi, const char *cell,
+                                               const char *at) {
+    if (value < lo || value > hi) {
+        char text[41];
+        fprintf(stderr, "error: %s does not fit in `%s` (%s)\n", faber_i128_text(value, text),
+                cell, at);
+        exit(EX_SOFTWARE);
+    }
+    return value;
+}
+
+static inline faber_i128 faber_ranged_wrapping(faber_i128 value, faber_i128 lo, faber_i128 hi) {
+    /* `hi - lo` is exact as unsigned. A span of 2^128 is the whole carrier. */
+    faber_u128 span = (faber_u128)hi - (faber_u128)lo;
+    faber_u128 offset;
+    if (span == ~(faber_u128)0) {
+        return value;
+    }
+    span += 1;
+    /* `value - lo` as a magnitude in [0, 2^128): exact, where the signed
+     * difference could pass either end of the carrier. */
+    if (value >= lo) {
+        offset = ((faber_u128)value - (faber_u128)lo) % span;
+    } else {
+        offset = span - ((faber_u128)lo - (faber_u128)value) % span;
+        if (offset == span) {
+            offset = 0;
+        }
+    }
+    /* `lo + offset` lies in `[lo, hi]`, so the unsigned sum is its two's
+     * complement form. */
+    return (faber_i128)((faber_u128)lo + offset);
+}
+
+static inline faber_i128 faber_ranged_saturating(faber_i128 value, faber_i128 lo, faber_i128 hi) {
+    if (value < lo) {
+        return lo;
+    }
+    if (value > hi) {
+        return hi;
+    }
+    return value;
+}
+
 /* An optional scalar: the value and whether it is present. Text, lists and
  * genera are pointers, so their none is NULL and they need no struct. */
 typedef struct faber_opt_i64 {

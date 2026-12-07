@@ -338,6 +338,7 @@ fn import_words_name_source_languages_only() {
 fn ranged_integer_and_list_lowering_is_admitted_on_clif_execution() {
     assert!(Target::MirClif.lowers_ranged_int());
     assert!(Target::HirGo.lowers_ranged_int());
+    assert!(Target::HirC.lowers_ranged_int());
     assert!(!Target::HirGo.lowers_ranged_list());
     assert!(Target::MirClif.lowers_ranged_list());
     assert!(!Target::MirMetal.lowers_ranged_int());
@@ -355,7 +356,8 @@ fn witness_ranged_integer_store_checks_match_admitted_execution_targets() {
     ] {
         assert!(target.lowers_witness_ranged_int(), "{target:?}");
     }
-    for target in [Target::MirMetal, Target::MirWasm] {
+    // C applies static ranges only; the shared gate refuses a witness-ended range there.
+    for target in [Target::MirMetal, Target::MirWasm, Target::HirC] {
         assert!(!target.lowers_witness_ranged_int(), "{target:?}");
     }
 }

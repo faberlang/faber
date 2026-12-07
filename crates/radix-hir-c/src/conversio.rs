@@ -394,6 +394,11 @@ impl Emitter<'_> {
             .ty
             .and_then(|ty| crate::ty::instans_precision(self.types, ty));
         let target_precision = crate::ty::instans_precision(self.types, target);
+        // Only an implicit store node names the store a ranged trap reports; an
+        // authored conversion into a ranged cell has no such site yet.
+        if self.type_view().ranged_int_parts(target).is_some() {
+            return Err(not_yet("conversion into a ranged integer cell"));
+        }
         if source_precision.is_some() && target_precision.is_none() {
             return Err(not_yet("time instant type"));
         }

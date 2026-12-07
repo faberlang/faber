@@ -121,6 +121,7 @@ report. It checks the runtime first: `faber.h` compiles on its own and
 | flat tensor `reduce via argmax` / `argmin` without coordinates or a term body | `f32` / `f64` storage is scanned in row-major order; NaNs lose to numbers, all-NaN input keeps index zero, ties keep their first index, and an empty source returns none when the analyzed result is optional |
 | local names | the shared binding policy (`prefixed_binding_name`): `l_<name>`. Nothing C reserves starts with `l_`, so `char`, `goto`, `stdout` or `INT64_MAX` need no keyword table |
 | type aliases | resolved in the type table, nothing emitted |
+| ranged integer cells (`trapping<W, lo ‥ hi>`, `wrapping<W, lo ‥ hi>`, `saturating<W, lo ‥ hi>`) | a ranged cell rides its width's C carrier under its policy's read form, so a read is the plain width value. The range applies once at each store site that names a slot (declaration, assignment, argument, return, field), before the width's own store: a trapping cell traps outside the range naming the cell (`trapping<u16, 1‥10>`, or the width marker when the range is the whole width) and the store, a wrapping cell reduces the exact value modulo the span `hi - lo + 1`, a saturating cell clamps at the ends. A source is evaluated exactly (no early width reduction); a bounded integer lifts into `inf` through the typecheck widening node, an `inf` source clamps exactly into a saturating range and is checked against a trapping range as a magnus value, so a value past the `i128` carrier still reports the cell and the store. Refused by name: a witness-ended range (`ranged_witness_store_not_built`, shared gate), a conversion authored into a ranged cell, an unbounded source into a ranged wrapping cell, and a ranged cell as a list, set, map, record, tensor, vector, matrix or range element or as an optional payload |
 
 ## Reduction gaps
 
@@ -180,9 +181,8 @@ error-channel and command functions, parameter access markers, captures of mutab
 the other collections, tensor operations outside the supported scalar/tensor subset, annotations other than visibility/kernel-role markers, imports, `match` values, and every other expression and statement kind. Regex matcher operations outside the POSIX-compatible subset are refused by name. Lane kernels beyond the single-loop chunk-pool row above — fault records and scans on the launch, a range bracket used as a value instead of a binding, a store through a slice alias, and other nested loop kinds — keep their named `lane kernel …` refusals. Async entry bodies run to completion, but awaited operations are limited to direct calls to local finite async functions; future/cursor carriers are not represented. Other unsupported annotations are named `annotation` / `futura annotation outside a finite async function`, and the construct name tables are in `expr.rs` and `ty.rs`.
 
 The C target currently reports capability gaps, not permanent exclusions, for inferred generic
-calls without a concrete argument type, tensor creator sizes not covered by the literal-only, no-input-axis subset,
-and ranged integer store policies. The emitter cannot yet preserve those witnesses
-or apply those range-specific stores, so it refuses rather than changing the program's result.
+calls without a concrete argument type and tensor creator sizes not covered by the literal-only, no-input-axis subset.
+The emitter cannot yet preserve those witnesses, so it refuses rather than changing the program's result.
 A private creator with no input-axis witnesses accepts literal sizes as hidden C parameters;
 named runtime sizes, exported creators and creator function values remain gaps.
 

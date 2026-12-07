@@ -39,6 +39,7 @@
 pub(crate) mod carried;
 mod fold;
 mod labels;
+mod ranged;
 mod reduction;
 
 use fold::{floor_div, floor_mod, fold_bitwise};
@@ -950,6 +951,19 @@ impl Emitter<'_> {
                 radix_hir::HirArgMarker::Own => self.expr(expr),
                 _ => Err(not_yet("value-side copy or own marker")),
             },
+            // A bounded integer lifts into `inf` losslessly: the operand keeps
+            // its own read carrier and the magnus constructor owns the lift.
+            HirExpressionKind::Widen { operand, .. } => {
+                let value = self.expr(operand)?;
+                match value.value {
+                    Value::BigInt => Ok(value),
+                    Value::Int | Value::Exact => {
+                        let text = self.magnus_value(&value);
+                        Ok(Operand::new(text, Value::BigInt).with_effect(value.effect))
+                    }
+                    _ => Err(unsupported("integer widening from a non-integer carrier")),
+                }
+            }
             HirExpressionKind::Format { value, .. } => {
                 let value_class = value
                     .ty
@@ -4917,7 +4931,15 @@ impl Emitter<'_> {
         site: &HirStoreSite,
     ) -> Result<Operand, CodegenError> {
         let class = classify(self.type_view(), slot)?;
-        let value = self.store_source(source, class)?;
+        // A ranged cell applies its range to the exact source value before the
+        // width policy, so its source takes no modular (early-reducing) mode.
+        let value = if self.keeps_exact_source(slot) {
+            self.checked_expr(source)?
+        } else {
+            self.store_source(source, class)?
+        };
+        let parts = self.type_view().ranged_int_parts(slot);
+        let value = self.ranged_store(value, parts, site)?;
         self.store(value, class, site)
     }
 

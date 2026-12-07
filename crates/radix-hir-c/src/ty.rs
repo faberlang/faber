@@ -76,9 +76,18 @@ impl<'a> TypeView<'a> {
 }
 
 use radix_types::{
-    AppliedArg, BitsWidth, DefId, FuncSig, IndexExpr, NumericWidth, Primitive, SemanticMutability,
-    Type, TypeId, TypeTable,
+    AppliedArg, BitsWidth, DefId, FuncSig, IndexExpr, IntPolicy, NumericWidth, Primitive,
+    SemanticMutability, Type, TypeId, TypeTable,
 };
+
+/// Whether `ty`, aliases peeled, is a ranged integer cell (static or witness-ended).
+///
+/// A ranged cell is admitted only as a scalar slot: every store node that
+/// lands in it applies the range. An aggregate element has no such node, so a
+/// container of ranged cells refuses rather than store a bare width.
+pub(crate) fn is_ranged(types: TypeView<'_>, ty: TypeId) -> bool {
+    types.ranged_int_parts(ty).is_some() || types.witness_ranged_parts(ty).is_some()
+}
 
 /// Integer storage widths other than the signed 64-bit `Ty::Int` cell.
 ///
@@ -902,6 +911,17 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
             Some(width) => Ok(Ty::Saturating(width)),
             None => Err(not_yet(describe(types.get(ty)))),
         },
+        // A ranged cell rides its width's carrier under its policy's read form:
+        // a read is the plain (always in-range) width value, and the range
+        // applies at the store (`expr::ranged_store`), never on a read. The
+        // shared gate refuses a witness-ended range for this target by name.
+        Type::RangedInt { policy, width, .. } => match (policy, int_width(*width)) {
+            (IntPolicy::Trapping, Some(width)) => Ok(Ty::Sized(width)),
+            (IntPolicy::Wrapping, Some(width)) => Ok(Ty::Modular(width)),
+            (IntPolicy::Saturating, Some(width)) => Ok(Ty::Saturating(width)),
+            (_, None) => Err(not_yet(describe(types.get(ty)))),
+        },
+        Type::WitnessRangedInt { .. } => Err(not_yet("range ended by a size witness")),
         Type::Bits(width) if width.is_non_byte() => Err(not_yet("non-byte-aligned raw-bits type")),
         Type::Bits(width) => Ok(Ty::Bits(*width)),
         Type::Primitive(Primitive::Json | Primitive::Value) => Ok(Ty::Value),
@@ -924,6 +944,11 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
         // carrier as `list<b8>`. Its bound is retained by the semantic type
         // for conversions and append checks, not by a distinct list family.
         Type::BoundedBytes { .. } => Ok(Ty::List(Elem::Bits(BitsWidth::B8))),
+        Type::Array(inner) | Type::Queue(inner) | Type::BoundedArray { element: inner, .. }
+            if is_ranged(types, *inner) =>
+        {
+            Err(not_yet("list of ranged integers"))
+        }
         Type::Array(inner) | Type::Queue(inner) | Type::BoundedArray { element: inner, .. }
             if radix_types::effective_instans_precision(types.table, *inner).is_some() =>
         {
@@ -988,6 +1013,7 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
         }
         // A set is the list storage under the set contract (`add` unique,
         // `delete` by value), so only a scalar element class is carried.
+        Type::Set(inner) if is_ranged(types, *inner) => Err(not_yet("set of ranged integers")),
         Type::Set(inner) => match classify(types, *inner)? {
             Ty::WideInt => Err(not_yet("set of wide inferred integers")),
             Ty::BigInt => Err(not_yet("set of unbounded integers")),
@@ -1020,6 +1046,9 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
         },
         // Text-keyed tables with dynamic values are represented by the tagged
         // tree itself; the static map families below continue to support int/text.
+        Type::Map(key, value) if is_ranged(types, *key) || is_ranged(types, *value) => {
+            Err(not_yet("map with a ranged integer key or value"))
+        }
         Type::Map(key, value) => {
             let key_class = classify(types, *key)?;
             let value_class = classify(types, *value)?;
@@ -1033,6 +1062,9 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
                 Ok(Ty::Map(k, v))
             }
         }
+        Type::Tensor(element, _) if is_ranged(types, *element) => {
+            Err(not_yet("tensor of ranged integers"))
+        }
         Type::Tensor(element, _) => {
             let class = classify(types, *element)
                 .map_err(|_| not_yet("tensor element type outside the C carrier family"))?;
@@ -1044,6 +1076,9 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
             .ok_or_else(|| not_yet("tensor element type outside the C carrier family"))?;
             Ok(Ty::Tensor(element))
         }
+        Type::Vector(element, width) if is_ranged(types, *element) => {
+            Err(not_yet("vector of ranged integers"))
+        }
         Type::Vector(element, width) => {
             let element = classify(types, *element)
                 .ok()
@@ -1053,6 +1088,9 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
                 .filter(|width| *width > 0)
                 .ok_or_else(|| not_yet("vector width outside the fixed C carrier family"))?;
             Ok(Ty::Vector(element, width))
+        }
+        Type::Matrix(element, shape) if is_ranged(types, *element) => {
+            Err(not_yet("matrix of ranged integers"))
         }
         Type::Matrix(element, shape) => {
             let element = classify(types, *element)
@@ -1068,6 +1106,9 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
         Type::TensorEdgePolicy(_) => Err(not_yet("tensor edge policy type")),
         // The stored interval is the by-value `faber_range` carrier, whose
         // cells are signed 64-bit, so only the plain integer element admits.
+        Type::Range(element, _) if is_ranged(types, *element) => {
+            Err(not_yet("range of ranged integers"))
+        }
         Type::Range(element, _) => match classify(types, *element)? {
             Ty::Int => Ok(Ty::Range),
             _ => Err(not_yet("range element outside the C integer carrier")),
@@ -1076,6 +1117,9 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
         Type::Struct(def_id) | Type::Enum(def_id) => Ok(Ty::Class(*def_id)),
         Type::Record(fields) => {
             for field in fields.values() {
+                if is_ranged(types, *field) {
+                    return Err(not_yet("record field of ranged integers"));
+                }
                 classify(types, *field)?;
             }
             Ok(Ty::Record(ty.0))
@@ -1098,6 +1142,7 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
         {
             Err(not_yet("optional instant type"))
         }
+        Type::Option(inner) if is_ranged(types, *inner) => Err(not_yet("optional ranged integer")),
         Type::Option(inner) => match Inner::from_ty(classify(types, *inner)?) {
             Some(inner) => Ok(Ty::Opt(inner)),
             None => Err(not_yet("unsupported optional payload")),

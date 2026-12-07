@@ -551,14 +551,14 @@ impl Target {
 
     /// Whether shared emission gates admit ranged integer store policies for this target.
     ///
-    /// True for Faber re-emission, Rust, Go, the interpreter, and Cranelift JIT: the first
+    /// True for Faber re-emission, Rust, Go, C, the interpreter, and Cranelift JIT: the first
     /// preserves the refinement, while execution paths apply it at stores. Other targets are
     /// refused by the shared type gate so a range cannot silently become a bare integer width.
     /// This flag does not inspect a type table or validate bounds, stores, or compiled-in
     /// availability.
     #[must_use]
     pub fn lowers_ranged_int(self) -> bool {
-        self.is_faber_execution_target() || matches!(self, Self::MirClif | Self::HirGo)
+        self.is_faber_execution_target() || matches!(self, Self::MirClif | Self::HirGo | Self::HirC)
     }
 
     /// Whether shared emission gates admit ranged float policy cells for this target.
@@ -577,12 +577,13 @@ impl Target {
 
     /// Whether the target applies a run-time store check to a witness-ended ranged integer.
     ///
-    /// True for every target that admits ranged stores: the Cranelift JIT, Rust, Go, Faber
-    /// re-emission and interpreter all carry or apply the witness ends. This flag does not inspect
-    /// a type table or validate a store.
+    /// True for the Cranelift JIT, Rust, Go, Faber re-emission and the interpreter, which all
+    /// carry or apply the witness ends. The C target applies only static ranges, so the shared
+    /// gate refuses a witness-ended range there by name. This flag does not inspect a type table
+    /// or validate a store.
     #[must_use]
     pub fn lowers_witness_ranged_int(self) -> bool {
-        self.lowers_ranged_int()
+        self.lowers_ranged_int() && !matches!(self, Self::HirC)
     }
 
     /// Whether shared emission gates admit list length refinements for this target.

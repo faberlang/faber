@@ -101,8 +101,25 @@ static void decimal_norm_test(void) {
     assert(!faber_dec_pow10_try(39, &got));
 }
 
+static void ranged_wrap_test(void) {
+    /* A source at either end of the exact carrier reduces by an unsigned
+     * sign-and-magnitude span: no signed step overflows (UBSan). Span 96. */
+    const faber_i128 max = (faber_i128)(((faber_u128)1 << 127) - 1);
+    const faber_i128 min = -max - 1;
+    check_int("ranged wrap min", faber_ranged_wrapping(min, 5, 100), 64);
+    check_int("ranged wrap max", faber_ranged_wrapping(max, -5, 90), 31);
+    check_int("ranged wrap ends", faber_ranged_wrapping(-29, max - 27, max), max - 16);
+    check_int("ranged wrap floor", faber_ranged_wrapping(5, 5, 100), 5);
+    check_int("ranged wrap ceiling", faber_ranged_wrapping(100, 5, 100), 100);
+    check_int("ranged wrap one span below", faber_ranged_wrapping(-91, 5, 100), 5);
+    check_int("ranged wrap below floor", faber_ranged_wrapping(-92, 5, 100), 100);
+    check_int("ranged wrap whole carrier", faber_ranged_wrapping(min, min, max), min);
+    check_int("ranged wrap whole carrier max", faber_ranged_wrapping(max, min, max), max);
+}
+
 int main(int argc, char **argv) {
     decimal_norm_test();
+    ranged_wrap_test();
     faber_arena arena = {0};
     char buffer[41];
     int overflow = 0;

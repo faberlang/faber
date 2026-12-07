@@ -205,6 +205,14 @@ fn reference_policy_and_keyed_sort_build_under_strict_c() {
                 "../../../corpus/reference/concept/store-policy/inferred-slot-drops-policy.fab"
             ),
         ),
+        (
+            "generic-bound-store.fab",
+            include_str!("../../../corpus/reference/concept/store-policy/generic-bound-store.fab"),
+        ),
+        (
+            "store-policy.fab",
+            include_str!("../../../corpus/reference/concept/store-policy/store-policy.fab"),
+        ),
     ] {
         let (_, rest) = source.split_once("+++ faber\n").unwrap();
         let (_, expected) = rest.split_once("\n+++ text stdout\n").unwrap();
@@ -245,20 +253,6 @@ fn creator_sizes_precede_ordinary_arguments_and_are_per_call() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(run.stdout, b"237\n48\n");
-}
-
-#[test]
-fn inferred_generic_list_store_keeps_the_bound_policy() {
-    let source =
-        include_str!("../../../corpus/reference/concept/store-policy/generic-bound-store.fab")
-            .replace("trapping<u16, 1 ‥ 10>", "trapping<u8>");
-    let run = run_c_output_with(&program("inferred_policy.fab", &source), STRICT_FLAGS);
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(run.stdout, b"255\n200\n7\n200\n255\n");
 }
 
 #[test]

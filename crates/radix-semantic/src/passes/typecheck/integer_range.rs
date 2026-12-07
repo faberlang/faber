@@ -348,7 +348,7 @@ impl TypeChecker<'_> {
                 // The word is the ring of 2^bits values starting at the
                 // range's floor, so signed words reinterpret the residue.
                 let (lo, hi) = width.integer_range()?;
-                Some(lo + (value - lo).rem_euclid(hi - lo + 1))
+                Some(radix_types::IntPolicy::wrap_range(value, lo, hi))
             }
             Type::SaturatingWord(width) => {
                 let (lo, hi) = width.integer_range()?;
@@ -357,7 +357,9 @@ impl TypeChecker<'_> {
             // A ranged cell applies its policy to the range once, at the store.
             Type::RangedInt { policy, lo, hi, .. } => Some(match policy {
                 radix_types::IntPolicy::Trapping => within((*lo, *hi))?,
-                radix_types::IntPolicy::Wrapping => lo + (value - lo).rem_euclid(hi - lo + 1),
+                radix_types::IntPolicy::Wrapping => {
+                    radix_types::IntPolicy::wrap_range(value, *lo, *hi)
+                }
                 radix_types::IntPolicy::Saturating => value.clamp(*lo, *hi),
             }),
             _ => None,

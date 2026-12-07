@@ -164,6 +164,8 @@ mod package_test;
 #[cfg(test)]
 mod range_test;
 #[cfg(test)]
+mod ranged_store_test;
+#[cfg(test)]
 mod reduction_corpus_test;
 #[cfg(test)]
 mod reduction_test;
