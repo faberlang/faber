@@ -24,7 +24,7 @@ en_explain_strings = 0
 # counted zone_latin_boundary_literals files.
 # Lowered by 3 when directional-view method dispatch keyed catalog-backed
 # methods on `IntrinsicId` instead of raw Latin spellings.
-zone_latin_string_literals = 1198
+zone_latin_string_literals = 1044
 # Public export budget remains 719; the changed emitter crates are private.
 zone_latin_string_literals_public = 719
 # Seam 2: Latin words embedded inside otherwise-English string literals in
