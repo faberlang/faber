@@ -58,7 +58,11 @@ fn witness_ended_ranges_follow_the_run_time_store_check_targets() {
     let applies_store_check = |target: Target| {
         matches!(
             target,
-            Target::MirStepper | Target::HirRust | Target::HirFaber | Target::MirClif
+            Target::MirStepper
+                | Target::HirRust
+                | Target::HirFaber
+                | Target::MirClif
+                | Target::HirGo
         )
     };
     for target in Target::ALL {

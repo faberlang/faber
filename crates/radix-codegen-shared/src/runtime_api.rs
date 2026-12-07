@@ -308,6 +308,10 @@ pub const EXACT_CLAMP_I: RuntimeItem = exact_row_for("clamp_i", RuntimeKind::Sto
 /// `exact.clamp_u`: Unsigned saturating store from an exact integer intermediate. Spelling requires
 /// a store witness.
 pub const EXACT_CLAMP_U: RuntimeItem = exact_row_for("clamp_u", RuntimeKind::StoreFn, EXACT_GO);
+/// `exact.ranged`: store from an exact integer intermediate into a ranged cell whose inclusive
+/// ends are exact values; the policy, the trap text and the position ride the call arguments.
+/// Go-only; spelled through `rt_helper` because the range, not a store witness, bounds the slot.
+pub const EXACT_RANGED: RuntimeItem = exact_row_for("ranged", RuntimeKind::Fn, EXACT_GO);
 
 /// `exact.chk`: Representation-range check in the TypeScript exact family, not a store-site check.
 pub const EXACT_CHK: RuntimeItem = exact_row_for("chk", RuntimeKind::Fn, EXACT_TS);
@@ -1612,6 +1616,7 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_WRAP,
     EXACT_CLAMP_I,
     EXACT_CLAMP_U,
+    EXACT_RANGED,
     EXACT_STORE_INFERRED,
     EXACT_SUB,
     EXACT_SUB_WIDE,

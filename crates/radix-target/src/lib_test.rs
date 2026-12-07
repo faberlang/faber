@@ -337,6 +337,8 @@ fn import_words_name_source_languages_only() {
 #[test]
 fn ranged_integer_and_list_lowering_is_admitted_on_clif_execution() {
     assert!(Target::MirClif.lowers_ranged_int());
+    assert!(Target::HirGo.lowers_ranged_int());
+    assert!(!Target::HirGo.lowers_ranged_list());
     assert!(Target::MirClif.lowers_ranged_list());
     assert!(!Target::MirMetal.lowers_ranged_int());
     assert!(!Target::MirMetal.lowers_ranged_list());
@@ -349,6 +351,7 @@ fn witness_ranged_integer_store_checks_match_admitted_execution_targets() {
         Target::HirRust,
         Target::MirClif,
         Target::MirStepper,
+        Target::HirGo,
     ] {
         assert!(target.lowers_witness_ranged_int(), "{target:?}");
     }
