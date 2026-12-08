@@ -13,6 +13,7 @@ use super::config::{
 use super::worker::{probe_local_partitions, run_worker_with_listener};
 use radix_device_cluster as wire;
 use std::collections::BTreeSet;
+use std::io::Read as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs as _};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -33,18 +34,121 @@ const DEFAULT_JOIN_TIMEOUT_MS: u64 = 60_000;
 const MIN_JOIN_TIMEOUT_MS: u64 = 1_000;
 const MAX_JOIN_TIMEOUT_MS: u64 = 600_000;
 const DEFAULT_WORKER_TIMEOUT_MS: u64 = 30_000;
+const MAX_TOKEN_FILE_BYTES: u64 = 4096;
 
-/// Load the shared cluster bootstrap token from `--token-file`, failing closed if absent or empty.
+/// Load the shared cluster bootstrap token from `--token-file`, failing closed if absent,
+/// overly permissive on Unix, oversized (> 4 KiB), non-UTF-8, or empty.
 ///
 /// # Errors
 /// Returns a redacted error string without printing secret material.
 pub(crate) fn load_bootstrap_token(token_file: Option<&Path>) -> Result<BootstrapToken, String> {
     let path = token_file
         .ok_or_else(|| "missing cluster bootstrap secret: pass `--token-file <path>`".to_owned())?;
-    let raw = std::fs::read_to_string(path)
+    let file = std::fs::File::open(path)
         .map_err(|err| format!("cluster token file `{}`: {err}", path.display()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|err| format!("cluster token file `{}`: {err}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = metadata.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(format!(
+                "cluster token file `{}` has overly broad permissions ({mode:04o}); restrict to owner-only (chmod 600)",
+                path.display()
+            ));
+        }
+    }
+    if metadata.len() > MAX_TOKEN_FILE_BYTES {
+        return Err(format!(
+            "cluster token file `{}` exceeds maximum size of {MAX_TOKEN_FILE_BYTES} bytes",
+            path.display()
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_TOKEN_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("cluster token file `{}`: {err}", path.display()))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_TOKEN_FILE_BYTES {
+        return Err(format!(
+            "cluster token file `{}` exceeds maximum size of {MAX_TOKEN_FILE_BYTES} bytes",
+            path.display()
+        ));
+    }
+    let raw = String::from_utf8(bytes)
+        .map_err(|_| format!("cluster token file `{}` is not valid UTF-8", path.display()))?;
     BootstrapToken::new(&raw)
         .map_err(|err| format!("cluster token file `{}`: {err}", path.display()))
+}
+
+fn strip_ipv6_brackets(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host)
+}
+
+fn format_host_port(host: &str, port: u16) -> String {
+    if host.starts_with('[') && host.ends_with(']') {
+        format!("{host}:{port}")
+    } else if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+fn parse_advertise_addr(raw: &str) -> Result<(IpAddr, Option<u16>), String> {
+    let trimmed = raw.trim();
+    let parsed = if let Ok(addr) = trimmed.parse::<SocketAddr>() {
+        (addr.ip(), Some(addr.port()))
+    } else if let Ok(ip) = strip_ipv6_brackets(trimmed).parse::<IpAddr>() {
+        (ip, None)
+    } else {
+        return Err(format!(
+            "invalid `--advertise-addr` `{trimmed}` (expected `<ip:port>` or `<ip>`)"
+        ));
+    };
+    if parsed.0.is_unspecified() {
+        return Err(format!(
+            "`--advertise-addr` `{trimmed}` must be a routable address, not unspecified (`{}`)",
+            parsed.0
+        ));
+    }
+    Ok(parsed)
+}
+
+fn resolve_node0_endpoint_config(
+    master_ip: IpAddr,
+    master_port: u16,
+    num_nodes: u32,
+    worker_port: Option<u16>,
+    advertise_addr: Option<&str>,
+) -> Result<(IpAddr, u16, bool), String> {
+    let advertise = match advertise_addr.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => Some(parse_advertise_addr(raw)?),
+        None => None,
+    };
+    let (advertise_ip, advertise_port, advertise_overridden) = match advertise {
+        Some((ip, port)) => (ip, port, true),
+        None => (master_ip, None, false),
+    };
+    let node0_port = match (advertise_port, worker_port) {
+        (Some(adv_port), Some(wp)) if adv_port != 0 && wp != 0 && adv_port != wp => {
+            return Err(format!(
+                "`--worker-port {wp}` conflicts with port `{adv_port}` in `--advertise-addr`"
+            ));
+        }
+        (Some(adv_port), _) if adv_port != 0 => adv_port,
+        (_, Some(wp)) => wp,
+        _ => 0,
+    };
+    if num_nodes > 1 && node0_port == master_port && advertise_ip == master_ip {
+        return Err(format!(
+            "Node 0 worker port `{node0_port}` cannot equal MASTER_PORT `{master_port}` on `{advertise_ip}`"
+        ));
+    }
+    Ok((advertise_ip, node0_port, advertise_overridden))
 }
 
 fn resolve_join_timeout(explicit_ms: Option<u64>) -> Result<Duration, String> {
@@ -58,10 +162,11 @@ fn resolve_join_timeout(explicit_ms: Option<u64>) -> Result<Duration, String> {
 }
 
 fn resolve_host_ip(host: &str, port: u16) -> Result<IpAddr, String> {
-    if let Ok(ip) = host.parse::<IpAddr>() {
+    let unbracketed = strip_ipv6_brackets(host);
+    if let Ok(ip) = unbracketed.parse::<IpAddr>() {
         return Ok(ip);
     }
-    let mut resolved = (host, port)
+    let mut resolved = (unbracketed, port)
         .to_socket_addrs()
         .map_err(|err| format!("failed to resolve MASTER_ADDR `{host}`: {err}"))?;
     resolved
@@ -71,7 +176,8 @@ fn resolve_host_ip(host: &str, port: u16) -> Result<IpAddr, String> {
 }
 
 fn bind_with_fallback(preferred_ip: IpAddr, port: u16) -> Result<TcpListener, String> {
-    match TcpListener::bind(SocketAddr::new(preferred_ip, port)) {
+    let preferred = SocketAddr::new(preferred_ip, port);
+    match TcpListener::bind(preferred) {
         Ok(listener) => Ok(listener),
         Err(first_err) if !preferred_ip.is_loopback() => {
             let fallback = match preferred_ip {
@@ -80,11 +186,11 @@ fn bind_with_fallback(preferred_ip: IpAddr, port: u16) -> Result<TcpListener, St
             };
             TcpListener::bind(fallback).map_err(|fallback_err| {
                 format!(
-                    "bind `{preferred_ip}:{port}` failed ({first_err}); fallback `{fallback}` failed ({fallback_err})"
+                    "bind `{preferred}` failed ({first_err}); fallback `{fallback}` failed ({fallback_err})"
                 )
             })
         }
-        Err(err) => Err(format!("bind `{preferred_ip}:{port}` failed: {err}")),
+        Err(err) => Err(format!("bind `{preferred}` failed: {err}")),
     }
 }
 
@@ -108,9 +214,12 @@ pub struct EnvBootstrapOptions {
     pub cli_device: Option<String>,
     pub cluster_device: Option<String>,
     pub local_partitions: Option<u32>,
+    pub expected_partitions: Option<usize>,
     pub token_file: Option<PathBuf>,
     pub join_timeout_ms: Option<u64>,
     pub partition_budget_bytes: Option<u64>,
+    pub worker_port: Option<u16>,
+    pub advertise_addr: Option<String>,
 }
 
 /// Validated Node 0 rendezvous configuration parsed from environment variables before binding.
@@ -119,9 +228,13 @@ pub(crate) struct EnvRendezvousSpec {
     pub master_addr: String,
     pub master_port: u16,
     pub master_ip: IpAddr,
+    pub node0_advertise_ip: IpAddr,
+    pub node0_worker_port: u16,
+    pub node0_advertise_overridden: bool,
     pub num_nodes: u32,
     pub device: WorkerDeviceKind,
     pub local_partitions: Option<u32>,
+    pub expected_partitions: Option<usize>,
     pub partition_budget_bytes: Option<u64>,
     pub token: BootstrapToken,
     pub join_timeout: Duration,
@@ -171,8 +284,9 @@ impl EnvRendezvousSpec {
             ));
         }
         if node_rank != 0 {
+            let join_hint = format_host_port(&master_addr, master_port);
             return Err(format!(
-                "NODE_RANK={node_rank} cannot run coordinator `--cluster env`; run `faber worker --join {master_addr}:{master_port}` on non-zero ranks"
+                "NODE_RANK={node_rank} cannot run coordinator `--cluster env`; run `faber worker --join {join_hint}` on non-zero ranks"
             ));
         }
         let cli_device = match options.cli_device.as_deref() {
@@ -198,17 +312,55 @@ impl EnvRendezvousSpec {
         if matches!(options.partition_budget_bytes, Some(0)) {
             return Err("`--partition-budget-bytes` must be nonzero".to_owned());
         }
+        if let Some(expected) = options.expected_partitions {
+            if expected == 0 {
+                return Err("`--partitions` must be nonzero".to_owned());
+            }
+            let min_total = usize::try_from(num_nodes).unwrap_or(usize::MAX);
+            if expected < min_total {
+                return Err(format!(
+                    "`--partitions {expected}` does not match cluster topology: NUM_NODES={num_nodes} requires at least {num_nodes} partition(s)"
+                ));
+            }
+            if let Some(local) = options.local_partitions {
+                let min_with_local = usize::try_from(local)
+                    .unwrap_or(usize::MAX)
+                    .saturating_add(min_total.saturating_sub(1));
+                if expected < min_with_local {
+                    return Err(format!(
+                        "`--partitions {expected}` does not match cluster topology: `--local-partitions {local}` with NUM_NODES={num_nodes} requires at least {min_with_local} partition(s)"
+                    ));
+                }
+            }
+        }
         let token = load_bootstrap_token(options.token_file.as_deref())?;
         let join_timeout = resolve_join_timeout(options.join_timeout_ms)?;
         let master_ip = resolve_host_ip(&master_addr, master_port)?;
+        if master_ip.is_unspecified() {
+            return Err(format!(
+                "MASTER_ADDR `{master_addr}` must be a routable address, not unspecified (`{master_ip}`)"
+            ));
+        }
+        let (node0_advertise_ip, node0_worker_port, node0_advertise_overridden) =
+            resolve_node0_endpoint_config(
+                master_ip,
+                master_port,
+                num_nodes,
+                options.worker_port,
+                options.advertise_addr.as_deref(),
+            )?;
         let allow_non_loopback = !master_ip.is_loopback();
         Ok(Self {
             master_addr,
             master_port,
             master_ip,
+            node0_advertise_ip,
+            node0_worker_port,
+            node0_advertise_overridden,
             num_nodes,
             device,
             local_partitions: options.local_partitions,
+            expected_partitions: options.expected_partitions,
             partition_budget_bytes: options.partition_budget_bytes,
             token,
             join_timeout,
@@ -229,22 +381,44 @@ impl EnvRendezvousSpec {
             self.local_partitions,
             self.partition_budget_bytes,
         )?;
+        let expected_remote = usize::try_from(self.num_nodes - 1)
+            .map_err(|_| "NUM_NODES exceeds usize".to_owned())?;
+        if let Some(expected) = self.expected_partitions {
+            if expected_remote == 0 && local_specs.len() != expected {
+                return Err(format!(
+                    "`--partitions {expected}` does not match cluster topology partition count {}",
+                    local_specs.len()
+                ));
+            }
+            if local_specs.len().saturating_add(expected_remote) > expected {
+                return Err(format!(
+                    "`--partitions {expected}` does not match cluster topology: node 0 has {} partition(s) and expects {expected_remote} remote node(s)",
+                    local_specs.len()
+                ));
+            }
+        }
         let pki = EphemeralPki::generate().map_err(|err| err.to_string())?;
 
         // Pre-bind Node 0's co-located worker listener before rendezvous so its endpoint is fixed.
-        let local_tcp = bind_with_fallback(self.master_ip, 0)?;
+        let local_tcp = bind_with_fallback(self.node0_advertise_ip, self.node0_worker_port)?;
         let local_bound = local_tcp
             .local_addr()
             .map_err(|err| format!("node 0 worker local_addr: {err}"))?;
-        let node0_endpoint = SocketAddr::new(self.master_ip, local_bound.port());
-        let node0_allow_non_loopback = !local_bound.ip().is_loopback() || self.allow_non_loopback;
+        let node0_endpoint = SocketAddr::new(self.node0_advertise_ip, local_bound.port());
+        let node0_allow_non_loopback = !local_bound.ip().is_loopback()
+            || !self.node0_advertise_ip.is_loopback()
+            || self.allow_non_loopback;
         let node0_listener = wire::Listener::from_tcp(local_tcp, node0_allow_non_loopback)
             .map_err(|err| format!("node 0 worker listener: {err}"))?;
 
-        let node0_server_name = if self.master_addr.parse::<IpAddr>().is_ok() {
-            None
-        } else {
+        let node0_server_name = if !self.node0_advertise_overridden
+            && strip_ipv6_brackets(&self.master_addr)
+                .parse::<IpAddr>()
+                .is_err()
+        {
             Some(self.master_addr.clone())
+        } else {
+            None
         };
         let node0_sans = san_entries_for_endpoint(node0_endpoint, node0_server_name.as_deref());
         let (node0_creds, node0_digest, node0_incarnation) = pki
@@ -259,11 +433,11 @@ impl EnvRendezvousSpec {
             worker_id: Option<WorkerId>,
         }
 
-        let expected_remote = usize::try_from(self.num_nodes - 1)
-            .map_err(|_| "NUM_NODES exceeds usize".to_owned())?;
         let mut pending: Vec<PendingJoiner> = Vec::with_capacity(expected_remote);
         let mut claimed_workers: BTreeSet<WorkerId> = BTreeSet::new();
         claimed_workers.insert(WorkerId(1));
+        let mut claimed_endpoints: BTreeSet<SocketAddr> = BTreeSet::new();
+        claimed_endpoints.insert(node0_endpoint);
 
         if expected_remote > 0 {
             let rdv_listener = bind_with_fallback(self.master_ip, self.master_port)?;
@@ -285,6 +459,7 @@ impl EnvRendezvousSpec {
             while pending.len() < expected_remote {
                 let now = Instant::now();
                 if now >= deadline {
+                    let joined_count = pending.len();
                     for mut joiner in pending.drain(..) {
                         if let Ok(sealed) = seal_join_reply(
                             &JoinReply::Rejected(
@@ -301,9 +476,8 @@ impl EnvRendezvousSpec {
                         }
                     }
                     return Err(format!(
-                        "cluster rendezvous timed out after {} ms waiting for {expected_remote} remote worker(s); {} joined",
+                        "cluster rendezvous timed out after {} ms waiting for {expected_remote} remote worker(s); {joined_count} joined",
                         self.join_timeout.as_millis(),
-                        claimed_workers.len().saturating_sub(1),
                     ));
                 }
 
@@ -327,6 +501,9 @@ impl EnvRendezvousSpec {
                                     self.device.as_str()
                                 ));
                             }
+                            if req.partitions.is_empty() {
+                                return Err("worker reported zero partitions".to_owned());
+                            }
                             let endpoint: SocketAddr = req
                                 .worker_endpoint
                                 .parse()
@@ -336,6 +513,12 @@ impl EnvRendezvousSpec {
                                     "worker endpoint must be a routable address, not unspecified"
                                         .to_owned(),
                                 );
+                            }
+                            if endpoint.port() == 0 {
+                                return Err("worker endpoint port must be nonzero".to_owned());
+                            }
+                            if claimed_endpoints.contains(&endpoint) {
+                                return Err(format!("duplicate worker endpoint `{endpoint}`"));
                             }
                             let assigned = if let Some(rank) = req.node_rank {
                                 if rank == 0 || rank >= self.num_nodes {
@@ -356,6 +539,7 @@ impl EnvRendezvousSpec {
                         })();
                     match validation {
                         Ok((endpoint, assigned)) => {
+                            claimed_endpoints.insert(endpoint);
                             if let Some(wid) = assigned {
                                 claimed_workers.insert(wid);
                             }
@@ -435,6 +619,32 @@ impl EnvRendezvousSpec {
             }
             // Rendezvous listener closes immediately on drop here.
             drop(rdv_listener);
+        }
+
+        // Validate total partition count against `--partitions` BEFORE sending assignments so
+        // mismatched topologies reject waiting workers cleanly instead of stranding them.
+        if let Some(expected) = self.expected_partitions {
+            let remote_partitions: usize = pending.iter().map(|j| j.req.partitions.len()).sum();
+            let total_partitions = local_specs.len().saturating_add(remote_partitions);
+            if total_partitions != expected {
+                let reason = format!(
+                    "`--partitions {expected}` does not match cluster topology partition count {total_partitions}"
+                );
+                for mut joiner in pending.drain(..) {
+                    if let Ok(sealed) = seal_join_reply(
+                        &JoinReply::Rejected(reason.clone()),
+                        &joiner.nonce,
+                        &self.token,
+                    ) {
+                        drop(write_frame(
+                            &mut joiner.stream,
+                            &sealed,
+                            Duration::from_secs(2),
+                        ));
+                    }
+                }
+                return Err(reason);
+            }
         }
 
         // Assign deterministic WorkerIds (`2..=num_nodes`) to any joiner without explicit NODE_RANK.
@@ -686,17 +896,18 @@ fn bind_worker_listener(
         if let Ok(addr) = trimmed.parse::<SocketAddr>() {
             TcpListener::bind(addr)
                 .map_err(|err| format!("worker --bind `{addr}` failed: {err}"))?
-        } else if let Ok(ip) = trimmed.parse::<IpAddr>() {
-            TcpListener::bind(SocketAddr::new(ip, 0))
-                .map_err(|err| format!("worker --bind `{ip}:0` failed: {err}"))?
+        } else if let Ok(ip) = strip_ipv6_brackets(trimmed).parse::<IpAddr>() {
+            let addr = SocketAddr::new(ip, 0);
+            TcpListener::bind(addr)
+                .map_err(|err| format!("worker --bind `{addr}` failed: {err}"))?
         } else {
             return Err(format!(
                 "invalid `--bind` address `{trimmed}` (expected `<ip:port>` or `<ip>`)"
             ));
         }
     } else {
-        TcpListener::bind(SocketAddr::new(routed_local_ip, 0))
-            .map_err(|err| format!("worker bind `{routed_local_ip}:0` failed: {err}"))?
+        let addr = SocketAddr::new(routed_local_ip, 0);
+        TcpListener::bind(addr).map_err(|err| format!("worker bind `{addr}` failed: {err}"))?
     };
     let bound = listener
         .local_addr()
@@ -709,6 +920,11 @@ fn bind_worker_listener(
                 "cannot advertise an unspecified worker endpoint; pass a routable IP via `--bind`"
                     .to_owned(),
             );
+        }
+        if bound.is_ipv4() != routed_local_ip.is_ipv4() {
+            return Err(format!(
+                "worker `--bind` address family (`{bound}`) does not match routed local IP family (`{routed_local_ip}`)"
+            ));
         }
         SocketAddr::new(routed_local_ip, bound.port())
     } else {
@@ -888,3 +1104,7 @@ pub(crate) fn run_worker_join(opts: &WorkerJoinOptions) -> Result<(), String> {
         Some(Duration::from_millis(worker_cfg.timeout_ms)),
     )
 }
+
+#[cfg(test)]
+#[path = "bootstrap_test.rs"]
+mod tests;

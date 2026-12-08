@@ -1686,6 +1686,14 @@ pub struct RunArgs {
     #[arg(long, value_name = "BYTES")]
     pub partition_budget_bytes: Option<u64>,
 
+    /// Optional port to bind Node 0's co-located worker listener under `--cluster env`
+    #[arg(long, value_name = "PORT")]
+    pub worker_port: Option<u16>,
+
+    /// Optional routable advertise address (`<ip:port>` or `<ip>`) for Node 0's worker under `--cluster env`
+    #[arg(long, value_name = "ADDR")]
+    pub advertise_addr: Option<String>,
+
     /// Internal worker device override for `--cluster env` testing (for example `fake-cuda`)
     #[arg(long, hide = true, value_name = "DEVICE")]
     pub cluster_device: Option<String>,

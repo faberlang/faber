@@ -263,7 +263,21 @@ pub(super) fn cmd_run(args: &RunArgs) {
             }
 
             let is_env_cluster = cluster_path == Path::new("env");
-            if is_env_cluster {
+            let env_bootstrap_error = |detail: &str| {
+                if let Some(requested) = args.partitions
+                    && detail.contains("`--partitions")
+                {
+                    exit_status::usage_diagnostic_error(detail.to_owned())
+                        .with_arg("issue", "E_CLUSTER_PARTITIONS_MISMATCH")
+                        .with_arg("partitions", requested.to_string())
+                } else {
+                    exit_status::usage_diagnostic_error(format!(
+                        "invalid `--cluster env` configuration: {detail}"
+                    ))
+                    .with_arg("issue", "E_CLUSTER_CONFIG")
+                }
+            };
+            let topology = if is_env_cluster {
                 // Validate static CLI flags and rendezvous env contract before opening sockets.
                 if let Some(target) = args.target
                     && target != crate::cli::RunTarget::ClifJit
@@ -293,28 +307,29 @@ pub(super) fn cmd_run(args: &RunArgs) {
                     );
                     exit_status::exit_for_run_diagnostic(&diagnostic);
                 }
-                let env_options = package::cluster::EnvBootstrapOptions {
-                    cli_device: args
-                        .device
-                        .map(|choice| choice.selection().spelling().to_owned()),
-                    cluster_device: args.cluster_device.clone(),
-                    local_partitions: args.local_partitions,
-                    token_file: args.token_file.clone(),
-                    join_timeout_ms: args.join_timeout_ms,
-                    partition_budget_bytes: args.partition_budget_bytes,
-                };
-                match package::cluster::ClusterTopology::validate_env(&env_options) {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        faber_cli::engine_route::refuse_host_interpreter(
-                            &faber_cli::engine_route::HostFallback::Cluster,
-                        );
-                    }
-                    Err(detail) => {
+                if let Some(choice) = args.device {
+                    let normalized_cluster_device = args
+                        .cluster_device
+                        .as_deref()
+                        .map(|raw| raw.trim().to_ascii_lowercase())
+                        .filter(|s| !s.is_empty());
+                    let incompatible_class = match (choice, normalized_cluster_device.as_deref()) {
+                        (package::DeviceChoice::Interpreter | package::DeviceChoice::Amd, _) => {
+                            Some("cuda/metal")
+                        }
+                        (package::DeviceChoice::Cpu, Some("cuda" | "fake-cuda")) => Some("cuda"),
+                        (package::DeviceChoice::Cpu, Some("metal")) => Some("metal"),
+                        (package::DeviceChoice::Metal, Some("cuda" | "fake-cuda")) => Some("cuda"),
+                        (package::DeviceChoice::Cuda, Some("metal")) => Some("metal"),
+                        _ => None,
+                    };
+                    if let Some(expected_device) = incompatible_class {
                         let diagnostic = exit_status::usage_diagnostic_error(format!(
-                            "invalid `--cluster env` configuration: {detail}"
+                            "`--device {}` does not match GPU cluster topology device class `{expected_device}`",
+                            choice.selection().spelling()
                         ))
-                        .with_arg("issue", "E_CLUSTER_CONFIG");
+                        .with_arg("issue", "E_CLUSTER_DEVICE_MISMATCH")
+                        .with_arg(exit_status::DEVICE_ARG, choice.selection().spelling());
                         eprint_run_diagnostics(
                             std::slice::from_ref(&diagnostic),
                             diagnostic_mode,
@@ -324,26 +339,43 @@ pub(super) fn cmd_run(args: &RunArgs) {
                         exit_status::exit_for_run_diagnostic(&diagnostic);
                     }
                 }
-            }
-
-            let topology = if is_env_cluster {
                 let env_options = package::cluster::EnvBootstrapOptions {
                     cli_device: args
                         .device
                         .map(|choice| choice.selection().spelling().to_owned()),
                     cluster_device: args.cluster_device.clone(),
                     local_partitions: args.local_partitions,
+                    expected_partitions: args
+                        .partitions
+                        .and_then(|count| usize::try_from(count).ok()),
                     token_file: args.token_file.clone(),
                     join_timeout_ms: args.join_timeout_ms,
                     partition_budget_bytes: args.partition_budget_bytes,
+                    worker_port: args.worker_port,
+                    advertise_addr: args.advertise_addr.clone(),
                 };
+                match package::cluster::ClusterTopology::validate_env(&env_options) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        faber_cli::engine_route::refuse_host_interpreter(
+                            &faber_cli::engine_route::HostFallback::Cluster,
+                        );
+                    }
+                    Err(detail) => {
+                        let diagnostic = env_bootstrap_error(&detail);
+                        eprint_run_diagnostics(
+                            std::slice::from_ref(&diagnostic),
+                            diagnostic_mode,
+                            None,
+                            eprint_route_diagnostics,
+                        );
+                        exit_status::exit_for_run_diagnostic(&diagnostic);
+                    }
+                }
                 match package::cluster::ClusterTopology::from_env(&env_options) {
                     Ok(topology) => topology,
                     Err(detail) => {
-                        let diagnostic = exit_status::usage_diagnostic_error(format!(
-                            "invalid `--cluster env` configuration: {detail}"
-                        ))
-                        .with_arg("issue", "E_CLUSTER_CONFIG");
+                        let diagnostic = env_bootstrap_error(&detail);
                         eprint_run_diagnostics(
                             std::slice::from_ref(&diagnostic),
                             diagnostic_mode,

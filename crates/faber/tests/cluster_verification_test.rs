@@ -7,7 +7,10 @@
 
 use faber_cli::package::cluster::{ClusterTopology, run_worker_file};
 use radix_device_cluster::Digest;
-use radix_device_core::runtime::{Arg, DeviceRuntime, LaunchGeometry, ModuleSource};
+use radix_device_core::runtime::{
+    Arg, DeviceRuntime, InlineWord, LaunchGeometry, LaunchSpan, Layout, ModuleSource, SlabBinding,
+    SlabReadWindow, SlabSpec, UnitExtent, UnitWrite,
+};
 use serde_json::Value;
 use std::fs;
 use std::net::TcpListener;
@@ -944,6 +947,560 @@ fn tier1_workload_oracles_match_on_cpu_partitions() {
             "{label} expected mismatches=0\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
     }
+}
+
+/// Multi-chunk (> 1 MiB) cross-node transfer correctness across 2 OS worker processes:
+/// exchanges 2.5 MiB (3 wire chunks) bidirectionally across a cross-node slab seam over mTLS
+/// and verifies byte-exact round-trip data and exact network byte accounting.
+#[test]
+fn tier1_fake_cuda_multichunk_cross_node_transfer_byte_exact() {
+    const HALF_BYTES: u64 = 2_621_440; // 2.5 MiB = 1 MiB + 1 MiB + 0.5 MiB (3 wire chunks)
+    const TOTAL_BYTES: u64 = HALF_BYTES * 2; // 5 MiB
+    const ROW_BYTES: u64 = 16;
+
+    let dir = tempfile::tempdir().expect("scratch");
+    let worker_tmp = tempfile::tempdir().expect("worker tmp");
+    let (cluster_path, addrs, worker_files) = write_gpu_cluster_config_with_mode(
+        dir.path(),
+        "fake_cuda_2x1_multichunk.toml",
+        "fake-cuda",
+        2,
+        1,
+        32 * 1024 * 1024,
+        false,
+        false,
+    );
+
+    struct ChildGuard(Vec<std::process::Child>);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            for child in &mut self.0 {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    let mut worker_children = ChildGuard(
+        worker_files
+            .into_iter()
+            .map(|worker_path| {
+                Command::new(std::env::current_exe().expect("integration test binary"))
+                    .env("FABER_TEST_WORKER_CONFIG", &worker_path)
+                    .args([
+                        "--exact",
+                        "cluster_verification_test::helper_cluster_worker_process",
+                        "--nocapture",
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .expect("spawn helper OS worker process")
+            })
+            .collect(),
+    );
+
+    let (mut opened, _receipt) = ClusterTopology::read(&cluster_path)
+        .expect("read multichunk cluster topology")
+        .open()
+        .expect("admit 2x1 FakeCuda cluster");
+
+    let slab = opened
+        .runtime
+        .alloc_laid_out(
+            TOTAL_BYTES,
+            &Layout::Slab(SlabSpec {
+                row_bytes: ROW_BYTES,
+                align_rows: 1,
+                halo_bytes: HALF_BYTES,
+            }),
+        )
+        .expect("alloc 5 MiB slab with 2.5 MiB cross-node halo");
+
+    let expected: Vec<u8> = (0..usize::try_from(TOTAL_BYTES).expect("usize"))
+        .map(|i| {
+            ((i.wrapping_mul(31)
+                .wrapping_add((i >> 8).wrapping_mul(17))
+                .wrapping_add(7))
+                & 0xFF) as u8
+        })
+        .collect();
+    opened
+        .runtime
+        .write(slab.clone(), 0, &expected)
+        .expect("multi-chunk slab write");
+
+    let module = opened
+        .runtime
+        .compile(&ModuleSource::new(
+            b".version 8.0\n.target sm_80\n.visible .entry noop(.param .u64 p0, .param .u64 p1, .param .align 8 .b8 p2[16]) { ret; }\n"
+                .to_vec(),
+            vec!["noop".to_owned()],
+        ))
+        .expect("compile noop module");
+
+    let lane_range = [0u8; 8];
+    let slab_origin = [0u8; 16];
+    let args = [
+        Arg::Buffer {
+            id: slab.id,
+            offset_bytes: 0,
+            span_bytes: TOTAL_BYTES,
+        },
+        Arg::Bytes(&lane_range),
+        Arg::Bytes(&slab_origin),
+    ];
+    let geom = LaunchGeometry::new([64, 1, 1], [64, 1, 1]);
+    let lanes = TOTAL_BYTES / ROW_BYTES;
+    // Producer split launch writes each partition's owned 2.5 MiB share, invalidating the remote
+    // worker's 2.5 MiB halo region.
+    opened
+        .runtime
+        .launch_spanned(
+            module,
+            "noop",
+            &args,
+            geom,
+            &LaunchSpan::Split {
+                lane_range_arg: InlineWord {
+                    argument: 1,
+                    offset_bytes: 0,
+                },
+                lanes,
+                own_writes: vec![UnitWrite {
+                    argument: 0,
+                    base_bytes: 0,
+                    bytes_per_unit: ROW_BYTES,
+                    extent: UnitExtent::Whole,
+                }],
+                min_nonzero_u32: Vec::new(),
+                fault_records: Vec::new(),
+                slab_bindings: vec![SlabBinding {
+                    argument: 0,
+                    origin_argument: InlineWord {
+                        argument: 2,
+                        offset_bytes: 0,
+                    },
+                    element_bytes: 4,
+                    local_stride: 0,
+                    read_window: None,
+                }],
+            },
+        )
+        .expect("producer split launch invalidating remote halos");
+
+    // Consumer split launch reads the full 2.5 MiB neighbor halo across the cross-node seam,
+    // triggering a bidirectional 2.5 MiB (3-chunk) mTLS PeerBroadcastChunk transfer.
+    opened
+        .runtime
+        .launch_spanned(
+            module,
+            "noop",
+            &args,
+            geom,
+            &LaunchSpan::Split {
+                lane_range_arg: InlineWord {
+                    argument: 1,
+                    offset_bytes: 0,
+                },
+                lanes,
+                own_writes: Vec::new(),
+                min_nonzero_u32: Vec::new(),
+                fault_records: Vec::new(),
+                slab_bindings: vec![SlabBinding {
+                    argument: 0,
+                    origin_argument: InlineWord {
+                        argument: 2,
+                        offset_bytes: 0,
+                    },
+                    element_bytes: 4,
+                    local_stride: 0,
+                    read_window: Some(SlabReadWindow::LocalHalo {
+                        bytes_per_unit: ROW_BYTES,
+                        before_bytes: HALF_BYTES,
+                        after_bytes: HALF_BYTES,
+                        align_units: 1,
+                    }),
+                }],
+            },
+        )
+        .expect("launch_spanned triggering 2.5 MiB bidirectional cross-node halo exchange");
+
+    opened.runtime.sync().expect("sync after multi-chunk halo");
+    let readback = opened
+        .runtime
+        .read(slab.clone(), 0, TOTAL_BYTES)
+        .expect("multi-chunk slab readback");
+    assert_eq!(readback.len(), expected.len());
+    let mismatches = readback
+        .iter()
+        .zip(expected.iter())
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(
+        mismatches, 0,
+        "expected zero byte mismatches across 5 MiB slab"
+    );
+
+    let stats = opened.runtime.stats();
+    let span = stats.span.expect("span stats");
+    assert_eq!(
+        span.cluster_peer_bytes, TOTAL_BYTES,
+        "expected exact 2 x 2.5 MiB = 5 MiB cross-node mTLS transfer"
+    );
+    assert_eq!(span.peer_bytes, 0);
+    let cluster_stats = stats.cluster.expect("cluster stats");
+    assert_eq!(cluster_stats.workers.len(), 2);
+    for worker in &cluster_stats.workers {
+        assert_eq!(
+            worker.peer_sent_bytes, HALF_BYTES,
+            "expected each worker to send 2.5 MiB (3 chunks) over mTLS"
+        );
+        assert_eq!(
+            worker.peer_received_bytes, HALF_BYTES,
+            "expected each worker to receive 2.5 MiB (3 chunks) over mTLS"
+        );
+    }
+
+    opened.runtime.release(slab).expect("release slab");
+    drop(opened);
+    for child in worker_children.0.drain(..) {
+        let out = child.wait_with_output().expect("wait helper worker");
+        assert!(
+            out.status.success(),
+            "helper worker exited nonzero:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_workers_reaped(worker_tmp.path(), &addrs);
+}
+
+/// Verify two multi-process worker lifecycle hardening guarantees:
+/// 1. Flushing pipelined `write_async` frames followed by an idle pause > `timeout_ms` succeeds
+///    cleanly with zero worker EOF/timeout disconnect noise.
+/// 2. Killing a remote worker mid-run fails closed promptly without hanging and allows clean
+///    teardown of the surviving worker.
+#[test]
+fn tier1_fake_cuda_write_async_idle_pause_and_midrun_worker_crash_fail_closed() {
+    struct ChildGuard(Vec<std::process::Child>);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            for child in &mut self.0 {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("scratch");
+    let worker_tmp = tempfile::tempdir().expect("worker tmp");
+
+    let make_cluster = |name: &str, timeout_ms: u64| {
+        let (cluster_path, addrs, worker_files) = write_gpu_cluster_config_with_mode(
+            dir.path(),
+            name,
+            "fake-cuda",
+            2,
+            1,
+            4 * 1024 * 1024,
+            false,
+            false,
+        );
+        let mut cluster_doc: Value =
+            toml::from_str(&fs::read_to_string(&cluster_path).expect("read cluster toml"))
+                .expect("parse cluster toml");
+        for worker in cluster_doc["workers"]
+            .as_array_mut()
+            .expect("workers array")
+        {
+            worker["timeout_ms"] = Value::from(timeout_ms);
+        }
+        fs::write(
+            &cluster_path,
+            toml::to_string(&cluster_doc).expect("serialize cluster toml"),
+        )
+        .expect("write cluster toml");
+        for wf in &worker_files {
+            let mut w_doc: Value =
+                toml::from_str(&fs::read_to_string(wf).expect("read worker toml"))
+                    .expect("parse worker toml");
+            w_doc["timeout_ms"] = Value::from(timeout_ms);
+            fs::write(wf, toml::to_string(&w_doc).expect("serialize worker toml"))
+                .expect("write worker toml");
+        }
+        let children = ChildGuard(
+            worker_files
+                .into_iter()
+                .map(|worker_path| {
+                    Command::new(std::env::current_exe().expect("integration test binary"))
+                        .env("FABER_TEST_WORKER_CONFIG", &worker_path)
+                        .args([
+                            "--exact",
+                            "cluster_verification_test::helper_cluster_worker_process",
+                            "--nocapture",
+                        ])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::piped())
+                        .spawn()
+                        .expect("spawn helper OS worker process")
+                })
+                .collect(),
+        );
+        (cluster_path, addrs, children)
+    };
+
+    // 1. `write_async` + idle pause (2500 ms) > worker `timeout_ms` (1500 ms) with eof_noise == 0.
+    {
+        let (cluster_path, addrs, mut workers) = make_cluster("idle_after_write_async.toml", 1500);
+        let (mut opened, _receipt) = ClusterTopology::read(&cluster_path)
+            .expect("read idle-pause topology")
+            .open()
+            .expect("open idle-pause cluster");
+
+        let buf = opened
+            .runtime
+            .alloc_zeroed(4096)
+            .expect("alloc buffer for write_async");
+        // Send 36 pipelined `write_async` calls (> flush threshold 32) so `Message::Write { ack: false }`
+        // frames are actually flushed over TCP to the workers before the idle pause.
+        let mut expected = vec![0u8; 36 * 64];
+        for i in 0..36usize {
+            let byte = u8::try_from((i * 7 + 3) & 0xFF).expect("u8");
+            let slice = [byte; 64];
+            expected[i * 64..(i + 1) * 64].copy_from_slice(&slice);
+            opened
+                .runtime
+                .write_async(buf.clone(), u64::try_from(i * 64).expect("u64"), &slice)
+                .expect("pipelined write_async");
+        }
+
+        // Sleep longer than worker `timeout_ms` (2500 ms > 1500 ms).
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+
+        let readback = opened
+            .runtime
+            .read(buf.clone(), 0, u64::try_from(expected.len()).expect("u64"))
+            .expect("read after idle pause > timeout_ms must succeed");
+        assert_eq!(readback, expected);
+
+        opened.runtime.release(buf).expect("release buf");
+        drop(opened);
+
+        let mut eof_noise = 0usize;
+        for child in workers.0.drain(..) {
+            let out = child.wait_with_output().expect("wait idle worker");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success(),
+                "worker failed after idle pause > timeout_ms:\n{stderr}"
+            );
+            if stderr.contains("worker channel ended")
+                || stderr.contains("unexpected end of file")
+                || stderr.contains("Deadline")
+            {
+                eof_noise += 1;
+            }
+        }
+        assert_eq!(
+            eof_noise, 0,
+            "expected zero worker EOF/timeout disconnect noise after write_async + idle pause"
+        );
+        assert_workers_reaped(worker_tmp.path(), &addrs);
+    }
+
+    // 2. Mid-run worker crash fails closed promptly without hanging and tears down cleanly.
+    {
+        let (cluster_path, addrs, mut workers) = make_cluster("midrun_crash.toml", 2500);
+        let (mut opened, _receipt) = ClusterTopology::read(&cluster_path)
+            .expect("read crash topology")
+            .open()
+            .expect("open crash cluster");
+
+        let buf = opened
+            .runtime
+            .alloc_zeroed(1024)
+            .expect("alloc buffer before crash");
+        opened
+            .runtime
+            .write(buf.clone(), 0, &[0x42; 128])
+            .expect("write before crash");
+        opened.runtime.sync().expect("sync before crash");
+
+        // Kill Worker 2's OS process mid-run.
+        let mut crashed = workers.0.pop().expect("worker 2 child");
+        crashed.kill().expect("kill worker 2 mid-run");
+        let _ = crashed.wait();
+
+        let started = std::time::Instant::now();
+        let write_err = opened.runtime.write(buf.clone(), 128, &[0x99; 128]);
+        let sync_err = opened.runtime.sync();
+        assert!(
+            write_err.is_err() || sync_err.is_err(),
+            "expected operation after mid-run worker crash to fail closed"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "mid-run worker crash hung instead of failing closed promptly ({:?})",
+            started.elapsed()
+        );
+
+        let teardown_started = std::time::Instant::now();
+        drop(opened);
+        let survivor = workers
+            .0
+            .pop()
+            .expect("worker 1 child")
+            .wait_with_output()
+            .expect("wait surviving worker 1");
+        assert!(
+            teardown_started.elapsed() < std::time::Duration::from_secs(10),
+            "teardown after worker crash hung ({:?})",
+            teardown_started.elapsed()
+        );
+        assert!(
+            survivor.status.success(),
+            "surviving worker 1 failed to shut down cleanly:\n{}",
+            String::from_utf8_lossy(&survivor.stderr)
+        );
+        assert_workers_reaped(worker_tmp.path(), &addrs);
+    }
+}
+
+/// Verify that a recoverable deferred `AllocZeroed` OOM on a remote worker leaves
+/// subsequent `RetireCompleted` barriers and work intact on the same admitted OS worker processes.
+#[test]
+fn tier1_fake_cuda_retire_completed_after_deferred_alloc_zeroed_oom() {
+    struct ChildGuard(Vec<std::process::Child>);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            for child in &mut self.0 {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("scratch");
+    let worker_tmp = tempfile::tempdir().expect("worker tmp");
+    let (cluster_path, addrs, worker_files) = write_gpu_cluster_config_with_mode(
+        dir.path(),
+        "fake_cuda_2x2_retire_after_oom.toml",
+        "fake-cuda",
+        2,
+        2,
+        1024, // coordinator sees 1024 B/partition (2048 B/worker)
+        false,
+        false,
+    );
+    // Shrink Worker 1's actual partition 0 budget to 512 B (while keeping Worker 1's total
+    // budget equal to 2048 B for admission) so a 768 B deferred `AllocZeroed` passes coordinator
+    // pre-checks and triggers a genuine worker-side `FaultCode::Budget`.
+    let mut w1_doc: Value =
+        toml::from_str(&fs::read_to_string(&worker_files[0]).expect("read w1 toml"))
+            .expect("parse w1 toml");
+    w1_doc["partitions"][0]["budget_bytes"] = Value::from(512u64);
+    w1_doc["partitions"][1]["budget_bytes"] = Value::from(1536u64);
+    fs::write(
+        &worker_files[0],
+        toml::to_string(&w1_doc).expect("serialize w1 toml"),
+    )
+    .expect("write adjusted w1 toml");
+
+    let mut worker_children = ChildGuard(
+        worker_files
+            .into_iter()
+            .map(|worker_path| {
+                Command::new(std::env::current_exe().expect("integration test binary"))
+                    .env("FABER_TEST_WORKER_CONFIG", &worker_path)
+                    .args([
+                        "--exact",
+                        "cluster_verification_test::helper_cluster_worker_process",
+                        "--nocapture",
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .expect("spawn helper OS worker process")
+            })
+            .collect(),
+    );
+
+    let (mut opened, _receipt) = ClusterTopology::read(&cluster_path)
+        .expect("read retire-after-oom topology")
+        .open()
+        .expect("open 2x1 FakeCuda cluster");
+
+    // 1. Trigger deferred `AllocZeroed` OOM (pipelined on alloc_zeroed, surfaced at sync/read).
+    let maybe_oversize = opened.runtime.alloc_zeroed(768);
+    let oom_err = match maybe_oversize {
+        Err(err) => err,
+        Ok(handle) => {
+            let sync_err = opened
+                .runtime
+                .sync()
+                .expect_err("deferred AllocZeroed OOM must surface on sync");
+            drop(opened.runtime.release(handle));
+            sync_err
+        }
+    };
+    assert_eq!(oom_err.code, "E_DEVICE_OUT_OF_MEMORY");
+    assert!(oom_err.retryable);
+
+    // 2. Continue using the same admitted cluster through enough sync/read cycles to exercise
+    //    completion tracking and retirement cleanly without `FaultCode::Dependency`.
+    let ok_buf = opened
+        .runtime
+        .alloc_zeroed(256)
+        .expect("post-OOM alloc_zeroed must succeed");
+    let module = opened
+        .runtime
+        .compile(&ModuleSource::new(
+            b".version 8.0\n.target sm_80\n.visible .entry noop(.param .u64 p0) { ret; }\n"
+                .to_vec(),
+            vec!["noop".to_owned()],
+        ))
+        .expect("post-OOM compile must succeed");
+    for step in 0u8..16 {
+        let payload = [step.wrapping_add(1); 64];
+        opened
+            .runtime
+            .write(ok_buf.clone(), 0, &payload)
+            .expect("post-OOM write");
+        opened
+            .runtime
+            .launch(
+                module,
+                "noop",
+                &[Arg::Buffer {
+                    id: ok_buf.id,
+                    offset_bytes: 0,
+                    span_bytes: 256,
+                }],
+                LaunchGeometry::new([1, 1, 1], [32, 1, 1]),
+            )
+            .expect("post-OOM launch");
+        opened.runtime.sync().expect("post-OOM sync");
+        let got = opened
+            .runtime
+            .read(ok_buf.clone(), 0, 64)
+            .expect("post-OOM readback");
+        assert_eq!(got, payload);
+    }
+
+    opened.runtime.release(ok_buf).expect("release ok_buf");
+    drop(opened);
+    for child in worker_children.0.drain(..) {
+        let out = child.wait_with_output().expect("wait helper worker");
+        assert!(
+            out.status.success(),
+            "helper worker failed on clean shutdown:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_workers_reaped(worker_tmp.path(), &addrs);
 }
 
 /// Tier 3 (hub RTX 5070, `verify:cuda`): 2 OS worker processes × 4 CUDA partitions on GPU 0
