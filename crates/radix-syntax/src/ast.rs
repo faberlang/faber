@@ -2914,8 +2914,10 @@ pub struct EmbedExpr {
 /// `Binary(Is, ...)` shape (value equality synonym).
 #[derive(Debug)]
 pub struct TypeCheckExpr {
-    /// `verum` for `est`, `falsum` for `non est`.
+    /// `verum` for `⊨` / `est`, `falsum` for `⊭` / `non est`.
     pub positive: bool,
+    /// Whether authored with the universal `⊨` / `⊭` glyphs rather than legacy `est` / `non est`.
+    pub used_glyph: bool,
     /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
     /// Written type predicate; variant/type resolution is deferred.

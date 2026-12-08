@@ -495,6 +495,20 @@ role = "equality"
 claiming_slots = ["equality_tail"]
 
 [[glyphs]]
+glyph = "⊨"
+codepoint = "U+22A8"
+unicode_name = "TRUE"
+role = "equality"
+claiming_slots = ["equality_tail"]
+
+[[glyphs]]
+glyph = "⊭"
+codepoint = "U+22AD"
+unicode_name = "NOT TRUE"
+role = "equality"
+claiming_slots = ["equality_tail"]
+
+[[glyphs]]
 glyph = "≼"
 codepoint = "U+227C"
 unicode_name = "PRECEDES OR EQUAL TO"
@@ -1798,7 +1812,7 @@ equality   := comparison equality_tail*
 # meaning (D23.1): a value comparison with a `comparison` on the right, and a
 # type test (`est` / `non est`) with a *type* on the right.
 equality_tail := ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison
-               | ('est' | 'non' 'est') type_annotation
+               | ('⊨' | '⊭' | 'est' | 'non' 'est') type_annotation
 comparison := format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
 # Ordering operators use the canonical Unicode glyphs `≺`/`≻`/`≼`/`≽`;
 # membership uses the glyphs `∈`/`∉` (element of / not an element of);

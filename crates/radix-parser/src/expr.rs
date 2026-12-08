@@ -423,20 +423,22 @@ impl Parser {
                 left = self.binary_expr(start, left, BinOp::NotEq, right)?;
                 continue;
             }
-            let op = if self.eat_keyword_ident(TokenKind::Non) {
+            let (op, used_type_glyph) = if self.eat_keyword_ident(TokenKind::Non) {
                 if self.eat_keyword_ident(TokenKind::Est) {
-                    BinOp::IsNot
+                    (BinOp::IsNot, false)
                 } else {
                     return Err(self.expected_expression_error(DiagnosticId::EqualityNotMissingIs));
                 }
             } else {
-                let op = match self.peek().kind {
-                    TokenKind::EqEq => BinOp::Eq,                 // ≡
-                    TokenKind::ApproxEq => BinOp::ApproxEq,       // ≅
-                    TokenKind::ApproxNotEq => BinOp::ApproxNotEq, // ≇
-                    TokenKind::FuzzyEq => BinOp::FuzzyEq,         // ≈
-                    TokenKind::FuzzyNotEq => BinOp::FuzzyNotEq,   // ≉
-                    TokenKind::BangEq => BinOp::NotEq,            // ≢
+                let (op, used_type_glyph) = match self.peek().kind {
+                    TokenKind::EqEq => (BinOp::Eq, false),                 // ≡
+                    TokenKind::ApproxEq => (BinOp::ApproxEq, false),       // ≅
+                    TokenKind::ApproxNotEq => (BinOp::ApproxNotEq, false), // ≇
+                    TokenKind::FuzzyEq => (BinOp::FuzzyEq, false),         // ≈
+                    TokenKind::FuzzyNotEq => (BinOp::FuzzyNotEq, false),   // ≉
+                    TokenKind::BangEq => (BinOp::NotEq, false),            // ≢
+                    TokenKind::Satisfies => (BinOp::Is, true),             // ⊨
+                    TokenKind::NotSatisfies => (BinOp::IsNot, true),       // ⊭
                     TokenKind::RetiredGlyph {
                         canonical: radix_lexer::CanonicalGlyphToken::BangEq,
                         id,
@@ -445,23 +447,26 @@ impl Parser {
                         {
                             break;
                         }
-                        BinOp::NotEq
+                        (BinOp::NotEq, false)
                     }
-                    _ if self.check_keyword_ident(TokenKind::Est) => BinOp::Is,
+                    _ if self.check_keyword_ident(TokenKind::Est) => (BinOp::Is, false),
                     _ => break,
                 };
                 self.advance();
                 // EDGE: `expr est non ...` is a common misspelling of `expr non est ...`.
                 // Reject eagerly so the user gets a clear diagnostic instead of a silent
                 // parse as `expr est (non ...)` with a later type error.
-                if matches!(op, BinOp::Is) && self.check_keyword_ident(TokenKind::Non) {
+                if !used_type_glyph
+                    && matches!(op, BinOp::Is)
+                    && self.check_keyword_ident(TokenKind::Non)
+                {
                     return Err(self.expected_expression_error(DiagnosticId::IsNotSpelling));
                 }
-                op
+                (op, used_type_glyph)
             };
 
-            // `est`/`non est` takes a type, never a value operand. Delegating
-            // directly to type grammar avoids changing classification based
+            // `⊨`/`⊭` and legacy `est`/`non est` take a type, never a value operand.
+            // Delegating directly to type grammar avoids changing classification based
             // on declarations visible here; name resolution diagnoses a value
             // name used where this type is required.
             let positive = matches!(op, BinOp::Is);
@@ -474,6 +479,7 @@ impl Parser {
                     id,
                     kind: ExprKind::TypeCheck(TypeCheckExpr {
                         positive,
+                        used_glyph: used_type_glyph,
                         expr: Box::new(left),
                         ty,
                     }),

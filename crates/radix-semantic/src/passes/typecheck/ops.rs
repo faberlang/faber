@@ -607,9 +607,14 @@ impl TypeChecker<'_> {
     fn check_coalesce(&mut self, lhs: &mut HirExpression, rhs: &mut HirExpression) -> TypeId {
         let failable_before = self.failable_calls.checked;
         let mut lhs_ty = self.check_expr(lhs);
-        // A flow-refined optional binding still has an optional storage slot.
-        // Coalescing that slot remains valid even on a non-null fallthrough.
-        if let HirExpressionKind::Path(def_id) = lhs.kind
+        // A flow-refined optional binding that was narrowed to a non-optional
+        // type still has an optional storage slot, so coalescing remains valid
+        // on a non-null fallthrough. Keep an already-optional narrowed type
+        // (such as `int ∪ none` narrowed from `int ∪ string ∪ none`).
+        if !matches!(
+            self.types.get(self.resolve_inferred_type(lhs_ty)),
+            Type::Option(_)
+        ) && let HirExpressionKind::Path(def_id) = lhs.kind
             && let Some(base) = self.flow.flow_bases.get(&def_id)
             && matches!(
                 self.types.get(self.resolve_inferred_type(base.ty)),

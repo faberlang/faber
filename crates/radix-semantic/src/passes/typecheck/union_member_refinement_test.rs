@@ -356,3 +356,102 @@ fn enum_variant_refinement_reaches_initializer_funnel() {
         "{CARRIER}functio probe(Carrier r) → textus {{\n    adfirma r est DetailCarrier\n    sit textus body ← r.detail.body\n    redde body\n}}"
     ));
 }
+
+#[test]
+fn union_type_set_satisfaction_narrows_both_branches_without_dead_warning() {
+    let source = r#"
+typus Scalar = numerus ∪ textus
+
+functio inline_pos(numerus ∪ textus ∪ bivalens x) → bivalens {
+    si x ⊨ numerus ∪ textus {
+        si x ⊨ numerus {
+            sit numerus n ← x + 1
+            redde n ≻ 0
+        }
+        sit textus s ← x
+        redde s.longitudo() ≻ 0
+    }
+    redde x
+}
+
+functio alias_neg(numerus ∪ textus ∪ bivalens x) → bivalens {
+    si x ⊭ Scalar {
+        redde x
+    }
+    si x ⊨ numerus {
+        redde x ≻ 0
+    }
+    sit textus s ← x
+    redde s.longitudo() ≻ 0
+}
+
+functio legacy_union(numerus ∪ textus ∪ bivalens x) → bivalens {
+    si x est numerus ∪ textus {
+        redde falsum
+    }
+    redde x
+}
+
+functio partial_overlap(numerus ∪ textus ∪ bivalens x) → numerus {
+    si x ⊨ numerus ∪ fractus {
+        redde x + 1
+    }
+    si x ⊨ textus {
+        redde x.longitudo()
+    }
+    sit bivalens b ← x
+    si b {
+        redde 1
+    }
+    redde 0
+}
+
+functio nullable_subset(numerus ∪ textus ∪ nihil x) → numerus {
+    si x ⊨ numerus ∪ nihil {
+        redde x vel 0
+    }
+    redde x.longitudo()
+}
+"#;
+    let unit = test_support::analyze_source_la(source);
+    assert!(
+        unit.is_ok(),
+        "union type-set narrowing must typecheck cleanly: {:?}",
+        unit.diagnostics
+    );
+    assert!(
+        !unit.diagnostics.iter().any(|d| {
+            d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WarnTypeTestMemberAbsent023)
+        }),
+        "non-empty union intersection must not emit W0041: {:?}",
+        unit.diagnostics
+    );
+}
+
+#[test]
+fn disjoint_union_type_set_warns_w0041_rendering_union_instead_of_any() {
+    let unit = test_support::analyze_source_la(
+        r"
+functio probe(numerus ∪ textus x) → bivalens {
+    redde x ⊨ fractus ∪ bivalens
+}
+",
+    );
+    let warning = unit
+        .diagnostics
+        .iter()
+        .find(|d| {
+            d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WarnTypeTestMemberAbsent023)
+        })
+        .unwrap_or_else(|| panic!("expected W0041, got {:?}", unit.diagnostics));
+    let tested = warning
+        .args
+        .iter()
+        .find(|arg| arg.name == "type")
+        .map(|arg| arg.value.as_str())
+        .unwrap_or("");
+    assert!(
+        tested.contains('∪') && tested.contains("fractus") && tested.contains("bivalens"),
+        "expected W0041 type arg to render the tested union rather than `ignotum`/`any`, got `{tested}`"
+    );
+}

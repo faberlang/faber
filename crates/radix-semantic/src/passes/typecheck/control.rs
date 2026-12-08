@@ -1293,7 +1293,7 @@ impl TypeChecker<'_> {
         &mut self,
         positive: bool,
         expr: &HirExpression,
-        member: TypeId,
+        target: TypeId,
     ) -> LeafRefinement {
         let HirExpressionKind::Path(def_id) = &expr.kind else {
             return (None, None);
@@ -1305,27 +1305,37 @@ impl TypeChecker<'_> {
             return (None, None);
         }
         let binding_ty = self.resolve_inferred_type(binding.ty);
-        let Some(members) = self.union_members_of(binding_ty) else {
+        let Some(operand_members) = self.union_members_of(binding_ty) else {
             return (None, None);
         };
-        let member = self.resolve_inferred_type(member);
-        if !members
-            .iter()
-            .copied()
-            .any(|candidate| self.member_type_equals(candidate, member))
-        {
+        let target_members = self.type_check_target_members(target);
+        let mut matched = Vec::new();
+        let mut complement = Vec::new();
+        for candidate in operand_members {
+            if target_members
+                .iter()
+                .copied()
+                .any(|t| self.member_type_equals(candidate, t))
+            {
+                matched.push(candidate);
+            } else {
+                complement.push(candidate);
+            }
+        }
+        if matched.is_empty() {
             return (None, None);
         }
-        let remainder = self.peel_member_type(binding_ty, member);
+        let matched_ty = self.collapse_union_members(matched);
+        let complement_ty = self.collapse_union_members(complement);
         if positive {
             (
-                Some((FactKey::Binding(*def_id), FactValue::ty(member))),
-                remainder.map(|ty| (FactKey::Binding(*def_id), FactValue::ty(ty))),
+                matched_ty.map(|ty| (FactKey::Binding(*def_id), FactValue::ty(ty))),
+                complement_ty.map(|ty| (FactKey::Binding(*def_id), FactValue::ty(ty))),
             )
         } else {
             (
-                remainder.map(|ty| (FactKey::Binding(*def_id), FactValue::ty(ty))),
-                Some((FactKey::Binding(*def_id), FactValue::ty(member))),
+                complement_ty.map(|ty| (FactKey::Binding(*def_id), FactValue::ty(ty))),
+                matched_ty.map(|ty| (FactKey::Binding(*def_id), FactValue::ty(ty))),
             )
         }
     }
@@ -1424,21 +1434,31 @@ impl TypeChecker<'_> {
     pub(crate) fn warn_dead_type_test(
         &mut self,
         operand_ty: TypeId,
-        member: TypeId,
+        target: TypeId,
         span: radix_lexer::Span,
     ) {
         let Some(members) = self.union_members_of(operand_ty) else {
             return;
         };
-        let member = self.resolve_inferred_type(member);
-        if members
-            .iter()
-            .copied()
-            .any(|candidate| self.member_type_equals(candidate, member))
-        {
+        let target = self.resolve_inferred_type(target);
+        let target_members = self.type_check_target_members(target);
+        if target_members.iter().copied().any(|wanted| {
+            members
+                .iter()
+                .copied()
+                .any(|candidate| self.member_type_equals(candidate, wanted))
+        }) {
             return;
         }
-        let member_display = self.display_union_constituent(member);
+        let member_display = if target_members.len() > 1 {
+            target_members
+                .iter()
+                .map(|candidate| self.display_union_constituent(*candidate))
+                .collect::<Vec<_>>()
+                .join(" ∪ ")
+        } else {
+            self.display_union_constituent(target)
+        };
         let operand_display = members
             .iter()
             .map(|candidate| self.display_union_constituent(*candidate))
@@ -1450,6 +1470,87 @@ impl TypeChecker<'_> {
             span,
             &[("type", member_display), ("union", operand_display)],
         );
+    }
+
+    /// Expand a type-check RHS into its tested constituent types.
+    ///
+    /// Follows aliases, access wrappers, unions, and options (`T ∪ none`)
+    /// recursively while keeping nominal types (including enums) intact as
+    /// single tested members.
+    fn type_check_target_members(&mut self, ty: TypeId) -> Vec<TypeId> {
+        let mut out = Vec::new();
+        self.collect_type_check_target_members(ty, 0, &mut out);
+        out
+    }
+
+    fn collect_type_check_target_members(&mut self, ty: TypeId, depth: u8, out: &mut Vec<TypeId>) {
+        if depth >= 8 {
+            if !out
+                .iter()
+                .any(|existing| self.member_type_equals(*existing, ty))
+            {
+                out.push(ty);
+            }
+            return;
+        }
+        let resolved = self.resolve_inferred_type(ty);
+        match self.types.get(resolved).clone() {
+            Type::Alias(_, inner) | Type::Ref(_, inner) => {
+                self.collect_type_check_target_members(inner, depth + 1, out);
+            }
+            Type::Union(members) => {
+                for member in members {
+                    self.collect_type_check_target_members(member, depth + 1, out);
+                }
+            }
+            Type::Option(inner) => {
+                self.collect_type_check_target_members(inner, depth + 1, out);
+                let nihil = self.types.primitive(Primitive::None);
+                if !out
+                    .iter()
+                    .any(|existing| self.member_type_equals(*existing, nihil))
+                {
+                    out.push(nihil);
+                }
+            }
+            _ => {
+                if !out
+                    .iter()
+                    .any(|existing| self.member_type_equals(*existing, resolved))
+                {
+                    out.push(resolved);
+                }
+            }
+        }
+    }
+
+    /// Re-intern a non-empty subset of union constituents in canonical form,
+    /// matching `lower_union_type` (`Option` for nullable subsets, single type
+    /// for singletons, `Union` for multi-member non-nullable subsets).
+    fn collapse_union_members(&mut self, members: Vec<TypeId>) -> Option<TypeId> {
+        let nihil = self.types.primitive(Primitive::None);
+        let mut had_nihil = false;
+        let mut non_nil = Vec::with_capacity(members.len());
+        for member in members {
+            if self.member_type_equals(member, nihil) {
+                had_nihil = true;
+            } else {
+                non_nil.push(member);
+            }
+        }
+        non_nil.sort_unstable_by_key(|candidate| candidate.0);
+        non_nil.dedup_by(|a, b| self.member_type_equals(*a, *b));
+        match (non_nil.len(), had_nihil) {
+            (0, false) => None,
+            (0, true) => Some(nihil),
+            (1, false) => Some(non_nil.remove(0)),
+            (1, true) => Some(self.types.option(non_nil.remove(0))),
+            (_, false) => Some(self.types.intern(Type::Union(non_nil))),
+            (_, true) => {
+                let inner = self.types.intern(Type::Union(non_nil));
+                Some(self.types.option(inner))
+            }
+        }
     }
 
     /// Compare member types after following outer aliases and substitutions.

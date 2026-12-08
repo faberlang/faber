@@ -1117,6 +1117,26 @@ fn lexes_logical_not_sign_distinct_from_bitwise_not() {
 }
 
 #[test]
+fn lexes_type_satisfaction_glyphs_and_diagnoses_models_homoglyph() {
+    let result = lex("⊨ ⊭");
+    assert!(
+        result.errors.is_empty(),
+        "unexpected errors: {:?}",
+        result.errors
+    );
+    let kinds: Vec<TokenKind> = result.tokens.iter().map(|t| t.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            TokenKind::Satisfies,
+            TokenKind::NotSatisfies,
+            TokenKind::Eof
+        ]
+    );
+    assert_homoglyph_did_you_mean("x ⊧ int", "⊧", "⊨");
+}
+
+#[test]
 fn lexes_arrow_shift_operators() {
     let result = lex("→ ⇥ ⇐ ⇒ ↦ ∷");
     assert!(result.errors.is_empty());

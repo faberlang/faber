@@ -814,6 +814,12 @@ fn resolve_est_type_target(
     ty: &TypeExpr,
     errors: &mut Vec<SemanticError>,
 ) {
+    if let TypeExprKind::Union(members) = &ty.kind {
+        for member in members {
+            resolve_est_type_target(resolver, interner, member, errors);
+        }
+        return;
+    }
     if est_target_variant(resolver, ty).is_some() {
         return;
     }

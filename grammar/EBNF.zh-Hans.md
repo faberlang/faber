@@ -443,7 +443,7 @@ et_expr ::= equality (('且') equality)*
 # [216] equality
 equality ::= comparison equality_tail*
 # [217] equality_tail
-equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('是' | '非' '是') type_annotation
+equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('⊨' | '⊭' | '是' | '非' '是') type_annotation
 # [218] comparison
 comparison ::= format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
 # [219] format_expr

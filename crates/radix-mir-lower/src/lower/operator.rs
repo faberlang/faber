@@ -131,7 +131,8 @@ impl FunctionBuilder<'_> {
     }
 
     /// Carry the target type for runtime variant testing; null-presence tests use the dedicated
-    /// unary operation.
+    /// unary operation. Union and optional target sets evaluate the operand once and combine
+    /// per-constituent checks with boolean OR (negated once for negative polarity).
     pub(super) fn lower_type_check(
         &mut self,
         positive: bool,
@@ -141,16 +142,52 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let operand = self.lower_expr_value(expr)?;
         let result_ty = self.expr_ty(outer)?;
-        // Null tests inspect presence, not variant identity; retain the unary nil-probe path.
-        if matches!(self.types.get(ty), Type::Primitive(Primitive::None)) {
-            return Some(self.lower_nil_test(positive, operand, result_ty, outer.span));
+        let targets = flatten_type_check_targets(self.types, ty);
+        if targets.len() <= 1 {
+            let target = targets.first().copied().unwrap_or(ty);
+            // Null tests inspect presence, not variant identity; retain the unary nil-probe path.
+            if matches!(self.types.get(target), Type::Primitive(Primitive::None)) {
+                return Some(self.lower_nil_test(positive, operand, result_ty, outer.span));
+            }
+            return Some(self.runtime_call_value(
+                MirIntrinsic::TypeCheck(MirTypeCheckOp { positive, ty: MirType::semantic(target) }),
+                vec![operand],
+                result_ty,
+                outer.span,
+            ));
         }
-        Some(self.runtime_call_value(
-            MirIntrinsic::TypeCheck(MirTypeCheckOp { positive, ty: MirType::semantic(ty) }),
-            vec![operand],
-            result_ty,
-            outer.span,
-        ))
+
+        let mut acc: Option<MirOperand> = None;
+        for target in targets {
+            let check = if matches!(self.types.get(target), Type::Primitive(Primitive::None)) {
+                self.lower_nil_test(true, operand.clone(), result_ty, outer.span)
+            } else {
+                self.runtime_call_value(
+                    MirIntrinsic::TypeCheck(MirTypeCheckOp { positive: true, ty: MirType::semantic(target) }),
+                    vec![operand.clone()],
+                    result_ty,
+                    outer.span,
+                )
+            };
+            acc = Some(match acc {
+                None => check,
+                Some(prev) => self.assign_temp(
+                    MirValueKind::Binary { op: MirBinOp::Or, lhs: prev, rhs: check },
+                    result_ty,
+                    outer.span,
+                ),
+            });
+        }
+        let combined = acc?;
+        if positive {
+            Some(combined)
+        } else {
+            Some(self.assign_temp(
+                MirValueKind::Unary { op: MirUnOp::Not, operand: combined },
+                result_ty,
+                outer.span,
+            ))
+        }
     }
 
     /// Dispatch a typed binary expression by operand family before scalar primitive lowering.
@@ -1020,6 +1057,47 @@ impl FunctionBuilder<'_> {
         }
 
         Some(MirOperand::Temp(result))
+    }
+}
+
+/// Expand a `TypeCheck` target type into its tested constituent types.
+///
+/// Follows aliases, access wrappers, unions, and options (`T ∪ none`) so
+/// MIR lowering can emit single-constituent tag/nil checks combined by OR.
+fn flatten_type_check_targets(types: &radix_types::TypeTable, ty: TypeId) -> Vec<TypeId> {
+    let mut out = Vec::new();
+    collect_type_check_targets(types, ty, 0, &mut out);
+    out
+}
+
+fn collect_type_check_targets(types: &radix_types::TypeTable, ty: TypeId, depth: u8, out: &mut Vec<TypeId>) {
+    if depth >= 8 {
+        if !out.iter().any(|existing| types.equals(*existing, ty)) {
+            out.push(ty);
+        }
+        return;
+    }
+    match types.get(ty).clone() {
+        Type::Alias(_, inner) | Type::Ref(_, inner) => {
+            collect_type_check_targets(types, inner, depth + 1, out);
+        }
+        Type::Union(members) => {
+            for member in members {
+                collect_type_check_targets(types, member, depth + 1, out);
+            }
+        }
+        Type::Option(inner) => {
+            collect_type_check_targets(types, inner, depth + 1, out);
+            let nihil = types.primitive(Primitive::None);
+            if !out.iter().any(|existing| types.equals(*existing, nihil)) {
+                out.push(nihil);
+            }
+        }
+        _ => {
+            if !out.iter().any(|existing| types.equals(*existing, ty)) {
+                out.push(ty);
+            }
+        }
     }
 }
 

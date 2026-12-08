@@ -178,7 +178,7 @@ impl Lowerer<'_> {
     /// Access markers describe acquisition sites, not stored element types.
     /// Reject them before lowering the nested carrier so `lista<copy T>` and
     /// its ref/mut/own counterparts cannot become type-table facts.
-    fn lower_nested_type(&mut self, ty: &TypeExpr) -> TypeId {
+    pub(super) fn lower_nested_type(&mut self, ty: &TypeExpr) -> TypeId {
         if ty.mode.is_some() {
             self.error(radix_diagnostics::DiagnosticId::NestedAccessMarker);
             return self.types.intern(Type::Error);

@@ -3229,6 +3229,11 @@ impl Lowerer<'_> {
         tc: &radix_syntax::TypeCheckExpr,
         owner: HirId,
     ) -> HirExpressionKind {
+        if tc.used_glyph {
+            self.presentation
+                .exprs
+                .mark(owner, radix_hir::HirExprMarkKind::Glyph);
+        }
         let expr = lower_expr(self, &tc.expr);
         let ty = self.lower_est_target_type(tc, owner);
         HirExpressionKind::TypeCheck {
@@ -3238,13 +3243,14 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Lower the right-hand side of an `est` test.
+    /// Lower the right-hand side of a `⊨`/`⊭` (or legacy `est`) test.
     ///
     /// An enum-variant name targets its member type, represented as
     /// `Type::Struct(variant_def)`, without looking it up as an ordinary type.
-    /// Other targets use authored-type lowering at `owner`'s type-check target
-    /// site. This chooses target identity, not whether the test is meaningful
-    /// for the left-hand operand.
+    /// A union RHS that mentions enum variants lowers each constituent with the
+    /// same variant rule and interns the resulting union; other targets use
+    /// authored-type lowering at `owner`'s type-check target site. This chooses
+    /// target identity, not whether the test is meaningful for the operand.
     fn lower_est_target_type(&mut self, tc: &radix_syntax::TypeCheckExpr, owner: HirId) -> TypeId {
         if let Some(variant_def) = crate::passes::resolve::est_target_variant(self.resolver, &tc.ty)
         {
@@ -3253,6 +3259,44 @@ impl Lowerer<'_> {
                 self.record_variant_path(variant_def, &path);
             }
             return self.types.intern(crate::Type::Struct(variant_def));
+        }
+        if let TypeExprKind::Union(members) = &tc.ty.kind
+            && members
+                .iter()
+                .any(|m| crate::passes::resolve::est_target_variant(self.resolver, m).is_some())
+        {
+            let mut lowered_members = Vec::with_capacity(members.len());
+            let mut had_none = false;
+            for member in members {
+                if let Some(variant_def) =
+                    crate::passes::resolve::est_target_variant(self.resolver, member)
+                {
+                    if let TypeExprKind::Qualified(path, _) = &member.kind {
+                        let path = path.iter().map(|segment| segment.name).collect::<Vec<_>>();
+                        self.record_variant_path(variant_def, &path);
+                    }
+                    lowered_members.push(self.types.intern(crate::Type::Struct(variant_def)));
+                } else {
+                    let ty = self.lower_nested_type(member);
+                    if matches!(self.types.get(ty), crate::Type::Primitive(Primitive::None)) {
+                        had_none = true;
+                    } else {
+                        lowered_members.push(ty);
+                    }
+                }
+            }
+            lowered_members.sort_by_key(|id| (self.types.union_member_sort_key(*id).0, id.0));
+            lowered_members.dedup_by(|a, b| self.types.equals(*a, *b));
+            let base = match lowered_members.as_slice() {
+                [] => return self.types.primitive(Primitive::None),
+                [only] => *only,
+                many => self.types.intern(crate::Type::Union(many.to_vec())),
+            };
+            return if had_none {
+                self.types.option(base)
+            } else {
+                base
+            };
         }
         self.lower_authored_type(
             radix_hir::HirTypeSite {

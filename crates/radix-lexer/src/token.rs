@@ -669,6 +669,10 @@ pub enum TokenKind {
     FuzzyNotEq, // ≉ tolerance compare negation
     /// Exact-inequality glyph `≢`.
     BangEq, // ≢
+    /// Type satisfaction glyph `⊨` (`U+22A8`, `TRUE`).
+    Satisfies, // ⊨
+    /// Negated type satisfaction glyph `⊭` (`U+22AD`, `NOT TRUE`).
+    NotSatisfies, // ⊭
     /// Reserved inequality variant with no current scanner spelling.
     BangEqEq, // reserved; no source form
     /// Strict less-than glyph `≺`.

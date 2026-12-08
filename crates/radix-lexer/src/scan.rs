@@ -578,6 +578,8 @@ impl<'a> Lexer<'a> {
             '←' => TokenKind::Assign,
             '≡' => TokenKind::EqEq,
             '≢' => TokenKind::BangEq,
+            '⊨' => TokenKind::Satisfies,
+            '⊭' => TokenKind::NotSatisfies,
             '≅' => TokenKind::ApproxEq,
             '≇' => TokenKind::ApproxNotEq,
             '≈' => TokenKind::FuzzyEq,
@@ -1643,6 +1645,8 @@ fn homoglyph_suggestion(c: char) -> Option<&'static str> {
         // Heavy dingbat variants are not the exact conditional operator scalars.
         '✔' => Some("✓"),
         '✘' => Some("✗"),
+        // U+22A7 MODELS looks like `⊨` (U+22A8 TRUE, type satisfaction).
+        '⊧' => Some("⊨"),
         // U+22EF MIDLINE HORIZONTAL ELLIPSIS looks like the closed range glyph
         // `…` (U+2026) and is commonly produced by math/CJK PDF text extraction.
         '⋯' => Some("…"),

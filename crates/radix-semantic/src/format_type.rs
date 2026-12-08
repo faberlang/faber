@@ -488,7 +488,17 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
             let args: Vec<String> = elements.iter().map(|e| rec(*e)).collect();
             format!("{}<{}>", kw_word(TokenKind::Iuncta), args.join(", "))
         }
-        Type::Union(_) => type_word(TypeBindingKind::Primitive(Primitive::Unknown)).to_owned(),
+        Type::Union(members) => {
+            if members.is_empty() {
+                type_word(TypeBindingKind::Primitive(Primitive::Unknown)).to_owned()
+            } else {
+                members
+                    .iter()
+                    .map(|member| rec(*member))
+                    .collect::<Vec<_>>()
+                    .join(" ∪ ")
+            }
+        }
         Type::Intersection(members) => members
             .iter()
             .map(|member| rec(*member))

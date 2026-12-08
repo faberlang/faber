@@ -278,3 +278,62 @@ fn carried_negation_seeds_but_bit_not_does_not() {
     assert!(builder.carried_seeds.contains(&emitted[0].0));
     assert!(!builder.carried_seeds.contains(&emitted[1].0));
 }
+
+#[test]
+fn union_type_check_lowers_to_constituent_or_chain_and_negation() {
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let str_ty = types.primitive(Primitive::String);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let subject_ty = types.intern(radix_types::Type::Union(vec![int_ty, str_ty, bool_ty]));
+    let target_ty = types.intern(radix_types::Type::Union(vec![int_ty, str_ty]));
+
+    let mut builder = FunctionBuilder::new(&types);
+    builder.add_test_binding(DefId(1), MirType::semantic(subject_ty), false);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let operand = path_expr(1, DefId(1), subject_ty);
+    let outer = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::TypeCheck { positive: false, expr: Box::new(operand.clone()), ty: target_ty },
+        ty: Some(bool_ty),
+        span: Span::default(),
+    };
+    builder
+        .lower_type_check(false, target_ty, &operand, &outer)
+        .expect("union type check lowering");
+
+    let stmts = &builder.blocks[entry.0 as usize].statements;
+    let type_check_calls = stmts
+        .iter()
+        .filter(|s| {
+            matches!(
+                &s.kind,
+                MirStatementKind::RuntimeCall {
+                    call: radix_mir::MirRuntimeCall {
+                        intrinsic: radix_mir::MirIntrinsic::TypeCheck(op),
+                        ..
+                    },
+                    ..
+                } if op.positive
+            )
+        })
+        .count();
+    let has_or = stmts.iter().any(|s| {
+        matches!(
+            &s.kind,
+            MirStatementKind::Assign { value, .. }
+                if matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Or, .. })
+        )
+    });
+    let has_not = stmts.iter().any(|s| {
+        matches!(
+            &s.kind,
+            MirStatementKind::Assign { value, .. }
+                if matches!(value.kind, MirValueKind::Unary { op: MirUnOp::Not, .. })
+        )
+    });
+    assert_eq!(type_check_calls, 2, "expected one TypeCheck call per union constituent");
+    assert!(has_or, "expected MirBinOp::Or combining union constituents");
+    assert!(has_not, "expected MirUnOp::Not for negative polarity (⊭)");
+}

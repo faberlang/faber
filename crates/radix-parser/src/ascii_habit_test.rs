@@ -131,6 +131,17 @@ fn ascii_tilde_names_bitwise_not_and_recovers_without_cascading() {
 }
 
 #[test]
+fn type_satisfaction_glyphs_parse_type_rhs_at_equality_precedence() {
+    assert_clean("incipit { si x ⊨ numerus { nulla } }");
+    assert_clean("incipit { si x ⊭ nihil { nulla } }");
+    assert_clean("incipit { si x ⊨ numerus ∪ textus { nulla } }");
+    assert_clean("incipit { si x ⊭ numerus ∪ textus et y ≡ 1 { nulla } }");
+    // Legacy spellings stay accepted during transition.
+    assert_clean("incipit { si x est numerus ∪ textus { nulla } }");
+    assert_clean("incipit { si x non est numerus ∪ textus { nulla } }");
+}
+
+#[test]
 fn type_after_name_names_the_type_before_name_form() {
     assert_habit(
         "incipit { sit x: int = 5 }",

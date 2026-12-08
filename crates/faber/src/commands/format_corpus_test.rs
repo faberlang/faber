@@ -158,6 +158,8 @@ fn operator_kind(kind: &TokenKind) -> Option<&'static str> {
         TokenKind::Assign => Some("assign"),
         TokenKind::ConversioAssign => Some("convert-assign"),
         TokenKind::EqEq | TokenKind::EqEqEq => Some("strict-equals"),
+        TokenKind::Satisfies => Some("satisfies"),
+        TokenKind::NotSatisfies => Some("not-satisfies"),
         TokenKind::ApproxEq => Some("promoted-equals"),
         TokenKind::ApproxNotEq => Some("promoted-not-equals"),
         TokenKind::FuzzyEq => Some("fuzzy-equals"),

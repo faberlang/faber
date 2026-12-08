@@ -124,3 +124,52 @@ fn type_test_on_nullable_list_element_emits_valid_target_and_uses_its_own_site()
     // TypeCheck node (id 1), not the list-element operand (id 4).
     assert_eq!(render_element_type_test(true), "xs[0] is Count");
 }
+
+#[test]
+fn type_test_emits_satisfaction_glyphs_when_marked_and_preserves_legacy_otherwise() {
+    let types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let mut interner = Interner::new();
+    let x_name = interner.intern("x");
+    let x_def = DefId(9);
+    let mut names = FxHashMap::default();
+    names.insert(x_def, x_name);
+
+    let make_check = |id: u32, positive: bool| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::TypeCheck {
+            positive,
+            expr: Box::new(HirExpression {
+                id: HirId(id + 10),
+                kind: HirExpressionKind::Path(x_def),
+                ty: Some(int_ty),
+                span: Span::default(),
+            }),
+            ty: int_ty,
+        },
+        ty: Some(bool_ty),
+        span: Span::default(),
+    };
+
+    let mut codegen = FaberCodegen::new(&types, &interner);
+    codegen
+        .presentation
+        .expr_surface
+        .insert_flag(HirId(1), crate::state::ExprWitnessFlags::GLYPH);
+    codegen
+        .presentation
+        .expr_surface
+        .insert_flag(HirId(2), crate::state::ExprWitnessFlags::GLYPH);
+
+    let render = |expr: &HirExpression| {
+        let mut writer = CodeWriter::new();
+        codegen.write_expr(expr, &names, &EnSurface, &mut writer);
+        writer.finish()
+    };
+
+    assert_eq!(render(&make_check(1, true)), "x ⊨ int");
+    assert_eq!(render(&make_check(2, false)), "x ⊭ int");
+    assert_eq!(render(&make_check(3, true)), "x is int");
+    assert_eq!(render(&make_check(4, false)), "x not is int");
+}
