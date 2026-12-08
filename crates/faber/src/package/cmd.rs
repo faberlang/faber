@@ -1625,7 +1625,7 @@ pub type CheckTargetRefusalStep = fn(
 /// `complexity_budget` and `kernel_complexity_budget` are independent CLI overrides for the
 /// ordinary and advisory kernel-entry budgets. `None` falls back to the corresponding manifest
 /// `[check]` key, then the driver's default. `check_target` overrides the manifest for analysis;
-/// a manifest without a declared target supplies FHIR, while no manifest falls back to Rust.
+/// a manifest without a declared target supplies FHIR, while no manifest falls back to `clif` (`MirClif`).
 /// A malformed manifest remains fatal despite a CLI override.
 ///
 /// Target refusal is eligible for an explicit `check_target` or a manifest-declared build target
@@ -1893,7 +1893,7 @@ fn route_check(
     };
     let check_target = requested_target
         .or(manifest_target)
-        .unwrap_or(Target::HirRust);
+        .unwrap_or(Target::MirClif);
     CheckRouting {
         check_target,
         target_explicit,

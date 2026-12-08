@@ -278,19 +278,19 @@ pub(crate) fn render_checkout(checkout: &DevLibraryCheckout) -> String {
 }
 
 /// The compilation target to check against: the manifest `[build] target`
-/// when a `faber.toml` root declares one, else the default (`HirRust`). A
+/// when a `faber.toml` root declares one, else the default (`MirClif`). A
 /// manifest that cannot be read propagates its diagnostic; the `src`
 /// fallback root has no manifest to consult.
-fn check_target(
+pub(super) fn check_target(
     provider_repo: &Path,
     root_rule: LibraryRootRule,
 ) -> Result<Target, Box<Diagnostic>> {
     if root_rule != LibraryRootRule::FaberToml {
-        return Ok(Target::HirRust);
+        return Ok(Target::MirClif);
     }
     match faber_cli::package::manifest_build_target_for_input(provider_repo)? {
         Some(target) => Ok(target),
-        None => Ok(Target::HirRust),
+        None => Ok(Target::MirClif),
     }
 }
 

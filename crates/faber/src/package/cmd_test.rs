@@ -961,7 +961,7 @@ fn check_route_table_covers_precedence_library_exemption_and_stepper_lowering() 
             None,
             false,
             CheckRouting {
-                check_target: Target::HirRust,
+                check_target: Target::MirClif,
                 target_explicit: false,
                 refusal_target: None,
             },
@@ -1021,7 +1021,7 @@ fn check_route_table_covers_precedence_library_exemption_and_stepper_lowering() 
             Some(Target::HirGo),
             false,
             CheckRouting {
-                check_target: Target::HirRust,
+                check_target: Target::MirClif,
                 target_explicit: true,
                 refusal_target: Some(Target::HirGo),
             },
@@ -1033,7 +1033,7 @@ fn check_route_table_covers_precedence_library_exemption_and_stepper_lowering() 
             Some(Target::HirGo),
             true,
             CheckRouting {
-                check_target: Target::HirRust,
+                check_target: Target::MirClif,
                 target_explicit: true,
                 refusal_target: None,
             },
@@ -1079,6 +1079,7 @@ fn check_route_table_is_exhaustive_over_every_combination() {
     let targets = [
         None,
         Some(Target::MirStepper),
+        Some(Target::MirClif),
         Some(Target::HirRust),
         Some(Target::HirGo),
     ];
@@ -1090,7 +1091,7 @@ fn check_route_table_is_exhaustive_over_every_combination() {
                         let routing = route_check(lower, requested, manifest, declared, library);
                         assert_eq!(
                             routing.check_target,
-                            requested.or(manifest).unwrap_or(Target::HirRust),
+                            requested.or(manifest).unwrap_or(Target::MirClif),
                             "analysis target: lower={lower} requested={requested:?} manifest={manifest:?}"
                         );
                         assert_eq!(
@@ -1116,4 +1117,185 @@ fn check_route_table_is_exhaustive_over_every_combination() {
             }
         }
     }
+}
+
+const SINGLE_FILE_AIR_BACKWARD_SOURCE: &str = r#"@ faber { lane = "air" }
+@ faber backward "f_bwd"
+fn f(tf32[2] x) → f32 {
+    return x.sum()
+}
+
+fn nil() → void {
+    pass
+}
+
+main {
+    let tf32[2] x ← [1.0, 2.0] ↦ tf32[2]
+    let _ grads ← f_bwd(x, nil(), 1.0)
+}
+"#;
+
+fn check_command_for(path: &std::path::Path) -> radix::services::CheckCommand {
+    radix::services::CheckCommand {
+        device_mode: radix::module::driver::DeviceMode::Explicit,
+        input: vec![path.display().to_string()],
+        package: false,
+        permissive: false,
+        diagnostic_policy: radix::module::driver::DiagnosticPolicy::default(),
+        diagnostic_mode: radix::services::DiagnosticMode::Normal,
+        diagnostics_locale_pack: None,
+        locale: None,
+        diagnostics_locale: None,
+        edition: None,
+    }
+}
+
+fn check_diagnostics_for(
+    input_path: &std::path::Path,
+    requested_target: Option<Target>,
+) -> (
+    super::CheckRouting,
+    Vec<radix::module::diagnostics::Diagnostic>,
+) {
+    let command = check_command_for(input_path);
+    let routing = super::resolve_check_routing(input_path, false, requested_target, false);
+    let (config, _) = super::resolve_check_config(
+        &command,
+        input_path,
+        false,
+        &routing,
+        None,
+        None,
+        super::KernelPolicy::default(),
+    );
+    let diagnostics = radix::program::analyze::check_package(
+        &config,
+        input_path,
+        &super::super::faber_analysis_seams(),
+    );
+    (routing, diagnostics)
+}
+
+fn assert_has_e1667_for_target(
+    diagnostics: &[radix::module::diagnostics::Diagnostic],
+    expected_target: &str,
+) {
+    let diag = diagnostics
+        .iter()
+        .find(|d| {
+            d.diagnostic_id
+                == Some(radix::module::diagnostics::DiagnosticId::LaneRequiresMirBackedTarget)
+        })
+        .unwrap_or_else(|| {
+            panic!("expected E1667 (LaneRequiresMirBackedTarget), got: {diagnostics:?}")
+        });
+    assert_eq!(
+        diag.args
+            .iter()
+            .find(|arg| arg.name == "lane")
+            .map(|arg| arg.value.as_str()),
+        Some("air"),
+        "E1667 lane arg: {diag:?}"
+    );
+    assert_eq!(
+        diag.args
+            .iter()
+            .find(|arg| arg.name == "target")
+            .map(|arg| arg.value.as_str()),
+        Some(expected_target),
+        "E1667 target arg: {diag:?}"
+    );
+}
+
+#[test]
+fn untargeted_single_file_check_accepts_air_program_while_explicit_hir_targets_refuse_e1667() {
+    let dir = test_temp_dir("single-file-air-check");
+    let file = dir.join("repro.fab");
+    fs::write(&file, SINGLE_FILE_AIR_BACKWARD_SOURCE).expect("write AIR reproducer");
+
+    let (default_routing, default_diags) = check_diagnostics_for(&file, None);
+    assert_eq!(default_routing.check_target, Target::MirClif);
+    assert!(!default_routing.target_explicit);
+    assert_eq!(default_routing.refusal_target, None);
+    let default_errors: Vec<_> = default_diags.iter().filter(|d| d.is_error()).collect();
+    assert!(
+        default_errors.is_empty(),
+        "untargeted single-file check must accept valid AIR programs: {default_errors:?}"
+    );
+
+    for target in [Target::HirRust, Target::HirPython] {
+        let (explicit_routing, explicit_diags) = check_diagnostics_for(&file, Some(target));
+        assert_eq!(explicit_routing.check_target, target);
+        assert!(explicit_routing.target_explicit);
+        assert_eq!(explicit_routing.refusal_target, Some(target));
+        assert_has_e1667_for_target(&explicit_diags, target.as_str());
+    }
+}
+
+#[test]
+fn manifest_declared_target_takes_precedence_over_clif_default_on_check() {
+    let dir = test_temp_dir("manifest-target-precedence-check");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(dir.join("src/main.fab"), SINGLE_FILE_AIR_BACKWARD_SOURCE).expect("write source");
+    let manifest = dir.join("faber.toml");
+
+    fs::write(
+        &manifest,
+        r#"[package]
+name = "air-rust-manifest"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+target = "rust"
+"#,
+    )
+    .expect("write rust-targeted manifest");
+
+    let (manifest_routing, manifest_diags) = check_diagnostics_for(dir.path(), None);
+    assert_eq!(manifest_routing.check_target, Target::HirRust);
+    assert!(manifest_routing.target_explicit);
+    assert_eq!(manifest_routing.refusal_target, Some(Target::HirRust));
+    assert_has_e1667_for_target(&manifest_diags, "rust");
+
+    // Explicit `-t clif` still overrides the manifest target.
+    let (override_routing, override_diags) =
+        check_diagnostics_for(dir.path(), Some(Target::MirClif));
+    assert_eq!(override_routing.check_target, Target::MirClif);
+    assert!(override_routing.target_explicit);
+    assert_eq!(override_routing.refusal_target, Some(Target::MirClif));
+    let override_errors: Vec<_> = override_diags.iter().filter(|d| d.is_error()).collect();
+    assert!(
+        override_errors.is_empty(),
+        "explicit -t clif must override manifest target = rust: {override_errors:?}"
+    );
+
+    // A manifest without `[build] target` keeps portable FHIR analysis and accepts AIR.
+    fs::write(
+        &manifest,
+        r#"[package]
+name = "air-untargeted-manifest"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("write untargeted manifest");
+
+    let (fhir_routing, fhir_diags) = check_diagnostics_for(dir.path(), None);
+    assert_eq!(fhir_routing.check_target, Target::HirFhir);
+    assert!(!fhir_routing.target_explicit);
+    assert_eq!(fhir_routing.refusal_target, None);
+    let fhir_errors: Vec<_> = fhir_diags.iter().filter(|d| d.is_error()).collect();
+    assert!(
+        fhir_errors.is_empty(),
+        "untargeted manifest check must accept valid AIR programs: {fhir_errors:?}"
+    );
 }

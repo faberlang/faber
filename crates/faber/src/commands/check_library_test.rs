@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::Command;
 
 use super::check_library::{
-    CheckLibraryError, check_dev_library, render_checkout, resolve_dev_library_from,
+    CheckLibraryError, check_dev_library, check_target, render_checkout, resolve_dev_library_from,
 };
 use super::format_test::faber_binary;
 use faber_cli::library::{
@@ -191,4 +191,51 @@ fn norma_module_invalid_provider_suggests_doc() {
         .expect_err("module is not a provider");
     let message = error.into_message();
     assert!(message.contains("faber doc norma:fs"), "{message}");
+}
+
+#[test]
+fn check_library_defaults_to_clif_and_honors_manifest_target() {
+    use radix::module::codegen::Target;
+    use radix::module::diagnostics::DiagnosticId;
+
+    let root = tempfile::tempdir().expect("temp home");
+    let air_lib = "+++\nlocale = \"en\"\n+++\n@ public\n@ faber { lane = \"air\" }\nfn sum2(tf32[2] x) → f32 {\n    return x.sum()\n}\n";
+
+    // Src-fallback library (no faber.toml) defaults to MirClif and accepts AIR.
+    write_file(&root.path().join("airlib/src/ops.fab"), air_lib);
+    let src_checkout =
+        resolve_dev_library_from("airlib", configured_home(root.path())).expect("resolve airlib");
+    assert_eq!(src_checkout.root_rule, LibraryRootRule::SrcFallback);
+    assert_eq!(
+        check_target(&src_checkout.provider_repo, src_checkout.root_rule).expect("target"),
+        Target::MirClif
+    );
+    let src_diags = check_dev_library(&src_checkout);
+    assert!(
+        !src_diags
+            .iter()
+            .any(radix::module::diagnostics::Diagnostic::is_error),
+        "src-fallback AIR library must check clean under default MirClif: {src_diags:?}"
+    );
+
+    // Manifest with explicit `[build] target = "python"` takes precedence over MirClif default.
+    write_file(
+        &root.path().join("pylib/faber.toml"),
+        "[package]\nname = \"pylib\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[library]\nprovider = \"pylib\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntarget = \"python\"\ntargets = [\"python\"]\n",
+    );
+    write_file(&root.path().join("pylib/src/ops.fab"), air_lib);
+    let py_checkout =
+        resolve_dev_library_from("pylib", configured_home(root.path())).expect("resolve pylib");
+    assert_eq!(py_checkout.root_rule, LibraryRootRule::FaberToml);
+    assert_eq!(
+        check_target(&py_checkout.provider_repo, py_checkout.root_rule).expect("target"),
+        Target::HirPython
+    );
+    let py_diags = check_dev_library(&py_checkout);
+    assert!(
+        py_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::LaneRequiresMirBackedTarget)),
+        "manifest target = python must take precedence over MirClif default and emit E1667: {py_diags:?}"
+    );
 }
