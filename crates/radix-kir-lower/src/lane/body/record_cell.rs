@@ -90,6 +90,10 @@ impl RecordScalarKind {
     const fn needs_float_from_bits(self) -> bool {
         matches!(self, Self::F16 | Self::Bf16)
     }
+
+    const fn needs_int64(self) -> bool {
+        matches!(self, Self::I64 | Self::U64 | Self::D64)
+    }
 }
 
 /// The shape of one field inside a packed record cell.
@@ -138,6 +142,12 @@ impl RecordTensor {
         self.fields
             .iter()
             .any(|field| field.kind.elem_scalar().needs_float_from_bits())
+    }
+
+    pub(in super::super) fn needs_int64(&self) -> bool {
+        self.fields
+            .iter()
+            .any(|field| field.kind.elem_scalar().needs_int64())
     }
 
     fn field_alignment(&self, offset: u64, elem_bytes: Option<u64>) -> u32 {

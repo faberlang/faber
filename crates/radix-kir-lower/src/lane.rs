@@ -677,16 +677,16 @@ fn lower_shaped(
                     target.id
                 )));
             }
+            if record.needs_int64() && !target.supports(Feature::Int64) {
+                return Err(impossible(format!(
+                    "a record-element tensor with 64-bit integer fields on target {} without int64",
+                    target.id
+                )));
+            }
         }
         if let Some(packed) = &buffer.packed
             && packed.bits > 32
-            && !matches!(
-                target.kind,
-                TargetKind::Metal
-                    | TargetKind::Nvptx
-                    | TargetKind::Amdgcn(_)
-                    | TargetKind::Cranelift
-            )
+            && !target.supports(Feature::Int64)
         {
             let marker = format!("{}{}", if packed.signed { 'i' } else { 'u' }, packed.bits);
             return Err(LowerError::Unsupported {
@@ -697,6 +697,9 @@ fn lower_shaped(
                 class: RefusalClass::Impossible,
             });
         }
+    }
+    if !target.supports(Feature::Int64) && !params_mention_int64(&params) {
+        reject_unsupported_int64_body(kernel, &bindings.params.lanes, target)?;
     }
     bindings.launch.reduced_read = reduced_read;
     bindings.policy.float64 = target.supports(Feature::Float64);
@@ -1674,6 +1677,165 @@ fn record_param_leaves(
         }
         path.pop();
         names.pop();
+    }
+    Ok(())
+}
+
+/// Whether a KIR parameter list already declares a 64-bit integer buffer or
+/// scalar type, which `radix_kir::capability` refuses directly via
+/// [`Feature::Int64`].
+pub(super) fn params_mention_int64(params: &[Param]) -> bool {
+    fn type_has_int64(ty: &radix_kir::Type) -> bool {
+        match ty {
+            radix_kir::Type::Scalar(scalar) => matches!(
+                scalar,
+                radix_kir::ScalarType::I64
+                    | radix_kir::ScalarType::U64
+                    | radix_kir::ScalarType::B64
+            ),
+            radix_kir::Type::Vector { elem, .. } => matches!(
+                elem,
+                radix_kir::ScalarType::I64
+                    | radix_kir::ScalarType::U64
+                    | radix_kir::ScalarType::B64
+            ),
+            radix_kir::Type::Record(record) => {
+                record.fields.iter().any(|field| type_has_int64(&field.ty))
+            }
+            radix_kir::Type::Decimal128 => false,
+        }
+    }
+    params.iter().any(|param| match param {
+        Param::Buffer {
+            elem: ElemType::Value(ty),
+            ..
+        }
+        | Param::Scalar { ty, .. } => type_has_int64(ty),
+        _ => false,
+    })
+}
+
+fn explicit_int64_type(
+    types: &radix_types::TypeTable,
+    ty: radix_types::TypeId,
+    allow_carried_i64: bool,
+) -> Option<&'static str> {
+    use radix_types::{NumericWidth, Primitive, Type};
+    let id = types::resolve_id(types, ty);
+    match types.get(id) {
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I64) if !allow_carried_i64 => Some("i64"),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U64) => Some("u64"),
+        Type::ModularWord(NumericWidth::I64) => Some("wrapping<i64>"),
+        Type::ModularWord(NumericWidth::U64) => Some("wrapping<u64>"),
+        Type::SaturatingWord(NumericWidth::I64) => Some("saturating<i64>"),
+        Type::SaturatingWord(NumericWidth::U64) => Some("saturating<u64>"),
+        Type::RangedInt {
+            width: NumericWidth::I64,
+            lo,
+            hi,
+            ..
+        } if *lo < i128::from(i32::MIN) || *hi > i128::from(u32::MAX) => Some("i64"),
+        Type::RangedInt {
+            width: NumericWidth::U64,
+            hi,
+            ..
+        } if *hi > i128::from(u32::MAX) => Some("u64"),
+        Type::SizedNumeric(Primitive::Int, width)
+            if radix_mir::non_native_int_width(*width).is_some_and(|(bits, _)| bits > 32) =>
+        {
+            Some("int64")
+        }
+        Type::Bits(width) if width.bits() > 32 => Some("b64"),
+        Type::Vector(elem, _) | Type::Tensor(elem, _) => {
+            explicit_int64_type(types, *elem, allow_carried_i64)
+        }
+        _ => None,
+    }
+}
+
+/// Refuse explicit 64-bit integer locals, policy words, and conversions inside
+/// a 32-bit-parameter kernel on a target without [`Feature::Int64`].
+///
+/// Lane lowering widens narrow integers onto its internal `i64` carrier, and
+/// `carriers::carry_flagged_intermediates` may tag narrow-integer intermediates
+/// as `i64` temps; this gate checks only explicit 64-bit user locals, policy/
+/// unsigned 64-bit temps, and explicit 64-bit conversion targets so valid
+/// 32-bit lane kernels and index arithmetic stay admitted.
+pub(super) fn reject_unsupported_int64_body(
+    kernel: &LaneKernel<'_>,
+    lane_locals: &HashMap<radix_mir::MirLocalId, radix_mir::MirKernelBuiltin>,
+    target: &Target,
+) -> Result<(), LowerError> {
+    let types = kernel.context.types.as_table();
+    let mut visited = std::collections::HashSet::new();
+    let mut queue = vec![kernel.function];
+    while let Some(function) = queue.pop() {
+        if !visited.insert(function.id) {
+            continue;
+        }
+        let is_entry = function.id == kernel.function.id;
+        if !is_entry {
+            for param in &function.params {
+                if let Some(name) = explicit_int64_type(types, param.ty.semantic_id(), false) {
+                    return Err(impossible(format!(
+                        "64-bit integer type `{name}` on target {} without int64",
+                        target.id
+                    )));
+                }
+            }
+            if let Some(name) = explicit_int64_type(types, function.return_ty.semantic_id(), false)
+            {
+                return Err(impossible(format!(
+                    "64-bit integer type `{name}` on target {} without int64",
+                    target.id
+                )));
+            }
+        }
+        for local in &function.locals {
+            if is_entry && lane_locals.contains_key(&local.id) {
+                continue;
+            }
+            if let Some(name) = explicit_int64_type(types, local.ty.semantic_id(), false) {
+                return Err(impossible(format!(
+                    "64-bit integer type `{name}` on target {} without int64",
+                    target.id
+                )));
+            }
+        }
+        for temp in &function.temps {
+            if let Some(name) = explicit_int64_type(types, temp.ty.semantic_id(), true) {
+                return Err(impossible(format!(
+                    "64-bit integer type `{name}` on target {} without int64",
+                    target.id
+                )));
+            }
+        }
+        for block in &function.blocks {
+            for stmt in &block.statements {
+                match &stmt.kind {
+                    radix_mir::MirStatementKind::RuntimeCall { call, .. } => {
+                        if let radix_mir::MirIntrinsic::Convert(conv) = &call.intrinsic
+                            && let Some(name) =
+                                explicit_int64_type(types, conv.target_ty.semantic_id(), false)
+                        {
+                            return Err(impossible(format!(
+                                "64-bit integer type `{name}` on target {} without int64",
+                                target.id
+                            )));
+                        }
+                    }
+                    radix_mir::MirStatementKind::Call {
+                        callee: radix_mir::MirCallee::Function(id),
+                        ..
+                    } => {
+                        if let Some(callee) = kernel.functions.iter().find(|f| f.id == *id) {
+                            queue.push(callee);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
     Ok(())
 }

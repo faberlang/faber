@@ -1331,6 +1331,10 @@ impl<'a> Lowering<'a> {
             shift_coords: BTreeMap::new(),
         };
         this.project(plan)?;
+        if !target.supports(Feature::Int64) && !super::params_mention_int64(&this.projection.params)
+        {
+            super::reject_unsupported_int64_body(kernel, &HashMap::new(), target)?;
+        }
         if let Some(views) =
             radix_mir::kernel_shift_view::whole_tensor_shift_views(kernel.function, kernel.context)
                 .map_err(|error| not_yet(error.message))?

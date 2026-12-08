@@ -47,6 +47,7 @@ use crate::ir::{
 use crate::param::Param;
 use crate::program::{INDEX_LIMIT, Launch};
 use crate::semantics::integer_range;
+use crate::size::Size;
 use crate::types::{AccessWidth, ElemType, ScalarType, Type};
 use defs::{Defs, VarDef, collect_assigned_vars};
 use flow::{FlowFacts, FlowPredicateLookup, FlowState, Guard, SymbolicGuard};
@@ -251,6 +252,12 @@ impl Facts {
     /// counter itself. This includes the final increment past the guard.
     pub(crate) fn counter_base_range(&mut self, var: VarId) -> Interval {
         self.variable_range(var)
+    }
+
+    /// The checked inclusive range `(lo, hi)` when `var` is assigned once and
+    /// immediately range-checked by a faulting guard.
+    pub(crate) fn checked_range(&self, var: VarId) -> Option<(i128, i128)> {
+        self.defs.checked.get(&var).copied()
     }
 
     /// Facts for an expression with no surrounding body: the syntactic proofs
@@ -1098,8 +1105,18 @@ impl Facts {
     fn grid(&self, axis: Axis) -> i128 {
         self.launch
             .as_ref()
-            .and_then(|launch| launch.grid[axis.index()].literal().ok().flatten())
-            .map(i128::from)
+            .and_then(|launch| {
+                launch.grid[axis.index()]
+                    .literal()
+                    .ok()
+                    .flatten()
+                    .map(i128::from)
+                    .or_else(|| {
+                        size_range(&launch.grid[axis.index()])
+                            .1
+                            .map(|hi| hi.min(GRID))
+                    })
+            })
             .filter(|size| *size > 0)
             .unwrap_or(GRID)
     }
@@ -1235,6 +1252,20 @@ impl Facts {
             }
             return basic;
         }
+        if op == ArithOp::Add {
+            let (a_range, b_range) = (self.range(a), self.range(b));
+            let basic = (
+                a_range.0.zip(b_range.0).and_then(|(a, b)| a.checked_add(b)),
+                a_range.1.zip(b_range.1).and_then(|(a, b)| a.checked_add(b)),
+            );
+            if !(basic.0.is_some_and(|lo| lo >= 0)
+                && basic.1.is_some_and(|hi| hi <= i128::from(INDEX_LIMIT) - 1))
+                && let Some(special) = self.bounded_linear_add(a, b)
+            {
+                return intersect_interval(basic, special);
+            }
+            return basic;
+        }
         let (a, b) = (self.range(a), self.range(b));
         match op {
             ArithOp::Add => (
@@ -1298,6 +1329,114 @@ impl Facts {
         }
         self.bounded_extent_product(a, b)
             .or_else(|| self.bounded_extent_product(b, a))
+    }
+
+    /// Tighten a linear index `q * step + rem` when `0 <= q < q_upper`,
+    /// `0 <= rem < step`, and `step >= 1`: then
+    /// `0 <= q * step + rem <= q_upper * step - 1`.
+    fn bounded_linear_add(&mut self, a: &Expr, b: &Expr) -> Option<Interval> {
+        let mut pairs: Vec<(Expr, Expr, Expr)> = Vec::new();
+        for (mul_side, rem_side) in [(a, b), (b, a)] {
+            let (mbuf, mlen) = self.peel_expr_refs(mul_side);
+            for mform in &mbuf[..mlen] {
+                if let Expr::Arith(ArithOp::Mul, lhs, rhs) = mform {
+                    pairs.push((lhs.as_ref().clone(), rhs.as_ref().clone(), rem_side.clone()));
+                    pairs.push((rhs.as_ref().clone(), lhs.as_ref().clone(), rem_side.clone()));
+                }
+            }
+        }
+        let mut best_hi: Option<i128> = None;
+        for (q, step, rem) in pairs {
+            if self.range_work >= 512 {
+                break;
+            }
+            if !self.range(&q).0.is_some_and(|lo| lo >= 0)
+                || !self.range(&rem).0.is_some_and(|lo| lo >= 0)
+                || !self.range(&step).0.is_some_and(|lo| lo >= 1)
+            {
+                continue;
+            }
+            let rem_uppers = self.strict_upper_expressions(&rem);
+            if !rem_uppers
+                .iter()
+                .any(|ru| self.value_preserving_expr_equivalent(ru, &step))
+            {
+                continue;
+            }
+            let q_uppers = self.strict_upper_expressions(&q);
+            let step_hi = self.range(&step).1;
+            for q_upper in q_uppers {
+                if self.extent_product_with_equalities(&q_upper, &step) {
+                    let limit = i128::from(INDEX_LIMIT) - 1;
+                    best_hi = Some(best_hi.map_or(limit, |cur| cur.min(limit)));
+                    continue;
+                }
+                if let (Some(q_hi), Some(s_hi)) = (self.range(&q_upper).1, step_hi)
+                    && q_hi >= 1
+                    && s_hi >= 1
+                    && let Some(bound) = q_hi.checked_mul(s_hi).and_then(|p| p.checked_sub(1))
+                {
+                    best_hi = Some(best_hi.map_or(bound, |cur| cur.min(bound)));
+                }
+            }
+        }
+        best_hi.map(|hi| (Some(0), Some(hi)))
+    }
+
+    fn peel_extent_refs<'a>(&'a self, mut expr: &'a Expr) -> Vec<&'a Expr> {
+        let mut out = vec![expr];
+        for _ in 0..6 {
+            let next = match expr {
+                Expr::Var(var) => self.single_immutable_let(*var),
+                Expr::Convert {
+                    value,
+                    to,
+                    policy: StorePolicy::Plain,
+                    ..
+                } if integer_range(*to)
+                    .is_some_and(|(low, high)| low <= 1 && high >= i128::from(INDEX_LIMIT)) =>
+                {
+                    Some(value.as_ref())
+                }
+                _ => None,
+            };
+            let Some(inner) = next else {
+                break;
+            };
+            if out.contains(&inner) {
+                break;
+            }
+            out.push(inner);
+            expr = inner;
+        }
+        out
+    }
+
+    fn extent_product_with_equalities(&self, a: &Expr, b: &Expr) -> bool {
+        if extent_product(self, a, b) {
+            return true;
+        }
+        if !self.has_equalities() {
+            return false;
+        }
+        let a_base = self.peel_extent_refs(a);
+        let mut a_forms = a_base.clone();
+        for cur in a_base {
+            a_forms.extend(self.equality_peers_ref(cur));
+        }
+        let b_base = self.peel_extent_refs(b);
+        let mut b_forms = b_base.clone();
+        for cur in b_base {
+            b_forms.extend(self.equality_peers_ref(cur));
+        }
+        for af in &a_forms {
+            for bf in &b_forms {
+                if extent_product(self, af, bf) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn resolve_clamp_cond(&self, cond: &Expr) -> Option<Expr> {
@@ -3221,6 +3360,114 @@ fn static_value_range_inner(expr: &Expr, depth: usize) -> Option<(i128, i128)> {
             }
         }
         _ => None,
+    }
+}
+
+fn size_extent_factors(size: &Size) -> Option<(&str, BTreeSet<u8>)> {
+    match size {
+        Size::Extent { buffer, axis } => Some((buffer.as_str(), BTreeSet::from([*axis]))),
+        Size::Mul(left, right) => {
+            let (buffer, mut axes) = size_extent_factors(left)?;
+            let (other_buffer, other_axes) = size_extent_factors(right)?;
+            if buffer != other_buffer || !axes.is_disjoint(&other_axes) {
+                return None;
+            }
+            axes.extend(other_axes);
+            Some((buffer, axes))
+        }
+        Size::Literal(_)
+        | Size::Add(_, _)
+        | Size::Sub(_, _)
+        | Size::DivCeil(_, _)
+        | Size::RoundDown { .. }
+        | Size::Min(_, _)
+        | Size::Max(_, _) => None,
+    }
+}
+
+fn size_range(size: &Size) -> Interval {
+    match size {
+        Size::Literal(n) => {
+            let v = i128::from(*n);
+            (Some(v), Some(v))
+        }
+        Size::Extent { .. } => (Some(1), Some(i128::from(INDEX_LIMIT))),
+        Size::Mul(a, b) => {
+            if size_extent_factors(size).is_some() {
+                return (Some(1), Some(i128::from(INDEX_LIMIT)));
+            }
+            let (a, b) = (size_range(a), size_range(b));
+            (
+                a.0.zip(b.0).and_then(|(x, y)| x.checked_mul(y)),
+                a.1.zip(b.1).and_then(|(x, y)| x.checked_mul(y)),
+            )
+        }
+        Size::Add(a, b) => {
+            let (a, b) = (size_range(a), size_range(b));
+            (
+                a.0.zip(b.0).and_then(|(x, y)| x.checked_add(y)),
+                a.1.zip(b.1).and_then(|(x, y)| x.checked_add(y)),
+            )
+        }
+        Size::Sub(a, b) => {
+            let (a, b) = (size_range(a), size_range(b));
+            let lo =
+                a.0.zip(b.1)
+                    .and_then(|(x, y)| x.checked_sub(y))
+                    .map_or(0, |v| v.max(0));
+            let hi =
+                a.1.zip(b.0)
+                    .and_then(|(x, y)| x.checked_sub(y))
+                    .map(|v| v.max(0));
+            (Some(lo), hi)
+        }
+        Size::DivCeil(a, b) => {
+            let (a, b) = (size_range(a), size_range(b));
+            let lo = match (a.0, b.1) {
+                (Some(0), _) => Some(0),
+                (Some(num), Some(den)) if num > 0 && den > 0 => {
+                    num.checked_add(den - 1).map(|n| n / den)
+                }
+                _ => Some(0),
+            };
+            let hi = match (a.1, b.0) {
+                (Some(num), Some(den)) if num >= 0 && den > 0 => {
+                    num.checked_add(den - 1).map(|n| n / den)
+                }
+                _ => None,
+            };
+            (lo, hi)
+        }
+        Size::RoundDown { value, multiple } => {
+            let (v, m) = (size_range(value), size_range(multiple));
+            let lo = match (v.0, m.0, m.1) {
+                (Some(v_lo), Some(m_lo), Some(m_hi)) if m_lo == m_hi && m_lo > 0 => {
+                    Some((v_lo / m_lo) * m_lo)
+                }
+                _ => Some(0),
+            };
+            (lo, v.1)
+        }
+        Size::Min(a, b) => {
+            let (a, b) = (size_range(a), size_range(b));
+            (
+                a.0.zip(b.0).map(|(x, y)| x.min(y)),
+                match (a.1, b.1) {
+                    (Some(x), Some(y)) => Some(x.min(y)),
+                    (top, None) | (None, top) => top,
+                },
+            )
+        }
+        Size::Max(a, b) => {
+            let (a, b) = (size_range(a), size_range(b));
+            (
+                match (a.0, b.0) {
+                    (Some(x), Some(y)) => Some(x.max(y)),
+                    (bot, None) | (None, bot) => bot,
+                },
+                a.1.zip(b.1).map(|(x, y)| x.max(y)),
+            )
+        }
     }
 }
 

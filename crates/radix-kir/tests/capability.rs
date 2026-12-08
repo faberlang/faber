@@ -1929,3 +1929,1011 @@ fn a_runtime_loaded_rank3_lane_value_needs_no_wide_carrier() {
         "a product over one repeated axis must still require a wide integer carrier"
     );
 }
+
+#[test]
+fn wgsl_refuses_64_bit_integer_buffers_scalars_arrays_folds_and_ops() {
+    use radix_kir::build::{KernelBuilder, ProgramBuilder};
+    use radix_kir::fold::{FoldOp, FoldOrder, FoldScope};
+    use radix_kir::ir::{Constant, Rounding, StorePolicy};
+    use radix_kir::types::{Field, Record};
+    use radix_kir::{ScratchInit, Size};
+
+    let wgsl = Target::wgsl();
+
+    // 1. 64-bit integer buffer elements (i64, u64, b64) and vector/record wrappers.
+    for scalar in [ScalarType::I64, ScalarType::U64, ScalarType::B64] {
+        let p = program(
+            &wgsl,
+            vec![
+                Param::buffer("a", scalar, Access::Read),
+                Param::buffer("o", scalar, Access::Write),
+            ],
+            vec![Stmt::Store {
+                target: buf("o", lit(0)),
+                value: Expr::load(
+                    buf("a", lit(0)),
+                    AccessWidth::W1,
+                    radix_kir::AlignFact::Element,
+                ),
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
+            }],
+        );
+        let report = capability::report(&p, &wgsl);
+        assert!(
+            features(&report.missing).contains(&Feature::Int64),
+            "buffer {scalar}: {:?}",
+            report.missing
+        );
+        let errors = radix_kir::validate(&p, &wgsl).expect_err("wgsl must refuse 64-bit buffers");
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                radix_kir::ValidationError::Unsupported { missing, .. }
+                    if missing.iter().any(|need| need.feature == Feature::Int64)
+            )),
+            "buffer {scalar}: {errors:?}"
+        );
+    }
+
+    // 2. 64-bit integer scalar parameter, vector parameter, and record field.
+    for ty in [
+        Type::Scalar(ScalarType::I64),
+        Type::Scalar(ScalarType::U64),
+        Type::Vector {
+            elem: ScalarType::U64,
+            width: VectorWidth::W2,
+        },
+        Type::Record(Record {
+            name: "Pair".into(),
+            size: 16,
+            align: 8,
+            fields: vec![
+                Field {
+                    name: "lo".into(),
+                    offset: 0,
+                    ty: Type::Scalar(ScalarType::U32),
+                },
+                Field {
+                    name: "wide".into(),
+                    offset: 8,
+                    ty: Type::Scalar(ScalarType::U64),
+                },
+            ],
+        }),
+    ] {
+        let p = program(
+            &wgsl,
+            vec![
+                Param::buffer("out", ScalarType::F32, Access::Write),
+                Param::Scalar {
+                    name: "s".into(),
+                    ty: ty.clone(),
+                },
+            ],
+            vec![],
+        );
+        let report = capability::report(&p, &wgsl);
+        assert!(
+            features(&report.missing).contains(&Feature::Int64),
+            "scalar param {ty}: {:?}",
+            report.missing
+        );
+    }
+
+    // 3. Scratch, shared, private arrays and folds over 64-bit integers.
+    let mut k = KernelBuilder::new("k");
+    let _out = k.buffer("out", ScalarType::F32, Access::Write);
+    let _sh = k.shared("sh", ScalarType::I64, Size::lit(4));
+    let mut pb = ProgramBuilder::new("t", &wgsl, radix_syntax::KernelTier::Default);
+    pb.stage(
+        k.finish(),
+        radix_kir::Launch::linear(Size::lit(4), Size::lit(1)),
+    );
+    let shared_prog = pb.build();
+    assert!(features(&capability::report(&shared_prog, &wgsl).missing).contains(&Feature::Int64));
+
+    let mut k = KernelBuilder::new("k");
+    let _out = k.buffer("out", ScalarType::F32, Access::Write);
+    let _priv_arr = k.private("pr", ScalarType::U64, Size::lit(2));
+    let mut pb = ProgramBuilder::new("t", &wgsl, radix_syntax::KernelTier::Default);
+    pb.stage(
+        k.finish(),
+        radix_kir::Launch::linear(Size::lit(4), Size::lit(1)),
+    );
+    let private_prog = pb.build();
+    assert!(features(&capability::report(&private_prog, &wgsl).missing).contains(&Feature::Int64));
+
+    let mut k = KernelBuilder::new("k");
+    let _out = k.buffer("out", ScalarType::F32, Access::Write);
+    let mut pb = ProgramBuilder::new("t", &wgsl, radix_syntax::KernelTier::Default);
+    pb.scratch("sc", ScalarType::I64, Size::lit(1), ScratchInit::Zero);
+    pb.stage(
+        k.finish(),
+        radix_kir::Launch::linear(Size::lit(4), Size::lit(1)),
+    );
+    let scratch_prog = pb.build();
+    assert!(features(&capability::report(&scratch_prog, &wgsl).missing).contains(&Feature::Int64));
+
+    let fold_prog = program(
+        &wgsl,
+        io_params(),
+        vec![fold(
+            FoldOp::Sum,
+            ScalarType::I64,
+            FoldScope::Serial,
+            FoldOrder::defined(4),
+            (0, 1),
+            Size::lit(4),
+            i64_value(1),
+        )],
+    );
+    assert!(features(&capability::report(&fold_prog, &wgsl).missing).contains(&Feature::Int64));
+
+    // 4. Explicit 64-bit trapping/saturating conversion, bitcast, and out-of-32-bit constant.
+    for expr in [
+        Expr::Convert {
+            value: Box::new(Expr::f32(1.0)),
+            to: ScalarType::I64,
+            policy: StorePolicy::Trapping,
+            rounding: Rounding::NearestEven,
+        },
+        Expr::Convert {
+            value: Box::new(Expr::f32(1.0)),
+            to: ScalarType::U64,
+            policy: StorePolicy::Saturating,
+            rounding: Rounding::NearestEven,
+        },
+        Expr::Bitcast {
+            value: Box::new(Expr::Const(Constant::Int {
+                ty: ScalarType::I64,
+                value: 1,
+            })),
+            to: ScalarType::U64,
+        },
+        Expr::Const(Constant::Int {
+            ty: ScalarType::I64,
+            value: 5_000_000_000,
+        }),
+        Expr::Const(Constant::Int {
+            ty: ScalarType::U64,
+            value: i128::from(u32::MAX) + 1,
+        }),
+    ] {
+        let p = program(
+            &wgsl,
+            io_params(),
+            vec![Stmt::Let {
+                var: v(0),
+                value: expr,
+            }],
+        );
+        assert!(
+            features(&capability::report(&p, &wgsl).missing).contains(&Feature::Int64),
+            "expected Int64 missing for wgsl"
+        );
+    }
+
+    // 5. All 64-bit-capable builtin targets support Int64.
+    for target in [
+        Target::metal(),
+        Target::nvptx_sm80(),
+        Target::amdgcn_gfx942(),
+        Target::cranelift(),
+    ] {
+        assert!(
+            target.supports(Feature::Int64),
+            "{} must advertise Feature::Int64",
+            target.id
+        );
+    }
+}
+
+#[test]
+fn wgsl_admits_32_bit_buffers_and_internal_index_widening() {
+    use radix_kir::ir::{ArithOp, Constant, Rounding, StorePolicy};
+
+    let wgsl = Target::wgsl();
+    for scalar in [ScalarType::F32, ScalarType::I32, ScalarType::U32] {
+        let lane_u64 = Expr::arith(
+            ArithOp::Add,
+            Expr::arith(
+                ArithOp::Mul,
+                Expr::Convert {
+                    value: Box::new(group_x()),
+                    to: ScalarType::U64,
+                    policy: StorePolicy::Plain,
+                    rounding: Rounding::NearestEven,
+                },
+                Expr::Const(Constant::Int {
+                    ty: ScalarType::U64,
+                    value: 64,
+                }),
+            ),
+            Expr::Convert {
+                value: Box::new(thread_x()),
+                to: ScalarType::U64,
+                policy: StorePolicy::Plain,
+                rounding: Rounding::NearestEven,
+            },
+        );
+        let p = program(
+            &wgsl,
+            vec![
+                Param::buffer("a", scalar, Access::Read),
+                Param::buffer("o", scalar, Access::Write),
+            ],
+            vec![
+                Stmt::Let {
+                    var: v(0),
+                    value: lane_u64,
+                },
+                Stmt::Store {
+                    target: buf("o", var(0)),
+                    value: Expr::load(
+                        buf("a", var(0)),
+                        AccessWidth::W1,
+                        radix_kir::AlignFact::Element,
+                    ),
+                    width: AccessWidth::W1,
+                    policy: StorePolicy::Plain,
+                    align: radix_kir::AlignFact::Element,
+                },
+            ],
+        );
+        let report = capability::report(&p, &wgsl);
+        assert!(
+            report.is_supported(),
+            "{scalar} on wgsl must be supported, got: {}",
+            report.render()
+        );
+        radix_kir::validate(&p, &wgsl)
+            .unwrap_or_else(|errors| panic!("{scalar} on wgsl failed validation: {errors:?}"));
+    }
+}
+
+#[test]
+fn wgsl_refuses_direct_kir_64_bit_scalar_locals_and_arithmetic() {
+    use radix_kir::Size;
+    use radix_kir::ir::{ArithOp, CompareOp, Constant, Rounding, StorePolicy, UnaryOp};
+
+    let wgsl = Target::wgsl();
+    let u64_val = |value: i128| {
+        Expr::Const(Constant::Int {
+            ty: ScalarType::U64,
+            value,
+        })
+    };
+    let as_u64 = |value: Expr| Expr::Convert {
+        value: Box::new(value),
+        to: ScalarType::U64,
+        policy: StorePolicy::Plain,
+        rounding: Rounding::NearestEven,
+    };
+    let assert_wgsl_refuses_int64 = |label: &str, p: &radix_kir::Program| {
+        let report = capability::report(p, &wgsl);
+        assert!(
+            features(&report.missing).contains(&Feature::Int64),
+            "{label}: expected Feature::Int64 missing on wgsl, got: {}",
+            report.render()
+        );
+        let errors =
+            radix_kir::validate(p, &wgsl).expect_err(&format!("{label}: wgsl validate must fail"));
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                radix_kir::ValidationError::Unsupported { missing, .. }
+                    if missing.iter().any(|need| need.feature == Feature::Int64)
+            )),
+            "{label}: expected Unsupported(Int64) error, got: {errors:?}"
+        );
+    };
+
+    // 1. Mutable i64 local initialized with small constant and accumulated in a loop.
+    let i64_loop_var = program(
+        &wgsl,
+        vec![
+            Param::buffer("a", ScalarType::I32, Access::Read),
+            Param::buffer("o", ScalarType::I32, Access::Write),
+        ],
+        vec![
+            Stmt::Var {
+                var: v(0),
+                ty: ScalarType::I64.into(),
+            },
+            Stmt::Assign {
+                var: v(0),
+                value: i64_value(1),
+            },
+            Stmt::For {
+                var: v(1),
+                from: lit(0),
+                to: lit(4),
+                step: Size::lit(1),
+                law: None,
+                body: vec![Stmt::Assign {
+                    var: v(0),
+                    value: Expr::arith(ArithOp::Add, var(0), i64_value(2)),
+                }],
+            },
+            Stmt::Store {
+                target: buf("o", lit(0)),
+                value: Expr::Convert {
+                    value: Box::new(var(0)),
+                    to: ScalarType::I32,
+                    policy: StorePolicy::Wrapping,
+                    rounding: Rounding::NearestEven,
+                },
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
+            },
+        ],
+    );
+    assert_wgsl_refuses_int64("i64_loop_var", &i64_loop_var);
+
+    // 2. Mutable i64 local initialized via plain Convert from i32, doubled via v = v + v.
+    let i64_convert_var = program(
+        &wgsl,
+        vec![
+            Param::buffer("a", ScalarType::I32, Access::Read),
+            Param::buffer("o", ScalarType::I32, Access::Write),
+        ],
+        vec![
+            Stmt::Var {
+                var: v(0),
+                ty: ScalarType::I64.into(),
+            },
+            Stmt::Assign {
+                var: v(0),
+                value: as_i64(Expr::load(
+                    buf("a", lit(0)),
+                    AccessWidth::W1,
+                    radix_kir::AlignFact::Element,
+                )),
+            },
+            Stmt::Assign {
+                var: v(0),
+                value: Expr::arith(ArithOp::Add, var(0), var(0)),
+            },
+        ],
+    );
+    assert_wgsl_refuses_int64("i64_convert_var", &i64_convert_var);
+
+    // 3. Mutable u64 local initialized via plain Convert from u32, squared via v = v * v.
+    let u64_mul_var = program(
+        &wgsl,
+        vec![
+            Param::buffer("a", ScalarType::U32, Access::Read),
+            Param::buffer("o", ScalarType::U32, Access::Write),
+        ],
+        vec![
+            Stmt::Var {
+                var: v(0),
+                ty: ScalarType::U64.into(),
+            },
+            Stmt::Assign {
+                var: v(0),
+                value: as_u64(Expr::load(
+                    buf("a", lit(0)),
+                    AccessWidth::W1,
+                    radix_kir::AlignFact::Element,
+                )),
+            },
+            Stmt::Assign {
+                var: v(0),
+                value: Expr::arith(ArithOp::Mul, var(0), var(0)),
+            },
+        ],
+    );
+    assert_wgsl_refuses_int64("u64_mul_var", &u64_mul_var);
+
+    // 4. Mutable u64 local initialized with small constant, accumulated in a loop.
+    let u64_loop_var = program(
+        &wgsl,
+        vec![
+            Param::buffer("a", ScalarType::U32, Access::Read),
+            Param::buffer("o", ScalarType::U32, Access::Write),
+        ],
+        vec![
+            Stmt::Var {
+                var: v(0),
+                ty: ScalarType::U64.into(),
+            },
+            Stmt::Assign {
+                var: v(0),
+                value: u64_val(1),
+            },
+            Stmt::For {
+                var: v(1),
+                from: lit(0),
+                to: lit(8),
+                step: Size::lit(1),
+                law: None,
+                body: vec![Stmt::Assign {
+                    var: v(0),
+                    value: Expr::arith(ArithOp::Mul, var(0), u64_val(3)),
+                }],
+            },
+        ],
+    );
+    assert_wgsl_refuses_int64("u64_loop_var", &u64_loop_var);
+
+    // 5. Stmt::Let performing non-32-bit i64 arithmetic NOT narrowed back to 32 bits.
+    let let_unwidened_sum = program(
+        &wgsl,
+        vec![
+            Param::buffer("a", ScalarType::I32, Access::Read),
+            Param::buffer("o", ScalarType::I32, Access::Write),
+        ],
+        vec![
+            Stmt::Let {
+                var: v(0),
+                value: as_i64(Expr::load(
+                    buf("a", lit(0)),
+                    AccessWidth::W1,
+                    radix_kir::AlignFact::Element,
+                )),
+            },
+            Stmt::Let {
+                var: v(1),
+                value: Expr::arith(ArithOp::Add, var(0), var(0)),
+            },
+        ],
+    );
+    assert_wgsl_refuses_int64("let_unwidened_sum", &let_unwidened_sum);
+
+    // 6. Chained 64-bit arithmetic whose intermediate is not narrowed before a second op.
+    let chained_i64_arith = program(
+        &wgsl,
+        vec![
+            Param::buffer("a", ScalarType::I32, Access::Read),
+            Param::buffer("o", ScalarType::I32, Access::Write),
+        ],
+        vec![
+            Stmt::Let {
+                var: v(0),
+                value: as_i64(Expr::load(
+                    buf("a", lit(0)),
+                    AccessWidth::W1,
+                    radix_kir::AlignFact::Element,
+                )),
+            },
+            Stmt::Let {
+                var: v(1),
+                value: Expr::arith(ArithOp::Add, var(0), var(0)),
+            },
+            Stmt::Store {
+                target: buf("o", lit(0)),
+                value: Expr::Convert {
+                    value: Box::new(Expr::arith(ArithOp::Sub, var(1), var(0))),
+                    to: ScalarType::I32,
+                    policy: StorePolicy::Trapping,
+                    rounding: Rounding::NearestEven,
+                },
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
+            },
+        ],
+    );
+    assert_wgsl_refuses_int64("chained_i64_arith", &chained_i64_arith);
+
+    // 7. Non-32-bit 64-bit unary, shift, and select expressions.
+    for (label, value) in [
+        ("i64_bitnot", Expr::Unary(UnaryOp::BitNot, Box::new(var(0)))),
+        ("i64_shl", Expr::arith(ArithOp::Shl, var(0), i64_value(2))),
+        (
+            "i64_select",
+            Expr::Select {
+                cond: Box::new(Expr::compare(CompareOp::Gt, var(0), i64_value(0))),
+                then: Box::new(Expr::arith(ArithOp::Add, var(0), var(0))),
+                otherwise: Box::new(var(0)),
+            },
+        ),
+    ] {
+        let p = program(
+            &wgsl,
+            vec![
+                Param::buffer("a", ScalarType::I32, Access::Read),
+                Param::buffer("o", ScalarType::I32, Access::Write),
+            ],
+            vec![
+                Stmt::Let {
+                    var: v(0),
+                    value: as_i64(Expr::load(
+                        buf("a", lit(0)),
+                        AccessWidth::W1,
+                        radix_kir::AlignFact::Element,
+                    )),
+                },
+                Stmt::Let { var: v(1), value },
+            ],
+        );
+        assert_wgsl_refuses_int64(label, &p);
+    }
+}
+
+#[test]
+fn wgsl_admits_direct_kir_narrow_carrier_and_index_var() {
+    use radix_kir::ir::{ArithOp, CompareOp, Rounding, StorePolicy};
+
+    let wgsl = Target::wgsl();
+    let load_i32 = || {
+        Expr::load(
+            buf("a", lit(0)),
+            AccessWidth::W1,
+            radix_kir::AlignFact::Element,
+        )
+    };
+
+    // 1. Direct KIR i32 carrier arithmetic immediately narrowed back to i32.
+    let carrier_add = program(
+        &wgsl,
+        vec![
+            Param::buffer("a", ScalarType::I32, Access::Read),
+            Param::buffer("o", ScalarType::I32, Access::Write),
+        ],
+        vec![Stmt::Store {
+            target: buf("o", lit(0)),
+            value: Expr::Convert {
+                value: Box::new(Expr::arith(
+                    ArithOp::Add,
+                    as_i64(load_i32()),
+                    as_i64(load_i32()),
+                )),
+                to: ScalarType::I32,
+                policy: StorePolicy::Trapping,
+                rounding: Rounding::NearestEven,
+            },
+            width: AccessWidth::W1,
+            policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
+        }],
+    );
+    let report = capability::report(&carrier_add, &wgsl);
+    assert!(
+        report.is_supported(),
+        "direct i32 carrier arithmetic must be admitted on wgsl, got: {}",
+        report.render()
+    );
+    radix_kir::validate(&carrier_add, &wgsl)
+        .unwrap_or_else(|errors| panic!("direct i32 carrier failed validation: {errors:?}"));
+
+    // 2. Mutable i64 local used purely as a bounds-checked buffer index.
+    let index_var_prog = {
+        use radix_kir::build::{KernelBuilder, ProgramBuilder};
+        use radix_kir::{KernelTier, Launch, Size};
+
+        let mut kb = KernelBuilder::new("index_var");
+        let _a = kb.buffer("a", ScalarType::F32, Access::Read);
+        let _o = kb.buffer("o", ScalarType::F32, Access::Write);
+        let extent_a0 = kb.extent("a", 0);
+        let mut k = kb.finish();
+        k.body = vec![
+            Stmt::Var {
+                var: v(0),
+                ty: ScalarType::I64.into(),
+            },
+            Stmt::Assign {
+                var: v(0),
+                value: Expr::arith(
+                    ArithOp::Add,
+                    Expr::arith(ArithOp::Mul, as_i64(group_x()), i64_value(64)),
+                    as_i64(thread_x()),
+                ),
+            },
+            checked_bounds(0, CompareOp::Lt, i64_value(0)),
+            checked_bounds(0, CompareOp::Ge, extent_a0),
+            Stmt::Store {
+                target: buf("o", var(0)),
+                value: Expr::load(
+                    buf("a", var(0)),
+                    AccessWidth::W1,
+                    radix_kir::AlignFact::Element,
+                ),
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
+            },
+        ];
+        let mut pb = ProgramBuilder::new("index_var", &wgsl, KernelTier::Default);
+        pb.stage(k, Launch::linear(Size::lit(64), Size::lit(1)));
+        pb.build()
+    };
+    let report = capability::report(&index_var_prog, &wgsl);
+    assert!(
+        report.is_supported(),
+        "pure index/bounds-check i64 local must be admitted on wgsl, got: {}",
+        report.render()
+    );
+    radix_kir::validate(&index_var_prog, &wgsl)
+        .unwrap_or_else(|errors| panic!("pure index/bounds-check i64 local failed: {errors:?}"));
+}
+
+#[test]
+fn wgsl_refuses_unproven_wide_64_bit_index_arithmetic() {
+    use radix_kir::build::{KernelBuilder, ProgramBuilder};
+    use radix_kir::ir::{ArithOp, CompareOp, Constant, Rounding, StorePolicy};
+    use radix_kir::{KernelTier, Launch, Size};
+
+    let wgsl = Target::wgsl();
+    let u64_val = |value: i128| {
+        Expr::Const(Constant::Int {
+            ty: ScalarType::U64,
+            value,
+        })
+    };
+    let as_u64 = |value: Expr| Expr::Convert {
+        value: Box::new(value),
+        to: ScalarType::U64,
+        policy: StorePolicy::Plain,
+        rounding: Rounding::NearestEven,
+    };
+    let wide_mul = || Expr::arith(ArithOp::Mul, u64_val(65536), u64_val(65536));
+    let assert_wgsl_refuses_int64 = |label: &str, p: &radix_kir::Program| {
+        let report = capability::report(p, &wgsl);
+        assert!(
+            features(&report.missing).contains(&Feature::Int64),
+            "{label}: expected Feature::Int64 missing on wgsl, got: {}",
+            report.render()
+        );
+        let errors =
+            radix_kir::validate(p, &wgsl).expect_err(&format!("{label}: wgsl validate must fail"));
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                radix_kir::ValidationError::Unsupported { missing, .. }
+                    if missing.iter().any(|need| need.feature == Feature::Int64)
+            )),
+            "{label}: expected Unsupported(Int64) error, got: {errors:?}"
+        );
+    };
+
+    // 1. Direct KIR store place index `65536u64 * 65536u64` (2^32 narrows to 0 in u32).
+    let wide_store_index = program(
+        &wgsl,
+        vec![
+            Param::buffer("a", ScalarType::F32, Access::Read),
+            Param::buffer("o", ScalarType::F32, Access::Write),
+        ],
+        vec![Stmt::Store {
+            target: buf("o", wide_mul()),
+            value: Expr::f32(1.0),
+            width: AccessWidth::W1,
+            policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
+        }],
+    );
+    assert_wgsl_refuses_int64("wide_store_index", &wide_store_index);
+
+    // 2. Direct KIR load place index `65536u64 * 65536u64`.
+    let wide_load_index = program(
+        &wgsl,
+        vec![
+            Param::buffer("a", ScalarType::F32, Access::Read),
+            Param::buffer("o", ScalarType::F32, Access::Write),
+        ],
+        vec![Stmt::Store {
+            target: buf("o", lit(0)),
+            value: Expr::load(
+                buf("a", wide_mul()),
+                AccessWidth::W1,
+                radix_kir::AlignFact::Element,
+            ),
+            width: AccessWidth::W1,
+            policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
+        }],
+    );
+    assert_wgsl_refuses_int64("wide_load_index", &wide_load_index);
+
+    // 3. Direct KIR loop bound `65536u64 * 65536u64`.
+    let wide_for_bound = program(
+        &wgsl,
+        vec![Param::buffer("o", ScalarType::F32, Access::Write)],
+        vec![Stmt::For {
+            var: v(0),
+            from: u64_val(0),
+            to: wide_mul(),
+            step: Size::lit(1),
+            law: None,
+            body: vec![Stmt::Store {
+                target: buf("o", lit(0)),
+                value: Expr::f32(1.0),
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
+            }],
+        }],
+    );
+    assert_wgsl_refuses_int64("wide_for_bound", &wide_for_bound);
+
+    // 4. Direct KIR loop whose i64 counter spans both negative and > i32::MAX.
+    let mixed_domain_for = program(
+        &wgsl,
+        vec![Param::buffer("o", ScalarType::F32, Access::Write)],
+        vec![Stmt::For {
+            var: v(0),
+            from: i64_value(-1),
+            to: i64_value(i128::from(u32::MAX)),
+            step: Size::lit(1),
+            law: None,
+            body: vec![],
+        }],
+    );
+    assert_wgsl_refuses_int64("mixed_domain_for", &mixed_domain_for);
+
+    // 5. Wide arithmetic assigned to a Stmt::Var used purely as a bounds-checked place index.
+    let wide_index_var = {
+        let mut kb = KernelBuilder::new("wide_index_var");
+        let _o = kb.buffer("o", ScalarType::F32, Access::Write);
+        let extent_o0 = kb.extent("o", 0);
+        let mut k = kb.finish();
+        k.body = vec![
+            Stmt::Var {
+                var: v(0),
+                ty: ScalarType::U64.into(),
+            },
+            Stmt::Assign {
+                var: v(0),
+                value: wide_mul(),
+            },
+            checked_bounds(0, CompareOp::Ge, as_u64(extent_o0)),
+            Stmt::Store {
+                target: buf("o", var(0)),
+                value: Expr::f32(1.0),
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
+            },
+        ];
+        let mut pb = ProgramBuilder::new("wide_index_var", &wgsl, KernelTier::Default);
+        pb.stage(k, Launch::linear(Size::lit(64), Size::lit(1)));
+        pb.build()
+    };
+    assert_wgsl_refuses_int64("wide_index_var", &wide_index_var);
+
+    // 6. Wide arithmetic bound to a Stmt::Let used purely as a bounds-checked place index.
+    let wide_index_let = {
+        let mut kb = KernelBuilder::new("wide_index_let");
+        let _o = kb.buffer("o", ScalarType::F32, Access::Write);
+        let extent_o0 = kb.extent("o", 0);
+        let mut k = kb.finish();
+        k.body = vec![
+            Stmt::Let {
+                var: v(0),
+                value: wide_mul(),
+            },
+            checked_bounds(0, CompareOp::Ge, as_u64(extent_o0)),
+            Stmt::Store {
+                target: buf("o", var(0)),
+                value: Expr::f32(1.0),
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
+            },
+        ];
+        let mut pb = ProgramBuilder::new("wide_index_let", &wgsl, KernelTier::Default);
+        pb.stage(k, Launch::linear(Size::lit(64), Size::lit(1)));
+        pb.build()
+    };
+    assert_wgsl_refuses_int64("wide_index_let", &wide_index_let);
+
+    // 7. Wide arithmetic inside a branch guard comparison.
+    let wide_if_cond = program(
+        &wgsl,
+        vec![Param::buffer("o", ScalarType::F32, Access::Write)],
+        vec![Stmt::If {
+            cond: Expr::compare(CompareOp::Lt, wide_mul(), u64_val(1)),
+            then_block: vec![Stmt::Store {
+                target: buf("o", lit(0)),
+                value: Expr::f32(1.0),
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
+            }],
+            else_block: vec![],
+        }],
+    );
+    assert_wgsl_refuses_int64("wide_if_cond", &wide_if_cond);
+
+    // 8. `GroupId * 64 + ThreadId` exceeds 32 bits when launch grid * workgroup > 2^32.
+    let wide_grid_lane = program_with_launch(
+        &wgsl,
+        vec![Param::buffer("o", ScalarType::F32, Access::Write)],
+        vec![Stmt::Store {
+            target: buf(
+                "o",
+                Expr::arith(
+                    ArithOp::Add,
+                    Expr::arith(ArithOp::Mul, as_u64(group_x()), u64_val(64)),
+                    as_u64(thread_x()),
+                ),
+            ),
+            value: Expr::f32(1.0),
+            width: AccessWidth::W1,
+            policy: StorePolicy::Plain,
+            align: radix_kir::AlignFact::Element,
+        }],
+        Launch::linear(Size::lit(64), Size::lit(1 << 28)),
+    );
+    assert_wgsl_refuses_int64("wide_grid_lane", &wide_grid_lane);
+}
+
+#[test]
+fn wgsl_admits_proven_32_bit_index_arithmetic() {
+    use radix_kir::build::{KernelBuilder, ProgramBuilder};
+    use radix_kir::ir::{ArithOp, Axis, CompareOp, Rounding, StorePolicy};
+    use radix_kir::{KernelTier, Launch, Size};
+
+    let wgsl = Target::wgsl();
+    let as_u64 = |value: Expr| Expr::Convert {
+        value: Box::new(value),
+        to: ScalarType::U64,
+        policy: StorePolicy::Plain,
+        rounding: Rounding::NearestEven,
+    };
+    let assert_wgsl_admits = |label: &str, p: &radix_kir::Program| {
+        let report = capability::report(p, &wgsl);
+        assert!(
+            report.is_supported(),
+            "{label}: expected wgsl admission without Int64, got: {}",
+            report.render()
+        );
+        radix_kir::validate(p, &wgsl)
+            .unwrap_or_else(|errors| panic!("{label}: wgsl validate failed: {errors:?}"));
+    };
+
+    // 1. Symbolic 1D runtime-sized launch: `u64(GroupId) * u64(GroupSize) + u64(ThreadId)`
+    //    is proven <= INDEX_LIMIT + 63 <= u32::MAX from the launch's `div_ceil(extent, 64)`.
+    let runtime_1d = {
+        let mut kb = KernelBuilder::new("runtime_1d");
+        let _a = kb.buffer("a", ScalarType::F32, Access::Read);
+        let _o = kb.buffer("o", ScalarType::F32, Access::Write);
+        let ext_a0 = kb.extent("a", 0);
+        let mut k = kb.finish();
+        let lane = Expr::arith(
+            ArithOp::Add,
+            Expr::arith(
+                ArithOp::Mul,
+                as_u64(group_x()),
+                as_u64(Expr::GroupSize(Axis::X)),
+            ),
+            as_u64(thread_x()),
+        );
+        k.body = vec![
+            Stmt::Let {
+                var: v(0),
+                value: lane,
+            },
+            Stmt::If {
+                cond: Expr::compare(CompareOp::Ge, var(0), as_u64(ext_a0)),
+                then_block: vec![Stmt::Return],
+                else_block: vec![],
+            },
+            Stmt::Store {
+                target: buf("o", var(0)),
+                value: Expr::load(
+                    buf("a", var(0)),
+                    AccessWidth::W1,
+                    radix_kir::AlignFact::Element,
+                ),
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
+            },
+        ];
+        let mut pb = ProgramBuilder::new("runtime_1d", &wgsl, KernelTier::Default);
+        pb.stage(
+            k,
+            Launch::linear(Size::lit(64), Size::extent("a", 0).div_ceil(Size::lit(64))),
+        );
+        pb.build()
+    };
+    assert_wgsl_admits("runtime_1d", &runtime_1d);
+
+    // 2. Symbolic 2D runtime-sized transpose: `c * M + r` is proven <= INDEX_LIMIT - 1.
+    let runtime_2d_transpose = {
+        let mut kb = KernelBuilder::new("runtime_2d_transpose");
+        let _a = kb.buffer("a", ScalarType::F32, Access::Read);
+        let _o = kb.buffer("o", ScalarType::F32, Access::Write);
+        let ext_m = kb.extent("a", 0);
+        let ext_n = kb.extent("a", 1);
+        let mut k = kb.finish();
+        let lane = Expr::arith(
+            ArithOp::Add,
+            Expr::arith(
+                ArithOp::Mul,
+                as_u64(group_x()),
+                as_u64(Expr::GroupSize(Axis::X)),
+            ),
+            as_u64(thread_x()),
+        );
+        let total = Expr::arith(ArithOp::Mul, as_u64(ext_m.clone()), as_u64(ext_n.clone()));
+        k.body = vec![
+            Stmt::Let {
+                var: v(0),
+                value: lane,
+            },
+            Stmt::If {
+                cond: Expr::compare(CompareOp::Ge, var(0), total),
+                then_block: vec![Stmt::Return],
+                else_block: vec![],
+            },
+            Stmt::Let {
+                var: v(1),
+                value: Expr::arith(ArithOp::Div, var(0), as_u64(ext_n.clone())),
+            },
+            Stmt::Let {
+                var: v(2),
+                value: Expr::arith(ArithOp::Rem, var(0), as_u64(ext_n)),
+            },
+            Stmt::Let {
+                var: v(3),
+                value: Expr::arith(
+                    ArithOp::Add,
+                    Expr::arith(ArithOp::Mul, var(2), as_u64(ext_m)),
+                    var(1),
+                ),
+            },
+            Stmt::Store {
+                target: buf("o", var(3)),
+                value: Expr::load(
+                    buf("a", var(0)),
+                    AccessWidth::W1,
+                    radix_kir::AlignFact::Element,
+                ),
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
+            },
+        ];
+        let mut pb = ProgramBuilder::new("runtime_2d_transpose", &wgsl, KernelTier::Default);
+        pb.stage(
+            k,
+            Launch::linear(
+                Size::lit(64),
+                Size::Mul(
+                    Box::new(Size::extent("a", 0)),
+                    Box::new(Size::extent("a", 1)),
+                )
+                .div_ceil(Size::lit(64)),
+            ),
+        );
+        pb.build()
+    };
+    assert_wgsl_admits("runtime_2d_transpose", &runtime_2d_transpose);
+
+    // 3. Bounded `Stmt::For` with `i64` counter `0..extent("o", 0)` and `i32`/`u32` indexing.
+    let bounded_for = {
+        let mut kb = KernelBuilder::new("bounded_for");
+        let _a = kb.buffer("a", ScalarType::I32, Access::Read);
+        let _o = kb.buffer("o", ScalarType::I32, Access::Write);
+        let ext_o0 = kb.extent("o", 0);
+        let mut k = kb.finish();
+        k.body = vec![Stmt::For {
+            var: v(0),
+            from: i64_value(0),
+            to: as_i64(ext_o0),
+            step: Size::lit(1),
+            law: None,
+            body: vec![Stmt::Store {
+                target: buf("o", var(0)),
+                value: Expr::load(
+                    buf("a", var(0)),
+                    AccessWidth::W1,
+                    radix_kir::AlignFact::Element,
+                ),
+                width: AccessWidth::W1,
+                policy: StorePolicy::Plain,
+                align: radix_kir::AlignFact::Element,
+            }],
+        }];
+        let mut pb = ProgramBuilder::new("bounded_for", &wgsl, KernelTier::Default);
+        pb.stage(k, Launch::linear(Size::lit(1), Size::lit(1)));
+        pb.build()
+    };
+    assert_wgsl_admits("bounded_for", &bounded_for);
+}

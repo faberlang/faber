@@ -185,6 +185,7 @@ fn target_codec_all_feature_tags_match_capability_names() {
         Feature::Decimal128,
         Feature::Packed,
         Feature::Float64,
+        Feature::Int64,
         Feature::WideIntegerCarrier,
         Feature::WideUnsignedCarrier,
         Feature::Scan,

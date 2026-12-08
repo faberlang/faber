@@ -3205,3 +3205,119 @@ fn rank4_coordinate_divisions_and_row_major_index_stay_within_work_budget() {
         "nested rank-4 coordinate divisions and row-major index must not exhaust range_work"
     );
 }
+
+#[test]
+fn symbolic_extent_div_ceil_launch_proves_32_bit_lane_and_linear_transpose_index() {
+    let ext = |buffer: &str, axis: u8| Expr::ExtentOf {
+        buffer: buffer.into(),
+        axis,
+    };
+    let as_u64 = |e: Expr| expr::convert(e, ScalarType::U64);
+    let lane_expr = expr::add(
+        expr::mul(
+            as_u64(Expr::GroupId(Axis::X)),
+            as_u64(Expr::GroupSize(Axis::X)),
+        ),
+        as_u64(Expr::ThreadId(Axis::X)),
+    );
+
+    // 1D and 2D distinct-axis div_ceil(extent, 64) launches keep lane <= u32::MAX.
+    for grid in [
+        Size::extent("a", 0).div_ceil(Size::lit(64)),
+        Size::Mul(
+            Box::new(Size::extent("a", 0)),
+            Box::new(Size::extent("a", 1)),
+        )
+        .div_ceil(Size::lit(64)),
+    ] {
+        let launch = Launch::linear(Size::lit(64), grid);
+        let mut facts = Facts::analyze(&Block::new(), &params(), Some(&launch));
+        let (lo, hi) = facts.range(&lane_expr);
+        assert_eq!(lo, Some(0));
+        assert!(
+            hi.is_some_and(|v| v <= i128::from(u32::MAX)),
+            "div_ceil(INDEX_LIMIT, 64) launch must bound lane to u32::MAX, got ({lo:?}, {hi:?})"
+        );
+    }
+
+    // A repeated-axis grid product has no INDEX_LIMIT proof and must stay > u32::MAX.
+    let repeated_grid = Size::Mul(
+        Box::new(Size::extent("a", 0)),
+        Box::new(Size::extent("a", 0)),
+    )
+    .div_ceil(Size::lit(64));
+    let launch = Launch::linear(Size::lit(64), repeated_grid);
+    let mut facts = Facts::analyze(&Block::new(), &params(), Some(&launch));
+    let (_, hi) = facts.range(&lane_expr);
+    assert!(
+        hi.is_some_and(|v| v > i128::from(u32::MAX)),
+        "repeated-axis launch must not claim a 32-bit lane bound, got {hi:?}"
+    );
+
+    // Linear transpose index `c * M + r` over distinct axes stays in [0, INDEX_LIMIT - 1],
+    // including across equality assumptions `o.0 == a.1` and `o.1 == a.0`.
+    let total = expr::mul(as_u64(ext("a", 0)), as_u64(ext("a", 1)));
+    let body = vec![
+        Stmt::Let {
+            var: VarId(0),
+            value: lane_expr,
+        },
+        Stmt::Let {
+            var: VarId(1),
+            value: Expr::arith(ArithOp::Div, var(0), as_u64(ext("a", 1))),
+        },
+        Stmt::Let {
+            var: VarId(2),
+            value: Expr::arith(ArithOp::Rem, var(0), as_u64(ext("a", 1))),
+        },
+    ];
+    let assumptions = vec![
+        Expr::compare(CompareOp::Eq, ext("o", 0), ext("a", 1)),
+        Expr::compare(CompareOp::Eq, ext("o", 1), ext("a", 0)),
+    ];
+    let launch_2d = Launch::linear(
+        Size::lit(64),
+        Size::Mul(
+            Box::new(Size::extent("a", 0)),
+            Box::new(Size::extent("a", 1)),
+        )
+        .div_ceil(Size::lit(64)),
+    );
+    let mut facts =
+        Facts::analyze_with_assumptions(&body, &params(), Some(&launch_2d), &assumptions);
+    let mark = facts.push_flow_guard(&Expr::compare(CompareOp::Ge, var(0), total), false);
+    facts.pin_let(
+        VarId(1),
+        &Expr::arith(ArithOp::Div, var(0), as_u64(ext("a", 1))),
+    );
+    facts.pin_let(
+        VarId(2),
+        &Expr::arith(ArithOp::Rem, var(0), as_u64(ext("a", 1))),
+    );
+
+    let transposed = expr::add(expr::mul(var(2), as_u64(ext("o", 1))), var(1));
+    assert_eq!(
+        facts.range(&transposed),
+        (Some(0), Some(i128::from(INDEX_LIMIT) - 1))
+    );
+
+    // Wide constant multiplication plus zero stays wide (2^32).
+    let wide = expr::add(
+        expr::mul(
+            Expr::Const(Constant::Int {
+                ty: ScalarType::U64,
+                value: 65536,
+            }),
+            Expr::Const(Constant::Int {
+                ty: ScalarType::U64,
+                value: 65536,
+            }),
+        ),
+        Expr::Const(Constant::Int {
+            ty: ScalarType::U64,
+            value: 0,
+        }),
+    );
+    assert_eq!(facts.range(&wide), (Some(1_i128 << 32), Some(1_i128 << 32)));
+    facts.pop_guards(mark);
+}

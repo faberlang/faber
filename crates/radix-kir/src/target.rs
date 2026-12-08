@@ -287,7 +287,12 @@ const GPU_COMMON: [Feature; 13] = [
 
 fn gpu_features(extra: &[Feature]) -> Vec<Feature> {
     let mut features: Vec<Feature> = GPU_COMMON.to_vec();
-    features.extend_from_slice(&[Feature::Decimal128, Feature::Packed, Feature::TileMma]);
+    features.extend_from_slice(&[
+        Feature::Decimal128,
+        Feature::Packed,
+        Feature::TileMma,
+        Feature::Int64,
+    ]);
     features.extend_from_slice(extra);
     features.sort();
     features
@@ -554,6 +559,7 @@ impl Target {
             Feature::Decimal128,
             Feature::Packed,
             Feature::Float64,
+            Feature::Int64,
         ];
         features.sort();
         Self {
