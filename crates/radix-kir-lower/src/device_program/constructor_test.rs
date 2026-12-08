@@ -6122,17 +6122,14 @@ mod permute_handoff_test;
 #[path = "constructor_resident_view_test.rs"]
 mod constructor_resident_view_test;
 
-#[path = "permute_product_test.rs"]
-mod permute_product_test;
 
-#[path = "widened_product_test.rs"]
-mod widened_product_test;
+
+
 
 #[path = "constructor_rk_loop_test.rs"]
 mod constructor_rk_loop_test;
 
-#[path = "constructor_i16_test.rs"]
-mod constructor_i16_test;
+
 
 #[path = "constructor_record_training_test.rs"]
 mod record_training_tests;

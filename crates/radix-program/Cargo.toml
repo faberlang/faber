@@ -72,13 +72,12 @@ wasmparser = "0.261"
 
 [features]
 default = ["full-targets"]
-full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "air-stablehlo", "mir-clif", "interpreter"]
+full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "interpreter"]
 package-mir = ["radix-module/mir-core", "dep:radix-mir-fmir", "dep:radix-mir", "dep:radix-mir-lower", "dep:radix-mir-values"]
 hir-faber = ["radix-module/hir-faber"]
 hir-c = ["radix-module/hir-c"]
 hir-fhir = ["radix-module/hir-fhir", "dep:radix-hir-fhir", "dep:radix-mir-lower"]
 mir-fmir = ["package-mir", "radix-module/mir-fmir"]
-air-stablehlo = ["radix-module/air-stablehlo"]
 mir-clif = ["package-mir", "radix-module/mir-clif", "dep:radix-mir-clif", "dep:radix-mir-values"]
 interpreter = ["package-mir", "radix-module/interpreter", "dep:radix-mir-interpreter"]
 

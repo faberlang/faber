@@ -21,11 +21,10 @@ faber = { path = "../faber", default-features = false, features = ["run", "hir-f
 
 [features]
 default = ["mir-clif"]
-full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "air-stablehlo", "mir-clif", "interpreter"]
+full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "interpreter"]
 hir-faber = ["radix-module/hir-faber", "radix-program/hir-faber"]
 hir-fhir = ["radix-module/hir-fhir", "radix-program/hir-fhir"]
 mir-fmir = ["mir-core", "radix-module/mir-fmir", "radix-program/mir-fmir"]
-air-stablehlo = ["radix-module/air-stablehlo", "radix-program/air-stablehlo"]
 llvm-tools = ["radix-module/llvm-tools"]
 mir-clif = ["mir-core", "radix-module/mir-clif", "radix-program/mir-clif"]
 mir-core = ["radix-module/mir-core"]

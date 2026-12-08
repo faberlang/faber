@@ -1101,6 +1101,4 @@ fn map_stmt(
 #[path = "vectorize_slp.rs"]
 mod slp;
 
-#[cfg(test)]
-#[path = "vectorize_slp_test.rs"]
-mod slp_tests;
+

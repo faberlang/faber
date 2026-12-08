@@ -76,11 +76,10 @@ metal = "0.33"
 
 [features]
 default = ["full-targets"]
-full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "air-stablehlo", "mir-clif", "interpreter"]
+full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "interpreter"]
 hir-faber = ["dep:radix-hir-faber", "radix-target/hir-faber"]
 hir-fhir = ["mir-core", "dep:radix-hir-fhir", "radix-target/hir-fhir", "radix-semantic/hir-fhir"]
 mir-fmir = ["mir-core"]
-air-stablehlo = ["radix-target/air-stablehlo"]
 llvm-tools = []
 mir-clif = ["mir-core", "dep:radix-mir-clif", "radix-target/mir-clif"]
 kir-lower = ["dep:radix-kir-lower"]

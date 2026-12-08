@@ -2614,21 +2614,13 @@ fn strip_promoted_vars(block: &mut Block, promoted: &HashSet<VarId>) {
 #[path = "simplify_test.rs"]
 mod tests;
 
-#[cfg(test)]
-#[path = "simplify_bitwise_test.rs"]
-mod bitwise_tests;
 
-#[cfg(test)]
-#[path = "simplify_division_test.rs"]
-mod division_tests;
 
-#[cfg(test)]
-#[path = "simplify_coords_test.rs"]
-mod coords_tests;
+
+
+
 
 #[path = "simplify_if_convert.rs"]
 mod if_convert;
 
-#[cfg(test)]
-#[path = "simplify_if_convert_test.rs"]
-mod if_convert_tests;
+

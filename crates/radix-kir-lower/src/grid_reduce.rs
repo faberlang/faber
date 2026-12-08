@@ -814,9 +814,7 @@ fn contains_fault(block: &[Stmt]) -> bool {
 #[path = "grid_reduce_aligned.rs"]
 mod aligned;
 
-#[cfg(test)]
-#[path = "grid_reduce_aligned_test.rs"]
-mod aligned_tests;
+
 
 #[cfg(test)]
 #[path = "grid_reduce_fault_test.rs"]

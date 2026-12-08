@@ -58,8 +58,10 @@ impl LocalClient {
         let response = self.worker.request(Message::Prepare(wire::ArtifactSpec {
             id,
             abi: wire::ARTIFACT_ABI,
+            kind: wire::ArtifactKind::CpuImage,
             bytes: bytes.len() as u64,
             digest: wire::Digest::of(bytes),
+            entries: Vec::new(),
         }))?;
         if !matches!(response.as_slice(), [Message::Accepted { .. }]) {
             return Err("local prepare was not accepted".to_owned());
@@ -126,6 +128,7 @@ impl LocalClient {
                 offset: at,
                 version: wire::Version(version),
                 data: chunk.to_vec(),
+                last: true,
             })?;
             if !matches!(response.as_slice(), [Message::Completed { .. }]) {
                 return Err("local write was not acknowledged".to_owned());

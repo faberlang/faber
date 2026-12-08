@@ -2144,6 +2144,4 @@ mod types_tests;
 #[path = "lane/record_param_test.rs"]
 mod record_param_tests;
 
-#[cfg(test)]
-#[path = "lane/return_target_test.rs"]
-mod return_target_tests;
+

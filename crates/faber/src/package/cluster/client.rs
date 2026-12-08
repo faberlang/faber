@@ -413,8 +413,10 @@ impl WorkerClient {
         self.send(Message::Prepare(wire::ArtifactSpec {
             id,
             abi: wire::ARTIFACT_ABI,
+            kind: wire::ArtifactKind::CpuImage,
             bytes: bytes.len() as u64,
             digest: wire::Digest::of(bytes),
+            entries: Vec::new(),
         }))?;
         if !matches!(self.receive()?, Message::Accepted { .. }) {
             return Err("artifact prepare not accepted".into());
@@ -476,6 +478,7 @@ impl WorkerClient {
                 offset: offset + (chunk * wire::MAX_CHUNK_BYTES) as u64,
                 version: wire::Version(version),
                 data: bytes.to_vec(),
+                last: true,
             })?;
             if !matches!(self.receive()?, Message::Completed { .. }) {
                 return Err("write not acknowledged".into());

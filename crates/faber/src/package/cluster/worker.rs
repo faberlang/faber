@@ -820,6 +820,10 @@ impl WorkerState {
                     allocation_calls: native.buffer_alloc_count,
                     release_calls: native.buffer_release_count,
                     completed_launches,
+                    gpu_busy_ns: 0,
+                    gpu_launch_count: 0,
+                    timed_launch_count: 0,
+                    untimed_launch_count: 0,
                 });
             }
         }
@@ -1017,6 +1021,7 @@ fn dispatch(
             offset,
             version,
             data,
+            last: _,
         } => {
             state.write(handle, offset, version, &data)?;
             // This is a request acknowledgement, not a reserved dependency event. Launches

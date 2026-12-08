@@ -278,6 +278,7 @@ impl ClusterWorkerConfig {
             threads,
             features: 0,
             limits: Limits::default(),
+            partition_descriptors: Vec::new(),
         })
     }
 
