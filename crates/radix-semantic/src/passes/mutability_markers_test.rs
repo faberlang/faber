@@ -90,6 +90,112 @@ fn scalar_access_marker_rejects_at_the_marker() {
     );
 }
 
+fn assert_rejects_with_id_en(source: &str, expected: DiagnosticId) {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(english_pack());
+    let result = analyze_source_with_config(source, config);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(expected)),
+        "expected {expected:?} for:\n{source}\ngot {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn char_rejects_access_markers_across_locals_returns_and_fields() {
+    // Locals (English): binding-side ref/mut, value-side copy/own,
+    // assignment copy, optional union, and alias to char.
+    for source in [
+        "main { let char c ← 'a'\n ref char r ← c }",
+        "main { let char c ← 'a'\n let ref char r ← c }",
+        "main { mut char c ← 'a'\n mut mut char r ← c }",
+        "main { let char c ← 'a'\n let char r ← copy c }",
+        "main { let char c ← 'a'\n let char r ← own c }",
+        "main { let char c ← 'a'\n mut char r ← 'b'\n r ← copy c }",
+        "main { let char c ← 'a'\n let ref char ∪ none r ← c }",
+        "type Letter = char\nmain { let Letter c ← 'a'\n ref Letter r ← c }",
+        "type Letter = char\nmain { let Letter c ← 'a'\n let Letter r ← copy c }",
+        "type Letter = char\nmain { let Letter c ← 'a'\n let Letter r ← own c }",
+        "type BadRef = ref char",
+        "type BadCopy = copy char",
+        "type BadOwn = own char",
+        // Returns
+        "fn f(char c) → ref char { return c }",
+        "fn f(char c) → copy char { return c }",
+        "fn f(char c) → own char { return c }",
+        "fn f(char c) → mut char { return c }",
+        // Fields (class and union variant)
+        "class Holder { let ref char c }",
+        "class Holder { let copy char c }",
+        "class Holder { let own char c }",
+        "union Tag { One { ref char c } }",
+        "union Tag { One { copy char c } }",
+        "union Tag { One { own char c } }",
+    ] {
+        assert_rejects_with_id_en(source, DiagnosticId::ScalarAccessMarker);
+    }
+
+    // Latin (`littera`) parity across locals, returns, and fields.
+    for source in [
+        "incipit { sit littera c ← 'a'\n sit de littera r ← c }",
+        "incipit { sit littera c ← 'a'\n varia in littera r ← c }",
+        "incipit { sit littera c ← 'a'\n sit littera r ← own c }",
+        "incipit { sit littera c ← 'a'\n sit littera r ← copy c }",
+        "functio f(littera c) → de littera { redde c }",
+        "functio f(littera c) → copy littera { redde c }",
+        "functio f(littera c) → own littera { redde c }",
+        "genus Capsa { sit de littera c }",
+        "genus Capsa { sit copy littera c }",
+        "genus Capsa { sit own littera c }",
+    ] {
+        assert_rejects_with_id_la(source, DiagnosticId::ScalarAccessMarker);
+    }
+}
+
+#[test]
+fn char_parameter_marker_rules_match_int() {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(english_pack());
+    let accepted = analyze_source_with_config(
+        r"
+fn read(ref char c) → char {
+    return c
+}
+fn overwrite(mut char c) → void {
+    c ← 'z'
+}
+type CharRefFn = (ref char) → char
+type CharMutFn = (mut char) → void
+main {
+    mut char c ← 'a'
+    let char seen ← read(c)
+    overwrite(mut c)
+    print seen
+    print c
+}
+",
+        config,
+    );
+    assert!(
+        accepted.is_ok(),
+        "ref/mut char parameters must be admitted like int, got {:?}",
+        accepted.diagnostics
+    );
+
+    // Parameter `own` and `copy` markers remain rejected on `char` (matching `int`).
+    for source in [
+        "fn reject(own char c) → void { return }",
+        "fn reject(copy char c) → void { return }",
+        "type BadOwn = (own char) → void",
+        "type BadCopy = (copy char) → void",
+    ] {
+        assert_rejects_with_id_en(source, DiagnosticId::ScalarAccessMarker);
+    }
+}
+
 #[test]
 fn mixed_spelling_constant_ref_integer_must_reject() {
     let mut config = PassConfig::for_target(Target::HirRust);

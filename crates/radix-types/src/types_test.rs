@@ -600,6 +600,7 @@ fn scalar_carriers_reject_access_markers() {
         Primitive::Int,
         Primitive::Float,
         Primitive::Bool,
+        Primitive::Char,
         Primitive::None,
         Primitive::Void,
         Primitive::Never,

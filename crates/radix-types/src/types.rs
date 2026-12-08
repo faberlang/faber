@@ -1700,6 +1700,7 @@ impl TypeTable {
                     | Primitive::Float
                     | Primitive::Decimal
                     | Primitive::Bool
+                    | Primitive::Char
                     | Primitive::None
                     | Primitive::Void
                     | Primitive::Never

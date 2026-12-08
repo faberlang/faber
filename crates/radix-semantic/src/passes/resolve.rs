@@ -469,6 +469,7 @@ pub(crate) fn lowering_diagnostic_id(issue: &'static str) -> radix_diagnostics::
             DiagnosticId::SaturatingWordWidthRequired
         }
         WidthLowerIssue::SATURATING_WORD_WIDTH_SHAPE => DiagnosticId::SaturatingWordWidthShape,
+        crate::ISSUE_SCALAR_ACCESS_MARKER => DiagnosticId::ScalarAccessMarker,
         "schema_nested_column" => DiagnosticId::SchemaNestedColumn,
         "scrinium_arity" => DiagnosticId::ScriniumArity,
         "scrinium_missing_builtin" => DiagnosticId::ScriniumMissingBuiltin,
