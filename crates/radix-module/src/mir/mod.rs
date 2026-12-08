@@ -65,6 +65,10 @@ mod cpu_dispatch_corpus_jit_test;
 #[path = "corpus_overflow_trap_jit_test.rs"]
 mod corpus_overflow_trap_jit_test;
 
+#[cfg(test)]
+#[path = "policy_float_literal_store_test.rs"]
+mod policy_float_literal_store_test;
+
 #[cfg(all(test, feature = "mir-clif"))]
 #[path = "corpus_euler_jit_test.rs"]
 mod corpus_euler_jit_test;

@@ -1589,3 +1589,103 @@ incipit {
         "const BIG_WRAP must preserve A * A * A in statica.authored"
     );
 }
+
+#[test]
+fn policy_float_nonfinite_literals_carry_implicit_store_nodes_at_every_store_position() {
+    for cell in [
+        "trapping<f32>",
+        "trapping<f64>",
+        "trapping<f16>",
+        "trapping<bf16>",
+        "trapping<float[4, 3]>",
+        "saturating<f32>",
+        "saturating<f64>",
+        "saturating<f16>",
+        "saturating<bf16>",
+        "saturating<float[4, 3]>",
+    ] {
+        for literal in ["∞", "-∞", "NaN"] {
+            let source = format!(
+                "\
+class Box {{
+    let {cell} v
+}}
+
+fn take({cell} p) → {cell} {{
+    return {literal}
+}}
+
+main {{
+    let {cell} init ← {literal}
+    mut {cell} cell ← 1.0
+    cell ← {literal}
+    let Box b ← Box {{ v ← {literal} }}
+    let record<v: {cell}> r ← {{ v ← {literal} }}
+    let {cell} called ← take({literal})
+    let {cell} chosen ← when true then {literal} else 1.0
+    let {cell} ∪ none opt ← {literal}
+    print init
+    print cell
+    print b.v
+    print r.v
+    print called
+    print chosen
+    print opt
+}}
+"
+            );
+            let mut found = kinds_en(&source);
+            found.sort_by_key(|kind| format!("{kind:?}"));
+            assert_eq!(
+                found,
+                vec![
+                    HirStoreKind::Argument,
+                    HirStoreKind::Assignment,
+                    HirStoreKind::Declaration,
+                    HirStoreKind::Declaration,
+                    HirStoreKind::Declaration,
+                    HirStoreKind::Field,
+                    HirStoreKind::Field,
+                    HirStoreKind::Return,
+                ],
+                "missing implicit store node for {cell} ← {literal}"
+            );
+        }
+    }
+}
+
+#[test]
+fn policy_float_in_domain_finite_literals_keep_no_extra_store_node_and_forbidden_domain_gets_one() {
+    let finite_ok = "\
+main {
+    let trapping<f32> a ← 1.5
+    let trapping<f32> b ← 0.1
+    let trapping<f64> c ← -0.0
+    let saturating<f32> d ← 1.5
+    let saturating<f32> e ← 0.1
+    let saturating<f64> f ← -0.0
+    let trapping<float[0, 8, 0]> g ← 8.0
+    print a
+    print b
+    print c
+    print d
+    print e
+    print f
+    print g
+}
+";
+    assert!(kinds_en(finite_ok).is_empty());
+
+    let forbidden_domain = "\
+main {
+    let trapping<float[0, 8, 0]> z ← 0.0
+    let trapping<float[0, 8, 0]> n ← -5.0
+    print z
+    print n
+}
+";
+    assert_eq!(
+        kinds_en(forbidden_domain),
+        vec![HirStoreKind::Declaration, HirStoreKind::Declaration]
+    );
+}

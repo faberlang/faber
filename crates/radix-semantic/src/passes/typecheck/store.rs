@@ -1587,8 +1587,10 @@ impl TypeChecker<'_> {
     ///   gets an implicit store node. Only an authored `↦` conversion already targeting that exact
     ///   ranged float skips an extra wrapper.
     /// - For an unranged `trapping<W>` or `saturating<W>` slot: arithmetic over a cell of the
-    ///   same width gets that cell's store check; a cell leaf stored into its own cell needs no
-    ///   node.
+    ///   same width gets that cell's store check; untyped float constants that violate or clamp
+    ///   under the cell's policy (`∞`, `-∞`, `NaN`, or format-forbidden literals such as `0.0` in
+    ///   unsigned exponent-only floats) also get an implicit store node; an in-domain cell leaf
+    ///   stored into its own cell needs no node.
     fn trapping_float_store_target(
         &self,
         expr: &HirExpression,
@@ -1629,6 +1631,17 @@ impl TypeChecker<'_> {
             }
             return None;
         }
+        // WHY: a non-finite or format-forbidden literal (`∞`, `-∞`, `NaN`, or `0.0` in
+        // unsigned exponent-only formats) adopts the cell's type during literal checking
+        // rather than typing as a plain float, so it must still acquire an implicit store
+        // node to enforce the cell's runtime trap or finite clamp.
+        if self
+            .trapping_cell(ty)
+            .is_some_and(|src| self.types.equals(src, target))
+            && self.carries_unchecked_policy_float_constant(expr, target)
+        {
+            return Some(target);
+        }
         if !self.is_plain_float(ty) {
             return None;
         }
@@ -1659,6 +1672,56 @@ impl TypeChecker<'_> {
             .then_some(target)
         })?;
         self.types.equals(origin, target).then_some(target)
+    }
+
+    /// Whether `expr` (or any branch, coalesce, or ascription tail supplying its
+    /// value) is an untyped float constant whose value requires a runtime
+    /// `PolicyFloat` store check or clamp.
+    fn carries_unchecked_policy_float_constant(
+        &self,
+        expr: &HirExpression,
+        target: TypeId,
+    ) -> bool {
+        if Self::is_untyped_float_constant(expr) {
+            return Self::const_float_exact(expr)
+                .is_some_and(|value| self.policy_float_constant_needs_store(target, value));
+        }
+        match &expr.kind {
+            HirExpressionKind::Binary(radix_hir::HirBinOp::Coalesce, left, right) => {
+                self.carries_unchecked_policy_float_constant(left, target)
+                    || self.carries_unchecked_policy_float_constant(right, target)
+            }
+            HirExpressionKind::Ascribe { source, .. } => {
+                self.carries_unchecked_policy_float_constant(source, target)
+            }
+            _ => radix_hir::tails::branch_tails(expr)
+                .into_iter()
+                .any(|tail| self.carries_unchecked_policy_float_constant(tail, target)),
+        }
+    }
+
+    /// Whether storing constant `value` into an unranged `PolicyFloat` cell
+    /// requires a runtime store check or clamp (`trapping` failure, `saturating`
+    /// NaN trap, or `saturating` clamping past bare width rounding).
+    fn policy_float_constant_needs_store(&self, target: TypeId, value: f64) -> bool {
+        let Some(cell) = self.trapping_cell(target) else {
+            return false;
+        };
+        let Type::PolicyFloat(policy, width) = self.types.get(cell) else {
+            return false;
+        };
+        let Some(fmt) = width.float_format() else {
+            return !value.is_finite();
+        };
+        match policy {
+            radix_types::FloatPolicy::Trapping => fmt.trapping_store_fails(value),
+            radix_types::FloatPolicy::Saturating => {
+                value.is_nan()
+                    || value.is_infinite()
+                    || fmt.finite_saturating_round_f64(value).to_bits()
+                        != fmt.round_f64(value).to_bits()
+            }
+        }
     }
 
     /// The expected type handed to the operand of a unary `-` whose own
