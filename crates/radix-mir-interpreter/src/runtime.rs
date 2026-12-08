@@ -362,7 +362,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 self.eval_tensor_shape_check(check, &call.args, span)
             }
             MirIntrinsic::TensorShapeSize(expression) => {
-                self.eval_tensor_shape_size(expression, &call.args, span)
+                self.eval_tensor_shape_size(expression, &call.args, call.return_ty, span)
             }
             MirIntrinsic::TensorEdgePolicy(policy) => self.tensor_limes(policy, &call.args, span),
             MirIntrinsic::TensorLift(op) => {

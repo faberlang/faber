@@ -1839,7 +1839,7 @@ impl FunctionLower<'_, '_> {
             }
             MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
             MirIntrinsic::TensorShapeSize(expression) => {
-                self.tensor_shape_size(destination, expression, &call.args)
+                self.tensor_shape_size(destination, expression, &call.args, call.return_ty)
             }
             MirIntrinsic::Provider(provider)
                 if provider.kind == MirProviderKind::Kernel(radix_mir::KernelModule::Process)

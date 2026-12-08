@@ -150,12 +150,11 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         self.validate_shape_expr(call, expression, span);
-        self.require_exact(
-            call.return_ty,
-            self.primitive(Primitive::Float),
-            span,
-            "tensor shape size does not return fractus",
-        );
+        if call.return_ty != self.primitive(Primitive::Float)
+            && call.return_ty != self.primitive(Primitive::Int)
+        {
+            self.error(span, "tensor shape size does not return fractus or numerus");
+        }
     }
 
     /// Check a shape-expression tree for missing call arguments and literal zero divisors.

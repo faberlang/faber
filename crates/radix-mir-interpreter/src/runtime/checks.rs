@@ -314,11 +314,12 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Unit)
     }
 
-    /// Return a checked u64 extent as Float, possibly losing precision.
+    /// Return a checked u64 extent as an exact integer for `numerus` calls or as Float otherwise.
     pub(super) fn eval_tensor_shape_size(
         &mut self,
         expression: &MirShapeExpr,
         args: &[MirOperand],
+        return_ty: radix_mir::MirType,
         span: Span,
     ) -> Result<Value, RunnerError> {
         let arguments = args
@@ -326,6 +327,15 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             .map(|argument| self.eval_operand(argument, span))
             .collect::<Result<Vec<_>, _>>()?;
         let extent = recoverable_shape_expression_value(expression, &arguments, span)?;
+        if matches!(
+            self.types.get(return_ty.semantic_id()),
+            Type::Primitive(Primitive::Int)
+        ) {
+            return Ok(match i64::try_from(extent) {
+                Ok(signed) => Value::Int(signed),
+                Err(_) => Value::UInt(extent),
+            });
+        }
         Ok(Value::Float(extent as f64))
     }
 

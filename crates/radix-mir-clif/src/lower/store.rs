@@ -13,6 +13,48 @@ use super::{
     wrapping_u64_to_u64,
 };
 
+/// A conversion from an optional scalar whose present payload has an ordinary numeric carrier.
+/// Open-data optionals keep their dynamic boxing semantics and are handled by `numeric_conversion`.
+pub(crate) fn optional_numeric_conversion(
+    table: &radix_types::TypeTable,
+    source: radix_types::TypeId,
+    target: radix_types::TypeId,
+) -> Option<(radix_types::TypeId, super::convert::Plan)> {
+    let Type::Option(inner) = resolve(table, source) else {
+        return None;
+    };
+    if matches!(
+        resolve(table, *inner),
+        Type::Option(_) | Type::Primitive(Primitive::Json | Primitive::Value)
+    ) {
+        return None;
+    }
+    if matches!(
+        (resolve(table, *inner), resolve(table, target)),
+        (Type::SizedNumeric(Primitive::Int, width), Type::Primitive(Primitive::Value))
+            if width.is_wide_int()
+    ) {
+        return None;
+    }
+    numeric_conversion(table, *inner, target).map(|plan| (*inner, plan))
+}
+
+/// Carrier range for a witness-ranged integer conversion source.
+///
+/// A witness-ranged cell already holds a validated value within its declared width, so
+/// as a conversion source it shares that width's carrier bounds (`u64` sources only
+/// pair with a `u64` target, which `wide_to_u64_convert` handles).
+pub(super) fn witness_source_range(width: NumericWidth, target_is_u64: bool) -> Option<(i64, i64)> {
+    if width == NumericWidth::U64 && !target_is_u64 {
+        return None;
+    }
+    let (low, high) = width.integer_range()?;
+    Some((
+        i64::try_from(low).ok()?,
+        i64::try_from(high).unwrap_or(i64::MAX),
+    ))
+}
+
 /// Unbounded `numerus <-> fractus` tensor retags keep the shared handle contract.
 fn unbounded_numeric_tensor_retag(
     table: &radix_types::TypeTable,
@@ -1067,6 +1109,7 @@ impl FunctionLower<'_, '_> {
                 rep,
                 variable,
                 destination,
+                witness_bounds,
             );
         }
         if rep == Rep::Inf && slot_rep == Rep::Int {
@@ -1106,7 +1149,15 @@ impl FunctionLower<'_, '_> {
             // with the store's message rather than a conversion failure.
             let value = self.float_to_int_store(plan, conversion, value, site)?;
             let wide = self.int_carriers.is_wide_slot(Self::base_slot(destination));
-            let stored = self.int_store(site, conversion.target_ty, value, wide, None)?;
+            let bounds = match witness_bounds {
+                Some((lo, hi)) => {
+                    let (lo, _) = self.scalar_wide(lo)?;
+                    let (hi, _) = self.scalar_wide(hi)?;
+                    Some((lo, hi))
+                }
+                None => None,
+            };
+            let stored = self.int_store(site, conversion.target_ty, value, wide, bounds)?;
             self.builder.def_var(variable, stored);
             return Ok(());
         }
@@ -1125,8 +1176,8 @@ impl FunctionLower<'_, '_> {
             (Rep::Int, Rep::Int) => {
                 let bounds = match witness_bounds {
                     Some((lo, hi)) => {
-                        let (lo, _) = self.scalar(lo)?;
-                        let (hi, _) = self.scalar(hi)?;
+                        let (lo, _) = self.scalar_wide(lo)?;
+                        let (hi, _) = self.scalar_wide(hi)?;
                         Some((lo, hi))
                     }
                     None => None,
@@ -1892,9 +1943,12 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Apply a witness-ended range to a store from its run-time inclusive ends, intersected
-    /// with the finite width bounds before any policy branch runs.
+    /// with the finite width bounds in exact `I128` arithmetic before any policy branch runs.
     ///
-    /// An empty intersection traps under every policy before a modulus or clamp runs.
+    /// Keeping the intersection, comparisons, clamp, and wrapping modulus in `I128` avoids
+    /// `i64` span overflow near `i64::MAX` (e.g. `0 … i64.MAX`), preserves `u64::MAX` width
+    /// bounds without truncation, and avoids trapping wide intermediates before clamping or
+    /// wrapping. An empty intersection traps under every policy before a modulus or clamp runs.
     #[allow(clippy::too_many_arguments)] // WHY: site, policy, width, carrier and both range ends stay explicit
     fn witness_int_store(
         &mut self,
@@ -1906,62 +1960,66 @@ impl FunctionLower<'_, '_> {
         low: Value,
         high: Value,
     ) -> Lowered<Value> {
-        let (value, wide) = if self.is_wide(value) {
-            (self.narrow(value)?, true)
-        } else {
-            (value, false)
-        };
-        let (low, high) = if let Some((width_lo, width_hi)) = width.integer_range() {
-            let width_lo = self.bound_const(width_lo, false);
-            let width_hi = self.bound_const(width_hi, false);
+        let value_wide = self.widen(value);
+        let low_wide = self.widen(low);
+        let high_wide = self.widen(high);
+        let (low_wide, high_wide) = if let Some((width_lo, width_hi)) = width.integer_range() {
+            let width_lo = self.wide_const(width_lo);
+            let width_hi = self.wide_const(width_hi);
             (
-                self.builder.ins().smax(low, width_lo),
-                self.builder.ins().smin(high, width_hi),
+                self.wide_pick(IntCC::SignedLessThan, low_wide, width_lo),
+                self.wide_pick(IntCC::SignedGreaterThan, high_wide, width_hi),
             )
         } else {
-            (low, high)
+            (low_wide, high_wide)
         };
-        let empty = self.builder.ins().icmp(IntCC::SignedLessThan, high, low);
+        let empty = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedLessThan, high_wide, low_wide);
         let name = format!("{}<{}, witness range>", policy.word(), width.rust_type());
-        match policy {
+        let result = match policy {
             radix_types::IntPolicy::Trapping => {
-                let below = self.builder.ins().icmp(IntCC::SignedLessThan, value, low);
-                let above = self
+                let below = self
                     .builder
                     .ins()
-                    .icmp(IntCC::SignedGreaterThan, value, high);
+                    .icmp(IntCC::SignedLessThan, value_wide, low_wide);
+                let above =
+                    self.builder
+                        .ins()
+                        .icmp(IntCC::SignedGreaterThan, value_wide, high_wide);
                 let outside = self.builder.ins().bor(below, above);
                 let outside = self.builder.ins().bor(empty, outside);
-                self.trap_store_if(outside, value, site, width, Some(&name), true)?;
-                Ok(self.narrow(value)?)
+                self.trap_store_if(outside, value_wide, site, width, Some(&name), true)?;
+                value_wide
             }
             radix_types::IntPolicy::Saturating => {
-                self.trap_store_if(empty, value, site, width, Some(&name), false)?;
-                let clamped = self.clamp_signed(value, low, high);
-                if keep_wide && wide {
-                    Ok(clamped)
-                } else {
-                    self.narrow(clamped)
-                }
+                self.trap_store_if(empty, value_wide, site, width, Some(&name), false)?;
+                self.clamp_signed(value_wide, low_wide, high_wide)
             }
             radix_types::IntPolicy::Wrapping => {
-                self.trap_store_if(empty, value, site, width, Some(&name), false)?;
-                let span = self.builder.ins().isub(high, low);
-                let span = self.builder.ins().iadd_imm_s(span, 1);
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                let value_mod = self.builder.ins().srem(value, span);
-                let low_mod = self.builder.ins().srem(low, span);
+                self.trap_store_if(empty, value_wide, site, width, Some(&name), false)?;
+                let one = self.wide_const(1);
+                let distance = self.builder.ins().isub(high_wide, low_wide);
+                let span = self.builder.ins().iadd(distance, one);
+                let value_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, value_wide, span)?;
+                let low_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, low_wide, span)?;
                 let difference = self.builder.ins().isub(value_mod, low_mod);
-                let remainder = self.builder.ins().srem(difference, span);
+                let remainder = self.wide_arithmetic(radix_mir::MirBinOp::Mod, difference, span)?;
+                let zero = self.wide_const(0);
                 let negative = self
                     .builder
                     .ins()
                     .icmp(IntCC::SignedLessThan, remainder, zero);
-                let adjusted = self.builder.ins().iadd(remainder, span);
-                let remainder = self.builder.ins().select(negative, adjusted, remainder);
-                let landed = self.builder.ins().iadd(remainder, low);
-                self.narrow(landed)
+                let adjustment = self.builder.ins().select(negative, span, zero);
+                let remainder = self.builder.ins().iadd(remainder, adjustment);
+                self.builder.ins().iadd(remainder, low_wide)
             }
+        };
+        if keep_wide {
+            Ok(result)
+        } else {
+            Ok(self.builder.ins().ireduce(types::I64, result))
         }
     }
 

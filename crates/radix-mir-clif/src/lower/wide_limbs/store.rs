@@ -2,8 +2,8 @@
 //! `Rep::WideInt` values (zero arena allocation).
 
 use super::super::{
-    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirPlace, MirType, NumericWidth,
-    Primitive, Rep, Type, Value, Variable, abi, resolve, trap_text, types,
+    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirOperand, MirPlace, MirType,
+    NumericWidth, Primitive, Rep, Type, Value, Variable, abi, resolve, trap_text, types,
 };
 use super::split_i128_consts;
 
@@ -85,6 +85,7 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Lower an implicit store conversion involving `Rep::WideInt` on either side.
+    #[allow(clippy::too_many_arguments)] // WHY: store site, target, carrier, slot, and optional witness bounds stay explicit
     pub(in super::super) fn wide_limbs_implicit_store(
         &mut self,
         site: &radix_hir::HirStoreSite,
@@ -93,13 +94,14 @@ impl FunctionLower<'_, '_> {
         rep: Rep,
         variable: Variable,
         destination: &MirPlace,
+        witness_bounds: Option<(&MirOperand, &MirOperand)>,
     ) -> Lowered<()> {
         let resolved = resolve(self.state.input.types, target_ty.semantic_id());
-        let (policy_code, dst_width, ranged) = match resolved {
-            Type::Primitive(Primitive::Int) => (0_i64, NumericWidth::I64, None),
-            Type::SizedNumeric(Primitive::Int, w) => (0_i64, *w, None),
-            Type::ModularWord(w) => (1_i64, *w, None),
-            Type::SaturatingWord(w) => (2_i64, *w, None),
+        let (policy_code, dst_width, ranged, witness_policy) = match resolved {
+            Type::Primitive(Primitive::Int) => (0_i64, NumericWidth::I64, None, None),
+            Type::SizedNumeric(Primitive::Int, w) => (0_i64, *w, None, None),
+            Type::ModularWord(w) => (1_i64, *w, None, None),
+            Type::SaturatingWord(w) => (2_i64, *w, None, None),
             Type::RangedInt {
                 policy,
                 width,
@@ -111,7 +113,15 @@ impl FunctionLower<'_, '_> {
                     radix_types::IntPolicy::Wrapping => 1,
                     radix_types::IntPolicy::Saturating => 2,
                 };
-                (code, *width, Some((*lo, *hi)))
+                (code, *width, Some((*lo, *hi)), None)
+            }
+            Type::WitnessRangedInt { policy, width, .. } => {
+                let code = match policy {
+                    radix_types::IntPolicy::Trapping => 0,
+                    radix_types::IntPolicy::Wrapping => 1,
+                    radix_types::IntPolicy::Saturating => 2,
+                };
+                (code, *width, None, Some(*policy))
             }
             _ => {
                 return Err(Decline::new("unsupported wide store target"));
@@ -120,7 +130,13 @@ impl FunctionLower<'_, '_> {
         let slot_name = site
             .slot
             .map(|slot| self.state.input.interner.resolve(slot).to_owned());
-        let ty_name = if let Some((lo, hi)) = ranged {
+        let ty_name = if let Some(policy) = witness_policy {
+            format!(
+                "{}<{}, witness range>",
+                policy.word(),
+                dst_width.rust_type()
+            )
+        } else if let Some((lo, hi)) = ranged {
             format!("trapping<{}, {lo}‥{}>", dst_width.faber_marker(), hi + 1)
         } else {
             dst_width.faber_marker().into_owned()
@@ -139,6 +155,9 @@ impl FunctionLower<'_, '_> {
         let policy_v = self.builder.ins().iconst(types::I32, policy_code);
 
         if dst_width.is_wide_int() {
+            if witness_policy.is_some() || ranged.is_some() {
+                return Err(Decline::new("wide ranged integer store unsupported"));
+            }
             let dst_bits = dst_width
                 .int_bit_width()
                 .ok_or_else(|| Decline::new("wide store destination width missing"))?;
@@ -167,15 +186,41 @@ impl FunctionLower<'_, '_> {
         }
 
         // Narrow (<= 64-bit) destination from a `Rep::WideInt`.
-        let (lo, hi) = ranged
-            .or_else(|| dst_width.integer_range())
-            .ok_or_else(|| Decline::new("missing narrow destination bounds"))?;
-        let (lo_lo, lo_hi) = split_i128_consts(lo);
-        let (hi_lo, hi_hi) = split_i128_consts(hi);
-        let lo_lo_v = self.builder.ins().iconst(types::I64, lo_lo);
-        let lo_hi_v = self.builder.ins().iconst(types::I64, lo_hi);
-        let hi_lo_v = self.builder.ins().iconst(types::I64, hi_lo);
-        let hi_hi_v = self.builder.ins().iconst(types::I64, hi_hi);
+        let (lo_lo_v, lo_hi_v, hi_lo_v, hi_hi_v) = if witness_policy.is_some() {
+            let Some((lo_op, hi_op)) = witness_bounds else {
+                return Err(Decline::new("witness-ended store without bounds"));
+            };
+            let (low, _) = self.scalar_wide(lo_op)?;
+            let (high, _) = self.scalar_wide(hi_op)?;
+            let low_wide = self.widen(low);
+            let high_wide = self.widen(high);
+            let (low_wide, high_wide) =
+                if let Some((width_lo, width_hi)) = dst_width.integer_range() {
+                    let width_lo = self.wide_const(width_lo);
+                    let width_hi = self.wide_const(width_hi);
+                    (
+                        self.wide_pick(IntCC::SignedLessThan, low_wide, width_lo),
+                        self.wide_pick(IntCC::SignedGreaterThan, high_wide, width_hi),
+                    )
+                } else {
+                    (low_wide, high_wide)
+                };
+            let (lo_lo_v, lo_hi_v) = self.split_wide(low_wide);
+            let (hi_lo_v, hi_hi_v) = self.split_wide(high_wide);
+            (lo_lo_v, lo_hi_v, hi_lo_v, hi_hi_v)
+        } else {
+            let (lo, hi) = ranged
+                .or_else(|| dst_width.integer_range())
+                .ok_or_else(|| Decline::new("missing narrow destination bounds"))?;
+            let (lo_lo, lo_hi) = split_i128_consts(lo);
+            let (hi_lo, hi_hi) = split_i128_consts(hi);
+            (
+                self.builder.ins().iconst(types::I64, lo_lo),
+                self.builder.ins().iconst(types::I64, lo_hi),
+                self.builder.ins().iconst(types::I64, hi_lo),
+                self.builder.ins().iconst(types::I64, hi_hi),
+            )
+        };
         let low = self
             .call_unrooted(
                 &abi::WIDE_LIMBS_TO_NARROW_STORE,

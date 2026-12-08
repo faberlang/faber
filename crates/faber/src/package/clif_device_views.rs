@@ -917,11 +917,10 @@ pub(super) unsafe extern "C" fn tensor_shape_check(
     })
 }
 
-/// Evaluate one shape extent against the tagged call arguments and return it as `f64`.
+/// Evaluate one shape extent against the tagged call arguments and return the exact `u64` extent.
 ///
 /// The descriptor is a shape check with no relations and a single size binding; its witness is
-/// the extent. The interpreter's `TensorShapeSize` returns the checked extent as a float, and an
-/// invalid extent terminates the run with the same failure message.
+/// the extent. An invalid extent terminates the run with the same failure message.
 ///
 /// # Safety
 ///
@@ -932,7 +931,7 @@ pub(super) unsafe extern "C" fn tensor_shape_size(
     descriptor: *const u8,
     length: i64,
     arguments: *mut List,
-) -> f64 {
+) -> u64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let length = usize::try_from(length).unwrap_or(0);
@@ -954,7 +953,7 @@ pub(super) unsafe extern "C" fn tensor_shape_size(
             .map(|(tag, bits)| shape_argument_value(arena, state, tag, bits))
             .collect::<Vec<_>>();
         match recoverable_shape_expression_value(&binding.witness, &arguments, Span::default()) {
-            Ok(extent) => extent as f64,
+            Ok(extent) => extent,
             Err(error) => trap(arena, &error.message),
         }
     })

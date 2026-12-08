@@ -524,8 +524,7 @@ impl FunctionBuilder<'_> {
     /// One inclusive end of a witness-ended range as a run-time `numerus` operand.
     fn lower_witness_store_bound(&mut self, index: radix_types::IndexId, span: Span) -> Option<MirOperand> {
         if let IndexExpr::Literal(value) = self.types.get_index(index) {
-            let value = i64::try_from(*value).ok()?;
-            return Some(MirOperand::Constant(MirConstant::Int(value)));
+            return witness_bound_int_constant(i128::from(*value));
         }
         let mut arguments = Vec::new();
         let expression = match self.lower_shape_expr(index, &mut arguments, None, ShapeRelationBoundary::Store, 0) {
@@ -538,12 +537,14 @@ impl FunctionBuilder<'_> {
         self.materialize_witness_bound(expression, arguments, span)
     }
 
-    /// Materialize one lowered witness end as a run-time `numerus` operand.
+    /// Materialize one lowered witness end as a run-time integer operand without passing through
+    /// `f64`.
     ///
-    /// A literal extent is a constant. A top-level `Affine { base, offset }` is peeled: the
-    /// non-negative base crosses the `u64` shape bridge as `TensorShapeSize` → `Convert` →
-    /// `numerus`, and the signed offset rides a `numerus` add, so an end below zero (an empty or
-    /// inverted range) reaches the store trap as a `numerus` instead of failing in the bridge.
+    /// A literal extent (or an affine shift of a literal) folds to an exact integer constant.
+    /// A top-level `Affine { base, offset }` is peeled: the non-negative base crosses the `u64`
+    /// shape bridge as an integer `TensorShapeSize`, and the signed offset rides a `numerus` add,
+    /// so an end below zero (an empty or inverted range) reaches the store trap as an integer
+    /// instead of failing in the bridge, and high 64-bit witnesses never suffer `f64` rounding.
     fn materialize_witness_bound(
         &mut self,
         expression: MirShapeExpr,
@@ -551,45 +552,24 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> Option<MirOperand> {
         if let MirShapeExpr::Literal(value) = expression {
-            let value = i64::try_from(value).ok()?;
-            return Some(MirOperand::Constant(MirConstant::Int(value)));
+            return witness_bound_int_constant(i128::from(value));
         }
         let (base, offset) = match expression {
             MirShapeExpr::Affine { base, offset } => (*base, offset),
             expression => (expression, 0),
         };
-        let scalar = self.runtime_call_value(
-            MirIntrinsic::TensorShapeSize(base),
-            arguments,
-            MirType::semantic(self.types.primitive(Primitive::Float)),
-            span,
-        );
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
-        let converted = self.runtime_call_value(
-            MirIntrinsic::Convert(MirConversion {
-                store: None,
-                flavor: MirConversionFlavor::Runtime,
-                source_ty: MirType::semantic(self.types.primitive(Primitive::Float)),
-                target_ty: numerus,
-                params: Vec::new(),
-                recovery: None,
-                recovery_block: None,
-                struct_defaults: Vec::new(),
-            }),
-            vec![scalar],
-            numerus,
-            span,
-        );
-        let offset = i64::try_from(offset).ok()?;
-        if offset == 0 {
-            return Some(converted);
+        if let MirShapeExpr::Literal(value) = base {
+            let total = i128::from(value).checked_add(offset)?;
+            return witness_bound_int_constant(total);
         }
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let base_value = self.runtime_call_value(MirIntrinsic::TensorShapeSize(base), arguments, numerus, span);
+        if offset == 0 {
+            return Some(base_value);
+        }
+        let offset_operand = witness_bound_int_constant(offset)?;
         Some(self.assign_temp(
-            MirValueKind::Binary {
-                op: MirBinOp::Add,
-                lhs: converted,
-                rhs: MirOperand::Constant(MirConstant::Int(offset)),
-            },
+            MirValueKind::Binary { op: MirBinOp::Add, lhs: base_value, rhs: offset_operand },
             numerus,
             span,
         ))
@@ -731,8 +711,7 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> Option<MirOperand> {
         if let IndexExpr::Literal(value) = self.types.get_index(index) {
-            let value = i64::try_from(*value).ok()?;
-            return Some(MirOperand::Constant(MirConstant::Int(value)));
+            return witness_bound_int_constant(i128::from(*value));
         }
         let mut shape_arguments = arguments.to_vec();
         let expression = match self.lower_call_witness_expr(
@@ -1842,6 +1821,17 @@ impl FunctionBuilder<'_> {
             return self.runtime_call_value(MirIntrinsic::Duplicate, vec![value], MirType::semantic(field_ty), span);
         }
         value
+    }
+}
+
+/// Represent a compile-time integer witness bound or affine offset as an exact MIR constant.
+fn witness_bound_int_constant(value: i128) -> Option<MirOperand> {
+    if let Ok(signed) = i64::try_from(value) {
+        Some(MirOperand::Constant(MirConstant::Int(signed)))
+    } else if let Ok(unsigned) = u64::try_from(value) {
+        Some(MirOperand::Constant(MirConstant::UInt(unsigned)))
+    } else {
+        None
     }
 }
 

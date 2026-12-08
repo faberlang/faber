@@ -131,20 +131,18 @@ impl FunctionBuilder<'_> {
                         expr.span,
                     ));
                 }
-                let scalar = self.runtime_call_value(
-                    MirIntrinsic::TensorShapeSize(expression),
-                    arguments,
-                    MirType::semantic(self.types.primitive(Primitive::Float)),
-                    expr.span,
-                );
-                // The size name reads as an int, so convert the float shape-size operand
-                // (same pattern as lower/runtime.rs rope shape arguments).
+                let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
+                let scalar =
+                    self.runtime_call_value(MirIntrinsic::TensorShapeSize(expression), arguments, int_ty, expr.span);
                 let numerus = self.expr_ty(expr)?;
+                if numerus == int_ty {
+                    return Some(scalar);
+                }
                 return Some(self.runtime_call_value(
                     MirIntrinsic::Convert(MirConversion {
                         store: None,
                         flavor: MirConversionFlavor::Runtime,
-                        source_ty: MirType::semantic(self.types.primitive(Primitive::Float)),
+                        source_ty: int_ty,
                         target_ty: numerus,
                         params: Vec::new(),
                         recovery: None,

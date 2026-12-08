@@ -3778,7 +3778,6 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             )
         });
         for rewrite in rewrites.into_iter().rev() {
-            let float_ty = MirType::semantic(self.lowerer.types.primitive(Primitive::Float));
             let int_ty = MirType::semantic(self.lowerer.types.primitive(Primitive::Int));
             let Some(function) = self
                 .function_index
@@ -3798,44 +3797,20 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                             .map(|t| t.id.0)
                             .max()
                             .map_or(0, |n| n + 1);
-                        let float = MirTempId(next);
-                        let integer = MirTempId(next + 1);
-                        function
-                            .temps
-                            .push(MirTemp { id: float, ty: float_ty, span: rewrite.span });
+                        let integer = MirTempId(next);
                         function
                             .temps
                             .push(MirTemp { id: integer, ty: int_ty, span: rewrite.span });
                         prefix.push(MirStatement {
                             span: rewrite.span,
                             kind: MirStatementKind::RuntimeCall {
-                                destination: Some(MirPlace::temp(float)),
+                                destination: Some(MirPlace::temp(integer)),
                                 call: MirRuntimeCall {
                                     intrinsic: MirIntrinsic::TensorShapeSize(MirShapeExpr::TensorAxis {
                                         argument: 0,
                                         axis,
                                     }),
                                     args: vec![tensor],
-                                    return_ty: float_ty,
-                                },
-                            },
-                        });
-                        prefix.push(MirStatement {
-                            span: rewrite.span,
-                            kind: MirStatementKind::RuntimeCall {
-                                destination: Some(MirPlace::temp(integer)),
-                                call: MirRuntimeCall {
-                                    intrinsic: MirIntrinsic::Convert(MirConversion {
-                                        store: None,
-                                        flavor: MirConversionFlavor::Runtime,
-                                        source_ty: float_ty,
-                                        target_ty: int_ty,
-                                        params: Vec::new(),
-                                        recovery: None,
-                                        recovery_block: None,
-                                        struct_defaults: Vec::new(),
-                                    }),
-                                    args: vec![MirOperand::Temp(float)],
                                     return_ty: int_ty,
                                 },
                             },

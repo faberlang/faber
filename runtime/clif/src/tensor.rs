@@ -4656,22 +4656,20 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_shape_check(
     0
 }
 
-/// Evaluate one serialized shape extent against tagged call arguments, as the
-/// interpreter's `f64`. An invalid extent terminates the run with its failure
-/// text.
+/// Evaluate one serialized shape extent against tagged call arguments, returning the exact
+/// `u64` extent. An invalid extent terminates the run with its failure text.
 ///
 /// # Safety
 ///
 /// `descriptor` is readable for `length` bytes, and `arguments` is a live
 /// runtime list handle.
-#[allow(clippy::cast_precision_loss)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_shape_size(
     arena: *const Arena,
     descriptor: *const u8,
     length: i64,
     arguments: *mut List,
-) -> f64 {
+) -> u64 {
     let length = usize::try_from(length).unwrap_or(0);
     // SAFETY: module data, readable for the run.
     let bytes: &[u8] = if descriptor.is_null() {
@@ -4692,7 +4690,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_shape_size(
     }
     let _parameter = u32_at(bytes, &mut at);
     match shape_value(arena, &shape_expr(bytes, &mut at), &arguments) {
-        Ok(extent) => extent as f64,
+        Ok(extent) => extent,
         Err(message) => exit_trap(&message, TrapKind::ProgramLogic),
     }
 }

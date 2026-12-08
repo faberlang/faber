@@ -2665,6 +2665,28 @@ fn tensor_shape_size_reports_recoverable_extent_overflow() {
 }
 
 #[test]
+fn tensor_shape_size_int_preserves_high_i64_witnesses_without_f64_rounding() {
+    use radix_mir::MirShapeExpr;
+    use radix_types::{Primitive, TypeTable};
+
+    let types = TypeTable::new();
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    for witness in [(1_i64 << 53) + 1, i64::MAX - 512, i64::MAX - 511, i64::MAX] {
+        let call = MirRuntimeCall {
+            intrinsic: MirIntrinsic::TensorShapeSize(MirShapeExpr::ScalarArgument { argument: 0 }),
+            args: vec![MirOperand::Value(MirValueId(0))],
+            return_ty: int_ty,
+        };
+        assert_eq!(
+            evaluate_collection_call(&call, vec![(MirValueId(0), Value::Int(witness))])
+                .expect("exact integer shape extent"),
+            Value::Int(witness),
+            "witness {witness} must not lose precision through f64"
+        );
+    }
+}
+
+#[test]
 #[ignore = "manual before/after bench; run with --ignored"]
 fn measure_tensor_matmul_128() {
     use std::time::Instant;

@@ -135,18 +135,15 @@ fn deferred_argument_store_carries_value_lo_and_the_sibling_axis_hi() {
         "hi is derived from argument 1's axis 0"
     );
     let shape_temp = shape_temp.expect("the shape read writes a temp");
-    let (numerus, numerus_temp) = runtime_call(&builder, |intrinsic| {
-        matches!(intrinsic, MirIntrinsic::Convert(conversion)
-            if conversion.store.is_none()
-                && conversion.target_ty.semantic_id() == builder.types.primitive(Primitive::Int)
-                && conversion.source_ty.semantic_id() == builder.types.primitive(Primitive::Float))
-    })
-    .expect("the shape extent converts to numerus");
-    assert_eq!(numerus.args, vec![MirOperand::Temp(shape_temp)]);
+    assert_eq!(
+        shape.return_ty.semantic_id(),
+        builder.types.primitive(Primitive::Int),
+        "the shape extent is materialized directly as numerus without f64 conversion"
+    );
     assert_eq!(
         call.args[2],
-        MirOperand::Temp(numerus_temp.expect("the numerus conversion writes a temp")),
-        "the high end is the converted shape extent"
+        MirOperand::Temp(shape_temp),
+        "the high end is the integer shape extent"
     );
     assert_eq!(
         arguments[0],
@@ -246,22 +243,13 @@ fn a_parameter_low_end_also_binds_at_the_call_site() {
         &MirIntrinsic::TensorShapeSize(MirShapeExpr::TensorAxis { argument: 1, axis: 0 }),
         "lo is derived from argument 1's axis 0"
     );
-    let (numerus, numerus_temp) = runtime_call(&builder, |intrinsic| {
-        matches!(intrinsic, MirIntrinsic::Convert(conversion)
-            if conversion.store.is_none()
-                && conversion.target_ty.semantic_id() == builder.types.primitive(Primitive::Int)
-                && conversion.source_ty.semantic_id() == builder.types.primitive(Primitive::Float))
-    })
-    .expect("the low shape extent converts to numerus");
+    let shape_temp = shape_temp.expect("the shape read writes a temp");
     assert_eq!(
-        numerus.args,
-        vec![MirOperand::Temp(shape_temp.expect("the shape read writes a temp"))]
+        shape.return_ty.semantic_id(),
+        builder.types.primitive(Primitive::Int),
+        "the low shape extent is materialized directly as numerus without f64 conversion"
     );
-    assert_eq!(
-        call.args[1],
-        MirOperand::Temp(numerus_temp.expect("the numerus conversion writes a temp")),
-        "lo is the converted sibling extent"
-    );
+    assert_eq!(call.args[1], MirOperand::Temp(shape_temp), "lo is the integer sibling extent");
     assert_eq!(
         call.args[2],
         MirOperand::Constant(MirConstant::Int(4)),
@@ -388,4 +376,52 @@ fn a_method_receiver_offset_places_the_deferred_store_in_its_abi_slot() {
         MirOperand::Temp(store_temp),
         "the deferred store lands in the callee's parameter slot, not the receiver's"
     );
+}
+
+#[test]
+fn witness_store_bounds_use_exact_integer_materialization_without_f64() {
+    let span = Span { start: 110, end: 120 };
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let u64_max = types.intern_index(IndexExpr::Literal(u64::MAX));
+    let binding = DefId(99);
+    let witness = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(binding)));
+    let exclusive_hi = types.intern_index(IndexExpr::Affine { base: witness, offset: -1 });
+    let sat_u32_ex =
+        types.witness_ranged_int(radix_types::IntPolicy::Saturating, NumericWidth::U32, zero, exclusive_hi);
+    let sat_u64_lo = types.witness_ranged_int(radix_types::IntPolicy::Saturating, NumericWidth::U64, witness, u64_max);
+
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(span);
+    builder.switch_to(entry);
+    builder.add_test_binding(binding, MirType::semantic(int_ty), false);
+
+    let bounds_ex = builder
+        .lower_witness_store_bounds(sat_u32_ex, span)
+        .expect("0 ‥ N lowers without f64");
+    assert_eq!(bounds_ex.len(), 2);
+    assert_eq!(bounds_ex[0], MirOperand::Constant(MirConstant::Int(0)));
+
+    let bounds_u64 = builder
+        .lower_witness_store_bounds(sat_u64_lo, span)
+        .expect("N … u64::MAX lowers without truncating u64::MAX");
+    assert_eq!(bounds_u64.len(), 2);
+    assert_eq!(bounds_u64[1], MirOperand::Constant(MirConstant::UInt(u64::MAX)));
+
+    let float_ty = types.primitive(Primitive::Float);
+    for block in &builder.blocks {
+        for statement in &block.statements {
+            if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind {
+                assert_ne!(
+                    call.return_ty.semantic_id(),
+                    float_ty,
+                    "witness store bounds must never materialize through f64: {:?}",
+                    call.intrinsic
+                );
+            }
+        }
+    }
+    let _ = u64_ty;
 }

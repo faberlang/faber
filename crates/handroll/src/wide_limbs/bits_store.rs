@@ -182,6 +182,9 @@ pub fn limbs_narrow_store(
     hi: i128,
     policy: i32,
 ) -> Option<i128> {
+    if lo > hi {
+        return None;
+    }
     if let Some(exact) = try_to_i128(src, src_bits, src_signed) {
         if (lo..=hi).contains(&exact) {
             return Some(exact);

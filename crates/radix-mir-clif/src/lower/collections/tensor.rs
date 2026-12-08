@@ -1151,12 +1151,17 @@ impl FunctionLower<'_, '_> {
         self.call_runtime(symbol, &[descriptor, length, list])
     }
 
-    /// Evaluate one runtime shape extent from the call's operands, as the interpreter's `f64`.
+    /// Evaluate one runtime shape extent from the call's operands.
+    ///
+    /// The runtime helper returns the exact `u64` extent. Integer destinations keep the exact
+    /// integer without passing through `f64`; float destinations (such as AIR shape-size ratios)
+    /// convert the unsigned extent directly with `fcvt_from_uint`.
     pub(in crate::lower) fn tensor_shape_size(
         &mut self,
         destination: Option<&MirPlace>,
         expression: &radix_mir::MirShapeExpr,
         args: &[MirOperand],
+        return_ty: MirType,
     ) -> Lowered<()> {
         let Some(destination) = destination else {
             return Err(Decline::new("shape size without destination"));
@@ -1166,8 +1171,27 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("field-axis shape size over a non-place operand"))?;
         let bytes = crate::abi::encode_shape_size(&expression)
             .ok_or_else(|| Decline::new("field-axis shape size"))?;
-        let extent = self.shape_bridge_call(&abi::device::TENSOR_SHAPE_SIZE, &bytes, &args)?;
-        self.define_result(destination, extent, Rep::Float)
+        let extent = self
+            .shape_bridge_call(&abi::device::TENSOR_SHAPE_SIZE, &bytes, &args)?
+            .ok_or_else(|| Decline::new("tensor shape size result"))?;
+        match rep_of(self.state.input.types, return_ty)? {
+            Rep::Float => {
+                let float = self.builder.ins().fcvt_from_uint(types::F64, extent);
+                self.define_result(destination, Some(float), Rep::Float)
+            }
+            Rep::Int => {
+                if self.int_carriers.is_wide_slot(Self::base_slot(destination)) {
+                    let wide = self.builder.ins().uextend(types::I128, extent);
+                    self.define_result(destination, Some(wide), Rep::Int)
+                } else {
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let overflow = self.builder.ins().icmp(IntCC::SignedLessThan, extent, zero);
+                    self.trap_if(overflow, trap_text::NUMERUS_OVERFLOW)?;
+                    self.define_result(destination, Some(extent), Rep::Int)
+                }
+            }
+            _ => Err(Decline::new("tensor shape size destination representation")),
+        }
     }
 
     /// Evaluate one serialized shape-check obligation set against the call's operands. A failing

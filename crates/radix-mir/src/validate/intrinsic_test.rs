@@ -569,7 +569,7 @@ fn map_key_and_value_snapshots_preserve_their_element_types() {
 fn shape_checks_validate_expression_trees_and_bad_witnesses() {
     let types = TypeTable::new();
     let vacuum = MirType::semantic(types.primitive(Primitive::Void));
-    let wrong_result = MirType::semantic(types.primitive(Primitive::Int));
+    let wrong_result = MirType::semantic(types.primitive(Primitive::String));
     let nested = crate::MirShapeExpr::Product(vec![
         crate::MirShapeExpr::Literal(3),
         crate::MirShapeExpr::Affine {
@@ -625,11 +625,33 @@ fn shape_checks_validate_expression_trees_and_bad_witnesses() {
             .iter()
             .any(|issue| issue == "mir_validation_tensor_shape_check_divides_by_zero")
     );
-    assert!(
-        found
-            .iter()
-            .any(|issue| issue == "mir_validation_tensor_shape_size_does_not_return_fractus")
+    assert!(found.iter().any(
+        |issue| issue == "mir_validation_tensor_shape_size_does_not_return_fractus_or_numerus"
+    ));
+
+    // Both `fractus` (AIR ratios) and `numerus` (exact integer extents) are admitted.
+    let float_ty = MirType::semantic(types.primitive(Primitive::Float));
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let valid_shape = crate::MirShapeExpr::Literal(4);
+    let valid = program(
+        &types,
+        vec![local(0, float_ty), local(1, int_ty)],
+        vec![
+            runtime(
+                MirIntrinsic::TensorShapeSize(valid_shape.clone()),
+                vec![],
+                float_ty,
+                Some(0),
+            ),
+            runtime(
+                MirIntrinsic::TensorShapeSize(valid_shape),
+                vec![],
+                int_ty,
+                Some(1),
+            ),
+        ],
     );
+    assert!(issues(&valid, &types).is_empty());
 }
 
 #[test]

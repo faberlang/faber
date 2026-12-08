@@ -301,6 +301,7 @@ pub(crate) fn numeric_conversion(
         (Type::SizedNumeric(Primitive::Int, width), Type::Primitive(Primitive::Value))
             if width.is_wide_int()
     );
+    let target_is_u64 = super::is_trapping_u64(resolve(table, target));
     let target = num_of(table, target)?;
     // Character literals have the semantic type ascii<1>, but use the same text handle
     // and digit/code conversion as a char. Keep other bounded ASCII conversions unchanged.
@@ -313,6 +314,16 @@ pub(crate) fn numeric_conversion(
                 ) =>
         {
             Num::Char
+        }
+        Type::WitnessRangedInt { width, .. } => {
+            let (low, high) = super::store::witness_source_range(*width, target_is_u64)?;
+            Num::Int(IntKind {
+                policy: IntPolicy::Trap,
+                width: *width,
+                low,
+                high,
+                ranged: false,
+            })
         }
         _ => num_of(table, source)?,
     };
@@ -419,33 +430,7 @@ pub(crate) fn numeric_conversion(
     supported.then_some(Plan { source, target })
 }
 
-/// A conversion from an optional scalar whose present payload has an ordinary numeric carrier.
-/// Open-data optionals keep their dynamic boxing semantics and are handled by `numeric_conversion`.
-pub(crate) fn optional_numeric_conversion(
-    table: &TypeTable,
-    source: TypeId,
-    target: TypeId,
-) -> Option<(TypeId, Plan)> {
-    let Type::Option(inner) = resolve(table, source) else {
-        return None;
-    };
-    if matches!(
-        resolve(table, *inner),
-        Type::Option(_) | Type::Primitive(Primitive::Json | Primitive::Value)
-    ) {
-        return None;
-    }
-    if matches!(
-        (resolve(table, *inner), resolve(table, target)),
-        (Type::SizedNumeric(Primitive::Int, width), Type::Primitive(Primitive::Value))
-            if width.is_wide_int()
-    ) {
-        // Optional wide payloads need the dedicated wide conversion path, not
-        // numeric_value's scalar carrier. List insertion unwraps before conversion.
-        return None;
-    }
-    numeric_conversion(table, *inner, target).map(|plan| (*inner, plan))
-}
+pub(crate) use super::store::optional_numeric_conversion;
 
 /// Whether an explicit conversion moves a modular `u64` pattern into an exact unsigned `u64`.
 /// This is identity on the unsigned value, but its destination must use the tracked wide carrier

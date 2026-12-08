@@ -463,7 +463,8 @@ impl FunctionBuilder<'_> {
                         let dim = if let Some(direct) = direct {
                             direct
                         } else {
-                            let scalar = if self.body_index_contains_runtime_extent(
+                            let numerus = self.types.primitive(Primitive::Int);
+                            if self.body_index_contains_runtime_extent(
                                 dimension,
                                 &mut FxHashSet::default(),
                                 witnessed_size_params,
@@ -485,28 +486,28 @@ impl FunctionBuilder<'_> {
                                 self.runtime_call_value(
                                     MirIntrinsic::TensorShapeSize(expression),
                                     shape_arguments,
-                                    MirType::semantic(self.types.primitive(Primitive::Float)),
+                                    MirType::semantic(numerus),
                                     span,
                                 )
                             } else {
-                                MirOperand::Constant(MirConstant::ShapeSize { shape, axis: Some(axis_id) })
-                            };
-                            let numerus = self.types.primitive(Primitive::Int);
-                            self.runtime_call_value(
-                                MirIntrinsic::Convert(MirConversion {
-                                    store: None,
-                                    flavor: MirConversionFlavor::Runtime,
-                                    source_ty: MirType::semantic(self.types.primitive(Primitive::Float)),
-                                    target_ty: MirType::semantic(numerus),
-                                    params: Vec::new(),
-                                    recovery: None,
-                                    recovery_block: None,
-                                    struct_defaults: Vec::new(),
-                                }),
-                                vec![scalar],
-                                MirType::semantic(numerus),
-                                span,
-                            )
+                                let scalar =
+                                    MirOperand::Constant(MirConstant::ShapeSize { shape, axis: Some(axis_id) });
+                                self.runtime_call_value(
+                                    MirIntrinsic::Convert(MirConversion {
+                                        store: None,
+                                        flavor: MirConversionFlavor::Runtime,
+                                        source_ty: MirType::semantic(self.types.primitive(Primitive::Float)),
+                                        target_ty: MirType::semantic(numerus),
+                                        params: Vec::new(),
+                                        recovery: None,
+                                        recovery_block: None,
+                                        struct_defaults: Vec::new(),
+                                    }),
+                                    vec![scalar],
+                                    MirType::semantic(numerus),
+                                    span,
+                                )
+                            }
                         };
                         Some(MirAggregateItem::Operand(dim))
                     })

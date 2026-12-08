@@ -3338,15 +3338,16 @@ pub mod device {
         ret: Some(Ptr),
     };
     /// Evaluate one serialized shape extent against tagged call arguments:
-    /// (descriptor bytes, byte length, argument list) -> the extent as `f64`, which is the
-    /// interpreter's own result type for a shape size. The descriptor is a shape check with no
+    /// (descriptor bytes, byte length, argument list) -> the exact `u64` extent as an `I64` bit
+    /// pattern. Integer callers retain the exact extent without `f64` rounding; float callers
+    /// convert the unsigned extent with `fcvt_from_uint`. The descriptor is a shape check with no
     /// relations and a single size binding whose witness is the extent expression
     /// ([`encode_shape_size`]). An invalid extent (overflow, a negative affine result, an
     /// inexact division) terminates the run with the interpreter's shape failure.
     pub const TENSOR_SHAPE_SIZE: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_shape_size",
         params: &[Ptr, I64, Ptr],
-        ret: Some(F64),
+        ret: Some(I64),
     };
     /// Route one call to a device function through the embedder's kernel dispatcher:
     /// (function ordinal, mutable-argument mask, argument list) -> result list. The
