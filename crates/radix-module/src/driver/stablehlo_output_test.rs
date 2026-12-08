@@ -30,6 +30,32 @@ functio loss(tf32[5] x, tf32[5] y) → tf32[5] {
 }
 
 #[test]
+fn stablehlo_relu_backward_emits_exact_compare_and_select() {
+    let source = r#"
+@ radix lane "air"
+@ radix backward "relu_sum_backward"
+functio relu_sum(tf32[4] x) → f32 {
+    redde x.relu().summa()
+}
+"#;
+    let text = emit(source);
+    assert!(text.contains("relu_sum_backward"), "{text}");
+    assert!(
+        text.contains("comparison_direction GT>, compare_type = #stablehlo<comparison_type FLOAT>}> : (tensor<4xf32>, tensor<4xf32>) -> tensor<4xi1>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"stablehlo.select\"")
+            && text.contains(": (tensor<4xi1>, tensor<4xf32>, tensor<4xf32>) -> tensor<4xf32>"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("0x0DA24260") && !text.contains("stablehlo.divide"),
+        "ReLU backward must not use epsilon division: {text}"
+    );
+}
+
+#[test]
 fn stablehlo_normalization() {
     let source = r#"
 @ radix lane "air"

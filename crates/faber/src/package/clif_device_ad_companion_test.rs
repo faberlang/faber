@@ -154,3 +154,16 @@ fn clif_jit_sqrt_backward_gradients_exact_stdout() {
         &config,
     );
 }
+
+#[test]
+fn clif_jit_relu_backward_singularities_exact_stdout() {
+    let (entry, config) = ad_case(
+        "corpus/behavior/ad-activation/relu-backward-singularities/main.fab",
+        None,
+    );
+    assert_exact_program_stdout(
+        "clif_jit_relu_backward_singularities_exact_stdout",
+        &entry,
+        &config,
+    );
+}
