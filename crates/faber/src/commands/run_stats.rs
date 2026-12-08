@@ -530,6 +530,9 @@ pub(crate) struct DeviceClusterWorkerMetadata {
     pub(crate) peak_allocated_bytes: u64,
     /// Allocation calls reported by partition runtimes, distinct from resource-table occupancy.
     pub(crate) allocation_calls: u64,
+    /// Number of worker-scoped module uploads performed for this worker node.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) module_uploads: u64,
     /// Cumulative accepted image-chunk payload bytes, excluding transport framing.
     pub(crate) artifact_bytes: u64,
     /// Resource-read bytes, including reads performed for local transfers and reductions.
@@ -675,6 +678,7 @@ impl DeviceClusterMetadata {
                     allocated_bytes: worker.allocated_bytes,
                     peak_allocated_bytes: worker.peak_allocated_bytes,
                     allocation_calls: worker.allocation_calls,
+                    module_uploads: worker.module_uploads,
                     artifact_bytes: worker.artifact_bytes,
                     read_bytes: worker.read_bytes,
                     write_bytes: worker.write_bytes,

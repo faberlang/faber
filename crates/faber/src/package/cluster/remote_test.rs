@@ -628,3 +628,195 @@ fn deferred_alloc_zeroed_worker_budget_fault_preserves_channel_and_recovers() {
     child1.wait_success();
     child2.wait_success();
 }
+
+#[test]
+fn remote_gpu_cluster_propagates_terminal_context_lost_and_poisons_node() {
+    use wire::{
+        ARTIFACT_ABI, Admission, Channel, ChannelRole, Envelope, FEATURE_GPU_ASYNC,
+        FEATURE_PEER_FANOUT, Identity, Limits, Message, PROTOCOL_VERSION, PartitionDescriptor,
+        TlsServerConfig,
+    };
+
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../radix-device-cluster/tests/fixtures");
+    let identity_files = |name: &str| IdentityFiles {
+        certificate: fixtures.join(format!("{name}.cert.der")),
+        key: fixtures.join(format!("{name}.key.der")),
+        ca: fixtures.join("ca.cert.der"),
+    };
+    let coord_id = identity_files("coordinator");
+    let w1_id = identity_files("worker");
+    let coord_fp = wire::Digest::of(&std::fs::read(&coord_id.certificate).unwrap());
+    let w1_fp = wire::Digest::of(&std::fs::read(&w1_id.certificate).unwrap());
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let job = wire::JobId([7; 16]);
+    let session = wire::SessionId([8; 16]);
+    let w1_inc = wire::Incarnation([3; 16]);
+    let members = vec![
+        MemberConfig {
+            worker: wire::WorkerId(0),
+            incarnation: wire::Incarnation([0; 16]),
+            endpoint: String::new(),
+            certificate_sha256: coord_fp,
+            server_name: None,
+        },
+        MemberConfig {
+            worker: wire::WorkerId(1),
+            incarnation: w1_inc,
+            endpoint: addr.clone(),
+            certificate_sha256: w1_fp,
+            server_name: None,
+        },
+    ];
+    let w1_cfg = ClusterWorkerConfig {
+        job,
+        session,
+        worker: wire::WorkerId(1),
+        incarnation: w1_inc,
+        device: WorkerDeviceKind::FakeCuda,
+        endpoint: addr,
+        allow_non_loopback: false,
+        timeout_ms: 5_000,
+        partitions: vec![PartitionConfig {
+            id: 0,
+            threads: 0,
+            budget_bytes: 1 << 20,
+            device_ordinal: Some(0),
+        }],
+        identity: w1_id.clone(),
+        members,
+    };
+    let cluster = ClusterConfig {
+        coordinator: coord_id,
+        workers: vec![w1_cfg],
+        spawn_local: false,
+        local: false,
+    };
+
+    let server_tls = TlsServerConfig::new(w1_id.credentials().unwrap(), [coord_fp]).unwrap();
+    let build = executable_digest().unwrap();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept coordinator");
+        let mut ch = Channel::accept(
+            stream,
+            &server_tls,
+            Limits::default(),
+            std::time::Duration::from_secs(5),
+        )
+        .expect("tls accept");
+        let worker_identity = Identity {
+            worker: wire::WorkerId(1),
+            incarnation: w1_inc,
+            role: ChannelRole::Worker,
+        };
+        let coord_identity = Identity {
+            worker: wire::WorkerId(0),
+            incarnation: wire::Incarnation([0; 16]),
+            role: ChannelRole::Coordinator,
+        };
+        let admission = Admission {
+            protocol: PROTOCOL_VERSION,
+            artifact_abi: ARTIFACT_ABI,
+            build,
+            identity: worker_identity,
+            device: wire::DeviceClass::Cuda,
+            partitions: 1,
+            memory_bytes: 1 << 20,
+            threads: 0,
+            features: FEATURE_GPU_ASYNC | FEATURE_PEER_FANOUT,
+            limits: Limits::default(),
+            partition_descriptors: vec![PartitionDescriptor {
+                id: 0,
+                memory_bytes: 1 << 20,
+                compute_major: 9,
+                compute_minor: 0,
+                sm_count: 132,
+                max_threads_per_workgroup: 1024,
+                shared_memory_min_bytes: 49_152,
+                shared_memory_max_bytes: 232_448,
+                collective_width: 32,
+                unified_memory: false,
+                supports_fp16: true,
+                supports_bf16: true,
+                supports_fp64: true,
+            }],
+        };
+        let mut coord_caps = admission.clone();
+        coord_caps.identity = coord_identity;
+        ch.authorize(wire::transport::PeerAuthorization {
+            job,
+            session,
+            identity: coord_identity,
+            certificate: coord_fp,
+            capabilities: coord_caps,
+        })
+        .expect("authorize coordinator");
+        let Envelope {
+            request: admit_req,
+            message: Message::Admit(_),
+            ..
+        } = ch.receive().expect("admit")
+        else {
+            panic!("expected Admit envelope");
+        };
+        ch.send(&Envelope {
+            job,
+            session,
+            request: admit_req,
+            message: Message::Admitted(admission),
+        })
+        .expect("send admitted");
+
+        while let Ok(env) = ch.receive() {
+            match env.message {
+                Message::Close => {
+                    let _ = ch.send(&Envelope {
+                        job,
+                        session,
+                        request: env.request,
+                        message: Message::Closed,
+                    });
+                    break;
+                }
+                Message::Sync { .. } | Message::AllocZeroed { .. } => {
+                    ch.send(&Envelope {
+                        job,
+                        session,
+                        request: env.request,
+                        message: Message::Fault {
+                            code: wire::FaultCode::ContextLost,
+                            logical_call: None,
+                            lane: None,
+                        },
+                    })
+                    .expect("send context lost fault");
+                    break;
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let (mut opened, _receipt, nodes) = open_gpu_cluster(cluster).expect("open gpu cluster");
+    let _buf = opened.runtime.alloc_zeroed(256).expect("pipelined alloc");
+    let err = opened
+        .runtime
+        .sync()
+        .expect_err("sync must surface terminal E_CUDA_CONTEXT_LOST");
+    assert_eq!(err.code, "E_CUDA_CONTEXT_LOST");
+    assert!(
+        nodes[&wire::WorkerId(1)].lock().unwrap().closed,
+        "terminal ContextLost must poison and close the NodeClient"
+    );
+    let err2 = opened
+        .runtime
+        .sync()
+        .expect_err("poisoned node must continue failing closed");
+    assert!(!err2.retryable);
+
+    drop(nodes);
+    drop(opened);
+    server.join().expect("mock server thread");
+}

@@ -16,6 +16,8 @@ mod clif_jit_test;
 mod clif_tensor_views_test;
 #[cfg(all(feature = "run", feature = "device-runtime"))]
 mod cluster_gpu_cli_test;
+#[cfg(all(feature = "run", feature = "device-runtime"))]
+mod cluster_verification_test;
 mod cmd_hir_load_test;
 mod compile_time_local_run_test;
 mod complex_endian_io_corpus_test;

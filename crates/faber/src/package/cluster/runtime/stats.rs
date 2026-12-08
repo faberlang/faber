@@ -112,6 +112,7 @@ impl ClusterRuntime {
                 allocated_bytes: receipt.resource_bytes,
                 peak_allocated_bytes: receipt.peak_resource_bytes,
                 allocation_calls: receipt.allocation_calls,
+                module_uploads: 0,
                 artifact_bytes: receipt.artifact_bytes,
                 read_bytes: receipt.read_bytes,
                 write_bytes: receipt.write_bytes,

@@ -1850,6 +1850,8 @@ fn cluster_stats_projection_keeps_process_identity_and_completed_ranges() {
                 completion: 93,
             }],
             completed_launches: 24,
+            module_uploads: 1,
+            artifact_bytes: 512,
             ..Default::default()
         }],
     };
@@ -1858,6 +1860,8 @@ fn cluster_stats_projection_keeps_process_identity_and_completed_ranges() {
     assert_eq!(value["workers"][0]["worker_id"], 7);
     assert_eq!(value["workers"][0]["process_id"], 1234);
     assert_eq!(value["workers"][0]["threads"], 6);
+    assert_eq!(value["workers"][0]["module_uploads"], 1);
+    assert_eq!(value["workers"][0]["artifact_bytes"], 512);
     assert_eq!(value["workers"][0]["partitions"][0]["id"], 2);
     assert_eq!(value["workers"][0]["launches"][0]["start"], 344);
     assert_eq!(value["workers"][0]["launches"][0]["len"], 172);

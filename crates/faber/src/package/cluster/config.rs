@@ -199,8 +199,9 @@ pub(crate) fn executable_digest() -> Result<Digest, String> {
     IDENTITY
         .get_or_init(|| {
             let path = std::env::current_exe().map_err(|error| error.to_string())?;
-            let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-            Ok(handroll::sha256(&bytes))
+            Digest::of_file(&path)
+                .map(|digest| digest.0)
+                .map_err(|error| error.to_string())
         })
         .clone()
         .map(Digest)

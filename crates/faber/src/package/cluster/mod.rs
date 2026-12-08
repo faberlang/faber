@@ -103,6 +103,16 @@ impl ClusterTopology {
     pub fn partition_count(&self) -> Result<u32, String> {
         self.config.shape().map(|(partitions, _)| partitions)
     }
+
+    /// Open and admit this validated cluster topology into a `SpanningRuntime`-backed `OpenedDevice`.
+    ///
+    /// # Errors
+    /// Returns host errors for topology admission, worker TLS/handshake, or runtime setup failures.
+    pub fn open(
+        self,
+    ) -> radix_device_core::HostResult<(radix_device_core::registry::OpenedDevice, String)> {
+        open::open(self.config)
+    }
 }
 
 /// Optional device-runtime extensions carried by `KernelRouting` into the `clif-jit` bridge.

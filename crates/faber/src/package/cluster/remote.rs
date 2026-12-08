@@ -31,9 +31,10 @@ use radix_device_core::{
     },
     registry::OpenedDevice,
     runtime::{
-        Arg, BUFFER_BINDING_ALIGNMENT_BYTES, DeviceRuntime, EntryGpuStats, LaunchGeometry,
-        LaunchId, MappedRegion, ModuleCacheKey, ModuleId, ModuleSource, PeerEndpoint,
-        PeerLinkClass, PeerSource, RuntimeStats, StreamEvent,
+        Arg, BUFFER_BINDING_ALIGNMENT_BYTES, ClusterPartitionStats, ClusterStats,
+        ClusterWorkerStats, DeviceRuntime, EntryGpuStats, LaunchGeometry, LaunchId, MappedRegion,
+        ModuleCacheKey, ModuleId, ModuleSource, PeerEndpoint, PeerLinkClass, PeerSource,
+        RuntimeStats, StreamEvent,
     },
     span::{ClusterFabric, ClusterTransfer, SpanningRuntime},
 };
@@ -131,6 +132,10 @@ pub(crate) struct NodeClient {
     partition_modules: BTreeMap<u32, BTreeSet<ModuleId>>,
     /// Number of `Prepare` + `ArtifactChunk` module uploads performed for this worker node.
     module_upload_count: u64,
+    /// Cumulative module source bytes uploaded to this worker node.
+    artifact_bytes_uploaded: u64,
+    /// Latest scalar worker-level counters observed via `Message::Inspect`.
+    last_inspect: WorkerInspectSummary,
     /// Live allocations keyed by `(global_partition_id, DeviceHandle.id)`.
     allocations: BTreeMap<(u32, u64), RemoteAllocation>,
     /// Active intra-node `peer_source` tokens mapping token ID -> `(source_handle, offset, len)`.
@@ -147,6 +152,22 @@ pub(crate) struct NodeClient {
     _process: Option<WorkerProcess>,
 }
 
+/// Latest scalar worker-level counters refreshed from `Message::Inspect`.
+#[derive(Default, Clone, Copy)]
+struct WorkerInspectSummary {
+    process_id: u32,
+    resource_bytes: u64,
+    peak_resource_bytes: u64,
+    allocation_calls: u64,
+    artifact_bytes: u64,
+    read_bytes: u64,
+    write_bytes: u64,
+    peer_sent_bytes: u64,
+    peer_received_bytes: u64,
+    local_transfer_bytes: u64,
+    reduction_bytes: u64,
+}
+
 /// Convert a wire fault code into the appropriate `HostError` category.
 fn fault_to_host_error(worker: wire::WorkerId, code: FaultCode, detail: &str) -> HostError {
     match code {
@@ -154,11 +175,13 @@ fn fault_to_host_error(worker: wire::WorkerId, code: FaultCode, detail: &str) ->
             "cluster worker {} out of memory ({detail})",
             worker.0
         )),
-        FaultCode::ContextLost => HostError::device_internal(format!(
-            "cluster worker {} lost GPU context ({detail})",
-            worker.0
-        ))
-        .with_arg("fault", "context_lost"),
+        FaultCode::ContextLost => HostError {
+            code: "E_CUDA_CONTEXT_LOST".to_owned(),
+            message: format!("cluster worker {} lost GPU context ({detail})", worker.0),
+            retryable: false,
+            launch_ids: Vec::new(),
+            args: vec![("fault", "context_lost".to_owned())],
+        },
         FaultCode::StaleHandle => HostError::device_invalid_handle(format!(
             "cluster worker {} stale handle ({detail})",
             worker.0
@@ -196,7 +219,7 @@ fn connect_admitted_channel(
         .map_err(|err| HostError::internal(format!("cluster TLS: {err:?}")))?;
     let server_name = peer.tls_server_name();
     let started = Instant::now();
-    let startup_budget = Duration::from_secs(10);
+    let startup_budget = Duration::from_millis(config.timeout_ms).max(Duration::from_secs(15));
     let mut channel = loop {
         let remaining = startup_budget
             .checked_sub(started.elapsed())
@@ -330,6 +353,8 @@ impl NodeClient {
             module_by_id: BTreeMap::new(),
             partition_modules,
             module_upload_count: 0,
+            artifact_bytes_uploaded: 0,
+            last_inspect: WorkerInspectSummary::default(),
             allocations: BTreeMap::new(),
             peer_sources: BTreeMap::new(),
             partition_stats,
@@ -784,6 +809,19 @@ impl NodeClient {
                 )));
             }
         };
+        self.last_inspect = WorkerInspectSummary {
+            process_id: stats.process_id,
+            resource_bytes: stats.resource_bytes,
+            peak_resource_bytes: stats.peak_resource_bytes,
+            allocation_calls: stats.allocation_calls,
+            artifact_bytes: stats.artifact_bytes,
+            read_bytes: stats.read_bytes,
+            write_bytes: stats.write_bytes,
+            peer_sent_bytes: stats.peer_sent_bytes,
+            peer_received_bytes: stats.peer_received_bytes,
+            local_transfer_bytes: stats.local_transfer_bytes,
+            reduction_bytes: stats.reduction_bytes,
+        };
         let mut by_part_entry_gpu: BTreeMap<u32, Vec<EntryGpuStats>> = BTreeMap::new();
         for eg in stats.entry_gpu {
             by_part_entry_gpu
@@ -859,12 +897,13 @@ impl NodeClient {
             .checked_add(1)
             .ok_or_else(|| HostError::internal("cluster artifact id space exhausted"))?;
         let artifact_id = wire::ArtifactId(self.next_artifact_id);
+        let artifact_bytes = u64::try_from(bytes.len())
+            .map_err(|_| HostError::invalid_args("module source size overflows u64"))?;
         let spec = wire::ArtifactSpec {
             id: artifact_id,
             abi: wire::ARTIFACT_ABI,
             kind: wire::ArtifactKind::ModuleSource,
-            bytes: u64::try_from(bytes.len())
-                .map_err(|_| HostError::invalid_args("module source size overflows u64"))?,
+            bytes: artifact_bytes,
             digest: wire::Digest::of(bytes),
             entries: entries.clone(),
         };
@@ -898,6 +937,7 @@ impl NodeClient {
             }
         }
         self.module_upload_count = self.module_upload_count.saturating_add(1);
+        self.artifact_bytes_uploaded = self.artifact_bytes_uploaded.saturating_add(artifact_bytes);
         self.next_module_id = self
             .next_module_id
             .checked_add(1)
@@ -1468,6 +1508,74 @@ impl NodeClient {
         })
     }
 
+    /// Snapshot one worker's cluster telemetry without issuing network RPCs.
+    fn cluster_worker_stats(&self) -> ClusterWorkerStats {
+        let mut command_submit_count = 0u64;
+        let mut blocking_wait_count = 0u64;
+        let mut blocking_wait_ns = 0u64;
+        let mut completed_launches = 0u64;
+        let mut allocated_bytes = 0u64;
+        let mut peak_allocated_bytes = 0u64;
+        let mut allocation_calls = 0u64;
+        let mut partitions = Vec::with_capacity(self.partition_stats.len());
+        for (&part_id, part_stats) in &self.partition_stats {
+            command_submit_count =
+                command_submit_count.saturating_add(part_stats.command_submit_count);
+            blocking_wait_count =
+                blocking_wait_count.saturating_add(part_stats.blocking_wait_count);
+            blocking_wait_ns = blocking_wait_ns.saturating_add(part_stats.blocking_wait_ns);
+            completed_launches = completed_launches.saturating_add(part_stats.gpu_launch_count);
+            allocated_bytes = allocated_bytes.saturating_add(part_stats.allocated_bytes);
+            peak_allocated_bytes =
+                peak_allocated_bytes.saturating_add(part_stats.peak_allocated_bytes);
+            allocation_calls = allocation_calls.saturating_add(part_stats.buffer_alloc_count);
+            partitions.push(ClusterPartitionStats {
+                id: part_id,
+                threads: 0,
+                worker_priorities: Vec::new(),
+                configured_threads: 0,
+                allocated_bytes: part_stats.allocated_bytes,
+                peak_allocated_bytes: part_stats.peak_allocated_bytes,
+                allocation_calls: part_stats.buffer_alloc_count,
+                release_calls: part_stats.buffer_release_count,
+                completed_launches: part_stats.gpu_launch_count,
+            });
+        }
+        ClusterWorkerStats {
+            command_submit_count,
+            blocking_wait_count,
+            blocking_wait_ns,
+            completed_reductions: 0,
+            worker_id: self.config.worker.0,
+            incarnation: self.config.incarnation.0,
+            process_id: self.last_inspect.process_id,
+            threads: 0,
+            configured_threads: 0,
+            partitions,
+            entries: Vec::new(),
+            launches: Vec::new(),
+            completed_launches,
+            unlogged_launches: 0,
+            allocated_bytes: allocated_bytes.max(self.last_inspect.resource_bytes),
+            peak_allocated_bytes: peak_allocated_bytes.max(self.last_inspect.peak_resource_bytes),
+            allocation_calls: allocation_calls.max(self.last_inspect.allocation_calls),
+            module_uploads: self.module_upload_count,
+            artifact_bytes: self
+                .last_inspect
+                .artifact_bytes
+                .max(self.artifact_bytes_uploaded),
+            read_bytes: self.last_inspect.read_bytes,
+            write_bytes: self.last_inspect.write_bytes,
+            peer_sent_bytes: self
+                .last_inspect
+                .peer_sent_bytes
+                .max(self.cross_node_sent_bytes),
+            peer_received_bytes: self.last_inspect.peer_received_bytes,
+            local_transfer_bytes: self.last_inspect.local_transfer_bytes,
+            reduction_bytes: self.last_inspect.reduction_bytes,
+        }
+    }
+
     /// Return a healthy auxiliary channel to the reusable pool.
     fn return_data_channel(&mut self, mut aux: AuxChannel) {
         if self.closed {
@@ -1503,6 +1611,15 @@ impl Drop for NodeClient {
     }
 }
 
+/// Shared cluster-level context attached to partition 0 so `SpanningRuntime::stats()`
+/// reports per-worker upload, launch, and traffic telemetry in `RuntimeStats::cluster`.
+struct ClusterSummaryContext {
+    nodes: BTreeMap<wire::WorkerId, Arc<Mutex<NodeClient>>>,
+    worker_image_sha256: [u8; 32],
+    configured_workers: u64,
+    global_partitions: u64,
+}
+
 /// One remote GPU partition exposed to `SpanningRuntime` as a `DeviceRuntime`.
 ///
 /// Multiple `RemotePartition` instances on the same worker node share one
@@ -1518,6 +1635,7 @@ pub(crate) struct RemotePartition {
     descriptor: wire::PartitionDescriptor,
     ordinal: u32,
     opened: bool,
+    cluster_summary: Option<ClusterSummaryContext>,
 }
 
 impl RemotePartition {
@@ -1543,7 +1661,15 @@ impl RemotePartition {
             descriptor,
             ordinal,
             opened: false,
+            cluster_summary: None,
         }
+    }
+
+    /// Attach cluster-level node references so `stats()` populates `RuntimeStats::cluster`.
+    #[must_use]
+    fn with_cluster_summary(mut self, summary: ClusterSummaryContext) -> Self {
+        self.cluster_summary = Some(summary);
+        self
     }
 
     fn lock_node(&self) -> std::sync::MutexGuard<'_, NodeClient> {
@@ -1771,11 +1897,35 @@ impl DeviceRuntime for RemotePartition {
     }
 
     fn stats(&self) -> RuntimeStats {
-        self.lock_node()
+        let mut stats = self
+            .lock_node()
             .partition_stats
             .get(&self.partition_id)
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(summary) = &self.cluster_summary {
+            let mut workers = Vec::with_capacity(summary.nodes.len());
+            let mut network_field_bytes = 0u64;
+            for node_arc in summary.nodes.values() {
+                let worker = node_arc
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .cluster_worker_stats();
+                network_field_bytes = network_field_bytes.saturating_add(worker.peer_sent_bytes);
+                workers.push(worker);
+            }
+            stats.cluster = Some(ClusterStats {
+                completed_logical_calls: 0,
+                workers,
+                worker_image_sha256: summary.worker_image_sha256,
+                field_bytes: network_field_bytes,
+                network_field_bytes,
+                configured_workers: summary.configured_workers,
+                global_partitions: summary.global_partitions,
+                global_threads: 0,
+            });
+        }
+        stats
     }
 }
 
@@ -2249,9 +2399,12 @@ pub(crate) fn open_gpu_cluster(
         }
     };
 
-    // Connect (and optionally spawn) every worker node with one shared global completion counter.
-    let global_completion = Arc::new(AtomicU64::new(0));
-    let mut nodes: BTreeMap<wire::WorkerId, Arc<Mutex<NodeClient>>> = BTreeMap::new();
+    // Spawn all local worker subprocesses first so they initialize in parallel, then connect
+    // and admit each worker with one shared global completion counter.
+    let worker_image_sha256 = executable_digest()
+        .map_err(|err| HostError::internal(format!("worker executable digest: {err}")))?
+        .0;
+    let mut spawned = Vec::with_capacity(worker_count);
     for worker_cfg in &config.workers {
         let process = if config.spawn_local {
             Some(
@@ -2261,6 +2414,11 @@ pub(crate) fn open_gpu_cluster(
         } else {
             None
         };
+        spawned.push((worker_cfg, process));
+    }
+    let global_completion = Arc::new(AtomicU64::new(0));
+    let mut nodes: BTreeMap<wire::WorkerId, Arc<Mutex<NodeClient>>> = BTreeMap::new();
+    for (worker_cfg, process) in spawned {
         let client = NodeClient::connect(
             worker_cfg.clone(),
             &config.coordinator,
@@ -2326,7 +2484,11 @@ pub(crate) fn open_gpu_cluster(
     let mut children: Vec<Box<dyn DeviceRuntime>> = Vec::with_capacity(inits.len());
     let mut partition_owners = Vec::with_capacity(inits.len());
 
-    for init in inits {
+    let configured_workers = u64::try_from(worker_count)
+        .map_err(|_| HostError::invalid_args("cluster worker count overflows u64"))?;
+    let global_partitions = u64::from(count);
+
+    for (child_idx, init) in inits.into_iter().enumerate() {
         let entry = discovery_entry_for_descriptor(
             init.worker_id,
             device_kind,
@@ -2356,7 +2518,7 @@ pub(crate) fn open_gpu_cluster(
         .map_err(|_| HostError::invalid_args("GPU worker memory policy refused"))?;
         virtual_devices.push(vdev);
 
-        let child = RemotePartition::new(
+        let mut child = RemotePartition::new(
             nodes[&init.worker_id].clone(),
             init.worker_id,
             init.global_id,
@@ -2365,6 +2527,14 @@ pub(crate) fn open_gpu_cluster(
             init.descriptor,
             init.ordinal,
         );
+        if child_idx == 0 {
+            child = child.with_cluster_summary(ClusterSummaryContext {
+                nodes: nodes.clone(),
+                worker_image_sha256,
+                configured_workers,
+                global_partitions,
+            });
+        }
         children.push(Box::new(child));
         partition_owners.push((init.worker_id, init.global_id));
     }
