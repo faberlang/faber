@@ -76,6 +76,82 @@ fn awaited_name_hole_lowers_to_one_awaited_discard_and_keeps_arrow_form() {
     assert_eq!(expr.id, discard.expr_id);
 }
 
+#[test]
+fn wrapped_discard_binding_keeps_expr_id_and_authored_type_site_aligned() {
+    let source = "\
+incipit {
+    sit numerus foo ← 7
+    sit u8 b ← 1
+    sit d64 da ← 1.5
+    sit d64 db ← 2.5
+    sit f64 frac ← 3.2
+    sit numerus ? ← foo + 1
+    sit u8 ? ← b + 1
+    sit d64 ? ← da + db
+    sit _ ? ← da + db
+    sit inf ? ← foo + 1
+    sit inf ? ← foo ∷ numerus
+    sit numerus ? ← ⌊frac⌋
+}
+";
+    let result = analyze(source);
+    assert!(
+        result.success(),
+        "analysis failed: {:?}",
+        result.diagnostics
+    );
+    let hir = result.hir.as_ref().expect("analyzed HIR");
+    let entry = hir.entry.as_ref().expect("entry block");
+    let discard_exprs: Vec<&HirExpression> = entry
+        .statements
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            HirStatementKind::Expr(expr) => Some(expr),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(discard_exprs.len(), 7);
+    assert_eq!(result.presentation.bindings.discards.len(), 7);
+
+    for (expr, discard) in discard_exprs
+        .iter()
+        .zip(&result.presentation.bindings.discards)
+    {
+        assert_eq!(
+            discard.expr_id, expr.id,
+            "discard presentation must track the outermost wrapped expression id"
+        );
+        let expected_site = radix_hir::HirTypeSite {
+            owner: radix_hir::HirOwnerRef::Hir(expr.id),
+            slot: radix_hir::HirTypeSlot::DiscardBinding,
+        };
+        assert!(
+            result
+                .presentation
+                .authored_types
+                .iter()
+                .any(|authored| authored.site == expected_site),
+            "missing DiscardBinding authored type site for {:?}",
+            expr.id
+        );
+    }
+
+    // `sit inf ? ← foo ∷ numerus`: outer `Widen` owns `DiscardBinding`, while
+    // the inner authored ascription keeps its own `AscriptionTarget` site.
+    let widened_ascription = discard_exprs[5];
+    let radix_hir::HirExpressionKind::Widen { operand, .. } = &widened_ascription.kind else {
+        panic!("expected Widen wrapper around `foo ∷ numerus`");
+    };
+    assert_ne!(widened_ascription.id, operand.id);
+    assert!(result.presentation.authored_types.iter().any(|authored| {
+        authored.site
+            == radix_hir::HirTypeSite {
+                owner: radix_hir::HirOwnerRef::Hir(operand.id),
+                slot: radix_hir::HirTypeSlot::AscriptionTarget,
+            }
+    }));
+}
+
 // ====================================================================// Source-based tests — accept
 // ====================================================================
 #[test]

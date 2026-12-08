@@ -1640,6 +1640,185 @@ fn discard_binding_round_trips() {
 }
 
 #[test]
+fn typed_discard_convert_round_trip() {
+    let en = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("en pack loads");
+    let la = crate::locale::latin_locale_pack();
+    let de = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("de"))
+        .expect("de pack loads");
+
+    let session_for = |pack: &crate::locale::LocalePack| {
+        Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_resolved_locale_pack(pack.clone()),
+        )
+    };
+    let convert = |from_pack: &crate::locale::LocalePack,
+                   to_pack: &crate::locale::LocalePack,
+                   label: &str,
+                   input: &str|
+     -> String {
+        let session = session_for(from_pack);
+        let result = reemit_faber(&session, to_pack, label, input);
+        assert!(
+            result.success(),
+            "{label} ({} -> {}) failed: {:?}",
+            from_pack.metadata.id,
+            to_pack.metadata.id,
+            result
+                .diagnostics
+                .iter()
+                .map(|diag| (diag.diagnostic_id, diag.args.clone()))
+                .collect::<Vec<_>>()
+        );
+        result.output.expect("re-emitted source").code
+    };
+
+    // Exact issue #12517 reproducer: `let int ? ← foo + 1` wraps `foo + 1` in
+    // an implicit store during typecheck; both same-locale format and cross-
+    // locale conversion must preserve the typed discard without E0044.
+    let minimal = "main {\n    let int foo ← 7\n    let int ? ← foo + 1\n}\n";
+    let minimal_en = convert(&en, &en, "minimal-en.fab", minimal);
+    assert!(minimal_en.contains("let int ? ← foo + 1"), "{minimal_en}");
+    assert_eq!(convert(&en, &en, "minimal-en.fab", &minimal_en), minimal_en);
+
+    let minimal_la = convert(&en, &la, "minimal-la.fab", minimal);
+    assert!(minimal_la.contains("sit numerus ? ← foo + 1"), "{minimal_la}");
+    assert_eq!(convert(&la, &en, "minimal-la-en.fab", &minimal_la), minimal_en);
+
+    let minimal_de = convert(&en, &de, "minimal-de.fab", minimal);
+    assert!(minimal_de.contains("sei ganzzahl ? ← foo + 1"), "{minimal_de}");
+    assert_eq!(convert(&de, &en, "minimal-de-en.fab", &minimal_de), minimal_en);
+
+    // Broad matrix covering implicit-store, `inf`-widening, rounding, inferred
+    // (`_`), await (`↢` and `← await`), destructuring `?`, and comments across
+    // `en -> la -> en` and `en -> de -> en`.
+    let full = "\
+fn fetch() async → int {
+    return 7
+}
+
+main async {
+    let int foo ← 7
+    let u8 b ← 1
+    let d64 da ← 1.5
+    let d64 db ← 2.5
+    let f64 frac ← 3.2
+    let list<int> pair ← [1, 2]
+    # leading discard comment
+    let int ? ← foo + 1 # inline discard comment
+    let u8 ? ← b + 1
+    let d64 ? ← da + db
+    let inf ? ← foo + 1
+    let inf ? ← foo ↦ int
+    let inf ? ← foo ∷ int
+    let int ? ← ⌊frac⌋
+    let _ ? ← foo + 1
+    let _ ? ← da + db
+    let int ? ↢ fetch()
+    let int ? ← await fetch()
+    let _ ? ↢ fetch()
+    let _ ? ← await fetch()
+    let [first, ?] ← pair
+    print first
+}
+";
+    let full_en = convert(&en, &en, "full-en.fab", full);
+    for expected in [
+        "# leading discard comment",
+        "let int ? ← foo + 1 # inline discard comment",
+        "let u8 ? ← b + 1",
+        "let d64 ? ← da + db",
+        "let inf ? ← foo + 1",
+        "let inf ? ← foo ↦ int",
+        "let inf ? ← foo ∷ int",
+        "let int ? ← ⌊frac⌋",
+        "let _ ? ← foo + 1",
+        "let _ ? ← da + db",
+        "let int ? ↢ fetch()",
+        "let int ? ← await fetch()",
+        "let _ ? ↢ fetch()",
+        "let _ ? ← await fetch()",
+        "let [first, ?] ← pair",
+    ] {
+        assert!(full_en.contains(expected), "en format missing `{expected}`:\n{full_en}");
+    }
+    assert_eq!(
+        convert(&en, &en, "full-en.fab", &full_en),
+        full_en,
+        "en discard formatting must be idempotent"
+    );
+
+    let full_la = convert(&en, &la, "full-la.fab", full);
+    for expected in [
+        "sit numerus ? ← foo + 1 # inline discard comment",
+        "sit u8 ? ← b + 1",
+        "sit d64 ? ← da + db",
+        "sit inf ? ← foo + 1",
+        "sit inf ? ← foo ↦ numerus",
+        "sit inf ? ← foo ∷ numerus",
+        "sit numerus ? ← ⌊frac⌋",
+        "sit _ ? ← foo + 1",
+        "sit _ ? ← da + db",
+        "sit numerus ? ↢ fetch()",
+        "sit numerus ? ← exspecta fetch()",
+        "sit _ ? ↢ fetch()",
+        "sit _ ? ← exspecta fetch()",
+        "sit [first, ?] ← pair",
+    ] {
+        assert!(full_la.contains(expected), "la convert missing `{expected}`:\n{full_la}");
+    }
+    assert_eq!(
+        convert(&la, &en, "full-la-en.fab", &full_la),
+        full_en,
+        "en -> la -> en must round-trip cleanly"
+    );
+
+    let full_de = convert(&en, &de, "full-de.fab", full);
+    for expected in [
+        "sei ganzzahl ? ← foo + 1 # inline discard comment",
+        "sei u8 ? ← b + 1",
+        "sei d64 ? ← da + db",
+        "sei inf ? ← foo + 1",
+        "sei inf ? ← foo ↦ ganzzahl",
+        "sei inf ? ← foo ∷ ganzzahl",
+        "sei ganzzahl ? ← ⌊frac⌋",
+        "sei _ ? ← foo + 1",
+        "sei _ ? ← da + db",
+        "sei ganzzahl ? ↢ fetch()",
+        "sei ganzzahl ? ← warte fetch()",
+        "sei _ ? ↢ fetch()",
+        "sei _ ? ← warte fetch()",
+        "sei [first, ?] ← pair",
+    ] {
+        assert!(full_de.contains(expected), "de convert missing `{expected}`:\n{full_de}");
+    }
+    assert_eq!(
+        convert(&de, &en, "full-de-en.fab", &full_de),
+        full_en,
+        "en -> de -> en must round-trip cleanly"
+    );
+
+    // `let T ? ↤ expr` is refused at parse time (no concrete conversion destination).
+    let convert_store_discard = "main {\n    let f64 x ← 1.5\n    let int ? ↤ x\n}\n";
+    let rejected = reemit_faber(&session_for(&en), &la, "convert-store-discard.fab", convert_store_discard);
+    assert!(!rejected.success());
+    assert!(
+        rejected
+            .diagnostics
+            .iter()
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::ConversionAssignRequiresConcreteType)),
+        "expected ConversionAssignRequiresConcreteType, got: {:?}",
+        rejected
+            .diagnostics
+            .iter()
+            .map(|diag| diag.diagnostic_id)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn await_composed_forms_keep_their_authored_surface() {
     let code = assert_idempotent(
         "functio fetch() fiet → numerus {\n    redde 7\n}\n\nfunctio stream() fiet fiunt → numerus {\n    sit numerus first ↢ fetch()\n    cede first\n}\n\nfunctio forward() fiet → numerus {\n    redde exspecta fetch()\n}\n\nincipit fiet {\n    sit numerus arrow ↢ fetch()\n    varia numerus mutable ↢ forward()\n    sit numerus ? ↢ fetch()\n    nota arrow + mutable\n}\n",

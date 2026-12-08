@@ -200,14 +200,28 @@ impl TypeChecker<'_> {
     /// binding sidecars.
     ///
     /// Call after semantic checking with presentation from the same lowering run. Canonicalizes
-    /// authored types and resolves typed-discard slots while preserving authored syntax. Unresolved
-    /// witnesses may remain on an erroneous analysis. This does not walk HIR or replace
+    /// authored types, resolves typed-discard slots, and advances discard-binding expression
+    /// identities when checking wrapped an initializer in-place while preserving authored syntax.
+    /// Unresolved witnesses may remain on an erroneous analysis. This does not walk HIR or replace
     /// `finalize_hir`; authored size arguments are not canonicalized here.
     pub fn finalize_authored_forms(&mut self, presentation: &mut HirPresentation) {
         for authored in &mut presentation.authored_types {
+            if authored.site.slot == radix_hir::HirTypeSlot::DiscardBinding
+                && let radix_hir::HirOwnerRef::Hir(id) = &mut authored.site.owner
+                && let Some(&remapped) = self.presentation.discard_binding_remaps.get(id)
+            {
+                *id = remapped;
+            }
             self.canonicalize_form(&mut authored.form);
         }
         for discard in &mut presentation.bindings.discards {
+            if let Some(&remapped) = self
+                .presentation
+                .discard_binding_remaps
+                .get(&discard.expr_id)
+            {
+                discard.expr_id = remapped;
+            }
             self.resolve_optional_type(&mut discard.ty);
         }
     }

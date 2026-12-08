@@ -994,6 +994,7 @@ impl TypeChecker<'_> {
                 expr.span,
             );
         }
+        let expr_id = expr.id;
         let future_ty = self.check_expr(expr);
         let awaited = self.await_success_type(
             future_ty,
@@ -1003,7 +1004,7 @@ impl TypeChecker<'_> {
         if let Some(slot_ty) = self
             .presentation
             .discard_binding_types
-            .get(&expr.id)
+            .get(&expr_id)
             .copied()
         {
             self.unify_assign_issue(
@@ -1117,16 +1118,20 @@ impl TypeChecker<'_> {
             }
             HirStatementKind::Expr(expr) => {
                 self.mark_read_only_itera_binder(expr);
-                let expr_ty = if self.presentation.discard_binding_awaits.contains(&expr.id) {
+                let original_expr_id = expr.id;
+                let expr_ty = if self
+                    .presentation
+                    .discard_binding_awaits
+                    .contains(&original_expr_id)
+                {
                     self.check_await_discard(expr)
                 } else if let Some(slot_ty) = self
                     .presentation
                     .discard_binding_types
-                    .get(&expr.id)
+                    .get(&original_expr_id)
                     .copied()
                 {
-                    let expr_id = expr.id;
-                    self.with_store_expr(expr_id, |tc| {
+                    self.with_store_expr(original_expr_id, |tc| {
                         let init_ty = tc.check_store_expr(
                             expr,
                             slot_ty,
@@ -1143,6 +1148,16 @@ impl TypeChecker<'_> {
                 } else {
                     self.check_expr(expr)
                 };
+                if expr.id != original_expr_id
+                    && self
+                        .presentation
+                        .discard_binding_ids
+                        .contains(&original_expr_id)
+                {
+                    self.presentation
+                        .discard_binding_remaps
+                        .insert(original_expr_id, expr.id);
+                }
                 if matches!(
                     self.types.get(self.resolve_inferred_type(expr_ty)),
                     Type::PromiseFailable(..)

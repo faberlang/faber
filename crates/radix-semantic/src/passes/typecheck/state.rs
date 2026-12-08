@@ -1801,6 +1801,8 @@ pub(crate) struct PresentationOutputs {
     /// leading immutable locals during typecheck.
     pub(crate) range_coordinates: Vec<radix_hir::HirRangeCoordinate>,
 
+    /// All discard-binding initializer expression ids seeded from lowering.
+    pub(crate) discard_binding_ids: FxHashSet<HirId>,
     /// Authored types for discard-binding initializer expressions. Name-hole and wildcard
     /// declarations retain no local HIR node, so type checking consults this side table when
     /// visiting the expression statement that evaluates their initializer.
@@ -1811,6 +1813,10 @@ pub(crate) struct PresentationOutputs {
     /// initializer is a promissum, so the slot comparison uses its success payload rather
     /// than the future type.
     pub(crate) discard_binding_awaits: FxHashSet<HirId>,
+    /// Remaps a lowered discard-binding expression id to the final outermost statement
+    /// expression id whenever type checking wraps the initializer in-place (for example
+    /// in an implicit store, `inf` widening, or rounding conversion).
+    pub(crate) discard_binding_remaps: FxHashMap<HirId, HirId>,
 }
 
 /// Cohesive `TypeChecker` sub-table: LoopLockstepFacts.

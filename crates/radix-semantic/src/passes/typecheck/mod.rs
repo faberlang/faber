@@ -786,6 +786,13 @@ pub(crate) fn typecheck_with_config(
                 .decls
                 .ids_with_mark(radix_hir::HirDefMarkKind::CompileTimeLocal),
         );
+        checker.presentation.discard_binding_ids.extend(
+            presentation
+                .bindings
+                .discards
+                .iter()
+                .map(|discard| discard.expr_id),
+        );
         checker.presentation.discard_binding_types.extend(
             presentation
                 .bindings
@@ -1006,9 +1013,11 @@ impl<'a> TypeChecker<'a> {
                 inferred_constructor_ids: Vec::new(),
                 axis_sugar: Vec::new(),
                 range_coordinates: Vec::new(),
+                discard_binding_ids: FxHashSet::default(),
                 discard_binding_types: FxHashMap::default(),
                 none_only_paths: FxHashSet::default(),
                 discard_binding_awaits: FxHashSet::default(),
+                discard_binding_remaps: FxHashMap::default(),
             },
             loop_facts: LoopLockstepFacts {
                 loop_iterated: Vec::new(),
