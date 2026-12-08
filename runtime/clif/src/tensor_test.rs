@@ -719,7 +719,7 @@ fn typed_cells_decode_independent_bytes_in_both_orders_and_keep_cross_kind_bits(
             };
             assert_ne!(tensor, 0, "kind {kind}, endian {flag}");
             assert_eq!(
-                unsafe { host(arena) }.get(tensor).cells.raw(0),
+                unsafe { host(arena) }.get(tensor).cells.borrow().raw(0),
                 expected,
                 "kind {kind}, endian {flag}"
             );
@@ -786,21 +786,36 @@ fn typed_cells_decode_independent_bytes_in_both_orders_and_keep_cross_kind_bits(
     let narrow =
         unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape_list(arena, &[1]), 4) };
     unsafe { __faber_clif_v1_tensor_copy_into(arena, narrow, wide) };
-    assert_eq!(unsafe { host(arena) }.get(narrow).cells.raw(0), u64::MAX);
+    assert_eq!(
+        unsafe { host(arena) }.get(narrow).cells.borrow().raw(0),
+        u64::MAX
+    );
     assert_eq!(unsafe { __faber_clif_v1_tensor_sum(arena, narrow, 6) }, -1);
     let restored = unsafe {
         __faber_clif_v1_tensor_create(arena, super::TAG_U64, 0, shape_list(arena, &[1]), 6)
     };
     unsafe { __faber_clif_v1_tensor_copy_into(arena, restored, narrow) };
-    assert_eq!(unsafe { host(arena) }.get(restored).cells.raw(0), u64::MAX);
+    assert_eq!(
+        unsafe { host(arena) }.get(restored).cells.borrow().raw(0),
+        u64::MAX
+    );
 
     let duplicate = unsafe { __faber_clif_v1_tensor_duplicate(arena, narrow) };
-    assert_eq!(unsafe { host(arena) }.get(duplicate).cells.raw(0), u64::MAX);
+    assert_eq!(
+        unsafe { host(arena) }.get(duplicate).cells.borrow().raw(0),
+        u64::MAX
+    );
     unsafe { __faber_clif_v1_tensor_fill(arena, narrow, TAG_INT, 9, 0) };
-    assert_eq!(unsafe { host(arena) }.get(narrow).cells.raw(0), 9);
-    assert_eq!(unsafe { host(arena) }.get(duplicate).cells.raw(0), u64::MAX);
+    assert_eq!(unsafe { host(arena) }.get(narrow).cells.borrow().raw(0), 9);
+    assert_eq!(
+        unsafe { host(arena) }.get(duplicate).cells.borrow().raw(0),
+        u64::MAX
+    );
     unsafe { __faber_clif_v1_tensor_copy_into(arena, restored, narrow) };
-    assert_eq!(unsafe { host(arena) }.get(restored).cells.raw(0), 9);
+    assert_eq!(
+        unsafe { host(arena) }.get(restored).cells.borrow().raw(0),
+        9
+    );
 }
 
 #[test]
@@ -913,7 +928,7 @@ fn tensor_empty_bool_sum_axis_keeps_zero_rows() {
                 [i64::try_from(result_len).unwrap()],
                 "axis {axis} result kind {beta}"
             );
-            let cells = &result.cells;
+            let cells = result.cells.borrow();
             assert_eq!(
                 cells.kind(),
                 if beta == 0 {
@@ -985,7 +1000,7 @@ fn tensor_row_fill_preserves_cross_kind_cells_in_typed_storage() {
     let receiver =
         unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape_list(arena, &[2, 3]), 4) };
     let filled = unsafe { __faber_clif_v1_tensor_fill_row(arena, receiver, fill, 1) };
-    let cells = &unsafe { host(arena) }.get(filled).cells;
+    let cells = unsafe { host(arena) }.get(filled).cells.borrow();
     assert_eq!(
         (0..6).map(|index| cells.raw(index)).collect::<Vec<_>>(),
         [raw[0], raw[0], raw[0], raw[1], raw[1], raw[1]]
@@ -1016,7 +1031,7 @@ fn tensor_f32_stores_round_once_and_u64_preserves_top_bit() {
         )
     };
     assert_eq!(
-        unsafe { host(arena) }.get(u64_tensor).cells.raw(0),
+        unsafe { host(arena) }.get(u64_tensor).cells.borrow().raw(0),
         0x8000_0000_0000_0001
     );
 }
@@ -1156,7 +1171,14 @@ fn collectible_tensor_storage_plateaus_and_live_payloads_stay_independent() {
         force_collection(host);
         host.collect_if_due(&[]);
         assert!(host.live(last).is_none());
-        assert!((0..host.get(pinned).cells.len()).all(|i| host.get(pinned).cells.raw(i) == 7));
+        assert!(
+            (0..host.get(pinned).cells.borrow().len()).all(|i| host
+                .get(pinned)
+                .cells
+                .borrow()
+                .raw(i)
+                == 7)
+        );
         if round == 2 {
             plateau = arena.allocations();
         } else if round > 2 {
@@ -1171,18 +1193,19 @@ fn nested_lane_copies_keep_independent_collectible_buffers() {
     // SAFETY: the stationary arena outlives both handles and owns their host.
     let alloc = unsafe { RegionAllocator::new(&raw const arena) };
     let lanes = crate::arena_region::repeated(alloc, collect(alloc, [(TAG_INT, 7)]), 2);
-    let tensor = Tensor {
-        shape: collect(alloc, [2]),
-        cells: super::Cells::new(DenseKind::F64, alloc, 0),
-        lanes: Some(lanes),
-    };
+    let tensor = Tensor::contiguous(
+        alloc,
+        collect(alloc, [2]),
+        super::Cells::new(DenseKind::F64, alloc, 0),
+        Some(lanes),
+    );
     let source = unsafe { host(&raw const arena) }.register(TensorSlot::Dense(tensor));
     let copy = unsafe { __faber_clif_v1_tensor_duplicate(&raw const arena, source) };
     let host = unsafe { host(&raw const arena) };
-    host.get_mut(copy).lanes.as_mut().unwrap()[0][0].1 = 99;
-    assert_eq!(host.get(source).lanes.as_ref().unwrap()[0][0].1, 7);
-    assert_eq!(host.get(copy).lanes.as_ref().unwrap()[0][0].1, 99);
-    assert_eq!(host.get(copy).lanes.as_ref().unwrap()[1][0].1, 7);
+    host.get(copy).lanes.as_ref().unwrap().borrow_mut()[0][0].1 = 99;
+    assert_eq!(host.get(source).lanes.as_ref().unwrap().borrow()[0][0].1, 7);
+    assert_eq!(host.get(copy).lanes.as_ref().unwrap().borrow()[0][0].1, 99);
+    assert_eq!(host.get(copy).lanes.as_ref().unwrap().borrow()[1][0].1, 7);
 }
 
 /// A checked scalar projection must not read backing storage for negative or past-end indexes.
@@ -2814,18 +2837,40 @@ fn tensor_matmul_matrix_streams_rhs_across_columns() {
             reads: &reads,
         })
         .collect();
+    let right_slice = super::MatrixSlice::contiguous(&right, 3);
     let mut floats = [0.0_f64; 3];
-    super::matmul_float_matrix(&[2.0_f64, 3.0], &right, &mut floats, 1, 2, 3);
+    super::matmul_float_matrix(
+        &super::MatrixSlice::contiguous(&[2.0_f64, 3.0], 2),
+        &right_slice,
+        &mut floats,
+        1,
+        2,
+        3,
+    );
     assert_eq!(floats, [14.0, 19.0, 24.0]);
     assert_eq!(*reads.borrow(), [0, 1, 2, 3, 4, 5]);
     reads.borrow_mut().clear();
     let mut signed = [0_i64; 3];
-    super::matmul_signed_matrix(&[2_i64, 3], &right, &mut signed, 1, 2, 3);
+    super::matmul_signed_matrix(
+        &super::MatrixSlice::contiguous(&[2_i64, 3], 2),
+        &right_slice,
+        &mut signed,
+        1,
+        2,
+        3,
+    );
     assert_eq!(signed, [14, 19, 24]);
     assert_eq!(*reads.borrow(), [0, 1, 2, 3, 4, 5]);
     reads.borrow_mut().clear();
     let mut unsigned = [0_u64; 3];
-    super::matmul_unsigned_matrix(&[2_u64, 3], &right, &mut unsigned, 1, 2, 3);
+    super::matmul_unsigned_matrix(
+        &super::MatrixSlice::contiguous(&[2_u64, 3], 2),
+        &right_slice,
+        &mut unsigned,
+        1,
+        2,
+        3,
+    );
     assert_eq!(unsigned, [14, 19, 24]);
     assert_eq!(*reads.borrow(), [0, 1, 2, 3, 4, 5]);
 }
@@ -2841,13 +2886,20 @@ fn tensor_matmul_integer_tiles_cross_both_boundaries() {
         .chain(std::iter::repeat_n(3, columns))
         .collect();
     let mut signed = vec![0_i64; rows * columns];
-    super::matmul_signed_matrix(&left, &right, &mut signed, rows, 2, columns);
+    super::matmul_signed_matrix(
+        &super::MatrixSlice::contiguous(&left, 2),
+        &super::MatrixSlice::contiguous(&right, columns),
+        &mut signed,
+        rows,
+        2,
+        columns,
+    );
     let left_unsigned: Vec<u64> = left.iter().map(|&v| v as u64).collect();
     let right_unsigned: Vec<u64> = right.iter().map(|&v| v as u64).collect();
     let mut unsigned = vec![0_u64; rows * columns];
     super::matmul_unsigned_matrix(
-        &left_unsigned,
-        &right_unsigned,
+        &super::MatrixSlice::contiguous(&left_unsigned, 2),
+        &super::MatrixSlice::contiguous(&right_unsigned, columns),
         &mut unsigned,
         rows,
         2,
@@ -2889,7 +2941,10 @@ fn byte_view_conversion_tensor_reads_window_and_rejects_short_input() {
             )
         };
         assert_ne!(tensor, 0);
-        assert_eq!(unsafe { host(arena) }.get(tensor).cells.raw(0), expected);
+        assert_eq!(
+            unsafe { host(arena) }.get(tensor).cells.borrow().raw(0),
+            expected
+        );
     }
     let short = unsafe {
         super::__faber_clif_v1_byte_view_tensor(arena, view, 4, shape_list(arena, &[2]), 5, 0)
@@ -2916,7 +2971,10 @@ fn byte_view_tensor_reads_nested_text_window() {
         super::__faber_clif_v1_byte_view_tensor(arena, child, 4, shape_list(arena, &[1]), 5, 0)
     };
     assert_ne!(tensor, 0);
-    assert_eq!(unsafe { host(arena) }.get(tensor).cells.raw(0), 0x0403_0201);
+    assert_eq!(
+        unsafe { host(arena) }.get(tensor).cells.borrow().raw(0),
+        0x0403_0201
+    );
     let wrong_size = unsafe {
         super::__faber_clif_v1_byte_view_tensor(arena, child, 8, shape_list(arena, &[2]), 5, 0)
     };
@@ -2949,7 +3007,10 @@ fn byte_list_tensor_decodes_each_carrier_and_requires_exact_length() {
                 )
             };
             assert_ne!(tensor, 0);
-            assert_eq!(unsafe { host(arena) }.get(tensor).cells.raw(0), expected);
+            assert_eq!(
+                unsafe { host(arena) }.get(tensor).cells.borrow().raw(0),
+                expected
+            );
         }
         for size in [0, 2] {
             assert_eq!(
@@ -2997,7 +3058,7 @@ fn byte_list_tensor_decodes_narrow_integer_carriers() {
                 };
                 assert_ne!(tensor, 0);
                 assert_eq!(
-                    unsafe { host(arena) }.get(tensor).cells.raw(0),
+                    unsafe { host(arena) }.get(tensor).cells.borrow().raw(0),
                     expected as u64
                 );
             }
@@ -3286,7 +3347,7 @@ fn packed_checked_narrowing_to_dense_checks_and_preserves_source() {
     let result = unsafe { __faber_clif_v1_tensor_narrow_checked(arena, source, 4) };
     assert_ne!(result, 0);
     let tensor = unsafe { host(arena) }.get(result);
-    assert_eq!(tensor.cells.kind(), DenseKind::U8);
+    assert_eq!(tensor.kind(), DenseKind::U8);
     assert_eq!(tensor.load_cell(1), 63);
     assert_eq!(
         unsafe { __faber_clif_v1_packed_tensor_index(arena, source, 1) },
@@ -3297,7 +3358,7 @@ fn packed_checked_narrowing_to_dense_checks_and_preserves_source() {
     let result = unsafe { __faber_clif_v1_tensor_narrow_checked(arena, signed, 2) };
     assert_ne!(result, 0);
     let tensor = unsafe { host(arena) }.get(result);
-    assert_eq!(tensor.cells.kind(), DenseKind::I32);
+    assert_eq!(tensor.kind(), DenseKind::I32);
     assert_eq!(tensor.load_cell(1), -16);
     let count = unsafe { host(arena) }.entries.len();
     assert_eq!(
@@ -3313,5 +3374,5 @@ fn packed_checked_narrowing_to_dense_checks_and_preserves_source() {
     let empty = make(&[], 6, 0);
     let result = unsafe { __faber_clif_v1_tensor_narrow_checked(arena, empty, 4) };
     assert_ne!(result, 0);
-    assert_eq!(unsafe { host(arena) }.get(result).cells.len(), 0);
+    assert_eq!(unsafe { host(arena) }.get(result).logical_len(), 0);
 }

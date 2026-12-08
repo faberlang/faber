@@ -196,8 +196,8 @@ pub struct ClifCapability<'a> {
     host_tensors: FxHashSet<TypeId>,
     /// Wide temporaries proven to flow directly from a lift into a store.
     wide_store_tensors: FxHashSet<radix_mir::MirTempId>,
-    /// Object artifacts use the archive's dense-only tensor representation, not the JIT view
-    /// bridge. Their transpose operation is refused rather than copying a value that should alias.
+    /// Object artifacts link `runtime/clif` instead of the JIT embedder bridge, so embedder-only
+    /// features (such as custom edge callbacks) remain refused by name.
     object_runtime: bool,
     /// Collected gap occurrences in visitor order; empty means no known refusal was found.
     gaps: Vec<CapabilityGap>,
@@ -2222,18 +2222,6 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        if self.object_runtime
-            && matches!(
-                call.intrinsic,
-                MirIntrinsic::Collection(MirCollectionOp::TensorTranspose)
-            )
-        {
-            self.record(Gap::Policy(
-                "tensor transpose view (unavailable on clif object runtime)".to_owned(),
-            ));
-            radix_mir::visit::walk_runtime_call(self, call);
-            return;
-        }
         // The host row bridge preserves the interpreter's completed-cell policy for
         // f32/f64 reductions. Other element kinds remain a named refusal rather than
         // entering the bridge's floating accumulator.
@@ -2697,8 +2685,8 @@ pub fn classify_clif_reachable(
     classify_clif_reachable_for_output(validated, entry, interner, device, false)
 }
 
-/// Object artifacts use the host runtime instead of the JIT bridge and therefore cannot carry
-/// shared-storage tensor transpose views. Keep that target-specific refusal in capability checks.
+/// Object artifacts link the host runtime archive instead of the JIT embedder bridge, so
+/// embedder-only capabilities (such as custom edge callbacks) remain refused here.
 pub(crate) fn classify_clif_reachable_for_object(
     validated: &ValidatedMir<'_>,
     entry: Option<MirFunctionId>,

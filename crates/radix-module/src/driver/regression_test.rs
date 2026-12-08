@@ -2714,3 +2714,159 @@ fn tensor_optional_cells_coalesce_still_lifts() {
     let dump = radix_mir::dump::dump_program(lowered.validated.program());
     assert!(dump.contains("tensor_lift coalesce"), "{dump}");
 }
+
+/// Regression for #12509: synthesized `matmul` backward companions emit `TensorTranspose`
+/// views (`dx = dy · w^T`, `dw = x^T · dy`) and must compile cleanly for `clif` AOT object
+/// emission (both square with `.relu()` and non-square) without `E1765`.
+#[cfg(all(feature = "mir-clif", feature = "device"))]
+#[test]
+fn matmul_backward_companion_transpose_compiles_for_clif_aot() {
+    let square_reproducer = r#"+++ toml
+locale = "en"
+
++++ faber
+@ faber { lane = "air" }
+@ faber backward "mm_bwd"
+fn mm_energy(tf32[2, 2] x, tf32[2, 2] w) → f32 {
+    let tf32[2, 2] y ← (x ⋅ w).relu()
+    return (y ⊙ y).sum() * 0.5
+}
+fn nil() → void { pass }
+
+main {
+    let tf32[2, 2] x ↤ [[1.0, -2.0], [0.5, 1.0]]
+    let tf32[2, 2] w ↤ [[2.0, 1.0], [1.0, 2.0]]
+    let _ gs ← mm_bwd(x, w, nil(), 2.0)
+    let _ ? ← gs[0][[1, 0]]
+}
+"#;
+    let non_square_case = r#"+++ toml
+locale = "en"
+
++++ faber
+@ faber { lane = "air" }
+@ faber backward "mm_rect_bwd"
+fn mm_rect(tf32[2, 3] x, tf32[3, 4] w) → f32 {
+    let tf32[2, 4] y ← x ⋅ w
+    return (y ⊙ y).sum() * 0.5
+}
+fn nil() → void { pass }
+
+main {
+    let tf32[2, 3] x ↤ [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    let tf32[3, 4] w ↤ [[1.0, 0.0, 2.0, -1.0], [0.5, 1.0, -1.0, 2.0], [2.0, -0.5, 1.0, 0.0]]
+    let _ gs ← mm_rect_bwd(x, w, nil(), 1.0)
+    let _ ? ← gs[0][[0, 1]]
+    let _ ? ← gs[1][[2, 3]]
+}
+"#;
+    let session = test_session_en(Target::MirClif);
+    for (name, source) in [
+        ("issue_12509_reproducer.fab", square_reproducer),
+        ("matmul_non_square_backward.fab", non_square_case),
+    ] {
+        let result = compile(&session, name, source, ModuleCompileRequest::default());
+        assert!(
+            result.success(),
+            "{name} must compile cleanly for clif AOT without E1765: {:?}",
+            result.diagnostics
+        );
+        let crate::Output::ClifObject(object) = result.output.expect("clif object output") else {
+            panic!("{name}: expected ClifObject output");
+        };
+        assert!(!object.bytes.is_empty(), "{name}: empty object");
+        for symbol in [
+            radix_mir_clif::abi::device::TENSOR_TRANSPOSE.name,
+            radix_mir_clif::abi::device::TENSOR_MATMUL.name,
+        ] {
+            assert!(
+                object
+                    .bytes
+                    .windows(symbol.len())
+                    .any(|bytes| bytes == symbol.as_bytes()),
+                "{name}: emitted object missing {symbol}"
+            );
+        }
+    }
+}
+
+/// Execute a synthesized non-square `matmul` backward companion and explicit non-square
+/// transpose views directly against the `runtime/clif` object-runtime symbols (without the
+/// JIT device bridge) and verify every gradient element matches exact analytical values.
+#[cfg(all(feature = "mir-clif", feature = "device"))]
+#[test]
+fn matmul_backward_non_square_executes_against_object_runtime() {
+    const CHILD: &str = "RADIX_MATMUL_BWD_OBJECT_RT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let source = r#"+++ toml
+locale = "en"
+
++++ faber
+@ faber { lane = "air" }
+@ faber backward "mm_sum_bwd"
+fn mm_sum(tf32[2, 3] x, tf32[3, 4] w) → f32 {
+    return (x ⋅ w).sum()
+}
+fn nil() → void { pass }
+
+main {
+    let tf32[2, 3] x ↤ [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    let tf32[3, 4] w ↤ [[1.0, 0.0, 2.0, -1.0], [0.5, 1.0, -1.0, 2.0], [2.0, -0.5, 1.0, 0.0]]
+    let _ gs ← mm_sum_bwd(x, w, nil(), 2.0)
+    print gs[0][[0, 0]]
+    print gs[0][[0, 1]]
+    print gs[0][[1, 2]]
+    print gs[1][[0, 0]]
+    print gs[1][[1, 2]]
+    print gs[1][[2, 3]]
+    let tf32[2, 4] y ← x ⋅ w
+    let tf32[2, 3] dx ← y ⋅ w.transpose()
+    let tf32[3, 4] dw ← x.transpose() ⋅ y
+    print dx[[0, 0]]
+    print dx[[0, 1]]
+    print dx[[0, 2]]
+    print dx[[1, 0]]
+    print dx[[1, 1]]
+    print dx[[1, 2]]
+    print dw[[0, 0]]
+    print dw[[0, 3]]
+    print dw[[1, 2]]
+    print dw[[2, 1]]
+    print dw[[2, 3]]
+}
+"#;
+        faber_cli::package::register_clif_runtime();
+        let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("installed en pack should load");
+        let session = Session::new(
+            Config::default()
+                .with_target(Target::MirClif)
+                .with_latin_locale()
+                .with_locale_pack(pack)
+                .with_clif_engine(crate::ClifEngine::Jit(crate::installed_clif_runtime().unwrap().clone())),
+        );
+        let result = compile(&session, "mm_sum_bwd.fab", source, ModuleCompileRequest::default());
+        let Some(crate::Output::ClifJit(output)) = result.output else {
+            panic!("CLIF execution build failed: {:?}", result.diagnostics);
+        };
+        match faber_cli::package::run_image_or_refuse(|| Ok(output.program)) {}
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "driver::tests::regression_tests::matmul_backward_non_square_executes_against_object_runtime",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&child.stderr);
+    assert!(child.status.success(), "child failed: {stderr}");
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        stdout.contains(
+            "4.0\n5.0\n5.0\n10.0\n14.0\n18.0\n11.0\n7.5\n18.75\n30.5\n14.25\n45.0\n82.0\n27.0\n51.0\n13.5\n45.0\n"
+        ),
+        "unexpected gradient output:\n{stdout}"
+    );
+}

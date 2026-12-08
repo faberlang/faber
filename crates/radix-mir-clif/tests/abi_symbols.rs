@@ -153,6 +153,16 @@ fn runtime_import_names_are_unique() {
 }
 
 #[test]
+fn dense_tensor_transpose_signature_matches_runtime() {
+    let symbol = RUNTIME_SYMBOLS
+        .iter()
+        .find(|symbol| symbol.name == "__faber_clif_v1_tensor_transpose")
+        .expect("dense tensor transpose import");
+    assert_eq!(symbol.params, &[AbiTy::I64]);
+    assert_eq!(symbol.ret, Some(AbiTy::I64));
+}
+
+#[test]
 fn fault_record_message_signature_is_nullable_text_pointer() {
     let symbol = &radix_mir_clif::abi::FAULT_RECORD_MESSAGE;
     assert_eq!(symbol.params, &[AbiTy::Ptr]);

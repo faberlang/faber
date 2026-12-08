@@ -719,23 +719,31 @@ fn process_argv_provider_is_admitted_without_a_device_route() {
 }
 
 #[test]
-fn clif_object_transpose_refuses_instead_of_copying_a_shared_view() {
+fn clif_object_admits_shared_storage_transpose_views() {
     let mut types = TypeTable::new();
     let element = types.primitive(Primitive::Float);
     let row = types.intern_index(radix_types::IndexExpr::Literal(2));
-    let column = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let column = types.intern_index(radix_types::IndexExpr::Literal(3));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![row, column]));
+    let transposed_shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![column, row]));
     let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    let transposed = MirType::semantic(types.intern(Type::Tensor(element, transposed_shape)));
     let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, tensor)],
+        locals: vec![local(0, tensor), local(1, transposed)],
         temps: Vec::new(),
-        statements: vec![runtime_call(
-            MirIntrinsic::Collection(MirCollectionOp::TensorTranspose),
-            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
-            tensor,
-        )],
+        statements: vec![radix_mir::MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: radix_mir::MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorTranspose),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: transposed,
+                },
+            },
+            span: Span::default(),
+        }],
         terminator: MirTerminatorKind::Return(None),
         return_ty: vacuum,
         error_ty: None,
@@ -751,12 +759,26 @@ fn clif_object_transpose_refuses_instead_of_copying_a_shared_view() {
 
     let object_verdict =
         crate::capability::classify_with_types_and_device_for_object(&program, &types, &route);
-    assert_eq!(object_verdict.gaps().len(), 1);
-    assert_eq!(
-        object_verdict.gaps()[0].shape(),
-        "tensor transpose view (unavailable on clif object runtime)"
+    assert!(
+        object_verdict.is_capable(),
+        "the CLIF object runtime must admit shared-storage transpose views: {object_verdict:?}"
     );
-    assert_eq!(object_verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
+
+    let interner = Interner::new();
+    let mut context = radix_mir::MirValidationContext::new(&types);
+    context.interner = radix_mir::MirInterner::Borrowed(&interner);
+    let validated = radix_mir::ValidatedMir::new(program, context).expect("valid transpose MIR");
+    let object = crate::emit_object_with_device(&validated, &interner, &route)
+        .expect("CLIF object emission must succeed for TensorTranspose");
+    let symbol = crate::abi::device::TENSOR_TRANSPOSE.name.as_bytes();
+    assert!(
+        object
+            .bytes
+            .windows(symbol.len())
+            .any(|window| window == symbol),
+        "emitted object must reference {}",
+        crate::abi::device::TENSOR_TRANSPOSE.name
+    );
 }
 
 #[test]

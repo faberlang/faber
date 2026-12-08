@@ -3165,7 +3165,7 @@ pub mod device {
         params: &[I64, I64, Ptr, Ptr],
         ret: Some(I64),
     };
-    /// Embedder-only zero-copy transpose of the last two axes: (handle) -> handle.
+    /// Zero-copy shared-storage transpose of the last two axes: (handle) -> handle.
     pub const TENSOR_TRANSPOSE: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_transpose",
         params: &[I64],
@@ -4318,6 +4318,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_UNBACKED_SEED,
     device::TENSOR_GET_OPT,
     device::TENSOR_SET,
+    device::TENSOR_TRANSPOSE,
     device::TENSOR_COPY_INTO,
     device::TENSOR_SUM,
     device::TENSOR_MEAN,

@@ -298,12 +298,11 @@ pub fn emit_object(
 /// [`emit_object`] with an embedder route, as [`emit_jit_with_device`] is to [`emit_jit`].
 ///
 /// A route admits the host-tensor shapes the tensor ABI serves: dense tensor
-/// values, tensor collection operations and the elementwise add, subtract,
-/// multiply and matrix product lowerings. The object runtime has no shared-storage
-/// transpose-view facility, so `TensorTranspose` is refused by name rather than copied
-/// with different aliasing semantics. An empty [`DeviceRoute`] keeps every kernel dispatch
-/// refused by name while the runtime archive serves the supported tensor entries the object
-/// imports, so a kernel-free tensor program links and runs against `runtime/clif` alone.
+/// values, shared-storage transpose views, tensor collection operations and the
+/// elementwise add, subtract, multiply and matrix product lowerings. An empty
+/// [`DeviceRoute`] keeps every kernel dispatch refused by name while the runtime
+/// archive serves the supported tensor entries the object imports, so a
+/// kernel-free tensor program links and runs against `runtime/clif` alone.
 /// Everything else about [`emit_object`] applies unchanged, including the C `main` shim and
 /// the object-return convention.
 ///
