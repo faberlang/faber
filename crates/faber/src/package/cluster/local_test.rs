@@ -1,5 +1,7 @@
 use super::*;
-use crate::package::cluster::config::{IdentityFiles, MemberConfig, PartitionConfig};
+use crate::package::cluster::config::{
+    IdentityFiles, MemberConfig, PartitionConfig, WorkerDeviceKind,
+};
 
 fn config() -> ClusterWorkerConfig {
     ClusterWorkerConfig {
@@ -8,16 +10,19 @@ fn config() -> ClusterWorkerConfig {
         worker: wire::WorkerId(1),
         incarnation: wire::Incarnation([3; 16]),
         endpoint: "127.0.0.1:19001".to_owned(),
+        device: WorkerDeviceKind::Cpu,
         partitions: vec![
             PartitionConfig {
                 id: 7,
                 threads: 1,
                 budget_bytes: 1024,
+                device_ordinal: None,
             },
             PartitionConfig {
                 id: 8,
                 threads: 1,
                 budget_bytes: 1024,
+                device_ordinal: None,
             },
         ],
         identity: IdentityFiles {
@@ -31,12 +36,14 @@ fn config() -> ClusterWorkerConfig {
                 incarnation: wire::Incarnation([0; 16]),
                 endpoint: String::new(),
                 certificate_sha256: wire::Digest([0; 32]),
+                server_name: None,
             },
             MemberConfig {
                 worker: wire::WorkerId(1),
                 incarnation: wire::Incarnation([3; 16]),
                 endpoint: "127.0.0.1:19001".to_owned(),
                 certificate_sha256: wire::Digest([1; 32]),
+                server_name: None,
             },
         ],
         allow_non_loopback: false,

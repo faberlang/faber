@@ -1,4 +1,4 @@
-use super::super::config::{IdentityFiles, MemberConfig, PartitionConfig};
+use super::super::config::{IdentityFiles, MemberConfig, PartitionConfig, WorkerDeviceKind};
 use super::*;
 use wire::{Incarnation, JobId, SessionId, WorkerId};
 
@@ -10,10 +10,12 @@ fn state() -> WorkerState {
         worker: WorkerId(1),
         incarnation,
         endpoint: "127.0.0.1:19001".to_owned(),
+        device: WorkerDeviceKind::Cpu,
         partitions: vec![PartitionConfig {
             id: 7,
             threads: 2,
             budget_bytes: 1024,
+            device_ordinal: None,
         }],
         identity: IdentityFiles {
             certificate: "unused.der".into(),
@@ -26,12 +28,14 @@ fn state() -> WorkerState {
                 incarnation: Incarnation([0; 16]),
                 endpoint: String::new(),
                 certificate_sha256: Digest([0; 32]),
+                server_name: None,
             },
             MemberConfig {
                 worker: WorkerId(1),
                 incarnation,
                 endpoint: "127.0.0.1:19001".to_owned(),
                 certificate_sha256: Digest([1; 32]),
+                server_name: None,
             },
         ],
         allow_non_loopback: false,
@@ -270,11 +274,13 @@ fn worker_batch_runs_two_three_thread_partitions_concurrently_without_state_lock
             id: 7,
             threads: 3,
             budget_bytes: 1024,
+            device_ordinal: None,
         },
         PartitionConfig {
             id: 8,
             threads: 3,
             budget_bytes: 1024,
+            device_ordinal: None,
         },
     ];
     let mut state = WorkerState::new(config).unwrap();
@@ -332,7 +338,7 @@ fn worker_batch_runs_two_three_thread_partitions_concurrently_without_state_lock
     state.prepared.insert(
         ArtifactId(1),
         Prepared {
-            _image: image,
+            _image: Some(image),
             entries: vec!["rendezvous".to_owned()],
             modules,
         },
@@ -399,6 +405,7 @@ fn worker_transfer_snapshot_is_bounded_and_retains_each_source_lease_until_ack()
         incarnation: Incarnation([2; 16]),
         endpoint: "127.0.0.1:19002".to_owned(),
         certificate_sha256: Digest([2; 32]),
+        server_name: None,
     });
     let config = resident.config.clone();
     let source = handle(&resident, 1);
@@ -496,18 +503,21 @@ fn worker_bidirectional_tls_halos_can_write_disjoint_ranges_of_leased_inputs() {
             incarnation: Incarnation([0; 16]),
             endpoint: String::new(),
             certificate_sha256: Digest([0; 32]),
+            server_name: None,
         },
         MemberConfig {
             worker: WorkerId(1),
             incarnation: Incarnation([1; 16]),
             endpoint: left_address,
             certificate_sha256: left_fingerprint,
+            server_name: None,
         },
         MemberConfig {
             worker: WorkerId(2),
             incarnation: Incarnation([2; 16]),
             endpoint: right_address.clone(),
             certificate_sha256: right_fingerprint,
+            server_name: None,
         },
     ];
     let mut right_config = left_config.clone();
@@ -610,6 +620,8 @@ fn worker_bidirectional_tls_halos_can_write_disjoint_ranges_of_leased_inputs() {
         });
         send_left.join().unwrap().unwrap();
         send_right.join().unwrap().unwrap();
+        left.lock().unwrap().close_peer_channels();
+        right.lock().unwrap().close_peer_channels();
         left_server.join().unwrap();
         right_server.join().unwrap();
     });
@@ -656,12 +668,14 @@ fn worker_channel_reports_typed_stale_handle_faults_and_cleans_up() {
             incarnation: Incarnation([0; 16]),
             endpoint: String::new(),
             certificate_sha256: coordinator_certificate,
+            server_name: None,
         },
         MemberConfig {
             worker: WorkerId(1),
             incarnation: config.incarnation,
             endpoint: address.to_string(),
             certificate_sha256: worker_certificate,
+            server_name: None,
         },
     ];
     let server_tls = config.server_tls().unwrap();
@@ -826,4 +840,976 @@ fn worker_channel_reports_typed_stale_handle_faults_and_cleans_up() {
     let locked = state.lock().unwrap();
     assert!(locked.closed);
     assert_eq!(locked.resources.used_bytes(), 0);
+}
+
+const FAKE_PTX: &str = "\
+.version 8.0
+.target sm_80
+.address_size 64
+.visible .entry k_add(
+    .param .u64 p_buf,
+    .param .u64 p_range
+) {
+    ret;
+}
+";
+
+fn fake_cuda_worker_config(
+    worker_id: u64,
+    incarnation: Incarnation,
+    endpoint: String,
+    partitions: Vec<PartitionConfig>,
+    identity: IdentityFiles,
+    members: Vec<MemberConfig>,
+) -> ClusterWorkerConfig {
+    ClusterWorkerConfig {
+        job: JobId([9; 16]),
+        session: SessionId([8; 16]),
+        worker: WorkerId(worker_id),
+        incarnation,
+        endpoint,
+        device: WorkerDeviceKind::FakeCuda,
+        partitions,
+        identity,
+        members,
+        allow_non_loopback: false,
+        timeout_ms: 5_000,
+    }
+}
+
+#[test]
+fn worker_fake_cuda_pipelines_gpu_launches_and_executes_local_peer_copy_over_fabric() {
+    let incarnation = Incarnation([4; 16]);
+    let config = fake_cuda_worker_config(
+        1,
+        incarnation,
+        "127.0.0.1:19101".to_owned(),
+        vec![
+            PartitionConfig {
+                id: 0,
+                threads: 0,
+                budget_bytes: 1 << 20,
+                device_ordinal: Some(0),
+            },
+            PartitionConfig {
+                id: 1,
+                threads: 0,
+                budget_bytes: 1 << 20,
+                device_ordinal: Some(1),
+            },
+        ],
+        IdentityFiles {
+            certificate: "unused.der".into(),
+            key: "unused-key.der".into(),
+            ca: "unused-ca.der".into(),
+        },
+        vec![
+            MemberConfig {
+                worker: WorkerId(0),
+                incarnation: Incarnation([0; 16]),
+                endpoint: String::new(),
+                certificate_sha256: Digest([0; 32]),
+                server_name: None,
+            },
+            MemberConfig {
+                worker: WorkerId(1),
+                incarnation,
+                endpoint: "127.0.0.1:19101".to_owned(),
+                certificate_sha256: Digest([4; 32]),
+                server_name: None,
+            },
+        ],
+    );
+    let mut state = WorkerState::new(config).expect("fake cuda worker state");
+    // Real discovered PartitionDescriptors are populated for all local partitions.
+    let admission = state
+        .admission_for(state.config.identity(), Digest::of(b"fake-cuda-build"))
+        .expect("admission");
+    assert_eq!(admission.device, wire::DeviceClass::Cuda);
+    assert_eq!(admission.partition_descriptors.len(), 2);
+    assert_eq!(admission.partition_descriptors[0].compute_major, 9);
+    // Intra-worker link between ordinals 0 and 1 uses Peer over FakeCudaDriver FABRIC.
+    assert_eq!(state.local_links.get(&(0, 1)), Some(&PeerLinkClass::Peer));
+    assert_eq!(state.local_links.get(&(1, 0)), Some(&PeerLinkClass::Peer));
+
+    // Prepare PTX ModuleSource once for all local partitions.
+    let ptx_bytes = FAKE_PTX.as_bytes().to_vec();
+    dispatch(
+        &mut state,
+        RequestId(1),
+        Message::Prepare(wire::ArtifactSpec {
+            id: ArtifactId(1),
+            abi: wire::ARTIFACT_ABI,
+            kind: wire::ArtifactKind::ModuleSource,
+            bytes: ptx_bytes.len() as u64,
+            digest: Digest::of(&ptx_bytes),
+            entries: vec!["k_add".to_owned()],
+        }),
+    )
+    .expect("prepare");
+    let prepared = dispatch(
+        &mut state,
+        RequestId(1),
+        Message::ArtifactChunk {
+            artifact: ArtifactId(1),
+            offset: 0,
+            data: ptx_bytes,
+        },
+    )
+    .expect("artifact chunk");
+    assert_eq!(
+        prepared,
+        vec![Message::Prepared {
+            artifact: ArtifactId(1)
+        }]
+    );
+
+    let h0 = RemoteHandle {
+        worker: WorkerId(1),
+        incarnation,
+        id: 1,
+        generation: 1,
+    };
+    let h1 = RemoteHandle {
+        worker: WorkerId(1),
+        incarnation,
+        id: 2,
+        generation: 1,
+    };
+    dispatch(
+        &mut state,
+        RequestId(2),
+        Message::AllocZeroed {
+            partition: 0,
+            handle: h0,
+            bytes: 64,
+            alignment: 256,
+        },
+    )
+    .expect("alloc zeroed p0");
+    dispatch(
+        &mut state,
+        RequestId(3),
+        Message::AllocZeroed {
+            partition: 1,
+            handle: h1,
+            bytes: 64,
+            alignment: 256,
+        },
+    )
+    .expect("alloc zeroed p1");
+
+    // Streaming write (last: false) + clear_range + multi-launch SubmitGpuBatch without per-launch sync.
+    let write_reply = dispatch(
+        &mut state,
+        RequestId(4),
+        Message::Write {
+            handle: h0,
+            offset: 0,
+            version: Version(1),
+            data: vec![0xAB; 64],
+            last: false,
+        },
+    )
+    .expect("streamed write");
+    assert!(write_reply.is_empty());
+    let clear_reply = dispatch(
+        &mut state,
+        RequestId(5),
+        Message::ClearRange {
+            handle: h0,
+            offset: 16,
+            bytes: 16,
+            version: Version(2),
+        },
+    )
+    .expect("clear range");
+    assert!(clear_reply.is_empty());
+
+    let launches: Vec<wire::GpuLaunch> = (1..=5u64)
+        .map(|seq| wire::GpuLaunch {
+            artifact: ArtifactId(1),
+            entry: "k_add".to_owned(),
+            logical_call: seq,
+            partition: 0,
+            grid: [1, 1, 1],
+            block: [32, 1, 1],
+            args: vec![
+                wire::GpuArg::Buffer {
+                    handle: h0,
+                    offset_bytes: 0,
+                    span_bytes: 64,
+                    write_version: if seq == 5 { Some(Version(3)) } else { None },
+                },
+                wire::GpuArg::Bytes(vec![0; 8]),
+            ],
+            waits: Vec::new(),
+            completion: CompletionId(seq),
+        })
+        .collect();
+    let batch_reply = dispatch(
+        &mut state,
+        RequestId(6),
+        Message::SubmitGpuBatch { launches },
+    )
+    .expect("gpu batch");
+    assert!(batch_reply.is_empty());
+
+    // GPU launch write_version=3 published on h0: stale Version(2) read and rollback fail.
+    assert!(state.read(h0, 0, 64, Version(2)).is_err());
+    let rollback_launch = dispatch(
+        &mut state,
+        RequestId(7),
+        Message::SubmitGpuBatch {
+            launches: vec![wire::GpuLaunch {
+                artifact: ArtifactId(1),
+                entry: "k_add".to_owned(),
+                logical_call: 6,
+                partition: 0,
+                grid: [1, 1, 1],
+                block: [32, 1, 1],
+                args: vec![wire::GpuArg::Buffer {
+                    handle: h0,
+                    offset_bytes: 0,
+                    span_bytes: 64,
+                    write_version: Some(Version(2)),
+                }],
+                waits: Vec::new(),
+                completion: CompletionId(6),
+            }],
+        },
+    );
+    assert!(rollback_launch.is_err());
+
+    // Conflicting overlapping write versions within one launch (version 4 then 3) must fail
+    // before enqueueing anything.
+    let conflicting_overlap = dispatch(
+        &mut state,
+        RequestId(8),
+        Message::SubmitGpuBatch {
+            launches: vec![wire::GpuLaunch {
+                artifact: ArtifactId(1),
+                entry: "k_add".to_owned(),
+                logical_call: 60,
+                partition: 0,
+                grid: [1, 1, 1],
+                block: [32, 1, 1],
+                args: vec![
+                    wire::GpuArg::Buffer {
+                        handle: h0,
+                        offset_bytes: 0,
+                        span_bytes: 64,
+                        write_version: Some(Version(4)),
+                    },
+                    wire::GpuArg::Buffer {
+                        handle: h0,
+                        offset_bytes: 0,
+                        span_bytes: 32,
+                        write_version: Some(Version(3)),
+                    },
+                ],
+                waits: Vec::new(),
+                completion: CompletionId(60),
+            }],
+        },
+    );
+    assert!(conflicting_overlap.is_err());
+    assert!(state.read(h0, 0, 64, Version(4)).is_err());
+
+    // Cross-partition GPU dependency: partition 1 waits on partition 0's CompletionId(5)
+    // via stream event without forcing a host sync on partition 0.
+    let cross_stream_reply = dispatch(
+        &mut state,
+        RequestId(8),
+        Message::SubmitGpuBatch {
+            launches: vec![wire::GpuLaunch {
+                artifact: ArtifactId(1),
+                entry: "k_add".to_owned(),
+                logical_call: 7,
+                partition: 1,
+                grid: [1, 1, 1],
+                block: [32, 1, 1],
+                args: vec![
+                    wire::GpuArg::Buffer {
+                        handle: h1,
+                        offset_bytes: 0,
+                        span_bytes: 64,
+                        write_version: Some(Version(1)),
+                    },
+                    wire::GpuArg::Bytes(vec![0; 8]),
+                ],
+                waits: vec![CompletionId(5)],
+                completion: CompletionId(7),
+            }],
+        },
+    )
+    .expect("cross-partition stream wait");
+    assert!(cross_stream_reply.is_empty());
+
+    // Explicit Sync commits the 5 queued launches in 1 command_submit_count on partition 0.
+    let sync_reply = dispatch(
+        &mut state,
+        RequestId(9),
+        Message::Sync {
+            partition: 0,
+            completion: CompletionId(10),
+        },
+    )
+    .expect("sync");
+    assert_eq!(
+        sync_reply,
+        vec![Message::Completed {
+            completion: CompletionId(10)
+        }]
+    );
+    let stats = state.snapshot();
+    assert_eq!(stats.command_submit_count, 1);
+    assert_eq!(stats.completed_launches, 6);
+
+    // Intra-worker LocalPeerCopy copies [0..32) from partition 0 to partition 1 over FABRIC.
+    let copy_reply = dispatch(
+        &mut state,
+        RequestId(10),
+        Message::LocalPeerCopy {
+            source: h0,
+            destination: h1,
+            source_byte_offset: 0,
+            destination_byte_offset: 8,
+            bytes: 32,
+            version: Version(3),
+            completion: CompletionId(11),
+        },
+    )
+    .expect("local peer copy");
+    assert!(copy_reply.is_empty());
+
+    let dst_bytes = state.read(h1, 8, 32, Version(3)).expect("read p1");
+    assert_eq!(&dst_bytes[0..16], &[0xAB; 16]);
+    assert_eq!(&dst_bytes[16..32], &[0u8; 16]);
+}
+
+#[test]
+fn worker_persistent_peer_pool_reuses_channel_across_steps_and_fans_out_broadcasts() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../radix-device-cluster/tests/fixtures");
+    let identity_files = |name: &str| IdentityFiles {
+        certificate: fixtures.join(format!("{name}.cert.der")),
+        key: fixtures.join(format!("{name}.key.der")),
+        ca: fixtures.join("ca.cert.der"),
+    };
+    let dst_listener = wire::Listener::loopback(0).unwrap();
+    let dst_addr = dst_listener.local_addr().unwrap().to_string();
+    let src_id = identity_files("worker");
+    let dst_id = identity_files("worker2");
+    let src_fp = Digest::of(&std::fs::read(&src_id.certificate).unwrap());
+    let dst_fp = Digest::of(&std::fs::read(&dst_id.certificate).unwrap());
+    let src_inc = Incarnation([1; 16]);
+    let dst_inc = Incarnation([2; 16]);
+    let members = vec![
+        MemberConfig {
+            worker: WorkerId(0),
+            incarnation: Incarnation([0; 16]),
+            endpoint: String::new(),
+            certificate_sha256: Digest([0; 32]),
+            server_name: None,
+        },
+        MemberConfig {
+            worker: WorkerId(1),
+            incarnation: src_inc,
+            endpoint: "127.0.0.1:19201".to_owned(),
+            certificate_sha256: src_fp,
+            server_name: None,
+        },
+        MemberConfig {
+            worker: WorkerId(2),
+            incarnation: dst_inc,
+            endpoint: dst_addr.clone(),
+            certificate_sha256: dst_fp,
+            server_name: None,
+        },
+    ];
+    let src_cfg = fake_cuda_worker_config(
+        1,
+        src_inc,
+        "127.0.0.1:19201".to_owned(),
+        vec![PartitionConfig {
+            id: 0,
+            threads: 0,
+            budget_bytes: 1 << 20,
+            device_ordinal: Some(0),
+        }],
+        src_id,
+        members.clone(),
+    );
+    let dst_cfg = fake_cuda_worker_config(
+        2,
+        dst_inc,
+        dst_addr,
+        vec![
+            PartitionConfig {
+                id: 1,
+                threads: 0,
+                budget_bytes: 1 << 20,
+                device_ordinal: Some(0),
+            },
+            PartitionConfig {
+                id: 2,
+                threads: 0,
+                budget_bytes: 1 << 20,
+                device_ordinal: Some(1),
+            },
+        ],
+        dst_id,
+        members,
+    );
+    let mut src_state = WorkerState::new(src_cfg.clone()).unwrap();
+    let mut dst_state = WorkerState::new(dst_cfg.clone()).unwrap();
+    let src_h = RemoteHandle {
+        worker: WorkerId(1),
+        incarnation: src_inc,
+        id: 1,
+        generation: 1,
+    };
+    let dst_h0 = RemoteHandle {
+        worker: WorkerId(2),
+        incarnation: dst_inc,
+        id: 1,
+        generation: 1,
+    };
+    let dst_h1 = RemoteHandle {
+        worker: WorkerId(2),
+        incarnation: dst_inc,
+        id: 2,
+        generation: 1,
+    };
+    dispatch(
+        &mut src_state,
+        RequestId(1),
+        Message::AllocZeroed {
+            partition: 0,
+            handle: src_h,
+            bytes: 32,
+            alignment: 256,
+        },
+    )
+    .unwrap();
+    for (part, h) in [(1, dst_h0), (2, dst_h1)] {
+        dispatch(
+            &mut dst_state,
+            RequestId(1),
+            Message::AllocZeroed {
+                partition: part,
+                handle: h,
+                bytes: 32,
+                alignment: 256,
+            },
+        )
+        .unwrap();
+    }
+    let src = Arc::new(Mutex::new(src_state));
+    let dst = Arc::new(Mutex::new(dst_state));
+    let build = Digest::of(b"pooled-peer-broadcast-test");
+
+    std::thread::scope(|scope| {
+        let server = scope.spawn(|| {
+            let channel = dst_listener
+                .accept(
+                    &dst_cfg.server_tls().unwrap(),
+                    wire::Limits::default(),
+                    Duration::from_secs(3),
+                )
+                .unwrap();
+            serve_channel(
+                channel,
+                &dst_cfg,
+                build,
+                &dst,
+                &Arc::new(AtomicBool::new(false)),
+            )
+            .unwrap();
+        });
+
+        // Perform 3 consecutive cross-node broadcasts (each fanning out to BOTH dst GPUs)
+        // and verify only ONE mTLS handshake occurs across all 3 steps.
+        for step in 1u64..=3 {
+            let payload = vec![u8::try_from(step * 17).unwrap(); 32];
+            src.lock()
+                .unwrap()
+                .write(src_h, 0, Version(step), &payload)
+                .unwrap();
+            let broadcast = wire::BroadcastPeerRange {
+                source: src_h,
+                source_byte_offset: 0,
+                destinations: vec![
+                    PeerTarget {
+                        handle: dst_h0,
+                        byte_offset: 0,
+                    },
+                    PeerTarget {
+                        handle: dst_h1,
+                        byte_offset: 0,
+                    },
+                ],
+                bytes: 32,
+                version: Version(step),
+                produced: CompletionId(0),
+                completion: CompletionId(100 + step),
+            };
+            let (snap, lease) = snapshot_broadcast_transfer(&src, &src_cfg, &broadcast).unwrap();
+            send_broadcast_to_peer(&src, &src_cfg, build, &broadcast, &snap).unwrap();
+            drop(lease);
+        }
+        assert_eq!(
+            src.lock().unwrap().peer_pool.connect_count(),
+            1,
+            "persistent peer pool must reuse one mTLS channel across all steps"
+        );
+        src.lock().unwrap().close_peer_channels();
+        server.join().unwrap();
+    });
+
+    // Both destination GPUs received step 3's bytes; network bytes counted once per step (96 B).
+    let expected = vec![51u8; 32];
+    assert_eq!(
+        dst.lock().unwrap().read(dst_h0, 0, 32, Version(3)).unwrap(),
+        expected
+    );
+    assert_eq!(
+        dst.lock().unwrap().read(dst_h1, 0, 32, Version(3)).unwrap(),
+        expected
+    );
+    let dst_stats = dst.lock().unwrap().snapshot();
+    assert_eq!(dst_stats.peer_received_bytes, 3 * 32);
+    assert_eq!(dst_stats.local_transfer_bytes, 3 * 32);
+}
+
+#[test]
+fn worker_subprocess_helper() {
+    let Ok(config_path) = std::env::var("FABER_TEST_WORKER_CONFIG") else {
+        return;
+    };
+    let cfg = ClusterWorkerConfig::read(std::path::Path::new(&config_path))
+        .expect("read test worker config");
+    run_worker(&cfg).expect("run test worker service");
+}
+
+fn connect_test_coordinator(
+    cfg: &ClusterWorkerConfig,
+    coord_id: &IdentityFiles,
+    build: Digest,
+) -> (Channel, wire::Admission) {
+    let endpoint = cfg.endpoint.parse().expect("valid test endpoint");
+    let peer = cfg
+        .members
+        .iter()
+        .find(|m| m.worker == cfg.worker)
+        .expect("worker member");
+    let own = cfg
+        .members
+        .iter()
+        .find(|m| m.worker.0 == 0)
+        .expect("coordinator member");
+    let tls = wire::TlsClientConfig::new(
+        coord_id.credentials().expect("coordinator creds"),
+        [peer.certificate_sha256],
+    )
+    .expect("coordinator tls");
+    let server_name = peer.tls_server_name();
+    let started = std::time::Instant::now();
+    let budget = Duration::from_secs(10);
+    let mut channel = loop {
+        match Channel::connect(
+            endpoint,
+            &server_name,
+            &tls,
+            wire::Limits::default(),
+            Duration::from_secs(2),
+        ) {
+            Ok(ch) => break ch,
+            Err(wire::transport::TransportError::Io(err))
+                if err.kind() == std::io::ErrorKind::ConnectionRefused
+                    && started.elapsed() < budget =>
+            {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(err) => panic!("connect to worker {} failed: {err:?}", cfg.worker.0),
+        }
+    };
+    channel
+        .authorize(PeerAuthorization {
+            job: cfg.job,
+            session: cfg.session,
+            identity: cfg.identity(),
+            certificate: peer.certificate_sha256,
+            capabilities: cfg.admission(cfg.identity(), build).expect("worker caps"),
+        })
+        .expect("authorize coordinator channel");
+    let admit_id = cfg.member_identity(own.worker, own.incarnation);
+    channel
+        .send(&Envelope {
+            job: cfg.job,
+            session: cfg.session,
+            request: RequestId(1),
+            message: Message::Admit(cfg.admission(admit_id, build).expect("coord admit")),
+        })
+        .expect("send admit");
+    let Envelope { message: reply, .. } = channel.receive().expect("receive admitted");
+    let Message::Admitted(admitted) = reply else {
+        panic!("expected Admitted, got {reply:?}");
+    };
+    (channel, admitted)
+}
+
+#[test]
+fn worker_multiprocess_fake_cuda_reuses_pooled_peer_channel_and_fans_out_broadcasts() {
+    if std::env::var_os("FABER_TEST_WORKER_CONFIG").is_some() {
+        return;
+    }
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../radix-device-cluster/tests/fixtures");
+    let identity_files = |name: &str| IdentityFiles {
+        certificate: fixtures.join(format!("{name}.cert.der")),
+        key: fixtures.join(format!("{name}.key.der")),
+        ca: fixtures.join("ca.cert.der"),
+    };
+    let coord_id = identity_files("coordinator");
+    let w1_id = identity_files("worker");
+    let w2_id = identity_files("worker2");
+    let coord_fp = Digest::of(&std::fs::read(&coord_id.certificate).unwrap());
+    let w1_fp = Digest::of(&std::fs::read(&w1_id.certificate).unwrap());
+    let w2_fp = Digest::of(&std::fs::read(&w2_id.certificate).unwrap());
+
+    let l1 = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let l2 = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let w1_addr = l1.local_addr().unwrap().to_string();
+    let w2_addr = l2.local_addr().unwrap().to_string();
+    drop(l1);
+    drop(l2);
+
+    let w1_inc = Incarnation([11; 16]);
+    let w2_inc = Incarnation([22; 16]);
+    let members = vec![
+        MemberConfig {
+            worker: WorkerId(0),
+            incarnation: Incarnation([0; 16]),
+            endpoint: String::new(),
+            certificate_sha256: coord_fp,
+            server_name: None,
+        },
+        MemberConfig {
+            worker: WorkerId(1),
+            incarnation: w1_inc,
+            endpoint: w1_addr.clone(),
+            certificate_sha256: w1_fp,
+            server_name: None,
+        },
+        MemberConfig {
+            worker: WorkerId(2),
+            incarnation: w2_inc,
+            endpoint: w2_addr.clone(),
+            certificate_sha256: w2_fp,
+            server_name: None,
+        },
+    ];
+    let w1_cfg = fake_cuda_worker_config(
+        1,
+        w1_inc,
+        w1_addr,
+        vec![PartitionConfig {
+            id: 0,
+            threads: 0,
+            budget_bytes: 1 << 20,
+            device_ordinal: Some(0),
+        }],
+        w1_id,
+        members.clone(),
+    );
+    let w2_cfg = fake_cuda_worker_config(
+        2,
+        w2_inc,
+        w2_addr,
+        vec![
+            PartitionConfig {
+                id: 1,
+                threads: 0,
+                budget_bytes: 1 << 20,
+                device_ordinal: Some(0),
+            },
+            PartitionConfig {
+                id: 2,
+                threads: 0,
+                budget_bytes: 1 << 20,
+                device_ordinal: Some(1),
+            },
+        ],
+        w2_id,
+        members,
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let w1_path = dir.path().join("w1.json");
+    let w2_path = dir.path().join("w2.json");
+    std::fs::write(&w1_path, serde_json::to_vec(&w1_cfg).unwrap()).unwrap();
+    std::fs::write(&w2_path, serde_json::to_vec(&w2_cfg).unwrap()).unwrap();
+
+    let exe = std::env::current_exe().unwrap();
+    let spawn_worker = |path: &std::path::Path| {
+        std::process::Command::new(&exe)
+            .args([
+                "--exact",
+                "package::cluster::worker::tests::worker_subprocess_helper",
+                "--nocapture",
+            ])
+            .env("FABER_TEST_WORKER_CONFIG", path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn worker subprocess")
+    };
+    struct ChildGuard(Option<std::process::Child>);
+    impl ChildGuard {
+        fn wait_success(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                assert!(child.wait().unwrap().success());
+            }
+        }
+    }
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    let mut child1 = ChildGuard(Some(spawn_worker(&w1_path)));
+    let mut child2 = ChildGuard(Some(spawn_worker(&w2_path)));
+
+    let build = executable_digest().unwrap();
+    let (mut ch1, adm1) = connect_test_coordinator(&w1_cfg, &coord_id, build);
+    let (mut ch2, adm2) = connect_test_coordinator(&w2_cfg, &coord_id, build);
+    assert_eq!(adm1.partition_descriptors.len(), 1);
+    assert_eq!(adm2.partition_descriptors.len(), 2);
+
+    let mut req1 = 1u64;
+    let mut req2 = 1u64;
+    let send_w1 = |ch: &mut Channel, seq: &mut u64, message: Message| {
+        *seq += 1;
+        ch.send(&Envelope {
+            job: w1_cfg.job,
+            session: w1_cfg.session,
+            request: RequestId(*seq),
+            message,
+        })
+        .unwrap();
+    };
+    let send_w2 = |ch: &mut Channel, seq: &mut u64, message: Message| {
+        *seq += 1;
+        ch.send(&Envelope {
+            job: w2_cfg.job,
+            session: w2_cfg.session,
+            request: RequestId(*seq),
+            message,
+        })
+        .unwrap();
+    };
+
+    let src_h = RemoteHandle {
+        worker: WorkerId(1),
+        incarnation: w1_inc,
+        id: 1,
+        generation: 1,
+    };
+    let dst_h0 = RemoteHandle {
+        worker: WorkerId(2),
+        incarnation: w2_inc,
+        id: 1,
+        generation: 1,
+    };
+    let dst_h1 = RemoteHandle {
+        worker: WorkerId(2),
+        incarnation: w2_inc,
+        id: 2,
+        generation: 1,
+    };
+
+    send_w1(
+        &mut ch1,
+        &mut req1,
+        Message::AllocZeroed {
+            partition: 0,
+            handle: src_h,
+            bytes: 32,
+            alignment: 256,
+        },
+    );
+    let Envelope { message: m, .. } = ch1.receive().unwrap();
+    assert!(matches!(m, Message::Allocated { handle } if handle == src_h));
+
+    for (part, h) in [(1, dst_h0), (2, dst_h1)] {
+        send_w2(
+            &mut ch2,
+            &mut req2,
+            Message::AllocZeroed {
+                partition: part,
+                handle: h,
+                bytes: 32,
+                alignment: 256,
+            },
+        );
+        let Envelope { message: m, .. } = ch2.receive().unwrap();
+        assert!(matches!(m, Message::Allocated { handle } if handle == h));
+    }
+
+    // Prepare a ModuleSource artifact on worker 1 so GPU launch write_version is also exercised
+    // over the wire before cross-process broadcast transfers.
+    let ptx = b".version 8.0\n.target sm_80\n.visible .entry k_noop(.param .u64 p0) { ret; }\n";
+    send_w1(
+        &mut ch1,
+        &mut req1,
+        Message::Prepare(wire::ArtifactSpec {
+            id: ArtifactId(1),
+            abi: wire::ARTIFACT_ABI,
+            kind: wire::ArtifactKind::ModuleSource,
+            bytes: ptx.len() as u64,
+            digest: Digest::of(ptx),
+            entries: vec!["k_noop".to_owned()],
+        }),
+    );
+    let Envelope { message: m, .. } = ch1.receive().unwrap();
+    assert!(matches!(m, Message::Accepted { .. }));
+    send_w1(
+        &mut ch1,
+        &mut req1,
+        Message::ArtifactChunk {
+            artifact: ArtifactId(1),
+            offset: 0,
+            data: ptx.to_vec(),
+        },
+    );
+    let Envelope { message: m, .. } = ch1.receive().unwrap();
+    assert!(matches!(m, Message::Prepared { artifact } if artifact == ArtifactId(1)));
+
+    // Run 3 cross-process BeginBroadcastPeer transfers from worker 1 -> worker 2 (2 GPUs).
+    for step in 1u64..=3 {
+        let payload = vec![u8::try_from(step * 19).unwrap(); 32];
+        send_w1(
+            &mut ch1,
+            &mut req1,
+            Message::Write {
+                handle: src_h,
+                offset: 0,
+                version: Version(step * 2 - 1),
+                data: payload,
+                last: false,
+            },
+        );
+        let launch_completion = CompletionId(step * 10);
+        let produced_version = Version(step * 2);
+        send_w1(
+            &mut ch1,
+            &mut req1,
+            Message::SubmitGpuBatch {
+                launches: vec![wire::GpuLaunch {
+                    artifact: ArtifactId(1),
+                    entry: "k_noop".to_owned(),
+                    logical_call: step,
+                    partition: 0,
+                    grid: [1, 1, 1],
+                    block: [32, 1, 1],
+                    args: vec![wire::GpuArg::Buffer {
+                        handle: src_h,
+                        offset_bytes: 0,
+                        span_bytes: 32,
+                        write_version: Some(produced_version),
+                    }],
+                    waits: Vec::new(),
+                    completion: launch_completion,
+                }],
+            },
+        );
+        let xfer_completion = CompletionId(100 + step);
+        send_w1(
+            &mut ch1,
+            &mut req1,
+            Message::BeginBroadcastPeer(wire::BroadcastPeerRange {
+                source: src_h,
+                source_byte_offset: 0,
+                destinations: vec![
+                    PeerTarget {
+                        handle: dst_h0,
+                        byte_offset: 0,
+                    },
+                    PeerTarget {
+                        handle: dst_h1,
+                        byte_offset: 0,
+                    },
+                ],
+                bytes: 32,
+                version: produced_version,
+                produced: launch_completion,
+                completion: xfer_completion,
+            }),
+        );
+        let Envelope { message: acc, .. } = ch1.receive().unwrap();
+        assert!(matches!(acc, Message::Accepted { .. }));
+        let Envelope { message: done, .. } = ch1.receive().unwrap();
+        assert!(matches!(done, Message::Completed { completion } if completion == xfer_completion));
+    }
+
+    // Inspect both worker processes: distinct OS PIDs, exactly 1 outbound mTLS peer handshake!
+    send_w1(&mut ch1, &mut req1, Message::Inspect);
+    let Envelope { message: s1, .. } = ch1.receive().unwrap();
+    let Message::Stats(stats1) = s1 else {
+        panic!("expected worker 1 stats, got {s1:?}");
+    };
+    send_w2(&mut ch2, &mut req2, Message::Inspect);
+    let Envelope { message: s2, .. } = ch2.receive().unwrap();
+    let Message::Stats(stats2) = s2 else {
+        panic!("expected worker 2 stats, got {s2:?}");
+    };
+    assert_ne!(stats1.process_id, stats2.process_id);
+    assert_ne!(stats1.process_id, std::process::id());
+    assert_ne!(stats2.process_id, std::process::id());
+    assert_eq!(
+        stats1.peer_connections, 1,
+        "worker 1 must reuse one mTLS peer connection across all 3 cross-process broadcasts"
+    );
+    assert_eq!(stats1.peer_sent_bytes, 3 * 32);
+    assert_eq!(stats2.peer_received_bytes, 3 * 32);
+    assert_eq!(stats2.local_transfer_bytes, 3 * 32);
+
+    // Read both destination GPUs on worker 2 at step 3's published GPU version (Version(6)).
+    let expected = vec![57u8; 32];
+    for h in [dst_h0, dst_h1] {
+        send_w2(
+            &mut ch2,
+            &mut req2,
+            Message::Read {
+                handle: h,
+                offset: 0,
+                bytes: 32,
+                version: Version(6),
+                after: CompletionId(0),
+            },
+        );
+        let Envelope { message: r, .. } = ch2.receive().unwrap();
+        let Message::ReadChunk { data, last, .. } = r else {
+            panic!("expected ReadChunk, got {r:?}");
+        };
+        assert!(last);
+        assert_eq!(data, expected);
+    }
+
+    // Cleanly close both worker processes.
+    send_w1(&mut ch1, &mut req1, Message::Close);
+    let Envelope { message: c1, .. } = ch1.receive().unwrap();
+    assert!(matches!(c1, Message::Closed));
+    send_w2(&mut ch2, &mut req2, Message::Close);
+    let Envelope { message: c2, .. } = ch2.receive().unwrap();
+    assert!(matches!(c2, Message::Closed));
+
+    child1.wait_success();
+    child2.wait_success();
 }

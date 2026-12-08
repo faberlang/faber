@@ -1,6 +1,6 @@
 use super::*;
 use crate::package::cluster::config::{
-    ClusterWorkerConfig, IdentityFiles, MemberConfig, PartitionConfig,
+    ClusterWorkerConfig, IdentityFiles, MemberConfig, PartitionConfig, WorkerDeviceKind,
 };
 use radix_device_core::{
     policy::BudgetRequest,
@@ -24,6 +24,7 @@ pub(super) fn local_runtime() -> ClusterRuntime {
                 format!("127.0.0.1:{}", 19000u16 + u16::from(index))
             },
             certificate_sha256: wire::Digest([index; 32]),
+            server_name: None,
         })
         .collect();
     let workers = (1..4u8)
@@ -33,10 +34,12 @@ pub(super) fn local_runtime() -> ClusterRuntime {
             worker: wire::WorkerId(u64::from(index)),
             incarnation: wire::Incarnation([index; 16]),
             endpoint: format!("127.0.0.1:{}", 19000u16 + u16::from(index)),
+            device: WorkerDeviceKind::Cpu,
             partitions: vec![PartitionConfig {
                 id: u32::from(index - 1),
                 threads: 1,
                 budget_bytes: 4096,
+                device_ordinal: None,
             }],
             identity: identity.clone(),
             members: members.clone(),

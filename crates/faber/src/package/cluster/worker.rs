@@ -26,22 +26,37 @@
 //! runtime release failures are logged. `run_worker` is reached through `run_worker_file` in
 //! `mod.rs`; `LocalWorker` is the in-process entry point used by `local.rs`.
 
-use super::config::{ClusterWorkerConfig, executable_digest};
+use super::config::{ClusterWorkerConfig, PartitionConfig, WorkerDeviceKind, executable_digest};
 use super::partition_table::PartitionTable;
 use crate::package::device::cpu_engine::{CpuImage, CpuLaneEngine};
 use radix_device_cluster as wire;
-use radix_device_core::backend::DeviceClass;
-use radix_device_core::device_handle::DeviceHandle;
-use radix_device_core::policy::BudgetRequest;
-use radix_device_core::registry::{DeviceRegistry, DeviceSelection};
-use radix_device_core::runtime::{
-    Arg, BufferWindow, DeviceRuntime, LaunchGeometry, LaunchWindow, ModuleId, ModuleSource,
+use radix_device_core::{
+    HostError,
+    backend::{DeviceBackend, DeviceClass},
+    device_handle::DeviceHandle,
+    discovery::{DeviceCapabilities, DeviceHealth},
+    error::{E_DEVICE_OUT_OF_MEMORY, E_DEVICE_UNSUPPORTED, E_DEVICE_UNSUPPORTED_NOT_YET},
+    partition::{
+        DeviceBinding, MemoryBudget, SafePhysicalLimit, VirtualDevice, VirtualDevicePartitionId,
+    },
+    policy::BudgetRequest,
+    registry::{DeviceRegistry, DeviceSelection},
+    runtime::{
+        Arg, BUFFER_BINDING_ALIGNMENT_BYTES, BufferWindow, DeviceRuntime, LaunchGeometry,
+        LaunchWindow, ModuleId, ModuleSource, PeerEndpoint, PeerLinkClass, StreamEvent,
+    },
 };
+use radix_device_cpu::CpuRuntime;
+use radix_device_cuda::{
+    CudaDeviceInfo, CudaRuntime, E_CUDA_CONTEXT_LOST, FakeCudaDriver, system_runtime,
+};
+#[cfg(target_os = "macos")]
+use radix_device_metal::{MetalRuntime, SystemMetalDriver, system_devices};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::{
     Arc, Mutex, PoisonError,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::Duration;
 use wire::artifact::ArtifactAssembler;
@@ -49,10 +64,10 @@ use wire::resources::ResourceTable;
 use wire::transport::PeerAuthorization;
 use wire::{
     ArtifactId, Channel, ChannelRole, CompletionId, Digest, Envelope, FaultCode, Identity, Message,
-    RemoteHandle, RequestId, Version,
+    PeerTarget, RemoteHandle, RequestId, Version,
 };
 
-/// Local error text plus an optional protocol category for a structured wire fault.
+/// Local error text plus an optional protocol or explicit wire fault category.
 /// Converting plain text loses category information; operation-specific fallbacks cover that case.
 #[derive(Debug)]
 struct WorkerError {
@@ -60,6 +75,8 @@ struct WorkerError {
     message: String,
     /// Original protocol failure, or `None` for runtime and other text-only failures.
     protocol: Option<wire::ProtocolError>,
+    /// Explicit wire fault classification (for example `FaultCode::ContextLost`).
+    fault: Option<FaultCode>,
 }
 
 impl WorkerError {
@@ -68,12 +85,20 @@ impl WorkerError {
         Self {
             message: message.into(),
             protocol: None,
+            fault: None,
         }
     }
 
-    /// Prefer a preserved protocol category to the caller's operation-specific fallback.
+    /// Prefer an explicit fault or preserved protocol category over the caller's fallback.
     fn fault_code(&self, fallback: FaultCode) -> FaultCode {
-        self.protocol.map_or(fallback, protocol_fault_code)
+        self.fault
+            .or_else(|| self.protocol.map(protocol_fault_code))
+            .unwrap_or(fallback)
+    }
+
+    /// Whether this error indicates a poisoned GPU device context requiring terminal shutdown.
+    fn is_context_lost(&self) -> bool {
+        self.fault == Some(FaultCode::ContextLost)
     }
 
     /// Keep contextual text without losing the protocol reason used by network callers.
@@ -81,6 +106,23 @@ impl WorkerError {
         Self {
             message: message.into(),
             protocol: Some(protocol),
+            fault: None,
+        }
+    }
+
+    /// Map a native `DeviceRuntime` `HostError`, preserving `E_CUDA_CONTEXT_LOST` and OOM.
+    fn from_host(context: &str, error: HostError) -> Self {
+        let fault = if error.code == E_CUDA_CONTEXT_LOST {
+            Some(FaultCode::ContextLost)
+        } else if error.code == E_DEVICE_OUT_OF_MEMORY {
+            Some(FaultCode::Budget)
+        } else {
+            None
+        };
+        Self {
+            message: format!("{context}: {error:?}"),
+            protocol: None,
+            fault,
         }
     }
 
@@ -107,6 +149,7 @@ impl From<wire::ProtocolError> for WorkerError {
         Self {
             message: format!("worker protocol: {error:?}"),
             protocol: Some(error),
+            fault: None,
         }
     }
 }
@@ -181,16 +224,16 @@ struct Allocation {
     /// Successful writes split it and merge adjacent equal versions.
     versions: Vec<VersionSpan>,
 }
-/// Imported image plus the entry-index and per-partition module namespaces it establishes.
+/// Imported image or GPU module source plus its per-partition module namespace.
 struct Prepared {
-    /// Strong owner: the engine's image registry retains only a weak reference.
-    _image: Arc<CpuImage>,
-    /// Stable sorted entry names; a launch's numeric entry indexes this vector.
+    /// Strong owner for CPU portable images; `None` for GPU `ModuleSource` artifacts.
+    _image: Option<Arc<CpuImage>>,
+    /// Stable sorted entry names; a CPU launch's numeric entry indexes this vector.
     entries: Vec<String>,
     /// Module IDs are native to each partition runtime, not interchangeable across partitions.
     modules: BTreeMap<u32, ModuleId>,
 }
-/// In-progress artifact upload; not executable until its digest and CPU image are validated.
+/// In-progress artifact upload; not executable until its digest and payload are validated.
 struct Upload {
     /// Enforces contiguous chunks, the declared byte count, and final content digest.
     assembler: ArtifactAssembler,
@@ -207,6 +250,15 @@ struct PeerUpload {
     /// All chunks in the transfer must publish this version.
     version: Version,
     /// Required allocation-relative offset of the next chunk, in bytes.
+    next_offset: u64,
+}
+/// Continuation identity for a multi-destination broadcast peer upload.
+struct BroadcastPeerUpload {
+    /// Ordered local target slices receiving the incoming payload.
+    destinations: Vec<PeerTarget>,
+    /// Version stamped onto all destination slices.
+    version: Version,
+    /// Required chunk-relative offset of the next incoming chunk.
     next_offset: u64,
 }
 /// Source interval protected while an outgoing peer snapshot is awaiting acknowledgement.
@@ -228,6 +280,10 @@ struct ReadLease {
 struct WorkerState {
     /// Validated immutable membership and private partition policy for this session.
     config: ClusterWorkerConfig,
+    /// Discovered per-partition hardware descriptors reported in `Admitted` for GPU workers.
+    partition_descriptors: Vec<wire::PartitionDescriptor>,
+    /// Intra-worker pairwise link classes (`Peer` / `SameDevice` / `HostStaged`) probed at startup.
+    local_links: BTreeMap<(u32, u32), PeerLinkClass>,
     /// Accumulated traffic/execution counters and bounded launch log, augmented by `snapshot`.
     stats: wire::WorkerStats,
     /// Committed launch counts keyed by configured partition ID; an absent entry means zero.
@@ -235,7 +291,7 @@ struct WorkerState {
     /// Entry counters `(launches, global lanes)` keyed by partition and resolved entry name.
     /// Preparation can create a zero-count entry before execution succeeds.
     entry_completed: BTreeMap<(u32, String), (u64, u64)>,
-    /// Session-local CPU image resolver shared by all private runtimes.
+    /// Session-local CPU image resolver shared by all private CPU runtimes.
     engine: Arc<CpuLaneEngine>,
     /// Explicit partition runtime checkout/checkin and deferred-release table.
     runtimes: PartitionTable<Box<dyn DeviceRuntime>, DeviceHandle>,
@@ -247,12 +303,19 @@ struct WorkerState {
     prepared: BTreeMap<ArtifactId, Prepared>,
     /// Explicitly completed operations plus sentinel zero; retirement clears all nonzero IDs.
     completed: BTreeSet<CompletionId>,
+    /// Asynchronous GPU stream events keyed by completion ID for cross-stream ordering.
+    /// Each entry lists `(partition_id, optional_stream_event)` pairs produced by that completion.
+    gpu_completion_events: BTreeMap<CompletionId, Vec<(u32, Option<StreamEvent>)>>,
     /// Reserved IDs, including those later completed or left reserved by a failed operation.
     used_completions: BTreeSet<CompletionId>,
     /// Inclusive high-water mark below which no new completion may be reserved.
     retired_through: CompletionId,
-    /// Incomplete incoming peer streams keyed by their reserved completion ID.
+    /// Incomplete incoming single-destination peer streams keyed by their reserved completion ID.
     peer_uploads: BTreeMap<CompletionId, PeerUpload>,
+    /// Incomplete incoming multi-destination peer broadcast streams keyed by completion ID.
+    broadcast_peer_uploads: BTreeMap<CompletionId, BroadcastPeerUpload>,
+    /// Persistent pooled mTLS peer channels reused across steps (`1` handshake per remote worker).
+    peer_pool: Arc<PeerChannelPool>,
     /// Outgoing snapshot source intervals; overlaps block writes and any lease blocks release.
     leased: Vec<ReadLease>,
     /// Aggregate bytes retained by outgoing snapshots until their guards are dropped.
@@ -344,35 +407,221 @@ impl Allocation {
     }
 }
 
+fn descriptor_from_capabilities(
+    partition_id: u32,
+    memory_bytes: u64,
+    capabilities: &DeviceCapabilities,
+) -> wire::PartitionDescriptor {
+    wire::PartitionDescriptor {
+        id: partition_id,
+        memory_bytes,
+        compute_major: capabilities.compute_capability.major,
+        compute_minor: capabilities.compute_capability.minor,
+        sm_count: capabilities.sm_count,
+        max_threads_per_workgroup: capabilities.max_threads_per_workgroup.max(1),
+        shared_memory_min_bytes: capabilities.workgroup_shared_memory_min_bytes,
+        shared_memory_max_bytes: capabilities
+            .workgroup_shared_memory_max_bytes
+            .max(capabilities.workgroup_shared_memory_min_bytes),
+        collective_width: capabilities.collective_width.max(1),
+        unified_memory: capabilities.unified_memory,
+        supports_fp16: capabilities.dtype_surface.f16,
+        supports_bf16: capabilities.dtype_surface.bf16,
+        supports_fp64: capabilities.dtype_surface.f64,
+    }
+}
+
+fn fake_cuda_devices(config: &ClusterWorkerConfig) -> Vec<CudaDeviceInfo> {
+    let device_count = config
+        .partitions
+        .iter()
+        .enumerate()
+        .map(|(index, partition)| {
+            partition
+                .device_ordinal
+                .unwrap_or(u32::try_from(index).unwrap_or(0))
+        })
+        .max()
+        .map_or(1, |max| max.saturating_add(1));
+    let min_total_bytes = config
+        .partitions
+        .iter()
+        .map(|partition| partition.budget_bytes)
+        .max()
+        .unwrap_or(1 << 20)
+        .max(16 * 1024 * 1024 * 1024);
+    (0..device_count)
+        .map(|ordinal| CudaDeviceInfo {
+            ordinal,
+            name: format!("Fake CUDA GPU {ordinal}"),
+            uuid: format!("fake-cuda-{}-{ordinal:04}", config.worker.0),
+            total_bytes: min_total_bytes,
+            compute_capability: (9, 0),
+            sm_count: 132,
+            max_threads_per_block: 1024,
+            shared_memory_min_bytes: 49_152,
+            shared_memory_max_bytes: 232_448,
+            warp_size: 32,
+            integrated: false,
+            driver_version: 13_030,
+            degraded: None,
+        })
+        .collect()
+}
+
+fn open_gpu_partition(
+    config: &ClusterWorkerConfig,
+    partition: &PartitionConfig,
+    local_index: usize,
+) -> Result<(Box<dyn DeviceRuntime>, wire::PartitionDescriptor), String> {
+    let target_ordinal = partition
+        .device_ordinal
+        .unwrap_or_else(|| match config.device {
+            WorkerDeviceKind::Metal => 0,
+            WorkerDeviceKind::Cuda | WorkerDeviceKind::FakeCuda | WorkerDeviceKind::Cpu => {
+                u32::try_from(local_index).unwrap_or(u32::MAX)
+            }
+        });
+    let (mut runtime, device_class): (Box<dyn DeviceRuntime>, DeviceClass) = match config.device {
+        WorkerDeviceKind::Cuda => (
+            Box::new(system_runtime()),
+            DeviceClass::Backend(DeviceBackend::Cuda),
+        ),
+        WorkerDeviceKind::FakeCuda => (
+            Box::new(CudaRuntime::new(FakeCudaDriver::with_devices(
+                fake_cuda_devices(config),
+            ))),
+            DeviceClass::Backend(DeviceBackend::Cuda),
+        ),
+        WorkerDeviceKind::Metal => {
+            #[cfg(target_os = "macos")]
+            {
+                let devices = system_devices();
+                let info = devices
+                    .get(target_ordinal as usize)
+                    .ok_or_else(|| format!("Metal device ordinal {target_ordinal} is absent"))?;
+                let driver = SystemMetalDriver::open(info.registry_id)
+                    .map_err(|error| format!("worker Metal open: {error:?}"))?;
+                (
+                    Box::new(MetalRuntime::new(driver)),
+                    DeviceClass::Backend(DeviceBackend::Metal),
+                )
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                return Err("Metal worker backend is only supported on macOS".to_owned());
+            }
+        }
+        WorkerDeviceKind::Cpu => {
+            return Err("internal error: CPU partition passed to GPU opener".to_owned());
+        }
+    };
+    let snapshot = runtime
+        .discover()
+        .map_err(|error| format!("worker GPU discovery: {error:?}"))?;
+    let entry = snapshot
+        .devices()
+        .values()
+        .find(|entry| {
+            entry.ordinal.get() == target_ordinal && matches!(entry.health, DeviceHealth::Healthy)
+        })
+        .ok_or_else(|| {
+            format!(
+                "healthy GPU device ordinal {target_ordinal} not found for partition {}",
+                partition.id
+            )
+        })?;
+    if entry.memory.api_total_bytes > 0 && partition.budget_bytes > entry.memory.api_total_bytes {
+        return Err(format!(
+            "partition {} budget {} B exceeds device ordinal {target_ordinal} memory {} B",
+            partition.id, partition.budget_bytes, entry.memory.api_total_bytes
+        ));
+    }
+    let safe_limit = entry.memory.api_total_bytes.max(partition.budget_bytes);
+    let virtual_device = VirtualDevice::implicit_local(
+        VirtualDevicePartitionId::new(u64::from(partition.id)),
+        device_class,
+        DeviceBinding::Physical(entry.identity.clone()),
+        entry.capabilities.clone(),
+        MemoryBudget::new(partition.budget_bytes),
+        SafePhysicalLimit::new(safe_limit),
+    )
+    .map_err(|error| format!("worker GPU partition admission: {error:?}"))?;
+    runtime
+        .open_partition(&virtual_device)
+        .map_err(|error| format!("worker GPU open_partition: {error:?}"))?;
+    let descriptor =
+        descriptor_from_capabilities(partition.id, partition.budget_bytes, &entry.capabilities);
+    Ok((runtime, descriptor))
+}
+
 impl WorkerState {
-    /// Validate configuration and open one budgeted CPU runtime per private partition.
+    /// Validate configuration and open one budgeted native runtime per private partition.
     ///
-    /// The resource table enforces the sum of configured byte budgets; each native runtime
-    /// separately enforces its partition budget. Initializes only dependency sentinel zero,
-    /// with no resident buffers or prepared images. Configuration, arithmetic, CPU admission,
-    /// and resource-table errors are returned as text; opening runtimes creates CPU threads.
+    /// Supports CPU, CUDA, Metal, and `FakeCuda` workers. For multi-partition GPU workers,
+    /// probes and enables pairwise intra-worker peer access (`cuCtxEnablePeerAccess` on CUDA,
+    /// `FABRIC` on `FakeCuda`) across all local partition pairs during startup.
     fn new(config: ClusterWorkerConfig) -> Result<Self, String> {
         config.validate()?;
         let engine = Arc::new(CpuLaneEngine::default());
         let mut runtimes = PartitionTable::default();
-        for partition in &config.partitions {
-            let threads = NonZeroUsize::new(
-                usize::try_from(partition.threads).map_err(|_| "worker thread count overflows")?,
-            )
-            .ok_or_else(|| "zero worker threads".to_owned())?;
-            let mut registry = DeviceRegistry::new();
-            registry.register(Box::new(radix_device_cpu::CpuRuntime::new(
-                engine.clone(),
-                threads,
-            )));
-            let opened = registry
-                .open_workers(
-                    DeviceSelection::Class(DeviceClass::Cpu),
-                    BudgetRequest::Declared(partition.budget_bytes),
-                    NonZeroU32::new(partition.threads),
-                )
-                .map_err(|error| format!("worker CPU admission: {error:?}"))?;
-            runtimes.insert_idle(partition.id, opened.runtime);
+        let mut partition_descriptors = Vec::new();
+        for (local_index, partition) in config.partitions.iter().enumerate() {
+            match config.device {
+                WorkerDeviceKind::Cpu => {
+                    let threads = NonZeroUsize::new(
+                        usize::try_from(partition.threads)
+                            .map_err(|_| "worker thread count overflows")?,
+                    )
+                    .ok_or_else(|| "zero worker threads".to_owned())?;
+                    let mut registry = DeviceRegistry::new();
+                    registry.register(Box::new(CpuRuntime::new(engine.clone(), threads)));
+                    let opened = registry
+                        .open_workers(
+                            DeviceSelection::Class(DeviceClass::Cpu),
+                            BudgetRequest::Declared(partition.budget_bytes),
+                            NonZeroU32::new(partition.threads),
+                        )
+                        .map_err(|error| format!("worker CPU admission: {error:?}"))?;
+                    runtimes.insert_idle(partition.id, opened.runtime);
+                }
+                WorkerDeviceKind::Cuda | WorkerDeviceKind::Metal | WorkerDeviceKind::FakeCuda => {
+                    let (runtime, descriptor) =
+                        open_gpu_partition(&config, partition, local_index)?;
+                    runtimes.insert_idle(partition.id, runtime);
+                    partition_descriptors.push(descriptor);
+                }
+            }
+        }
+        // Probe intra-worker peer links across all local GPU pairs (enables NVLink P2P on CUDA).
+        let mut local_links = BTreeMap::new();
+        if config.device.is_gpu() && config.partitions.len() > 1 {
+            let endpoints: Vec<(u32, Option<PeerEndpoint>)> = config
+                .partitions
+                .iter()
+                .map(|partition| {
+                    let endpoint = runtimes
+                        .get_idle(partition.id)
+                        .and_then(|runtime| runtime.peer_endpoint());
+                    (partition.id, endpoint)
+                })
+                .collect();
+            for &(from_id, from_endpoint) in &endpoints {
+                let Some(source) = from_endpoint else {
+                    continue;
+                };
+                for &(to_id, to_endpoint) in &endpoints {
+                    if from_id == to_id || to_endpoint.is_none() {
+                        continue;
+                    }
+                    if let Some(target_runtime) = runtimes.get_idle_mut(to_id) {
+                        let class = target_runtime
+                            .link_to(source)
+                            .map_err(|error| format!("worker peer link probe: {error:?}"))?;
+                        local_links.insert((from_id, to_id), class);
+                    }
+                }
+            }
         }
         let budget = config
             .partitions
@@ -397,6 +646,8 @@ impl WorkerState {
                 ..wire::WorkerStats::default()
             },
             config,
+            partition_descriptors,
+            local_links,
             partition_completed: BTreeMap::new(),
             entry_completed: BTreeMap::new(),
             engine,
@@ -405,13 +656,27 @@ impl WorkerState {
             uploads: BTreeMap::new(),
             prepared: BTreeMap::new(),
             completed: BTreeSet::from([CompletionId(0)]),
+            gpu_completion_events: BTreeMap::new(),
             used_completions: BTreeSet::new(),
             retired_through: CompletionId(0),
             peer_uploads: BTreeMap::new(),
+            broadcast_peer_uploads: BTreeMap::new(),
+            peer_pool: Arc::new(PeerChannelPool::default()),
             leased: Vec::new(),
             inflight_snapshot_bytes: 0,
             closed: false,
         })
+    }
+
+    /// Build this worker's admission payload carrying real discovered GPU descriptors.
+    fn admission_for(&self, identity: Identity, build: Digest) -> Result<wire::Admission, String> {
+        let descriptors = if self.config.device.is_gpu() && identity.role == ChannelRole::Worker {
+            self.partition_descriptors.clone()
+        } else {
+            Vec::new()
+        };
+        self.config
+            .admission_with_descriptors(identity, build, descriptors)
     }
 
     /// Publish a previously reserved ID once, subject to the bounded completion table.
@@ -451,6 +716,7 @@ impl WorkerState {
         if through < self.retired_through
             || !self.runtimes.all_idle()
             || !self.peer_uploads.is_empty()
+            || !self.broadcast_peer_uploads.is_empty()
             || !self.leased.is_empty()
             || self.inflight_snapshot_bytes != 0
             || self
@@ -460,11 +726,175 @@ impl WorkerState {
         {
             return Err("completion retirement requires a drained global barrier".to_owned());
         }
+        self.sync_all_pending_gpu_events()?;
         self.completed.clear();
         self.completed.insert(CompletionId(0));
         self.used_completions.clear();
         self.retired_through = through;
         Ok(())
+    }
+
+    /// Record stream events for an asynchronously enqueued GPU completion so downstream
+    /// operations on other streams or host readers can order against it without per-launch sync.
+    ///
+    /// Falls back to host synchronization tracking only when the backend explicitly reports
+    /// stream events as unsupported; real driver errors (including `E_CUDA_CONTEXT_LOST`)
+    /// propagate so terminal faults are never masked.
+    fn record_gpu_completion(
+        &mut self,
+        completion: CompletionId,
+        partitions: &[u32],
+    ) -> Result<(), WorkerError> {
+        if !self.config.device.is_gpu() {
+            return Ok(());
+        }
+        let mut tracked = Vec::with_capacity(partitions.len());
+        for &partition in partitions {
+            let runtime = self.runtime(partition)?;
+            match runtime.record_event() {
+                Ok(event) => tracked.push((partition, Some(event))),
+                Err(error)
+                    if error.code == E_DEVICE_UNSUPPORTED
+                        || error.code == E_DEVICE_UNSUPPORTED_NOT_YET =>
+                {
+                    tracked.push((partition, None));
+                }
+                Err(error) => {
+                    for (prev_part, maybe_event) in tracked {
+                        if let Some(ev) = maybe_event
+                            && let Some(prev_rt) = self.runtimes.get_idle_mut(prev_part)
+                        {
+                            prev_rt.release_event(ev);
+                        }
+                    }
+                    return Err(WorkerError::from_host("worker record_event", error));
+                }
+            }
+        }
+        self.gpu_completion_events.insert(completion, tracked);
+        Ok(())
+    }
+
+    /// Establish device-side ordering on `consumer_partition`'s stream for all GPU dependencies
+    /// produced on other partitions (same-partition dependencies are already FIFO-ordered).
+    fn wait_gpu_dependencies_on_stream(
+        &mut self,
+        consumer_partition: u32,
+        waits: &[CompletionId],
+    ) -> Result<(), WorkerError> {
+        if !self.config.device.is_gpu() {
+            return Ok(());
+        }
+        let mut to_wait = Vec::new();
+        for &wait_id in waits {
+            if let Some(entries) = self.gpu_completion_events.get(&wait_id) {
+                for &(prod_part, event) in entries {
+                    if prod_part != consumer_partition {
+                        to_wait.push((prod_part, event));
+                    }
+                }
+            }
+        }
+        for (prod_part, maybe_event) in to_wait {
+            if let Some(event) = maybe_event {
+                match self.runtime(consumer_partition)?.wait_event(event) {
+                    Ok(()) => {}
+                    Err(error)
+                        if error.code == E_DEVICE_UNSUPPORTED
+                            || error.code == E_DEVICE_UNSUPPORTED_NOT_YET =>
+                    {
+                        self.runtime(prod_part)?.sync().map_err(|sync_err| {
+                            WorkerError::from_host("worker dependency sync", sync_err)
+                        })?;
+                        self.release_gpu_events_for_partition(prod_part);
+                    }
+                    Err(error) => {
+                        return Err(WorkerError::from_host("worker wait_event", error));
+                    }
+                }
+            } else {
+                self.runtime(prod_part)?
+                    .sync()
+                    .map_err(|error| WorkerError::from_host("worker dependency sync", error))?;
+                self.release_gpu_events_for_partition(prod_part);
+            }
+        }
+        Ok(())
+    }
+
+    /// Ensure any asynchronous GPU stream that produced `wait_id` has completed before
+    /// host observation (`Read`, `ReduceI32`, or outgoing peer snapshot).
+    fn sync_gpu_dependency(&mut self, wait_id: CompletionId) -> Result<(), WorkerError> {
+        if !self.config.device.is_gpu() {
+            return Ok(());
+        }
+        let partitions: Vec<u32> = self
+            .gpu_completion_events
+            .get(&wait_id)
+            .map(|entries| entries.iter().map(|&(part, _)| part).collect())
+            .unwrap_or_default();
+        for part in partitions {
+            self.runtime(part)?
+                .sync()
+                .map_err(|error| WorkerError::from_host("worker dependency sync", error))?;
+            self.release_gpu_events_for_partition(part);
+        }
+        Ok(())
+    }
+
+    /// Synchronize and release all remaining tracked GPU events at a global retirement barrier.
+    fn sync_all_pending_gpu_events(&mut self) -> Result<(), String> {
+        let partitions: BTreeSet<u32> = self
+            .gpu_completion_events
+            .values()
+            .flat_map(|entries| entries.iter().map(|&(part, _)| part))
+            .collect();
+        for part in partitions {
+            self.runtime(part)?
+                .sync()
+                .map_err(|error| format!("worker retire sync: {error:?}"))?;
+            self.release_gpu_events_for_partition(part);
+        }
+        self.release_all_gpu_events();
+        Ok(())
+    }
+
+    /// Release all tracked GPU stream events belonging to a partition whose stream just synced.
+    fn release_gpu_events_for_partition(&mut self, partition: u32) {
+        let mut to_release = Vec::new();
+        self.gpu_completion_events.retain(|_, entries| {
+            entries.retain(|&(part, event)| {
+                if part == partition {
+                    if let Some(ev) = event {
+                        to_release.push(ev);
+                    }
+                    false
+                } else {
+                    true
+                }
+            });
+            !entries.is_empty()
+        });
+        if let Some(runtime) = self.runtimes.get_idle_mut(partition) {
+            for event in to_release {
+                runtime.release_event(event);
+            }
+        }
+    }
+
+    /// Best-effort release of all tracked GPU stream events during shutdown or retirement.
+    fn release_all_gpu_events(&mut self) {
+        let drained: Vec<_> = std::mem::take(&mut self.gpu_completion_events)
+            .into_values()
+            .flatten()
+            .collect();
+        for (partition, maybe_event) in drained {
+            if let Some(event) = maybe_event
+                && let Some(runtime) = self.runtimes.get_idle_mut(partition)
+            {
+                runtime.release_event(event);
+            }
+        }
     }
     /// Check that all dependencies are explicitly complete now; this never blocks or queues.
     /// Empty waits succeed. Unknown, pending, and retired nonzero IDs all fail rather than
@@ -526,14 +956,52 @@ impl WorkerState {
             return Err("write would roll a resident byte range back to an older version".into());
         }
         let (partition, native) = (allocation.partition, allocation.native.clone());
-        self.runtime(partition)?
-            .write(native, offset, data)
-            .map_err(|error| format!("worker write: {error:?}"))?;
+        let is_gpu = self.config.device.is_gpu();
+        let runtime = self.runtime(partition)?;
+        let write_result = if is_gpu {
+            runtime.write_async(native, offset, data)
+        } else {
+            runtime.write(native, offset, data)
+        };
+        write_result.map_err(|error| WorkerError::from_host("worker write", error))?;
         self.resources
             .get_mut(handle, offset, len)
             .map_err(WorkerError::resource)?
             .set_version(offset, len, version)?;
         self.stats.write_bytes = self.stats.write_bytes.saturating_add(len);
+        Ok(())
+    }
+
+    /// Zero `[offset, offset + bytes)` on-device in stream order without streaming host zeros.
+    fn clear_range(
+        &mut self,
+        handle: RemoteHandle,
+        offset: u64,
+        bytes: u64,
+        version: Version,
+    ) -> Result<(), WorkerError> {
+        if self.overlaps_read_lease(handle, offset, bytes)? {
+            return Err("cleared byte range overlaps an outgoing peer read lease".into());
+        }
+        let allocation = self.allocation(handle, offset, bytes)?;
+        let end = offset
+            .checked_add(bytes)
+            .ok_or_else(|| "clear range overflows".to_owned())?;
+        if allocation
+            .versions
+            .iter()
+            .any(|span| span.start < end && span.end > offset && span.version.0 > version.0)
+        {
+            return Err("clear would roll a resident byte range back to an older version".into());
+        }
+        let (partition, native) = (allocation.partition, allocation.native.clone());
+        self.runtime(partition)?
+            .clear_range(native, offset, bytes)
+            .map_err(|error| WorkerError::from_host("worker clear_range", error))?;
+        self.resources
+            .get_mut(handle, offset, bytes)
+            .map_err(WorkerError::resource)?
+            .set_version(offset, bytes, version)?;
         Ok(())
     }
     /// Test a checked half-open write interval against this handle's outstanding read leases.
@@ -569,60 +1037,337 @@ impl WorkerState {
         let data = self
             .runtime(partition)?
             .read(native, offset, bytes)
-            .map_err(|error| format!("worker read: {error:?}"))?;
+            .map_err(|error| WorkerError::from_host("worker read", error))?;
         self.stats.read_bytes = self.stats.read_bytes.saturating_add(bytes);
         Ok(data)
     }
 
-    /// Consume a finished artifact upload, validate its CPU image, and compile its token
-    /// separately in each currently available runtime.
-    ///
-    /// Normal dispatch waits until all runtimes are present. The image importer reconstructs
-    /// validated MIR and checks image format, build, and content identity. The assembler also
-    /// verifies the declared byte count and digest. Empty entry tables and any import/compile
-    /// error fail as text; the removed upload is not restored, nor are earlier modules rolled
-    /// back if compilation of a later partition fails.
-    fn prepare(&mut self, id: ArtifactId) -> Result<(), String> {
-        let bytes = self
+    /// Consume a finished artifact upload, validate its CPU image or GPU module source,
+    /// and compile it into every local partition runtime.
+    fn prepare(&mut self, id: ArtifactId) -> Result<(), WorkerError> {
+        let upload = self
             .uploads
             .remove(&id)
-            .ok_or_else(|| "artifact upload is absent".to_owned())?
-            .assembler
-            .finish()
-            .map_err(|error| format!("worker artifact: {error:?}"))?;
-        let image = Arc::new(CpuImage::import_portable(&bytes)?);
-        let entries = image.entry_names();
-        if entries.is_empty() {
-            return Err("portable image admits no CPU entries".to_owned());
+            .ok_or_else(|| "artifact upload is absent".to_owned())?;
+        let kind = upload.assembler.spec().kind;
+        let declared_entries = upload.assembler.spec().entries.clone();
+        let bytes = upload.assembler.finish().map_err(|error| {
+            WorkerError::with_protocol(format!("worker artifact: {error:?}"), error)
+        })?;
+        match kind {
+            wire::ArtifactKind::CpuImage => {
+                if self.config.device.is_gpu() {
+                    return Err("GPU worker refuses CpuImage artifact".into());
+                }
+                let image = Arc::new(CpuImage::import_portable(&bytes)?);
+                let entries = image.entry_names();
+                if entries.is_empty() {
+                    return Err("portable image admits no CPU entries".into());
+                }
+                // Portable images carry no native chunk executors, and the CPU device has no interpreted
+                // lane fallback: refuse the image by its first kernel rather than run it interpreted.
+                if let Some((kernel, reason)) = image.interpreted_kernels().into_iter().next() {
+                    return Err(format!(
+                        "{}: refusing to run kernel `{kernel}` on the interpreted lane engine: {reason}",
+                        crate::engine_route::LANE_INTERPRETER_CODE
+                    )
+                    .into());
+                }
+                self.engine.install(&image);
+                let source = ModuleSource::new(image.artifact(), entries.clone());
+                let mut modules = BTreeMap::new();
+                for (partition, runtime) in self.runtimes.iter_idle_mut() {
+                    modules.insert(
+                        partition,
+                        runtime
+                            .compile(&source)
+                            .map_err(|error| WorkerError::from_host("worker CPU compile", error))?,
+                    );
+                }
+                self.prepared.insert(
+                    id,
+                    Prepared {
+                        _image: Some(image),
+                        entries,
+                        modules,
+                    },
+                );
+                Ok(())
+            }
+            wire::ArtifactKind::ModuleSource => {
+                if !self.config.device.is_gpu() {
+                    return Err("CPU worker refuses GPU ModuleSource artifact".into());
+                }
+                let text = String::from_utf8(bytes)
+                    .map_err(|_| "GPU module source artifact is not valid UTF-8")?;
+                let source = ModuleSource::new(text, declared_entries.clone());
+                let mut modules = BTreeMap::new();
+                for (partition, runtime) in self.runtimes.iter_idle_mut() {
+                    modules.insert(
+                        partition,
+                        runtime
+                            .compile(&source)
+                            .map_err(|error| WorkerError::from_host("worker GPU compile", error))?,
+                    );
+                }
+                self.prepared.insert(
+                    id,
+                    Prepared {
+                        _image: None,
+                        entries: declared_entries,
+                        modules,
+                    },
+                );
+                Ok(())
+            }
         }
-        // Portable images carry no native chunk executors, and the CPU device has no interpreted
-        // lane fallback: refuse the image by its first kernel rather than run it interpreted.
-        if let Some((kernel, reason)) = image.interpreted_kernels().into_iter().next() {
-            return Err(format!(
-                "{}: refusing to run kernel `{kernel}` on the interpreted lane engine: {reason}",
-                crate::engine_route::LANE_INTERPRETER_CODE
-            ));
+    }
+
+    /// Enqueue an asynchronous GPU kernel launch on its partition stream without calling `sync()`.
+    fn enqueue_gpu_launch(&mut self, launch: &wire::GpuLaunch) -> Result<(), WorkerError> {
+        if !self.config.device.is_gpu() {
+            return Err("GPU launch batch requires a GPU worker".into());
         }
-        self.engine.install(&image);
-        let source = ModuleSource::new(image.artifact(), entries.clone());
-        let mut modules = BTreeMap::new();
-        for (partition, runtime) in self.runtimes.iter_idle_mut() {
-            modules.insert(
-                partition,
-                runtime
-                    .compile(&source)
-                    .map_err(|error| format!("worker CPU compile: {error:?}"))?,
-            );
+        self.wait_for(&launch.waits)?;
+        self.reserve_completion(launch.completion)?;
+        let prepared = self
+            .prepared
+            .get(&launch.artifact)
+            .ok_or_else(|| "launch artifact is not prepared".to_owned())?;
+        if !prepared.entries.iter().any(|entry| entry == &launch.entry) {
+            return Err("launch entry is not declared in prepared module".into());
         }
-        self.prepared.insert(
-            id,
-            Prepared {
-                _image: image,
-                entries,
-                modules,
-            },
-        );
+        let module = *prepared
+            .modules
+            .get(&launch.partition)
+            .ok_or_else(|| "launch partition is absent".to_owned())?;
+        if !self
+            .entry_completed
+            .contains_key(&(launch.partition, launch.entry.clone()))
+            && self.entry_completed.len() >= wire::MAX_COLLECTION_ITEMS
+        {
+            return Err("worker entry statistics budget exhausted".into());
+        }
+        let mut resolved_ids = Vec::with_capacity(launch.args.len());
+        let mut pending_writes: Vec<(RemoteHandle, u64, u64, Version)> = Vec::new();
+        for arg in &launch.args {
+            if let wire::GpuArg::Buffer {
+                handle,
+                offset_bytes,
+                span_bytes,
+                write_version,
+            } = arg
+            {
+                if let Some(write_ver) = *write_version {
+                    if self.overlaps_read_lease(*handle, *offset_bytes, *span_bytes)? {
+                        return Err(
+                            "GPU launch write range overlaps an outgoing peer read lease".into(),
+                        );
+                    }
+                    let allocation = self.allocation(*handle, *offset_bytes, *span_bytes)?;
+                    if allocation.partition != launch.partition {
+                        return Err(
+                            "GPU launch binding belongs to another private partition".into()
+                        );
+                    }
+                    let end = offset_bytes
+                        .checked_add(*span_bytes)
+                        .ok_or_else(|| "GPU launch write range overflows".to_owned())?;
+                    if allocation.versions.iter().any(|span| {
+                        span.start < end && span.end > *offset_bytes && span.version.0 > write_ver.0
+                    }) {
+                        return Err(
+                            "GPU launch write would roll a resident byte range backward".into()
+                        );
+                    }
+                    if pending_writes
+                        .iter()
+                        .any(|&(prev_h, prev_off, prev_len, prev_ver)| {
+                            prev_h == *handle
+                                && prev_off < end
+                                && prev_off.saturating_add(prev_len) > *offset_bytes
+                                && prev_ver != write_ver
+                        })
+                    {
+                        return Err(
+                            "GPU launch has overlapping buffer writes with conflicting versions"
+                                .into(),
+                        );
+                    }
+                    pending_writes.push((*handle, *offset_bytes, *span_bytes, write_ver));
+                    resolved_ids.push(Some(allocation.native.id));
+                } else {
+                    let allocation = self.allocation(*handle, *offset_bytes, *span_bytes)?;
+                    if allocation.partition != launch.partition {
+                        return Err(
+                            "GPU launch binding belongs to another private partition".into()
+                        );
+                    }
+                    resolved_ids.push(Some(allocation.native.id));
+                }
+            } else {
+                resolved_ids.push(None);
+            }
+        }
+        self.wait_gpu_dependencies_on_stream(launch.partition, &launch.waits)?;
+        let mut args = Vec::with_capacity(launch.args.len());
+        for (arg, native_id) in launch.args.iter().zip(resolved_ids) {
+            match (arg, native_id) {
+                (
+                    wire::GpuArg::Buffer {
+                        offset_bytes,
+                        span_bytes,
+                        ..
+                    },
+                    Some(id),
+                ) => args.push(Arg::Buffer {
+                    id,
+                    offset_bytes: *offset_bytes,
+                    span_bytes: *span_bytes,
+                }),
+                (wire::GpuArg::Bytes(bytes), None) => args.push(Arg::Bytes(bytes.as_slice())),
+                _ => return Err("internal GPU launch argument mismatch".into()),
+            }
+        }
+        let geometry = LaunchGeometry::new(launch.grid, launch.block);
+        let runtime = self.runtime(launch.partition)?;
+        let _launch_id = runtime
+            .launch(module, &launch.entry, &args, geometry)
+            .map_err(|error| WorkerError::from_host("worker GPU launch", error))?;
+        for (handle, offset_bytes, span_bytes, write_ver) in pending_writes {
+            self.resources
+                .get_mut(handle, offset_bytes, span_bytes)
+                .map_err(WorkerError::resource)?
+                .set_version(offset_bytes, span_bytes, write_ver)?;
+        }
+        self.record_gpu_completion(launch.completion, &[launch.partition])?;
+        self.complete(launch.completion)?;
+        self.stats.completed_launches = self.stats.completed_launches.saturating_add(1);
+        let completed = self
+            .partition_completed
+            .entry(launch.partition)
+            .or_default();
+        *completed = completed.saturating_add(1);
+        let totals = self
+            .entry_completed
+            .entry((launch.partition, launch.entry.clone()))
+            .or_default();
+        totals.0 = totals.0.saturating_add(1);
         Ok(())
+    }
+
+    /// Perform an intra-worker GPU-to-GPU copy via `copy_from_peer` + stream events
+    /// (NVLink `cuMemcpyPeerAsync`, `SameDevice` `cuMemcpyDtoDAsync`, or `FakeCuda` `FABRIC`),
+    /// falling back to `read` + `write_async` only for `HostStaged` pairs (e.g. Metal).
+    fn local_peer_copy_gpu(
+        &mut self,
+        source: RemoteHandle,
+        destination: RemoteHandle,
+        source_byte_offset: u64,
+        destination_byte_offset: u64,
+        bytes: u64,
+        version: Version,
+    ) -> Result<u32, WorkerError> {
+        if source == destination {
+            return Err("local peer copy requires distinct private allocations".into());
+        }
+        if self.overlaps_read_lease(destination, destination_byte_offset, bytes)? {
+            return Err("local peer copy destination overlaps an outgoing peer read lease".into());
+        }
+        let (src_part, src_native) = {
+            let alloc = self.allocation(source, source_byte_offset, bytes)?;
+            (alloc.partition, alloc.native.clone())
+        };
+        let (dst_part, dst_native) = {
+            let alloc = self.allocation(destination, destination_byte_offset, bytes)?;
+            let end = destination_byte_offset
+                .checked_add(bytes)
+                .ok_or_else(|| "local peer copy destination offset overflows".to_owned())?;
+            if alloc.versions.iter().any(|span| {
+                span.start < end && span.end > destination_byte_offset && span.version.0 > version.0
+            }) {
+                return Err("local peer copy would roll destination version backward".into());
+            }
+            (alloc.partition, alloc.native.clone())
+        };
+        let link = self
+            .local_links
+            .get(&(src_part, dst_part))
+            .copied()
+            .unwrap_or(PeerLinkClass::HostStaged);
+        if src_part != dst_part && link.is_device_to_device() {
+            let peer_src = self
+                .runtime(src_part)?
+                .peer_source(&src_native, source_byte_offset, bytes)
+                .map_err(|error| WorkerError::from_host("worker peer_source", error))?;
+            let prod_event = self
+                .runtime(src_part)?
+                .record_event()
+                .map_err(|error| WorkerError::from_host("worker record_event", error))?;
+            let copy_res = self
+                .runtime(dst_part)?
+                .copy_from_peer(
+                    &dst_native,
+                    destination_byte_offset,
+                    &peer_src,
+                    Some(prod_event),
+                )
+                .map_err(|error| WorkerError::from_host("worker copy_from_peer", error));
+            let mut order_err: Option<WorkerError> = None;
+            match self.runtime(dst_part)?.record_event() {
+                Ok(cons_event) => {
+                    if let Err(error) = self.runtime(src_part)?.wait_event(cons_event) {
+                        order_err = Some(WorkerError::from_host("worker wait_event", error));
+                        if let Ok(dst_rt) = self.runtime(dst_part) {
+                            drop(dst_rt.sync());
+                        }
+                    }
+                    if let Ok(dst_rt) = self.runtime(dst_part) {
+                        dst_rt.release_event(cons_event);
+                    }
+                }
+                Err(error) => {
+                    order_err = Some(WorkerError::from_host("worker record_event", error));
+                    if let Ok(dst_rt) = self.runtime(dst_part) {
+                        drop(dst_rt.sync());
+                    }
+                }
+            }
+            if let Ok(src_rt) = self.runtime(src_part) {
+                src_rt.release_event(prod_event);
+            }
+            copy_res?;
+            if let Some(error) = order_err {
+                return Err(error);
+            }
+        } else {
+            let is_gpu = self.config.device.is_gpu();
+            let src_rt = self.runtime(src_part)?;
+            if is_gpu {
+                src_rt
+                    .sync()
+                    .map_err(|error| WorkerError::from_host("worker local peer sync", error))?;
+            }
+            let payload = src_rt
+                .read(src_native, source_byte_offset, bytes)
+                .map_err(|error| WorkerError::from_host("worker local peer read", error))?;
+            if is_gpu {
+                self.release_gpu_events_for_partition(src_part);
+            }
+            let dst_rt = self.runtime(dst_part)?;
+            let write_res = if is_gpu {
+                dst_rt.write_async(dst_native, destination_byte_offset, &payload)
+            } else {
+                dst_rt.write(dst_native, destination_byte_offset, &payload)
+            };
+            write_res.map_err(|error| WorkerError::from_host("worker local peer write", error))?;
+        }
+        self.resources
+            .get_mut(destination, destination_byte_offset, bytes)
+            .map_err(WorkerError::resource)?
+            .set_version(destination_byte_offset, bytes, version)?;
+        self.stats.local_transfer_bytes = self.stats.local_transfer_bytes.saturating_add(bytes);
+        Ok(dst_part)
     }
 
     /// Validate one launch and check out its runtime for execution without the state lock.
@@ -784,6 +1529,7 @@ impl WorkerState {
             )
             .collect();
         stats.resource_bytes = self.resources.used_bytes();
+        stats.peer_connections = self.peer_pool.connect_count();
         for partition in &self.config.partitions {
             if let Some(runtime) = self.runtimes.get_idle(partition.id) {
                 let native = runtime.stats();
@@ -820,11 +1566,22 @@ impl WorkerState {
                     allocation_calls: native.buffer_alloc_count,
                     release_calls: native.buffer_release_count,
                     completed_launches,
-                    gpu_busy_ns: 0,
-                    gpu_launch_count: 0,
-                    timed_launch_count: 0,
-                    untimed_launch_count: 0,
+                    gpu_busy_ns: native.gpu_busy_ns,
+                    gpu_launch_count: native.gpu_launch_count,
+                    timed_launch_count: native.timed_launch_count,
+                    untimed_launch_count: native.untimed_launch_count,
                 });
+                for entry_gpu in native.entry_gpu {
+                    if stats.entry_gpu.len() < wire::MAX_COLLECTION_ITEMS {
+                        stats.entry_gpu.push(wire::EntryGpuTiming {
+                            partition: partition.id,
+                            entry: entry_gpu.entry,
+                            launches: entry_gpu.launches,
+                            timed_launches: entry_gpu.launches,
+                            gpu_busy_ns: entry_gpu.gpu_us.saturating_mul(1_000),
+                        });
+                    }
+                }
             }
         }
         stats
@@ -881,6 +1638,11 @@ impl WorkerState {
         Ok(())
     }
 
+    /// Close all persistent pooled outbound peer channels without closing local allocations.
+    fn close_peer_channels(&self) {
+        self.peer_pool.close_all(&self.config);
+    }
+
     /// Make resource lookup terminal and drop uploads/prepared image owners.
     ///
     /// Cancels the resource table and releases every native allocation immediately
@@ -888,6 +1650,8 @@ impl WorkerState {
     /// released as soon as that runtime checks back in. Repeating cleanup is safe
     /// because cancelled allocations are removed from the table on the first call.
     fn close(&mut self) {
+        self.peer_pool.close_all(&self.config);
+        self.release_all_gpu_events();
         for allocation in self.resources.cancel() {
             self.runtimes.release_or_defer(
                 allocation.partition,
@@ -973,25 +1737,40 @@ fn dispatch(
             handle,
             bytes,
             alignment,
+        }
+        | Message::AllocZeroed {
+            partition,
+            handle,
+            bytes,
+            alignment,
         } => {
+            let zeroed = matches!(message, Message::AllocZeroed { .. });
             let max_alignment =
-                u32::try_from(radix_device_core::runtime::BUFFER_BINDING_ALIGNMENT_BYTES)
-                    .unwrap_or(u32::MAX);
+                if state.config.device.wire_device_class() == wire::DeviceClass::Cuda {
+                    256
+                } else {
+                    u32::try_from(BUFFER_BINDING_ALIGNMENT_BYTES).unwrap_or(u32::MAX)
+                };
             if alignment > max_alignment {
-                return Err("requested alignment exceeds CPU buffer ABI".into());
+                return Err("requested alignment exceeds device buffer ABI".into());
             }
             let runtime = state
                 .runtimes
                 .get_idle_mut(partition)
                 .ok_or("unknown private partition")?;
-            let mut native_error = None;
+            let mut native_error: Option<WorkerError> = None;
             // Admission must precede native allocation: invalid identities or exhausted table
-            // budgets must not allocate CPU memory or inflate the native allocation counters.
+            // budgets must not allocate memory or inflate the native allocation counters.
             state
                 .resources
                 .allocate(handle, bytes, || {
-                    let native = runtime.alloc(bytes).map_err(|error| {
-                        native_error = Some(format!("worker allocate: {error:?}"));
+                    let alloc_res = if zeroed {
+                        runtime.alloc_zeroed(bytes)
+                    } else {
+                        runtime.alloc(bytes)
+                    };
+                    let native = alloc_res.map_err(|error| {
+                        native_error = Some(WorkerError::from_host("worker allocate", error));
                         wire::ProtocolError::Budget
                     })?;
                     Ok(Allocation {
@@ -1004,31 +1783,86 @@ fn dispatch(
                         }],
                     })
                 })
-                .map_err(|error| {
-                    native_error.map_or_else(
-                        || WorkerError::resource(error),
-                        |message| WorkerError::with_protocol(message, error),
-                    )
-                })?;
+                .map_err(|error| native_error.unwrap_or_else(|| WorkerError::resource(error)))?;
             state.stats.peak_resource_bytes = state
                 .stats
                 .peak_resource_bytes
                 .max(state.resources.used_bytes());
             Ok(vec![Message::Allocated { handle }])
         }
+        Message::ClearRange {
+            handle,
+            offset,
+            bytes,
+            version,
+        } => {
+            state.clear_range(handle, offset, bytes, version)?;
+            Ok(vec![])
+        }
         Message::Write {
             handle,
             offset,
             version,
             data,
-            last: _,
+            last,
         } => {
             state.write(handle, offset, version, &data)?;
-            // This is a request acknowledgement, not a reserved dependency event. Launches
-            // and transfers publish their own explicit completion IDs through `complete`.
-            Ok(vec![Message::Completed {
-                completion: CompletionId(request.0),
-            }])
+            if last {
+                // This is a request acknowledgement, not a reserved dependency event. Launches
+                // and transfers publish their own explicit completion IDs through `complete`.
+                Ok(vec![Message::Completed {
+                    completion: CompletionId(request.0),
+                }])
+            } else {
+                Ok(vec![])
+            }
+        }
+        Message::SubmitGpuBatch { launches } => {
+            for launch in &launches {
+                state.enqueue_gpu_launch(launch)?;
+            }
+            Ok(vec![])
+        }
+        Message::Sync {
+            partition,
+            completion,
+        } => {
+            state.reserve_completion(completion)?;
+            state
+                .runtime(partition)?
+                .sync()
+                .map_err(|error| WorkerError::from_host("worker sync", error))?;
+            state.release_gpu_events_for_partition(partition);
+            state.complete(completion)?;
+            Ok(vec![Message::Completed { completion }])
+        }
+        Message::SetGpuTiming { enabled } => {
+            for (_, runtime) in state.runtimes.iter_idle_mut() {
+                runtime.set_gpu_timing(enabled);
+            }
+            Ok(vec![])
+        }
+        Message::LocalPeerCopy {
+            source,
+            destination,
+            source_byte_offset,
+            destination_byte_offset,
+            bytes,
+            version,
+            completion,
+        } => {
+            state.reserve_completion(completion)?;
+            let dst_part = state.local_peer_copy_gpu(
+                source,
+                destination,
+                source_byte_offset,
+                destination_byte_offset,
+                bytes,
+                version,
+            )?;
+            state.record_gpu_completion(completion, &[dst_part])?;
+            state.complete(completion)?;
+            Ok(vec![])
         }
         Message::Read {
             handle,
@@ -1038,6 +1872,7 @@ fn dispatch(
             after,
         } => {
             state.wait_for(&[after])?;
+            state.sync_gpu_dependency(after)?;
             let chunk = u64::from(wire::Limits::default().max_chunk_bytes);
             let mut messages = Vec::new();
             let mut consumed = 0;
@@ -1067,6 +1902,7 @@ fn dispatch(
             completion,
         } => {
             state.wait_for(&[after])?;
+            state.sync_gpu_dependency(after)?;
             state.reserve_completion(completion)?;
             let bytes = u64::from(elements)
                 .checked_mul(4)
@@ -1148,7 +1984,14 @@ fn dispatch(
                 .peer_received_bytes
                 .saturating_add(data.len() as u64);
             if last {
+                let touched_part = state
+                    .allocation(destination, offset, 1)
+                    .ok()
+                    .map(|alloc| alloc.partition);
                 state.peer_uploads.remove(&transfer);
+                if let Some(part) = touched_part {
+                    state.record_gpu_completion(transfer, &[part])?;
+                }
                 state.complete(transfer)?;
                 Ok(vec![Message::Completed {
                     completion: transfer,
@@ -1161,6 +2004,95 @@ fn dispatch(
                     transfer,
                     PeerUpload {
                         destination,
+                        version,
+                        next_offset,
+                    },
+                );
+                Ok(vec![])
+            }
+        }
+        Message::PeerBroadcastChunk {
+            transfer,
+            destinations,
+            chunk_offset,
+            version,
+            data,
+            last,
+        } => {
+            if state.completed.contains(&transfer) {
+                return Err("peer broadcast transfer already completed".into());
+            }
+            if let Some(upload) = state.broadcast_peer_uploads.get(&transfer) {
+                if upload.destinations != destinations
+                    || upload.version != version
+                    || upload.next_offset != chunk_offset
+                {
+                    return Err(
+                        "peer broadcast chunk changed destinations, version or contiguous offset"
+                            .into(),
+                    );
+                }
+            } else {
+                if state.broadcast_peer_uploads.len() >= wire::MAX_COLLECTION_ITEMS {
+                    return Err("peer broadcast upload table exhausted".into());
+                }
+                state.reserve_completion(transfer)?;
+            }
+            let primary = destinations
+                .first()
+                .copied()
+                .ok_or_else(|| "peer broadcast requires at least one destination".to_owned())?;
+            let primary_offset = primary
+                .byte_offset
+                .checked_add(chunk_offset)
+                .ok_or_else(|| "peer broadcast primary offset overflows".to_owned())?;
+            state.write(primary.handle, primary_offset, version, &data)?;
+            let chunk_len = u64::try_from(data.len()).map_err(|_| "chunk length overflows")?;
+            for target in &destinations[1..] {
+                let dst_offset = target
+                    .byte_offset
+                    .checked_add(chunk_offset)
+                    .ok_or_else(|| "peer broadcast fan-out offset overflows".to_owned())?;
+                if state.config.device.is_gpu() {
+                    let _dst_part = state.local_peer_copy_gpu(
+                        primary.handle,
+                        target.handle,
+                        primary_offset,
+                        dst_offset,
+                        chunk_len,
+                        version,
+                    )?;
+                } else {
+                    state.write(target.handle, dst_offset, version, &data)?;
+                    state.stats.local_transfer_bytes =
+                        state.stats.local_transfer_bytes.saturating_add(chunk_len);
+                }
+            }
+            state.stats.peer_received_bytes =
+                state.stats.peer_received_bytes.saturating_add(chunk_len);
+            if last {
+                let mut touched_parts = Vec::with_capacity(destinations.len());
+                for target in &destinations {
+                    if let Ok(alloc) = state.allocation(target.handle, target.byte_offset, 1)
+                        && !touched_parts.contains(&alloc.partition)
+                    {
+                        touched_parts.push(alloc.partition);
+                    }
+                }
+                state.broadcast_peer_uploads.remove(&transfer);
+                state.record_gpu_completion(transfer, &touched_parts)?;
+                state.complete(transfer)?;
+                Ok(vec![Message::Completed {
+                    completion: transfer,
+                }])
+            } else {
+                let next_offset = chunk_offset
+                    .checked_add(chunk_len)
+                    .ok_or_else(|| "peer broadcast next offset overflows".to_owned())?;
+                state.broadcast_peer_uploads.insert(
+                    transfer,
+                    BroadcastPeerUpload {
+                        destinations,
                         version,
                         next_offset,
                     },
@@ -1573,7 +2505,17 @@ fn authorize(
         incarnation: member.incarnation,
         role,
     };
-    let capabilities = config.admission(identity, build)?;
+    let mut capabilities = config.admission(identity, build)?;
+    if role == ChannelRole::Peer {
+        // Workers only carry their own local partition/memory configuration; peer
+        // authorization still enforces protocol, ABI, build digest, device class,
+        // feature mask, and wire limits without assuming identical partition counts.
+        capabilities.partitions = u32::MAX;
+        capabilities.memory_bytes = u64::MAX;
+        if config.device == WorkerDeviceKind::Cpu {
+            capabilities.threads = u32::MAX;
+        }
+    }
     channel
         .authorize(PeerAuthorization {
             job: config.job,
@@ -1636,6 +2578,7 @@ fn snapshot_transfer(
     }
     let mut locked = state.lock().unwrap_or_else(PoisonError::into_inner);
     locked.wait_for(&[transfer.produced])?;
+    locked.sync_gpu_dependency(transfer.produced)?;
     if locked.closed
         || transfer.completion <= locked.retired_through
         || locked.used_completions.contains(&transfer.completion)
@@ -1693,17 +2636,293 @@ fn transfer_to_peer(
     result
 }
 
-/// Send snapshot bytes over a fresh admitted peer channel and publish source completion.
+/// Persistent per-destination mTLS peer channel reused across transfer steps.
+struct PooledPeerChannel {
+    channel: Channel,
+    next_request: u64,
+}
+
+impl PooledPeerChannel {
+    fn next_request_id(&mut self) -> Result<RequestId, String> {
+        self.next_request = self
+            .next_request
+            .checked_add(1)
+            .ok_or_else(|| "peer channel request id space exhausted".to_owned())?;
+        Ok(RequestId(self.next_request))
+    }
+}
+
+/// Pool of persistent admitted `ChannelRole::Peer` mTLS channels keyed by remote `WorkerId`.
+///
+/// Each remote worker has its own inner mutex so concurrent transfers to distinct nodes
+/// run in parallel without head-of-line blocking, while repeated steps to the same remote
+/// worker reuse one TLS 1.3 connection with zero extra handshakes.
+#[derive(Default)]
+struct PeerChannelPool {
+    slots: Mutex<BTreeMap<wire::WorkerId, Arc<Mutex<Option<PooledPeerChannel>>>>>,
+    connect_count: AtomicU64,
+}
+
+impl PeerChannelPool {
+    fn slot(&self, worker: wire::WorkerId) -> Arc<Mutex<Option<PooledPeerChannel>>> {
+        self.slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(worker)
+            .or_insert_with(|| Arc::new(Mutex::new(None)))
+            .clone()
+    }
+
+    fn connect_count(&self) -> u64 {
+        self.connect_count.load(Ordering::Acquire)
+    }
+
+    fn connect_peer(
+        &self,
+        config: &ClusterWorkerConfig,
+        member: &super::config::MemberConfig,
+        build: Digest,
+    ) -> Result<PooledPeerChannel, String> {
+        let tls = config.client_tls()?;
+        let server_name = member.tls_server_name();
+        let mut channel = Channel::connect(
+            member
+                .endpoint
+                .parse()
+                .map_err(|_| "peer endpoint is invalid")?,
+            &server_name,
+            &tls,
+            wire::Limits::default(),
+            Duration::from_millis(config.timeout_ms),
+        )
+        .map_err(|error| error.to_string())?;
+        let peer = authorize(&mut channel, config, build, true)?;
+        if peer.worker != member.worker {
+            return Err("peer endpoint certificate has another worker identity".to_owned());
+        }
+        let mut own = config.identity();
+        own.role = ChannelRole::Peer;
+        channel
+            .send(&response(
+                config,
+                RequestId(1),
+                Message::Admit(config.admission(own, build)?),
+            ))
+            .map_err(|error| error.to_string())?;
+        if !matches!(
+            channel
+                .receive()
+                .map_err(|error| error.to_string())?
+                .message,
+            Message::Admitted(_)
+        ) {
+            return Err("peer did not admit transfer channel".to_owned());
+        }
+        self.connect_count.fetch_add(1, Ordering::AcqRel);
+        Ok(PooledPeerChannel {
+            channel,
+            next_request: 1,
+        })
+    }
+
+    fn with_channel<T>(
+        &self,
+        config: &ClusterWorkerConfig,
+        member: &super::config::MemberConfig,
+        build: Digest,
+        op: impl FnOnce(&mut PooledPeerChannel) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let slot = self.slot(member.worker);
+        let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.is_none() {
+            *guard = Some(self.connect_peer(config, member, build)?);
+        }
+        let Some(pooled) = guard.as_mut() else {
+            return Err("peer channel slot is empty".to_owned());
+        };
+        let result = op(pooled);
+        if result.is_err()
+            && let Some(mut failed) = guard.take()
+        {
+            failed.channel.abort();
+        }
+        result
+    }
+
+    fn close_all(&self, config: &ClusterWorkerConfig) {
+        let slots: Vec<Arc<Mutex<Option<PooledPeerChannel>>>> = self
+            .slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        for slot in slots {
+            let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(mut pooled) = guard.take() {
+                if let Ok(req) = pooled.next_request_id()
+                    && pooled
+                        .channel
+                        .send(&response(config, req, Message::Close))
+                        .is_ok()
+                {
+                    drop(pooled.channel.receive());
+                }
+                pooled.channel.abort();
+            }
+        }
+    }
+}
+
+/// Snapshot a source range for a multi-destination cross-node broadcast transfer.
+fn snapshot_broadcast_transfer(
+    state: &Arc<Mutex<WorkerState>>,
+    config: &ClusterWorkerConfig,
+    broadcast: &wire::BroadcastPeerRange,
+) -> Result<(Vec<u8>, TransferLease), WorkerError> {
+    let dest_worker = broadcast
+        .destinations
+        .first()
+        .ok_or_else(|| "broadcast transfer requires at least one destination".to_owned())?
+        .handle;
+    if !config.members.iter().any(|member| {
+        member.worker == dest_worker.worker
+            && member.incarnation == dest_worker.incarnation
+            && member.worker.0 != 0
+            && member.worker != config.worker
+    }) {
+        return Err("peer broadcast destination has no current remote membership".into());
+    }
+    let mut locked = state.lock().unwrap_or_else(PoisonError::into_inner);
+    locked.wait_for(&[broadcast.produced])?;
+    locked.sync_gpu_dependency(broadcast.produced)?;
+    if locked.closed
+        || broadcast.completion <= locked.retired_through
+        || locked.used_completions.contains(&broadcast.completion)
+        || locked.completed.contains(&broadcast.completion)
+    {
+        return Err("peer broadcast completion repeated or session closed".into());
+    }
+    let total = locked
+        .inflight_snapshot_bytes
+        .checked_add(broadcast.bytes)
+        .ok_or("peer snapshot byte budget overflow")?;
+    if broadcast.bytes == 0
+        || total > wire::Limits::default().max_inflight_bytes
+        || locked.leased.len() >= wire::Limits::default().max_inflight_commands as usize
+    {
+        return Err("peer snapshot budget exhausted".into());
+    }
+    locked.reserve_completion(broadcast.completion)?;
+    let data = locked.read(
+        broadcast.source,
+        broadcast.source_byte_offset,
+        broadcast.bytes,
+        broadcast.version,
+    )?;
+    locked.leased.push(ReadLease {
+        handle: broadcast.source,
+        offset: broadcast.source_byte_offset,
+        bytes: broadcast.bytes,
+    });
+    locked.inflight_snapshot_bytes = total;
+    Ok((
+        data,
+        TransferLease {
+            state: state.clone(),
+            source: broadcast.source,
+            bytes: broadcast.bytes,
+            offset: broadcast.source_byte_offset,
+        },
+    ))
+}
+
+/// Send snapshot bytes for a single-hop multi-destination broadcast over the persistent peer pool.
+fn send_broadcast_to_peer(
+    state: &Arc<Mutex<WorkerState>>,
+    config: &ClusterWorkerConfig,
+    build: Digest,
+    broadcast: &wire::BroadcastPeerRange,
+    snapshot: &[u8],
+) -> Result<(), String> {
+    let dest_handle = broadcast
+        .destinations
+        .first()
+        .ok_or_else(|| "broadcast transfer requires at least one destination".to_owned())?
+        .handle;
+    let member = config
+        .members
+        .iter()
+        .find(|member| {
+            member.worker == dest_handle.worker && member.incarnation == dest_handle.incarnation
+        })
+        .ok_or_else(|| "peer destination has no current membership".to_owned())?;
+    if member.worker == config.worker || member.worker.0 == 0 {
+        return Err("peer transfer requires another worker".to_owned());
+    }
+    let peer_pool = state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .peer_pool
+        .clone();
+    peer_pool.with_channel(config, member, build, |pooled| {
+        let request = pooled.next_request_id()?;
+        let mut consumed = 0u64;
+        while consumed < broadcast.bytes {
+            let len = (broadcast.bytes - consumed).min(wire::MAX_CHUNK_BYTES as u64);
+            let from = usize::try_from(consumed).map_err(|_| "peer snapshot offset overflow")?;
+            let until =
+                usize::try_from(consumed + len).map_err(|_| "peer snapshot extent overflow")?;
+            let data = snapshot
+                .get(from..until)
+                .ok_or("peer snapshot truncated")?
+                .to_vec();
+            let chunk_offset = consumed;
+            consumed += len;
+            pooled
+                .channel
+                .send(&response(
+                    config,
+                    request,
+                    Message::PeerBroadcastChunk {
+                        transfer: broadcast.completion,
+                        destinations: broadcast.destinations.clone(),
+                        chunk_offset,
+                        version: broadcast.version,
+                        data,
+                        last: consumed == broadcast.bytes,
+                    },
+                ))
+                .map_err(|error| error.to_string())?;
+        }
+        match pooled
+            .channel
+            .receive()
+            .map_err(|error| error.to_string())?
+            .message
+        {
+            Message::Completed { completion } if completion == broadcast.completion => Ok(()),
+            _ => Err("peer did not complete the broadcast transfer".to_owned()),
+        }
+    })?;
+    let result = state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .complete(broadcast.completion);
+    if result.is_ok() {
+        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.stats.peer_sent_bytes = state.stats.peer_sent_bytes.saturating_add(broadcast.bytes);
+    }
+    result
+}
+
+/// Send snapshot bytes over a persistent pooled mTLS peer channel and publish source completion.
 ///
 /// The caller must hold its `TransferLease` throughout this call and provide at least
-/// `transfer.bytes` snapshot bytes at the requested version. Opens TLS using configured
-/// credentials and the destination endpoint (server name `localhost`), confirms its worker
-/// identity, sends bounded contiguous chunks, and waits for the exact completion and close
-/// receipts. Only then completes the source event and increments peer-sent bytes.
-///
-/// Membership, TLS/admission, framing/deadline, range, receipt, and source-completion errors
-/// return text. Destination bytes may already have changed; the operation is not retry-safe.
-/// Socket I/O occurs outside the state lock, allowing disjoint incoming peer writes to progress.
+/// `transfer.bytes` snapshot bytes at the requested version. Reuses the per-destination
+/// persistent peer channel in `WorkerState::peer_pool` across steps (eliminating repeated
+/// TLS handshakes), sends bounded contiguous chunks, and waits for the exact completion
+/// receipt. On any transport failure the pooled channel is aborted and removed.
 fn send_snapshot_to_peer(
     state: &Arc<Mutex<WorkerState>>,
     config: &ClusterWorkerConfig,
@@ -1722,90 +2941,54 @@ fn send_snapshot_to_peer(
     if member.worker == config.worker || member.worker.0 == 0 {
         return Err("peer transfer requires another worker".to_owned());
     }
-    let tls = config.client_tls()?;
-    let mut channel = Channel::connect(
-        member
-            .endpoint
-            .parse()
-            .map_err(|_| "peer endpoint is invalid")?,
-        "localhost",
-        &tls,
-        wire::Limits::default(),
-        Duration::from_millis(config.timeout_ms),
-    )
-    .map_err(|error| error.to_string())?;
-    let peer = authorize(&mut channel, config, build, true)?;
-    if peer.worker != member.worker {
-        return Err("peer endpoint certificate has another worker identity".to_owned());
-    }
-    let mut own = config.identity();
-    own.role = ChannelRole::Peer;
-    let request = RequestId(transfer.completion.0);
-    channel
-        .send(&response(
-            config,
-            request,
-            Message::Admit(config.admission(own, build)?),
-        ))
-        .map_err(|error| error.to_string())?;
-    if !matches!(
-        channel
+    let peer_pool = state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .peer_pool
+        .clone();
+    peer_pool.with_channel(config, member, build, |pooled| {
+        let request = pooled.next_request_id()?;
+        let mut consumed = 0u64;
+        while consumed < transfer.bytes {
+            let len = (transfer.bytes - consumed).min(wire::MAX_CHUNK_BYTES as u64);
+            let from = usize::try_from(consumed).map_err(|_| "peer snapshot offset overflow")?;
+            let until =
+                usize::try_from(consumed + len).map_err(|_| "peer snapshot extent overflow")?;
+            let data = snapshot
+                .get(from..until)
+                .ok_or("peer snapshot truncated")?
+                .to_vec();
+            let offset = transfer
+                .destination_byte_offset
+                .checked_add(consumed)
+                .ok_or_else(|| "peer destination offset overflows".to_owned())?;
+            consumed += len;
+            pooled
+                .channel
+                .send(&response(
+                    config,
+                    request,
+                    Message::PeerChunk {
+                        transfer: transfer.completion,
+                        destination: transfer.destination,
+                        offset,
+                        version: transfer.version,
+                        data,
+                        last: consumed == transfer.bytes,
+                    },
+                ))
+                .map_err(|error| error.to_string())?;
+        }
+        match pooled
+            .channel
             .receive()
             .map_err(|error| error.to_string())?
-            .message,
-        Message::Admitted(_)
-    ) {
-        return Err("peer did not admit transfer channel".to_owned());
-    }
-    let mut consumed = 0u64;
-    while consumed < transfer.bytes {
-        let len = (transfer.bytes - consumed).min(wire::MAX_CHUNK_BYTES as u64);
-        let from = usize::try_from(consumed).map_err(|_| "peer snapshot offset overflow")?;
-        let until = usize::try_from(consumed + len).map_err(|_| "peer snapshot extent overflow")?;
-        let data = snapshot
-            .get(from..until)
-            .ok_or("peer snapshot truncated")?
-            .to_vec();
-        let offset = transfer
-            .destination_byte_offset
-            .checked_add(consumed)
-            .ok_or_else(|| "peer destination offset overflows".to_owned())?;
-        consumed += len;
-        channel
-            .send(&response(
-                config,
-                request,
-                Message::PeerChunk {
-                    transfer: transfer.completion,
-                    destination: transfer.destination,
-                    offset,
-                    version: transfer.version,
-                    data,
-                    last: consumed == transfer.bytes,
-                },
-            ))
-            .map_err(|error| error.to_string())?;
-    }
-    match channel
-        .receive()
-        .map_err(|error| error.to_string())?
-        .message
-    {
-        Message::Completed { completion } if completion == transfer.completion => {}
-        _ => return Err("peer did not complete the transfer".to_owned()),
-    }
-    channel
-        .send(&response(config, request, Message::Close))
-        .map_err(|error| error.to_string())?;
-    if !matches!(
-        channel
-            .receive()
-            .map_err(|error| error.to_string())?
-            .message,
-        Message::Closed
-    ) {
-        return Err("peer channel did not close".to_owned());
-    }
+            .message
+        {
+            Message::Completed { completion } if completion == transfer.completion => Ok(()),
+            _ => Err("peer did not complete the transfer".to_owned()),
+        }
+    })?;
     let result = state
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -1843,8 +3026,11 @@ fn dispatch_ready(
                 .map(|allocation| allocation.partition)
         };
         let ready = match &message {
-            Message::Allocate { partition, .. } => locked.runtimes.is_idle(*partition),
-            Message::Write { handle, .. }
+            Message::Allocate { partition, .. }
+            | Message::AllocZeroed { partition, .. }
+            | Message::Sync { partition, .. } => locked.runtimes.is_idle(*partition),
+            Message::ClearRange { handle, .. }
+            | Message::Write { handle, .. }
             | Message::Read { handle, .. }
             | Message::ReduceI32 { handle, .. } => locked.runtimes.is_idle(partition(*handle)?),
             Message::Release { handle } => {
@@ -1853,13 +3039,35 @@ fn dispatch_ready(
             Message::PeerChunk { destination, .. } => {
                 locked.runtimes.is_idle(partition(*destination)?)
             }
+            Message::PeerBroadcastChunk { destinations, .. } => {
+                let mut all_ready = true;
+                for target in destinations {
+                    if !locked.runtimes.is_idle(partition(target.handle)?) {
+                        all_ready = false;
+                        break;
+                    }
+                }
+                all_ready
+            }
+            Message::LocalPeerCopy {
+                source,
+                destination,
+                ..
+            } => {
+                locked.runtimes.is_idle(partition(*source)?)
+                    && locked.runtimes.is_idle(partition(*destination)?)
+            }
+            Message::SubmitGpuBatch { launches } => launches
+                .iter()
+                .all(|launch| locked.runtimes.is_idle(launch.partition)),
             Message::Transfer(transfer) => {
                 locked.runtimes.is_idle(partition(transfer.source)?)
                     && locked.runtimes.is_idle(partition(transfer.destination)?)
             }
-            Message::Inspect | Message::Prepare(_) | Message::ArtifactChunk { .. } => {
-                locked.runtimes.all_idle()
-            }
+            Message::Inspect
+            | Message::Prepare(_)
+            | Message::ArtifactChunk { .. }
+            | Message::SetGpuTiming { .. } => locked.runtimes.all_idle(),
             _ => true,
         };
         if ready {
@@ -1902,14 +3110,19 @@ fn serve_channel(
     if identity.role == ChannelRole::Peer {
         own.role = ChannelRole::Peer;
     }
+    let admitted = state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .admission_for(own, build)?;
     channel
         .send(&response(
             config,
             first.request,
-            Message::Admitted(config.admission(own, build)?),
+            Message::Admitted(admitted),
         ))
         .map_err(|error| error.to_string())?;
     let mut last_request = None;
+    let mut continuing_write = false;
     loop {
         let envelope = channel.receive().map_err(|error| error.to_string())?;
         let request = envelope.request;
@@ -1919,13 +3132,16 @@ fn serve_channel(
             envelope.message,
             Message::ArtifactChunk { .. }
                 | Message::PeerChunk { .. }
+                | Message::PeerBroadcastChunk { .. }
                 | Message::Close
                 | Message::Cancel
-        );
+        ) || (continuing_write
+            && matches!(envelope.message, Message::Write { .. }));
         if last_request.is_some_and(|last| request < last || (request == last && !repeatable)) {
             return Err("worker request id was replayed or moved backward".to_owned());
         }
         last_request = Some(request);
+        continuing_write = matches!(envelope.message, Message::Write { last: false, .. });
         match envelope.message {
             Message::Close | Message::Cancel => {
                 let cancelled = matches!(envelope.message, Message::Cancel);
@@ -2061,6 +3277,62 @@ fn serve_channel(
                     }
                 }
             }
+            Message::BeginBroadcastPeer(broadcast) => {
+                let (snapshot, lease) = match snapshot_broadcast_transfer(state, config, &broadcast)
+                {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => {
+                        let code = error.fault_code(FaultCode::Dependency);
+                        let terminal = error.is_context_lost();
+                        channel
+                            .send(&response(
+                                config,
+                                request,
+                                Message::Fault {
+                                    code,
+                                    logical_call: None,
+                                    lane: None,
+                                },
+                            ))
+                            .map_err(|send_err| send_err.to_string())?;
+                        if terminal {
+                            state.lock().unwrap_or_else(PoisonError::into_inner).close();
+                            stop.store(true, Ordering::Release);
+                        }
+                        return Err(error.to_string());
+                    }
+                };
+                channel
+                    .send(&response(config, request, Message::Accepted { request }))
+                    .map_err(|error| error.to_string())?;
+                let result = send_broadcast_to_peer(state, config, build, &broadcast, &snapshot);
+                drop(lease);
+                match result {
+                    Ok(()) => channel
+                        .send(&response(
+                            config,
+                            request,
+                            Message::Completed {
+                                completion: broadcast.completion,
+                            },
+                        ))
+                        .map_err(|error| error.to_string())?,
+                    Err(error) => {
+                        channel
+                            .send(&response(
+                                config,
+                                request,
+                                Message::Fault {
+                                    code: FaultCode::Dependency,
+                                    logical_call: None,
+                                    lane: None,
+                                },
+                            ))
+                            .map_err(|send_err| send_err.to_string())?;
+                        return Err(error);
+                    }
+                }
+            }
             Message::Transfer(transfer) => {
                 let result = if transfer.destination.worker == config.worker {
                     dispatch_ready(
@@ -2102,12 +3374,17 @@ fn serve_channel(
                     message,
                     Duration::from_millis(config.timeout_ms),
                 );
+                let mut context_lost = None;
                 let messages = match result {
                     Ok(messages) => messages,
                     Err(error) => {
                         eprintln!("worker operation refused: {error}");
+                        let code = error.fault_code(fault_code);
+                        if error.is_context_lost() {
+                            context_lost = Some(error.to_string());
+                        }
                         vec![Message::Fault {
-                            code: error.fault_code(fault_code),
+                            code,
                             logical_call: None,
                             lane: None,
                         }]
@@ -2117,6 +3394,11 @@ fn serve_channel(
                     channel
                         .send(&response(config, request, message))
                         .map_err(|error| error.to_string())?;
+                }
+                if let Some(detail) = context_lost {
+                    state.lock().unwrap_or_else(PoisonError::into_inner).close();
+                    stop.store(true, Ordering::Release);
+                    return Err(detail);
                 }
             }
         }

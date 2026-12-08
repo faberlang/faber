@@ -83,6 +83,7 @@ impl ClusterConfig {
         let mut partitions = std::collections::BTreeSet::new();
         let job = value.workers[0].job;
         let session = value.workers[0].session;
+        let device = value.workers[0].device;
         let coordinator = wire::Digest::of(
             &std::fs::read(&value.coordinator.certificate).map_err(|e| e.to_string())?,
         );
@@ -90,12 +91,15 @@ impl ClusterConfig {
             if !workers.insert(worker.worker)
                 || worker.job != job
                 || worker.session != session
+                || worker.device != device
                 || !worker
                     .members
                     .iter()
                     .any(|m| m.worker.0 == 0 && m.certificate_sha256 == coordinator)
             {
-                return Err("cluster membership/job/coordinator differs between workers".into());
+                return Err(
+                    "cluster membership/job/device/coordinator differs between workers".into(),
+                );
             }
             for p in &worker.partitions {
                 if !partitions.insert(p.id) {
@@ -309,6 +313,7 @@ impl WorkerClient {
         let startup_budget = Duration::from_secs(5);
         // Retry only startup connection refusal, before admission or any effect can occur.
         // Replaying an established request after a timeout could duplicate worker effects.
+        let server_name = peer.tls_server_name();
         let mut channel = loop {
             let remaining = startup_budget
                 .checked_sub(started.elapsed())
@@ -317,7 +322,7 @@ impl WorkerClient {
             let timeout = remaining.min(Duration::from_millis(config.timeout_ms));
             match Channel::connect(
                 endpoint,
-                "localhost",
+                &server_name,
                 &tls,
                 wire::Limits::default(),
                 timeout,

@@ -12,13 +12,47 @@
 //! current protocol/ABI, not remote hardware discovered on the network.
 
 use radix_device_cluster::{
-    ARTIFACT_ABI, Admission, ChannelRole, DeviceClass, Digest, Identity, Incarnation, JobId,
-    Limits, PROTOCOL_VERSION, SessionId, WorkerId,
+    ARTIFACT_ABI, Admission, ChannelRole, Credentials, DeviceClass, Digest, FEATURE_GPU_ASYNC,
+    FEATURE_PEER_FANOUT, Identity, Incarnation, JobId, Limits, MAX_COLLECTION_ITEMS,
+    PROTOCOL_VERSION, PartitionDescriptor, SessionId, TlsClientConfig, TlsServerConfig, WorkerId,
 };
-use radix_device_cluster::{Credentials, TlsClientConfig, TlsServerConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Execution backend hosted by a cluster worker process.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum WorkerDeviceKind {
+    /// Private CPU partition runtimes (`radix-device-cpu`).
+    #[default]
+    Cpu,
+    /// Real NVIDIA CUDA GPU partitions (`CudaRuntime<SystemCudaDriver>`).
+    Cuda,
+    /// Apple Metal GPU partitions (`MetalRuntime`, macOS only).
+    Metal,
+    /// In-memory CUDA simulation (`CudaRuntime<FakeCudaDriver>`) for CI and local multi-process tests.
+    FakeCuda,
+}
+
+impl WorkerDeviceKind {
+    /// Wire-level device class reported during protocol admission.
+    #[must_use]
+    pub const fn wire_device_class(self) -> DeviceClass {
+        match self {
+            Self::Cpu => DeviceClass::Cpu,
+            Self::Cuda | Self::FakeCuda => DeviceClass::Cuda,
+            Self::Metal => DeviceClass::Metal,
+        }
+    }
+
+    /// Whether this worker hosts asynchronous GPU device runtimes.
+    #[must_use]
+    pub const fn is_gpu(self) -> bool {
+        !matches!(self, Self::Cpu)
+    }
+}
 
 /// Paths to the single leaf certificate, private key, and trust root used for mutual TLS.
 ///
@@ -35,16 +69,20 @@ pub(crate) struct IdentityFiles {
     pub ca: PathBuf,
 }
 
-/// Declared resources for one globally numbered private CPU partition.
+/// Declared resources for one globally numbered private worker partition.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PartitionConfig {
     /// Global partition number; the coordinator requires the union of IDs to be dense from zero.
     pub id: u32,
-    /// Nonzero CPU worker-thread count; validation also checks that per-worker totals fit `u32`.
+    /// CPU worker-thread count; required nonzero for CPU workers and optional (default 0) for GPU workers.
+    #[serde(default)]
     pub threads: u32,
     /// Nonzero private allocation budget in bytes; per-worker totals must fit `u64`.
     pub budget_bytes: u64,
+    /// Optional explicit physical GPU ordinal for GPU workers (defaults to local partition index).
+    #[serde(default)]
+    pub device_ordinal: Option<u32>,
 }
 
 /// Explicit certificate-bound identity of a coordinator or worker in this job.
@@ -61,6 +99,24 @@ pub(crate) struct MemberConfig {
     pub endpoint: String,
     /// SHA-256 of the member's DER leaf certificate, used to bind transport trust to membership.
     pub certificate_sha256: Digest,
+    /// Optional TLS SNI hostname or IP override; defaults to the endpoint host/IP.
+    #[serde(default)]
+    pub server_name: Option<String>,
+}
+
+impl MemberConfig {
+    /// Resolve the TLS server name (DNS or IP SAN) to verify when connecting to this member.
+    #[must_use]
+    pub fn tls_server_name(&self) -> String {
+        if let Some(name) = &self.server_name
+            && !name.is_empty()
+        {
+            return name.clone();
+        }
+        self.endpoint
+            .parse::<std::net::SocketAddr>()
+            .map_or_else(|_| "localhost".to_owned(), |addr| addr.ip().to_string())
+    }
 }
 
 /// Serializable declaration consumed by a worker and by its coordinator-side client.
@@ -80,6 +136,9 @@ pub(crate) struct ClusterWorkerConfig {
     pub incarnation: Incarnation,
     /// Listening socket address; non-loopback addresses require `allow_non_loopback`.
     pub endpoint: String,
+    /// Device backend hosted by this worker (defaults to `cpu`).
+    #[serde(default)]
+    pub device: WorkerDeviceKind,
     /// Nonempty private partitions assigned to this worker; IDs must not repeat locally.
     pub partitions: Vec<PartitionConfig>,
     /// Worker TLS material; only these credential paths are resolved relative to a config file.
@@ -131,14 +190,20 @@ impl IdentityFiles {
 
 /// Return the running executable's SHA-256 identity for build compatibility during admission.
 ///
-/// The CPU image provider caches the first result, including failure, for this process.
+/// Cached once per process without coupling cluster admission to the CPU lane engine.
 ///
 /// # Errors
 /// Propagates executable-location or file-read failures from that cached computation.
 pub(crate) fn executable_digest() -> Result<Digest, String> {
-    Ok(Digest(
-        crate::package::device::cpu_engine::executable_digest()?,
-    ))
+    static IDENTITY: OnceLock<Result<[u8; 32], String>> = OnceLock::new();
+    IDENTITY
+        .get_or_init(|| {
+            let path = std::env::current_exe().map_err(|error| error.to_string())?;
+            let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+            Ok(handroll::sha256(&bytes))
+        })
+        .clone()
+        .map(Digest)
 }
 
 impl ClusterWorkerConfig {
@@ -180,8 +245,8 @@ impl ClusterWorkerConfig {
             .map_err(|_| "worker endpoint must be a socket address")?;
         if self.worker.0 == 0
             || self.partitions.is_empty()
-            || self.partitions.len() > radix_device_cluster::MAX_COLLECTION_ITEMS
-            || self.members.len() > radix_device_cluster::MAX_COLLECTION_ITEMS
+            || self.partitions.len() > MAX_COLLECTION_ITEMS
+            || self.members.len() > MAX_COLLECTION_ITEMS
             || self.timeout_ms == 0
             || self.timeout_ms > 300_000
             || (!endpoint.ip().is_loopback() && !self.allow_non_loopback)
@@ -192,7 +257,8 @@ impl ClusterWorkerConfig {
         let mut threads = 0u32;
         let mut bytes = 0u64;
         for partition in &self.partitions {
-            if partition.threads == 0 || partition.budget_bytes == 0 || !ids.insert(partition.id) {
+            let invalid_threads = !self.device.is_gpu() && partition.threads == 0;
+            if invalid_threads || partition.budget_bytes == 0 || !ids.insert(partition.id) {
                 return Err("invalid worker partition budget or duplicate id".to_owned());
             }
             threads = threads
@@ -245,15 +311,53 @@ impl ClusterWorkerConfig {
         }
     }
 
-    /// Advertise this configuration's aggregate CPU budgets under the supplied identity and build.
+    /// Advertise this configuration's aggregate budgets under the supplied identity and build.
     ///
-    /// The caller supplies the role appropriate to its channel. Protocol/ABI versions, default
-    /// transport limits, and zero optional feature bits come from the current implementation.
+    /// For GPU worker roles where hardware descriptors have not yet been discovered
+    /// (such as coordinator-side authorization templates), populates valid baseline
+    /// descriptors from the configured partitions. Workers sending `Admitted` call
+    /// [`Self::admission_with_descriptors`] with real discovered hardware descriptors.
     ///
     /// # Errors
     /// Returns an error if thread/byte totals or the partition count overflow their wire fields.
     /// This does not replace `validate` or verify that `identity` is a configured member.
     pub fn admission(&self, identity: Identity, build: Digest) -> Result<Admission, String> {
+        let descriptors = if self.device.is_gpu() && identity.role == ChannelRole::Worker {
+            self.partitions
+                .iter()
+                .map(|partition| PartitionDescriptor {
+                    id: partition.id,
+                    memory_bytes: partition.budget_bytes,
+                    compute_major: 0,
+                    compute_minor: 0,
+                    sm_count: 0,
+                    max_threads_per_workgroup: 1,
+                    shared_memory_min_bytes: 0,
+                    shared_memory_max_bytes: 0,
+                    collective_width: 1,
+                    unified_memory: false,
+                    supports_fp16: false,
+                    supports_bf16: false,
+                    supports_fp64: false,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.admission_with_descriptors(identity, build, descriptors)
+    }
+
+    /// Advertise this configuration's budgets along with discovered per-partition
+    /// hardware descriptors.
+    ///
+    /// # Errors
+    /// Returns an error if thread/byte totals or the partition count overflow their wire fields.
+    pub fn admission_with_descriptors(
+        &self,
+        identity: Identity,
+        build: Digest,
+        partition_descriptors: Vec<PartitionDescriptor>,
+    ) -> Result<Admission, String> {
         let memory_bytes = self
             .partitions
             .iter()
@@ -266,19 +370,24 @@ impl ClusterWorkerConfig {
             .iter()
             .try_fold(0u32, |sum, partition| sum.checked_add(partition.threads))
             .ok_or_else(|| "worker thread budgets overflow".to_owned())?;
+        let features = if self.device.is_gpu() {
+            FEATURE_GPU_ASYNC | FEATURE_PEER_FANOUT
+        } else {
+            0
+        };
         Ok(Admission {
             protocol: PROTOCOL_VERSION,
             artifact_abi: ARTIFACT_ABI,
             build,
             identity,
-            device: DeviceClass::Cpu,
+            device: self.device.wire_device_class(),
             partitions: u32::try_from(self.partitions.len())
                 .map_err(|_| "worker partition count overflows")?,
             memory_bytes,
             threads,
-            features: 0,
+            features,
             limits: Limits::default(),
-            partition_descriptors: Vec::new(),
+            partition_descriptors,
         })
     }
 
