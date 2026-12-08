@@ -1561,4 +1561,98 @@ fn stablehlo_capabilities_do_not_claim_build() {
         assert!(!row.run);
         assert!(!row.package);
     }
+    let faber = target_capabilities_for_surface(TargetCommandSurface::Faber, target);
+    assert!(
+        faber.note.contains("emit-only"),
+        "stablehlo Faber note should state emit-only: {}",
+        faber.note
+    );
+}
+
+#[test]
+fn faber_surface_clif_and_metal_text_align_flags_and_notes() {
+    let clif = target_capabilities_for_surface(TargetCommandSurface::Faber, crate::codegen::Target::MirClif);
+    assert!(clif.check);
+    assert!(!clif.run, "shared Faber rows leave run to the faber adapter");
+    if crate::codegen::Target::MirClif.is_available() {
+        assert!(clif.build, "clif must advertise build when available");
+        assert!(clif.package, "clif must advertise package builds when available");
+    }
+    assert!(
+        clif.note.contains("faber build") && clif.note.contains("clif-jit"),
+        "clif Faber note must describe build and clif-jit run distinction: {}",
+        clif.note
+    );
+    assert!(
+        !clif.note.contains("emit-only") && !clif.note.contains("package compilation not"),
+        "clif Faber note must not contradict build/package support: {}",
+        clif.note
+    );
+
+    let metal = target_capabilities_for_surface(TargetCommandSurface::Faber, crate::codegen::Target::MirMetal);
+    assert!(metal.check);
+    assert!(!metal.run, "shared Faber rows leave run to the faber adapter");
+    if crate::codegen::Target::MirMetal.is_available() {
+        assert!(metal.build, "metal-text must advertise build when available");
+        assert!(metal.package, "metal-text must advertise package builds when available");
+    }
+    assert!(
+        metal.note.contains("faber build --target metal-text") && metal.note.contains("faber run --device metal"),
+        "metal-text Faber note must describe both build/emit and device run routes: {}",
+        metal.note
+    );
+    assert!(
+        !metal.note.contains("emit-only"),
+        "metal-text Faber note must not claim emit-only when build/package are supported: {}",
+        metal.note
+    );
+}
+
+#[test]
+fn faber_surface_all_discoverable_targets_match_package_and_note_invariants() {
+    for &target in discoverable_targets() {
+        let caps = target_capabilities_for_surface(TargetCommandSurface::Faber, target);
+        assert!(caps.check, "{target:?} must advertise check");
+        assert!(!caps.run, "{target:?} shared Faber row must leave run to the faber adapter");
+
+        let (expect_build, expect_package) = match target {
+            crate::codegen::Target::AirStableHlo => (false, false),
+            crate::codegen::Target::HirFaber => (true, false),
+            crate::codegen::Target::HirRust
+            | crate::codegen::Target::HirFhir
+            | crate::codegen::Target::HirGo
+            | crate::codegen::Target::HirSwift
+            | crate::codegen::Target::HirPython
+            | crate::codegen::Target::HirC
+            | crate::codegen::Target::MirWasm
+            | crate::codegen::Target::MirClif
+            | crate::codegen::Target::MirMetal
+            | crate::codegen::Target::MirSexp
+            | crate::codegen::Target::HirTypeScript => (true, true),
+            crate::codegen::Target::MirStepper | crate::codegen::Target::MirAmd | crate::codegen::Target::MirScena => {
+                unreachable!("hidden target {target:?} must not be discoverable")
+            }
+        };
+
+        if target.is_available() {
+            assert_eq!(caps.build, expect_build, "{target:?} Faber build capability");
+            assert_eq!(caps.package, expect_package, "{target:?} Faber package capability");
+        }
+        if expect_build {
+            assert!(
+                !caps.note.contains("emit-only"),
+                "{target:?} supports build so its note must not say emit-only: {}",
+                caps.note
+            );
+        }
+        if expect_package {
+            assert!(
+                !caps.note.contains("package compilation not")
+                    && !caps.note.contains("not a package runtime")
+                    && !caps.note.contains("default in faber, outside full-targets"),
+                "{target:?} supports package builds so its note must not contradict it: {}",
+                caps.note
+            );
+        }
+    }
 }

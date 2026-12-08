@@ -434,3 +434,181 @@ fn stablehlo_target_row_tracks_feature() {
             .available
     );
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn clif_row_reports_package_build_without_direct_run_target() {
+    let rows = target_rows(&compiled_features()).expect("every CLI target maps to a faber feature");
+    let clif = rows
+        .iter()
+        .find(|r| r.name == "clif")
+        .expect("missing clif row");
+    assert!(clif.available, "clif must be available under mir-clif");
+    assert!(
+        clif.capabilities.check
+            && clif.capabilities.build
+            && !clif.capabilities.run
+            && clif.capabilities.package,
+        "clif must claim check/build/package and no direct run target:\n{}",
+        clif.render()
+    );
+    assert!(
+        clif.render()
+            .starts_with("clif available=yes check=yes build=yes run=no package=yes "),
+        "unexpected rendered clif row:\n{}",
+        clif.render()
+    );
+    assert!(
+        clif.capabilities.note.contains("faber build")
+            && clif.capabilities.note.contains("clif-jit")
+            && !clif.capabilities.note.contains("emit-only"),
+        "clif note must explain default build + package linking and clif-jit run:\n{}",
+        clif.render()
+    );
+
+    let masked = target_rows(&BTreeSet::new()).expect("target rows");
+    let clif_masked = masked
+        .iter()
+        .find(|r| r.name == "clif")
+        .expect("missing masked clif row");
+    assert!(!clif_masked.available);
+    assert!(
+        clif_masked.capabilities.check
+            && !clif_masked.capabilities.build
+            && !clif_masked.capabilities.run
+            && !clif_masked.capabilities.package,
+        "clif must mask build/run/package when unavailable:\n{}",
+        clif_masked.render()
+    );
+}
+
+#[cfg(feature = "mir-metal")]
+#[test]
+fn metal_text_row_reports_build_run_package_without_emit_only_note() {
+    let rows = target_rows(&compiled_features()).expect("every CLI target maps to a faber feature");
+    let metal = rows
+        .iter()
+        .find(|r| r.name == "metal-text")
+        .expect("missing metal-text row");
+    assert!(
+        metal.available,
+        "metal-text must be available under mir-metal"
+    );
+    assert!(
+        metal.capabilities.check
+            && metal.capabilities.build
+            && metal.capabilities.run
+            && metal.capabilities.package,
+        "metal-text must claim check/build/run/package:\n{}",
+        metal.render()
+    );
+    assert!(
+        metal
+            .render()
+            .starts_with("metal-text available=yes check=yes build=yes run=yes package=yes "),
+        "unexpected rendered metal-text row:\n{}",
+        metal.render()
+    );
+    assert!(
+        metal
+            .capabilities
+            .note
+            .contains("faber build --target metal-text")
+            && metal.capabilities.note.contains("faber run --device metal")
+            && !metal.capabilities.note.contains("emit-only"),
+        "metal-text note must describe build/emit and device run without claiming emit-only:\n{}",
+        metal.render()
+    );
+
+    let masked = target_rows(&BTreeSet::new()).expect("target rows");
+    let metal_masked = masked
+        .iter()
+        .find(|r| r.name == "metal-text")
+        .expect("missing masked metal-text row");
+    assert!(!metal_masked.available);
+    assert!(
+        metal_masked.capabilities.check
+            && !metal_masked.capabilities.build
+            && !metal_masked.capabilities.run
+            && !metal_masked.capabilities.package,
+        "metal-text must mask build/run/package when unavailable:\n{}",
+        metal_masked.render()
+    );
+}
+
+#[test]
+fn built_in_rows_match_live_build_package_routes_and_non_contradictory_notes() {
+    let specs = faber_target_row_specs().expect("every CLI target maps to a faber feature");
+    let rows = target_rows(&compiled_features()).expect("every CLI target maps to a faber feature");
+
+    for (spec, r) in specs.iter().zip(&rows) {
+        assert_eq!(spec.name, r.name);
+        let (expect_build, expect_package) = match spec.target {
+            Target::AirStableHlo => (false, false),
+            Target::HirFaber => (true, false),
+            Target::HirRust
+            | Target::HirTypeScript
+            | Target::HirGo
+            | Target::HirPython
+            | Target::HirC
+            | Target::MirWasm
+            | Target::MirMetal
+            | Target::MirSexp
+            | Target::HirSwift
+            | Target::HirFhir
+            | Target::MirClif => (true, true),
+            Target::MirStepper | Target::MirAmd | Target::MirScena => {
+                unreachable!(
+                    "hidden target {:?} must not appear in faber targets",
+                    spec.target
+                )
+            }
+        };
+
+        assert!(r.capabilities.check, "{} must advertise check", r.name);
+        if r.available {
+            assert_eq!(
+                r.capabilities.build,
+                expect_build,
+                "{} build flag must match live `faber build` route:\n{}",
+                r.name,
+                r.render()
+            );
+            assert_eq!(
+                r.capabilities.package,
+                expect_package,
+                "{} package flag must match live package build route:\n{}",
+                r.name,
+                r.render()
+            );
+        }
+        if expect_build {
+            assert!(
+                !r.capabilities.note.contains("emit-only"),
+                "{} supports `faber build`, so its note must not claim emit-only:\n{}",
+                r.name,
+                r.render()
+            );
+        } else {
+            assert!(
+                r.capabilities.note.contains("emit-only"),
+                "{} is emit-only, so its note should say so:\n{}",
+                r.name,
+                r.render()
+            );
+        }
+        if expect_package {
+            assert!(
+                !r.capabilities.note.contains("package compilation not")
+                    && !r.capabilities.note.contains("not a package runtime")
+                    && !r
+                        .capabilities
+                        .note
+                        .contains("default in faber, outside full-targets"),
+                "{} supports package builds, so its note must not contradict package=yes:\n{}",
+                r.name,
+                r.render()
+            );
+        }
+    }
+}

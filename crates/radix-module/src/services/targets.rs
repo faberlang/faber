@@ -161,10 +161,7 @@ pub fn target_capabilities_for_surface(
     surface: TargetCommandSurface,
     target: crate::codegen::Target,
 ) -> TargetCapabilities {
-    let capabilities = match surface {
-        TargetCommandSurface::Radix => radix_target_capabilities(target),
-        TargetCommandSurface::Faber => faber_target_capabilities(target),
-    };
+    let capabilities = unmasked_target_capabilities(surface, target);
     if target.is_available() {
         capabilities
     } else {
@@ -176,177 +173,258 @@ pub fn target_capabilities_for_surface(
     }
 }
 
-/// Unmasked baseline policy; keep exhaustive matching so every target gets an explicit answer.
-/// Feature masking belongs to the public query so both command surfaces use the same rule.
-fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabilities {
-    match target {
-        crate::codegen::Target::MirStepper => TargetCapabilities {
-            check: true,
-            build: false,
-            run: true,
-            package: false,
-            note: "core MIR interpreter target; use faber script/faber test rather than source emit",
-        },
-        crate::codegen::Target::HirRust => TargetCapabilities {
-            check: true,
-            build: true,
-            run: true,
-            package: true,
-            note: "primary backend; full package build via `faber build`; `faber run` interprets source rather than running the Rust build",
-        },
-        crate::codegen::Target::HirFaber => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "canonical Faber re-emission for compiler inspection; package compilation not supported",
-        },
-        crate::codegen::Target::HirGo
-        | crate::codegen::Target::HirSwift
-        | crate::codegen::Target::HirPython
-        | crate::codegen::Target::HirTypeScript => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "file emission supported; package compilation not yet supported",
-        },
-        crate::codegen::Target::HirC => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "preview: readable C from checked HIR, output matches the runner, no undefined behavior emitted, unsupported constructs rejected by name; build with GCC or Clang; default in faber, outside full-targets",
-        },
-        crate::codegen::Target::MirWasm => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "supported MIR-backed WAT emit (fail-closed subset); binary conversion via external wat2wasm/wasm-tools; external host + faber_* imports; not faber run/package",
-        },
-        crate::codegen::Target::MirClif => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "public MIR-backed Cranelift native object for the host triple (fail-closed subset; named gaps); linked against the `runtime/clif` archive by `faber build --target clif`",
-        },
-        crate::codegen::Target::MirAmd => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "AMD device policy identity; the MIR-to-AMDGPU LLVM IR emit leaf is deleted and an AMD launch goes only through KIR; not a discoverable target row",
-        },
-        crate::codegen::Target::MirMetal => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "supported MIR-backed Metal compute shader source (fail-closed device-safe subset); not GPU launch or package runtime",
-        },
-        crate::codegen::Target::AirStableHlo => TargetCapabilities {
-            check: true,
-            build: false,
-            run: false,
-            package: false,
-            note: "AIR-backed StableHLO MLIR (fail-closed subset); not an executable or package runtime",
-        },
-        crate::codegen::Target::MirSexp => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: false,
-            note: "supported MIR-backed Racket validation target (fail-closed subset); run via external racket; not a package runtime",
-        },
-        crate::codegen::Target::MirScena => TargetCapabilities {
-            check: true,
-            build: false,
-            run: false,
-            package: false,
-            note: "hidden legacy package runtime delegated to `faber build --target scena`; radix emit rejects this target",
-        },
-        crate::codegen::Target::HirFhir => TargetCapabilities {
-            check: true,
-            build: false,
-            run: false,
-            package: false,
-            note: "neutral HIR analysis; use `radix emit -t hir` to emit an IR-only .fab document",
-        },
-    }
-}
-
-/// Refine baseline metadata for product build/package routes, before availability masking.
+/// Unmasked baseline policy for both reporting surfaces; keep exhaustive matching so every target
+/// declares both its Radix file-emission row and its Faber product row together.
 ///
-/// All returned `run` flags are false: the Faber targets adapter derives that column from its
-/// actual execution routes. This avoids maintaining a competing execution-target inventory here.
-/// Package support is inherited only for explicitly selected rows; the fallback clears it.
-/// Product package support can differ from file-emission support, notably for portable images
-/// and native host output. Do not infer either policy solely from the other surface's row.
-fn faber_target_capabilities(target: crate::codegen::Target) -> TargetCapabilities {
-    let mut capabilities = radix_target_capabilities(target);
-    capabilities.run = false;
-    match target {
-        crate::codegen::Target::MirScena => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "hidden legacy source-backed MIR package runtime",
-        },
-        crate::codegen::Target::HirGo => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "file emission; `faber build` on a package writes a self-contained Go module (`go` from PATH); `faber run --target go` builds and runs it",
-        },
-        crate::codegen::Target::HirTypeScript => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "file emission; `faber build` on a package writes a self-contained Node project (`tsc` and `node` from PATH); `faber run --target ts` builds and runs it",
-        },
-        crate::codegen::Target::HirC => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "preview: readable C from checked HIR, output matches the runner, no undefined behavior emitted, unsupported constructs rejected by name; `faber build` on a package writes one C translation unit per module and builds a native binary with the host C compiler (`cc`, `gcc` or `clang` from PATH); default in faber, outside full-targets",
-        },
-        crate::codegen::Target::HirFhir => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "portable FHIR package envelope via `faber build --target fhir`; `faber run` does not load the envelope",
-        },
-        // Faber device execution uses runtime backends rather than
-        // target-specific text emitters. These rows describe the runtime
-        // surface: `faber run --device <metal|cuda>` on the package source
-        // (the FMIR image runner refuses an explicit device);
-        // `-t metal-text` remains emit-only.
-        crate::codegen::Target::MirMetal => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "Metal device execution via `faber run --device metal` (in process, Apple GPUs); `-t metal-text` remains emit-only",
-        },
-        crate::codegen::Target::MirWasm => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "package build via `faber build --target wasm`: a package-aware module set + link manifest (external wat2wasm/wasm-tools conversion, execution by an external host); single-module corpus execution is that host route, not faber run",
-        },
-        crate::codegen::Target::AirStableHlo => TargetCapabilities { build: false, ..capabilities },
-        crate::codegen::Target::HirRust => capabilities,
-        _ => {
-            capabilities.package = false;
-            capabilities
+/// All returned Faber `run` flags are false: the Faber targets adapter derives that column from
+/// its actual execution routes so no competing execution-target inventory lives here.
+/// Feature masking belongs to [`target_capabilities_for_surface`] so both surfaces share one rule.
+fn unmasked_target_capabilities(surface: TargetCommandSurface, target: crate::codegen::Target) -> TargetCapabilities {
+    let (radix, faber) = match target {
+        crate::codegen::Target::MirStepper => {
+            let note = "core MIR interpreter target; use faber script/faber test rather than source emit";
+            (
+                TargetCapabilities { check: true, build: false, run: true, package: false, note },
+                TargetCapabilities { check: true, build: false, run: false, package: false, note },
+            )
         }
+        crate::codegen::Target::HirRust => (
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: true,
+                package: true,
+                note: "primary backend; full package build via `faber build`; `faber run` interprets source rather than running the Rust build",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: true,
+                note: "Rust HIR backend; full Cargo package build via `faber build --target rust`; `faber run` does not run the Rust build",
+            },
+        ),
+        crate::codegen::Target::HirFaber => (
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: false,
+                note: "canonical Faber re-emission for compiler inspection; package compilation not supported",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: false,
+                note: "canonical Faber re-emission for compiler inspection; single-file only, package compilation not supported",
+            },
+        ),
+        crate::codegen::Target::HirGo => (
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: false,
+                note: "file emission supported; package compilation not yet supported",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: true,
+                note: "file emission; `faber build` on a package writes a self-contained Go module (`go` from PATH); `faber run --target go` builds and runs it",
+            },
+        ),
+        crate::codegen::Target::HirSwift => (
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: false,
+                note: "file emission supported; package compilation not yet supported",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: true,
+                note: "file emission; `faber build --target swift` on a package folds local modules into one `.swift` file; `faber run --target swift` builds and runs it (`swift` from PATH)",
+            },
+        ),
+        crate::codegen::Target::HirPython => (
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: false,
+                note: "file emission supported; package compilation not yet supported",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: true,
+                note: "file emission; `faber build --target python` on a package writes `main.py` and sibling modules under `target/faber/python`; `faber run --target python` builds and runs it",
+            },
+        ),
+        crate::codegen::Target::HirTypeScript => (
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: false,
+                note: "file emission supported; package compilation not yet supported",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: true,
+                note: "file emission; `faber build` on a package writes a self-contained Node project (`tsc` and `node` from PATH); `faber run --target ts` builds and runs it",
+            },
+        ),
+        crate::codegen::Target::HirC => (
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: false,
+                note: "preview: readable C from checked HIR, output matches the runner, no undefined behavior emitted, unsupported constructs rejected by name; build with GCC or Clang",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: true,
+                note: "preview: readable C from checked HIR, no undefined behavior emitted, unsupported constructs rejected by name; `faber build --target c` on a package writes one C translation unit per module and builds a native binary (`cc`, `gcc` or `clang` from PATH); `faber run --target c` builds and runs it",
+            },
+        ),
+        crate::codegen::Target::MirWasm => (
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: false,
+                note: "supported MIR-backed WAT emit (fail-closed subset); binary conversion via external wat2wasm/wasm-tools; external host + faber_* imports; not faber run/package",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: true,
+                note: "package build via `faber build --target wasm`: one linked `.wasm` binary encoded in-tree (executed by an external host; not faber run)",
+            },
+        ),
+        crate::codegen::Target::MirClif => (
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: false,
+                note: "public MIR-backed Cranelift native object for the host triple (fail-closed subset; named gaps); linked against the `runtime/clif` archive by `faber build --target clif`",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: true,
+                note: "default `faber build` target; MIR-backed Cranelift native executable for the host triple (single-file and package builds linked against `runtime/clif`); `faber run` executes in memory via `clif-jit`",
+            },
+        ),
+        crate::codegen::Target::MirAmd => {
+            let note = "AMD device policy identity; the MIR-to-AMDGPU LLVM IR emit leaf is deleted and an AMD launch goes only through KIR; not a discoverable target row";
+            (
+                TargetCapabilities { check: true, build: true, run: false, package: false, note },
+                TargetCapabilities { check: true, build: true, run: false, package: false, note },
+            )
+        }
+        // `faber emit` and `faber build --target metal-text` lower single-file and package
+        // device kernels through KIR to Metal Shading Language source, while
+        // `faber run --device metal` executes Metal kernels in process on Apple GPUs.
+        crate::codegen::Target::MirMetal => (
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: false,
+                note: "supported MIR-backed Metal compute shader source (fail-closed device-safe subset); not GPU launch or package runtime",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: true,
+                note: "Metal shader source via `faber emit`/`faber build --target metal-text` (single-file and package); in-process Apple GPU execution via `faber run --device metal`",
+            },
+        ),
+        crate::codegen::Target::AirStableHlo => (
+            TargetCapabilities {
+                check: true,
+                build: false,
+                run: false,
+                package: false,
+                note: "AIR-backed StableHLO MLIR (fail-closed subset); not an executable or package runtime",
+            },
+            TargetCapabilities {
+                check: true,
+                build: false,
+                run: false,
+                package: false,
+                note: "AIR-backed StableHLO MLIR (fail-closed subset); emit-only via `faber emit --target stablehlo`",
+            },
+        ),
+        crate::codegen::Target::MirSexp => (
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: false,
+                note: "supported MIR-backed Racket validation target (fail-closed subset); run via external racket; not a package runtime",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: true,
+                note: "supported MIR-backed Racket validation target (fail-closed subset); `faber build --target sexp` emits a single `.rkt` file for a file or package; run via external racket",
+            },
+        ),
+        crate::codegen::Target::MirScena => (
+            TargetCapabilities {
+                check: true,
+                build: false,
+                run: false,
+                package: false,
+                note: "hidden legacy package runtime delegated to `faber build --target scena`; radix emit rejects this target",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: true,
+                note: "hidden legacy source-backed MIR package runtime",
+            },
+        ),
+        crate::codegen::Target::HirFhir => (
+            TargetCapabilities {
+                check: true,
+                build: false,
+                run: false,
+                package: false,
+                note: "neutral HIR analysis; use `radix emit -t hir` to emit an IR-only .fab document",
+            },
+            TargetCapabilities {
+                check: true,
+                build: true,
+                run: false,
+                package: true,
+                note: "portable FHIR package envelope via `faber build --target fhir`; `faber run` does not load the envelope",
+            },
+        ),
+    };
+    match surface {
+        TargetCommandSurface::Radix => radix,
+        TargetCommandSurface::Faber => faber,
     }
 }
