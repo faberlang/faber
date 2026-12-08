@@ -224,3 +224,828 @@ module_path = ["fs"]
 kind = "function"
 canonical = "read_file_async"
 surface = "read_file_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "type"
+canonical = "DigestAlg"
+surface = "DigestAlg"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "type"
+canonical = "DigestAlg"
+surface = "DigestAlg"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "io_fault_from"
+surface = "io_fault_from"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "io_fault_from"
+surface = "io_fault_from"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "type"
+canonical = "FileStatus"
+surface = "FileStatus"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "type"
+canonical = "FileStatus"
+surface = "FileStatus"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "append"
+surface = "append"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "append"
+surface = "append"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "append_async"
+surface = "append_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "append_async"
+surface = "append_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "byte_length"
+surface = "byte_length"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "byte_length"
+surface = "byte_length"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "copy"
+surface = "copy"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "copy"
+surface = "copy"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "copy_async"
+surface = "copy_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "copy_async"
+surface = "copy_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "create_dir"
+surface = "create_dir"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "create_dir"
+surface = "create_dir"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "create_dir_async"
+surface = "create_dir_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "create_dir_async"
+surface = "create_dir_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "create_link"
+surface = "create_link"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "create_link"
+surface = "create_link"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "delete"
+surface = "delete"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "delete"
+surface = "delete"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "delete_async"
+surface = "delete_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "delete_async"
+surface = "delete_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "exists"
+surface = "exists"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "exists"
+surface = "exists"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "exists_async"
+surface = "exists_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "exists_async"
+surface = "exists_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "extension"
+surface = "extension"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "extension"
+surface = "extension"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "file_name"
+surface = "file_name"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "file_name"
+surface = "file_name"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "find"
+surface = "find"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "find"
+surface = "find"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "glob"
+surface = "glob"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "glob"
+surface = "glob"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "home"
+surface = "home"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "home"
+surface = "home"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "io_fault_from"
+surface = "io_fault_from"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "io_fault_from"
+surface = "io_fault_from"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "is_directory"
+surface = "is_directory"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "is_directory"
+surface = "is_directory"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "is_readable"
+surface = "is_readable"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "is_readable"
+surface = "is_readable"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "is_regular"
+surface = "is_regular"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "is_regular"
+surface = "is_regular"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "is_symlink"
+surface = "is_symlink"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "is_symlink"
+surface = "is_symlink"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "join"
+surface = "join"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "join"
+surface = "join"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "list_dir"
+surface = "list_dir"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "list_dir"
+surface = "list_dir"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "list_dir_async"
+surface = "list_dir_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "list_dir_async"
+surface = "list_dir_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "mode"
+surface = "mode"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "mode"
+surface = "mode"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "parent"
+surface = "parent"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "parent"
+surface = "parent"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_bytes"
+surface = "read_bytes"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_bytes"
+surface = "read_bytes"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_bytes_async"
+surface = "read_bytes_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_bytes_async"
+surface = "read_bytes_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_lines"
+surface = "read_lines"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_lines"
+surface = "read_lines"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_lines_async"
+surface = "read_lines_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_lines_async"
+surface = "read_lines_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_link"
+surface = "read_link"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_link"
+surface = "read_link"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_link_async"
+surface = "read_link_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_link_async"
+surface = "read_link_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_range"
+surface = "read_range"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "read_range"
+surface = "read_range"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "remove_tree"
+surface = "remove_tree"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "remove_tree"
+surface = "remove_tree"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "remove_tree_async"
+surface = "remove_tree_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "remove_tree_async"
+surface = "remove_tree_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "rename"
+surface = "rename"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "rename"
+surface = "rename"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "rename_async"
+surface = "rename_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "rename_async"
+surface = "rename_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "resolve"
+surface = "resolve"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "resolve"
+surface = "resolve"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "set_mode"
+surface = "set_mode"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "set_mode"
+surface = "set_mode"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "stat"
+surface = "stat"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "stat"
+surface = "stat"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "stat_async"
+surface = "stat_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "stat_async"
+surface = "stat_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "status_bool"
+surface = "status_bool"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "status_bool"
+surface = "status_bool"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "status_from"
+surface = "status_from"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "status_from"
+surface = "status_from"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "status_int"
+surface = "status_int"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "status_int"
+surface = "status_int"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "touch"
+surface = "touch"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "touch"
+surface = "touch"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "touch_async"
+surface = "touch_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "touch_async"
+surface = "touch_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "write_bytes"
+surface = "write_bytes"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "write_bytes"
+surface = "write_bytes"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "write_bytes_async"
+surface = "write_bytes_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "write_bytes_async"
+surface = "write_bytes_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "write_bytes_durably"
+surface = "write_bytes_durably"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "write_bytes_durably"
+surface = "write_bytes_durably"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "write_file_async"
+surface = "write_file_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "write_file_async"
+surface = "write_file_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "write_file_durably"
+surface = "write_file_durably"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "write_file_durably"
+surface = "write_file_durably"

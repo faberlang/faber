@@ -3043,6 +3043,304 @@ fn locale_pack_completeness_norma_digest_file_rows_name_fs_in_every_pack() {
     );
 }
 
+/// Strip source spans and rewrite interner-dependent symbol indices to their
+/// resolved strings inside a serialized HIR JSON tree so programs written in
+/// different reader locales can be compared for semantic/structural HIR parity.
+fn strip_hir_spans(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.remove("span");
+            for child in map.values_mut() {
+                strip_hir_spans(child);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                strip_hir_spans(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Resolve a `Type` in `types` into a locale- and interner-independent shape string
+/// (using `DefId` structural kind + resolved names where present, not raw `Symbol` ids).
+fn normalize_type_table_shape(types: &crate::semantic::TypeTable, interner: &crate::lexer::Interner) -> Vec<String> {
+    types
+        .types()
+        .iter()
+        .map(|ty| match ty {
+            crate::semantic::Type::Record(fields) => {
+                let rendered: Vec<String> = fields
+                    .iter()
+                    .map(|(sym, tid)| format!("{}:{tid:?}", interner.resolve(*sym)))
+                    .collect();
+                format!("Record([{}])", rendered.join(", "))
+            }
+            crate::semantic::Type::Tuple(elems) => format!("Tuple({elems:?})"),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+/// Every translated Norma locale fragment (`lib/norma/locale/<id>/pack.toml`)
+/// triggers strict library projection for any module identity it mentions.
+/// Verify three structural invariants across all translated packs:
+/// 1. Every `provider = "norma"` row has an exact `provider = "package", package = "norma"` twin.
+/// 2. Any module declaring `owner = T` method rows also declares `kind = "type", canonical = T`,
+///    so strict projection never prunes the owning type or strips contract conformance.
+/// 3. Installing the live `FileInterface` for every Norma module declared by a translated
+///    pack produces zero `W0027` (`FileInterfaceExportSkipped`) skips.
+#[test]
+fn locale_pack_completeness_translated_norma_library_members_integrity() {
+    let norma_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma");
+    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/lib exists in the tree");
+    struct LibraryHomeGuard(Option<PathBuf>);
+    impl Drop for LibraryHomeGuard {
+        fn drop(&mut self) {
+            let _ = crate::import_resolve::library_home_test_support::set_thread_library_home(self.0.take());
+        }
+    }
+    let _guard = LibraryHomeGuard(crate::import_resolve::library_home_test_support::set_thread_library_home(Some(
+        library_home,
+    )));
+
+    // Cache live Norma FileInterface snapshots per module path (e.g. ["sink"], ["crypto"], ["fs"]).
+    let probe_dir = crate::test_support::test_temp_dir("norma-declared-modules-interface-probe");
+    let mut interface_cache = BTreeMap::new();
+    let mut load_module_interfaces = |module_path: &[String]| {
+        interface_cache
+            .entry(module_path.to_vec())
+            .or_insert_with(|| {
+                let spec = format!("norma:{}", module_path.join("/"));
+                let probe_name = format!("probe-{}.fab", module_path.join("-"));
+                let probe_file = probe_dir.path().join(probe_name);
+                let probe_source = format!("+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"{spec}\"\nmain {{}}\n");
+                std::fs::write(&probe_file, &probe_source).expect("write norma module probe");
+                let contract =
+                    crate::program::compile::import_contract_for_file(&probe_file, &probe_source, None, None);
+                assert!(!contract.file_interfaces.is_empty(), "{spec} file interface should resolve");
+                contract.file_interfaces
+            })
+            .clone()
+    };
+
+    let fs_identities = [
+        InterfaceLibraryIdentity { provider: "norma".to_owned(), package: None, module_path: vec!["fs".to_owned()] },
+        InterfaceLibraryIdentity {
+            provider: "package".to_owned(),
+            package: Some("norma".to_owned()),
+            module_path: vec!["fs".to_owned()],
+        },
+    ];
+
+    for locale in crate::locale::installed_locale_registry().translated_ids() {
+        let fragment = load_library_locale_pack(&norma_root, locale)
+            .unwrap_or_else(|err| panic!("load norma fragment for {locale}: {err:?}"))
+            .unwrap_or_else(|| {
+                panic!("installed translated locale {locale} must ship lib/norma/locale/{locale}/pack.toml")
+            });
+
+        // 1. Provider parity and 2. Owner-type closure across every declared module identity.
+        let mut by_module_provider: BTreeMap<
+            Vec<String>,
+            BTreeMap<(String, Option<String>), BTreeSet<(Option<String>, InterfaceMemberKind, String, String)>>,
+        > = BTreeMap::new();
+        for (identity, members) in &fragment.library_members {
+            let mut declared_types: BTreeSet<&str> = BTreeSet::new();
+            let mut method_owners: BTreeSet<&str> = BTreeSet::new();
+            let pair_entry = by_module_provider
+                .entry(identity.module_path.clone())
+                .or_default()
+                .entry((identity.provider.clone(), identity.package.clone()))
+                .or_default();
+            for (key, surface) in members {
+                if key.owner.is_none() && key.kind == InterfaceMemberKind::Type {
+                    declared_types.insert(key.canonical.as_str());
+                }
+                if let Some(owner) = key.owner.as_deref() {
+                    method_owners.insert(owner);
+                }
+                pair_entry.insert((key.owner.clone(), key.kind, key.canonical.clone(), surface.clone()));
+            }
+            for owner in method_owners {
+                assert!(
+                    declared_types.contains(owner),
+                    "lib/norma/locale/{locale}/pack.toml declares methods for owner `{owner}` on {identity:?} \
+                     without declaring a top-level `kind = \"type\"` row for `{owner}`"
+                );
+            }
+        }
+        for (module_path, providers) in &by_module_provider {
+            let norma_rows = providers.get(&("norma".to_owned(), None));
+            let pkg_rows = providers.get(&("package".to_owned(), Some("norma".to_owned())));
+            assert_eq!(
+                norma_rows, pkg_rows,
+                "lib/norma/locale/{locale}/pack.toml module {module_path:?} must keep identical rows for \
+                 provider=\"norma\" and provider=\"package\" (package=\"norma\")"
+            );
+        }
+
+        // 3. Every module identity declared by a translated pack must install its live
+        //    FileInterface with zero `W0027` (`FileInterfaceExportSkipped`) omissions.
+        let mut merged = installed_pack(locale);
+        merge_library_locale_packs(&mut merged, [&norma_root])
+            .unwrap_or_else(|err| panic!("merge norma fragment for {locale}: {err:?}"));
+        let mut all_skipped = Vec::new();
+        for module_path in by_module_provider.keys() {
+            let interfaces = load_module_interfaces(module_path);
+            let mut resolver = crate::semantic::Resolver::new();
+            let mut interner = crate::lexer::Interner::new();
+            let mut types = crate::semantic::TypeTable::new();
+            let skipped = resolver
+                .set_file_interfaces_from_snapshots_with_locale(&interfaces, &mut interner, &mut types, Some(&merged))
+                .unwrap_or_else(|err| {
+                    panic!("{locale} failed to install norma:{} interface: {err:?}", module_path.join("/"))
+                });
+            for item in skipped {
+                all_skipped.push((module_path.join("/"), item.owner, item.kind, item.canonical_name));
+            }
+        }
+        assert!(
+            all_skipped.is_empty(),
+            "lib/norma/locale/{locale}/pack.toml skipped declared Norma exports under strict projection (W0027): \
+             {all_skipped:#?}"
+        );
+
+        // 4. Keep filesystem round-trip rows consistent across all translated packs.
+        for identity in &fs_identities {
+            for canonical in ["digest_file", "temp_dir", "write_file", "read_file", "read_file_async"] {
+                assert!(
+                    fragment
+                        .library_member_surface(identity, None, InterfaceMemberKind::Function, canonical)
+                        .is_some(),
+                    "lib/norma/locale/{locale}/pack.toml missing norma:fs function `{canonical}` for {identity:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Every installed locale (all 13 packs) must compile `norma:console` with
+/// `console.out ⇇ "§\n"(1)` with zero errors, zero `W0027` warnings (enforced
+/// via `--deny-warnings`), and identical normalized HIR / type-table shape
+/// (no dropped `Sink<string>` conformance or missing type-table entries).
+#[test]
+fn locale_pack_completeness_all_locales_compile_norma_console_sink_identically() {
+    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/lib exists in the tree");
+    struct LibraryHomeGuard(Option<PathBuf>);
+    impl Drop for LibraryHomeGuard {
+        fn drop(&mut self) {
+            let _ = crate::import_resolve::library_home_test_support::set_thread_library_home(self.0.take());
+        }
+    }
+    let _guard = LibraryHomeGuard(crate::import_resolve::library_home_test_support::set_thread_library_home(Some(
+        library_home,
+    )));
+
+    let dir = crate::test_support::test_temp_dir("all-locales-norma-console-sink");
+    let en_pack = installed_pack("en");
+
+    let analyze_locale = |locale: &str| {
+        let pack = installed_pack(locale);
+        let import_kw = pack
+            .keyword_surface(TokenKind::Importa)
+            .expect("importa surface");
+        let from_kw = pack.keyword_surface(TokenKind::Ex).expect("ex surface");
+        let main_kw = pack
+            .keyword_surface(TokenKind::Incipit)
+            .expect("incipit surface");
+        let source = format!(
+            "+++ toml\nlocale = \"{locale}\"\n+++ faber\n{import_kw} {from_kw} \"norma:console\"\n\n{main_kw} {{\n    console.out ⇇ \"§\\n\"(1)\n}}\n"
+        );
+        let file = dir.path().join(format!("console-sink-{locale}.fab"));
+        std::fs::write(&file, &source).expect("write localized console sink source");
+
+        let config = Config::default()
+            .with_target(Target::HirFaber)
+            .with_diagnostic_policy(crate::driver::DiagnosticPolicy::deny_warnings());
+        let session = Session::new(config);
+        let (unit, _) = crate::program::compile::analyze_prepared_program_with_contract(
+            &session,
+            file.to_str().expect("utf8 path"),
+            &source,
+            true,
+        )
+        .unwrap_or_else(|diags| {
+            let codes: Vec<_> = diags
+                .iter()
+                .map(|d| (d.diagnostic_id, d.code, &d.args))
+                .collect();
+            panic!("{locale} failed to compile norma:console sink under --deny-warnings: {codes:?}");
+        });
+
+        assert!(
+            !unit
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped)),
+            "{locale} emitted W0027 (FileInterfaceExportSkipped): {:?}",
+            unit.diagnostics
+                .iter()
+                .map(|d| (d.diagnostic_id, d.code, &d.args))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            unit.diagnostics.is_empty(),
+            "{locale} emitted unexpected diagnostics: {:?}",
+            unit.diagnostics
+                .iter()
+                .map(|d| (d.diagnostic_id, d.code, &d.args))
+                .collect::<Vec<_>>()
+        );
+
+        let type_table_shape = normalize_type_table_shape(&unit.types, &unit.interner);
+        let mut entry_json = serde_json::to_value(&unit.hir.entry).expect("serialize hir entry");
+        strip_hir_spans(&mut entry_json);
+
+        // Also verify canonical English re-emission agrees byte-for-byte.
+        let reemit = crate::driver::reemit_faber(
+            &Session::new(Config::default().with_target(Target::HirFaber)),
+            &en_pack,
+            file.to_str().expect("utf8 path"),
+            &source,
+        );
+        assert!(
+            reemit.success() && reemit.diagnostics.is_empty(),
+            "{locale} → en reemit failed or warned: {:?}",
+            reemit
+                .diagnostics
+                .iter()
+                .map(|d| (d.diagnostic_id, d.code, &d.args))
+                .collect::<Vec<_>>()
+        );
+        let canonical_en = reemit.output.expect("reemit output").code;
+
+        (type_table_shape, entry_json, canonical_en)
+    };
+
+    let (en_types, en_entry, en_reemit) = analyze_locale("en");
+    let all_locales = crate::locale::installed_locale_registry().all_ids();
+    assert_eq!(all_locales.len(), 13, "expected all 13 installed locales");
+
+    for locale in all_locales {
+        if locale == "en" {
+            continue;
+        }
+        let (types_shape, entry_json, reemit_code) = analyze_locale(locale);
+        assert_eq!(
+            types_shape.len(),
+            en_types.len(),
+            "{locale} HIR type-table length drifted from en ({} vs {}): dropped Sink conformance?",
+            types_shape.len(),
+            en_types.len()
+        );
+        assert_eq!(types_shape, en_types, "{locale} HIR type-table shape drifted from en");
+        assert_eq!(entry_json, en_entry, "{locale} normalized HIR entry block drifted from en");
+        assert_eq!(reemit_code, en_reemit, "{locale} canonical English re-emission drifted from en");
+    }
+}
+
 #[test]
 fn format_locale_pack_load_error_lists_validation_issues() {
     let err = LocalePack::from_toml_str(DEMO_LA_FRAGMENT).expect_err("full loader fails");

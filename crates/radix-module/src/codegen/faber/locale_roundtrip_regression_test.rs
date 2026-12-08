@@ -16,7 +16,7 @@ fn filesystem_references_convert_and_return() {
             .with_target(Target::HirFaber)
             .with_resolved_locale_pack(en.clone()),
     );
-    for locale in ["ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().translated_ids() {
         let pack =
             crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).unwrap();
         let session = Session::new(
