@@ -8243,6 +8243,7 @@ fma = "fma"
 lerp = "lerp"
 relu = "relu"
 cross_entropy = "cross_entropy"
+logsumexp = "logsumexp"
 softmax = "softmax"
 eq = "eq"
 neq = "neq"
@@ -8360,32 +8361,32 @@ message = "สมาชิกของเทนเซอร์ เวกเต�
 help = "ใช้ชนิดสมาชิกเชิงตัวเลขที่มีค่าได้"
 
 [diagnostics.E1855]
-message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
-help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+message = "การแปลงแบบมีรูปร่างต้องใช้ข้อมูลรวมเชิงตัวเลขที่มีอันดับคงที่และสมาชิกเชิงตัวเลข"
+help = "ใช้เทนเซอร์ เวกเตอร์ หรือเมทริกซ์เชิงตัวเลขที่มีอันดับคงที่และสมาชิกปลายทางเชิงตัวเลข"
 
 [diagnostics.E1856]
-message = "shaped conversion families do not match"
-help = "use a source and destination from the same family"
+message = "ตระกูลของการแปลงแบบมีรูปร่างไม่ตรงกัน"
+help = "ใช้ต้นทางและปลายทางจากตระกูลเดียวกัน"
 
 [diagnostics.E1857]
-message = "shaped conversion shapes differ or cannot be proven equal"
-help = "use a source and destination with the same shape"
+message = "รูปร่างของการแปลงแบบมีรูปร่างแตกต่างกันหรือไม่สามารถพิสูจน์ได้ว่าเท่ากัน"
+help = "ใช้ต้นทางและปลายทางที่มีรูปร่างเหมือนกัน"
 
 [diagnostics.E1858]
 message = "ไม่สามารถรวม `{keyword}` ในการประกาศ"
 help = "อย่ารวม `{keyword}`; เขียน `{writable} T x` สำหรับการประกาศที่แก้ไขได้"
 
 [diagnostics.E1859]
-message = "`ordered` requires a collective with a combine; this loop has none"
-help = "use `lane` or `group` for a loop"
+message = "`ordered` ต้องใช้การดำเนินการแบบกลุ่มที่มีการผสาน แต่ลูปนี้ไม่มี"
+help = "ใช้ `lane` หรือ `group` สำหรับลูป"
 
 [diagnostics.E1860]
-message = "ordered collective execution is not available yet"
-help = "use `lane` or remove the directive until ordered execution is available"
+message = "ยังไม่รองรับการทำงานแบบกลุ่มที่มีลำดับ"
+help = "ใช้ `lane` หรือเอาคำสั่งกำกับออกจนกว่าจะรองรับการทำงานแบบมีลำดับ"
 
 [diagnostics.E1861]
-message = "closure body wrapper after `∴` is retired"
-help = "write a direct closure block, or place `{do}` inside it to preserve its behavior"
+message = "ตัวห่อหุ้มบอดีของ closure หลัง `∴` ถูกยกเลิกแล้ว"
+help = "เขียนบล็อก closure โดยตรง หรือใส่ `{do}` ไว้ข้างในเพื่อคงพฤติกรรมเดิม"
 
 [diagnostics.E1862]
 message = "ไม่พบกรณี {case}"

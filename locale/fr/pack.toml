@@ -417,6 +417,7 @@ load = "charger"
 log10 = "log10"
 log1p = "log1p"
 log2 = "log2"
+logsumexp = "logsumexp"
 longitudo = "longueur"
 lower = "minuscule"
 maior = "supérieur"
@@ -8325,32 +8326,32 @@ message = "un élément de tenseur, vecteur, matrice ou structure creuse ne peut
 help = "utilisez un type numérique habité pour les éléments"
 
 [diagnostics.E1855]
-message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
-help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+message = "la conversion avec forme exige un agrégat numérique de rang fixe et un élément numérique"
+help = "utilisez un tenseur, un vecteur ou une matrice numérique de rang fixe et un élément cible numérique"
 
 [diagnostics.E1856]
-message = "shaped conversion families do not match"
-help = "use a source and destination from the same family"
+message = "les familles de la conversion avec forme ne correspondent pas"
+help = "utilisez une source et une destination de la même famille"
 
 [diagnostics.E1857]
-message = "shaped conversion shapes differ or cannot be proven equal"
-help = "use a source and destination with the same shape"
+message = "les formes de la conversion avec forme diffèrent ou ne peuvent pas être prouvées égales"
+help = "utilisez une source et une destination de même forme"
 
 [diagnostics.E1858]
 message = "`{keyword}` ne peut pas être combiné dans une déclaration"
 help = "ne combinez pas `{keyword}` ; écrivez `{writable} T x` pour une déclaration modifiable"
 
 [diagnostics.E1859]
-message = "`ordered` requires a collective with a combine; this loop has none"
-help = "use `lane` or `group` for a loop"
+message = "`ordered` exige une collective avec combinaison ; cette boucle n'en a aucune"
+help = "utilisez `lane` ou `group` pour une boucle"
 
 [diagnostics.E1860]
-message = "ordered collective execution is not available yet"
-help = "use `lane` or remove the directive until ordered execution is available"
+message = "l'exécution collective ordonnée n'est pas encore disponible"
+help = "utilisez `lane` ou retirez la directive en attendant que l'exécution ordonnée soit disponible"
 
 [diagnostics.E1861]
-message = "closure body wrapper after `∴` is retired"
-help = "write a direct closure block, or place `{do}` inside it to preserve its behavior"
+message = "l'enveloppe de corps de fermeture après `∴` est retirée"
+help = "écrivez un bloc de fermeture direct, ou placez `{do}` à l'intérieur pour conserver son comportement"
 
 [diagnostics.E1862]
 message = "aucun cas {case} découvert"

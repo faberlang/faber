@@ -417,6 +417,7 @@ load = "lade"
 log10 = "log10"
 log1p = "log1p"
 log2 = "log2"
+logsumexp = "logsumexp"
 longitudo = "länge"
 lower = "kleinbuchstabe"
 maior = "größer"
@@ -8325,32 +8326,32 @@ message = "Ein Tensor-, Vektor-, Matrix- oder Sparse-Element kann nicht `never` 
 help = "Einen bewohnten numerischen Elementtyp verwenden"
 
 [diagnostics.E1855]
-message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
-help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+message = "eine formgebundene Konvertierung erfordert ein numerisches Aggregat festen Rangs und ein numerisches Element"
+help = "verwende einen numerischen Tensor, Vektor oder eine Matrix festen Rangs und ein numerisches Zielelement"
 
 [diagnostics.E1856]
-message = "shaped conversion families do not match"
-help = "use a source and destination from the same family"
+message = "Familien der formgebundenen Konvertierung stimmen nicht überein"
+help = "verwende Quelle und Ziel aus derselben Familie"
 
 [diagnostics.E1857]
-message = "shaped conversion shapes differ or cannot be proven equal"
-help = "use a source and destination with the same shape"
+message = "Formen der formgebundenen Konvertierung unterscheiden sich oder ihre Gleichheit ist nicht beweisbar"
+help = "verwende Quelle und Ziel mit derselben Form"
 
 [diagnostics.E1858]
 message = "`{keyword}` kann in einer Deklaration nicht kombiniert werden"
 help = "kombiniere `{keyword}` nicht; schreibe `{writable} T x` für eine veränderliche Deklaration"
 
 [diagnostics.E1859]
-message = "`ordered` requires a collective with a combine; this loop has none"
-help = "use `lane` or `group` for a loop"
+message = "`ordered` erfordert ein Kollektiv mit Verknüpfung; diese Schleife hat keines"
+help = "verwende `lane` oder `group` für eine Schleife"
 
 [diagnostics.E1860]
-message = "ordered collective execution is not available yet"
-help = "use `lane` or remove the directive until ordered execution is available"
+message = "geordnete kollektive Ausführung ist noch nicht verfügbar"
+help = "verwende `lane` oder entferne die Direktive, bis geordnete Ausführung verfügbar ist"
 
 [diagnostics.E1861]
-message = "closure body wrapper after `∴` is retired"
-help = "write a direct closure block, or place `{do}` inside it to preserve its behavior"
+message = "Closure-Rumpf-Wrapper nach `∴` ist nicht mehr zulässig"
+help = "schreibe einen direkten Closure-Block oder setze `{do}` hinein, um das Verhalten beizubehalten"
 
 [diagnostics.E1862]
 message = "keine {case}-Fälle gefunden"

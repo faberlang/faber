@@ -417,6 +417,7 @@ load = "cargar"
 log10 = "log10"
 log1p = "log1p"
 log2 = "log2"
+logsumexp = "logsumexp"
 longitudo = "longitud"
 lower = "esminúscula"
 maior = "mayor"
@@ -8325,32 +8326,32 @@ message = "un elemento de tensor, vector, matriz o disperso no puede ser `never`
 help = "usa un tipo numérico habitado para el elemento"
 
 [diagnostics.E1855]
-message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
-help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+message = "la conversión con forma requiere un agregado numérico de rango fijo y un elemento numérico"
+help = "usa un tensor, vector o matriz numéricos de rango fijo y un elemento destino numérico"
 
 [diagnostics.E1856]
-message = "shaped conversion families do not match"
-help = "use a source and destination from the same family"
+message = "las familias de la conversión con forma no coinciden"
+help = "usa un origen y un destino de la misma familia"
 
 [diagnostics.E1857]
-message = "shaped conversion shapes differ or cannot be proven equal"
-help = "use a source and destination with the same shape"
+message = "las formas de la conversión con forma difieren o no puede probarse que sean iguales"
+help = "usa un origen y un destino con la misma forma"
 
 [diagnostics.E1858]
 message = "no se puede combinar `{keyword}` en una declaración"
 help = "no combines `{keyword}`; escribe `{writable} T x` para una declaración modificable"
 
 [diagnostics.E1859]
-message = "`ordered` requires a collective with a combine; this loop has none"
-help = "use `lane` or `group` for a loop"
+message = "`ordered` requiere una operación colectiva con combinación; este bucle no tiene ninguna"
+help = "usa `lane` o `group` para un bucle"
 
 [diagnostics.E1860]
-message = "ordered collective execution is not available yet"
-help = "use `lane` or remove the directive until ordered execution is available"
+message = "la ejecución colectiva ordenada aún no está disponible"
+help = "usa `lane` o elimina la directiva hasta que la ejecución ordenada esté disponible"
 
 [diagnostics.E1861]
-message = "closure body wrapper after `∴` is retired"
-help = "write a direct closure block, or place `{do}` inside it to preserve its behavior"
+message = "el envoltorio del cuerpo de clausura después de `∴` está retirado"
+help = "escribe un bloque de clausura directo o coloca `{do}` dentro para conservar su comportamiento"
 
 [diagnostics.E1862]
 message = "no se encontraron casos de {case}"

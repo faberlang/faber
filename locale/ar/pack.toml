@@ -8243,6 +8243,7 @@ fma = "fma"
 lerp = "lerp"
 relu = "relu"
 cross_entropy = "cross_entropy"
+logsumexp = "logsumexp"
 softmax = "softmax"
 eq = "eq"
 neq = "neq"
@@ -8360,32 +8361,32 @@ message = "لا يمكن أن يكون عنصر الموتر أو المتجه �
 help = "استخدم نوع عنصر عدديًا مأهولًا"
 
 [diagnostics.E1855]
-message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
-help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+message = "يتطلب التحويل ذو الشكل تجميعًا عدديًا ثابت الرتبة وعنصرًا عدديًا"
+help = "استخدم موترًا أو متجهًا أو مصفوفة عددية ثابتة الرتبة وعنصر هدف عدديًا"
 
 [diagnostics.E1856]
-message = "shaped conversion families do not match"
-help = "use a source and destination from the same family"
+message = "فصائل التحويل ذي الشكل غير متطابقة"
+help = "استخدم مصدرًا ووجهة من الفصيلة نفسها"
 
 [diagnostics.E1857]
-message = "shaped conversion shapes differ or cannot be proven equal"
-help = "use a source and destination with the same shape"
+message = "أشكال التحويل ذي الشكل مختلفة أو يتعذر إثبات تساويها"
+help = "استخدم مصدرًا ووجهة بالشكل نفسه"
 
 [diagnostics.E1858]
 message = "لا يمكن الجمع بين `{keyword}` في تصريح"
 help = "لا تجمع بين `{keyword}`؛ اكتب `{writable} T x` لتصريح قابل للكتابة"
 
 [diagnostics.E1859]
-message = "`ordered` requires a collective with a combine; this loop has none"
-help = "use `lane` or `group` for a loop"
+message = "يتطلب `ordered` عملية جماعية مع دمج؛ ولا تحتوي هذه الحلقة على أي منها"
+help = "استخدم `lane` أو `group` للحلقة"
 
 [diagnostics.E1860]
-message = "ordered collective execution is not available yet"
-help = "use `lane` or remove the directive until ordered execution is available"
+message = "التنفيذ الجماعي المرتب غير متاح بعد"
+help = "استخدم `lane` أو أزل التوجيه حتى يصبح التنفيذ المرتب متاحًا"
 
 [diagnostics.E1861]
-message = "closure body wrapper after `∴` is retired"
-help = "write a direct closure block, or place `{do}` inside it to preserve its behavior"
+message = "تم إيقاف غلاف جسم الإغلاق بعد `∴`"
+help = "اكتب كتلة إغلاق مباشرة، أو ضع `{do}` داخلها للحفاظ على سلوكها"
 
 [diagnostics.E1862]
 message = "لم يُعثر على حالات {case}"

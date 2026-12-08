@@ -8243,6 +8243,7 @@ fma = "fma"
 lerp = "lerp"
 relu = "relu"
 cross_entropy = "cross_entropy"
+logsumexp = "logsumexp"
 softmax = "softmax"
 eq = "eq"
 neq = "neq"
@@ -8360,32 +8361,32 @@ message = "phần tử tensor, vector, ma trận hoặc cấu trúc thưa không
 help = "dùng kiểu phần tử số có giá trị"
 
 [diagnostics.E1855]
-message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
-help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+message = "chuyển đổi có hình dạng yêu cầu kiểu gộp số bậc cố định và phần tử số"
+help = "dùng tensor, vector hoặc ma trận số bậc cố định và phần tử đích là kiểu số"
 
 [diagnostics.E1856]
-message = "shaped conversion families do not match"
-help = "use a source and destination from the same family"
+message = "các họ của phép chuyển đổi có hình dạng không khớp"
+help = "dùng nguồn và đích thuộc cùng một họ"
 
 [diagnostics.E1857]
-message = "shaped conversion shapes differ or cannot be proven equal"
-help = "use a source and destination with the same shape"
+message = "hình dạng của phép chuyển đổi có hình dạng khác nhau hoặc không thể chứng minh bằng nhau"
+help = "dùng nguồn và đích có cùng hình dạng"
 
 [diagnostics.E1858]
 message = "không thể kết hợp `{keyword}` trong khai báo"
 help = "không kết hợp `{keyword}`; viết `{writable} T x` cho khai báo có thể thay đổi"
 
 [diagnostics.E1859]
-message = "`ordered` requires a collective with a combine; this loop has none"
-help = "use `lane` or `group` for a loop"
+message = "`ordered` yêu cầu thao tác tập thể có phép gộp; vòng lặp này không có"
+help = "dùng `lane` hoặc `group` cho vòng lặp"
 
 [diagnostics.E1860]
-message = "ordered collective execution is not available yet"
-help = "use `lane` or remove the directive until ordered execution is available"
+message = "thực thi tập thể có thứ tự chưa khả dụng"
+help = "dùng `lane` hoặc bỏ chỉ thị cho đến khi thực thi có thứ tự khả dụng"
 
 [diagnostics.E1861]
-message = "closure body wrapper after `∴` is retired"
-help = "write a direct closure block, or place `{do}` inside it to preserve its behavior"
+message = "vỏ bọc thân closure sau `∴` đã bị loại bỏ"
+help = "viết trực tiếp khối closure, hoặc đặt `{do}` bên trong để giữ nguyên hành vi"
 
 [diagnostics.E1862]
 message = "không tìm thấy trường hợp {case}"

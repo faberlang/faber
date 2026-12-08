@@ -8151,12 +8151,12 @@ message = "`{exspecta}` in subexpressione admittere non potest"
 help = "liga valorem `{sit} T nomen ← {exspecta} f` (aut `↢`), aut tolle `{exspecta}` in suam sententiam"
 
 [diagnostics.E1851]
-message = "the ASCII `{operator}` is not Faber syntax; the Faber spelling is `{glyph}`"
-help = "arrows are `←` and `→`, negation is `¬`, and a union is `∪`; `|…|` delimits a byte literal"
+message = "signum ASCII `{operator}` non est syntaxis Faber; forma Faber est `{glyph}`"
+help = "sagittae sunt `←` et `→`, negatio est `¬`, et unio est `∪`; `|…|` litterale octeti terminat"
 
 [diagnostics.E1852]
-message = "this declaration is not Faber syntax"
-help = "write the type before the name (`{sit} int x ← 5`) and declare functions with `{functio} add(int a, int b) → int`"
+message = "haec declaratio non est syntaxis Faber"
+help = "scribe typum ante nomen (`{sit} numerus x ← 5`) et declara functiones per `{functio} adde(numerus a, numerus b) → numerus`"
 
 [diagnostics.E1853]
 message = "corpus mapae agrum reddere debet generis ipsius ({field})"

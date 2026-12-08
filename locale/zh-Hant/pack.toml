@@ -8243,6 +8243,7 @@ fma = "fma"
 lerp = "lerp"
 relu = "relu"
 cross_entropy = "cross_entropy"
+logsumexp = "logsumexp"
 softmax = "softmax"
 eq = "eq"
 neq = "neq"
@@ -8360,32 +8361,32 @@ message = "張量、向量、矩陣或稀疏結構的元素不能是 `never`"
 help = "使用有值的數值元素型別"
 
 [diagnostics.E1855]
-message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
-help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+message = "帶形狀的轉換需要固定秩的數值聚合型別與數值元素"
+help = "請使用固定秩的數值張量、向量或矩陣以及數值目標元素"
 
 [diagnostics.E1856]
-message = "shaped conversion families do not match"
-help = "use a source and destination from the same family"
+message = "帶形狀的轉換所屬型別族不相符"
+help = "請使用相同型別族的來源與目標"
 
 [diagnostics.E1857]
-message = "shaped conversion shapes differ or cannot be proven equal"
-help = "use a source and destination with the same shape"
+message = "帶形狀的轉換形狀不同或無法證明相等"
+help = "請使用相同形狀的來源與目標"
 
 [diagnostics.E1858]
 message = "宣告中不能組合 `{keyword}`"
 help = "不要組合 `{keyword}`；可寫宣告請使用 `{writable} T x`"
 
 [diagnostics.E1859]
-message = "`ordered` requires a collective with a combine; this loop has none"
-help = "use `lane` or `group` for a loop"
+message = "`ordered` 需要帶合併運算的集合操作；此迴圈沒有"
+help = "迴圈請使用 `lane` 或 `group`"
 
 [diagnostics.E1860]
-message = "ordered collective execution is not available yet"
-help = "use `lane` or remove the directive until ordered execution is available"
+message = "有序集合執行尚未可用"
+help = "請使用 `lane` 或移除該指令，直到有序執行可用"
 
 [diagnostics.E1861]
-message = "closure body wrapper after `∴` is retired"
-help = "write a direct closure block, or place `{do}` inside it to preserve its behavior"
+message = "`∴` 後的閉包主體包裝器已停用"
+help = "請直接撰寫閉包區塊，或在其中放置 `{do}` 以保留原有行為"
 
 [diagnostics.E1862]
 message = "未發現 {case} 案例"

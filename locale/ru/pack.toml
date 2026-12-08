@@ -417,6 +417,7 @@ load = "загрузи"
 log10 = "log10"
 log1p = "log1p"
 log2 = "log2"
+logsumexp = "logsumexp"
 longitudo = "длина"
 lower = "строчная"
 maior = "больше"
@@ -8325,32 +8326,32 @@ message = "элемент тензора, вектора, матрицы или 
 help = "используйте населённый числовой тип элемента"
 
 [diagnostics.E1855]
-message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
-help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+message = "преобразование с формой требует числового агрегата фиксированного ранга и числового элемента"
+help = "используйте числовой тензор, вектор или матрицу фиксированного ранга и числовой целевой элемент"
 
 [diagnostics.E1856]
-message = "shaped conversion families do not match"
-help = "use a source and destination from the same family"
+message = "семейства преобразования с формой не совпадают"
+help = "используйте источник и назначение из одного семейства"
 
 [diagnostics.E1857]
-message = "shaped conversion shapes differ or cannot be proven equal"
-help = "use a source and destination with the same shape"
+message = "формы преобразования с формой различаются или их равенство нельзя доказать"
+help = "используйте источник и назначение одинаковой формы"
 
 [diagnostics.E1858]
 message = "в объявлении нельзя сочетать `{keyword}`"
 help = "не сочетайте `{keyword}`; пишите `{writable} T x` для изменяемого объявления"
 
 [diagnostics.E1859]
-message = "`ordered` requires a collective with a combine; this loop has none"
-help = "use `lane` or `group` for a loop"
+message = "`ordered` требует коллективной операции с объединением; в этом цикле её нет"
+help = "используйте `lane` или `group` для цикла"
 
 [diagnostics.E1860]
-message = "ordered collective execution is not available yet"
-help = "use `lane` or remove the directive until ordered execution is available"
+message = "упорядоченное коллективное выполнение пока недоступно"
+help = "используйте `lane` или уберите директиву, пока упорядоченное выполнение не станет доступно"
 
 [diagnostics.E1861]
-message = "closure body wrapper after `∴` is retired"
-help = "write a direct closure block, or place `{do}` inside it to preserve its behavior"
+message = "обёртка тела замыкания после `∴` упразднена"
+help = "напишите прямой блок замыкания или поместите `{do}` внутрь него, чтобы сохранить поведение"
 
 [diagnostics.E1862]
 message = "случаи {case} не найдены"

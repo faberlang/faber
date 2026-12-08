@@ -8243,6 +8243,7 @@ fma = "fma"
 lerp = "lerp"
 relu = "relu"
 cross_entropy = "cross_entropy"
+logsumexp = "logsumexp"
 softmax = "softmax"
 eq = "eq"
 neq = "neq"
@@ -8360,32 +8361,32 @@ message = "टेंसर, वेक्टर, मैट्रिक्स य�
 help = "एक आबाद संख्यात्मक तत्व प्रकार का उपयोग करें"
 
 [diagnostics.E1855]
-message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
-help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+message = "आकार-युक्त रूपांतरण के लिए निश्चित-रैंक संख्यात्मक समुच्चय और संख्यात्मक तत्व आवश्यक है"
+help = "निश्चित-रैंक संख्यात्मक टेंसर, वेक्टर या मैट्रिक्स और संख्यात्मक लक्ष्य तत्व का उपयोग करें"
 
 [diagnostics.E1856]
-message = "shaped conversion families do not match"
-help = "use a source and destination from the same family"
+message = "आकार-युक्त रूपांतरण के परिवार मेल नहीं खाते"
+help = "एक ही परिवार से स्रोत और गंतव्य का उपयोग करें"
 
 [diagnostics.E1857]
-message = "shaped conversion shapes differ or cannot be proven equal"
-help = "use a source and destination with the same shape"
+message = "आकार-युक्त रूपांतरण के आकार भिन्न हैं या उन्हें समान सिद्ध नहीं किया जा सकता"
+help = "समान आकार वाले स्रोत और गंतव्य का उपयोग करें"
 
 [diagnostics.E1858]
 message = "घोषणा में `{keyword}` को जोड़ा नहीं जा सकता"
 help = "`{keyword}` को न जोड़ें; परिवर्तनीय घोषणा के लिए `{writable} T x` लिखें"
 
 [diagnostics.E1859]
-message = "`ordered` requires a collective with a combine; this loop has none"
-help = "use `lane` or `group` for a loop"
+message = "`ordered` के लिए संयोजन सहित सामूहिक क्रिया आवश्यक है; इस लूप में कोई नहीं है"
+help = "लूप के लिए `lane` या `group` का उपयोग करें"
 
 [diagnostics.E1860]
-message = "ordered collective execution is not available yet"
-help = "use `lane` or remove the directive until ordered execution is available"
+message = "क्रमबद्ध सामूहिक निष्पादन अभी उपलब्ध नहीं है"
+help = "`lane` का उपयोग करें या क्रमबद्ध निष्पादन उपलब्ध होने तक निर्देश हटा दें"
 
 [diagnostics.E1861]
-message = "closure body wrapper after `∴` is retired"
-help = "write a direct closure block, or place `{do}` inside it to preserve its behavior"
+message = "`∴` के बाद क्लोज़र बॉडी रैपर सेवानिवृत्त हो चुका है"
+help = "सीधा क्लोज़र ब्लॉक लिखें, या उसका व्यवहार बनाए रखने के लिए उसके अंदर `{do}` रखें"
 
 [diagnostics.E1862]
 message = "कोई {case} केस नहीं मिला"

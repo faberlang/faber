@@ -21,9 +21,9 @@ contract = "contract"
 shader_contract = "shader_contract"
 meta = "meta"
 json = "json"
-# Canonical fallback spellings for bisect bound policies.
-inferior = "inferior"
-superior = "superior"
+# Bisect bound policy (`.biseca<via superior>`).
+inferior = "下界"
+superior = "上界"
 # PROPOSAL (unreviewed): provisional spelling for the field map head; native-reader review pending.
 mapa = "映照"
 binding = "binding"
@@ -8243,6 +8243,7 @@ fma = "fma"
 lerp = "lerp"
 relu = "relu"
 cross_entropy = "cross_entropy"
+logsumexp = "logsumexp"
 softmax = "softmax"
 eq = "eq"
 neq = "neq"
@@ -8360,32 +8361,32 @@ message = "张量、向量、矩阵或稀疏结构的元素不能是 `never`"
 help = "使用有值的数值元素类型"
 
 [diagnostics.E1855]
-message = "shaped conversion requires a fixed-rank numeric aggregate and a numeric element"
-help = "use a fixed-rank numeric tensor, vector, or matrix and a numeric target element"
+message = "带形状的转换需要固定秩的数值聚合类型和数值元素"
+help = "请使用固定秩的数值张量、向量或矩阵以及数值目标元素"
 
 [diagnostics.E1856]
-message = "shaped conversion families do not match"
-help = "use a source and destination from the same family"
+message = "带形状的转换所属类型族不匹配"
+help = "请使用同一类型族的源和目标"
 
 [diagnostics.E1857]
-message = "shaped conversion shapes differ or cannot be proven equal"
-help = "use a source and destination with the same shape"
+message = "带形状的转换形状不同或无法证明相等"
+help = "请使用相同形状的源和目标"
 
 [diagnostics.E1858]
 message = "声明中不能组合 `{keyword}`"
 help = "不要组合 `{keyword}`；可写声明请使用 `{writable} T x`"
 
 [diagnostics.E1859]
-message = "`ordered` requires a collective with a combine; this loop has none"
-help = "use `lane` or `group` for a loop"
+message = "`ordered` 需要带合并操作的集合运算；此循环没有"
+help = "循环请使用 `lane` 或 `group`"
 
 [diagnostics.E1860]
-message = "ordered collective execution is not available yet"
-help = "use `lane` or remove the directive until ordered execution is available"
+message = "有序集合执行暂不可用"
+help = "请使用 `lane` 或移除该指令，直到有序执行可用"
 
 [diagnostics.E1861]
-message = "closure body wrapper after `∴` is retired"
-help = "write a direct closure block, or place `{do}` inside it to preserve its behavior"
+message = "`∴` 后的闭包主体包装器已停用"
+help = "请直接编写闭包代码块，或在其中放置 `{do}` 以保留原有行为"
 
 [diagnostics.E1862]
 message = "未发现 {case} 用例"
