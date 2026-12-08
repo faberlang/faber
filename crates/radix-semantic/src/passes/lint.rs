@@ -209,6 +209,37 @@ fn value_literal_spellings(locale_pack: Option<&LocalePack>) -> FxHashSet<String
     spellings
 }
 
+/// Spellings the active reader surface claims as the method receiver (`ego`).
+///
+/// Mirrors the parser's keyword claim: with a pack, only spellings the pack
+/// declares for `KeywordId::Ego` claim; without one, its canonical key does.
+fn receiver_spellings(locale_pack: Option<&LocalePack>) -> FxHashSet<String> {
+    let key = radix_lexer::KeywordId::Ego.canonical_key();
+    let Some(pack) = locale_pack else {
+        return [key].into_iter().map(str::to_owned).collect();
+    };
+    let mut spellings = FxHashSet::default();
+    let candidates = std::iter::once(pack.contextual_keyword_surface(key)).chain(
+        pack.contextual_keyword_aliases(key)
+            .iter()
+            .map(String::as_str),
+    );
+    for candidate in candidates {
+        if pack.keyword_latin_key(candidate) == Some(key) {
+            spellings.insert(candidate.to_owned());
+        }
+    }
+    spellings
+}
+
+/// Whether lint traversal is currently inside a class method where `ego` /
+/// `self` binds an implicit receiver.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReceiverContext {
+    OutsideMethod,
+    InsideMethod,
+}
+
 /// Per-invocation diagnostic buffers and structural approximations of uses/writes.
 ///
 /// Module-wide identity sets coexist with a lexical name stack: scope exit drops
@@ -255,6 +286,10 @@ struct LintContext<'a> {
     marker_spellings: FxHashSet<String>,
     /// Active reader-locale spellings that claim a value-literal keyword.
     value_literal_spellings: FxHashSet<String>,
+    /// Active reader-locale spellings that claim the method receiver (`ego`).
+    receiver_spellings: FxHashSet<String>,
+    /// Whether traversal is inside a class method with an implicit receiver.
+    receiver_context: ReceiverContext,
     /// True while the visitor descends into the left operand of a `+`: that
     /// operand belongs to the enclosing `+` chain and must not evaluate the
     /// chain itself.
@@ -299,6 +334,7 @@ impl<'a> LintContext<'a> {
             marker_spellings.insert("vacua".to_owned());
         }
         let value_literal_spellings = value_literal_spellings(locale_pack);
+        let receiver_spellings = receiver_spellings(locale_pack);
         Self {
             target_bound: false,
             resolver,
@@ -319,6 +355,8 @@ impl<'a> LintContext<'a> {
             def_names: handroll::FxHashMap::default(),
             marker_spellings,
             value_literal_spellings,
+            receiver_spellings,
+            receiver_context: ReceiverContext::OutsideMethod,
             inside_add_left_child: false,
             in_loop: false,
             alias_of: handroll::FxHashMap::default(),
@@ -536,9 +574,12 @@ impl<'a> LintContext<'a> {
                 self.check_function(func);
             }
             HirItemKind::Struct(strukt) => {
+                let prev_receiver = self.receiver_context;
+                self.receiver_context = ReceiverContext::InsideMethod;
                 for method in &strukt.methods {
                     self.check_function(&method.func);
                 }
+                self.receiver_context = prev_receiver;
             }
             HirItemKind::Constant(const_item) => {
                 self.warn_on_shadowed_keyword(const_item.name, item.span);
@@ -793,7 +834,10 @@ impl<'a> LintContext<'a> {
                 span,
                 None,
             ));
-        } else if self.value_literal_spellings.contains(spelling) {
+        } else if self.value_literal_spellings.contains(spelling)
+            || (self.receiver_context == ReceiverContext::InsideMethod
+                && self.receiver_spellings.contains(spelling))
+        {
             self.errors.push(
                 SemanticError::from_id(
                     ISSUE_VALUE_LITERAL_SHADOWING,

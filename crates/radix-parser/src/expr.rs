@@ -3853,11 +3853,10 @@ impl Parser {
                     return self.parse_tuple_expr();
                 }
                 if self.check_keyword_ident(TokenKind::Ego) {
-                    let span = self.peek().span;
-                    self.advance();
+                    let ident = self.parse_primary_ident()?;
                     return Ok(Expr {
                         id,
-                        kind: ExprKind::Self_(span),
+                        kind: ExprKind::Self_(ident),
                         span: start.merge(self.previous_span()),
                     });
                 }

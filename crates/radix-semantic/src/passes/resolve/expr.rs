@@ -124,7 +124,12 @@ pub(super) fn resolve_expr(
 ) {
     match &expr.kind {
         ExprKind::Ident(ident) => resolve_ident_expr(resolver, interner, ident, errors),
-        ExprKind::Literal(_) | ExprKind::Self_(_) | ExprKind::Embed(_) => {}
+        ExprKind::Literal(_) | ExprKind::Embed(_) => {}
+        // The receiver keyword (`ego` / en `self`) is the fallback when no
+        // live value binding of the active receiver spelling is in scope.
+        ExprKind::Self_(ident) => {
+            record_shadowed_marker(resolver, expr.id, ident.name);
+        }
         // A value-literal keyword is the fallback when no same-named value
         // binding is live; a binding in scope wins and lowering emits its
         // name load. Function-kind bindings stay callable but do not shadow.
@@ -348,10 +353,11 @@ fn resolve_call_expr(
     call: &radix_syntax::CallExpr,
     errors: &mut Vec<SemanticError>,
 ) {
-    // A parser-claimed marker is only a fallback when no value binding
-    // wins. A call also admits a same-named function: `vacua()` can call
-    // that function while a bare `vacua` remains the empty marker.
-    if let ExprKind::Empty(ident) = &call.callee.kind {
+    // A parser-claimed marker or receiver word is only a fallback when no value
+    // binding wins. A call also admits a same-named function: `vacua()` or
+    // `self()` can call that function while bare uses keep their marker/receiver
+    // fallback.
+    if let ExprKind::Empty(ident) | ExprKind::Self_(ident) = &call.callee.kind {
         record_shadowed_builtin(resolver, call.callee.id, ident.name);
     } else if let ExprKind::Member(callee) = &call.callee.kind {
         // A call through a type name (`Tab.f()`) is not a static read.

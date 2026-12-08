@@ -580,10 +580,10 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
         ExprKind::Map(map) => visitor.visit_map_expr(map),
         ExprKind::Sort(sort) => walk_sort_expr(visitor, sort),
         // Leaf payloads: spans, interned symbols, and literal values carry no
-        // child syntax. `Vacua` and `KeywordLiteral` do carry authored
-        // spellings, but those denote a user binding only when resolution
-        // finds one (binding-wins), which syntax traversal cannot decide, so
-        // they are not dispatched as identifier uses here.
+        // child syntax. `Empty`, `KeywordLiteral`, and `Self_` do carry
+        // authored spellings, but those denote a user binding only when
+        // resolution finds one (binding-wins), which syntax traversal cannot
+        // decide, so they are not dispatched as identifier uses here.
         ExprKind::Empty(_)
         | ExprKind::KeywordLiteral(_)
         | ExprKind::Literal(_)

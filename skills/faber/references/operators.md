@@ -128,9 +128,10 @@ fn from_wire_error(WireError err) → BoundaryError {
   the repeated catch-and-reconstruct wrapper family.
 - At a **trust boundary**, keep explicit matching in the conversion-function
   body. Preserve, narrow, or reject source variants deliberately.
-- Name the source parameter `err`. The compiler rejects `self` (la `ego`) outside a
-  method (`E0615`), so a receiver spelling cannot serve as the
-  whole-source binding in either locale.
+- Name the source parameter `err` by convention across locales (an unbound
+  `self` / la `ego` outside a method is `E0615`, whereas a live parameter or
+  local named `self` / `ego` binds normally in expression position; inside a
+  method it shadows the receiver with `W0038`).
 - One row per concrete source→destination pair per scope. A duplicate pair is
   `E0556`, a generic function cannot key a row
   (`E0606`), and user rows may not shadow builtin rows. The

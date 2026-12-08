@@ -1005,12 +1005,11 @@ impl Parser {
     fn parse_subject_path(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let mut path = if self.check_keyword_ident(TokenKind::Ego) {
-            let span = self.peek().span;
-            self.advance();
+            let ident = self.parse_ident()?;
             Expr {
                 id: self.next_id(),
-                kind: ExprKind::Self_(span),
-                span,
+                span: ident.span,
+                kind: ExprKind::Self_(ident),
             }
         } else {
             let ident = self.parse_ident()?;

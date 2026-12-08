@@ -317,7 +317,9 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         // The parser claims `insere "path"` in any expression position; it
         // is legal only inside a compile-time initializer tree.
         ExprKind::Embed(insere) => lowerer.lower_insere(insere, id, span),
-        ExprKind::Self_(span) => lowerer.lower_ego(*span),
+        ExprKind::Self_(ident) => lowerer
+            .lower_shadowed_builtin(expr.id, ident.name)
+            .unwrap_or_else(|| lowerer.lower_ego(ident.span)),
         // Parentheses carry no HIR node; the early return above lowers them.
         // Reaching this arm means that invariant was violated after id allocation.
         ExprKind::Paren(_) => {

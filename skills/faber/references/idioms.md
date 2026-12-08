@@ -617,12 +617,11 @@ fn inspect_after() → string ⇥ BoundaryError {
 }
 ```
 
-The function's whole-source parameter binds the source value. In English,
-name it `err`: `self` is reserved for the method receiver (`ego` in the
-canonical registry), so `self.message` is not a conversion binding outside a
-method. In Latin, `ego` is the reserved receiver spelling and `self` is not
-reserved by the `la` pack, but `err` remains the cross-locale teaching
-spelling.
+The function's whole-source parameter binds the source value; name it `err` as
+the cross-locale teaching spelling (`self` in `en` / `ego` in `la` is the method
+receiver keyword, which participates in value-binding shadowing when explicitly
+bound — warning `W0038` inside a method — and reports `E0615` when referenced
+unbound outside a method).
 
 This rule is only for administrative alias/re-export boundaries. At a trust
 boundary, keep an explicit `match err` in the conversion-function body and

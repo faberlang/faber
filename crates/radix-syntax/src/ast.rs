@@ -1732,8 +1732,9 @@ pub enum ExprKind {
     /// admits it inside compile-time initializer trees, including local constants
     /// and field defaults; typechecking and folding supply the embedded value.
     Embed(EmbedExpr),
-    /// `ego` self reference.
-    Self_(Span),
+    /// `ego` self reference, carrying its authored identifier so a live value
+    /// binding of the active receiver spelling can shadow it.
+    Self_(Ident),
     /// Explicit grouping retained around the inner expression.
     Paren(Box<Expr>),
     /// Runtime variant check: `expr est <type>`.

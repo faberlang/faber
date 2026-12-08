@@ -2463,6 +2463,287 @@ fn probe() → string {
     );
 }
 
+fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {
+    let pack_path = crate::locale::workspace_locale_pack_path("en");
+    let pack = crate::locale::LocalePack::from_toml_path(&pack_path)
+        .expect("installed en pack should load");
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(pack);
+    crate::test_support::analyze_source_with_config(source, config)
+}
+
+#[test]
+fn bound_self_outside_method_resolves_cleanly_in_en_and_la() {
+    let en = analyze_en(
+        r"
+fn from_param(int self) → int {
+    return self + 1
+}
+fn from_let_local() → int {
+    let int self ← 10
+    return (self * 2) + 1
+}
+fn from_mut_local() → int {
+    mut int self ← 3
+    if true {
+        self ← self + 4
+    }
+    return self
+}
+",
+    );
+    assert!(
+        en.is_ok(),
+        "bound en `self` outside method must compile: {:?}",
+        en.diagnostics
+    );
+    assert!(
+        !has_diagnostic(&en, "WARN021", DiagnosticId::ValueLiteralShadowing),
+        "non-method `self` binding must not warn W0038: {:?}",
+        en.diagnostics
+    );
+
+    let la = compile_ok(
+        r"
+functio de_param(numerus ego) → numerus {
+    redde ego + 1
+}
+functio de_sit_locali() → numerus {
+    sit numerus ego ← 10
+    redde (ego * 2) + 1
+}
+functio de_varia_locali() → numerus {
+    varia numerus ego ← 3
+    si verum {
+        ego ← ego + 4
+    }
+    redde ego
+}
+",
+    );
+    assert!(
+        la.is_ok(),
+        "bound la `ego` outside method must compile: {:?}",
+        la.diagnostics
+    );
+    assert!(
+        !has_diagnostic(&la, "WARN021", DiagnosticId::ValueLiteralShadowing),
+        "non-method `ego` binding must not warn W0038: {:?}",
+        la.diagnostics
+    );
+}
+
+#[test]
+fn unbound_self_outside_method_reports_e0615_and_restores_after_scope_exit() {
+    let en = analyze_en(
+        r"
+fn probe() → int {
+    if true {
+        let int self ← 1
+        let int y ← self + 1
+        let int ? ← y
+    }
+    return self
+}
+",
+    );
+    assert!(
+        en.diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::SelfOutsideMethod)),
+        "unbound en `self` after scope exit must report E0615: {:?}",
+        en.diagnostics
+    );
+
+    let la = crate::test_support::analyze_source_la(
+        r"
+functio probe() → numerus {
+    si verum {
+        sit numerus ego ← 1
+        sit numerus y ← ego + 1
+        sit numerus ? ← y
+    }
+    redde ego
+}
+",
+    );
+    assert!(
+        la.diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::SelfOutsideMethod)),
+        "unbound la `ego` after scope exit must report E0615: {:?}",
+        la.diagnostics
+    );
+}
+
+#[test]
+fn method_receiver_shadowing_wins_in_scope_and_warns_w0038() {
+    let en = analyze_en(
+        r"
+class Boxed {
+    let int value
+
+    fn unshadowed() → int {
+        return self.value
+    }
+
+    fn local_shadow() → int {
+        let int before ← self.value
+        mut int acc ← before
+        if true {
+            let int self ← 10
+            acc ← acc + self
+        }
+        return acc + self.value
+    }
+
+    fn param_shadow(int self) → int {
+        return self + 1
+    }
+}
+",
+    );
+    assert!(
+        en.is_ok(),
+        "method receiver shadowing in en must compile: {:?}",
+        en.diagnostics
+    );
+    let w0038_en: Vec<_> = en
+        .diagnostics
+        .iter()
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::ValueLiteralShadowing))
+        .collect();
+    assert_eq!(
+        w0038_en.len(),
+        2,
+        "expected W0038 for local and param `self` in methods (not unshadowed method): {:?}",
+        en.diagnostics
+    );
+    assert!(value_literal_keyword_arg(&en, "self"));
+
+    let la = compile_ok(
+        r"
+genus Capsa {
+    sit numerus valor
+
+    functio pura() → numerus {
+        redde ego.valor
+    }
+
+    functio localis() → numerus {
+        sit numerus ante ← ego.valor
+        varia numerus acc ← ante
+        si verum {
+            sit numerus ego ← 10
+            acc ← acc + ego
+        }
+        redde acc + ego.valor
+    }
+
+    functio param(numerus ego) → numerus {
+        redde ego + 1
+    }
+}
+",
+    );
+    assert!(
+        la.is_ok(),
+        "method receiver shadowing in la must compile: {:?}",
+        la.diagnostics
+    );
+    let w0038_la: Vec<_> = la
+        .diagnostics
+        .iter()
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::ValueLiteralShadowing))
+        .collect();
+    assert_eq!(
+        w0038_la.len(),
+        2,
+        "expected W0038 for local and param `ego` in methods (not unshadowed method): {:?}",
+        la.diagnostics
+    );
+    assert!(value_literal_keyword_arg(&la, "ego"));
+}
+
+#[test]
+fn self_receiver_shadowing_preserves_locale_sealing_and_function_calls() {
+    let en = analyze_en(
+        r"
+fn self(int x) → int {
+    return x + 1
+}
+class Boxed {
+    let int value
+
+    fn with_latin_ident() → int {
+        let int ego ← 5
+        return self.value + ego + self(1)
+    }
+}
+",
+    );
+    assert!(
+        en.is_ok(),
+        "en method must keep `ego` as ordinary identifier and allow `self(1)` call: {:?}",
+        en.diagnostics
+    );
+    assert!(
+        !has_diagnostic(&en, "WARN021", DiagnosticId::ValueLiteralShadowing),
+        "binding `ego` in en method must not warn W0038: {:?}",
+        en.diagnostics
+    );
+
+    let la = compile_ok(
+        r"
+functio ego(numerus x) → numerus {
+    redde x + 1
+}
+genus Capsa {
+    sit numerus valor
+
+    functio cum_anglico() → numerus {
+        sit numerus self ← 5
+        redde ego.valor + self + ego(1)
+    }
+}
+",
+    );
+    assert!(
+        la.is_ok(),
+        "la method must keep `self` as ordinary identifier and allow `ego(1)` call: {:?}",
+        la.diagnostics
+    );
+    assert!(
+        !has_diagnostic(&la, "WARN021", DiagnosticId::ValueLiteralShadowing),
+        "binding `self` in la method must not warn W0038: {:?}",
+        la.diagnostics
+    );
+
+    let en_unbound_ego = analyze_en(
+        r"
+fn probe() → int {
+    return ego
+}
+",
+    );
+    assert!(
+        !en_unbound_ego
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::SelfOutsideMethod)),
+        "unbound `ego` in en must not be E0615: {:?}",
+        en_unbound_ego.diagnostics
+    );
+    assert!(
+        en_unbound_ego
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UndefinedName)),
+        "unbound `ego` in en must be UndefinedName: {:?}",
+        en_unbound_ego.diagnostics
+    );
+}
+
 #[test]
 fn retired_nan_spellings_report_e1819_with_lexical_scoping() {
     for spelling in ["nan", "nonnumerus", "нечисло"] {

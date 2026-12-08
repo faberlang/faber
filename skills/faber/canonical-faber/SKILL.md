@@ -262,11 +262,11 @@ fn inspect_after() → string ⇥ BoundaryError {
 }
 ```
 
-The `err` parameter names the whole source value. Do not write `self` for this
-binding in English: the keyword registry maps the canonical identity `ego` to the English
-spelling `self`, and `self.message` outside a method is rejected. The Latin `la`
-pack maps `ego = "ego"`; `self` is not reserved there, but `err` is the safe teaching
-name across locales. Trust boundaries still require an explicit `match err` in
+The `err` parameter names the whole source value across locales (`self` in `en`
+and `ego` in `la` are the method receiver spellings — they bind normally when
+declared as a value binding and shadow the receiver with `W0038` inside a
+method, while unbound uses outside a method report `E0615`, so `err` stays the
+clearest cross-locale name). Trust boundaries still require an explicit `match err` in
 the function body. One row per concrete source→destination pair; duplicates,
 builtin shadowing, both-ends-foreign pairs, and impure bodies are all
 violations. Missing direct pairs are refused with
