@@ -43,6 +43,8 @@ pub mod conversio_arm;
 pub mod decimal;
 /// Exact-type classification of an entry tail as a process status.
 pub mod entry_exit;
+/// Conservative exact integer interval and intermediate-envelope analysis for HIR source emitters.
+pub mod exact_int_envelope;
 /// Materializing first-class `for` head guards (`while` / `until` / `if`) for source emitters.
 pub mod for_guards;
 /// Text-only structured branch, switch, and loop frame builders.

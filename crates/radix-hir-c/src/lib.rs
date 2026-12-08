@@ -1766,3 +1766,7 @@ pub(crate) fn mentions_name(text: &str, name: &str) -> bool {
 
 #[cfg(test)]
 mod stdout_regression_test;
+
+#[cfg(test)]
+#[path = "wide_intermediate_emit_test.rs"]
+mod wide_intermediate_emit_test;

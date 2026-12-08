@@ -41,6 +41,7 @@ mod fold;
 mod labels;
 mod ranged;
 mod reduction;
+mod wide_exact;
 
 use fold::{floor_div, floor_mod, fold_bitwise};
 use labels::{binary_name, store_kind_phrase};
@@ -3753,10 +3754,20 @@ impl Emitter<'_> {
         // Negation remains refused: raw bits have no arithmetic, and the
         // existing construct name is retained for every unsupported unary op.
         crate::ty::refuse_bits_operand(self.types, operand.ty, "bitwise operator on raw bits")?;
+        let plain_wide = self.plain_wide_exact_unary(op, operand)?;
         let wide = self.modular_mode == ModularMode::ExactWide
             || (self.modular_mode != ModularMode::CapCheck && self.has_modular_origin(operand))
-            || self.has_wide_inferred_origin(operand);
-        let inner = self.expr(operand)?;
+            || self.has_wide_inferred_origin(operand)
+            || plain_wide;
+        let inner = if plain_wide {
+            let previous = self.modular_mode;
+            self.modular_mode = ModularMode::ExactWide;
+            let result = self.expr(operand);
+            self.modular_mode = previous;
+            result?
+        } else {
+            self.expr(operand)?
+        };
         if matches!(inner.value, Value::Tensor(_)) {
             return self.tensor_unary(op, operand, inner, result_ty);
         }
@@ -3957,9 +3968,11 @@ impl Emitter<'_> {
                 | HirBinOp::StrictEq
                 | HirBinOp::StrictNotEq
         );
-        let l = if op == HirBinOp::Mod
-            && self.modular_mode == ModularMode::Plain
-            && self.exact_i128_interval(left).is_some()
+        let plain_wide = self.plain_wide_exact_binary(op, left, right)?;
+        let l = if plain_wide
+            || (op == HirBinOp::Mod
+                && self.modular_mode == ModularMode::Plain
+                && self.exact_i128_interval(left).is_some())
         {
             let previous = self.modular_mode;
             self.modular_mode = ModularMode::ExactWide;
@@ -3971,7 +3984,13 @@ impl Emitter<'_> {
         } else {
             self.expr(left)?
         };
-        let r = if checked_operands {
+        let r = if plain_wide {
+            let previous = self.modular_mode;
+            self.modular_mode = ModularMode::ExactWide;
+            let result = self.expr(right);
+            self.modular_mode = previous;
+            result?
+        } else if checked_operands {
             self.checked_expr(right)?
         } else {
             self.expr(right)?
@@ -4094,8 +4113,12 @@ impl Emitter<'_> {
             self.has_wide_inferred_origin(left) || self.has_wide_inferred_origin(right);
         let wide = self.modular_mode == ModularMode::ExactWide
             || (self.modular_mode != ModularMode::CapCheck && modular_origin)
-            || inferred_wide;
-        if inferred_wide && !modular_origin && matches!(op, HirBinOp::Div | HirBinOp::Mod) {
+            || inferred_wide
+            || plain_wide;
+        if (inferred_wide || plain_wide || self.modular_mode == ModularMode::ExactWide)
+            && !modular_origin
+            && matches!(op, HirBinOp::Div | HirBinOp::Mod)
+        {
             self.support.need(Helper::Wide);
             let effect = l.effect || r.effect;
             let mut operands = [l, r];
@@ -4664,7 +4687,8 @@ impl Emitter<'_> {
             other => return Err(not_yet(binary_name(other))),
         };
         let (Some(a), Some(b)) = (l.constant, r.constant) else {
-            self.support.need(Helper::Bitwise);
+            self.support
+                .need(if wide { Helper::Wide } else { Helper::Bitwise });
             let effect = l.effect || r.effect;
             let mut operands = [l, r];
             let prelude = self.sequence(&mut operands)?;
@@ -4679,7 +4703,8 @@ impl Emitter<'_> {
             // so the pair reaches the same runtime helper a dynamic operand
             // pair takes.
             None => {
-                self.support.need(Helper::Bitwise);
+                self.support
+                    .need(if wide { Helper::Wide } else { Helper::Bitwise });
                 let effect = l.effect || r.effect;
                 let mut operands = [l, r];
                 let prelude = self.sequence(&mut operands)?;
